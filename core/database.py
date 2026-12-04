@@ -1,0 +1,10 @@
+import sqlite3
+from pathlib import Path
+from core.config import settings
+def connect():
+    Path(settings.database_path).parent.mkdir(parents=True,exist_ok=True)
+    db=sqlite3.connect(settings.database_path,timeout=10,isolation_level=None); db.row_factory=sqlite3.Row
+    db.execute('PRAGMA journal_mode=WAL'); db.execute('PRAGMA synchronous=FULL'); db.execute('PRAGMA foreign_keys=ON'); db.execute('PRAGMA busy_timeout=10000')
+    return db
+def initialize_database():
+    with connect() as db: db.executescript('''CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT UNIQUE,event_type TEXT,payload TEXT,previous_hash TEXT,entry_hash TEXT,created_at TEXT); CREATE TABLE IF NOT EXISTS positions(position_id TEXT PRIMARY KEY,symbol TEXT,side TEXT,quantity INTEGER,entry_price TEXT,stop_loss TEXT,target_price TEXT,status TEXT,opened_at TEXT,closed_at TEXT,exit_price TEXT,gross_pnl TEXT,net_pnl TEXT); CREATE TABLE IF NOT EXISTS experiments(experiment_id TEXT PRIMARY KEY,strategy_version TEXT,hypothesis TEXT,parameters_json TEXT,development_period TEXT,experiment_count INTEGER,status TEXT,created_at TEXT); CREATE TABLE IF NOT EXISTS app_state(key TEXT PRIMARY KEY,value TEXT);''')
