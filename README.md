@@ -10,7 +10,7 @@ Local-first trading research, governance and paper-execution dashboard.
 ## Run on Windows
 ```powershell
 py -3.11 -m venv .venv
-.venv\\Scripts\\Activate.ps1
+.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
 uvicorn app:app --host 127.0.0.1 --port 8501
