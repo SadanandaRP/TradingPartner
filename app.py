@@ -1,14 +1,17 @@
 from pathlib import Path
+from dotenv import load_dotenv
+load_dotenv()
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from dotenv import load_dotenv
 from core.config import settings
 from core.database import initialize_database
 from routers.api import router
-load_dotenv();BASE=Path(__file__).resolve().parent;initialize_database()
+BASE=Path(__file__).resolve().parent
+initialize_database()
 app=FastAPI(title='TradingPartner v21.9',version='21.9.0',description='Local-first paper-only trading governance dashboard.')
-app.include_router(router,prefix='/api');app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
+app.include_router(router,prefix='/api')
+app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
 @app.get('/',include_in_schema=False)
 def home():return FileResponse(BASE/'static'/'index.html')
 @app.get('/healthz')
