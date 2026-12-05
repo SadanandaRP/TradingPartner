@@ -19,7 +19,8 @@ def _positive_decimal(value, name):
     return result
 
 def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,session_key=None,
-                  tick_size=None,entry_metadata=None):
+                  tick_size=None,entry_metadata=None,quote_snapshot=None,
+                  require_market_session=False):
     """Create a paper fill only after a final, serialized safety check.
 
     This is deliberately not a broker gateway: it never submits an exchange order.
@@ -42,6 +43,31 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 raise ValueError(f"{name} price is not aligned to instrument tick size")
     if entry_metadata is not None and (not strategy_managed or not isinstance(entry_metadata,dict)):
         raise ValueError("entry_metadata is only accepted as a strategy-managed dictionary")
+    if require_market_session:
+        if not isinstance(quote_snapshot,dict):
+            raise ValueError("A fresh FYERS quote snapshot is required for a final paper-entry check")
+        from services.market_data import validate_quote
+        check=validate_quote(bid=quote_snapshot.get("bid"),ask=quote_snapshot.get("ask"),
+            ltp=quote_snapshot.get("ltp"),volume=quote_snapshot.get("volume"),
+            timestamp=quote_snapshot.get("timestamp"),
+            received_at=quote_snapshot.get("response_received_at"),max_age_seconds=15)
+        if not check["entry_eligible"]:
+            raise ValueError("FINAL_FYERS_QUOTE_VALIDATION_FAILED:"+",".join(check["entry_rejection_reasons"]))
+        if Decimal(str(quote_snapshot.get("bid")))!=bid_d or Decimal(str(quote_snapshot.get("ask")))!=ask_d:
+            raise ValueError("FINAL_FYERS_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
+        depth_bid=quote_snapshot.get("bid_depth_qty");depth_ask=quote_snapshot.get("ask_depth_qty")
+        if not (isinstance(depth_bid,int) and not isinstance(depth_bid,bool) and depth_bid>0
+                and isinstance(depth_ask,int) and not isinstance(depth_ask,bool) and depth_ask>0):
+            raise ValueError("FINAL_VERIFIED_L2_DEPTH_REQUIRED")
+        from services.market_session import market_session_status
+        session=market_session_status()
+        if not (session.get("calendar_verified") and session.get("is_trading_day")
+                and session.get("entry_window_allowed_by_clock")):
+            raise ValueError("FINAL_NSE_ENTRY_SESSION_CHECK_FAILED")
+        if session_key:
+            parts=session_key.split(":")
+            if len(parts)>=3 and parts[0] in {"paper_entry","strategy_entry"} and parts[1]!=session["session_date"]:
+                raise ValueError("PAPER_ENTRY_SESSION_KEY_DATE_MISMATCH")
     if side=="LONG" and not sl<entry<tp:raise ValueError("LONG requires stop < entry < target")
     if side=="SHORT" and not tp<entry<sl:raise ValueError("SHORT requires target < entry < stop")
     pid="PAPER-"+uuid.uuid4().hex[:10].upper();now=datetime.now(timezone.utc).isoformat()

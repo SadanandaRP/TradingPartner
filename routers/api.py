@@ -208,7 +208,8 @@ def create_position(req:Trade):
  session_date=authority["gates"]["exchange_session"]["session_date"]
  session_key=f"paper_entry:{session_date}:{symbol_key}"
  try:return open_position(q['symbol'],side,req.quantity,str(q['bid']),str(q['ask']),req.stop_loss,req.target_price,
-     strategy_managed=False,session_key=session_key)
+     strategy_managed=False,session_key=session_key,tick_size=tick,
+     quote_snapshot=q,require_market_session=True)
  except Exception as e:raise HTTPException(400,str(e))
 @router.post('/paper/positions/{pid}/close')
 def close_trade(pid:str):
