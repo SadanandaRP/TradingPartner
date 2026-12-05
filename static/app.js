@@ -111,11 +111,61 @@ $('#analytics-refresh').onclick=loadAnalytics;
 function renderHealth(h){$('#health-detail').innerHTML=Object.entries(h||{}).map(([k,v])=>'<div class="health-item"><span>'+esc(k.replaceAll('_',' '))+'</span><b>'+esc(typeof v==='object'?JSON.stringify(v):v)+'</b></div>').join('')||'<p class="muted">No health data returned.</p>'}
 async function loadExperiments(){const xs=await api('/experiments');$('#experiments').innerHTML=xs.map(x=>'<div class="experiment"><b>'+esc(x.experiment_id)+'</b> · '+esc(x.status)+'<br>'+esc(x.hypothesis)+'</div>').join('')||'<p class="muted">No research proposals registered.</p>'}
 async function loadGates(){const r=await api('/release-gates');$('#gates').innerHTML=r.gates.map(g=>'<div class="gate"><span>'+esc(String(g.gate).padStart(2,'0'))+' · '+esc(g.name)+'</span><b>'+esc(g.status)+'</b></div>').join('')}
-async function load(dashboardData=null){try{const d=dashboardData||await api('/dashboard');$('#fyers-quotes').textContent=JSON.stringify({source:d.data_quality?.source,request_received_at:d.data_quality?.checked_at,items:d.quotes,data_quality:d.data_quality},null,2);renderPerformance(d.performance);renderPositions(d.positions||[]);renderHealth(d.health);$('#journal').textContent=d.journal.valid?'VALID':'INVALID';$('#journal').className=d.journal.valid?'positive':'negative';$('#journal-count').textContent=(d.journal.checked??0)+' events checked';$('#regime').textContent=d.regime.regime;$('#regime-reason').textContent=d.regime.reason||'Rule-based state from the current regime service.';
- $('#quotes').innerHTML=(d.quotes||[]).map(q=>{const ok=!!q.quote_valid,entry=!!q.entry_eligible;const reasons=[...(q.quality_reasons||[]),...(q.entry_rejection_reasons||[])].filter((v,i,a)=>a.indexOf(v)===i);const age=q.quote_age_seconds===null||q.quote_age_seconds===undefined?'last-trade age unavailable':fmt(q.quote_age_seconds)+'s since last trade';const responseAge=q.snapshot_age_seconds===null||q.snapshot_age_seconds===undefined?'response age unavailable':(Number(q.snapshot_age_seconds)<0.01?'<0.01s response age':fmt(q.snapshot_age_seconds)+'s response age');return '<tr><td><b>'+esc(q.symbol)+'</b><small>'+esc(q.fyers_symbol||'')+'</small></td><td>'+quoteValue(q.bid)+'</td><td>'+quoteValue(q.ask)+'</td><td>'+(q.spread_pct===null?'—':esc(q.spread_pct)+'%')+'</td><td>'+(q.score===null||q.score===undefined?'Awaiting validated inputs':esc(q.score))+'</td><td title="'+esc(reasons.join(', ')||'Quote checks passed')+'"><span class="status-chip '+(ok?'':'red')+'">'+(ok?'QUOTE VALID':'INVALID / STALE')+'</span> <span class="status-chip '+(entry?'':'amber')+'">'+(entry?'ENTRY QUALITY OK':'ENTRY BLOCKED')+'</span><small>'+esc(age)+' · '+esc(responseAge)+(reasons.length?' · '+esc(reasons.join(', ')):'')+(q.depth_error?' · DEPTH ERROR: '+esc(q.depth_error):'')+'</small></td></tr>'}).join('')||'<tr><td colspan="6">No FYERS quotes. Connect FYERS and verify Market Data permission.</td></tr>';
- const dq=d.data_quality||{};const badges=document.querySelectorAll('#markets .section-heading .status-chip');if(badges[0]){badges[0].textContent=dq.source||'FYERS';badges[0].className='status-chip '+(dq.status==='OK'?'':'amber')};const ms=document.querySelectorAll('.market-summary');if(ms[0]){const cells=ms[0].querySelectorAll('div');if(cells[1]){cells[1].querySelector('b').textContent=dq.source||'FYERS';cells[1].querySelector('small').textContent='Read-only quotes from FYERS';}if(cells[2]){cells[2].querySelector('b').textContent=dq.status||'DEGRADED';cells[2].querySelector('small').textContent=(dq.valid_two_sided_quotes??0)+'/'+(dq.symbols_expected??0)+' fresh valid · '+(dq.entry_eligible_symbols??0)+' entry-quality pass · '+(dq.reason||'Awaiting FYERS quote validation');}}
- $('#symbol').innerHTML=(d.quotes||[]).map(q=>'<option value="'+esc(q.symbol)+'">'+esc(q.symbol)+'</option>').join('');
- await Promise.all([loadExperiments(),loadGates(),loadAnalytics()]);}catch(e){toast('Dashboard refresh failed: '+e.message)}}
+function renderMarketWatch(d){
+ const rows=Array.isArray(d?.quotes)?d.quotes:[];
+ const host=$('#quotes');
+ if(!host)return;
+ host.innerHTML=rows.map(q=>{
+  const valid=!!q.quote_valid;
+  const entry=!!q.entry_eligible;
+  const depth=q.depth_status|| (q.depth_valid?'VALID':'NOT_CHECKED');
+  const reasons=[...(q.quality_reasons||[]),...(q.entry_rejection_reasons||[])].filter((v,i,a)=>a.indexOf(v)===i);
+  const age=q.quote_age_seconds==null?'last-trade age unavailable':fmt(q.quote_age_seconds)+'s since last trade';
+  const responseAge=q.snapshot_age_seconds==null?'response age unavailable':(Number(q.snapshot_age_seconds)<0.01?'<0.01s response age':fmt(q.snapshot_age_seconds)+'s response age');
+  const quoteLabel=valid?'QUOTE VALID':(q.bid!=null&&q.ask!=null?'UNVERIFIED · LTT REQUIRED':'QUOTE INCOMPLETE');
+  const depthLabel=depth==='NOT_CHECKED'?'DEPTH NOT CHECKED':(q.depth_valid?'L2 DEPTH VALID':'DEPTH UNAVAILABLE');
+  const quality=(valid?'':'red');
+  return '<tr><td><b>'+esc(q.symbol||'—')+'</b><small>'+esc(q.fyers_symbol||'')+'</small></td><td>'+quoteValue(q.bid)+'</td><td>'+quoteValue(q.ask)+'</td><td>'+(q.spread_pct==null?'—':esc(q.spread_pct)+'%')+'</td><td>'+(q.score==null?'Awaiting validated inputs':esc(q.score))+'</td><td title="'+esc(reasons.join(', ')||'Quote checks passed')+'"><span class="status-chip '+quality+'">'+quoteLabel+'</span> <span class="status-chip amber">'+depthLabel+'</span> <span class="status-chip amber">'+(entry?'ENTRY QUALITY OK':'ENTRY BLOCKED')+'</span><small>'+esc(age)+' · '+esc(responseAge)+(reasons.length?' · '+esc(reasons.join(', ')):'')+(q.depth_error?' · DEPTH ERROR: '+esc(q.depth_error):'')+'</small></td></tr>';
+ }).join('')||'<tr><td colspan="6">No FYERS quote rows returned. Check the FYERS connection and Market Data permission; no demo prices are substituted.</td></tr>';
+ const dq=d.data_quality||{};
+ const source=dq.source||'FYERS';
+ const badges=document.querySelectorAll('#markets .section-heading .status-chip');
+ if(badges[0]){badges[0].textContent=source+' · READ-ONLY';badges[0].className='status-chip '+(dq.status==='OK'?'':'amber')}
+ const quality=$('#market-quality');
+ if(quality){quality.textContent=rows.length?(dq.valid_two_sided_quotes??0)+' / '+(dq.symbols_expected??rows.length)+' VALID':'UNAVAILABLE';quality.className=dq.status==='OK'?'positive':'negative'}
+ const detail=quality?.parentElement?.querySelector('small');
+ if(detail)detail.textContent=(dq.depth_pending_symbols??0)+' symbols shown from FYERS Quotes API · L2 depth not checked in dashboard · entries blocked';
+ const summary=document.querySelectorAll('.market-summary');
+ if(summary[0]){
+  const cells=summary[0].querySelectorAll('div');
+  if(cells[1]){const b=cells[1].querySelector('b'),s=cells[1].querySelector('small');if(b)b.textContent=source;if(s)s.textContent='FYERS Quotes API · read-only'}
+  if(cells[2]){const b=cells[2].querySelector('b'),s=cells[2].querySelector('small');if(b)b.textContent=dq.status||'DEGRADED';if(s)s.textContent=(dq.valid_two_sided_quotes??0)+'/'+(dq.symbols_expected??rows.length)+' validated · '+(dq.depth_pending_symbols??0)+' depth not checked · entries blocked'}
+ }
+ const symbol=$('#symbol');
+ if(symbol)symbol.innerHTML=rows.map(q=>'<option value="'+esc(q.symbol)+'">'+esc(q.symbol)+'</option>').join('');
+}
+async function load(dashboardData=null){
+ try{
+  const d=dashboardData||await api('/dashboard');
+  // Render Market Watch before secondary dashboard panels so a non-critical
+  // analytics/health widget cannot prevent the quote table from appearing.
+  renderMarketWatch(d);
+  $('#fyers-quotes').textContent=JSON.stringify({source:d.data_quality?.source,request_received_at:d.data_quality?.checked_at,items:d.quotes,data_quality:d.data_quality},null,2);
+  renderPerformance(d.performance);
+  renderPositions(d.positions||[]);
+  renderHealth(d.health);
+  $('#journal').textContent=d.journal.valid?'VALID':'INVALID';
+  $('#journal').className=d.journal.valid?'positive':'negative';
+  $('#journal-count').textContent=(d.journal.checked??0)+' events checked';
+  $('#regime').textContent=d.regime.regime;
+  $('#regime-reason').textContent=d.regime.reason||'Rule-based state from the current regime service.';
+  await Promise.all([loadExperiments(),loadGates(),loadAnalytics()]);
+ }catch(e){
+  const host=$('#quotes');
+  if(host&&!host.querySelector('tr[data-market-row]'))host.innerHTML='<tr><td colspan="6">Market Watch refresh failed: '+esc(e.message)+'</td></tr>';
+  toast('Dashboard refresh failed: '+e.message);
+ }
+}
 $('#enter').onclick=async()=>{try{const r=await api('/paper/positions',{method:'POST',body:JSON.stringify({symbol:$('#symbol').value,side:$('#side').value,quantity:Number($('#qty').value),stop_loss:$('#stop').value,target_price:$('#target').value})});toast('Paper fill recorded at '+money(r.entry_price));await load()}catch(e){toast(e.message)}};
 $('#experiment-form').onsubmit=async e=>{e.preventDefault();try{const r=await api('/experiments',{method:'POST',body:JSON.stringify({hypothesis:$('#hypothesis').value,parameters:{proposal:true,min_signal_score:75,max_positions:2},development_period:$('#period').value,experiment_count:Number($('#count').value)})});toast('Research proposal registered: '+r.experiment_id);$('#hypothesis').value='';await loadExperiments()}catch(err){toast(err.message)}};
 $('#kill').onclick=async()=>{if(confirm('Freeze new paper entries? This action is recorded in the local audit journal.'))try{await api('/kill-switch',{method:'POST'});toast('Paper entry kill switch enabled. Reset is intentionally unavailable.')}catch(e){toast(e.message)}};
