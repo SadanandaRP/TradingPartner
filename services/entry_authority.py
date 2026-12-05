@@ -1,0 +1,44 @@
+"""Central fail-closed authority checks for strategy-managed PAPER entries.
+
+This policy never routes broker orders. Insufficient calibration permits only the
+existing Phase-1 paper risk cap; calibration failures and unsafe data block entry.
+"""
+from decimal import Decimal
+from core.database import connect
+from monitoring.data_quality import assess_quality
+from recovery.kill_switch import entries_blocked
+
+BLOCKING_RISK={"CALIBRATION_FAILURE","STALE","REQUIRES_REVIEW","DEGRADED"}
+BLOCKING_HEALTH={"DEGRADED","SUSPENDED","REVIEW_REQUIRED"}
+
+def authorize_paper_entry(*, quote:dict, strategy_health:str="WATCH",
+                          risk_model_status:str="INSUFFICIENT_DATA",
+                          phase:str="PHASE_1_VALIDATION",
+                          instrument_valid:bool=True,
+                          candles_complete:bool=True) -> dict:
+    """Return explicit, auditable gate decisions for a proposed paper entry."""
+    age=quote.get("last_trade_age_seconds",quote.get("quote_age_seconds"))
+    spread=quote.get("spread_pct")
+    quality=assess_quality(
+        age_seconds=age,max_age_seconds=15,
+        timestamp_consistent=age is not None and age>=-5,
+        spread_valid=spread is not None and Decimal(str(spread))>=0 and Decimal(str(spread))<=Decimal("0.08"),
+        volume_valid=int(quote.get("volume") or 0)>0,
+        instrument_valid=instrument_valid,candles_complete=candles_complete)
+    with connect() as db:
+        frozen=entries_blocked(db)
+    gates={
+        "data_quality":{"status":quality["status"],"passed":quality["status"]=="VALID","reasons":quality.get("reasons",[])},
+        "kill_switch":{"status":"BLOCKED" if frozen else "CLEAR","passed":not frozen},
+        "strategy_health":{"status":strategy_health,"passed":strategy_health not in BLOCKING_HEALTH},
+        "risk_model":{"status":risk_model_status,
+            "passed":risk_model_status not in BLOCKING_RISK and phase=="PHASE_1_VALIDATION",
+            "exposure_increase_allowed":risk_model_status=="VALID"},
+        "operating_phase":{"status":phase,"passed":phase=="PHASE_1_VALIDATION"},
+    }
+    failures=[name for name,gate in gates.items() if not gate["passed"]]
+    return {"authorized":not failures,"status":"AUTHORIZED_PHASE_1_PAPER" if not failures else "BLOCKED",
+        "gates":gates,"failed_gates":failures,
+        "risk_cap_pct":"0.50" if not failures else "0",
+        "max_positions":2 if not failures else 0,
+        "live_orders_enabled":False,"broker_data_access":"FYERS_READ_ONLY"}
