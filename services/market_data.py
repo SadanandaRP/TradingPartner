@@ -354,6 +354,33 @@ def attach_market_depth(quote: dict, depth: dict) -> dict:
         "quality_reasons":list(dict.fromkeys(depth_check["quality_reasons"])),
         "entry_rejection_reasons":list(dict.fromkeys(reasons))}
     
+def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[dict]:
+    """Return FYERS quotes enriched with independently verified fresh L2 timestamps.
+
+    Quotes API `tt` cannot establish last-trade freshness. A symbol is marked
+    valid only after its matching Depth API response supplies a fresh `ltt`.
+    Missing, stale, mismatched or unavailable depth remains fail-closed.
+    """
+    rows=fetch_live_quotes(symbols)
+    enriched=[]
+    for quote in rows:
+        if not quote.get("bid") or not quote.get("ask") or not quote.get("ltp"):
+            enriched.append(quote)
+            continue
+        try:
+            depth=fetch_live_depth(quote["fyers_symbol"])
+            enriched.append(attach_market_depth(quote,depth))
+        except (MarketDataUnavailable,ValueError) as exc:
+            reasons=list(quote.get("entry_rejection_reasons",[]))
+            reasons.append("FYERS_DEPTH_VALIDATION_FAILED")
+            enriched.append({**quote,"quote_valid":False,"quote_fresh":False,
+                "entry_eligible":False,"depth_valid":False,
+                "depth_error":str(exc),
+                "quality_reasons":list(dict.fromkeys(list(quote.get("quality_reasons",[]))+["FYERS_DEPTH_VALIDATION_FAILED"])),
+                "entry_rejection_reasons":list(dict.fromkeys(reasons))})
+    return enriched
+
+
 def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterable[str] | None = None) -> dict:
     expected = list(dict.fromkeys(canonical_symbol(s) for s in (expected_symbols or WATCHLIST.keys())))
     rows = quotes or []
