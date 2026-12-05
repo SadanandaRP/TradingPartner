@@ -166,7 +166,7 @@ def score_signal(parts):
         total+=v*D(w)/100
     return total
 
-def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,relative_strength=50,liquidity=50):
+def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,relative_strength=50,liquidity=50,minimum_score=75):
     if len(candles_5m)<40 or len(candles_15m)<30:
         return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS"}
     closes=[dec(c["close"]) for c in candles_5m];e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20);rsi14=rsi(closes,14)
@@ -196,11 +196,11 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         rvol_score=min(D(100),rv[i]/D("1.3")*100)
         pull_score=max(D(0),100-abs(retrace-D(".425"))*400)
         score=score_signal({"regime":regime_score,"relative_strength":relative_strength,"structure":structure_score,"momentum":momentum_score,"rvol":rvol_score,"pullback":pull_score,"liquidity":liquidity})
-        if score<D(75):continue
+        if score<D(minimum_score):continue
         pb={"low":min(dec(x["low"]) for x in pull),"high":max(dec(x["high"]) for x in pull)}
         entry=dec(c["close"])
         levels=stop_and_runway(side,entry,pb,a14[i],tick_size,obstacles,adr_abs,day_range)
         if not levels:continue
         module_scores={"regime":str(regime_score),"relative_strength":str(dec(relative_strength)),"structure":str(structure_score),"momentum":str(momentum_score),"rvol":str(rvol_score),"pullback":str(pull_score),"liquidity":str(dec(liquidity))}
-        results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),"module_scores":module_scores,"entry_reference":str(entry),"stop_loss":str(levels["stop"]),"target_price":str(entry+(levels["one_r"]*min(levels["r_available"],D(10)) if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10)))),"one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),"indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),"rsi14":str(rsi14[i]),"rvol":str(rv[i]),"adx15":str(adx15[-1])},"risk_checks":{"minimum_score":75,"minimum_runway_r":1.8,"trigger_valid":True}})
+        results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),"module_scores":module_scores,"entry_reference":str(entry),"stop_loss":str(levels["stop"]),"target_price":str(entry+(levels["one_r"]*min(levels["r_available"],D(10)) if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10)))),"one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),"indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),"rsi14":str(rsi14[i]),"rvol":str(rv[i]),"adx15":str(adx15[-1])},"risk_checks":{"minimum_score":str(dec(minimum_score)),"minimum_runway_r":1.8,"trigger_valid":True}})
     return results[0] if results else {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_VALID_IMPULSE_PULLBACK_TRIGGER"}
