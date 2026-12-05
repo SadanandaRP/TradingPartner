@@ -246,14 +246,27 @@ def fetch_live_depth(symbol: str) -> dict:
     except Exception as exc:
         raise MarketDataUnavailable("FYERS market-depth request failed.") from exc
     received_at=datetime.now(timezone.utc).timestamp()
-    if not isinstance(response,dict) or response.get("s")!="ok":
-        raise MarketDataUnavailable("FYERS did not return a successful market-depth response.")
+    if not isinstance(response,dict):
+        raise MarketDataUnavailable("FYERS depth response was not a JSON object.")
+    if response.get("s")!="ok":
+        code=response.get("code")
+        message=response.get("message") or response.get("msg") or "No provider message"
+        raise MarketDataUnavailable(
+            f"FYERS depth API rejected {requested}: status={response.get('s')!r}, "
+            f"code={code!r}, message={str(message)[:240]}"
+        )
     payload=response.get("d")
     if not isinstance(payload,dict):
-        raise MarketDataUnavailable("FYERS market-depth response has no symbol map.")
+        raise MarketDataUnavailable(
+            f"FYERS depth response for {requested} has no symbol map "
+            f"(d_type={type(payload).__name__}, code={response.get('code')!r})."
+        )
     book=payload.get(requested)
     if not isinstance(book,dict):
-        raise MarketDataUnavailable("FYERS market-depth response omitted the requested symbol.")
+        returned_symbols=list(payload.keys())[:10]
+        raise MarketDataUnavailable(
+            f"FYERS depth response omitted {requested}; returned_symbols={returned_symbols!r}."
+        )
     bids,asks=book.get("bids"),book.get("ask")
     if not isinstance(bids,list) or not isinstance(asks,list) or not bids or not asks:
         raise MarketDataUnavailable("FYERS returned an incomplete five-level order book.")
@@ -303,7 +316,7 @@ def fetch_live_depth(symbol: str) -> dict:
         "last_trade_timestamp":last_trade,"last_trade_age_seconds":last_trade_age,
         "last_trade_fresh":last_trade_fresh,"depth_timestamp_status":timestamp_status,
         "ltp":book.get("ltp"),
-        "volume":book.get("vol_traded_today", book.get("volume")),
+        "volume":book.get("vol_traded_today", book.get("volume", book.get("v"))),
         "snapshot_received_at":received_at,
         "request_latency_seconds":round(max(0.0,time.monotonic()-started),6),
         "source":"FYERS_DEPTH","depth_valid":True,"depth_fresh":last_trade_fresh,
@@ -433,6 +446,9 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
         "snapshot_age_seconds": row.get("snapshot_age_seconds"),
         "volume": row.get("volume"), "reasons": row.get("quality_reasons", []),
         "entry_rejection_reasons": row.get("entry_rejection_reasons", []),
+        "depth_valid": row.get("depth_valid", False),
+        "depth_timestamp_status": row.get("depth_timestamp_status"),
+        "depth_error": row.get("depth_error"),
     } for row in rows]
     received_symbols = {row.get("fyers_symbol") for row in rows}
     missing = [display_symbol(symbol) for symbol in expected if symbol not in received_symbols]
