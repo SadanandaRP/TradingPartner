@@ -7,26 +7,41 @@ from typing import Iterable
 from services.fyers_connection import get_fyers_client
 
 WATCHLIST = {
-    "RELIANCE": "NSE:RELIANCE-EQ",
-    "HDFCBANK": "NSE:HDFCBANK-EQ",
-    "ICICIBANK": "NSE:ICICIBANK-EQ",
-    "INFY": "NSE:INFY-EQ",
-    "LT": "NSE:LT-EQ",
-    "SBIN": "NSE:SBIN-EQ",
-    "TCS": "NSE:TCS-EQ",
-    "BHARTIARTL": "NSE:BHARTIARTL-EQ",
+    "RELIANCE": "NSE:RELIANCE-EQ", "HDFCBANK": "NSE:HDFCBANK-EQ",
+    "ICICIBANK": "NSE:ICICIBANK-EQ", "INFY": "NSE:INFY-EQ",
+    "LT": "NSE:LT-EQ", "SBIN": "NSE:SBIN-EQ", "TCS": "NSE:TCS-EQ",
+    "BHARTIARTL": "NSE:BHARTIARTL-EQ", "AXISBANK": "NSE:AXISBANK-EQ",
+    "KOTAKBANK": "NSE:KOTAKBANK-EQ", "INDUSINDBK": "NSE:INDUSINDBK-EQ",
+    "BAJFINANCE": "NSE:BAJFINANCE-EQ", "BAJAJFINSV": "NSE:BAJAJFINSV-EQ",
+    "SHRIRAMFIN": "NSE:SHRIRAMFIN-EQ", "MARUTI": "NSE:MARUTI-EQ",
+    "M&M": "NSE:M&M-EQ", "TATAMOTORS": "NSE:TATAMOTORS-EQ",
+    "SUNPHARMA": "NSE:SUNPHARMA-EQ", "DRREDDY": "NSE:DRREDDY-EQ",
+    "CIPLA": "NSE:CIPLA-EQ", "HCLTECH": "NSE:HCLTECH-EQ",
+    "WIPRO": "NSE:WIPRO-EQ", "BEL": "NSE:BEL-EQ", "HAL": "NSE:HAL-EQ",
+    "ITC": "NSE:ITC-EQ",
+}
+SECTOR_MAP = {
+    "RELIANCE":"ENERGY","HDFCBANK":"BANKS","ICICIBANK":"BANKS","SBIN":"BANKS",
+    "AXISBANK":"BANKS","KOTAKBANK":"BANKS","INDUSINDBK":"BANKS",
+    "BAJFINANCE":"FINANCE","BAJAJFINSV":"FINANCE","SHRIRAMFIN":"FINANCE",
+    "LT":"INDUSTRIALS","BEL":"INDUSTRIALS","HAL":"INDUSTRIALS",
+    "MARUTI":"AUTOMOBILES","M&M":"AUTOMOBILES","TATAMOTORS":"AUTOMOBILES",
+    "SUNPHARMA":"PHARMA","DRREDDY":"PHARMA","CIPLA":"PHARMA",
+    "TCS":"IT","INFY":"IT","HCLTECH":"IT","WIPRO":"IT",
+    "BHARTIARTL":"TELECOM","ITC":"FMCG",
 }
 
 class MarketDataUnavailable(RuntimeError):
     pass
 
 def canonical_symbol(symbol: str) -> str:
+    import re
     value = str(symbol or "").strip().upper()
-    if value in WATCHLIST:
-        return WATCHLIST[value]
-    if value in WATCHLIST.values():
-        return value
-    raise ValueError(f"Unsupported FYERS watchlist symbol: {value or '(empty)'}")
+    if value in WATCHLIST:return WATCHLIST[value]
+    if value in WATCHLIST.values():return value
+    if re.fullmatch(r"NSE:[A-Z0-9&_-]+-(?:EQ|INDEX)",value):return value
+    if re.fullmatch(r"[A-Z0-9&_-]+",value):return "NSE:"+value+"-EQ"
+    raise ValueError(f"Invalid NSE symbol: {value or '(empty)'}")
 
 def display_symbol(fyers_symbol: str) -> str:
     return next((name for name, code in WATCHLIST.items() if code == fyers_symbol), fyers_symbol)
