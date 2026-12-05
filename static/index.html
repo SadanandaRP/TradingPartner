@@ -1,1 +1,75 @@
-<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>TradingPartner v21.9</title><link rel='stylesheet' href='/static/styles.css'></head><body><aside><h2>◈ TradingPartner</h2><small>MASTER BLUEPRINT v21.9</small><div class='pill'>● LOCAL DEV · PAPER ONLY</div><nav><a href='#overview'>Overview</a><a href='#scanner'>Market scanner</a><a href='#positions'>Paper positions</a><a href='#governance'>Research governance</a><a href='#health'>System health</a><a href='#release'>Release gates</a><a href='#reports'>Reports & audit</a></nav><p class='muted'>Local operator<br>Restricted session</p></aside><main><header><div><small>MARKET OPERATIONS / PAPER ENVIRONMENT</small><h1>Trading overview</h1></div><button id='kill' class='danger'>Freeze entries</button></header><div class='warning'><b>Simulation environment — no live trading</b><p>Quotes and fills are deterministic demo data. Licensed market data, broker reconciliation and live order routing are not connected.</p></div><section class='panel' id='fyers-panel'><h2>FYERS market data · read-only</h2><p id='fyers-status'>Checking FYERS connection…</p><a class='button' href='/api/fyers/login'>Connect FYERS</a><button id='fyers-refresh' type='button'>Refresh FYERS quotes</button><pre id='fyers-quotes' class='muted'>Not connected. Demo scanner remains separate.</pre><p class='muted'>OAuth token stays in server process memory. Restarting the app requires a new login. Live order placement remains disabled.</p></section><section class='panel performance' id='overview'><div class='performance-heading'><div><h2>Paper trading performance</h2><p>Starting capital: ₹5,000 · Realized results only · FYERS balance is not included</p></div><span class='tag'>PAPER ACCOUNT</span></div><div class='performance-grid'><article class='metric balance'><small>Current balance</small><strong id='paper-balance'>₹5,000.00</strong></article><article class='metric'><small>Net profit / loss</small><strong id='paper-net'>₹0.00</strong></article><article class='metric'><small>Total profit</small><strong id='paper-profit'>₹0.00</strong></article><article class='metric'><small>Total loss</small><strong id='paper-loss'>₹0.00</strong></article><article class='metric'><small>Total trades</small><strong id='paper-trades'>0</strong><p id='paper-trade-split'>0 closed · 0 open</p></article><article class='metric'><small>Win rate</small><strong id='paper-winrate'>0.00%</strong><p>Closed trades only</p></article></div></section><section class='cards status-cards'><article><small>Open positions</small><strong id='open-count'>0</strong><p>Phase 1 limit · 2 slots</p></article><article><small>Strategy health</small><strong>WATCH</strong><p>No automatic risk increase</p></article><article><small>Risk model</small><strong>INSUFFICIENT</strong><p>Historical FHS data unavailable</p></article><article><small>Journal integrity</small><strong id='journal'>Checking</strong><p id='journal-count'>Hash chain</p></article></section><section class='panel' id='scanner'><h2>Market scanner · demo universe <span class='tag'>SIMULATED</span></h2><table><thead><tr><th>Symbol</th><th>Bid</th><th>Ask</th><th>Spread</th><th>Score</th></tr></thead><tbody id='quotes'></tbody></table><p class='muted'>Data quality: DEGRADED · Demo data cannot authorize live entries.</p></section><section class='two'><article class='panel'><h2>Market regime</h2><strong id='regime'>Loading…</strong><p id='regime-reason' class='muted'></p></article><article class='panel' id='health'><h2>System health</h2><div id='health-detail'></div></article></section><section class='panel' id='positions'><h2>Paper execution</h2><div class='form'><label>Symbol<select id='symbol'></select></label><label>Side<select id='side'><option value='LONG'>BUY / LONG</option><option value='SHORT'>SELL / SHORT</option></select></label><label>Quantity<input id='qty' type='number' min='1' max='1000' value='1'></label><label>Stop loss<input id='stop' type='number' step='.05' placeholder='e.g. 1270'></label><label>Target<input id='target' type='number' step='.05' placeholder='e.g. 1310'></label><button id='enter'>Enter paper trade</button></div><table><thead><tr><th>Position</th><th>Side</th><th>Qty</th><th>Entry</th><th>Stop</th><th>Target</th><th>Status</th><th></th></tr></thead><tbody id='positions-body'></tbody></table></section><section class='two' id='governance'><article class='panel'><h2>Research hypothesis registry</h2><form id='experiment-form'><label>Hypothesis<textarea id='hypothesis' required></textarea></label><label>Development period<input id='period' value='2024-01-01 to 2024-12-31'></label><label>Experiment count<input id='count' type='number' min='1' value='1'></label><button>Register proposal</button></form><div id='experiments'></div></article><article class='panel'><h2>Safety status</h2><p class='muted'>Entry authorization is disabled in this build.</p><div id='health-detail-copy'></div></article></section><section class='panel' id='release'><h2>22 release gates <span class='tag red'>NOT APPROVED</span></h2><div id='gates' class='gates'></div></section><section class='panel' id='reports'><h2>Audit exports</h2><a class='button' href='/api/reports/trades.csv'>Download trade ledger CSV</a> <a class='button' href='/api/reports/audit.json'>Download governance + journal JSON</a><p class='muted'>Exports derive from the local paper ledger. Estimated charges are illustrative, not a contract-note calculation.</p></section><footer>TradingPartner v21.9 · PAPER ONLY · Live order placement hard-disabled</footer></main><div id='toast'></div><script src='/static/app.js'></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TradingPartner | Enterprise Control Centre</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<aside class="sidebar">
+  <a class="brand" href="#overview"><span class="brand-mark">T</span><span><b>TradingPartner</b><small>ENTERPRISE CONTROL</small></span></a>
+  <div class="environment"><i></i><span>LOCAL · PAPER ONLY</span></div>
+  <div class="nav-label">WORKSPACE</div>
+  <nav>
+    <a class="active" href="#overview"><span>▦</span> Overview</a>
+    <a href="#markets"><span>◫</span> Markets & scanner</a>
+    <a href="#portfolio"><span>◈</span> Portfolio</a>
+    <a href="#execution"><span>⇄</span> Paper execution</a>
+    <a href="#research"><span>⌘</span> Research lab</a>
+  </nav>
+  <div class="nav-label">GOVERNANCE</div>
+  <nav>
+    <a href="#operations"><span>◉</span> Operations & health</a>
+    <a href="#release"><span>▤</span> Release controls</a>
+    <a href="#audit"><span>⇩</span> Audit & reports</a>
+  </nav>
+  <div class="sidebar-foot"><span class="avatar">OP</span><span>Local operator<small>Restricted session</small></span></div>
+</aside>
+<main>
+<header class="topbar"><div><div class="eyebrow">TRADING OPERATIONS / CONTROL CENTRE</div><h1>Overview</h1><p>Portfolio performance, market conditions and system controls.</p></div><div class="top-actions"><span class="clock-label">INDIA · IST</span><button id="kill" class="danger">Freeze new entries</button></div></header>
+<div class="environment-banner"><div><b>Simulation environment</b><p>Paper trading only. FYERS integration is read-only; dashboard scanner quotes are demo data. No live orders can be placed.</p></div><span class="status-chip">LIVE ORDERS DISABLED</span></div>
+
+<section id="overview" class="section">
+<div class="section-heading"><div><div class="eyebrow">ACCOUNT SNAPSHOT</div><h2>Paper account performance</h2></div><span class="subtle">Realized results · INR · Starting capital ₹5,000</span></div>
+<div class="kpi-grid">
+<article class="kpi primary"><div class="kpi-top"><span>Net liquidation balance</span><span class="kpi-icon">₹</span></div><strong id="paper-balance">₹5,000.00</strong><small>Starting capital + realized net P&amp;L</small></article>
+<article class="kpi"><div class="kpi-top"><span>Net realized P&amp;L</span><span class="kpi-icon">↗</span></div><strong id="paper-net">₹0.00</strong><small>Closed trades only</small></article>
+<article class="kpi"><div class="kpi-top"><span>Gross winning trades</span><span class="kpi-icon">＋</span></div><strong id="paper-profit">₹0.00</strong><small>Total positive net trade results</small></article>
+<article class="kpi"><div class="kpi-top"><span>Gross losing trades</span><span class="kpi-icon">−</span></div><strong id="paper-loss">₹0.00</strong><small>Total negative net trade results</small></article>
+</div>
+<div class="stats-strip">
+<div><span>Closed trades</span><b id="closed-trades">0</b></div><div><span>Open positions</span><b id="open-trades">0</b></div><div><span>Win rate</span><b id="paper-winrate">0.00%</b></div><div><span>Winning / losing</span><b id="win-loss">0 / 0</b></div><div><span>Breakeven</span><b id="breakeven">0</b></div>
+</div>
+</section>
+
+<section id="markets" class="section panel">
+<div class="section-heading"><div><div class="eyebrow">MARKET INTELLIGENCE</div><h2>Market watch</h2></div><span class="status-chip amber">DEMO UNIVERSE</span></div>
+<div class="market-summary"><div><span>Market regime</span><b id="regime">Loading…</b><small id="regime-reason">Waiting for regime service</small></div><div><span>Quote source</span><b>DEMO ONLY</b><small>Not eligible for live execution</small></div><div><span>Data quality</span><b class="negative">DEGRADED</b><small>Licensed feed not connected to scanner</small></div></div>
+<div class="table-wrap"><table><thead><tr><th>INSTRUMENT</th><th>BID</th><th>ASK</th><th>SPREAD</th><th>RESEARCH SCORE</th></tr></thead><tbody id="quotes"><tr><td colspan="5">Loading market watch…</td></tr></tbody></table></div>
+</section>
+
+<section id="portfolio" class="section two-col">
+<article class="panel"><div class="section-heading"><div><div class="eyebrow">EXPOSURE MONITOR</div><h2>Portfolio overview</h2></div><span class="status-chip">PAPER</span></div>
+<div class="portfolio-number"><strong id="portfolio-open">0</strong><span>Open paper positions</span></div><div class="meter"><span id="slot-meter"></span></div><div class="split-line"><span>Phase 1 capacity</span><b id="slot-text">0 / 2 slots</b></div><div class="info-list"><div><span>Account balance</span><b id="portfolio-balance">₹5,000.00</b></div><div><span>Unrealized P&amp;L</span><b>Not calculated</b></div><div><span>Broker reconciliation</span><b class="negative">Not available</b></div></div>
+</article>
+<article class="panel"><div class="section-heading"><div><div class="eyebrow">RISK &amp; GOVERNANCE</div><h2>Control posture</h2></div><span class="status-chip red">RESEARCH ONLY</span></div><div class="control-row"><span>Entry authorization</span><b class="negative">DISABLED</b></div><div class="control-row"><span>Live order routing</span><b class="negative">DISABLED</b></div><div class="control-row"><span>Historical risk model</span><b class="amber-text">INSUFFICIENT DATA</b></div><div class="control-row"><span>Portfolio FHS / bootstrap</span><b class="amber-text">NOT IMPLEMENTED</b></div><div class="control-row"><span>Release approval</span><b class="negative">NOT APPROVED</b></div></article>
+</section>
+
+<section id="execution" class="section panel">
+<div class="section-heading"><div><div class="eyebrow">SIMULATED EXECUTION</div><h2>Paper trading blotter</h2></div><span class="status-chip">MAX 2 OPEN SLOTS</span></div>
+<div class="trade-form"><label>Instrument<select id="symbol"></select></label><label>Direction<select id="side"><option value="LONG">BUY / LONG</option><option value="SHORT">SELL / SHORT</option></select></label><label>Quantity<input id="qty" type="number" min="1" max="1000" value="1"></label><label>Stop loss<input id="stop" type="number" step=".05" placeholder="Stop price"></label><label>Target<input id="target" type="number" step=".05" placeholder="Target price"></label><button id="enter">Record paper trade</button></div>
+<div class="table-wrap"><table><thead><tr><th>POSITION ID</th><th>SYMBOL</th><th>SIDE</th><th>QTY</th><th>ENTRY</th><th>STOP</th><th>TARGET</th><th>STATUS</th><th>ACTION</th></tr></thead><tbody id="positions-body"><tr><td colspan="9">No positions loaded.</td></tr></tbody></table></div>
+</section>
+
+<section id="operations" class="section two-col">
+<article class="panel"><div class="section-heading"><div><div class="eyebrow">PLATFORM OBSERVABILITY</div><h2>System health</h2></div><span class="status-chip">LOCAL INSTANCE</span></div><div id="health-detail" class="health-grid">Checking services…</div></article>
+<article class="panel"><div class="section-heading"><div><div class="eyebrow">INTEGRITY MONITOR</div><h2>Journal verification</h2></div></div><div class="integrity"><strong id="journal">CHECKING</strong><span id="journal-count">Hash-chain verification pending</span></div><p class="muted">Append-only local journal integrity check. This is not an independent external audit.</p><hr><div class="control-row"><span>FYERS connection</span><b id="fyers-status">Checking…</b></div><div class="button-row"><a class="button secondary" href="/api/fyers/login">Connect FYERS</a><button id="fyers-refresh" class="secondary">Refresh read-only quotes</button></div><pre id="fyers-quotes" class="data-output">No FYERS quote request made.</pre></article>
+</section>
+
+<section id="research" class="section panel"><div class="section-heading"><div><div class="eyebrow">STRATEGY DEVELOPMENT</div><h2>Research hypothesis registry</h2></div><span class="status-chip">PROPOSALS ONLY</span></div><form id="experiment-form" class="research-form"><label class="wide">Hypothesis<textarea id="hypothesis" required placeholder="Describe the testable market hypothesis…"></textarea></label><label>Development period<input id="period" value="2024-01-01 to 2024-12-31"></label><label>Experiment count<input id="count" type="number" min="1" value="1"></label><button>Register proposal</button></form><div id="experiments" class="experiment-list"></div></section>
+
+<section id="release" class="section panel"><div class="section-heading"><div><div class="eyebrow">PRODUCTION READINESS</div><h2>Release evidence gates</h2></div><span class="status-chip red">NOT APPROVED</span></div><p class="muted">A gate can pass only with independently verifiable evidence. Code presence or a passing unit test does not establish production readiness.</p><div id="gates" class="gate-grid"></div></section>
+<section id="audit" class="section panel"><div class="section-heading"><div><div class="eyebrow">RECORDS &amp; TRACEABILITY</div><h2>Audit exports</h2></div></div><div class="button-row"><a class="button" href="/api/reports/trades.csv">Export trade ledger CSV</a><a class="button secondary" href="/api/reports/audit.json">Export governance &amp; journal JSON</a></div><p class="muted">Local paper-ledger exports. Estimated costs are illustrative, not contract-note charges.</p></section>
+<footer>TradingPartner Enterprise Control Centre · LOCAL_DEV_ONLY · PAPER / RESEARCH · Live order placement hard-disabled</footer>
+</main><div id="toast" role="status"></div><script src="/static/app.js"></script>
+</body></html>
