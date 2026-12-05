@@ -284,3 +284,18 @@ def test_guardian_peak_r_is_net_of_executable_fees_for_both_sides():
     assert long_r<short_r
     assert long_r<Decimal("1.55")
     assert long_cost>short_cost>0
+
+def test_journal_rejects_backwards_utc_timestamps(tmp_path,monkeypatch):
+    from datetime import datetime,timezone,timedelta
+    from core.journal import append_event_in_transaction,verify_chain
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"journal-monotonic.db")})())
+    initialize_database()
+    first=datetime(2026,12,7,10,0,tzinfo=timezone.utc)
+    with connect() as db:
+        append_event_in_transaction(db,"FIRST",{},created_at=first)
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        with pytest.raises(ValueError,match="monotonic"):
+            append_event_in_transaction(db,"BACKDATED",{},created_at=first-timedelta(seconds=1))
+        db.rollback()
+    assert verify_chain()["valid"] is True
