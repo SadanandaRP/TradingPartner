@@ -8,16 +8,24 @@ from services.paper_performance import paper_performance
 IST=ZoneInfo("Asia/Kolkata")
 def daily_paper_stats(now=None):
     current=(now or datetime.now(timezone.utc)).astimezone(IST)
-    start=datetime.combine(current.date(),datetime.min.time(),tzinfo=IST).astimezone(timezone.utc).isoformat()
-    end=datetime.combine(current.date(),datetime.max.time(),tzinfo=IST).astimezone(timezone.utc).isoformat()
     try:
         with connect() as db:
-            rows=db.execute("SELECT net_pnl,closed_at FROM positions WHERE status='CLOSED' AND closed_at>=? AND closed_at<=? ORDER BY closed_at",(start,end)).fetchall()
+            rows=db.execute("SELECT net_pnl,closed_at FROM positions WHERE status='CLOSED' AND closed_at IS NOT NULL ORDER BY closed_at").fetchall()
     except sqlite3.OperationalError:
         return {"closed_trades":0,"losing_trades":0,"realized_net_pnl":Decimal("0"),"journal_available":False}
-    values=[Decimal(str(r["net_pnl"] or "0")) for r in rows]
-    return {"closed_trades":len(values),"losing_trades":sum(1 for x in values if x<0),
-      "realized_net_pnl":sum(values,Decimal("0")),"journal_available":True}
+    # Parse timestamps and compare in IST; ISO strings with different UTC offsets
+    # cannot safely be compared lexicographically around local midnight.
+    selected=[]
+    for row in rows:
+        try:
+            closed=datetime.fromisoformat(row["closed_at"])
+            if closed.tzinfo is None: closed=closed.replace(tzinfo=timezone.utc)
+            if closed.astimezone(IST).date()==current.date():
+                selected.append(Decimal(str(row["net_pnl"] or "0")))
+        except (TypeError,ValueError):
+            return {"closed_trades":0,"losing_trades":0,"realized_net_pnl":Decimal("0"),"journal_available":False}
+    return {"closed_trades":len(selected),"losing_trades":sum(1 for x in selected if x<0),
+      "realized_net_pnl":sum(selected,Decimal("0")),"journal_available":True}
 
 def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None):
     if equity is not None:eq=Decimal(str(equity))
