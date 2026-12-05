@@ -223,6 +223,9 @@ def test_stale_depth_is_displayable_but_never_entry_eligible(monkeypatch):
 def test_fyers_depth_ignores_empty_zero_quantity_book_slots(monkeypatch):
     import time
     import services.market_data as market_data
+    # Isolate this provider-response test from the preceding same-symbol depth
+    # test; the production cache intentionally reuses valid snapshots for 35s.
+    monkeypatch.setattr(market_data, "_DEPTH_CACHE", {})
     now=int(time.time())
     class FakeFyers:
         def depth(self,data):
