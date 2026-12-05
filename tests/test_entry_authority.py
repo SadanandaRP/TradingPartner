@@ -67,17 +67,11 @@ def test_final_authority_rechecks_exchange_calendar_and_ist_entry_window(isolate
     import services.market_session as market_session
     monkeypatch.setattr(market_session,"load_nse_holidays",
         lambda:{"available":True,"holidays":set(),"path":"test-calendar"})
-    monkeypatch.setattr(market_session,"market_session_status",
-        lambda moment=None, **kwargs: {"calendar_verified":True,"is_trading_day":True,
-            "entry_window_allowed_by_clock":True,"status":"OPEN","session_date":"2026-12-07"})
     inside=datetime(2026,12,7,10,0,tzinfo=ZoneInfo("Asia/Kolkata"))
     outside=datetime(2026,12,7,11,45,tzinfo=ZoneInfo("Asia/Kolkata"))
     kwargs={"quote":valid_quote(),"strategy_health":"HEALTHY",
             "instrument_valid":True,"candles_complete":True}
     allowed=authorize_paper_entry(**kwargs,now=inside)
-    monkeypatch.setattr(market_session,"market_session_status",
-        lambda moment=None, **kwargs: {"calendar_verified":True,"is_trading_day":True,
-            "entry_window_allowed_by_clock":False,"status":"OPEN","session_date":"2026-12-07"})
     blocked=authorize_paper_entry(**kwargs,now=outside)
     assert allowed["gates"]["exchange_session"]["passed"] is True
     assert allowed["gates"]["clock_sync"]["passed"] is True
