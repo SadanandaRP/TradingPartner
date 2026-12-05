@@ -16,7 +16,8 @@ def confirm_regime(raw_regime,session_date,bar_timestamp):
         last_bar=db.execute("SELECT value FROM app_state WHERE key='regime_last_bar'").fetchone()
         n=int(count["value"]) if count else 0
         if not prior_date or prior_date["value"]!=session_date:n=0
-        if old and old["value"]==raw_regime and last_bar and last_bar["value"]!=str(bar_timestamp):n+=1
+        if old and old["value"]==raw_regime:
+            if not last_bar or last_bar["value"]!=str(bar_timestamp):n+=1
         else:n=1
         db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES('regime_candidate',?)",(raw_regime,))
         db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES('regime_confirmations',?)",(str(n),))
