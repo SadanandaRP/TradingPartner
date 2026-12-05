@@ -48,8 +48,11 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
     # point: a scan can finish after its original entry window has closed.
     from services.market_session import market_session_status
     from services.clock_health import get_clock_health
+    from core.journal import verify_chain
     session=market_session_status(now or datetime.now(timezone.utc))
     clock=get_clock_health()
+    journal=verify_chain()
+    journal_ok=journal.get("valid") is True
     clock_ok=clock.get("status")=="VALID"
     session_ok=bool(session.get("calendar_verified") and session.get("is_trading_day")
                     and session.get("entry_window_allowed_by_clock"))
@@ -82,6 +85,8 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
             "reason":None if session_ok else session.get("reason","ENTRY_WINDOW_OR_CALENDAR_NOT_VALID")},
         "clock_sync":{"status":clock.get("status"),"passed":clock_ok,
             "reason":None if clock_ok else clock.get("reason","DUAL_NTP_SYNC_NOT_VERIFIED")},
+        "journal_integrity":{"status":"VALID" if journal_ok else "INVALID","passed":journal_ok,
+            "reason":None if journal_ok else journal.get("reason","JOURNAL_CHAIN_INVALID")},
         "operating_phase":{"status":phase,"passed":phase=="PHASE_1_VALIDATION"},
     }
     failures=[name for name,gate in gates.items() if not gate["passed"]]
