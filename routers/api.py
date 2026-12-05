@@ -221,10 +221,11 @@ def close_trade(pid:str):
  try:
   symbol=canonical_symbol(p['symbol'])
   q=next((x for x in fetch_live_quotes([symbol]) if x['fyers_symbol']==symbol),None)
+  if q:q=attach_market_depth(q,fetch_live_depth(symbol))
  except (MarketDataUnavailable,ValueError) as exc:
   raise HTTPException(503,str(exc))
  if not q or not q.get('quote_valid'):raise HTTPException(409,'A valid live FYERS bid and ask are required to close this paper position.')
- try:return close_position(pid,str(q['bid']),str(q['ask']))
+ try:return close_position(pid,str(q['bid']),str(q['ask']),quote_snapshot=q)
  except Exception as e:raise HTTPException(400,str(e))
 @router.post('/kill-switch')
 def kill():

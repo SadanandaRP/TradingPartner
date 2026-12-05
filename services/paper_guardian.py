@@ -31,6 +31,19 @@ def executable_net_peak_r(side,entry,mark,one_r,quantity,*,fee_rate="0.0005",fix
     friction=(e+m)*fee+fixed/Decimal(qty)
     return max(Decimal(0),(gross-friction)/r),friction
 
+def _close_with_verified_depth(position,quote,reason):
+    from services.market_data import attach_market_depth,fetch_live_depth
+    symbol=position["symbol"]
+    depth=fetch_live_depth(symbol)
+    snapshot=attach_market_depth(quote,depth)
+    if not snapshot.get("depth_valid"):
+        raise ValueError("EXIT_MATCHED_FYERS_DEPTH_UNAVAILABLE")
+    top=snapshot.get("bid_top_qty") if position["side"]=="LONG" else snapshot.get("ask_top_qty")
+    if not isinstance(top,int) or isinstance(top,bool) or top<int(position["quantity"]):
+        raise ValueError("EXIT_TOP_OF_BOOK_DEPTH_INSUFFICIENT")
+    return close_position(position["position_id"],str(snapshot["bid"]),str(snapshot["ask"]),
+        reason=reason,quote_snapshot=snapshot)
+
 def manage_strategy_positions(quotes_by_symbol):
     actions=[]
     with connect() as db:
