@@ -26,6 +26,7 @@ _access_token: str | None = None
 _fyers_client: Any = None
 _connected_at: float | None = None
 _token_expires_at: datetime | None = None
+_token_expiry_monotonic: float | None = None
 _last_error: str | None = None
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -46,6 +47,7 @@ def _expire_token_if_needed(now: datetime | None = None) -> bool:
             _fyers_client = None
             _connected_at = None
             _token_expires_at = None
+            _token_expiry_monotonic = None
             _last_error = "FYERS access token expired; reconnect required."
             return True
     return False
@@ -125,7 +127,7 @@ def fyers_callback(
     code: str | None = Query(default=None),
     message: str | None = Query(default=None),
 ):
-    global _pending_state, _access_token, _fyers_client, _connected_at, _token_expires_at, _last_error
+    global _pending_state, _access_token, _fyers_client, _connected_at, _token_expires_at, _token_expiry_monotonic, _last_error
     if not auth_code:
         # Do not reflect arbitrary provider error text or sensitive query values.
         with _lock:
@@ -166,7 +168,9 @@ def fyers_callback(
             _access_token = token
             _fyers_client = client
             _connected_at = time.time()
-            _token_expires_at = _next_token_expiry()
+            issued_at_ist = datetime.now(IST)
+            _token_expires_at = _next_token_expiry(issued_at_ist)
+            _token_expiry_monotonic = time.monotonic() + (_token_expires_at - issued_at_ist).total_seconds()
             _last_error = None
         return RedirectResponse(url="/?fyers=connected", status_code=303)
     except Exception as exc:
@@ -175,6 +179,7 @@ def fyers_callback(
             _fyers_client = None
             _connected_at = None
             _token_expires_at = None
+            _token_expiry_monotonic = None
             _last_error = type(exc).__name__
         raise HTTPException(
             status_code=502,
