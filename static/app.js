@@ -9,11 +9,13 @@ function money(n){return '₹'+fmt(n)}
 function quoteValue(n){return n===null||n===undefined?'—':fmt(n)}
 function setTone(el,n){el.classList.remove('positive','negative');if(Number(n)>0)el.classList.add('positive');else if(Number(n)<0)el.classList.add('negative')}
 function renderPerformance(p){if(!p)return;
- $('#paper-balance').textContent=money(p.balance);$('#paper-net').textContent=money(p.net_pnl);setTone($('#paper-net'),p.net_pnl);
- $('#paper-profit').textContent=money(p.total_profit);$('#paper-loss').textContent=money(p.total_loss);
- $('#closed-trades').textContent=p.closed_trades??0;$('#open-trades').textContent=p.open_trades??0;
- $('#paper-winrate').textContent=fmt(p.win_rate)+'%';$('#win-loss').textContent=(p.winning_trades??0)+' / '+(p.losing_trades??0);
- $('#breakeven').textContent=p.breakeven_trades??0;$('#portfolio-balance').textContent=money(p.balance);
+ const put=(id,value)=>{const el=$('#'+id);if(el)el.textContent=value};
+ put('paper-balance',money(p.balance));put('paper-net',money(p.net_pnl));
+ const net=$('#paper-net');if(net)setTone(net,p.net_pnl);
+ put('paper-profit',money(p.total_profit));put('paper-loss',money(p.total_loss));
+ put('closed-trades',p.closed_trades??0);put('open-trades',p.open_trades??0);
+ put('paper-winrate',fmt(p.win_rate)+'%');put('win-loss',(p.winning_trades??0)+' / '+(p.losing_trades??0));
+ put('breakeven',p.breakeven_trades??0);put('portfolio-balance',money(p.balance));
 }
 function renderPositions(ps){const open=ps.filter(p=>p.status==='OPEN');$('#portfolio-open').textContent=open.length;$('#slot-text').textContent=open.length+' / 2 slots';$('#slot-meter').style.width=Math.min(100,open.length/2*100)+'%';
  $('#positions-body').innerHTML=ps.length?ps.map(p=>'<tr><td>'+esc(p.position_id)+'</td><td>'+esc(p.symbol||'—')+'</td><td>'+esc(p.side)+'</td><td>'+esc(p.quantity)+'</td><td>'+fmt(p.entry_price)+'</td><td>'+fmt(p.stop_loss)+'</td><td>'+fmt(p.target_price)+'</td><td><span class="status-chip '+(p.status==='OPEN'?'amber':'')+'">'+esc(p.status)+'</span></td><td>'+(p.status==='OPEN'?'<button class="close" data-id="'+esc(p.position_id)+'">Square off</button>':'—')+'</td></tr>').join(''):'<tr><td colspan="9">No paper positions recorded yet.</td></tr>';
@@ -128,61 +130,34 @@ function renderEquityCurve(rows){
  host.innerHTML='<svg viewBox="0 0 690 190" role="img" aria-label="Realized paper equity curve"><line x1="38" y1="162" x2="658" y2="162" class="equity-axis"/><line x1="38" y1="87" x2="658" y2="87" class="equity-gridline"/><polygon points="'+area+'" class="equity-area"/><polyline points="'+line+'" class="equity-line"/><text x="38" y="10" class="equity-label">₹'+fmt(max)+'</text><text x="38" y="184" class="equity-label">₹'+fmt(min)+'</text><text x="658" y="184" text-anchor="end" class="equity-label">'+(points.length-1)+' closed trades</text><circle cx="'+x(points.length-1)+'" cy="'+y(balance)+'" r="4" class="equity-point"/></svg><div class="equity-current"><span>Latest realized ledger balance</span><b>'+money(balance)+'</b><small>'+ordered.length+' closed positions · Max realized drawdown '+fmt(maxDrawdown)+'% · '+(balance>=5000?'+':'')+money(balance-5000)+' vs starting capital</small></div>';
 }
 function renderGoldSnapshot(g,d,gatesData){
- const h=d.health||{},dq=d.data_quality||{},j=d.journal||{};
+ const h=d.health||{},dq=d.data_quality||{},j=d.journal||{},risk=g.risk||{};
  const cards=[
-  ['FYERS market data',dq.source==='FYERS'&&dq.status==='OK'?'VALIDATED':dq.source==='DISCONNECTED'?'DISCONNECTED':'DEGRADED',dq.valid_two_sided_quotes+' / '+dq.symbols_expected+' valid quotes'],
-  ['Clock synchronization',h.clock_sync_status||'NOT VERIFIED','Dual-source NTP health'],
-  ['Journal integrity',j.valid?'VALID':'INVALID',(j.checked??0)+' events verified'],
-  ['Entry controls',g.kill_switch==='ON'?'FROZEN':'NOT AUTHORIZED','Live orders disabled · paper/research only']
+  ['FYERS data',dq.source==='FYERS'&&dq.status==='OK'?'HEALTHY':dq.source==='DISCONNECTED'?'DISCONNECTED':'DEGRADED',(dq.valid_two_sided_quotes??0)+' / '+(dq.symbols_expected??0)+' valid quotes'],
+  ['Clock',h.clock_sync_status||'NOT VERIFIED','Time synchronization'],
+  ['Journal',j.valid?'VALID':'INVALID',(j.checked??0)+' events checked'],
+  ['Entry control',g.kill_switch==='ON'?'FROZEN':'DISABLED','Paper-only · live orders hard-disabled']
  ];
- $('#gold-status').innerHTML=cards.map(c=>'<div class="gold-status-card"><span>'+esc(c[0])+'</span><b class="'+statusTone(c[1])+'">'+esc(c[1])+'</b><small>'+esc(c[2]??'')+'</small></div>').join('');
- const gateRows=(gatesData?.gates||[]).slice(0,12);
- $('#risk-posture').innerHTML=[
+ $('#gold-status').innerHTML=cards.map(c=>'<div class="gold-status-card"><span>'+esc(c[0])+'</span><b class="'+statusTone(c[1])+'">'+esc(c[1])+'</b><small>'+esc(c[2])+'</small></div>').join('');
+ const metrics=[
+  ['Open stop risk',money(risk.active_stop_risk)],
+  ['Global risk remaining',money(risk.global_risk_remaining)],
+  ['Daily loss remaining',money(risk.daily_loss_remaining)],
+  ['Losing trades today',risk.losing_trades_today??'UNKNOWN'],
   ['Risk model',h.risk_model_status||'NOT REPORTED'],
-  ['Strategy health',h.strategy_health||'NOT REPORTED'],
-  ['Entry authorization',h.entries_authorized===true?'AUTHORIZED':'DISABLED'],
-  ['Release status',gatesData?.status||h.release_status||'NOT REPORTED'],
-  ['Kill switch',g.kill_switch||'NOT REPORTED'],
-  ['Market data',dq.status||'NOT REPORTED'],
-  ['Paper equity',money(g.risk?.equity)],
-  ['Open stop risk',money(g.risk?.active_stop_risk)],
-  ['Global risk remaining',money(g.risk?.global_risk_remaining)],
-  ['Daily loss remaining',money(g.risk?.daily_loss_remaining)],
-  ['Losing trades today',g.risk?.losing_trades_today??'UNKNOWN'],
-  ['Risk data quality',g.risk?.risk_data_status||'NOT REPORTED']
- ].map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b class="'+statusTone(x[1])+'">'+esc(x[1])+'</b></div>').join('')+
- (gateRows.length?'<div class="risk-gates">'+gateRows.map(x=>'<div><span>'+esc(x.name||('Gate '+x.gate))+'</span><b class="'+statusTone(x.status)+'">'+esc(x.status)+'</b></div>').join('')+'</div>':'<p class="muted">No release-gate evidence returned.</p>');
- const ev=(g.recent_events||[]).slice().reverse();
- $('#gold-events').innerHTML=ev.length?ev.map(e=>'<div class="gold-event"><i></i><div><b>'+esc(e.event_type||'EVENT')+'</b><small>'+esc(e.created_at||'Timestamp unavailable')+(e.symbol?' · '+esc(e.symbol):'')+(e.position_id?' · '+esc(e.position_id):'')+'</small>'+(e.reason?'<p>'+esc(e.reason)+'</p>':'')+'</div></div>').join(''):'<div class="equity-empty">No journal events are currently available.</div>';
- const alerts=[];
- if(dq.status!=='OK')alerts.push({level:'WARNING',title:'Market data quality degraded',detail:dq.reason||'One or more FYERS quotes are missing or invalid.'});
- if(h.clock_sync_status!=='VALID')alerts.push({level:'CRITICAL',title:'Clock synchronization not verified',detail:'Time-sensitive entry controls should remain fail-closed.'});
- if(!j.valid)alerts.push({level:'CRITICAL',title:'Journal integrity verification failed',detail:'Audit chain requires investigation; do not treat records as verified.'});
- if(g.kill_switch==='ON')alerts.push({level:'WARNING',title:'Paper entries are frozen',detail:'Kill switch is active. This dashboard does not provide an automatic reset.'});
- if(g.risk?.risk_data_status==='INSUFFICIENT_DATA')alerts.push({level:'WARNING',title:'Risk observations incomplete',detail:(g.risk?.risk_data_issues||[]).join(', ')||'Some paper risk inputs are unavailable.'});
- if(gatesData?.status!=='APPROVED')alerts.push({level:'INFO',title:'Release is not approved',detail:'Research and paper-only status remains in force.'});
- if(!alerts.length)alerts.push({level:'INFO',title:'No active dashboard alerts',detail:'This is a local snapshot, not an external alert-delivery or monitoring service.'});
- $('#gold-alerts').innerHTML=alerts.map(a=>'<div class="gold-alert '+a.level.toLowerCase()+'"><span>'+esc(a.level)+'</span><div><b>'+esc(a.title)+'</b><small>'+esc(a.detail)+'</small></div></div>').join('');
- $('#gold-recovery').innerHTML=[
-  ['Entry freeze',g.kill_switch==='ON'?'ACTIVE':'NOT REPORTED'],
-  ['Execution gateway',h.gateway_status||'UNKNOWN'],
-  ['Entry authorization','DISABLED'],
-  ['Audit verification',j.valid?'VALID':'INVALID'],
-  ['Journal events returned',String(g.event_count_returned??0)],
-  ['History truncated',g.event_history_truncated?'YES · older events omitted':'NO · within current fetch window'],
-  ['Automated failover','NOT IMPLEMENTED'],
-  ['External alert delivery','NOT CONFIGURED']
- ].map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b class="'+statusTone(x[1])+'">'+esc(x[1])+'</b></div>').join('');
- const items=[
-  ['FYERS connection',dq.source||'UNKNOWN'],
-  ['Quote quality',dq.status||'UNKNOWN'],
-  ['Clock verification',h.clock_sync_status||'UNKNOWN'],
-  ['Hash-chain journal',j.valid?'VALID':'INVALID'],
-  ['Paper execution gateway',h.gateway_status||'UNKNOWN'],
-  ['Release approval',gatesData?.status||'UNKNOWN'],
-  ['Live order routing','HARD DISABLED']
+  ['Release gate',gatesData?.status||h.release_status||'NOT REPORTED']
  ];
- $('#gold-checklist').innerHTML=items.map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b class="'+(x[1]==='HARD DISABLED'?'good':statusTone(x[1]))+'">'+esc(x[1])+'</b></div>').join('');
+ $('#risk-posture').innerHTML=metrics.map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b>'+esc(x[1])+'</b></div>').join('')+
+  '<p class="chart-footnote">Risk values are paper-ledger estimates. Missing values are not treated as zero.</p>';
+ const ev=(g.recent_events||[]).slice().reverse();
+ $('#gold-events').innerHTML=ev.length?ev.slice(0,8).map(e=>'<div class="gold-event"><i></i><div><b>'+esc(e.event_type||'EVENT')+'</b><small>'+esc(e.created_at||'Timestamp unavailable')+(e.symbol?' · '+esc(e.symbol):'')+(e.position_id?' · '+esc(e.position_id):'')+'</small>'+(e.reason?'<p>'+esc(e.reason)+'</p>':'')+'</div></div>').join(''):'<div class="equity-empty">No journal events recorded yet.</div>';
+ const alerts=[];
+ if(dq.status!=='OK')alerts.push(['WARNING','FYERS market data is not healthy',dq.reason||'Quotes are missing, stale or invalid.']);
+ if(h.clock_sync_status!=='VALID')alerts.push(['CRITICAL','Clock verification is not valid','Time-sensitive entry checks should remain fail-closed.']);
+ if(!j.valid)alerts.push(['CRITICAL','Journal integrity check failed','Do not treat the audit history as verified.']);
+ if(g.kill_switch==='ON')alerts.push(['WARNING','New paper entries are frozen','The kill switch is active.']);
+ if(risk.risk_data_status==='INSUFFICIENT_DATA')alerts.push(['WARNING','Risk data is incomplete',(risk.risk_data_issues||[]).join(', ')||'Some risk inputs are unavailable.']);
+ if(gatesData?.status!=='APPROVED')alerts.push(['INFO','Release is not approved','The application remains restricted to research and paper trading.']);
+ $('#gold-alerts').innerHTML=alerts.length?alerts.map(a=>'<div class="dashboard-alert '+a[0].toLowerCase()+'"><b>'+esc(a[0])+'</b><span>'+esc(a[1])+'</span><small>'+esc(a[2])+'</small></div>').join(''):'<div class="dashboard-clear">No current attention items from the available checks.</div>';
  renderEquityCurve(g.closed_positions||[]);
 }
 async function loadGoldDashboard(){
