@@ -69,7 +69,9 @@ def _wait_for_depth_rate_slot() -> None:
                 wait_for = max(wait_for, _DEPTH_WINDOW_SECONDS - (now - _DEPTH_REQUEST_TIMES[0]) + 0.01)
             if _DEPTH_REQUEST_TIMES:
                 wait_for = max(wait_for, _DEPTH_MIN_INTERVAL_SECONDS - (now - _DEPTH_REQUEST_TIMES[-1]))
-            if wait_for <= 0:
+            # Avoid an infinite retry when floating-point rounding leaves a
+            # sub-microsecond positive remainder that cannot advance monotonic().
+            if wait_for <= 1e-6:
                 _DEPTH_REQUEST_TIMES.append(now)
                 return
         time.sleep(wait_for)
