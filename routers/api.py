@@ -65,7 +65,7 @@ def paper_trade_monitor():
   mark=Decimal(str(q['bid'] if side=='LONG' else q['ask']))
   gross=(mark-entry)*qty if side=='LONG' else (entry-mark)*qty
   costs=(entry+mark)*qty*Decimal('0.0005')+Decimal('40')
-  risk=abs(entry-Decimal(str(p['stop_loss'])))
+  risk=abs(entry-Decimal(str(p.get('initial_stop_loss') or p['stop_loss'])))
   move=(mark-entry) if side=='LONG' else (entry-mark)
   progress=float(move/risk*Decimal('100')) if risk else 0.0
   stop_dist=abs(mark-Decimal(str(p['stop_loss'])))/mark*Decimal('100') if mark else Decimal('0')

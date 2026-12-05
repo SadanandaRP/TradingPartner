@@ -195,3 +195,34 @@ def test_paper_open_rejects_prices_off_instrument_tick(tmp_path,monkeypatch):
     from services.paper_broker import open_position
     with pytest.raises(ValueError,match="tick size"):
         open_position("NSE:ABC-EQ","LONG",1,"99.00","100.00","95.02","110.00",tick_size=".05")
+
+def test_strategy_entry_evidence_is_atomic_with_position_and_fill(tmp_path,monkeypatch):
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"strategy-atomic.db")})())
+    initialize_database()
+    import services.paper_broker as broker
+    original=broker.append_event_in_transaction
+    def fail_strategy_event(db,event_type,payload,**kwargs):
+        if event_type=="STRATEGY_PAPER_ENTRY":
+            raise RuntimeError("strategy evidence write failed")
+        return original(db,event_type,payload,**kwargs)
+    monkeypatch.setattr(broker,"append_event_in_transaction",fail_strategy_event)
+    with pytest.raises(RuntimeError,match="strategy evidence"):
+        broker.open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",
+            strategy_managed=True,entry_metadata={"score":"80","module_scores":{"momentum":"90"}})
+    with connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM positions").fetchone()[0]==0
+        assert db.execute("SELECT COUNT(*) FROM journal").fetchone()[0]==0
+
+def test_strategy_entry_metadata_is_written_in_same_fill_transaction(tmp_path,monkeypatch):
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"strategy-event.db")})())
+    initialize_database()
+    from services.paper_broker import open_position
+    import json
+    pos=open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",
+        strategy_managed=True,entry_metadata={"score":"80","module_scores":{"momentum":"90"}})
+    with connect() as db:
+        events=db.execute("SELECT event_type,payload FROM journal ORDER BY seq").fetchall()
+    assert [x["event_type"] for x in events]==["PAPER_ORDER_FILLED","STRATEGY_PAPER_ENTRY"]
+    payload=json.loads(events[1]["payload"])
+    assert payload["position_id"]==pos["position_id"]
+    assert payload["module_scores"]["momentum"]=="90"

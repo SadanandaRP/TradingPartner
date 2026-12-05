@@ -18,7 +18,8 @@ def _positive_decimal(value, name):
         raise ValueError(f"{name} must be finite and greater than zero")
     return result
 
-def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,session_key=None,tick_size=None):
+def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,session_key=None,
+                  tick_size=None,entry_metadata=None):
     """Create a paper fill only after a final, serialized safety check.
 
     This is deliberately not a broker gateway: it never submits an exchange order.
@@ -39,6 +40,8 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         for name,price in (("bid",bid_d),("ask",ask_d),("entry",entry),("stop",sl),("target",tp)):
             if price % tick != 0:
                 raise ValueError(f"{name} price is not aligned to instrument tick size")
+    if entry_metadata is not None and (not strategy_managed or not isinstance(entry_metadata,dict)):
+        raise ValueError("entry_metadata is only accepted as a strategy-managed dictionary")
     if side=="LONG" and not sl<entry<tp:raise ValueError("LONG requires stop < entry < target")
     if side=="SHORT" and not tp<entry<sl:raise ValueError("SHORT requires target < entry < stop")
     pid="PAPER-"+uuid.uuid4().hex[:10].upper();now=datetime.now(timezone.utc).isoformat()
@@ -67,11 +70,19 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             ev=append_event_in_transaction(db,"PAPER_ORDER_FILLED",{
                 "position_id":pid,"symbol":symbol,"side":side,"qty":qty,"fill":str(entry),
                 "strategy_managed":bool(strategy_managed),"session_key":session_key})
+            strategy_ev=None
+            if strategy_managed:
+                metadata=entry_metadata or {}
+                strategy_payload={"position_id":pid,"symbol":symbol,"side":side,
+                    "quantity":qty,"source":"FYERS","mode":"PAPER"}
+                for field in ("score","module_scores","indicators","risk_checks","runway_r"):
+                    if field in metadata:strategy_payload[field]=metadata[field]
+                strategy_ev=append_event_in_transaction(db,"STRATEGY_PAPER_ENTRY",strategy_payload)
             db.execute("COMMIT")
         except Exception:
             db.execute("ROLLBACK")
             raise
-    return {"position_id":pid,"symbol":symbol,"side":side,"quantity":qty,"entry_price":str(entry),"stop_loss":str(sl),"target_price":str(tp),"status":"OPEN","strategy_managed":bool(strategy_managed),"journal":ev}
+    return {"position_id":pid,"symbol":symbol,"side":side,"quantity":qty,"entry_price":str(entry),"stop_loss":str(sl),"target_price":str(tp),"status":"OPEN","strategy_managed":bool(strategy_managed),"journal":ev,"strategy_journal":strategy_ev}
 
 def close_position(pid,bid,ask,reason="MANUAL"):
     bid_d=_positive_decimal(bid,"bid");ask_d=_positive_decimal(ask,"ask")
