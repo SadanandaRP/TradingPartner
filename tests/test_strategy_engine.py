@@ -104,3 +104,8 @@ def test_candle_conviction_spread_score_is_bounded_and_directional():
         {"open":"102","high":"103","low":"100","close":"100.2"},"0.02")
     assert 0<=long_score<=100 and 0<=short_score<=100
     assert long_score>50 and short_score>50
+
+def test_targets_are_rounded_conservatively_to_instrument_tick():
+    from services.strategy_engine import round_target_to_tick
+    assert round_target_to_tick("101.03",".05","LONG")==Decimal("101.00")
+    assert round_target_to_tick("98.97",".05","SHORT")==Decimal("99.00")
