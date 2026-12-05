@@ -47,7 +47,10 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
     # Recheck the exchange calendar and entry window at the final authorization
     # point: a scan can finish after its original entry window has closed.
     from services.market_session import market_session_status
+    from services.clock_health import get_clock_health
     session=market_session_status(now or datetime.now(timezone.utc))
+    clock=get_clock_health()
+    clock_ok=clock.get("status")=="VALID"
     session_ok=bool(session.get("calendar_verified") and session.get("is_trading_day")
                     and session.get("entry_window_allowed_by_clock"))
     bid_depth=quote.get("bid_depth_qty")
@@ -70,11 +73,13 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
             "reason":None if risk_model_status=="VALID" else "NO_VERIFIED_FHS_OR_PHASE_1_FALLBACK"},
         "exchange_session":{"status":session.get("status"),"session_date":session.get("session_date"),"passed":session_ok,
             "reason":None if session_ok else session.get("reason","ENTRY_WINDOW_OR_CALENDAR_NOT_VALID")},
+        "clock_sync":{"status":clock.get("status"),"passed":clock_ok,
+            "reason":None if clock_ok else clock.get("reason","DUAL_NTP_SYNC_NOT_VERIFIED")},
         "operating_phase":{"status":phase,"passed":phase=="PHASE_1_VALIDATION"},
     }
     failures=[name for name,gate in gates.items() if not gate["passed"]]
     return {"authorized":not failures,"status":"AUTHORIZED_PHASE_1_PAPER" if not failures else "BLOCKED",
-        "gates":gates,"failed_gates":failures,
+        "gates":gates,"failed_gates":failures,"clock_health":clock,
         "risk_cap_pct":"0.50" if not failures else "0",
         "max_positions":2 if not failures else 0,
         "live_orders_enabled":False,"broker_data_access":"FYERS_READ_ONLY","entry_kind":entry_kind}
