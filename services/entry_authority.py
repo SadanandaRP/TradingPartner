@@ -49,8 +49,8 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
     from services.market_session import market_session_status
     from services.clock_health import get_clock_health
     from core.journal import verify_chain
-    session=market_session_status(now or datetime.now(timezone.utc))
     clock=get_clock_health()
+    session=market_session_status(now or datetime.now(timezone.utc),clock_report=clock)
     journal=verify_chain()
     journal_ok=journal.get("valid") is True
     clock_ok=clock.get("status")=="VALID"
