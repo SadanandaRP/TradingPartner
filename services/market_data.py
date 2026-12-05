@@ -102,7 +102,7 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
     # response does NOT prove that its market values are current. Use last-trade
     # age as the conservative market-data freshness proxy and retain response
     # receipt age separately for diagnostics.
-    snapshot_time = received_at
+    snapshot_time = received_at if received_at is not None else timestamp
     snapshot_age = quote_age_seconds(snapshot_time, now=now)
     last_trade_age = quote_age_seconds(timestamp, now=now)
     age = last_trade_age
