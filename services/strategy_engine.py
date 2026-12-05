@@ -74,13 +74,10 @@ def adx(candles,period=14):
     return out
 
 def vwap(candles):
-    from datetime import datetime,timezone
-    from zoneinfo import ZoneInfo
-    ist=ZoneInfo("Asia/Kolkata")
     pv=vol=D(0);out=[];session=None
     for c in candles:
         ts=c.get("timestamp")
-        day=datetime.fromtimestamp(int(ts),timezone.utc).astimezone(ist).date() if ts is not None else session
+        day=epoch_ist_date(ts) if ts is not None else session
         if session is not None and day!=session:pv=vol=D(0)
         session=day
         typical=(dec(c["high"])+dec(c["low"])+dec(c["close"]))/3

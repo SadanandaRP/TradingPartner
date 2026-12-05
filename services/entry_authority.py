@@ -4,6 +4,7 @@ This policy never routes broker orders. Insufficient calibration permits only th
 existing Phase-1 paper risk cap; calibration failures and unsafe data block entry.
 """
 from decimal import Decimal
+from datetime import datetime, timezone
 from core.database import connect
 from monitoring.data_quality import assess_quality
 from recovery.kill_switch import entries_blocked
@@ -14,8 +15,9 @@ BLOCKING_HEALTH={"DEGRADED","SUSPENDED","REVIEW_REQUIRED"}
 def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                           risk_model_status:str="INSUFFICIENT_DATA",
                           phase:str="PHASE_1_VALIDATION",
-                          instrument_valid:bool=True,
-                          candles_complete:bool=True) -> dict:
+                          instrument_valid:bool=False,
+                          candles_complete:bool=False,
+                          now:datetime|None=None) -> dict:
     """Return explicit, auditable gate decisions for a proposed paper entry."""
     health_decision=None
     if strategy_health is None:
@@ -35,6 +37,12 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         instrument_valid=instrument_valid,candles_complete=candles_complete)
     with connect() as db:
         frozen=entries_blocked(db)
+    # Recheck the exchange calendar and entry window at the final authorization
+    # point: a scan can finish after its original entry window has closed.
+    from services.market_session import market_session_status
+    session=market_session_status(now or datetime.now(timezone.utc))
+    session_ok=bool(session.get("calendar_verified") and session.get("is_trading_day")
+                    and session.get("entry_window_allowed_by_clock"))
     bid_depth=quote.get("bid_depth_qty")
     ask_depth=quote.get("ask_depth_qty")
     depth_valid=(isinstance(bid_depth,int) and not isinstance(bid_depth,bool) and bid_depth>0
@@ -50,6 +58,8 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         "risk_model":{"status":risk_model_status,
             "passed":risk_model_status in {"VALID","INSUFFICIENT_DATA"} and phase=="PHASE_1_VALIDATION",
             "exposure_increase_allowed":risk_model_status=="VALID"},
+        "exchange_session":{"status":session.get("status"),"passed":session_ok,
+            "reason":None if session_ok else session.get("reason","ENTRY_WINDOW_OR_CALENDAR_NOT_VALID")},
         "operating_phase":{"status":phase,"passed":phase=="PHASE_1_VALIDATION"},
     }
     failures=[name for name,gate in gates.items() if not gate["passed"]]

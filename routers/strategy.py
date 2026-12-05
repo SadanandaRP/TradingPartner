@@ -100,7 +100,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         quotes=fetch_live_quotes(requested)
         quote_map={q["symbol"]:q for q in quotes}
         index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",45)
-        index_daily=[x for x in index_daily_raw if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()]
+        index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
     except (MarketDataUnavailable,ValueError) as exc:
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[]
@@ -185,7 +185,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             m5=ctx["m5"]
             m15=_completed(fetch_history(symbol,"15",30),15,now)
             today=[x for x in m5 if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()==local.date()]
-            completed_days=sorted({datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date().isoformat() for x in m5
+            completed_days=sorted({epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat() for x in m5
                 if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()})
             counts={}
             for x in m5:

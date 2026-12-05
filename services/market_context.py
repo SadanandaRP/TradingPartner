@@ -1,6 +1,6 @@
 """Point-in-time market context calculations; no external or synthetic data."""
 from decimal import Decimal
-from datetime import datetime,time,timezone
+from datetime import time
 from services.strategy_engine import ema,dec,atr,adx
 from core.time_utils import epoch_ist_date,epoch_datetime,IST
 
@@ -88,7 +88,7 @@ def market_regime(index_5m,index_15m,vix_value,breadth_advancers,breadth_decline
         today15=[x for x in index_15m if epoch_ist_date(x["timestamp"])==session_date]
         today5=[x for x in index_5m if epoch_ist_date(x["timestamp"])==session_date]
         stamps15=[int(x["timestamp"]) for x in today15]
-        first15=datetime.fromtimestamp(stamps15[0],timezone.utc).astimezone(IST)
+        first15=epoch_datetime(stamps15[0]).astimezone(IST)
     except (KeyError,IndexError,TypeError,ValueError,OverflowError):
         return blocked("INVALID_INDEX_CANDLE_TIMESTAMP")
     if len(today15)<1 or not today5:
@@ -99,7 +99,7 @@ def market_regime(index_5m,index_15m,vix_value,breadth_advancers,breadth_decline
         return blocked("GAP_IN_CURRENT_SESSION_15M_CANDLES")
     try:
         stamps5=[int(x["timestamp"]) for x in today5]
-        first5=datetime.fromtimestamp(stamps5[0],timezone.utc).astimezone(IST)
+        first5=epoch_datetime(stamps5[0]).astimezone(IST)
         if first5.time().replace(tzinfo=None)!=time(9,15):
             return blocked("MISSING_FIRST_5M_SESSION_CANDLE")
         if any(b-a!=300 for a,b in zip(stamps5,stamps5[1:])):

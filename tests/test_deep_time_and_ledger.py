@@ -110,3 +110,10 @@ def test_daily_risk_clock_rejects_naive_datetime():
     from services.risk import daily_paper_stats
     with pytest.raises(ValueError,match="timezone-aware"):
         daily_paper_stats(datetime(2026,12,7,10,0))
+
+def test_vwap_normalizes_epoch_millisecond_timestamps():
+    from services.strategy_engine import vwap
+    start=int(datetime(2026,12,7,9,15,tzinfo=IST).timestamp())
+    seconds=[_bar(start+i*300,100+i) for i in range(2)]
+    millis=[{**row,"timestamp":row["timestamp"]*1000} for row in seconds]
+    assert vwap(seconds)==vwap(millis)
