@@ -26,7 +26,7 @@ class Experiment(BaseModel):
 
 def _quotes_or_empty():
  try:
-  rows=fetch_live_quotes_with_depth()
+  rows=fetch_live_quotes()
   return rows,quality_report(rows)
  except (MarketDataUnavailable,ValueError) as exc:
   return [],quality_report([])|{"reason":str(exc)}
