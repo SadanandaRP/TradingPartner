@@ -18,9 +18,9 @@ def test_composite_and_deterministic_ranking():
 
 def test_instrument_master_rejects_duplicate_symbols():
     from services.scanner import validate_instrument_master
-    csv=("symbol,exch,segment,instrument_type,tick_size,min_lot_size,isin,company_name\\n"
-         "RELIANCE,NSE,NSE_CM,EQUITY,0.05,1,INE002A01018,Reliance\\n"
-         "RELIANCE,NSE,NSE_CM,EQUITY,0.05,1,INE002A01018,Reliance\\n")
+    csv=("symbol,exch,segment,instrument_type,tick_size,min_lot_size,isin,company_name\n"
+         "RELIANCE,NSE,NSE_CM,EQUITY,0.05,1,INE002A01018,Reliance\n"
+         "RELIANCE,NSE,NSE_CM,EQUITY,0.05,1,INE002A01018,Reliance\n")
     result=validate_instrument_master(csv.encode(),session_date="2026-12-07",
         rolling_20_session_baseline=2)
     assert result["valid"] is False
@@ -30,8 +30,8 @@ def test_instrument_master_file_must_be_refreshed_on_session_date(tmp_path,monke
     import os,time
     from services.scanner import load_instrument_tick_sizes
     path=tmp_path/"master.csv"
-    path.write_text("symbol,exch,segment,instrument_type,tick_size,min_lot_size,isin,company_name\\n"
-        "RELIANCE,NSE,NSE_CM,EQUITY,0.05,1,INE002A01018,Reliance\\n",encoding="utf-8")
+    path.write_text("symbol,exch,segment,instrument_type,tick_size,min_lot_size,isin,company_name\n"
+        "RELIANCE,NSE,NSE_CM,EQUITY,0.05,1,INE002A01018,Reliance\n",encoding="utf-8")
     monkeypatch.setenv("FYERS_INSTRUMENT_MASTER_FILE",str(path))
     monkeypatch.setenv("NSE_ACTIVE_EQUITY_BASELINE","1")
     os.utime(path,(time.time()-86400,time.time()-86400))
