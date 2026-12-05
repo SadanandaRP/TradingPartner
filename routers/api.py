@@ -124,7 +124,7 @@ def strategy_analytics():
         return [{"name":k,**v,"win_rate":round(v["wins"]/(v["wins"]+v["losses"])*100,2) if v["wins"]+v["losses"] else 0} for k,v in sorted(groups.items())]
     winners=[t for t in strategy_trades if t["outcome"]=="WIN"];losers=[t for t in strategy_trades if t["outcome"]=="LOSS"]
     gross_wins=sum(t["net_pnl"] for t in winners);gross_losses=abs(sum(t["net_pnl"] for t in losers))
-    net_total=sum(t["net_pnl"] for t in enriched)
+    net_total=sum(t["net_pnl"] for t in strategy_trades)
     return {"trade_count":len(strategy_trades),"audit_trade_count":len(enriched),"excluded_trade_count":len(excluded_trades),"realized_net_pnl":round(net_total,2),
       "expectancy_per_trade":round(net_total/len(strategy_trades),2) if strategy_trades else 0,
       "profit_factor":round(gross_wins/gross_losses,3) if gross_losses else (None if not gross_wins else "INF"),
