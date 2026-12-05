@@ -129,3 +129,10 @@ def test_scanner_bar_freshness_rejects_a_full_old_interval():
     # Candle ends at 09:20; it is fresh at 09:20:30 but too old at 09:22.
     assert _bar_feed_fresh(bars,5,datetime(2026,12,7,9,20,30,tzinfo=IST),60)
     assert not _bar_feed_fresh(bars,5,datetime(2026,12,7,9,22,tzinfo=IST),60)
+
+def test_previous_nse_session_skips_weekends_and_holidays():
+    from datetime import date
+    from services.exchange_calendar import previous_nse_session
+    # Monday after a Friday exchange holiday and the weekend.
+    assert previous_nse_session(date(2026,12,7),{"2026-12-04"})==date(2026,12,3)
+    assert previous_nse_session(date(2026,12,8),set())==date(2026,12,7)

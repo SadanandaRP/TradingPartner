@@ -9,7 +9,7 @@ from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetc
 from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime,time_of_day_relative_volume
 from services.scanner import rank_candidates
-from services.exchange_calendar import load_nse_holidays
+from services.exchange_calendar import load_nse_holidays, previous_nse_session
 from services.scanner import validate_trailing_20_sessions,load_instrument_tick_sizes
 from services.regime_guard import confirm_regime
 from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date, normalize_epoch_seconds
@@ -88,6 +88,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"BLOCKED","reason":"INSTRUMENT_MASTER_SYMBOLS_MISSING","symbols":missing_ticks,"entry_authorized":False,"signals":[]}
     if not policy["new_entries_allowed_by_clock"]:
         return {"status":"OBSERVE_ONLY","reason":policy["activity"],"source":"FYERS","signals":[]}
+    expected_previous_session=previous_nse_session(local.date(),calendar["holidays"])
     try:
         index5=_completed(fetch_history("NSE:NIFTY50-INDEX","5",20),5,now)
         index15=_completed(fetch_history("NSE:NIFTY50-INDEX","15",30),15,now)
@@ -101,6 +102,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         quote_map={q["symbol"]:q for q in quotes}
         index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",45)
         index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
+        if not index_daily or epoch_ist_date(index_daily[-1]["timestamp"])!=expected_previous_session:
+            raise ValueError("STALE_OR_MISSING_INDEX_DAILY_CANDLE")
     except (MarketDataUnavailable,ValueError) as exc:
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[]
@@ -108,7 +111,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         try:
             daily_raw=fetch_history(symbol,"D",45)
             daily=[x for x in daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
-            if len(daily)<21:continue
+            if len(daily)<21 or epoch_ist_date(daily[-1]["timestamp"])!=expected_previous_session:continue
             daily_by_symbol[symbol]=daily
             quote=quote_map.get(symbol)
             previous_close=float(daily[-1]["close"])

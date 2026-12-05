@@ -1,6 +1,6 @@
 """Exchange calendar loader. Missing or malformed holiday data blocks new entries."""
 import json,os
-from datetime import date,datetime
+from datetime import date,datetime,timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
 
@@ -19,3 +19,13 @@ def load_nse_holidays():
         return {"available":True,"reason":None,"holidays":holidays,"path":str(p)}
     except Exception:
         return {"available":False,"reason":"NSE_HOLIDAY_FILE_INVALID","holidays":set(),"path":str(p)}
+
+
+def previous_nse_session(session_date: date, holidays: set[str]) -> date:
+    """Return the immediately preceding NSE weekday not present in the verified holiday set."""
+    if not isinstance(session_date,date):
+        raise ValueError("session_date must be a date")
+    cursor=session_date-timedelta(days=1)
+    while cursor.weekday()>=5 or cursor.isoformat() in holidays:
+        cursor-=timedelta(days=1)
+    return cursor
