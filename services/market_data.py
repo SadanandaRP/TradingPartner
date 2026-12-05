@@ -46,6 +46,14 @@ def canonical_symbol(symbol: str) -> str:
 def display_symbol(fyers_symbol: str) -> str:
     return next((name for name, code in WATCHLIST.items() if code == fyers_symbol), fyers_symbol)
 
+def quote_is_fresh(timestamp, *, max_age_seconds=15) -> bool:
+    try:
+        ts=float(timestamp)
+        age=datetime.now(timezone.utc).timestamp()-ts
+        return -5 <= age <= max_age_seconds
+    except (TypeError,ValueError):
+        return False
+
 def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     client = get_fyers_client()
     if client is None:
@@ -77,6 +85,8 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
         except (TypeError, ValueError):
             continue
         spread = ((ask - bid) / ((ask + bid) / 2) * 100) if bid > 0 and ask > 0 and ask >= bid else None
+        timestamp = values.get("tt")
+        fresh = quote_is_fresh(timestamp)
         rows.append({
             "symbol": display_symbol(symbol),
             "fyers_symbol": symbol,
@@ -91,10 +101,11 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
             "high": values.get("high_price"),
             "low": values.get("low_price"),
             "previous_close": values.get("prev_close_price"),
-            "timestamp": values.get("tt"),
+            "timestamp": timestamp,
+            "quote_fresh": fresh,
             "score": None,
             "source": "FYERS",
-            "quote_valid": bool(bid > 0 and ask > 0 and ask >= bid),
+            "quote_valid": bool(bid > 0 and ask > 0 and ask >= bid and fresh),
         })
     return rows
 
