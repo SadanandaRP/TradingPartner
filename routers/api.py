@@ -48,8 +48,7 @@ def paper_trade_monitor():
    for q in fetch_live_quotes(valid_symbols): quote_map[q['symbol']]=q
   except (MarketDataUnavailable,ValueError) as exc:
    unavailable=[{"position_id":p["position_id"],"symbol":p["symbol"],"reason":str(exc)} for p in opened]
- from services.paper_guardian import manage_strategy_positions
- management_actions=manage_strategy_positions(quote_map) if quote_map else []
+ management_actions=[]
  opened=[p for p in positions() if p['status']=='OPEN']
  result=[]
  for p in opened:
