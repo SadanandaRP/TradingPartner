@@ -1,6 +1,7 @@
 """Persisted, fail-closed paper trade guardian for strategy-managed positions."""
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
 from datetime import datetime,timezone
+from services.clock_health import get_clock_health
 from core.database import connect
 from core.journal import append_event_in_transaction
 from services.paper_broker import close_position
@@ -59,6 +60,9 @@ def manage_strategy_positions(quotes_by_symbol):
             candidate=stop
         improves=candidate>stop if side=="LONG" else candidate<stop
         tightened_stop_hit=(mark<=candidate if side=="LONG" else mark>=candidate) if improves else False
+        if (not clock_ok or timestamp_error) and not (stop_hit or target_hit or tightened_stop_hit):
+            actions.append({"position_id":p["position_id"],"action":"TIME_BASED_EXIT_UNAVAILABLE",
+                "reason":"CLOCK_SYNC_UNVERIFIED" if not clock_ok else "OPENED_AT_TIMESTAMP_INVALID"})
         if stop_hit or target_hit or tightened_stop_hit or eod_freeze or prior_session:
             reason="AUTO_STOP" if stop_hit or tightened_stop_hit else "AUTO_TARGET" if target_hit else "RECOVERY_PRIOR_SESSION" if prior_session else "EOD_SQUARE_OFF"
             result=close_position(p["position_id"],str(q["bid"]),str(q["ask"]),reason)
