@@ -86,6 +86,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         try:
             daily_raw=fetch_history(symbol,"D",45)
             daily=[x for x in daily_raw if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()]
+            if len(daily)<21:continue
             daily_by_symbol[symbol]=daily
             if len(daily)>=2:
                 if float(daily[-1]["close"])>float(daily[-2]["close"]):breadth_up+=1
