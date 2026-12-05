@@ -275,6 +275,8 @@ def test_guardian_peak_r_is_net_of_executable_fees_for_both_sides():
     from services.paper_guardian import executable_net_peak_r
     long_r,long_cost=executable_net_peak_r("LONG","100","102","1",100)
     short_r,short_cost=executable_net_peak_r("SHORT","100","98","1",100)
-    assert long_r==short_r
+    assert long_r==Decimal("1.4990")
+    assert short_r==Decimal("1.5010")
+    assert long_r<short_r
     assert long_r<Decimal("1.55")
-    assert long_cost>0 and short_cost>0
+    assert long_cost>short_cost>0
