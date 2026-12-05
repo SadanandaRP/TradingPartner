@@ -110,3 +110,14 @@ def test_daily_risk_clock_rejects_naive_datetime():
     from services.risk import daily_paper_stats
     with pytest.raises(ValueError,match="timezone-aware"):
         daily_paper_stats(datetime(2026,12,7,10,0))
+
+def test_market_intelligence_helpers_accept_epoch_milliseconds():
+    from services.market_intelligence import _completed_intraday, _completed_daily
+    from datetime import date
+    start=int(datetime(2026,12,7,9,15,tzinfo=IST).timestamp())
+    intraday={"timestamp":start*1000,"open":"100","high":"101","low":"99","close":"100","volume":"10"}
+    now=datetime(2026,12,7,9,20,tzinfo=IST)
+    assert _completed_intraday([intraday],5,now)==[intraday]
+    daily={"timestamp":start*1000,"open":"100","high":"101","low":"99","close":"100","volume":"10"}
+    assert _completed_daily([daily],date(2026,12,7),False)==[]
+    assert _completed_daily([daily],date(2026,12,7),True)==[daily]

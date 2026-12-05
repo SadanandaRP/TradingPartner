@@ -53,3 +53,30 @@ def test_explicit_health_label_cannot_bypass_verified_health_decision(isolated_d
     result=authorize_paper_entry(quote=valid_quote(),strategy_health="HEALTHY")
     assert result["authorized"] is False
     assert "strategy_health" in result["failed_gates"]
+
+def test_final_authority_rechecks_exchange_calendar_and_ist_entry_window(isolated_db,monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import services.market_session as market_session
+    monkeypatch.setattr(market_session,"load_nse_holidays",
+        lambda:{"available":True,"holidays":set(),"path":"test-calendar"})
+    inside=datetime(2026,12,7,10,0,tzinfo=ZoneInfo("Asia/Kolkata"))
+    outside=datetime(2026,12,7,11,45,tzinfo=ZoneInfo("Asia/Kolkata"))
+    kwargs={"quote":valid_quote(),"strategy_health":"HEALTHY",
+            "instrument_valid":True,"candles_complete":True}
+    allowed=authorize_paper_entry(**kwargs,now=inside)
+    blocked=authorize_paper_entry(**kwargs,now=outside)
+    assert allowed["gates"]["exchange_session"]["passed"] is True
+    assert blocked["gates"]["exchange_session"]["passed"] is False
+
+def test_final_authority_blocks_verified_nse_holiday(isolated_db,monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import services.market_session as market_session
+    holiday="2026-12-07"
+    monkeypatch.setattr(market_session,"load_nse_holidays",
+        lambda:{"available":True,"holidays":{holiday},"path":"test-calendar"})
+    result=authorize_paper_entry(quote=valid_quote(),strategy_health="HEALTHY",
+        instrument_valid=True,candles_complete=True,
+        now=datetime(2026,12,7,10,0,tzinfo=ZoneInfo("Asia/Kolkata")))
+    assert result["gates"]["exchange_session"]["passed"] is False
