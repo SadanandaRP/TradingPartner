@@ -47,11 +47,11 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
         target=Decimal(str(target_price))
         reward=(target-e) if target>e else (e-target)
         rr=reward/abs(e-sl) if e!=sl else Decimal("0")
-        if rr<Decimal("1.80"):reasons.append("MINIMUM_1_8R_REWARD")
+        if rr<Decimal("2.00"):reasons.append("MINIMUM_2R_REWARD")
     daily=daily_paper_stats(now)
     if not daily.get("journal_available",False):reasons.append("DATABASE_UNAVAILABLE")
     daily_cap=eq*Decimal("1.50")/100
-    if daily["losing_trades"]>=2:reasons.append("TWO_LOSSES_DAILY_LOCK")
+    if daily["losing_trades"]>=3:reasons.append("THREE_LOSSES_DAILY_HALT")
     if daily["realized_net_pnl"]<=-daily_cap:reasons.append("DAILY_LOSS_LIMIT")
     try:
         with connect() as db:row=db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
