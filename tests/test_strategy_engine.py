@@ -39,3 +39,14 @@ def test_strategy_runway_requires_two_full_risk_units():
     rejected=stop_and_runway("LONG","100",{"low":"99","high":"100"}, "1","0.05",
         ["101.5"],"10","0")
     assert rejected is None
+
+def test_cost_inclusive_sizing_and_non_finite_values_fail_closed():
+    from services.strategy_engine import dec
+    import pytest
+    sized=size_position("5000","100","99",risk_pct=".5",fee_rate=".0005",fixed_cost="40")
+    assert sized["quantity"]==0
+    assert sized["reason"]=="FIXED_COST_EXCEEDS_RISK_BUDGET"
+    with pytest.raises(ValueError,match="finite"):
+        dec("NaN")
+    with pytest.raises(ValueError,match="LONG or SHORT"):
+        target_stop_r("2","100","1","SIDEWAYS")

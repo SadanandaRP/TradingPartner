@@ -4,15 +4,18 @@ Pure calculations only: no broker order submission, no synthetic candles.
 Signals are proposals and remain PAPER/RESEARCH until independently validated.
 """
 from __future__ import annotations
-from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_CEILING
 from statistics import mean
 from typing import Iterable
 from core.time_utils import IST, normalize_epoch_seconds, epoch_ist_date
 
 D=Decimal
-def dec(x): 
-    if isinstance(x,float): return D(str(x))
-    return D(str(x))
+def dec(x):
+    if isinstance(x,bool):raise ValueError("Boolean is not a valid numeric market value")
+    try:value=D(str(x))
+    except (InvalidOperation,TypeError,ValueError) as exc:raise ValueError("Invalid decimal market value") from exc
+    if not value.is_finite():raise ValueError("Market values must be finite decimals")
+    return value
 
 def ema(values: list[Decimal], period: int) -> list[Decimal|None]:
     out=[None]*len(values)
@@ -141,19 +144,33 @@ def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
 def target_stop_r(peak_r, entry, one_r, side, friction_per_share=0):
     """Cost-aware profit lock: +1.55R BE+F, +2R lock 1.80R+F,
     +2.5R lock 2.15R+F, >=3R peak minus .45R+F, max 10R."""
-    peak=min(dec(peak_r),D(10));e=dec(entry);r=dec(one_r);f=dec(friction_per_share)
+    if side not in {"LONG","SHORT"}:raise ValueError("side must be LONG or SHORT")
+    peak=dec(peak_r);e=dec(entry);r=dec(one_r);f=dec(friction_per_share)
+    if peak<0 or e<=0 or r<=0 or f<0:raise ValueError("invalid peak, entry, R distance or friction")
+    peak=min(peak,D(10))
     if peak<D("1.55"):return None
     if peak<D(2):locked=D(0)
     elif peak<D("2.5"):locked=D("1.80")
     elif peak<D(3):locked=D("2.15")
     else:locked=max(D("2.15"),peak-D(".45"))
     px=e+(locked*r+f if side=="LONG" else -(locked*r+f))
+    if px<=0:raise ValueError("Cost-adjusted protective stop must remain positive")
     return {"locked_r":locked,"stop_price":px,"peak_r":peak}
 
-def size_position(equity,entry,stop,risk_pct=.5,available_funds=None,margin_per_share=None,participation_cap=None,volume=None):
-    eq,e,s=dec(equity),dec(entry),dec(stop);risk=eq*dec(risk_pct)/100;per_share=abs(e-s)
-    if min(eq,e,per_share)<=0:return {"quantity":0,"reason":"INVALID_EQUITY_OR_PRICES"}
-    qty=int((risk/per_share).to_integral_value(rounding=ROUND_FLOOR))
+def size_position(equity,entry,stop,risk_pct=.5,available_funds=None,margin_per_share=None,
+                  participation_cap=None,volume=None,fee_rate=None,fixed_cost="0"):
+    eq,e,s=dec(equity),dec(entry),dec(stop)
+    risk=eq*dec(risk_pct)/100;per_share=abs(e-s)
+    fee=dec(fee_rate) if fee_rate is not None else D(0);fixed=dec(fixed_cost)
+    if min(eq,e,per_share)<=0 or fee<0 or fixed<0:
+        return {"quantity":0,"reason":"INVALID_EQUITY_PRICES_OR_COSTS"}
+    cost_inclusive_per_share=per_share+(e+s)*fee
+    available_risk=max(D(0),risk-fixed)
+    if available_risk<=0:
+        return {"quantity":0,"risk_budget":str(risk),"estimated_stop_risk":"0",
+            "reason":"FIXED_COST_EXCEEDS_RISK_BUDGET"}
+    if cost_inclusive_per_share<=0:return {"quantity":0,"reason":"INVALID_COST_INCLUSIVE_RISK"}
+    qty=int((available_risk/cost_inclusive_per_share).to_integral_value(rounding=ROUND_FLOOR))
     caps=[]
     if available_funds is not None and margin_per_share is not None:
         m=dec(margin_per_share)
@@ -162,7 +179,11 @@ def size_position(equity,entry,stop,risk_pct=.5,available_funds=None,margin_per_
     if participation_cap is not None and volume is not None:
         caps.append(int((dec(volume)*dec(participation_cap)/100).to_integral_value(rounding=ROUND_FLOOR)))
     if caps:qty=min([qty]+caps)
-    return {"quantity":max(0,qty),"risk_budget":str(risk),"estimated_stop_risk":str(per_share*max(0,qty))}
+    qty=max(0,qty)
+    estimated=cost_inclusive_per_share*qty+(fixed if qty else D(0))
+    return {"quantity":qty,"risk_budget":str(risk),"estimated_stop_risk":str(estimated),
+      "estimated_costs":str((e+s)*fee*qty+(fixed if qty else D(0))),
+      "reason":None if qty else "QUANTITY_ZERO_AFTER_COST_AND_CAPS"}
 
 def score_signal(parts):
     weights={"regime":20,"relative_strength":15,"structure":20,"momentum":15,"rvol":10,"pullback":10,"liquidity":10}
