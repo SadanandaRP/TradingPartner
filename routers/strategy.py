@@ -2,6 +2,7 @@
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter,HTTPException,Query
+from pydantic import BaseModel,Field
 from services.fyers_history import fetch_history
 from services.strategy_engine import evaluate_setup
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes
@@ -12,6 +13,19 @@ from services.exchange_calendar import load_nse_holidays
 from services.scanner import validate_trailing_20_sessions
 
 router=APIRouter()
+
+class BacktestReplayRequest(BaseModel):
+    candles_by_symbol:dict[str,list[dict]]=Field(min_length=1,max_length=25)
+    signals:list[dict]=Field(max_length=10000)
+    starting_equity:str="5000"
+    risk_pct:str=".5"
+    max_slots:int=Field(default=2,ge=1,le=2)
+    max_daily_losses:int=Field(default=2,ge=1,le=2)
+
+class OutcomeValidationRequest(BaseModel):
+    r_multiples:list[str]=Field(max_length=10000)
+    bootstrap_samples:int=Field(default=5000,ge=100,le=20000)
+
 IST=ZoneInfo("Asia/Kolkata")
 
 def _completed(candles,minutes,now):
@@ -126,3 +140,23 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "sector_cap":5,"entry_authorized":False,"live_orders_enabled":False,
       "margin_and_mis_leverage":"NOT_VERIFIED","exchange_calendar":calendar["path"],"signals":results,
       "warning":"Scanner uses live FYERS data and point-in-time filters. It remains research-only until margin/leverage, holiday calendar, costs and validation gates are independently verified."}
+
+
+@router.post("/backtest/replay")
+def backtest_replay(req:BacktestReplayRequest):
+    total=sum(len(rows) for rows in req.candles_by_symbol.values())
+    if total>100000:raise HTTPException(413,"Replay is limited to 100,000 candles.")
+    try:
+        from services.backtest import simulate_trades
+        return simulate_trades(req.candles_by_symbol,req.signals,starting_equity=req.starting_equity,
+          risk_pct=req.risk_pct,max_slots=req.max_slots,max_daily_losses=req.max_daily_losses)
+    except (ValueError,ArithmeticError) as exc:
+        raise HTTPException(400,str(exc))
+
+@router.post("/validate/outcomes")
+def validate_outcomes_endpoint(req:OutcomeValidationRequest):
+    try:
+        from services.validation import validate_outcomes
+        return validate_outcomes(req.r_multiples,bootstrap_samples=req.bootstrap_samples)
+    except (ValueError,ArithmeticError) as exc:
+        raise HTTPException(400,str(exc))
