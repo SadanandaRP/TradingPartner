@@ -5,7 +5,7 @@ from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
 from services.fyers_history import fetch_history
 from services.strategy_engine import evaluate_setup
-from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes,fetch_live_depth,attach_market_depth
+from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth
 from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime,time_of_day_relative_volume
 from services.scanner import rank_candidates
@@ -115,11 +115,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         index15=_completed(fetch_history("NSE:NIFTY50-INDEX","15",30),15,now)
         if not _bar_feed_fresh(index5,5,now,60) or not _bar_feed_fresh(index15,15,now,120):
             raise ValueError("NIFTY historical candle feed is stale.")
-        vix_quote=fetch_live_quotes(["NSE:INDIAVIX-INDEX"])
-        if not vix_quote or not vix_quote[0].get("ltp") or not vix_quote[0].get("quote_fresh"):
-            raise ValueError("Live India VIX quote unavailable or stale.")
-        vix_value=vix_quote[0]["ltp"]
-        quotes=fetch_live_quotes(requested)
+        # Index quotes have no executable order book. Use the latest fully
+        # completed FYERS 5-minute India VIX candle as the freshness-checked input.
+        vix5=_completed(fetch_history("NSE:INDIAVIX-INDEX","5",20),5,now)
+        if not _bar_feed_fresh(vix5,5,now,60):
+            raise ValueError("Fresh completed India VIX 5-minute candle unavailable.")
+        vix_value=float(vix5[-1]["close"])
+        # Quotes API tt is not last-trade time. Validate each candidate's
+        # two-sided prices and freshness against matching Depth API ltt.
+        quotes=fetch_live_quotes_with_depth(requested)
         quote_map={q["symbol"]:q for q in quotes}
         index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",45)
         index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
