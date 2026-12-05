@@ -17,11 +17,17 @@ function renderPerformance(p){if(!p)return;
  put('paper-winrate',fmt(p.win_rate)+'%');put('win-loss',(p.winning_trades??0)+' / '+(p.losing_trades??0));
  put('breakeven',p.breakeven_trades??0);put('portfolio-balance',money(p.balance));
 }
-function renderPositions(ps){const open=ps.filter(p=>p.status==='OPEN');$('#portfolio-open').textContent=open.length;$('#slot-text').textContent=open.length+' / 2 slots';$('#slot-meter').style.width=Math.min(100,open.length/2*100)+'%';
- $('#positions-body').innerHTML=ps.length?ps.map(p=>'<tr><td>'+esc(p.position_id)+'</td><td>'+esc(p.symbol||'—')+'</td><td>'+esc(p.side)+'</td><td>'+esc(p.quantity)+'</td><td>'+fmt(p.entry_price)+'</td><td>'+fmt(p.stop_loss)+'</td><td>'+fmt(p.target_price)+'</td><td><span class="status-chip '+(p.status==='OPEN'?'amber':'')+'">'+esc(p.status)+'</span></td><td>'+(p.status==='OPEN'?'<button class="close" data-id="'+esc(p.position_id)+'">Square off</button>':'—')+'</td></tr>').join(''):'<tr><td colspan="9">No paper positions recorded yet.</td></tr>';
+function isTestDemoPosition(p){return /^(TEST|DEMO)[-_]/i.test(String(p.symbol||''))}
+function renderPositions(ps){
+ const open=ps.filter(p=>p.status==='OPEN');
+ const visible=ps.filter(p=>p.status==='OPEN'||!isTestDemoPosition(p));
+ const excluded=ps.filter(p=>p.status==='CLOSED'&&isTestDemoPosition(p)).length;
+ $('#portfolio-open').textContent=open.length;$('#slot-text').textContent=open.length+' / 2 slots';$('#slot-meter').style.width=Math.min(100,open.length/2*100)+'%';
+ const rows=visible.map(p=>'<tr><td>'+esc(p.position_id)+'</td><td>'+esc(p.symbol||'—')+'</td><td>'+esc(p.side)+'</td><td>'+esc(p.quantity)+'</td><td>'+fmt(p.entry_price)+'</td><td>'+fmt(p.stop_loss)+'</td><td>'+fmt(p.target_price)+'</td><td><span class="status-chip '+(p.status==='OPEN'?'amber':'')+'">'+esc(p.status)+'</span></td><td>'+(p.status==='OPEN'?'<button class="close" data-id="'+esc(p.position_id)+'">Square off</button>':'—')+'</td></tr>').join('');
+ const note=excluded?'<tr class="audit-exclusion"><td colspan="9">'+excluded+' closed test/demo record(s) excluded from account performance and retained in the audit history.</td></tr>':'';
+ $('#positions-body').innerHTML=(rows||'<tr><td colspan="9">No non-test paper positions recorded yet.</td></tr>')+note;
  document.querySelectorAll('.close').forEach(b=>b.onclick=async()=>{try{const r=await api('/paper/positions/'+encodeURIComponent(b.dataset.id)+'/close',{method:'POST'});toast('Paper position closed. Net P&L '+money(r.net_pnl));await load()}catch(e){toast(e.message)}})
 }
-
 function renderTradeMonitor(items,source='FYERS',unavailable=[]){
  const host=$('#trade-charts'),summary=$('#trade-monitor-summary');
  const totalNet=items.reduce((s,p)=>s+Number(p.unrealized_net_pnl||0),0);
@@ -118,16 +124,17 @@ $('#fyers-refresh').onclick=async()=>{try{if(!await loadFyers())throw Error('Con
 
 function statusTone(value){const s=String(value??'').toUpperCase();if(['VALID','OK','CONNECTED','HEALTHY','ON','PASS','PAPER_SIMULATOR_ONLY'].includes(s))return 'good';if(['INVALID','ERROR','FAILED','OFFLINE'].includes(s))return 'bad';return 'warn'}
 function renderEquityCurve(rows){
- const host=$('#equity-curve');const ordered=(rows||[]).slice().sort((a,b)=>String(a.closed_at||a.opened_at||'').localeCompare(String(b.closed_at||b.opened_at||'')));
- let balance=5000;const points=[{label:'Start',balance}];
- ordered.forEach(p=>{const n=Number(p.net_pnl);if(Number.isFinite(n)){balance+=n;points.push({label:p.closed_at||p.opened_at||p.position_id,balance})}});
- if(points.length===1){host.innerHTML='<div class="equity-empty">No closed paper trades yet. The curve will populate from the ledger after a position is closed.</div>';return}
- const values=points.map(p=>p.balance),min=Math.min(...values),max=Math.max(...values),pad=Math.max((max-min)*.16,5),lo=min-pad,hi=max+pad;
+ const host=$('#equity-curve');
+ const ordered=(rows||[]).filter(p=>!isTestDemoPosition(p)).slice().sort((a,b)=>String(a.closed_at||a.opened_at||'').localeCompare(String(b.closed_at||b.opened_at||'')));
+ // Accumulate integer paise to prevent binary floating-point display drift.
+ let balancePaise=500000;const points=[{label:'Start',balancePaise}];
+ ordered.forEach(p=>{const n=Number(p.net_pnl);if(Number.isFinite(n)){balancePaise+=Math.round(n*100);points.push({label:p.closed_at||p.opened_at||p.position_id,balancePaise})}});
+ if(points.length===1){host.innerHTML='<div class="equity-empty">No closed non-test paper trades yet. The curve will populate from the ledger after a position is closed.</div>';return}
+ const values=points.map(p=>p.balancePaise),min=Math.min(...values),max=Math.max(...values),pad=Math.max((max-min)*.16,500),lo=min-pad,hi=max+pad;
  let peak=values[0],maxDrawdown=0;values.forEach(v=>{peak=Math.max(peak,v);if(peak>0)maxDrawdown=Math.max(maxDrawdown,(peak-v)/peak*100)});
  const x=i=>38+i/(points.length-1)*620,y=v=>12+(hi-v)/(hi-lo)*150;
- const line=points.map((p,i)=>x(i)+','+y(p.balance)).join(' ');
- const area='38,162 '+line+' 658,162';
- host.innerHTML='<svg viewBox="0 0 690 190" role="img" aria-label="Realized paper equity curve"><line x1="38" y1="162" x2="658" y2="162" class="equity-axis"/><line x1="38" y1="87" x2="658" y2="87" class="equity-gridline"/><polygon points="'+area+'" class="equity-area"/><polyline points="'+line+'" class="equity-line"/><text x="38" y="10" class="equity-label">₹'+fmt(max)+'</text><text x="38" y="184" class="equity-label">₹'+fmt(min)+'</text><text x="658" y="184" text-anchor="end" class="equity-label">'+(points.length-1)+' closed trades</text><circle cx="'+x(points.length-1)+'" cy="'+y(balance)+'" r="4" class="equity-point"/></svg><div class="equity-current"><span>Latest realized ledger balance</span><b>'+money(balance)+'</b><small>'+ordered.length+' closed positions · Max realized drawdown '+fmt(maxDrawdown)+'% · '+(balance>=5000?'+':'')+money(balance-5000)+' vs starting capital</small></div>';
+ const line=points.map((p,i)=>x(i)+','+y(p.balancePaise)).join(' '),area='38,162 '+line+' 658,162',balance=balancePaise/100;
+ host.innerHTML='<svg viewBox="0 0 690 190" role="img" aria-label="Realized paper equity curve"><line x1="38" y1="162" x2="658" y2="162" class="equity-axis"/><line x1="38" y1="87" x2="658" y2="87" class="equity-gridline"/><polygon points="'+area+'" class="equity-area"/><polyline points="'+line+'" class="equity-line"/><text x="38" y="10" class="equity-label">₹'+fmt(max/100)+'</text><text x="38" y="184" class="equity-label">₹'+fmt(min/100)+'</text><text x="658" y="184" text-anchor="end" class="equity-label">'+(points.length-1)+' closed trades</text><circle cx="'+x(points.length-1)+'" cy="'+y(balancePaise)+'" r="4" class="equity-point"/></svg><div class="equity-current"><span>Latest realized ledger balance</span><b>'+money(balance)+'</b><small>'+ordered.length+' closed positions · Max realized drawdown '+fmt(maxDrawdown)+'% · '+(balance>=5000?'+':'')+money((balancePaise-500000)/100)+' vs starting capital</small></div>';
 }
 function renderGoldSnapshot(g,d,gatesData){
  const h=d.health||{},dq=d.data_quality||{},j=d.journal||{},risk=g.risk||{};
