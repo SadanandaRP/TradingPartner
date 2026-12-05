@@ -230,6 +230,8 @@ def test_strategy_entry_metadata_is_written_in_same_fill_transaction(tmp_path,mo
 def test_final_paper_commit_rechecks_fresh_quote_depth_and_exchange_session(tmp_path,monkeypatch):
     import time
     import services.market_session as market_session
+    import services.clock_health as clock_health
+    monkeypatch.setattr(clock_health,"get_clock_health",lambda:{"status":"VALID"})
     monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"final-entry.db")})())
     initialize_database()
     monkeypatch.setattr(market_session,"market_session_status",lambda: {
@@ -247,6 +249,8 @@ def test_final_paper_commit_rechecks_fresh_quote_depth_and_exchange_session(tmp_
 def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monkeypatch):
     import time
     import services.market_session as market_session
+    import services.clock_health as clock_health
+    monkeypatch.setattr(clock_health,"get_clock_health",lambda:{"status":"VALID"})
     monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"final-entry-block.db")})())
     initialize_database()
     from services.paper_broker import open_position
