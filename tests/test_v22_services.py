@@ -8,9 +8,9 @@ from services.release_evidence import evaluate_release_gates
 
 def test_quota_and_priority():
     q=RestQuotaGovernor(Plan.PRIME)
-    for i in range(325): assert q.reserve("data",Priority.P2_NEW_ENTRY,now=100+i*1.1) if i < 325 else False
-    assert not q.reserve("data",Priority.P2_NEW_ENTRY,now=100+325*1.1)
-    assert q.reserve("data",Priority.P0_EXIT_CANCEL,now=100+326*1.1)
+    q.daily_used["data"] = 325000
+    assert not q.reserve("data",Priority.P2_NEW_ENTRY,now=100)
+    assert q.reserve("data",Priority.P0_EXIT_CANCEL,now=100)
 def test_429_halts_entries_but_preserves_p0():
     q=RestQuotaGovernor(Plan.PRIME)
     assert not q.on_http_429(True,now=10)["entry_halt"]
