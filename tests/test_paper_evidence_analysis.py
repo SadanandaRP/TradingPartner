@@ -54,7 +54,8 @@ def test_duplicate_trade_ids_are_rejected(tmp_path):
 
 def test_missing_required_column_is_rejected(tmp_path):
     path = tmp_path / "trades.csv"
-    write_csv(path, [row()], fields=[field for field in FIELDS if field != "mfe_r"])
+    missing_mfe_row = {key: value for key, value in row().items() if key != "mfe_r"}
+    write_csv(path, [missing_mfe_row], fields=[field for field in FIELDS if field != "mfe_r"])
     with pytest.raises(ValueError, match="Missing required"):
         load_trades(path)
 
