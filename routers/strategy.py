@@ -38,7 +38,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     for symbol in requested:
         try:
             m5=_completed(fetch_history(symbol,"5",20),5,now)
-            m15=_completed(fetch_history(symbol,"15",30),"15",now)
+            m15=_completed(fetch_history(symbol,"15",30),15,now)
             daily=fetch_history(symbol,"D",30)
             adr,obstacles=_daily_context(daily)
             today=[x for x in m5 if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()==local.date()]
