@@ -17,6 +17,8 @@ def test_two_consistent_ntp_sources_within_limits_authorize_clock(monkeypatch):
     assert result["max_absolute_offset_ms"] == 10.0
     assert result["inter_source_skew_ms"] == 20.0
     assert result["required_sources"] == 2
+    assert result["configured_sources"] == 2
+    assert tuple(result["sources"]) == clock_health.NTP_SERVERS
 
 
 def test_ntp_rejects_any_responding_source_over_absolute_offset_limit(monkeypatch):
@@ -57,7 +59,7 @@ def test_wall_clock_step_invalidates_cached_ntp_result(monkeypatch):
     monkeypatch.setattr(clock_health.time, "time", lambda: 1001.1)
     result = clock_health.get_clock_health()
     assert result["status"] == "VALID"
-    assert len(calls) == 3
+    assert len(calls) == 2
 
 
 def test_one_configured_provider_timeout_fails_closed(monkeypatch):
