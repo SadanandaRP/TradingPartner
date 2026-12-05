@@ -121,3 +121,11 @@ def test_market_intelligence_helpers_accept_epoch_milliseconds():
     daily={"timestamp":start*1000,"open":"100","high":"101","low":"99","close":"100","volume":"10"}
     assert _completed_daily([daily],date(2026,12,7),False)==[]
     assert _completed_daily([daily],date(2026,12,7),True)==[daily]
+
+def test_scanner_bar_freshness_rejects_a_full_old_interval():
+    from routers.strategy import _bar_feed_fresh
+    start=int(datetime(2026,12,7,9,15,tzinfo=IST).timestamp())
+    bars=[_bar(start,100)]
+    # Candle ends at 09:20; it is fresh at 09:20:30 but too old at 09:22.
+    assert _bar_feed_fresh(bars,5,datetime(2026,12,7,9,20,30,tzinfo=IST),60)
+    assert not _bar_feed_fresh(bars,5,datetime(2026,12,7,9,22,tzinfo=IST),60)

@@ -84,7 +84,7 @@ def market_intelligence_snapshot(moment: datetime | None = None, *, use_cache: b
             if is_current:
                 age5 = (now - (epoch_datetime(index5[-1]["timestamp"]) + timedelta(minutes=5))).total_seconds()
                 age15 = (now - (epoch_datetime(index15[-1]["timestamp"]) + timedelta(minutes=15))).total_seconds()
-                if age5 < 0 or age5 > 600 or age15 < 0 or age15 > 1200:
+                if age5 < 0 or age5 > 90 or age15 < 0 or age15 > 180:
                     raise ValueError("NIFTY completed candle feed is stale during the regular session.")
                 vix_rows = fetch_live_quotes(["NSE:INDIAVIX-INDEX"])
                 vix_value = vix_rows[0].get("ltp") if vix_rows else None

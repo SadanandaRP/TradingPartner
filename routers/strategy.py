@@ -91,7 +91,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     try:
         index5=_completed(fetch_history("NSE:NIFTY50-INDEX","5",20),5,now)
         index15=_completed(fetch_history("NSE:NIFTY50-INDEX","15",30),15,now)
-        if not _bar_feed_fresh(index5,5,now,300) or not _bar_feed_fresh(index15,15,now,900):
+        if not _bar_feed_fresh(index5,5,now,60) or not _bar_feed_fresh(index15,15,now,120):
             raise ValueError("NIFTY historical candle feed is stale.")
         vix_quote=fetch_live_quotes(["NSE:INDIAVIX-INDEX"])
         if not vix_quote or not vix_quote[0].get("ltp") or not vix_quote[0].get("quote_fresh"):
@@ -151,7 +151,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             quote=quote_map.get(symbol)
             if not quote or not quote.get("quote_valid"):continue
             m5=_completed(fetch_history(symbol,"5",20),5,now)
-            if not _bar_feed_fresh(m5,5,now,300):continue
+            if not _bar_feed_fresh(m5,5,now,60):continue
             tod_rvol=time_of_day_relative_volume(m5,lookback=20)
             if tod_rvol is None:continue
             adr_abs,adr_pct,obstacles=_daily_context(daily)
