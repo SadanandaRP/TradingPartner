@@ -89,18 +89,48 @@ def validate_instrument_master(csv_bytes: bytes, *, session_date: str,
             "baseline": rolling_20_session_baseline, "manual_review_override": bool(anomalous and manual_review_override),
             "instruments": equities}
 
-def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict) -> dict:
-    if len(sessions) < 20:
-        return {"valid": False, "reason": "FEWER_THAN_20_SESSIONS"}
-    selected = sessions[-20:]
-    rejected = {}
+def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
+                                  timestamps_by_symbol: dict | None = None,
+                                  expected_sessions: list[str] | None = None) -> dict:
+    """Validate at least 72 genuine, correctly timestamped regular-session bars
+    on each of the actual trailing 20 exchange sessions.
+    """
+    from datetime import time as clock_time
+    from core.time_utils import epoch_datetime, normalize_epoch_seconds
+    observed=sorted(set(str(day) for day in sessions))
+    selected=list(expected_sessions[-20:]) if expected_sessions is not None else observed[-20:]
+    if len(selected)<20:
+        return {"valid":False,"reason":"FEWER_THAN_20_SESSIONS","sessions":selected}
+    missing_sessions=[day for day in selected if day not in observed]
+    rejected={};timestamp_errors={}
     for symbol, per_session in bars_by_symbol.items():
-        missing = [day for day in selected if int(per_session.get(day, 0)) < 72]
-        if missing:
-            rejected[symbol] = missing
-    return {"valid": not rejected, "sessions": selected, "rejected_symbols": rejected,
-            "minimum_bars_per_session": 72, "expected_bars_per_session": 75,
-            "synthetic_candles_allowed": False}
+        missing=[day for day in selected if int(per_session.get(day,0))<72]
+        if missing:rejected[symbol]=missing
+        if timestamps_by_symbol is None:
+            continue
+        symbol_times=timestamps_by_symbol.get(symbol,{})
+        errors=[]
+        for day in selected:
+            raw=symbol_times.get(day,[])
+            try:
+                stamps=[normalize_epoch_seconds(x) for x in raw]
+                if len(stamps)!=len(set(stamps)) or stamps!=sorted(stamps):
+                    raise ValueError("duplicate_or_out_of_order")
+                if len(stamps)!=int(per_session.get(day,0)):
+                    raise ValueError("timestamp_count_mismatch")
+                for stamp in stamps:
+                    local=epoch_datetime(stamp).astimezone(IST)
+                    clock=local.time().replace(tzinfo=None)
+                    if local.date().isoformat()!=day or stamp%300 or not (clock_time(9,15)<=clock<=clock_time(15,25)):
+                        raise ValueError("outside_or_misaligned_regular_session")
+            except (TypeError,ValueError,OverflowError):
+                errors.append(day)
+        if errors:timestamp_errors[symbol]=errors
+    valid=not missing_sessions and not rejected and not timestamp_errors
+    return {"valid":valid,"sessions":selected,"missing_sessions":missing_sessions,
+        "rejected_symbols":rejected,"timestamp_errors":timestamp_errors,
+        "minimum_bars_per_session":72,"expected_bars_per_session":75,
+        "synthetic_candles_allowed":False}
 
 def screen_equity(row: dict, *, india_vix: str, slot_margin_cap: str,
                   opening_gap_pct: str, max_sector_count: int = 5) -> tuple[bool, list[str]]:

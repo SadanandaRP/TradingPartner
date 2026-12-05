@@ -147,7 +147,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"BLOCKED","reason":"INSUFFICIENT_LIVE_BREADTH_COVERAGE",
             "symbols_with_daily_data":len(daily_by_symbol),"live_breadth_observations":breadth_observations,
             "required_live_breadth_observations":20,"entry_authorized":False,"signals":[]}
-    regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,breadth_observations)
+    regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,breadth_total=breadth_observations)
     current_session_15m=[x for x in index15 if epoch_ist_date(x["timestamp"])==local.date()]
     if len(current_session_15m)<2:
         return {"status":"OBSERVE_ONLY","reason":"TWO_COMPLETED_CURRENT_SESSION_15M_BARS_REQUIRED",
@@ -217,9 +217,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 day=epoch_datetime(stamp).astimezone(IST).date().isoformat()
                 counts[day]=counts.get(day,0)+1
                 timestamps_by_day.setdefault(day,[]).append(stamp)
+            expected_sessions=[];cursor=expected_previous_session
+            while len(expected_sessions)<20:
+                expected_sessions.append(cursor.isoformat())
+                cursor=previous_nse_session(cursor,calendar["holidays"])
+            expected_sessions.reverse()
             integrity=validate_trailing_20_sessions(sessions=completed_days,
                 bars_by_symbol={symbol:counts},
-                timestamps_by_symbol={symbol:timestamps_by_day})
+                timestamps_by_symbol={symbol:timestamps_by_day},
+                expected_sessions=expected_sessions)
             if len(m15)<30 or not today or not integrity["valid"]:
                 results.append({"symbol":symbol,"status":"REJECTED","reason":"HISTORICAL_20_SESSION_INTEGRITY_FAILED","integrity":integrity});continue
             day_range=max(float(x["high"]) for x in today)-min(float(x["low"]) for x in today)

@@ -262,7 +262,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         if score<D(minimum_score):continue
         pb={"low":min(dec(x["low"]) for x in pull),"high":max(dec(x["high"]) for x in pull)}
         entry=dec(c["close"])
-        levels=stop_and_runway(side,entry,pb,a14[i],tick_size,obstacles,adr_abs,day_range)
+        travelled=directional_session_travel(side,entry,day_open) if day_open is not None else dec(day_range)
+        levels=stop_and_runway(side,entry,pb,a14[i],tick_size,obstacles,adr_abs,travelled)
         if not levels:continue
         module_scores={"regime":str(regime_score),"relative_strength":str(dec(relative_strength)),"structure":str(structure_score),"momentum":str(momentum_score),"rvol":str(rvol_score),"pullback":str(pull_score),"liquidity":str(dec(liquidity))}
         results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),"time_of_day_rvol":str(tod_rvol),"trigger_bar_volume":str(dec(c.get("volume",0))),"trigger_bar_timestamp":c.get("timestamp"),"module_scores":module_scores,"entry_reference":str(entry),"stop_loss":str(levels["stop"]),"target_price":str(entry+(levels["one_r"]*min(levels["r_available"],D(10)) if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10)))),"one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),"indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),"rsi14":str(rsi14[i]),"rvol":str(tod_rvol),"rvol_per_bar":str(rv[i]),"adx15":str(adx15[-1])},"risk_checks":{"minimum_score":str(dec(minimum_score)),"minimum_runway_r":2.0,"trigger_valid":True}})
