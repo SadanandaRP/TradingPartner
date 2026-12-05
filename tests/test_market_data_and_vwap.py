@@ -110,3 +110,76 @@ def test_fetch_live_quotes_preserves_response_snapshot_age(monkeypatch):
     assert rows[0]["snapshot_age_seconds"] is not None
     report = market_data.quality_report(rows, expected_symbols=["RELIANCE"])
     assert report["per_symbol"][0]["snapshot_age_seconds"] is not None
+
+
+def test_attach_market_depth_fills_missing_quote_sides_from_real_l2(monkeypatch):
+    import services.market_data as market_data
+
+    now = int(datetime.now(timezone.utc).timestamp())
+    quote = {
+        "symbol": "RELIANCE", "fyers_symbol": "NSE:RELIANCE-EQ",
+        "bid": None, "ask": 100.05, "ltp": 100.02, "volume": 12000,
+        "response_received_at": now, "snapshot_received_at": now,
+    }
+    depth = {
+        "fyers_symbol": "NSE:RELIANCE-EQ", "bid": "100.00", "ask": "100.04",
+        "last_trade_timestamp": now, "snapshot_received_at": now,
+        "bid_depth_qty": 500, "ask_depth_qty": 600,
+        "bid_top_qty": 100, "ask_top_qty": 120,
+        "depth_valid": True, "source": "FYERS_DEPTH",
+    }
+    result = market_data.attach_market_depth(quote, depth)
+    assert result["bid"] == 100.0
+    assert result["ask"] == 100.04
+    assert result["last_trade_timestamp"] == now
+    assert result["quote_valid"] is True
+    assert result["depth_source"] == "FYERS_DEPTH"
+    assert result["spread_pct"] is not None
+
+
+def test_depth_prices_remain_authoritative_when_quotes_change_between_requests():
+    import services.market_data as market_data
+
+    now = int(datetime.now(timezone.utc).timestamp())
+    quote = {
+        "symbol": "RELIANCE", "fyers_symbol": "NSE:RELIANCE-EQ",
+        "bid": 99.99, "ask": 100.05, "ltp": 100.02, "volume": 12000,
+        "response_received_at": now, "snapshot_received_at": now,
+    }
+    depth = {
+        "fyers_symbol": "NSE:RELIANCE-EQ", "bid": "100.00", "ask": "100.04",
+        "last_trade_timestamp": now, "snapshot_received_at": now,
+        "bid_depth_qty": 500, "ask_depth_qty": 600,
+        "bid_top_qty": 100, "ask_top_qty": 120, "depth_valid": True,
+    }
+    result = market_data.attach_market_depth(quote, depth)
+    assert result["bid"] == 100.0 and result["ask"] == 100.04
+    assert result["quote_depth_price_changed"] is True
+    assert result["quote_valid"] is True
+    assert result["entry_eligible"] is True
+
+
+def test_fetch_live_quotes_with_depth_does_not_skip_one_sided_quote(monkeypatch):
+    import services.market_data as market_data
+
+    now = int(datetime.now(timezone.utc).timestamp())
+    quote = {
+        "symbol": "RELIANCE", "fyers_symbol": "NSE:RELIANCE-EQ",
+        "bid": None, "ask": 100.04, "ltp": 100.02, "volume": 12000,
+        "response_received_at": now, "snapshot_received_at": now,
+        "entry_rejection_reasons": ["MISSING_OR_ZERO_BID"],
+        "quality_reasons": ["MISSING_OR_ZERO_BID"],
+    }
+    depth = {
+        "fyers_symbol": "NSE:RELIANCE-EQ", "bid": "100.00", "ask": "100.04",
+        "last_trade_timestamp": now, "snapshot_received_at": now,
+        "bid_depth_qty": 500, "ask_depth_qty": 600,
+        "bid_top_qty": 100, "ask_top_qty": 120, "depth_valid": True,
+    }
+    calls = []
+    monkeypatch.setattr(market_data, "fetch_live_quotes", lambda symbols=None: [quote])
+    monkeypatch.setattr(market_data, "fetch_live_depth", lambda symbol: calls.append(symbol) or depth)
+    rows = market_data.fetch_live_quotes_with_depth(["RELIANCE"])
+    assert calls == ["NSE:RELIANCE-EQ"]
+    assert rows[0]["bid"] == 100.0
+    assert rows[0]["quote_valid"] is True
