@@ -29,18 +29,18 @@ def manage_strategy_positions(quotes_by_symbol):
         eod_freeze=now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time()
         stop_hit=mark<=stop if side=="LONG" else mark>=stop
         target_hit=mark>=target if side=="LONG" else mark<=target
-        if stop_hit or target_hit or eod_freeze:
-            reason="AUTO_STOP" if stop_hit else "AUTO_TARGET" if target_hit else "EOD_SQUARE_OFF"
+        candidate=Decimal(new_stop["stop_price"]) if new_stop else stop
+        improves=candidate>stop if side=="LONG" else candidate<stop
+        tightened_stop_hit=(mark<=candidate if side=="LONG" else mark>=candidate) if improves else False
+        if stop_hit or target_hit or tightened_stop_hit or eod_freeze:
+            reason="AUTO_STOP" if stop_hit or tightened_stop_hit else "AUTO_TARGET" if target_hit else "EOD_SQUARE_OFF"
             result=close_position(p["position_id"],str(q["bid"]),str(q["ask"]),reason)
             actions.append({"position_id":p["position_id"],"action":"CLOSED","reason":reason,"result":result})
             continue
-        if new_stop:
-            candidate=Decimal(new_stop["stop_price"])
-            improves=candidate>stop if side=="LONG" else candidate<stop
-            if improves:
-                with connect() as db:
-                    db.execute("UPDATE positions SET stop_loss=?,peak_r=?,last_managed_at=? WHERE position_id=? AND status='OPEN'",
-                      (str(candidate),str(peak),datetime.now(timezone.utc).isoformat(),p["position_id"]))
-                append_event("PAPER_PROTECTIVE_STOP_RAISED",{"position_id":p["position_id"],"old_stop":str(stop),"new_stop":str(candidate),"peak_r":str(peak)})
-                actions.append({"position_id":p["position_id"],"action":"STOP_RAISED","stop_loss":str(candidate),"peak_r":str(peak)})
+        if improves:
+            with connect() as db:
+                db.execute("UPDATE positions SET stop_loss=?,peak_r=?,last_managed_at=? WHERE position_id=? AND status='OPEN'",
+                  (str(candidate),str(peak),datetime.now(timezone.utc).isoformat(),p["position_id"]))
+            append_event("PAPER_PROTECTIVE_STOP_RAISED",{"position_id":p["position_id"],"old_stop":str(stop),"new_stop":str(candidate),"peak_r":str(peak)})
+            actions.append({"position_id":p["position_id"],"action":"STOP_RAISED","stop_loss":str(candidate),"peak_r":str(peak)})
     return actions
