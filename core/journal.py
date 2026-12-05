@@ -1,5 +1,6 @@
 import hashlib,json,uuid
 from datetime import datetime,timezone
+from core.time_utils import require_aware,parse_utc_datetime
 from core.database import connect
 GENESIS='0'*64
 
@@ -8,7 +9,9 @@ def append_event_in_transaction(db,event_type,payload,*,created_at=None):
  body=json.dumps(payload,sort_keys=True,separators=(',',':'),default=str)
  row=db.execute('SELECT entry_hash FROM journal ORDER BY seq DESC LIMIT 1').fetchone()
  prev=row['entry_hash'] if row else GENESIS
- created=created_at or datetime.now(timezone.utc).isoformat()
+ if created_at is None:created=datetime.now(timezone.utc).isoformat()
+ elif isinstance(created_at,datetime):created=require_aware(created_at,field="created_at").astimezone(timezone.utc).isoformat()
+ else:created=parse_utc_datetime(created_at,naive_timezone=None).isoformat()
  eid=str(uuid.uuid4())
  digest=hashlib.sha256('|'.join((eid,event_type,body,prev,created)).encode()).hexdigest()
  db.execute('INSERT INTO journal(event_id,event_type,payload,previous_hash,entry_hash,created_at) VALUES(?,?,?,?,?,?)',

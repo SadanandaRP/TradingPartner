@@ -23,8 +23,8 @@ def load_nse_holidays():
 
 def previous_nse_session(session_date: date, holidays: set[str]) -> date:
     """Return the immediately preceding NSE weekday not present in the verified holiday set."""
-    if not isinstance(session_date,date):
-        raise ValueError("session_date must be a date")
+    if isinstance(session_date,datetime) or not isinstance(session_date,date):
+        raise ValueError("session_date must be a date without a time component")
     cursor=session_date-timedelta(days=1)
     while cursor.weekday()>=5 or cursor.isoformat() in holidays:
         cursor-=timedelta(days=1)

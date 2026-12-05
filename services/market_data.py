@@ -41,6 +41,7 @@ class MarketDataUnavailable(RuntimeError):
 
 def canonical_symbol(symbol: str) -> str:
     import re
+import time
     value = str(symbol or "").strip().upper()
     if value in WATCHLIST:return WATCHLIST[value]
     if value in WATCHLIST.values():return value
@@ -154,6 +155,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     if len(requested) > 25:
         raise ValueError("A maximum of 25 symbols can be requested.")
     request_started_at = datetime.now(timezone.utc).timestamp()
+    request_started_monotonic = time.monotonic()
     try:
         response = client.quotes({"symbols": ",".join(requested)})
     except Exception as exc:
@@ -161,7 +163,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     if not isinstance(response, dict) or response.get("s") != "ok":
         raise MarketDataUnavailable("FYERS did not return a successful quote response.")
     received_at = datetime.now(timezone.utc).timestamp()
-    request_latency_seconds = max(0.0, received_at - request_started_at)
+    request_latency_seconds = max(0.0, time.monotonic() - request_started_monotonic)
     by_symbol = {}
     for item in response.get("d", []):
         if not isinstance(item, dict) or item.get("s") != "ok":

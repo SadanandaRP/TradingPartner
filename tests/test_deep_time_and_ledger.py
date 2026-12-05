@@ -136,3 +136,15 @@ def test_previous_nse_session_skips_weekends_and_holidays():
     # Monday after a Friday exchange holiday and the weekend.
     assert previous_nse_session(date(2026,12,7),{"2026-12-04"})==date(2026,12,3)
     assert previous_nse_session(date(2026,12,8),set())==date(2026,12,7)
+
+def test_journal_rejects_naive_created_at_and_exchange_calendar_rejects_datetime(tmp_path,monkeypatch):
+    from core.journal import append_event_in_transaction
+    from services.exchange_calendar import previous_nse_session
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"journal-time.db")})())
+    initialize_database()
+    with pytest.raises(ValueError,match="timezone-aware"):
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            append_event_in_transaction(db,"BAD_TIMESTAMP",{},created_at=datetime(2026,12,5,10,0))
+    with pytest.raises(ValueError,match="without a time component"):
+        previous_nse_session(datetime(2026,12,5,10,0),set())
