@@ -26,3 +26,13 @@ def test_profit_lock_ladder():
 
 def test_insufficient_bars_fail_closed():
     assert evaluate_setup("TEST",bars(20),bars(20),tick_size=".05",obstacles=["110"],adr_abs="10",day_range="1")["status"]=="REJECTED"
+
+
+def test_strategy_runway_requires_two_full_risk_units():
+    from services.strategy_engine import stop_and_runway
+    accepted=stop_and_runway("LONG","100",{"low":"99","high":"100"}, "1","0.05",
+        ["105"],"10","0")
+    assert accepted is not None and accepted["r_available"] >= Decimal("2")
+    rejected=stop_and_runway("LONG","100",{"low":"99","high":"100"}, "1","0.05",
+        ["101.5"],"10","0")
+    assert rejected is None
