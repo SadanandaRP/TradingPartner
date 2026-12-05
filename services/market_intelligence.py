@@ -47,7 +47,7 @@ def market_intelligence_snapshot(moment:datetime|None=None,*,use_cache:bool=True
                 # session/calendar state across an entry-window boundary.
                 refreshed={**cached,"market_session":session,"entry_authorized":False}
                 regime={**cached.get("regime",{})}
-                if not session.get("market_open") or not session.get("calendar_verified"):
+                if (not session.get("market_open") or not session.get("calendar_verified")\n                        or not session.get("entry_window_allowed_by_clock")):
                     regime["entries_allowed"]=False
                     regime["is_current"]=False
                 refreshed["regime"]=regime
@@ -105,7 +105,7 @@ def market_intelligence_snapshot(moment:datetime|None=None,*,use_cache:bool=True
                     continue
             if symbols_with_data<20:
                 raise ValueError(f"Insufficient {'live ' if is_current else ''}breadth coverage: {symbols_with_data}/25 symbols; at least 20 are required.")
-            regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down)
+            regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,symbols_with_data)
             as_of=epoch_datetime(int(index5[-1]["timestamp"])+300).astimezone(IST).isoformat()
             regime.update({"is_current":is_current,"as_of":as_of,
               "data_basis":"LIVE_COMPLETED_CANDLES" if is_current else "LAST_COMPLETED_SESSION_CANDLES",

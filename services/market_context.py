@@ -77,7 +77,16 @@ def time_of_day_relative_volume(candles,*,lookback=20):
     except (KeyError,TypeError,ValueError,ArithmeticError):
         return None
 
-def market_regime(index_5m,index_15m,vix_value,breadth_advancers,breadth_decliners):
+def breadth_percentage(advancers,decliners,observations=None):
+    """Use every observed constituent, including unchanged symbols, in breadth."""
+    up,down=int(advancers),int(decliners)
+    total=up+down if observations is None else int(observations)
+    if up<0 or down<0 or total<=0 or up+down>total:
+        return None
+    return Decimal(up)/Decimal(total)*100
+
+def market_regime(index_5m,index_15m,vix_value,breadth_advancers,breadth_decliners,
+                  breadth_observations=None):
     """Classify regime from completed FYERS candles using directional v21.9 rules."""
     def blocked(reason,**extra):
         return {"regime":"ABNORMAL_MARKET","entries_allowed":False,"reason":reason,**extra}
@@ -135,14 +144,13 @@ def market_regime(index_5m,index_15m,vix_value,breadth_advancers,breadth_decline
     equal=sum(1 for x in atr_sample if x==atr_now)
     atr_percentile=(Decimal(less)+Decimal(equal)/Decimal(2))/Decimal(len(atr_sample))*100
     vix=dec(vix_value)
-    total=int(breadth_advancers)+int(breadth_decliners)
-    if total<=0:return blocked("BREADTH_UNAVAILABLE")
-    breadth=Decimal(breadth_advancers)/Decimal(total)*100
+    breadth=breadth_percentage(breadth_advancers,breadth_decliners,breadth_observations)
+    if breadth is None:return blocked("BREADTH_UNAVAILABLE")
     session_open=dec(today15[0]["open"])
     price=dec(today15[-1]["close"])
     slope_up=e20[-1]>=e20[-2]
     slope_down=e20[-1]<=e20[-2]
-    common={"breadth_pct":str(breadth),"india_vix":str(vix),
+    common={"breadth_pct":str(breadth),"breadth_observations":int(breadth_observations if breadth_observations is not None else int(breadth_advancers)+int(breadth_decliners)),"india_vix":str(vix),
       "index_ema20_15m":str(e20[-1]),"index_ema20_slope_up":slope_up,
       "index_adx14_15m":str(adx_now),"plus_di14":str(plus_di),"minus_di14":str(minus_di),
       "atr14_5m":str(atr_now),"atr_percentile":str(atr_percentile),

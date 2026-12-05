@@ -147,7 +147,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"BLOCKED","reason":"INSUFFICIENT_LIVE_BREADTH_COVERAGE",
             "symbols_with_daily_data":len(daily_by_symbol),"live_breadth_observations":breadth_observations,
             "required_live_breadth_observations":20,"entry_authorized":False,"signals":[]}
-    regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down)
+    regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,breadth_observations)
     current_session_15m=[x for x in index15 if epoch_ist_date(x["timestamp"])==local.date()]
     if len(current_session_15m)<2:
         return {"status":"OBSERVE_ONLY","reason":"TWO_COMPLETED_CURRENT_SESSION_15M_BARS_REQUIRED",

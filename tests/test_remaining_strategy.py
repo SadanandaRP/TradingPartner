@@ -1,4 +1,4 @@
-from datetime import datetime
+from decimal import Decimal\nfrom datetime import datetime
 from zoneinfo import ZoneInfo
 from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime
 from services.backtest import simulate_trades
@@ -29,3 +29,11 @@ def test_backtest_blocks_entries_when_fixed_cost_exceeds_risk_budget():
     result=simulate_trades(bars,signals,starting_equity="5000",risk_pct=".5",fixed_cost="40")
     assert result["open_at_end"]==0
     assert result["closed_trades"]==0
+
+
+def test_market_breadth_denominator_includes_unchanged_observed_symbols():
+    from services.market_context import breadth_percentage
+    # 10 advancing, 2 declining, 8 unchanged: breadth is 50%, not 83.3%.
+    assert breadth_percentage(10, 2, 20) == Decimal("50")
+    assert breadth_percentage(10, 2) == Decimal(10) / Decimal(12) * 100
+    assert breadth_percentage(10, 2, 11) is None
