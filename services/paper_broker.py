@@ -46,7 +46,11 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
     if require_market_session:
         if not isinstance(quote_snapshot,dict):
             raise ValueError("A fresh FYERS quote snapshot is required for a final paper-entry check")
-        from services.market_data import validate_quote
+        from services.market_data import canonical_symbol,validate_quote
+        if quote_snapshot.get("source")!="FYERS":
+            raise ValueError("FINAL_MARKET_DATA_SOURCE_MUST_BE_FYERS")
+        if quote_snapshot.get("fyers_symbol")!=canonical_symbol(symbol):
+            raise ValueError("FINAL_FYERS_QUOTE_SYMBOL_MISMATCH")
         check=validate_quote(bid=quote_snapshot.get("bid"),ask=quote_snapshot.get("ask"),
             ltp=quote_snapshot.get("ltp"),volume=quote_snapshot.get("volume"),
             timestamp=quote_snapshot.get("timestamp"),
