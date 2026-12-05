@@ -66,7 +66,7 @@ def test_fyers_depth_price_mismatch_is_diagnostic_and_depth_remains_authoritativ
     class FakeFyers:
         def depth(self,data):
             return {"s":"ok","d":{"NSE:RELIANCE-EQ":{
-                "bids":[{"price":99.95,"volume":50}],
+                "bids":[{"price":100.00,"volume":50}],
                 "ask":[{"price":100.05,"volume":40}],"ltt":now}}}
     monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
     # Keep this provider-response test independent of the preceding same-symbol
@@ -74,12 +74,12 @@ def test_fyers_depth_price_mismatch_is_diagnostic_and_depth_remains_authoritativ
     with market_data._DEPTH_CACHE_LOCK:
         market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ",None)
     quote={"symbol":"RELIANCE","fyers_symbol":"NSE:RELIANCE-EQ",
-        "bid":100.0,"ask":100.05,"ltp":100.02,"volume":1000,
+        "bid":100.01,"ask":100.05,"ltp":100.02,"volume":1000,
         "response_received_at":now,"snapshot_received_at":now,
         "timestamp":now,"last_trade_timestamp":now,"entry_eligible":True,
         "entry_rejection_reasons":[]}
     merged=market_data.attach_market_depth(quote,market_data.fetch_live_depth("RELIANCE"))
-    assert merged["bid"]==99.95
+    assert merged["bid"]==100.0
     assert merged["ask"]==100.05
     assert merged["quote_depth_price_changed"] is True
     assert merged["diagnostic_reasons"]==["QUOTE_DEPTH_PRICE_CHANGED_BETWEEN_REQUESTS"]
