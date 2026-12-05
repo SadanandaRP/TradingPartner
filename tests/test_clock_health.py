@@ -10,7 +10,7 @@ def test_two_consistent_ntp_sources_within_limits_authorize_clock(monkeypatch):
     monkeypatch.setattr(
         clock_health,
         "_query_ntp",
-        lambda host: _measurement(0.010 if host == "time.google.com" else -0.010),
+        lambda host: _measurement(0.010 if host == "time.windows.com" else -0.010),
     )
     result = clock_health.get_clock_health(force=True)
     assert result["status"] == "VALID"
@@ -23,7 +23,7 @@ def test_ntp_rejects_any_responding_source_over_absolute_offset_limit(monkeypatc
     monkeypatch.setattr(
         clock_health,
         "_query_ntp",
-        lambda host: _measurement(0.060 if host == "time.google.com" else 0.0),
+        lambda host: _measurement(0.060 if host == "time.windows.com" else 0.0),
     )
     result = clock_health.get_clock_health(force=True)
     assert result["status"] == "DEGRADED"
@@ -32,7 +32,7 @@ def test_ntp_rejects_any_responding_source_over_absolute_offset_limit(monkeypatc
 
 def test_ntp_unavailable_source_never_reports_valid_with_only_one_source(monkeypatch):
     def query(host):
-        if host == "time.google.com":
+        if host == "time.windows.com":
             return _measurement(0.001)
         raise OSError("network unavailable")
 
@@ -60,25 +60,25 @@ def test_wall_clock_step_invalidates_cached_ntp_result(monkeypatch):
     assert len(calls) == 3
 
 
-def test_two_consistent_sources_can_pass_when_one_provider_times_out(monkeypatch):
+def test_one_configured_provider_timeout_fails_closed(monkeypatch):
     def query(host):
-        if host == "time.cloudflare.com":
+        if host == "time.facebook.com":
             raise TimeoutError("provider unavailable")
-        return _measurement(0.008 if host == "time.google.com" else 0.012, delay=0.030)
+        return _measurement(0.008, delay=0.030)
 
     monkeypatch.setattr(clock_health, "_query_ntp", query)
     result = clock_health.get_clock_health(force=True)
-    assert result["status"] == "VALID"
-    assert len(result["sources"]) == 2
+    assert result["status"] == "UNVERIFIED"
+    assert len(result["sources"]) == 1
     assert result["required_sources"] == 2
-    assert result["configured_sources"] == 3
+    assert result["configured_sources"] == 2
+    assert "TimeoutError" in result["errors"]["time.facebook.com"]
 
 
-def test_three_responding_sources_must_all_agree_within_skew_limit(monkeypatch):
+def test_both_configured_sources_must_agree_within_skew_limit(monkeypatch):
     offsets = {
-        "time.google.com": 0.0,
-        "time.cloudflare.com": 0.010,
-        "time.windows.com": 0.070,
+        "time.windows.com": -0.030,
+        "time.facebook.com": 0.030,
     }
     monkeypatch.setattr(
         clock_health,
@@ -87,8 +87,8 @@ def test_three_responding_sources_must_all_agree_within_skew_limit(monkeypatch):
     )
     result = clock_health.get_clock_health(force=True)
     assert result["status"] == "DEGRADED"
-    assert result["inter_source_skew_ms"] == 70.0
-    assert result["reason"] == "NTP_OFFSET_EXCEEDS_50MS"
+    assert result["inter_source_skew_ms"] == 60.0
+    assert result["reason"] == "NTP_SOURCES_DISAGREE"
 
 
 def test_high_path_uncertainty_blocks_clock_even_with_small_offset(monkeypatch):
@@ -115,19 +115,18 @@ def test_root_dispersion_is_included_in_uncertainty(monkeypatch):
     assert result["max_measurement_uncertainty_ms"] == 70.0
 
 
-def test_non_finite_or_malformed_measurement_is_rejected(monkeypatch):
+def test_non_finite_or_malformed_measurements_are_rejected(monkeypatch):
     def query(host):
-        if host == "time.google.com":
+        if host == "time.windows.com":
             return float("nan"), 0.02, 0.0, 0.0
-        if host == "time.cloudflare.com":
-            return _measurement(0.001, delay=-0.001)
-        return _measurement(0.001)
+        return _measurement(0.001, delay=-0.001)
 
     monkeypatch.setattr(clock_health, "_query_ntp", query)
     result = clock_health.get_clock_health(force=True)
     assert result["status"] == "UNVERIFIED"
-    assert "ValueError" in result["errors"]["time.google.com"]
-    assert len(result["sources"]) == 2 - 1
+    assert "ValueError" in result["errors"]["time.windows.com"]
+    assert "ValueError" in result["errors"]["time.facebook.com"]
+    assert len(result["sources"]) == 0
 
 
 def test_negative_round_trip_is_rejected(monkeypatch):
@@ -207,7 +206,7 @@ def test_ntp_round_trip_timer_starts_after_socket_connection(monkeypatch):
     monkeypatch.setattr(clock_health.time, "monotonic", monotonic_after_connect)
     monkeypatch.setattr(clock_health.time, "time", lambda: next(wall_values))
 
-    measurement = clock_health._query_ntp("time.google.com")
+    measurement = clock_health._query_ntp("time.windows.com")
     _, delay, _, _ = measurement
 
     assert connected == [True]
@@ -232,4 +231,4 @@ def test_ntp_probe_rejects_wall_clock_step_during_exchange(monkeypatch):
     monkeypatch.setattr(clock_health.time, "time", lambda: next(wall_values))
 
     with pytest.raises(ValueError, match="wall clock changed"):
-        clock_health._query_ntp("time.google.com")
+        clock_health._query_ntp("time.windows.com")
