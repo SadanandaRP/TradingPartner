@@ -189,7 +189,10 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             q=next((x for x in fetch_live_quotes([symbol]) if x["symbol"]==symbol),None)
             if not q or not q.get("quote_valid"):raise ValueError("NO_VALID_TWO_SIDED_FYERS_QUOTE")
             entry=Decimal(str(q["ask"] if side=="LONG" else q["bid"]))
-            stop=Decimal(signal["stop_loss"]);target=Decimal(signal["target_price"])
+            reference=Decimal(signal["entry_reference"]);stop=Decimal(signal["stop_loss"])
+            one_r=Decimal(signal["one_r"])
+            target_r=abs(Decimal(signal["target_price"])-reference)/one_r
+            target=entry+(one_r*target_r if side=="LONG" else -one_r*target_r)
             sized=size_position(equity,entry,stop,risk_pct=".50",available_funds=equity,
                 margin_per_share=entry,participation_cap="1",volume=q.get("volume") or 0)
             qty=min(1000,int(sized["quantity"]))
@@ -206,7 +209,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             opened.append(position)
         except Exception as exc:
             rejected.append({"symbol":symbol,"reason":str(exc)})
-        if len(positions())>=2:break
+        if sum(1 for p in positions() if p['status']=='OPEN')>=2:break
     return {"status":"PAPER_RUN_COMPLETE","opened":opened,"rejected":rejected,
         "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
         "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
