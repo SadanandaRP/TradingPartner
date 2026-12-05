@@ -147,24 +147,20 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"BLOCKED","reason":"INSUFFICIENT_LIVE_BREADTH_COVERAGE",
             "symbols_with_daily_data":len(daily_by_symbol),"live_breadth_observations":breadth_observations,
             "required_live_breadth_observations":20,"entry_authorized":False,"signals":[]}
-    regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,breadth_total=breadth_observations)
+    regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,breadth_observations)
     current_session_15m=[x for x in index15 if epoch_ist_date(x["timestamp"])==local.date()]
-    if len(current_session_15m)<2:
-        return {"status":"OBSERVE_ONLY","reason":"TWO_COMPLETED_CURRENT_SESSION_15M_BARS_REQUIRED",
+    if not current_session_15m:
+        return {"status":"OBSERVE_ONLY","reason":"COMPLETED_CURRENT_SESSION_15M_BAR_REQUIRED",
             "market_regime":regime,"entry_authorized":False,"signals":[]}
-    confirmation={};hysteresis_history=[]
-    for candle in current_session_15m[-2:]:
-        bar_start=normalize_epoch_seconds(candle["timestamp"]);bar_end=bar_start+900
-        prefix15=[x for x in index15 if normalize_epoch_seconds(x["timestamp"])<=bar_start]
-        prefix5=[x for x in index5 if normalize_epoch_seconds(x["timestamp"])+300<=bar_end]
-        bar_regime=market_regime(prefix5,prefix15,vix_value,breadth_up,breadth_down)
-        candidate=bar_regime.get("regime","ABNORMAL_MARKET")
-        if not regime.get("entries_allowed") or not bar_regime.get("entries_allowed"):candidate="SIDEWAYS"
-        confirmation=confirm_regime(candidate,local.date().isoformat(),bar_start)
-        hysteresis_history.append({"bar_timestamp":bar_start,"regime":candidate,
-            "confirmed":confirmation["confirmed"],"confirmations":confirmation["confirmations"]})
+    # Only a newly completed candle advances hysteresis. Replaying historical
+    # bars with current breadth/VIX would introduce look-ahead into confirmation.
+    latest_bar_start=normalize_epoch_seconds(current_session_15m[-1]["timestamp"])
+    confirmation=confirm_regime(regime.get("regime","ABNORMAL_MARKET"),
+        local.date().isoformat(),latest_bar_start)
     regime["hysteresis"]=confirmation
-    regime["hysteresis_history"]=hysteresis_history
+    regime["hysteresis_history"]=[{"bar_timestamp":latest_bar_start,
+        "regime":regime.get("regime"),"confirmed":confirmation["confirmed"],
+        "confirmations":confirmation["confirmations"]}]
     if not regime.get("entries_allowed"):
         return {"status":"OBSERVE_ONLY","reason":"MARKET_REGIME_FILTER","market_regime":regime,"entry_authorized":False,"signals":[]}
     if not confirmation["confirmed"]:
