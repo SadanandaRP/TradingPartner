@@ -160,7 +160,7 @@ function renderGoldSnapshot(g,d,gatesData){
  if(!j.valid)alerts.push({level:'CRITICAL',title:'Journal integrity verification failed',detail:'Audit chain requires investigation; do not treat records as verified.'});
  if(g.kill_switch==='ON')alerts.push({level:'WARNING',title:'Paper entries are frozen',detail:'Kill switch is active. This dashboard does not provide an automatic reset.'});
  if(g.risk?.risk_data_status==='INSUFFICIENT_DATA')alerts.push({level:'WARNING',title:'Risk observations incomplete',detail:(g.risk?.risk_data_issues||[]).join(', ')||'Some paper risk inputs are unavailable.'});
- if(gd?.status!=='APPROVED')alerts.push({level:'INFO',title:'Release is not approved',detail:'Research and paper-only status remains in force.'});
+ if(gatesData?.status!=='APPROVED')alerts.push({level:'INFO',title:'Release is not approved',detail:'Research and paper-only status remains in force.'});
  if(!alerts.length)alerts.push({level:'INFO',title:'No active dashboard alerts',detail:'This is a local snapshot, not an external alert-delivery or monitoring service.'});
  $('#gold-alerts').innerHTML=alerts.map(a=>'<div class="gold-alert '+a.level.toLowerCase()+'"><span>'+esc(a.level)+'</span><div><b>'+esc(a.title)+'</b><small>'+esc(a.detail)+'</small></div></div>').join('');
  $('#gold-recovery').innerHTML=[
