@@ -226,3 +226,45 @@ def test_strategy_entry_metadata_is_written_in_same_fill_transaction(tmp_path,mo
     payload=json.loads(events[1]["payload"])
     assert payload["position_id"]==pos["position_id"]
     assert payload["module_scores"]["momentum"]=="90"
+
+def test_final_paper_commit_rechecks_fresh_quote_depth_and_exchange_session(tmp_path,monkeypatch):
+    import time
+    import services.market_session as market_session
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"final-entry.db")})())
+    initialize_database()
+    monkeypatch.setattr(market_session,"market_session_status",lambda: {
+        "calendar_verified":True,"is_trading_day":True,
+        "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
+    from services.paper_broker import open_position
+    now=time.time()
+    quote={"bid":"99.00","ask":"100.00","ltp":"99.50","volume":1000,
+        "timestamp":now,"response_received_at":now,"bid_depth_qty":100,"ask_depth_qty":100}
+    position=open_position("NSE:ABC-EQ","LONG",1,"99.00","100.00","95.00","110.00",
+        session_key="paper_entry:2026-12-07:ABC",tick_size=".05",
+        quote_snapshot=quote,require_market_session=True)
+    assert position["status"]=="OPEN"
+
+def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monkeypatch):
+    import time
+    import services.market_session as market_session
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"final-entry-block.db")})())
+    initialize_database()
+    from services.paper_broker import open_position
+    now=time.time()
+    quote={"bid":"99.00","ask":"100.00","ltp":"99.50","volume":1000,
+        "timestamp":now-30,"response_received_at":now,"bid_depth_qty":100,"ask_depth_qty":100}
+    monkeypatch.setattr(market_session,"market_session_status",lambda: {
+        "calendar_verified":True,"is_trading_day":True,
+        "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
+    with pytest.raises(ValueError,match="FINAL_FYERS_QUOTE_VALIDATION_FAILED"):
+        open_position("NSE:ABC-EQ","LONG",1,"99.00","100.00","95.00","110.00",
+            session_key="paper_entry:2026-12-07:ABC",tick_size=".05",
+            quote_snapshot=quote,require_market_session=True)
+    quote["timestamp"]=now
+    monkeypatch.setattr(market_session,"market_session_status",lambda: {
+        "calendar_verified":True,"is_trading_day":False,
+        "entry_window_allowed_by_clock":False,"session_date":"2026-12-05"})
+    with pytest.raises(ValueError,match="FINAL_NSE_ENTRY_SESSION_CHECK_FAILED"):
+        open_position("NSE:ABC-EQ","LONG",1,"99.00","100.00","95.00","110.00",
+            session_key="paper_entry:2026-12-05:ABC",tick_size=".05",
+            quote_snapshot=quote,require_market_session=True)
