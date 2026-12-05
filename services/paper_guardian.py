@@ -19,7 +19,8 @@ def manage_strategy_positions(quotes_by_symbol):
         if one_r<=0:continue
         move=mark-entry if side=="LONG" else entry-mark
         peak=max(Decimal(p["peak_r"] or "0"),move/one_r)
-        new_stop=target_stop_r(peak,entry,one_r,side)
+        friction=(entry+mark)*Decimal('0.0005')+Decimal('40')/Decimal(int(p['quantity']))
+        new_stop=target_stop_r(peak,entry,one_r,side,friction_per_share=friction)
         target=Decimal(p["target_price"])
         stop=Decimal(p["stop_loss"])
         stop_hit=mark<=stop if side=="LONG" else mark>=stop
