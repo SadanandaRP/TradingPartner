@@ -47,6 +47,21 @@ def _unsigned_16_16(raw: bytes) -> float:
     return value / 65536.0
 
 
+class _NtpMeasurement(tuple):
+    """Four-value compatible measurement carrying packet diagnostics."""
+
+    def __new__(cls, values, diagnostics):
+        instance = super().__new__(cls, values)
+        instance.diagnostics = diagnostics
+        return instance
+
+
+def _utc_iso(unix_timestamp: float | None) -> str | None:
+    if unix_timestamp is None:
+        return None
+    return datetime.fromtimestamp(unix_timestamp, timezone.utc).isoformat()
+
+
 def _query_ntp(host: str) -> tuple[float, float, float, float]:
     """Return offset, network delay, root delay and root dispersion.
 
@@ -62,6 +77,7 @@ def _query_ntp(host: str) -> tuple[float, float, float, float]:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(1.0)
         sock.connect((host, 123))
+        peer = sock.getpeername()
 
         # Use a wall-clock epoch timestamp for the NTP packet, but monotonic
         # time for elapsed duration so wall-clock slews do not distort RTT.
@@ -75,7 +91,8 @@ def _query_ntp(host: str) -> tuple[float, float, float, float]:
         sock.send(packet)
         response = sock.recv(512)
         elapsed = time.monotonic() - t1_monotonic
-        wall_elapsed = time.time() - t1
+        t4_wall = time.time()
+        wall_elapsed = t4_wall - t1
 
     # A wall-clock step during the probe makes the epoch conversion ambiguous.
     # Reject it rather than publishing an apparently precise offset.
@@ -121,7 +138,46 @@ def _query_ntp(host: str) -> tuple[float, float, float, float]:
     if delay < 0 or delay > MAX_ROUND_TRIP_SECONDS:
         raise ValueError("NTP round-trip delay is outside the accepted bound")
 
-    return offset, delay, root_delay, root_dispersion
+    reference_raw = response[16:24]
+    reference_timestamp = (
+        _ntp_timestamp(reference_raw) if reference_raw != bytes(8) else None
+    )
+    reference_id_raw = response[12:16]
+    reference_id_ascii = "".join(
+        chr(value) if 32 <= value <= 126 else "." for value in reference_id_raw
+    )
+    diagnostics = {
+        "resolved_peer": {"ip": peer[0], "port": peer[1]},
+        "leap_indicator": leap,
+        "version": version,
+        "mode": mode,
+        "stratum": stratum,
+        "reference_id_hex": reference_id_raw.hex(),
+        "reference_id_ascii": reference_id_ascii,
+        "reference_timestamp_utc": _utc_iso(reference_timestamp),
+        "root_delay_raw_hex": response[4:8].hex(),
+        "root_dispersion_raw_hex": response[8:12].hex(),
+        "root_delay_ms": round(root_delay * 1000, 3),
+        "root_dispersion_ms": round(root_dispersion * 1000, 3),
+        "originate_timestamp_hex": response[24:32].hex(),
+        "receive_timestamp_utc": _utc_iso(t2),
+        "transmit_timestamp_utc": _utc_iso(t3),
+        "client_send_timestamp_utc": _utc_iso(t1),
+        "client_receive_wall_timestamp_utc": _utc_iso(t4_wall),
+        "client_receive_estimated_timestamp_utc": _utc_iso(t4),
+        "server_processing_ms": round((t3 - t2) * 1000, 3),
+        "network_round_trip_ms": round(elapsed * 1000, 3),
+        "wall_elapsed_ms": round(wall_elapsed * 1000, 3),
+        "monotonic_elapsed_ms": round(elapsed * 1000, 3),
+        "wall_vs_monotonic_elapsed_delta_ms": round(
+            (wall_elapsed - elapsed) * 1000, 3
+        ),
+        "calculated_offset_ms": round(offset * 1000, 3),
+        "calculated_network_delay_ms": round(delay * 1000, 3),
+    }
+    return _NtpMeasurement(
+        (offset, delay, root_delay, root_dispersion), diagnostics
+    )
 
 
 def _measurement_uncertainty(delay: float, root_delay: float, root_dispersion: float) -> float:
@@ -170,7 +226,8 @@ def get_clock_health(*, force: bool = False) -> dict:
     errors = {}
     for host in NTP_SERVERS:
         try:
-            offset, delay, root_delay, root_dispersion = _unpack_measurement(_query_ntp(host))
+            raw_measurement = _query_ntp(host)
+            offset, delay, root_delay, root_dispersion = _unpack_measurement(raw_measurement)
             uncertainty = _measurement_uncertainty(delay, root_delay, root_dispersion)
             measurements[host] = {
                 "offset_ms": round(offset * 1000, 3),
@@ -178,6 +235,7 @@ def get_clock_health(*, force: bool = False) -> dict:
                 "root_delay_ms": round(root_delay * 1000, 3),
                 "root_dispersion_ms": round(root_dispersion * 1000, 3),
                 "uncertainty_ms": round(uncertainty * 1000, 3),
+                "ntp_diagnostics": getattr(raw_measurement, "diagnostics", None),
             }
         except Exception as exc:
             errors[host] = type(exc).__name__ + ": " + str(exc)[:180]
