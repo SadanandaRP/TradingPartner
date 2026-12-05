@@ -19,3 +19,6 @@ This branch adds a deterministic, pure-Python strategy research engine fed only 
 - The signal function is research-only and is not wired to automatic paper entries, stop modification, or broker execution.
 - Full 20-session/75-bar integrity, exchange holiday calendar, portfolio FHS/bootstrap, walk-forward/locked holdout, transaction-cost calibration, daily loss ledger and EOD orchestration remain separate gates.
 - All broker order submission stays disabled. Do not interpret a signal as a recommendation to trade.
+
+
+CI note: the first workflow run exposed two pre-existing integration issues in the Phase-1 risk and Decimal limit paths; fixes were committed afterward. Re-run CI on the latest branch head before merging.
