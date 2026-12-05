@@ -113,7 +113,8 @@ def market_intelligence_snapshot(moment:datetime|None=None,*,use_cache:bool=True
               "vix_source":vix_source,"breadth":{"advancers":breadth_up,"decliners":breadth_down,
               "unchanged_or_missing":25-breadth_up-breadth_down,"symbols_with_data":symbols_with_data,
               "session_dates":sorted(set(breadth_dates))}})
-            if (not is_current or not session["calendar_verified"]\n                    or not session["entry_window_allowed_by_clock"]):regime["entries_allowed"]=False
+            if (not is_current or not session["calendar_verified"]
+                    or not session["entry_window_allowed_by_clock"]):regime["entries_allowed"]=False
             result={"market_session":session,"regime":regime,
               "source":"FYERS_HISTORICAL_AND_QUOTES","data_access":"READ_ONLY",
               "entry_authorized":False,"live_orders_enabled":False}
