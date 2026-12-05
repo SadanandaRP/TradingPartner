@@ -91,45 +91,45 @@ def validate_instrument_master(csv_bytes: bytes, *, session_date: str,
             "instruments": equities}
 
 def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
-                                  timestamps_by_symbol: dict | None = None) -> dict:
-    """Validate 20 sessions and, when supplied, actual regular-session 5m timestamps."""
-    if len(sessions) < 20:
-        return {"valid": False, "reason": "FEWER_THAN_20_SESSIONS"}
-    selected = sessions[-20:]
-    rejected = {}
-    timestamp_errors = {}
-    for symbol, per_session in bars_by_symbol.items():
-        missing = [day for day in selected if int(per_session.get(day, 0)) < 72]
+                                  timestamps_by_symbol: dict | None = None,
+                                  expected_sessions: list[str] | None = None) -> dict:
+    """Validate 20 actual exchange sessions and their genuine regular-session 5m bars."""
+    from core.time_utils import normalize_epoch_seconds
+    observed=set(str(day) for day in sessions)
+    selected=list(expected_sessions[-20:]) if expected_sessions is not None else list(sessions[-20:])
+    if len(selected)<20 or len(set(selected))!=20 or selected!=sorted(selected):
+        return {"valid":False,"reason":"INVALID_OR_INSUFFICIENT_EXPECTED_SESSIONS","sessions":selected}
+    missing_sessions=[day for day in selected if day not in observed]
+    rejected={};timestamp_errors={}
+    for symbol,per_session in bars_by_symbol.items():
+        missing=[day for day in selected if int(per_session.get(day,0))<72]
         if timestamps_by_symbol is not None:
-            per_symbol_times = timestamps_by_symbol.get(symbol, {})
+            per_symbol_times=timestamps_by_symbol.get(symbol,{})
             for day in selected:
-                raw = per_symbol_times.get(day, [])
+                raw=per_symbol_times.get(day,[])
                 try:
-                    stamps = [int(x) for x in raw]
-                    expected_count = int(per_session.get(day, 0))
-                    if len(stamps) < 72 or len(stamps) > 75 or len(stamps) != expected_count:
+                    stamps=[normalize_epoch_seconds(x) for x in raw]
+                    expected_count=int(per_session.get(day,0))
+                    if len(stamps)<72 or len(stamps)>75 or len(stamps)!=expected_count:
                         raise ValueError("BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH")
-                    if stamps != sorted(stamps) or len(stamps) != len(set(stamps)):
+                    if stamps!=sorted(stamps) or len(stamps)!=len(set(stamps)):
                         raise ValueError("OUT_OF_ORDER_OR_DUPLICATE_BAR")
                     for stamp in stamps:
-                        local = datetime.fromtimestamp(stamp, IST)
-                        if local.date().isoformat() != day:
+                        local=datetime.fromtimestamp(stamp,IST)
+                        clock=local.time().replace(tzinfo=None)
+                        if local.date().isoformat()!=day:
                             raise ValueError("BAR_SESSION_DATE_MISMATCH")
-                        clock = local.time().replace(tzinfo=None)
-                        if not (time(9, 15) <= clock <= time(15, 25)):
-                            raise ValueError("BAR_OUTSIDE_REGULAR_SESSION")
-                        if clock.second or clock.microsecond or clock.minute % 5:
-                            raise ValueError("BAR_NOT_ALIGNED_TO_5M_SESSION")
-                except (TypeError, ValueError, OverflowError, OSError) as exc:
-                    timestamp_errors.setdefault(symbol, {})[day] = str(exc) or "INVALID_TIMESTAMP"
-            missing = sorted(set(missing) | set(timestamp_errors.get(symbol, {}).keys()))
-        if missing:
-            rejected[symbol] = missing
-    return {"valid": not rejected, "sessions": selected, "rejected_symbols": rejected,
-            "timestamp_errors": timestamp_errors,
-            "minimum_bars_per_session": 72, "expected_bars_per_session": 75,
-            "timestamp_validation_enabled": timestamps_by_symbol is not None,
-            "synthetic_candles_allowed": False}
+                        if stamp%300 or not (time(9,15)<=clock<=time(15,25)):
+                            raise ValueError("BAR_OUTSIDE_OR_MISALIGNED_REGULAR_SESSION")
+                except (TypeError,ValueError,OverflowError,OSError) as exc:
+                    timestamp_errors.setdefault(symbol,{})[day]=str(exc) or "INVALID_TIMESTAMP"
+            missing=sorted(set(missing)|set(timestamp_errors.get(symbol,{})))
+        if missing:rejected[symbol]=missing
+    return {"valid":not missing_sessions and not rejected,"sessions":selected,
+        "missing_sessions":missing_sessions,"rejected_symbols":rejected,
+        "timestamp_errors":timestamp_errors,"minimum_bars_per_session":72,
+        "expected_bars_per_session":75,"timestamp_validation_enabled":timestamps_by_symbol is not None,
+        "synthetic_candles_allowed":False}
 
 def screen_equity(row: dict, *, india_vix: str, slot_margin_cap: str,
                   opening_gap_pct: str, max_sector_count: int = 5) -> tuple[bool, list[str]]:

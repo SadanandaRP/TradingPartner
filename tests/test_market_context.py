@@ -54,5 +54,5 @@ def test_market_regime_rejects_missing_first_15m_candle():
 def test_breadth_denominator_includes_unchanged_symbols():
     result=market_regime(*_inputs("up","15",13,7),breadth_observations=25)
     assert result["breadth_observations"]==25
-        assert float(result["breadth_pct"])==52.0
+    assert float(result["breadth_pct"])==52.0
     assert result["regime"]=="WEAK_BULLISH"
