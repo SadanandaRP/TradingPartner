@@ -92,3 +92,21 @@ def test_old_last_trade_does_not_fake_fresh_entry_eligibility():
     assert result["entry_eligible"] is False
     assert "STALE_QUOTE" in result["quality_reasons"]
     assert "STALE_LAST_TRADE" in result["entry_rejection_reasons"]
+
+
+def test_fetch_live_quotes_preserves_response_snapshot_age(monkeypatch):
+    import services.market_data as market_data
+
+    now = int(datetime.now(timezone.utc).timestamp())
+
+    class FakeFyers:
+        def quotes(self, payload):
+            return {"s": "ok", "d": [{"s": "ok", "n": "NSE:RELIANCE-EQ", "v": {
+                "bid": 100, "ask": 100.02, "lp": 100.01, "volume": 1000, "tt": now
+            }}]}
+
+    monkeypatch.setattr(market_data, "get_fyers_client", lambda: FakeFyers())
+    rows = market_data.fetch_live_quotes(["RELIANCE"])
+    assert rows[0]["snapshot_age_seconds"] is not None
+    report = market_data.quality_report(rows, expected_symbols=["RELIANCE"])
+    assert report["per_symbol"][0]["snapshot_age_seconds"] is not None
