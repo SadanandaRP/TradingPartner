@@ -254,5 +254,12 @@ $('#opportunity-scan').onclick=runOpportunityScan;
 load();loadGoldDashboard();loadFyers();loadTradeMonitor();setInterval(loadTradeMonitor,5000);setInterval(loadGoldDashboard,30000);
 // Refresh the read-only market snapshot and rotating L2 sample every 15 seconds.
 // Four depth checks per refresh remain below the FYERS Standard-plan request budget.
-async function refreshMarketWatch(){try{renderMarketWatch(await api('/dashboard'))}catch(e){const host=$('#quotes');if(host)host.insertAdjacentHTML('beforeend','<tr><td colspan="7">Market refresh delayed: '+esc(e.message)+'</td></tr>')}}
+let marketWatchRefreshInFlight=false;
+async function refreshMarketWatch(){
+ if(marketWatchRefreshInFlight)return;
+ marketWatchRefreshInFlight=true;
+ try{renderMarketWatch(await api('/dashboard'))}
+ catch(e){const host=$('#quotes');if(host)host.insertAdjacentHTML('beforeend','<tr><td colspan="7">Market refresh delayed: '+esc(e.message)+'</td></tr>')}
+ finally{marketWatchRefreshInFlight=false}
+}
 setInterval(refreshMarketWatch,15000);
