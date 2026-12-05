@@ -35,4 +35,25 @@ def test_wall_clock_step_invalidates_cached_ntp_result(monkeypatch):
     monkeypatch.setattr(clock_health.time,"time",lambda:1001.1)
     result=clock_health.get_clock_health()
     assert result["status"]=="VALID"
-    assert len(calls)==2
+    assert len(calls)==3
+
+
+def test_dual_ntp_uses_two_consistent_sources_when_one_provider_times_out(monkeypatch):
+    def query(host):
+        if host=="time.cloudflare.com":
+            raise TimeoutError("provider unavailable")
+        return ((0.008,0.02) if host=="time.google.com" else (0.012,0.03))
+    monkeypatch.setattr(clock_health,"_query_ntp",query)
+    result=clock_health.get_clock_health(force=True)
+    assert result["status"]=="VALID"
+    assert len(result["sources"])==2
+    assert result["required_sources"]==2
+    assert result["configured_sources"]==3
+
+
+def test_three_ntp_sources_must_all_agree_within_skew_limit(monkeypatch):
+    monkeypatch.setattr(clock_health,"_query_ntp",lambda host:
+        ({"time.google.com":0.0,"time.cloudflare.com":0.01,"time.windows.com":0.07}[host],0.02))
+    result=clock_health.get_clock_health(force=True)
+    assert result["status"]=="DEGRADED"
+    assert result["inter_source_skew_ms"]==70.0
