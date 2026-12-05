@@ -1,8 +1,11 @@
 from decimal import Decimal
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from services.strategy_engine import ema,atr,rsi,vwap,relative_volume,score_signal,size_position,target_stop_r,evaluate_setup
 
 def bars(n=60):
-    return [{"timestamp":1_700_000_000+i*300,"open":str(100+i*.1),"high":str(101+i*.1),"low":str(99+i*.1),"close":str(100.5+i*.1),"volume":"1000"} for i in range(n)]
+    base=int(datetime(2026,12,7,9,15,tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    return [{"timestamp":base+i*300,"open":str(100+i*.1),"high":str(101+i*.1),"low":str(99+i*.1),"close":str(100.5+i*.1),"volume":"1000"} for i in range(n)]
 
 def test_indicators_are_computed_from_supplied_bars():
     c=bars()
