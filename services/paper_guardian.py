@@ -8,7 +8,8 @@ from services.paper_broker import close_position
 from services.strategy_engine import target_stop_r
 from zoneinfo import ZoneInfo
 from core.time_utils import parse_utc_datetime
-IST=ZoneInfo('Asia/Kolkata')
+IST=ZoneInfo("Asia/Kolkata")
+MAX_LOSS_STOP_PCT=Decimal("2.0")
 
 def round_protective_stop(price,tick_size,side):
     """Round a protective stop conservatively to the instrument tick."""
@@ -18,6 +19,27 @@ def round_protective_stop(price,tick_size,side):
         raise ValueError("price and tick_size must be finite; tick_size must be positive")
     rounding=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
     return (value/tick).to_integral_value(rounding=rounding)*tick
+
+def fixed_percentage_stop(entry,tick_size,side,stop_pct=MAX_LOSS_STOP_PCT):
+    """Calculate a maximum-loss stop from entry, rounded toward entry.
+
+    This is a 2% protective ceiling, not a guaranteed fill price. Existing
+    tighter strategy stops are never widened by this policy.
+    """
+    if side not in {"LONG","SHORT"}:
+        raise ValueError("side must be LONG or SHORT")
+    e=Decimal(str(entry));pct=Decimal(str(stop_pct))
+    if not e.is_finite() or e<=0 or not pct.is_finite() or not Decimal(0)<pct<Decimal(100):
+        raise ValueError("entry and stop percentage must be finite and positive")
+    raw=e*(Decimal(1)-pct/100 if side=="LONG" else Decimal(1)+pct/100)
+    if tick_size is None:
+        return raw
+    tick=Decimal(str(tick_size))
+    if not tick.is_finite() or tick<=0:
+        raise ValueError("tick_size must be finite and positive")
+    # Round toward entry so the permitted loss never exceeds the configured percentage.
+    rounding=ROUND_CEILING if side=="LONG" else ROUND_FLOOR
+    return (raw/tick).to_integral_value(rounding=rounding)*tick
 
 def executable_net_peak_r(side,entry,mark,one_r,quantity,*,fee_rate="0.0005",fixed_cost="40"):
     """Return executable net-of-cost peak R and friction per share."""
@@ -46,11 +68,27 @@ def _close_with_verified_depth(position,quote,reason):
 
 def manage_strategy_positions(quotes_by_symbol):
     actions=[]
+    clock=get_clock_health()
+    clock_ok=clock.get("status")=="VALID"
     with connect() as db:
         rows=[dict(r) for r in db.execute("SELECT * FROM positions WHERE status='OPEN' AND strategy_managed=1")]
     for p in rows:
         q=quotes_by_symbol.get(p["symbol"])
-        if not q or not q.get("quote_valid"):continue
+        if not q:
+            actions.append({"position_id":p["position_id"],"action":"EXIT_DATA_UNAVAILABLE",
+                "reason":"FYERS_QUOTE_MISSING"})
+            continue
+        try:
+            from services.market_data import attach_market_depth,fetch_live_depth
+            q=attach_market_depth(q,fetch_live_depth(p["symbol"]))
+        except (ValueError,KeyError) as exc:
+            actions.append({"position_id":p["position_id"],"action":"EXIT_DATA_UNAVAILABLE",
+                "reason":"FYERS_DEPTH_UNAVAILABLE","detail":str(exc)[:160]})
+            continue
+        if not q.get("quote_valid") or not q.get("depth_valid"):
+            actions.append({"position_id":p["position_id"],"action":"EXIT_DATA_UNAVAILABLE",
+                "reason":"FRESH_FYERS_QUOTE_AND_DEPTH_REQUIRED"})
+            continue
         side=p["side"];mark=Decimal(str(q["bid"] if side=="LONG" else q["ask"]))
         entry=Decimal(p["entry_price"]);initial=Decimal(p["initial_stop_loss"] or p["stop_loss"])
         one_r=abs(entry-initial)
@@ -61,9 +99,14 @@ def manage_strategy_positions(quotes_by_symbol):
         target=Decimal(p["target_price"])
         stop=Decimal(p["stop_loss"])
         now_ist=datetime.now(timezone.utc).astimezone(IST)
-        opened_at=parse_utc_datetime(p["opened_at"])
-        prior_session=opened_at.astimezone(IST).date()<now_ist.date()
-        eod_freeze=now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time()
+        timestamp_error=False
+        try:
+            opened_at=parse_utc_datetime(p["opened_at"])
+            prior_session=opened_at.astimezone(IST).date()<now_ist.date()
+        except (TypeError,ValueError,OverflowError):
+            timestamp_error=True
+            prior_session=False
+        eod_freeze=(now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time())
         stop_hit=mark<=stop if side=="LONG" else mark>=stop
         target_hit=mark>=target if side=="LONG" else mark<=target
         if new_stop and p.get("tick_size"):
@@ -71,14 +114,18 @@ def manage_strategy_positions(quotes_by_symbol):
         else:
             # Legacy positions without persisted tick metadata retain their existing stop.
             candidate=stop
+        # Enforce a 2% maximum-loss backstop without ever loosening a tighter stop.
+        hard_stop=fixed_percentage_stop(entry,p.get("tick_size"),side)
+        candidate=max(candidate,hard_stop) if side=="LONG" else min(candidate,hard_stop)
         improves=candidate>stop if side=="LONG" else candidate<stop
         tightened_stop_hit=(mark<=candidate if side=="LONG" else mark>=candidate) if improves else False
-        if (not clock_ok or timestamp_error) and not (stop_hit or target_hit or tightened_stop_hit):
+        time_exit_allowed=clock_ok and not timestamp_error
+        if not time_exit_allowed and not (stop_hit or target_hit or tightened_stop_hit):
             actions.append({"position_id":p["position_id"],"action":"TIME_BASED_EXIT_UNAVAILABLE",
                 "reason":"CLOCK_SYNC_UNVERIFIED" if not clock_ok else "OPENED_AT_TIMESTAMP_INVALID"})
-        if stop_hit or target_hit or tightened_stop_hit or eod_freeze or prior_session:
+        if stop_hit or target_hit or tightened_stop_hit or (time_exit_allowed and (eod_freeze or prior_session)):
             reason="AUTO_STOP" if stop_hit or tightened_stop_hit else "AUTO_TARGET" if target_hit else "RECOVERY_PRIOR_SESSION" if prior_session else "EOD_SQUARE_OFF"
-            result=close_position(p["position_id"],str(q["bid"]),str(q["ask"]),reason)
+            result=close_position(p["position_id"],str(q["bid"]),str(q["ask"]),reason,quote_snapshot=q)
             actions.append({"position_id":p["position_id"],"action":"CLOSED","reason":reason,"result":result})
             continue
         if improves:
