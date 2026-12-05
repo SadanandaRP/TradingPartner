@@ -11,6 +11,7 @@ from services.fyers_history import fetch_history
 from services.market_context import market_regime
 from services.market_data import WATCHLIST, MarketDataUnavailable, fetch_live_quotes
 from services.market_session import IST, market_session_status
+from core.time_utils import epoch_datetime
 
 _CACHE_LOCK = threading.RLock()
 _CACHE = {"at": 0.0, "value": None}
@@ -20,7 +21,7 @@ _CACHE_TTL_SECONDS = 60
 def _completed_intraday(candles, minutes: int, now: datetime):
     result = []
     for candle in candles:
-        end = datetime.fromtimestamp(int(candle["timestamp"]), timezone.utc) + timedelta(minutes=minutes)
+        end = epoch_datetime(candle["timestamp"]) + timedelta(minutes=minutes)
         if end <= now:
             result.append(candle)
     return result
@@ -81,8 +82,8 @@ def market_intelligence_snapshot(moment: datetime | None = None, *, use_cache: b
             # broker-provided daily India VIX close and label the regime historical.
             is_current = bool(session["market_open"])
             if is_current:
-                age5 = (now - (datetime.fromtimestamp(int(index5[-1]["timestamp"]), timezone.utc) + timedelta(minutes=5))).total_seconds()
-                age15 = (now - (datetime.fromtimestamp(int(index15[-1]["timestamp"]), timezone.utc) + timedelta(minutes=15))).total_seconds()
+                age5 = (now - (epoch_datetime(index5[-1]["timestamp"]) + timedelta(minutes=5))).total_seconds()
+                age15 = (now - (epoch_datetime(index15[-1]["timestamp"]) + timedelta(minutes=15))).total_seconds()
                 if age5 < 0 or age5 > 600 or age15 < 0 or age15 > 1200:
                     raise ValueError("NIFTY completed candle feed is stale during the regular session.")
                 vix_rows = fetch_live_quotes(["NSE:INDIAVIX-INDEX"])
@@ -111,7 +112,7 @@ def market_intelligence_snapshot(moment: datetime | None = None, *, use_cache: b
                     if prev_close <= 0 or last_close <= 0:
                         continue
                     symbols_with_data += 1
-                    breadth_dates.append(datetime.fromtimestamp(int(latest["timestamp"]), timezone.utc).astimezone(IST).date().isoformat())
+                    breadth_dates.append(epoch_datetime(latest["timestamp"]).astimezone(IST).date().isoformat())
                     if last_close > prev_close:
                         breadth_up += 1
                     elif last_close < prev_close:
@@ -124,7 +125,7 @@ def market_intelligence_snapshot(moment: datetime | None = None, *, use_cache: b
 
             regime = market_regime(index5, index15, vix_value, breadth_up, breadth_down)
             as_of_epoch = int(index5[-1]["timestamp"]) + 5 * 60
-            as_of = datetime.fromtimestamp(as_of_epoch, timezone.utc).astimezone(IST).isoformat()
+            as_of = epoch_datetime(as_of_epoch).astimezone(IST).isoformat()
             regime.update({
                 "is_current": is_current,
                 "as_of": as_of,

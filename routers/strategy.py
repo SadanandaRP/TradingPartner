@@ -12,7 +12,7 @@ from services.scanner import rank_candidates
 from services.exchange_calendar import load_nse_holidays
 from services.scanner import validate_trailing_20_sessions,load_instrument_tick_sizes
 from services.regime_guard import confirm_regime
-from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date
+from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date, normalize_epoch_seconds
 
 router=APIRouter()
 
@@ -107,7 +107,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     for symbol in requested:
         try:
             daily_raw=fetch_history(symbol,"D",45)
-            daily=[x for x in daily_raw if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()]
+            daily=[x for x in daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
             if len(daily)<21:continue
             daily_by_symbol[symbol]=daily
             quote=quote_map.get(symbol)
@@ -130,9 +130,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "market_regime":regime,"entry_authorized":False,"signals":[]}
     confirmation={};hysteresis_history=[]
     for candle in current_session_15m[-2:]:
-        bar_start=int(candle["timestamp"]);bar_end=bar_start+900
-        prefix15=[x for x in index15 if int(x["timestamp"])<=bar_start]
-        prefix5=[x for x in index5 if int(x["timestamp"])+300<=bar_end]
+        bar_start=normalize_epoch_seconds(candle["timestamp"]);bar_end=bar_start+900
+        prefix15=[x for x in index15 if normalize_epoch_seconds(x["timestamp"])<=bar_start]
+        prefix5=[x for x in index5 if normalize_epoch_seconds(x["timestamp"])+300<=bar_end]
         bar_regime=market_regime(prefix5,prefix15,vix_value,breadth_up,breadth_down)
         candidate=bar_regime.get("regime","ABNORMAL_MARKET")
         if not regime.get("entries_allowed") or not bar_regime.get("entries_allowed"):candidate="SIDEWAYS"
@@ -189,7 +189,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()})
             counts={}
             for x in m5:
-                day=datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date().isoformat()
+                day=epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat()
                 counts[day]=counts.get(day,0)+1
             integrity=validate_trailing_20_sessions(sessions=completed_days,bars_by_symbol={symbol:counts})
             if len(m15)<30 or not today or not integrity["valid"]:
