@@ -44,6 +44,19 @@
 </div>
 </section>
 
+<section id="gold-overview" class="section panel">
+<div class="section-heading"><div><div class="eyebrow">EXECUTIVE INTELLIGENCE</div><h2>Gold-standard operating snapshot</h2><p class="muted">Ledger-derived performance, market-data status and control posture. Missing evidence is shown explicitly.</p></div><button id="gold-refresh" class="secondary">Refresh control centre</button></div>
+<div id="gold-status" class="gold-status-grid"><div class="gold-status-card"><span>Market data</span><b>Loading…</b><small>FYERS read-only</small></div><div class="gold-status-card"><span>Clock health</span><b>Loading…</b><small>Dual-source verification</small></div><div class="gold-status-card"><span>Journal integrity</span><b>Loading…</b><small>Hash-chain verification</small></div><div class="gold-status-card"><span>Entry controls</span><b>Loading…</b><small>Paper-only authorization</small></div></div>
+<div class="gold-grid">
+<article class="gold-card"><div class="analytics-card-head"><b>Realized equity curve</b><span>Closed paper ledger · starting capital ₹5,000</span></div><div id="equity-curve" class="equity-chart"><p class="muted">Loading ledger history…</p></div><p class="chart-footnote">Reconstructed from closed positions in ledger order. Excludes unrealized P&amp;L; not an independently reconciled account statement.</p></article>
+<article class="gold-card"><div class="analytics-card-head"><b>Risk &amp; release posture</b><span>Evidence-based controls</span></div><div id="risk-posture" class="risk-posture"></div></article>
+</div>
+<div class="gold-grid">
+<article class="gold-card"><div class="analytics-card-head"><b>Decision &amp; audit timeline</b><span>Latest persisted journal events</span></div><div id="gold-events" class="gold-events"><p class="muted">Loading journal events…</p></div></article>
+<article class="gold-card"><div class="analytics-card-head"><b>Operational checklist</b><span>Actual service responses</span></div><div id="gold-checklist" class="gold-checklist"></div></article>
+</div>
+</section>
+
 <section id="markets" class="section panel">
 <div class="section-heading"><div><div class="eyebrow">MARKET INTELLIGENCE</div><h2>Market watch</h2></div><span class="status-chip amber">FYERS · READ-ONLY</span></div>
 <div class="market-summary"><div><span>Market regime</span><b id="regime">Loading…</b><small id="regime-reason">Waiting for regime service</small></div><div><span>Quote source</span><b>FYERS</b><small>Read-only market data</small></div><div><span>Data quality</span><b id="market-quality" class="negative">CHECKING</b><small>Live quote validation</small></div></div>
