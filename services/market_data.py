@@ -1,6 +1,7 @@
-"""Live-only FYERS market-data adapter. No synthetic/demo fallback is permitted."""
+"""Live-only FYERS market-data adapter with fail-closed quote quality checks."""
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from typing import Iterable
 
@@ -31,6 +32,9 @@ SECTOR_MAP = {
     "BHARTIARTL":"TELECOM","ITC":"FMCG",
 }
 
+MAX_QUOTE_AGE_SECONDS = 15
+MAX_ENTRY_SPREAD_PCT = 0.08
+
 class MarketDataUnavailable(RuntimeError):
     pass
 
@@ -46,13 +50,77 @@ def canonical_symbol(symbol: str) -> str:
 def display_symbol(fyers_symbol: str) -> str:
     return next((name for name, code in WATCHLIST.items() if code == fyers_symbol), fyers_symbol)
 
-def quote_is_fresh(timestamp, *, max_age_seconds=15) -> bool:
+def _epoch_seconds(timestamp) -> float | None:
     try:
-        ts=float(timestamp)
-        age=datetime.now(timezone.utc).timestamp()-ts
-        return -5 <= age <= max_age_seconds
-    except (TypeError,ValueError):
-        return False
+        if timestamp is None or isinstance(timestamp, bool):
+            return None
+        value = float(timestamp)
+        if not math.isfinite(value) or value <= 0:
+            return None
+        # FYERS normally returns epoch seconds; tolerate epoch milliseconds.
+        if value > 10_000_000_000:
+            value /= 1000
+        return value
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+def quote_age_seconds(timestamp, *, now=None) -> float | None:
+    epoch = _epoch_seconds(timestamp)
+    if epoch is None:
+        return None
+    age = (datetime.now(timezone.utc).timestamp() if now is None else float(now)) - epoch
+    return round(age, 3)
+
+def quote_is_fresh(timestamp, *, max_age_seconds=MAX_QUOTE_AGE_SECONDS, now=None) -> bool:
+    age = quote_age_seconds(timestamp, now=now)
+    return age is not None and -5 <= age <= max_age_seconds
+
+def validate_quote(*, bid, ask, ltp, volume, timestamp, max_age_seconds=MAX_QUOTE_AGE_SECONDS,
+                   max_spread_pct=MAX_ENTRY_SPREAD_PCT, now=None) -> dict:
+    """Return separate quote usability and new-entry eligibility decisions.
+
+    A wide spread blocks new entries but does not invalidate an otherwise fresh
+    two-sided quote needed to monitor or exit an existing paper position.
+    """
+    reasons = []
+    try:
+        bid_value, ask_value, ltp_value = float(bid or 0), float(ask or 0), float(ltp or 0)
+        volume_value = int(volume or 0)
+    except (TypeError, ValueError, OverflowError):
+        bid_value = ask_value = ltp_value = 0.0
+        volume_value = 0
+        reasons.append("NON_NUMERIC_QUOTE_FIELD")
+    if not all(math.isfinite(x) for x in (bid_value, ask_value, ltp_value)):
+        reasons.append("NON_FINITE_PRICE")
+    if bid_value <= 0: reasons.append("MISSING_OR_ZERO_BID")
+    if ask_value <= 0: reasons.append("MISSING_OR_ZERO_ASK")
+    if ltp_value <= 0: reasons.append("MISSING_OR_ZERO_LTP")
+    crossed = bid_value > 0 and ask_value > 0 and ask_value < bid_value
+    if crossed: reasons.append("CROSSED_MARKET")
+    age = quote_age_seconds(timestamp, now=now)
+    if age is None: reasons.append("MISSING_OR_INVALID_TIMESTAMP")
+    elif age < -5: reasons.append("FUTURE_TIMESTAMP")
+    elif age > max_age_seconds: reasons.append("STALE_QUOTE")
+    if volume_value < 0: reasons.append("INVALID_VOLUME")
+    spread_pct = None
+    if bid_value > 0 and ask_value > 0 and not crossed:
+        midpoint = (bid_value + ask_value) / 2
+        spread_pct = (ask_value - bid_value) / midpoint * 100 if midpoint else None
+    structural_reasons = [x for x in reasons if x not in {"INVALID_VOLUME"}]
+    quote_valid = not structural_reasons
+    entry_reasons = list(reasons)
+    if volume_value <= 0: entry_reasons.append("ZERO_OR_MISSING_VOLUME")
+    if spread_pct is None: entry_reasons.append("SPREAD_UNAVAILABLE")
+    elif spread_pct > max_spread_pct: entry_reasons.append("SPREAD_ABOVE_ENTRY_LIMIT")
+    return {
+        "quote_valid": quote_valid,
+        "entry_eligible": quote_valid and volume_value > 0 and spread_pct is not None and spread_pct <= max_spread_pct,
+        "spread_pct": round(spread_pct, 4) if spread_pct is not None else None,
+        "quote_age_seconds": age,
+        "quote_fresh": age is not None and -5 <= age <= max_age_seconds,
+        "quality_reasons": list(dict.fromkeys(reasons)),
+        "entry_rejection_reasons": list(dict.fromkeys(entry_reasons)),
+    }
 
 def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     client = get_fyers_client()
@@ -69,7 +137,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
         raise MarketDataUnavailable("FYERS quote request failed. Check token validity and Market Data permission.") from exc
     if not isinstance(response, dict) or response.get("s") != "ok":
         raise MarketDataUnavailable("FYERS did not return a successful quote response.")
-    rows = []
+    by_symbol = {}
     for item in response.get("d", []):
         if not isinstance(item, dict) or item.get("s") != "ok":
             continue
@@ -77,56 +145,79 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
         symbol = item.get("n") or values.get("symbol")
         if symbol not in requested:
             continue
+        check = validate_quote(bid=values.get("bid"), ask=values.get("ask"),
+            ltp=values.get("lp"), volume=values.get("volume"), timestamp=values.get("tt"))
         try:
-            bid = float(values.get("bid") or 0)
-            ask = float(values.get("ask") or 0)
-            ltp = float(values.get("lp") or 0)
+            bid, ask, ltp = float(values.get("bid") or 0), float(values.get("ask") or 0), float(values.get("lp") or 0)
             volume = int(values.get("volume") or 0)
-        except (TypeError, ValueError):
-            continue
-        spread = ((ask - bid) / ((ask + bid) / 2) * 100) if bid > 0 and ask > 0 and ask >= bid else None
-        timestamp = values.get("tt")
-        fresh = quote_is_fresh(timestamp)
-        rows.append({
-            "symbol": display_symbol(symbol),
-            "fyers_symbol": symbol,
-            "bid": bid if bid > 0 else None,
-            "ask": ask if ask > 0 else None,
-            "ltp": ltp if ltp > 0 else None,
-            "spread_pct": round(spread, 4) if spread is not None else None,
-            "volume": volume,
-            "change": values.get("ch"),
-            "change_pct": values.get("chp"),
-            "open": values.get("open_price"),
-            "high": values.get("high_price"),
-            "low": values.get("low_price"),
-            "previous_close": values.get("prev_close_price"),
-            "timestamp": timestamp,
-            "quote_fresh": fresh,
-            "score": None,
-            "source": "FYERS",
-            "quote_valid": bool(bid > 0 and ask > 0 and ask >= bid and fresh),
-        })
+        except (TypeError, ValueError, OverflowError):
+            bid = ask = ltp = 0.0
+            volume = 0
+        by_symbol[symbol] = {
+            "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+            "bid": bid if bid > 0 else None, "ask": ask if ask > 0 else None,
+            "ltp": ltp if ltp > 0 else None, "spread_pct": check["spread_pct"],
+            "volume": volume, "change": values.get("ch"), "change_pct": values.get("chp"),
+            "open": values.get("open_price"), "high": values.get("high_price"),
+            "low": values.get("low_price"), "previous_close": values.get("prev_close_price"),
+            "timestamp": values.get("tt"), "quote_age_seconds": check["quote_age_seconds"],
+            "quote_fresh": check["quote_fresh"], "quote_valid": check["quote_valid"],
+            "entry_eligible": check["entry_eligible"],
+            "quality_reasons": check["quality_reasons"],
+            "entry_rejection_reasons": check["entry_rejection_reasons"],
+            "score": None, "source": "FYERS",
+        }
+    # Return a row for every requested symbol so missing responses are visible.
+    rows = []
+    for symbol in requested:
+        if symbol in by_symbol:
+            rows.append(by_symbol[symbol])
+        else:
+            rows.append({
+                "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+                "bid": None, "ask": None, "ltp": None, "spread_pct": None,
+                "volume": 0, "timestamp": None, "quote_age_seconds": None,
+                "quote_fresh": False, "quote_valid": False, "entry_eligible": False,
+                "quality_reasons": ["SYMBOL_MISSING_FROM_FYERS_RESPONSE"],
+                "entry_rejection_reasons": ["SYMBOL_MISSING_FROM_FYERS_RESPONSE"],
+                "score": None, "source": "FYERS",
+            })
     return rows
 
-def quality_report(quotes: list[dict] | None = None) -> dict:
-    connected = get_fyers_client() is not None
+def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterable[str] | None = None) -> dict:
+    expected = list(dict.fromkeys(canonical_symbol(s) for s in (expected_symbols or WATCHLIST.keys())))
     rows = quotes or []
     valid = sum(1 for row in rows if row.get("quote_valid"))
-    expected = len(WATCHLIST)
-    complete = bool(rows) and len(rows) == expected and valid == len(rows)
+    entry_eligible = sum(1 for row in rows if row.get("entry_eligible"))
+    per_symbol = [{
+        "symbol": row.get("symbol"), "fyers_symbol": row.get("fyers_symbol"),
+        "status": "VALID" if row.get("quote_valid") else "INVALID",
+        "entry_status": "ELIGIBLE" if row.get("entry_eligible") else "BLOCKED",
+        "bid": row.get("bid"), "ask": row.get("ask"), "ltp": row.get("ltp"),
+        "spread_pct": row.get("spread_pct"), "quote_age_seconds": row.get("quote_age_seconds"),
+        "volume": row.get("volume"), "reasons": row.get("quality_reasons", []),
+        "entry_rejection_reasons": row.get("entry_rejection_reasons", []),
+    } for row in rows]
+    received_symbols = {row.get("fyers_symbol") for row in rows}
+    missing = [display_symbol(symbol) for symbol in expected if symbol not in received_symbols]
+    # A missing response row is already represented as invalid, but report its symbol explicitly.
+    missing.extend(row["symbol"] for row in rows if "SYMBOL_MISSING_FROM_FYERS_RESPONSE" in row.get("quality_reasons", []))
+    complete = bool(expected) and len(rows) == len(expected) and valid == len(expected)
+    connected = get_fyers_client() is not None
     return {
         "status": "OK" if complete else "DEGRADED",
         "source": "FYERS" if connected else "DISCONNECTED",
         "provider": "FYERS",
-        "symbols_expected": expected,
-        "symbols_received": len(rows),
-        "missing_symbols": max(0, expected - len(rows)),
+        "symbols_expected": len(expected), "symbols_received": len(rows),
+        "missing_symbols": list(dict.fromkeys(missing)),
         "valid_two_sided_quotes": valid,
-        "missing_or_invalid_quotes": len(rows) - valid,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "entry_eligible_symbols": entry_eligible,
+        "invalid_or_stale_symbols": len(rows) - valid,
+        "max_quote_age_seconds": MAX_QUOTE_AGE_SECONDS,
+        "max_entry_spread_pct": MAX_ENTRY_SPREAD_PCT,
+        "per_symbol": per_symbol,
+        "checked_at": datetime.now(timezone.utc).isoformat(),
         "entry_authorized": False,
-        "reason": "Live FYERS quotes received." if complete else (
-            "FYERS is disconnected or one or more symbols have missing/invalid bid-ask data."
-        ),
+        "reason": "All requested symbols have fresh, valid two-sided quotes." if complete else
+            "One or more requested symbols are missing, stale, crossed or have invalid prices. New entries remain blocked unless the individual quote passes every entry-quality check.",
     }
