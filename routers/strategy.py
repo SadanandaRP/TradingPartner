@@ -330,10 +330,10 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             liquidity_book.append({"symbol":symbol,"side":side,"quantity":qty,
                 "exit_depth_quantity":q.get("bid_depth_qty") if side=="LONG" else q.get("ask_depth_qty"),
                 "observed_5m_volume":str(bar_volume)})
-            stressed_spread_bps=str(Decimal(str(q["spread_pct"]))*Decimal("100"))
+            observed_spread_bps=str(Decimal(str(q["spread_pct"]))*Decimal("100"))
             risk=assess_new_entry(qty,str(entry),str(stop),current_positions,
                 equity=str(equity),target_price=str(target),side=side,symbol=symbol,sector=SECTOR_MAP.get(symbol),
-                liquidity_positions=liquidity_book,stressed_spread_bps=stressed_spread_bps)
+                liquidity_positions=liquidity_book,observed_spread_bps=observed_spread_bps)
             if not risk["approved"]:raise ValueError(",".join(risk["reasons"]))
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key)

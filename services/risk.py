@@ -36,7 +36,7 @@ def daily_paper_stats(now=None):
       "session_date":current.date().isoformat()}
 
 def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None,
-                     symbol=None,sector=None,liquidity_positions=None,stressed_spread_bps=None):
+                     symbol=None,sector=None,liquidity_positions=None,observed_spread_bps=None):
     if equity is not None:eq=_decimal(equity,"equity")
     else:
         try:eq=_decimal(paper_performance()["balance"],"equity")
@@ -64,13 +64,13 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
         if not concentration["entries_allowed"]:reasons.append("PORTFOLIO_CONCENTRATION_OR_CORRELATION")
     liquidity=None
     if symbol:
-        if liquidity_positions is None or stressed_spread_bps is None:
+        if liquidity_positions is None or observed_spread_bps is None:
             liquidity={"status":"INSUFFICIENT_DATA","entries_allowed":False,
                 "reason":"PORTFOLIO_LIQUIDITY_OBSERVATIONS_MISSING"}
             reasons.append("PORTFOLIO_LIQUIDITY_DATA_UNAVAILABLE")
         else:
             from risk.portfolio_liquidity import portfolio_liquidity_check
-            liquidity=portfolio_liquidity_check(liquidity_positions,stressed_spread_bps=str(stressed_spread_bps))
+            liquidity=portfolio_liquidity_check(liquidity_positions,observed_spread_bps=str(observed_spread_bps))
             if not liquidity.get("entries_allowed"):
                 reasons.append("PORTFOLIO_LIQUIDITY_STRESS_FAILED")
     estimated_exit_costs=(e+sl)*q*Decimal("0.0005")+Decimal("40")

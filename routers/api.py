@@ -182,10 +182,10 @@ def create_position(req:Trade):
  liquidity_book.append({"symbol":q["symbol"],"side":side,"quantity":req.quantity,
      "exit_depth_quantity":q.get("bid_depth_qty") if side=="LONG" else q.get("ask_depth_qty"),
      "observed_5m_volume":None})
- spread_bps=str(Decimal(str(q["spread_pct"]))*Decimal("100"))
+ observed_spread_bps=str(Decimal(str(q["spread_pct"]))*Decimal("100"))
  risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,current_positions,target_price=req.target_price,
      side=side,symbol=q["symbol"],sector=SECTOR_MAP.get(q["symbol"]),
-     liquidity_positions=liquidity_book,stressed_spread_bps=spread_bps)
+     liquidity_positions=liquidity_book,observed_spread_bps=observed_spread_bps)
  if not risk['approved']:raise HTTPException(409,{'message':'Risk approval rejected','risk':risk})
  if req.strategy_managed:
   raise HTTPException(400,'Strategy-managed entries must originate from the governed strategy scanner.')

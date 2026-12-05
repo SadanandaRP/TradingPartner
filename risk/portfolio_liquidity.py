@@ -9,15 +9,17 @@ def D(x):
     if not value.is_finite():raise ValueError("Liquidity inputs must be finite")
     return value
 
-def portfolio_liquidity_check(positions, *, stressed_spread_bps: str,
+def portfolio_liquidity_check(positions, *, observed_spread_bps: str,
                                participation_cap: str="0.02",
                                max_liquidation_minutes: str="30",
-                               max_slippage_bps: str="50", volume_stress_multiplier: str="0.50") -> dict:
+                               max_slippage_bps: str="50", volume_stress_multiplier: str="0.50",
+                               spread_stress_multiplier: str="2.0") -> dict:
     """positions contain symbol, side, quantity, bid/ask depth quantity and 5m volume.
     Depth/volume are observed inputs; missing values fail closed."""
-    spread=D(stressed_spread_bps);cap=D(participation_cap)
+    observed_spread=D(observed_spread_bps);spread_stress=D(spread_stress_multiplier)
+    spread=observed_spread*spread_stress;cap=D(participation_cap)
     max_minutes=D(max_liquidation_minutes);max_slippage=D(max_slippage_bps);volume_stress=D(volume_stress_multiplier)
-    if spread<0 or not (0<cap<=1) or max_minutes<=0 or max_slippage<0 or not (0<volume_stress<=1):
+    if spread<0 or not (0<cap<=1) or max_minutes<=0 or max_slippage<0 or not (0<volume_stress<=1) or spread_stress<1:
         raise ValueError("Invalid stress configuration")
     results=[];total_minutes=Decimal(0);failed=[]
     for p in positions:
@@ -51,5 +53,6 @@ def portfolio_liquidity_check(positions, *, stressed_spread_bps: str,
     return {"status":"FAIL" if failed else "PASS","entries_allowed":not failed,
       "portfolio_liquidation_minutes":str(total_minutes),"positions":results,
       "failed_symbols":sorted(set(failed)),
-      "volume_stress_multiplier":str(volume_stress),
+      "observed_spread_bps":str(observed_spread),"stressed_spread_bps":str(spread),
+      "spread_stress_multiplier":str(spread_stress),"volume_stress_multiplier":str(volume_stress),
       "warning":"Impact is a conservative uncalibrated proxy, not a validated market-impact model."}
