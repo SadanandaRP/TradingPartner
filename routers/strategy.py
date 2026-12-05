@@ -42,6 +42,12 @@ IST=ZoneInfo("Asia/Kolkata")
 def _completed(candles,minutes,now):
     return [c for c in candles if datetime.fromtimestamp(int(c["timestamp"]),timezone.utc)+timedelta(minutes=minutes)<=now]
 
+def _bar_feed_fresh(candles,minutes,now,max_age_seconds):
+    if not candles:return False
+    end=datetime.fromtimestamp(int(candles[-1]["timestamp"]),timezone.utc)+timedelta(minutes=minutes)
+    age=(now-end).total_seconds()
+    return 0<=age<=max_age_seconds
+
 def _daily_context(daily):
     if len(daily)<20:raise ValueError("At least 20 daily FYERS candles required.")
     recent=daily[-14:]
@@ -73,8 +79,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     try:
         index5=_completed(fetch_history("NSE:NIFTY50-INDEX","5",20),5,now)
         index15=_completed(fetch_history("NSE:NIFTY50-INDEX","15",30),15,now)
+        if not _bar_feed_fresh(index5,5,now,600) or not _bar_feed_fresh(index15,15,now,1200):
+            raise ValueError("NIFTY historical candle feed is stale.")
         vix_quote=fetch_live_quotes(["NSE:INDIAVIX-INDEX"])
-        if not vix_quote or not vix_quote[0].get("ltp"):raise ValueError("Live India VIX quote unavailable.")
+        if not vix_quote or not vix_quote[0].get("ltp") or not vix_quote[0].get("quote_fresh"):
+            raise ValueError("Live India VIX quote unavailable or stale.")
         vix_value=vix_quote[0]["ltp"]
         quotes=fetch_live_quotes(requested)
         quote_map={q["symbol"]:q for q in quotes}
@@ -113,7 +122,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             gap=abs(opening-prev)/prev*100
             spread=float(quote["spread_pct"])
             avg_turnover=sum(float(x["close"])*float(x["volume"]) for x in daily[-20:])/20
-            if not 150<=price<=3500 or avg_turnover<50000000 or spread>.08:continue
+            adr_floor=1.2 if float(vix_value)<11.5 else 1.5
+            if not 150<=price<=3500 or avg_turnover<50000000 or spread>.08 or adr_pct<adr_floor:continue
             if gap>max(3.5,2*adr_pct):continue
             index_completed=[x for x in index_daily if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()]
             rs=relative_strength_score(daily,index_completed)
