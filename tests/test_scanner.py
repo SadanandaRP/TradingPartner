@@ -98,3 +98,18 @@ def test_blocked_research_scan_persists_reason(monkeypatch):
     assert events[0][0]=="STRATEGY_SCAN_SUMMARY"
     assert events[0][1]["reason"]=="NOT_A_TRADING_DAY"
     assert events[0][1]["entry_authorized"] is False
+
+def test_scan_symbol_validation_accepts_entire_configured_watchlist():
+    import pytest
+    from fastapi import HTTPException
+    from routers.strategy import _validated_scan_symbols
+    from services.market_data import WATCHLIST
+
+    requested = _validated_scan_symbols(",".join(WATCHLIST.keys()))
+    assert requested == list(WATCHLIST.keys())
+    assert len(requested) == len(WATCHLIST)
+
+    with pytest.raises(HTTPException) as exc:
+        _validated_scan_symbols(",".join(list(WATCHLIST.keys()) + ["UNKNOWN"]))
+    assert exc.value.status_code == 400
+
