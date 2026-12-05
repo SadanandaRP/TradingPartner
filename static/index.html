@@ -15,6 +15,7 @@
     <a href="#markets"><span>◫</span> Markets & scanner</a>
     <a href="#portfolio"><span>◈</span> Portfolio</a>
     <a href="#execution"><span>⇄</span> Paper execution</a>
+    <a href="#live-monitor"><span>⌁</span> Open trade monitor</a>
     <a href="#research"><span>⌘</span> Research lab</a>
   </nav>
   <div class="nav-label">GOVERNANCE</div>
@@ -59,6 +60,13 @@
 <div class="section-heading"><div><div class="eyebrow">SIMULATED EXECUTION</div><h2>Paper trading blotter</h2></div><span class="status-chip">MAX 2 OPEN SLOTS</span></div>
 <div class="trade-form"><label>Instrument<select id="symbol"></select></label><label>Direction<select id="side"><option value="LONG">BUY / LONG</option><option value="SHORT">SELL / SHORT</option></select></label><label>Quantity<input id="qty" type="number" min="1" max="1000" value="1"></label><label>Stop loss<input id="stop" type="number" step=".05" placeholder="Stop price"></label><label>Target<input id="target" type="number" step=".05" placeholder="Target price"></label><button id="enter">Record paper trade</button></div>
 <div class="table-wrap"><table><thead><tr><th>POSITION ID</th><th>SYMBOL</th><th>SIDE</th><th>QTY</th><th>ENTRY</th><th>STOP</th><th>TARGET</th><th>STATUS</th><th>ACTION</th></tr></thead><tbody id="positions-body"><tr><td colspan="9">No positions loaded.</td></tr></tbody></table></div>
+</section>
+
+
+<section id="live-monitor" class="section panel">
+<div class="section-heading"><div><div class="eyebrow">OPEN POSITION INTELLIGENCE</div><h2>Open trades · Live monitor</h2><p class="muted">Auto-refreshes every 5 seconds · Local chart history resets when this page is reloaded.</p></div><div class="monitor-actions"><span id="monitor-source" class="status-chip amber">DEMO PRICES</span><span id="monitor-updated" class="subtle">Waiting for first update</span></div></div>
+<div id="trade-monitor-summary" class="monitor-summary"><div><span>Open trades</span><b>0</b></div><div><span>Unrealized net P&amp;L</span><b>₹0.00</b></div><div><span>Estimated exit costs</span><b>—</b></div><div><span>Feed</span><b>DEMO ONLY</b></div></div>
+<div id="trade-charts" class="trade-chart-grid"><div class="empty-monitor">No open paper trades. Record a paper trade to see its price chart here.</div></div>
 </section>
 
 <section id="operations" class="section two-col">
