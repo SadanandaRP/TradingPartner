@@ -173,7 +173,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     for symbol,daily in daily_by_symbol.items():
         try:
             quote=quote_map.get(symbol)
-            if not quote or not quote.get("quote_valid"):continue
+            if not quote or not quote.get("quote_valid") or not quote.get("entry_eligible"):continue
             m5=_completed(fetch_history(symbol,"5",20),5,now)
             if not _bar_feed_fresh(m5,5,now,60):continue
             tod_rvol=time_of_day_relative_volume(m5,lookback=20)
