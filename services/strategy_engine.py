@@ -126,8 +126,8 @@ def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
     forward=[x-e for x in levels if x>e] if side=="LONG" else [e-x for x in levels if x<e]
     if not forward:return None
     runway=min(min(forward),max(D(0),D(".85")*dec(adr_abs)-dec(travelled)))
-    if runway/one_r<D("1.8"):return None
-    target=e+(D("1.8")*one_r if side=="LONG" else -D("1.8")*one_r)
+    if runway/one_r<D("2.0"):return None
+    target=e+(D("2.0")*one_r if side=="LONG" else -D("2.0")*one_r)
     return {"stop":sl,"one_r":one_r,"runway":runway,"r_available":runway/one_r,"target":target}
 
 def target_stop_r(peak_r, entry, one_r, side, friction_per_share=0):
@@ -202,5 +202,5 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         levels=stop_and_runway(side,entry,pb,a14[i],tick_size,obstacles,adr_abs,day_range)
         if not levels:continue
         module_scores={"regime":str(regime_score),"relative_strength":str(dec(relative_strength)),"structure":str(structure_score),"momentum":str(momentum_score),"rvol":str(rvol_score),"pullback":str(pull_score),"liquidity":str(dec(liquidity))}
-        results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),"module_scores":module_scores,"entry_reference":str(entry),"stop_loss":str(levels["stop"]),"target_price":str(entry+(levels["one_r"]*min(levels["r_available"],D(10)) if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10)))),"one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),"indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),"rsi14":str(rsi14[i]),"rvol":str(rv[i]),"adx15":str(adx15[-1])},"risk_checks":{"minimum_score":str(dec(minimum_score)),"minimum_runway_r":1.8,"trigger_valid":True}})
+        results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),"module_scores":module_scores,"entry_reference":str(entry),"stop_loss":str(levels["stop"]),"target_price":str(entry+(levels["one_r"]*min(levels["r_available"],D(10)) if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10)))),"one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),"indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),"rsi14":str(rsi14[i]),"rvol":str(rv[i]),"adx15":str(adx15[-1])},"risk_checks":{"minimum_score":str(dec(minimum_score)),"minimum_runway_r":2.0,"trigger_valid":True}})
     return results[0] if results else {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_VALID_IMPULSE_PULLBACK_TRIGGER"}
