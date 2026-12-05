@@ -70,7 +70,12 @@ def quote_age_seconds(timestamp, *, now=None) -> float | None:
     epoch = _epoch_seconds(timestamp)
     if epoch is None:return None
     try:
-        current=datetime.now(timezone.utc).timestamp() if now is None else float(now)
+        if now is None:
+            current=datetime.now(timezone.utc).timestamp()
+        elif isinstance(now,datetime):
+            current=require_aware(now,field="now").astimezone(timezone.utc).timestamp()
+        else:
+            current=float(now)
     except (TypeError,ValueError,OverflowError):
         return None
     if not math.isfinite(current):return None
