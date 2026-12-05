@@ -25,6 +25,7 @@ def _query_ntp(host):
     packet=bytearray(48)
     packet[0]=0x23  # LI=0, VN=4, client mode
     t1=time.time()
+    t1_monotonic=time.monotonic()
     ntp=t1+NTP_EPOCH_DELTA
     sec=int(ntp);frac=int((ntp-sec)*2**32)
     originate=struct.pack("!II",sec,frac)
@@ -33,7 +34,7 @@ def _query_ntp(host):
         sock.settimeout(1.0)
         sock.sendto(packet,(host,123))
         response,_=sock.recvfrom(512)
-    t4=time.time()
+    t4=t1+(time.monotonic()-t1_monotonic)
     if len(response)<48:
         raise ValueError("NTP response shorter than 48 bytes")
     li=response[0]>>6;version=(response[0]>>3)&7;mode=response[0]&7;stratum=response[1]
