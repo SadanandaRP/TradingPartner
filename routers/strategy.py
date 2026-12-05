@@ -23,6 +23,10 @@ class BacktestReplayRequest(BaseModel):
     max_slots:int=Field(default=2,ge=1,le=2)
     max_daily_losses:int=Field(default=2,ge=1,le=2)
 
+class PortfolioStressRequest(BaseModel):
+    returns_by_symbol:dict[str,list[str]]
+    weights:dict[str,str]
+
 class OutcomeValidationRequest(BaseModel):
     r_multiples:list[str]=Field(max_length=10000)
     bootstrap_samples:int=Field(default=5000,ge=100,le=20000)
@@ -224,3 +228,12 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
         "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
         "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
         "note":"Manual scan trigger only. Cash-funded paper sizing; no leverage or broker order routing."}
+
+
+@router.post("/portfolio/stress")
+def portfolio_stress_endpoint(req:PortfolioStressRequest):
+    try:
+        from services.portfolio_stress import historical_portfolio_stress
+        return historical_portfolio_stress(req.returns_by_symbol,req.weights)
+    except (ValueError,ArithmeticError) as exc:
+        raise HTTPException(400,str(exc))
