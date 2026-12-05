@@ -6,6 +6,7 @@ async function api(path,options={}){const r=await fetch('/api'+path,{headers:{'C
 function toast(message){const el=$('#toast');el.textContent=message;el.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.style.display='none',3500)}
 function fmt(n){return Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function money(n){return '₹'+fmt(n)}
+function quoteValue(n){return n===null||n===undefined?'—':fmt(n)}
 function setTone(el,n){el.classList.remove('positive','negative');if(Number(n)>0)el.classList.add('positive');else if(Number(n)<0)el.classList.add('negative')}
 function renderPerformance(p){if(!p)return;
  $('#paper-balance').textContent=money(p.balance);$('#paper-net').textContent=money(p.net_pnl);setTone($('#paper-net'),p.net_pnl);
@@ -19,12 +20,12 @@ function renderPositions(ps){const open=ps.filter(p=>p.status==='OPEN');$('#port
  document.querySelectorAll('.close').forEach(b=>b.onclick=async()=>{try{const r=await api('/paper/positions/'+encodeURIComponent(b.dataset.id)+'/close',{method:'POST'});toast('Paper position closed. Net P&L '+money(r.net_pnl));await load()}catch(e){toast(e.message)}})
 }
 
-function renderTradeMonitor(items){
+function renderTradeMonitor(items,source='FYERS',unavailable=[]){
  const host=$('#trade-charts'),summary=$('#trade-monitor-summary');
  const totalNet=items.reduce((s,p)=>s+Number(p.unrealized_net_pnl||0),0);
  const totalCosts=items.reduce((s,p)=>s+Number(p.estimated_exit_costs||0),0);
  summary.innerHTML='<div><span>Open trades</span><b>'+items.length+'</b></div><div><span>Unrealized net PnL</span><b class="'+(totalNet>=0?'positive':'negative')+'">'+money(totalNet)+'</b></div><div><span>Estimated exit costs</span><b>'+money(totalCosts)+'</b></div><div><span>Feed</span><b>DEMO ONLY</b></div>';
- $('#monitor-source').textContent='DEMO PRICES · NOT EXCHANGE LIVE';
+ $('#monitor-source').textContent=source==='FYERS'?'FYERS · READ-ONLY':source+' · NO LIVE FEED';
  $('#monitor-updated').textContent='Updated '+new Date().toLocaleTimeString('en-IN');
  if(!items.length){host.innerHTML='<div class="empty-monitor">No open paper trades. Record a paper trade to see its price chart here.</div>';return}
  host.innerHTML=items.map(p=>{
@@ -55,7 +56,8 @@ async function loadTradeMonitor(){
   });
   const active=new Set((r.positions||[]).map(p=>p.position_id));
   for(const id of tradeSeries.keys())if(!active.has(id))tradeSeries.delete(id);
-  renderTradeMonitor(r.positions||[]);
+  renderTradeMonitor(r.positions||[],r.source||'FYERS',r.unavailable_positions||[]);
+  if((r.unavailable_positions||[]).length)$('#trade-charts').insertAdjacentHTML('afterbegin','<div class="empty-monitor">Some open positions cannot be priced from FYERS: '+esc(r.unavailable_positions.map(x=>x.symbol+' ('+x.reason+')').join('; '))+'</div>');
  }catch(e){$('#trade-charts').innerHTML='<div class="empty-monitor">Trade monitor unavailable: '+esc(e.message)+'</div>'}
 }
 
@@ -63,7 +65,8 @@ function renderHealth(h){$('#health-detail').innerHTML=Object.entries(h||{}).map
 async function loadExperiments(){const xs=await api('/experiments');$('#experiments').innerHTML=xs.map(x=>'<div class="experiment"><b>'+esc(x.experiment_id)+'</b> · '+esc(x.status)+'<br>'+esc(x.hypothesis)+'</div>').join('')||'<p class="muted">No research proposals registered.</p>'}
 async function loadGates(){const r=await api('/release-gates');$('#gates').innerHTML=r.gates.map(g=>'<div class="gate"><span>'+esc(String(g.gate).padStart(2,'0'))+' · '+esc(g.name)+'</span><b>'+esc(g.status)+'</b></div>').join('')}
 async function load(){try{const d=await api('/dashboard');renderPerformance(d.performance);renderPositions(d.positions||[]);renderHealth(d.health);$('#journal').textContent=d.journal.valid?'VALID':'INVALID';$('#journal').className=d.journal.valid?'positive':'negative';$('#journal-count').textContent=(d.journal.checked??0)+' events checked';$('#regime').textContent=d.regime.regime;$('#regime-reason').textContent=d.regime.reason||'Rule-based state from the current regime service.';
- $('#quotes').innerHTML=(d.quotes||[]).map(q=>'<tr><td><b>'+esc(q.symbol)+'</b></td><td>'+fmt(q.bid)+'</td><td>'+fmt(q.ask)+'</td><td>'+esc(q.spread_pct)+'%</td><td>'+esc(q.score)+'/100</td></tr>').join('')||'<tr><td colspan="5">No quote rows returned.</td></tr>';
+ $('#quotes').innerHTML=(d.quotes||[]).map(q=>'<tr><td><b>'+esc(q.symbol)+'</b><small>'+esc(q.fyers_symbol||'')+'</small></td><td>'+quoteValue(q.bid)+'</td><td>'+quoteValue(q.ask)+'</td><td>'+(q.spread_pct===null?'—':esc(q.spread_pct)+'%')+'</td><td>Not calculated</td></tr>').join('')||'<tr><td colspan="5">No FYERS quotes. Connect FYERS and verify Market Data permission.</td></tr>';
+ const dq=d.data_quality||{};const badges=document.querySelectorAll('#markets .section-heading .status-chip');if(badges[0]){badges[0].textContent=dq.source||'FYERS';badges[0].className='status-chip '+(dq.status==='OK'?'':'amber')};const ms=document.querySelectorAll('.market-summary');if(ms[0]){const cells=ms[0].querySelectorAll('div');if(cells[1]){cells[1].querySelector('b').textContent=dq.source||'FYERS';cells[1].querySelector('small').textContent='Read-only quotes from FYERS';}if(cells[2]){cells[2].querySelector('b').textContent=dq.status||'DEGRADED';cells[2].querySelector('small').textContent=dq.reason||'Awaiting FYERS quote validation';}}
  $('#symbol').innerHTML=(d.quotes||[]).map(q=>'<option value="'+esc(q.symbol)+'">'+esc(q.symbol)+'</option>').join('');
  await Promise.all([loadExperiments(),loadGates()]);}catch(e){toast('Dashboard refresh failed: '+e.message)}}
 $('#enter').onclick=async()=>{try{const r=await api('/paper/positions',{method:'POST',body:JSON.stringify({symbol:$('#symbol').value,side:$('#side').value,quantity:Number($('#qty').value),stop_loss:$('#stop').value,target_price:$('#target').value})});toast('Paper fill recorded at '+money(r.entry_price));await load()}catch(e){toast(e.message)}};
