@@ -23,3 +23,42 @@ def test_scanner_applies_sector_cap_after_global_ranking():
     selected=rank_candidates(rows,sector_cap=5,limit=25)
     assert len(selected)==5
     assert selected[0]["symbol"]=="B0"
+
+
+from services.market_data import validate_quote
+
+def test_quote_validation_accepts_fresh_two_sided_tight_spread():
+    now = 1796428800
+    result = validate_quote(bid=100, ask=100.05, ltp=100.02, volume=10000,
+                            timestamp=now, now=now)
+    assert result["quote_valid"] is True
+    assert result["entry_eligible"] is True
+    assert result["quality_reasons"] == []
+
+def test_wide_spread_blocks_entry_but_keeps_quote_for_exit_monitoring():
+    now = 1796428800
+    result = validate_quote(bid=100, ask=101, ltp=100.5, volume=10000,
+                            timestamp=now, now=now)
+    assert result["quote_valid"] is True
+    assert result["entry_eligible"] is False
+    assert "SPREAD_ABOVE_ENTRY_LIMIT" in result["entry_rejection_reasons"]
+
+def test_quote_validation_rejects_stale_missing_and_crossed_quotes():
+    now = 1796428800
+    stale = validate_quote(bid=100, ask=100.02, ltp=100.01, volume=1000,
+                           timestamp=now-16, now=now)
+    assert stale["quote_valid"] is False
+    assert "STALE_QUOTE" in stale["quality_reasons"]
+    missing = validate_quote(bid=0, ask=100.02, ltp=100.01, volume=1000,
+                             timestamp=now, now=now)
+    assert "MISSING_OR_ZERO_BID" in missing["quality_reasons"]
+    crossed = validate_quote(bid=100.1, ask=100, ltp=100.05, volume=1000,
+                             timestamp=now, now=now)
+    assert "CROSSED_MARKET" in crossed["quality_reasons"]
+    assert crossed["entry_eligible"] is False
+
+def test_quote_validation_handles_epoch_milliseconds():
+    now = 1796428800
+    result = validate_quote(bid=100, ask=100.02, ltp=100.01, volume=1000,
+                            timestamp=now*1000, now=now)
+    assert result["quote_fresh"] is True
