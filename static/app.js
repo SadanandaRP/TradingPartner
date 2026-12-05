@@ -73,7 +73,9 @@ function renderAnalytics(d){
  const o=d.outcomes||{},n=Number(d.trade_count||0),at=Number(d.attributed_trade_count||0);
  $('#analytics-notice').textContent=n+' closed trades · '+at+' with module attribution · '+Number(d.unattributed_trade_count||0)+' legacy/manual or unattributed. Module comparisons are descriptive, not causal.';
  $('#analytics-kpis').innerHTML=[
-  ['Closed trades',n],['Attributed trades',at],['Wins',o.wins||0],['Losses',o.losses||0],['Breakeven',o.breakeven||0]
+  ['Closed trades',n],['Attributed trades',at],['Realized net P&L',money(d.realized_net_pnl)],['Expectancy / trade',money(d.expectancy_per_trade)],
+  ['Profit factor',d.profit_factor===null?'—':d.profit_factor],['Average win',money(d.average_win)],['Average loss',money(d.average_loss)],
+  ['Wins',o.wins||0],['Losses',o.losses||0],['Breakeven',o.breakeven||0]
  ].map(x=>'<div class="analytics-kpi"><span>'+x[0]+'</span><b>'+x[1]+'</b></div>').join('');
  const total=Math.max(1,n),wins=Number(o.wins||0),losses=Number(o.losses||0),be=Number(o.breakeven||0);
  const wp=wins/total*100,lp=losses/total*100,bp=be/total*100;
