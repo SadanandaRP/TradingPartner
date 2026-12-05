@@ -13,6 +13,7 @@ from core.time_utils import epoch_datetime,require_aware
 _CACHE_LOCK=threading.RLock()
 _CACHE={"at":0.0,"value":None}
 _CACHE_TTL_SECONDS=60
+_CURRENT_SNAPSHOT_CACHE_TTL_SECONDS=5
 
 def _completed_intraday(candles,minutes:int,now:datetime):
     result=[]
@@ -42,7 +43,10 @@ def market_intelligence_snapshot(moment:datetime|None=None,*,use_cache:bool=True
     if use_cache and moment is None:
         with _CACHE_LOCK:
             cached=_CACHE["value"]
-            if cached is not None and time.monotonic()-_CACHE["at"]<_CACHE_TTL_SECONDS:
+            cache_age=time.monotonic()-_CACHE["at"]
+            cache_ttl=(_CURRENT_SNAPSHOT_CACHE_TTL_SECONDS
+                if cached and cached.get("regime",{}).get("is_current") else _CACHE_TTL_SECONDS)
+            if cached is not None and cache_age<cache_ttl:
                 # Reuse indicator calculations briefly, but never reuse an old
                 # session/calendar state across an entry-window boundary.
                 refreshed={**cached,"market_session":session,"entry_authorized":False}
@@ -106,7 +110,7 @@ def market_intelligence_snapshot(moment:datetime|None=None,*,use_cache:bool=True
                     continue
             if symbols_with_data<20:
                 raise ValueError(f"Insufficient {'live ' if is_current else ''}breadth coverage: {symbols_with_data}/25 symbols; at least 20 are required.")
-            regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,breadth_observations=symbols_with_data)
+            regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,symbols_with_data)
             as_of=epoch_datetime(int(index5[-1]["timestamp"])+300).astimezone(IST).isoformat()
             regime.update({"is_current":is_current,"as_of":as_of,
               "data_basis":"LIVE_COMPLETED_CANDLES" if is_current else "LAST_COMPLETED_SESSION_CANDLES",

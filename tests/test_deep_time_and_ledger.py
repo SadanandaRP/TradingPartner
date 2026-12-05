@@ -173,3 +173,10 @@ def test_regime_hysteresis_resets_when_a_completed_15m_bar_was_missed(tmp_path,m
     skipped=confirm_regime("STRONG_BULLISH","2026-12-07",1796636700)
     assert first["confirmations"]==1 and not first["confirmed"]
     assert skipped["confirmations"]==1 and not skipped["confirmed"]
+
+def test_quote_age_accepts_aware_datetime_now():
+    from services.market_data import quote_age_seconds
+    now=datetime(2026,12,7,10,0,tzinfo=IST)
+    stamp=int((now-timedelta(seconds=7)).timestamp())
+    assert quote_age_seconds(stamp,now=now)==7.0
+    assert quote_age_seconds(stamp,now=datetime(2026,12,7,10,0)) is None
