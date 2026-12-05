@@ -34,10 +34,10 @@ def _completed(candles,minutes,now):
 
 def _daily_context(daily):
     if len(daily)<20:raise ValueError("At least 20 daily FYERS candles required.")
-    recent=daily[-15:-1]
+    recent=daily[-14:]
     adr_abs=sum(float(x["high"])-float(x["low"]) for x in recent)/len(recent)
     adr_pct=sum((float(x["high"])-float(x["low"]))/float(x["close"])*100 for x in recent)/len(recent)
-    previous=daily[-2]
+    previous=daily[-1]
     return adr_abs,adr_pct,[previous["high"],previous["low"]]
 
 @router.get("/scan")
@@ -91,7 +91,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             quote=quote_map.get(symbol)
             if not quote or not quote.get("quote_valid"):continue
             adr_abs,adr_pct,obstacles=_daily_context(daily)
-            price=float(quote["ltp"]);prev=float(daily[-2]["close"]);opening=float(quote.get("open") or 0)
+            price=float(quote["ltp"]);prev=float(daily[-1]["close"]);opening=float(quote.get("open") or 0)
             if prev<=0 or opening<=0:continue
             gap=abs(opening-prev)/prev*100
             spread=float(quote["spread_pct"])
@@ -104,8 +104,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             if rs is None or liq is None or adr is None:continue
             sector=SECTOR_MAP.get(symbol)
             if not sector:continue
+            avg_daily_volume=sum(float(x["volume"]) for x in daily[-20:])/20
             candidates.append({"symbol":symbol,"sector":sector,"liquidity_score":str(liq),
-              "adr_score":str(adr),"tod_rvol":str(float(quote.get("volume") or 0)/max(1,float(daily[-1]["volume"]))),
+              "adr_score":str(adr),"tod_rvol":str(float(quote.get("volume") or 0)/max(1,avg_daily_volume)),
               "spread_pct":str(spread),"price":str(price)})
             inputs[symbol]={"daily":daily,"quote":quote,"adr_abs":adr_abs,"adr_pct":adr_pct,
               "obstacles":obstacles,"relative_strength":rs,"liquidity":liq,"gap_pct":gap}
@@ -205,6 +206,8 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             qty=min(1000,int(sized["quantity"]))
             if qty<1:raise ValueError("QUANTITY_ZERO_AFTER_CASH_AND_RISK_CAPS")
             current_positions=positions()
+            if any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions):
+                raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")
             risk=assess_new_entry(qty,str(entry),str(stop),current_positions,
                 equity=str(equity),target_price=str(target))
             if not risk["approved"]:raise ValueError(",".join(risk["reasons"]))
