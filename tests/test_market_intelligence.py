@@ -42,7 +42,7 @@ def test_closed_market_uses_last_session_regime_but_never_authorizes_entries(mon
         return [candle(day1, "100"), candle(day2, "101")]
 
     monkeypatch.setattr(market_intelligence, "fetch_history", fake_history)
-    monkeypatch.setattr(market_intelligence, "market_regime", lambda *args: {
+    monkeypatch.setattr(market_intelligence, "market_regime", lambda *args, **kwargs: {
         "regime": "BULL_TREND", "entries_allowed": True, "reason": "test regime"
     })
 
