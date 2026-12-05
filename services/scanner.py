@@ -54,12 +54,17 @@ def validate_instrument_master(csv_bytes: bytes, *, session_date: str,
     except (UnicodeDecodeError, csv.Error):
         return {"valid": False, "reason": "CSV_PARSE_ERROR"}
     equities = []
+    seen_symbols=set()
     for row in rows:
         if row.get("segment") != "NSE_CM":
             continue
         symbol = (row.get("symbol") or "").strip()
         if not symbol:
             return {"valid": False, "reason": "EMPTY_SYMBOL"}
+        normalized=symbol.upper()
+        if normalized in seen_symbols:
+            return {"valid":False,"reason":"DUPLICATE_INSTRUMENT_SYMBOL","symbol":normalized}
+        seen_symbols.add(normalized)
         try:
             tick = parse_canonical_decimal(row.get("tick_size", ""), field="tick_size")
         except ValueError:
@@ -147,8 +152,13 @@ def load_instrument_tick_sizes():
         return {"valid":False,"reason":"INSTRUMENT_MASTER_OR_BASELINE_MISSING","path":path}
     try:
         baseline=int(baseline_raw)
-        from datetime import datetime
-        result=validate_instrument_master(Path(path).read_bytes(),session_date=datetime.now(IST).date().isoformat(),
+        from datetime import datetime,timezone
+        file_date=datetime.fromtimestamp(Path(path).stat().st_mtime,timezone.utc).astimezone(IST).date()
+        session_date=datetime.now(IST).date()
+        if file_date!=session_date:
+            return {"valid":False,"reason":"INSTRUMENT_MASTER_NOT_REFRESHED_TODAY",
+                "file_date":file_date.isoformat(),"session_date":session_date.isoformat(),"path":path}
+        result=validate_instrument_master(Path(path).read_bytes(),session_date=session_date.isoformat(),
             rolling_20_session_baseline=baseline)
         if not result.get("valid"):return {**result,"path":path}
         ticks={x["symbol"].upper():x["tick_size"] for x in result["instruments"]}
