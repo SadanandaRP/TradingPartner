@@ -3,6 +3,10 @@ from zoneinfo import ZoneInfo
 
 from services.market_session import market_session_status
 
+def _verified_clock():
+    return {"status":"VALID","sources":{"time.google.com":{"offset_ms":1},
+        "time.cloudflare.com":{"offset_ms":-1}}}
+
 IST = ZoneInfo("Asia/Kolkata")
 
 
@@ -11,6 +15,7 @@ def _moment(year, month, day, hour, minute):
 
 
 def test_saturday_is_market_closed_even_without_holiday_calendar(monkeypatch):
+    monkeypatch.setattr("services.market_session.get_clock_health", _verified_clock)
     monkeypatch.setattr("services.market_session.load_nse_holidays", lambda: {
         "available": False, "reason": "NSE_HOLIDAY_FILE_MISSING", "holidays": set(), "path": "missing"
     })

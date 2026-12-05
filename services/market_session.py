@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 from services.exchange_calendar import load_nse_holidays
 from core.time_utils import require_aware
+from services.clock_health import get_clock_health
 
 IST = ZoneInfo("Asia/Kolkata")
 REGULAR_OPEN = time(9, 15)
@@ -17,6 +18,8 @@ def market_session_status(moment: datetime | None = None) -> dict:
     day = local.date()
     clock = local.time().replace(tzinfo=None)
     calendar = load_nse_holidays()
+    clock = get_clock_health()
+    clock_verified = clock.get("status") == "VALID"
     weekday = day.weekday() < 5
 
     base = {
@@ -32,6 +35,8 @@ def market_session_status(moment: datetime | None = None) -> dict:
         "regular_open": REGULAR_OPEN.isoformat(),
         "regular_close": REGULAR_CLOSE.isoformat(),
         "entry_window_allowed_by_clock": False,
+        "clock_verified": clock_verified,
+        "clock_health": clock,
     }
 
     if not weekday:
@@ -63,10 +68,11 @@ def market_session_status(moment: datetime | None = None) -> dict:
     elif clock < REGULAR_CLOSE:
         status, label, reason = "OPEN", "OPEN · NSE CASH", "Regular NSE cash-equity session."
         base["market_open"] = True
-        base["entry_window_allowed_by_clock"] = (
-            time(9, 45) <= clock < time(11, 30)
-            or time(13, 30) <= clock < time(14, 45)
-        )
+        within_entry_window=(time(9,45)<=clock<time(11,30)
+            or time(13,30)<=clock<time(14,45))
+        base["entry_window_allowed_by_clock"]=within_entry_window and clock_verified
+        if within_entry_window and not clock_verified:
+            reason="Dual-source NTP clock verification is unavailable or outside the 50ms limit; entries are disabled."
     else:
         status, label, reason = "CLOSED_POST_SESSION", "CLOSED · POST-SESSION", "Regular NSE cash-equity trading has ended for the day."
 
