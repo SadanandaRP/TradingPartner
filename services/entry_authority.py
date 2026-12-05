@@ -11,12 +11,15 @@ from recovery.kill_switch import entries_blocked
 BLOCKING_RISK={"CALIBRATION_FAILURE","STALE","REQUIRES_REVIEW","DEGRADED"}
 BLOCKING_HEALTH={"DEGRADED","SUSPENDED","REVIEW_REQUIRED"}
 
-def authorize_paper_entry(*, quote:dict, strategy_health:str="WATCH",
+def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                           risk_model_status:str="INSUFFICIENT_DATA",
                           phase:str="PHASE_1_VALIDATION",
                           instrument_valid:bool=True,
                           candles_complete:bool=True) -> dict:
     """Return explicit, auditable gate decisions for a proposed paper entry."""
+    if strategy_health is None:
+        from monitoring.runtime import current_strategy_health
+        strategy_health=current_strategy_health()["strategy_health"]
     age=quote.get("last_trade_age_seconds",quote.get("quote_age_seconds"))
     spread=quote.get("spread_pct")
     quality=assess_quality(
