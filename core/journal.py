@@ -7,8 +7,13 @@ GENESIS='0'*64
 def append_event_in_transaction(db,event_type,payload,*,created_at=None):
  """Append to the hash chain using the caller's already-open SQLite transaction."""
  body=json.dumps(payload,sort_keys=True,separators=(',',':'),default=str)
- row=db.execute('SELECT entry_hash FROM journal ORDER BY seq DESC LIMIT 1').fetchone()
+ row=db.execute('SELECT entry_hash,created_at FROM journal ORDER BY seq DESC LIMIT 1').fetchone()
  prev=row['entry_hash'] if row else GENESIS
+ if row:
+  previous_time=parse_utc_datetime(row['created_at'])
+  current_time=parse_utc_datetime(created)
+  if current_time<previous_time:
+   raise ValueError("Journal created_at must be monotonic non-decreasing in UTC")
  if created_at is None:created=datetime.now(timezone.utc).isoformat()
  elif isinstance(created_at,datetime):created=require_aware(created_at,field="created_at").astimezone(timezone.utc).isoformat()
  else:created=parse_utc_datetime(created_at,naive_timezone=None).isoformat()
@@ -31,9 +36,14 @@ def append_event(event_type,payload):
 
 def verify_chain():
  with connect() as db: rows=db.execute('SELECT * FROM journal ORDER BY seq').fetchall()
- prev=GENESIS
+ prev=GENESIS;previous_time=None
  for row in rows:
+  try:created=parse_utc_datetime(row['created_at'])
+  except (TypeError,ValueError,OverflowError):
+   return {'valid':False,'checked':row['seq'],'reason':'INVALID_JOURNAL_TIMESTAMP'}
+  if previous_time is not None and created<previous_time:
+   return {'valid':False,'checked':row['seq'],'reason':'JOURNAL_TIMESTAMP_REGRESSION'}
   digest=hashlib.sha256('|'.join((row['event_id'],row['event_type'],row['payload'],prev,row['created_at'])).encode()).hexdigest()
-  if row['previous_hash']!=prev or row['entry_hash']!=digest:return {'valid':False,'checked':row['seq']}
-  prev=digest
- return {'valid':True,'checked':len(rows),'head':prev}
+  if row['previous_hash']!=prev or row['entry_hash']!=digest:return {'valid':False,'checked':row['seq'],'reason':'HASH_CHAIN_MISMATCH'}
+  previous_time=created;prev=digest
+ return {'valid':True,'checked':len(rows),'head':prev,'timestamp_order_valid':True}
