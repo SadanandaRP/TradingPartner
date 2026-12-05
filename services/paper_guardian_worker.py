@@ -1,4 +1,5 @@
-"""Local daemon for strategy-managed PAPER position protection."""
+"""Local daemon for strategy-managed PAPER position protection and opt-in paper entries."""
+import os
 import threading
 import time
 from services.paper_broker import positions
@@ -7,8 +8,10 @@ from services.paper_guardian import manage_strategy_positions
 
 _stop=threading.Event()
 _thread=None
+_last_scan=0.0
 
 def _run():
+    global _last_scan
     while not _stop.is_set():
         try:
             active=[p for p in positions() if p["status"]=="OPEN" and p.get("strategy_managed")]
@@ -16,6 +19,12 @@ def _run():
                 quotes=fetch_live_quotes([p["symbol"] for p in active])
                 mapping={q["symbol"]:q for q in quotes}
                 manage_strategy_positions(mapping)
+            if os.getenv("PAPER_AUTO_ENTRY_ENABLED","false").strip().lower()=="true":
+                now=time.monotonic()
+                if now-_last_scan>=300:
+                    _last_scan=now
+                    from routers.strategy import run_paper_strategy
+                    run_paper_strategy()
         except (MarketDataUnavailable,ValueError):
             pass
         except Exception:
