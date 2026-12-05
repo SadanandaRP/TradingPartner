@@ -58,9 +58,12 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                     and session.get("entry_window_allowed_by_clock"))
     bid_depth=quote.get("bid_depth_qty")
     ask_depth=quote.get("ask_depth_qty")
+    bid_top=quote.get("bid_top_qty");ask_top=quote.get("ask_top_qty")
     depth_valid=(quote.get("depth_valid") is True and quote.get("depth_source")=="FYERS_DEPTH"
                  and isinstance(bid_depth,int) and not isinstance(bid_depth,bool) and bid_depth>0
-                 and isinstance(ask_depth,int) and not isinstance(ask_depth,bool) and ask_depth>0)
+                 and isinstance(ask_depth,int) and not isinstance(ask_depth,bool) and ask_depth>0
+                 and isinstance(bid_top,int) and not isinstance(bid_top,bool) and bid_top>0
+                 and isinstance(ask_top,int) and not isinstance(ask_top,bool) and ask_top>0)
     # A status string supplied by a caller is not calibration evidence. Until
     # the licensed 1,600-session FHS / independently reviewed Phase-1 fallback
     # evidence is wired to a trusted registry, risk remains INSUFFICIENT_DATA.

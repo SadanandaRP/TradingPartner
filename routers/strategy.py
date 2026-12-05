@@ -243,7 +243,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 elif regime["regime"] in {"STRONG_BULLISH","WEAK_BULLISH"} and result["side"]!="LONG":result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
                 elif regime["regime"] in {"STRONG_BEARISH","WEAK_BEARISH"} and result["side"]!="SHORT":result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
             result.update({"source":"FYERS_HISTORICAL","sector":row["sector"],
-              "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"])})
+              "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
+              "tick_size":str(master["tick_sizes"][symbol])})
             results.append(result)
         except (MarketDataUnavailable,ValueError) as exc:
             results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
@@ -284,7 +285,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     from services.paper_broker import open_position,positions
     from services.paper_performance import paper_performance
     from services.risk import assess_new_entry,daily_paper_stats
-    from services.strategy_engine import size_position,round_target_to_tick,round_target_to_tick
+    from services.strategy_engine import size_position,round_target_to_tick
     result=scan(symbols)
     if result.get("status")!="RESEARCH_ONLY":
         return {"status":"NO_ENTRIES","reason":"SCANNER_NOT_RESEARCH_READY",
@@ -331,7 +332,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             target_r=abs(Decimal(signal["target_price"])-reference)/one_r
             actual_one_r=abs(entry-stop)
             if actual_one_r<=0:raise ValueError("INVALID_EXECUTABLE_STOP_DISTANCE")
-            tick_size=Decimal(master["tick_sizes"][symbol])
+            tick_size=Decimal(signal["tick_size"])
             target_raw=entry+(actual_one_r*target_r if side=="LONG" else -actual_one_r*target_r)
             target=round_target_to_tick(target_raw,tick_size,side)
             # Reserve cash already committed to other open paper positions.
@@ -344,7 +345,10 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             if bar_volume<=0:raise ValueError("MISSING_CURRENT_5M_BAR_VOLUME_PARTICIPATION_BLOCK")
             sized=size_position(equity,entry,stop,risk_pct=risk_pct,available_funds=available_cash,
                 margin_per_share=entry,participation_cap="2",volume=bar_volume,fee_rate=".0005",fixed_cost="40")
-            qty=min(1000,int(sized["quantity"]))
+            entry_top_depth=q.get("ask_top_qty") if side=="LONG" else q.get("bid_top_qty")
+            if not isinstance(entry_top_depth,int) or isinstance(entry_top_depth,bool) or entry_top_depth<=0:
+                raise ValueError("NO_VERIFIED_ENTRY_TOP_OF_BOOK_DEPTH")
+            qty=min(1000,int(sized["quantity"]),entry_top_depth)
             if qty<1:raise ValueError(sized.get("reason") or "QUANTITY_ZERO_AFTER_CASH_AND_RISK_CAPS")
             current_positions=positions()
             if any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions):

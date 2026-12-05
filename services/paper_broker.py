@@ -64,11 +64,17 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         if Decimal(str(quote_snapshot.get("bid")))!=bid_d or Decimal(str(quote_snapshot.get("ask")))!=ask_d:
             raise ValueError("FINAL_FYERS_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
         depth_bid=quote_snapshot.get("bid_depth_qty");depth_ask=quote_snapshot.get("ask_depth_qty")
+        top_bid=quote_snapshot.get("bid_top_qty");top_ask=quote_snapshot.get("ask_top_qty")
         if not (quote_snapshot.get("depth_valid") is True
                 and quote_snapshot.get("depth_source")=="FYERS_DEPTH"
                 and isinstance(depth_bid,int) and not isinstance(depth_bid,bool) and depth_bid>0
-                and isinstance(depth_ask,int) and not isinstance(depth_ask,bool) and depth_ask>0):
-            raise ValueError("FINAL_VERIFIED_L2_DEPTH_REQUIRED")
+                and isinstance(depth_ask,int) and not isinstance(depth_ask,bool) and depth_ask>0
+                and isinstance(top_bid,int) and not isinstance(top_bid,bool) and top_bid>0
+                and isinstance(top_ask,int) and not isinstance(top_ask,bool) and top_ask>0):
+            raise ValueError("FINAL_VERIFIED_FYERS_L2_DEPTH_REQUIRED")
+        entry_top=top_ask if side=="LONG" else top_bid
+        if entry_top<qty:
+            raise ValueError("FINAL_TOP_OF_BOOK_DEPTH_BELOW_PAPER_QUANTITY")
         from services.market_session import market_session_status
         from services.clock_health import get_clock_health
         from core.journal import verify_chain
