@@ -55,3 +55,6 @@
 @media(max-width:600px){.gold-status-grid{grid-template-columns:1fr 1fr}.risk-gates{grid-template-columns:1fr}.equity-current{align-items:flex-start;flex-direction:column;gap:5px}}
 
 .opportunity-card{grid-column:1/-1}
+
+
+.gold-alerts{display:grid;gap:7px}.gold-alert{display:grid;grid-template-columns:68px 1fr;gap:10px;align-items:start;padding:10px;background:#111d2a;border:1px solid #2a3c50;border-left:3px solid #d8ad69;border-radius:4px}.gold-alert.critical{border-left-color:#ed7882}.gold-alert.info{border-left-color:#78a9e8}.gold-alert>span{font:600 8px var(--mono);color:#e0bd83}.gold-alert.critical>span{color:#ed929b}.gold-alert.info>span{color:#91b7e4}.gold-alert b{display:block;color:#e3ebf4;font-size:9px}.gold-alert small{display:block;margin-top:4px;color:#93a4b8;font-size:8px;line-height:1.45}
