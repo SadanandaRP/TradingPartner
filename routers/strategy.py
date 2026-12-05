@@ -208,7 +208,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     from core.journal import append_event
     from services.paper_broker import open_position,positions
     from services.paper_performance import paper_performance
-    from services.risk import assess_new_entry
+    from services.risk import assess_new_entry,daily_paper_stats
     from services.strategy_engine import size_position
     result=scan(symbols)
     if result.get("status")!="RESEARCH_ONLY":
@@ -240,8 +240,10 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             committed=sum((Decimal(str(p["entry_price"]))*Decimal(str(p["quantity"]))
                 for p in positions() if p["status"]=="OPEN"),Decimal("0"))
             available_cash=max(Decimal("0"),equity-committed)
-            sized=size_position(equity,entry,stop,risk_pct=".50",available_funds=available_cash,
-                margin_per_share=entry,participation_cap="1",volume=q.get("volume") or 0)
+            daily_risk=daily_paper_stats()
+            risk_pct=".25" if daily_risk.get("losing_trades",0)>=2 else ".50"
+            sized=size_position(equity,entry,stop,risk_pct=risk_pct,available_funds=available_cash,
+                margin_per_share=entry,participation_cap="2",volume=q.get("volume") or 0)
             qty=min(1000,int(sized["quantity"]))
             if qty<1:raise ValueError("QUANTITY_ZERO_AFTER_CASH_AND_RISK_CAPS")
             current_positions=positions()
