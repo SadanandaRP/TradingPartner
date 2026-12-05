@@ -86,3 +86,43 @@ def test_fyers_depth_rejects_fractional_or_stale_book_data(monkeypatch):
     import pytest
     with pytest.raises(market_data.MarketDataUnavailable):
         market_data.fetch_live_depth("RELIANCE")
+
+def test_active_bar_observation_uses_uncached_current_fyers_candle(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import services.portfolio_observations as observations
+    ist=ZoneInfo("Asia/Kolkata")
+    now=datetime(2026,12,7,10,2,tzinfo=ist)
+    start=int(datetime(2026,12,7,10,0,tzinfo=ist).timestamp())
+    def history(symbol,resolution,days,*,use_cache=True):
+        assert resolution=="5" and use_cache is False
+        return [{"timestamp":start,"open":"100","high":"101","low":"99","close":"100.5","volume":"120"}]
+    monkeypatch.setattr(observations,"fetch_history",history)
+    result=observations.current_5m_bar_observation("RELIANCE",now=now)
+    assert result["bar_start"]==start
+    assert result["volume"]=="120"
+    assert result["source"]=="FYERS_CURRENT_5M_BAR"
+
+def test_pairwise_correlations_require_aligned_daily_and_consecutive_15m_data(monkeypatch):
+    from datetime import datetime,timedelta
+    from zoneinfo import ZoneInfo
+    import services.portfolio_observations as observations
+    ist=ZoneInfo("Asia/Kolkata")
+    today=datetime(2026,12,9,15,30,tzinfo=ist)
+    daily_dates=[datetime(2026,10,1,tzinfo=ist).date()+timedelta(days=i) for i in range(60)]
+    intraday=[]
+    for day_offset in (0,1):
+        start=datetime(2026,12,7+day_offset,9,15,tzinfo=ist)
+        intraday.extend(int((start+timedelta(minutes=15*i)).timestamp()) for i in range(25))
+    def history(symbol,resolution,days):
+        multiplier=1 if symbol=="NSE:RELIANCE-EQ" else 2
+        if resolution=="D":
+            return [{"timestamp":int(datetime.combine(d,datetime.min.time(),tzinfo=ist).timestamp()),
+                "close":str(multiplier*(100+i))} for i,d in enumerate(daily_dates)]
+        return [{"timestamp":ts,"close":str(multiplier*(200+i))} for i,ts in enumerate(intraday)]
+    monkeypatch.setattr(observations,"fetch_history",history)
+    matrix=observations.build_pairwise_correlation_matrix(
+        ["RELIANCE","TCS"],now=today)
+    pair=matrix["NSE:RELIANCE-EQ"]["NSE:TCS-EQ"]
+    assert float(pair["corr_60d"])>0.99
+    assert float(pair["corr_15m"])>0.99
