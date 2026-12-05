@@ -94,12 +94,12 @@ def test_high_path_uncertainty_blocks_clock_even_with_small_offset(monkeypatch):
     monkeypatch.setattr(
         clock_health,
         "_query_ntp",
-        lambda host: _measurement(0.001, delay=0.080),
+        lambda host: _measurement(0.001, delay=0.120),
     )
     result = clock_health.get_clock_health(force=True)
     assert result["status"] == "DEGRADED"
     assert result["reason"] == "NTP_MEASUREMENT_UNCERTAINTY_EXCEEDS_50MS"
-    assert result["max_measurement_uncertainty_ms"] == 40.0
+    assert result["max_measurement_uncertainty_ms"] == 60.0
 
 
 def test_root_dispersion_is_included_in_uncertainty(monkeypatch):
