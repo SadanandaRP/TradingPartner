@@ -18,6 +18,18 @@ def round_protective_stop(price,tick_size,side):
     rounding=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
     return (value/tick).to_integral_value(rounding=rounding)*tick
 
+def executable_net_peak_r(side,entry,mark,one_r,quantity,*,fee_rate="0.0005",fixed_cost="40"):
+    """Return executable net-of-cost peak R and friction per share."""
+    if side not in {"LONG","SHORT"}:raise ValueError("side must be LONG or SHORT")
+    e,m,r=Decimal(str(entry)),Decimal(str(mark)),Decimal(str(one_r))
+    qty=int(quantity)
+    fee,fixed=Decimal(str(fee_rate)),Decimal(str(fixed_cost))
+    if not all(x.is_finite() for x in (e,m,r,fee,fixed)) or min(e,m,r,fee)<0 or r<=0 or qty<=0 or fixed<0:
+        raise ValueError("invalid executable peak inputs")
+    gross=m-e if side=="LONG" else e-m
+    friction=(e+m)*fee+fixed/Decimal(qty)
+    return max(Decimal(0),(gross-friction)/r),friction
+
 def manage_strategy_positions(quotes_by_symbol):
     actions=[]
     with connect() as db:
@@ -29,9 +41,8 @@ def manage_strategy_positions(quotes_by_symbol):
         entry=Decimal(p["entry_price"]);initial=Decimal(p["initial_stop_loss"] or p["stop_loss"])
         one_r=abs(entry-initial)
         if one_r<=0:continue
-        move=mark-entry if side=="LONG" else entry-mark
-        peak=max(Decimal(p["peak_r"] or "0"),move/one_r)
-        friction=(entry+mark)*Decimal('0.0005')+Decimal('40')/Decimal(int(p['quantity']))
+        net_peak,friction=executable_net_peak_r(side,entry,mark,one_r,p["quantity"])
+        peak=max(Decimal(p["peak_r"] or "0"),net_peak)
         new_stop=target_stop_r(peak,entry,one_r,side,friction_per_share=friction)
         target=Decimal(p["target_price"])
         stop=Decimal(p["stop_loss"])

@@ -268,3 +268,13 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
         open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","95.00","110.00",
             session_key="paper_entry:2026-12-05:ABC",tick_size=".05",
             quote_snapshot=quote,require_market_session=True)
+
+
+def test_guardian_peak_r_is_net_of_executable_fees_for_both_sides():
+    from decimal import Decimal
+    from services.paper_guardian import executable_net_peak_r
+    long_r,long_cost=executable_net_peak_r("LONG","100","102","1",100)
+    short_r,short_cost=executable_net_peak_r("SHORT","100","98","1",100)
+    assert long_r==short_r
+    assert long_r<Decimal("1.55")
+    assert long_cost>0 and short_cost>0
