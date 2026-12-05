@@ -45,7 +45,7 @@ def portfolio_liquidity_check(positions, *, observed_spread_bps: str,
         if per_5m<1:
             failed.append(symbol)
             results.append({"symbol":symbol,"status":"PARTICIPATION_CAP_BELOW_ONE_SHARE",
-                "maximum_shares_per_5m":str(per_5m),"required_quantity":qty})
+                "maximum_shares_per_5m":format(per_5m,"f"),"required_quantity":qty})
             continue
         bars=Decimal(qty)/per_5m
         minutes=bars*Decimal(5); total_minutes=max(total_minutes,minutes)
@@ -55,8 +55,8 @@ def portfolio_liquidity_check(positions, *, observed_spread_bps: str,
         if status!="PASS": failed.append(symbol)
         results.append({"symbol":symbol,"executable_exit_quantity":executable,
           "required_quantity":qty,"observed_5m_volume":str(volume),
-          "stressed_5m_volume":str(stressed_volume),"estimated_liquidation_minutes":str(minutes),
-          "stressed_slippage_bps_proxy":str(impact),"status":status})
+          "stressed_5m_volume":format(stressed_volume,"f"),"estimated_liquidation_minutes":format(minutes,"f"),
+          "stressed_slippage_bps_proxy":format(impact,"f"),"status":status})
     return {"status":"FAIL" if failed else "PASS","entries_allowed":not failed,
       "portfolio_liquidation_minutes":str(total_minutes),"positions":results,
       "failed_symbols":sorted(set(failed)),
