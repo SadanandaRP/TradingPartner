@@ -207,6 +207,29 @@ def directional_session_travel(side, entry, day_open):
     current, opening = dec(entry), dec(day_open)
     return max(D(0), current-opening) if side=="LONG" else max(D(0), opening-current)
 
+def disjoint_impulse_pullback_windows(session_rows):
+    """Yield every allowed k=3..5 impulse and m=1..4 pullback before one trigger bar."""
+    n=len(session_rows)
+    for impulse_len in range(3,6):
+        for pullback_len in range(1,5):
+            start=n-(impulse_len+pullback_len+1)
+            if start<0:continue
+            impulse=session_rows[start:start+impulse_len]
+            pullback=session_rows[start+impulse_len:n-1]
+            if len(impulse)==impulse_len and len(pullback)==pullback_len:
+                yield impulse_len,pullback_len,impulse,pullback
+
+def pullback_retracement(side,impulse_high,impulse_low,pullback):
+    """Measure retracement to the deepest pullback extreme, not its shallowest bar."""
+    high,low=dec(impulse_high),dec(impulse_low)
+    impulse_range=high-low
+    if impulse_range<=0 or side not in {"LONG","SHORT"}:return None
+    if side=="LONG":
+        deepest=min(dec(x["low"]) for x in pullback)
+        return (high-deepest)/impulse_range
+    deepest=max(dec(x["high"]) for x in pullback)
+    return (deepest-low)/impulse_range
+
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
                    day_open=None,relative_strength=50,liquidity=50,minimum_score=75,
                    session_candles=None,time_of_day_rvol=None):
@@ -238,38 +261,60 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         return {"symbol":symbol,"status":"REJECTED","reason":"GAP_IN_SESSION_SETUP_CANDLES"}
     if len(session_rows)<5:
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"INSUFFICIENT_SAME_SESSION_SETUP_BARS"}
-    pull_len=min(4,len(session_rows)-4)
-    impulse_len=min(5,len(session_rows)-pull_len-1)
-    if impulse_len<3 or pull_len<1:
-        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"INSUFFICIENT_IMPULSE_PULLBACK_BARS"}
     c=session_rows[-1];prev=session_rows[-2]
-    impulse=session_rows[-(impulse_len+pull_len+1):-(pull_len+1)]
-    pull=session_rows[-(pull_len+1):-1]
-    imp_high=max(dec(x["high"]) for x in impulse);imp_low=min(dec(x["low"]) for x in impulse)
-    imp_open=dec(impulse[0]["open"]);imp_close=dec(impulse[-1]["close"]);imp_range=imp_high-imp_low
-    retrace_long=(imp_high-max(dec(x["low"]) for x in pull))/imp_range if imp_range else D(1)
-    retrace_short=(min(dec(x["high"]) for x in pull)-imp_low)/imp_range if imp_range else D(1)
-    bullish=imp_close>imp_open;bearish=imp_close<imp_open
-    sides=[]
-    if bullish and D(".25")<=retrace_long<=D(".60") and dec(c["close"])>dec(c["open"]):sides.append(("LONG",retrace_long))
-    if bearish and D(".25")<=retrace_short<=D(".60") and dec(c["close"])<dec(c["open"]):sides.append(("SHORT",retrace_short))
+    trend_up=trend_closes[-1]>trend_ema[-1] and trend_ema[-1]>=trend_ema[-2]
+    trend_down=trend_closes[-1]<trend_ema[-1] and trend_ema[-1]<=trend_ema[-2]
     results=[]
-    for side,retrace in sides:
-        if not trigger_ok(side,c,prev,a14[i],vw[i]):continue
-        trend_up=trend_closes[-1]>trend_ema[-1] and trend_ema[-1]>=trend_ema[-2]
-        trend_down=trend_closes[-1]<trend_ema[-1] and trend_ema[-1]<=trend_ema[-2]
-        regime_score=100 if (side=="LONG" and trend_up) or (side=="SHORT" and trend_down) else 0
-        structure_score=100 if (side=="LONG" and closes[i]>e20[i]) or (side=="SHORT" and closes[i]<e20[i]) else 0
-        momentum_score=100 if (side=="LONG" and D(50)<=rsi14[i]<=D(75)) or (side=="SHORT" and D(25)<=rsi14[i]<=D(50)) else 0
-        rvol_score=min(D(100),tod_rvol/D("1.3")*100)
-        pull_score=max(D(0),100-abs(retrace-D(".425"))*400)
-        score=score_signal({"regime":regime_score,"relative_strength":relative_strength,"structure":structure_score,"momentum":momentum_score,"rvol":rvol_score,"pullback":pull_score,"liquidity":liquidity})
-        if score<D(minimum_score):continue
-        pb={"low":min(dec(x["low"]) for x in pull),"high":max(dec(x["high"]) for x in pull)}
-        entry=dec(c["close"])
-        travelled=directional_session_travel(side,entry,day_open) if day_open is not None else dec(day_range)
-        levels=stop_and_runway(side,entry,pb,a14[i],tick_size,obstacles,adr_abs,travelled)
-        if not levels:continue
-        module_scores={"regime":str(regime_score),"relative_strength":str(dec(relative_strength)),"structure":str(structure_score),"momentum":str(momentum_score),"rvol":str(rvol_score),"pullback":str(pull_score),"liquidity":str(dec(liquidity))}
-        results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),"time_of_day_rvol":str(tod_rvol),"trigger_bar_volume":str(dec(c.get("volume",0))),"trigger_bar_timestamp":c.get("timestamp"),"module_scores":module_scores,"entry_reference":str(entry),"stop_loss":str(levels["stop"]),"target_price":str(entry+(levels["one_r"]*min(levels["r_available"],D(10)) if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10)))),"one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),"indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),"rsi14":str(rsi14[i]),"rvol":str(tod_rvol),"rvol_per_bar":str(rv[i]),"adx15":str(adx15[-1])},"risk_checks":{"minimum_score":str(dec(minimum_score)),"minimum_runway_r":2.0,"trigger_valid":True}})
+    for impulse_len,pull_len,impulse,pull in disjoint_impulse_pullback_windows(session_rows):
+        imp_high=max(dec(x["high"]) for x in impulse)
+        imp_low=min(dec(x["low"]) for x in impulse)
+        imp_open=dec(impulse[0]["open"])
+        imp_close=dec(impulse[-1]["close"])
+        bullish=imp_close>imp_open
+        bearish=imp_close<imp_open
+        sides=[]
+        if bullish:
+            retrace=pullback_retracement("LONG",imp_high,imp_low,pull)
+            if retrace is not None and D(".25")<=retrace<=D(".60") and dec(c["close"])>dec(c["open"]):
+                sides.append(("LONG",retrace))
+        if bearish:
+            retrace=pullback_retracement("SHORT",imp_high,imp_low,pull)
+            if retrace is not None and D(".25")<=retrace<=D(".60") and dec(c["close"])<dec(c["open"]):
+                sides.append(("SHORT",retrace))
+        for side,retrace in sides:
+            if not trigger_ok(side,c,prev,a14[i],vw[i]):continue
+            regime_score=100 if (side=="LONG" and trend_up) or (side=="SHORT" and trend_down) else 0
+            structure_score=100 if (side=="LONG" and closes[i]>e20[i]) or (side=="SHORT" and closes[i]<e20[i]) else 0
+            momentum_score=100 if (side=="LONG" and D(50)<=rsi14[i]<=D(75)) or (side=="SHORT" and D(25)<=rsi14[i]<=D(50)) else 0
+            rvol_score=min(D(100),tod_rvol/D("1.3")*100)
+            pull_score=max(D(0),100-abs(retrace-D(".425"))*400)
+            score=score_signal({"regime":regime_score,"relative_strength":relative_strength,
+                "structure":structure_score,"momentum":momentum_score,"rvol":rvol_score,
+                "pullback":pull_score,"liquidity":liquidity})
+            if score<D(minimum_score):continue
+            pb={"low":min(dec(x["low"]) for x in pull),
+                "high":max(dec(x["high"]) for x in pull)}
+            entry=dec(c["close"])
+            travelled=directional_session_travel(side,entry,day_open) if day_open is not None else dec(day_range)
+            levels=stop_and_runway(side,entry,pb,a14[i],tick_size,obstacles,adr_abs,travelled)
+            if not levels:continue
+            module_scores={"regime":str(regime_score),"relative_strength":str(dec(relative_strength)),
+                "structure":str(structure_score),"momentum":str(momentum_score),
+                "rvol":str(rvol_score),"pullback":str(pull_score),"liquidity":str(dec(liquidity))}
+            results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),
+                "time_of_day_rvol":str(tod_rvol),"trigger_bar_volume":str(dec(c.get("volume",0))),
+                "trigger_bar_timestamp":c.get("timestamp"),"module_scores":module_scores,
+                "setup_window":{"impulse_bars":impulse_len,"pullback_bars":pull_len},
+                "entry_reference":str(entry),"stop_loss":str(levels["stop"]),
+                "target_price":str(entry+(levels["one_r"]*min(levels["r_available"],D(10))
+                    if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10)))),
+                "one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),
+                "indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),
+                    "rsi14":str(rsi14[i]),"rvol":str(tod_rvol),"rvol_per_bar":str(rv[i]),
+                    "adx15":str(adx15[-1])},
+                "risk_checks":{"minimum_score":str(dec(minimum_score)),
+                    "minimum_runway_r":2.0,"trigger_valid":True}})
+    results.sort(key=lambda x:(-D(x["score"]),-D(x["runway_r"]),
+        x["setup_window"]["pullback_bars"],x["setup_window"]["impulse_bars"]))
+
     return results[0] if results else {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_VALID_IMPULSE_PULLBACK_TRIGGER"}

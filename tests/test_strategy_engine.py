@@ -67,3 +67,22 @@ def test_stop_runway_rejects_when_next_or_previous_fifty_rupee_level_is_too_clos
         "1","0.05",["100"],"100","0")
     assert long_result is None
     assert short_result is None
+
+
+def test_impulse_pullback_windows_cover_all_disjoint_allowed_lengths():
+    from services.strategy_engine import disjoint_impulse_pullback_windows
+    rows=[{"i":i} for i in range(10)]
+    windows=list(disjoint_impulse_pullback_windows(rows))
+    assert {(k,m) for k,m,_,_ in windows}=={
+        (k,m) for k in range(3,6) for m in range(1,5) if k+m+1<=len(rows)}
+    for k,m,impulse,pullback in windows:
+        assert len(impulse)==k and len(pullback)==m
+        assert impulse[-1]["i"]+1==pullback[0]["i"]
+        assert pullback[-1]["i"]==rows[-2]["i"]
+
+def test_retracement_uses_deepest_pullback_extreme():
+    from services.strategy_engine import pullback_retracement
+    pull=[{"low":"96","high":"99"},{"low":"90","high":"100"}]
+    assert pullback_retracement("LONG","110","90",pull)==Decimal("1")
+    short=[{"low":"101","high":"104"},{"low":"100","high":"108"}]
+    assert pullback_retracement("SHORT","110","90",short)==Decimal(".9")
