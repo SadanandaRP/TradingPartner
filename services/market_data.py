@@ -106,7 +106,7 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
     last_trade_age = quote_age_seconds(timestamp, now=now)
     if age is None: reasons.append("MISSING_OR_INVALID_SNAPSHOT_TIME")
     elif age < -5: reasons.append("FUTURE_SNAPSHOT_TIME")
-    elif age > max_age_seconds: reasons.append("STALE_QUOTE_SNAPSHOT")
+    elif age > max_age_seconds: reasons.append("STALE_QUOTE")
     if volume_value < 0: reasons.append("INVALID_VOLUME")
     spread_pct = None
     if bid_value > 0 and ask_value > 0 and not crossed:
