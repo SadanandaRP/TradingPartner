@@ -196,7 +196,7 @@ def create_position(req:Trade):
    if not is_tick_aligned(str(value),tick):raise ValueError(f"{field} is not aligned to tick size {tick}")
  except ValueError as exc:raise HTTPException(400,str(exc))
  session_date=authority["gates"]["exchange_session"]["session_date"]
- session_key=f"manual_entry:{session_date}:{symbol_key}"
+ session_key=f"paper_entry:{session_date}:{symbol_key}"
  try:return open_position(q['symbol'],side,req.quantity,str(q['bid']),str(q['ask']),req.stop_loss,req.target_price,
      strategy_managed=False,session_key=session_key)
  except Exception as e:raise HTTPException(400,str(e))

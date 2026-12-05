@@ -266,7 +266,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             continue
         symbol=signal["symbol"];side=signal["side"]
         with connect() as db:
-            key="strategy_entry:"+datetime.now(IST).date().isoformat()+":"+symbol
+            key="paper_entry:"+datetime.now(IST).date().isoformat()+":"+symbol
             prior=db.execute("SELECT value FROM app_state WHERE key=?",(key,)).fetchone()
         if prior:
             rejected.append({"symbol":symbol,"reason":"ONE_ENTRY_PER_SYMBOL_PER_DAY"});continue
