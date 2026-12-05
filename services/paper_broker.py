@@ -1,32 +1,71 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from datetime import datetime,timezone
 import uuid
 from core.database import connect
 from core.journal import append_event
+from core.config import settings
+from recovery.kill_switch import entries_blocked
 
 def positions():
     with connect() as db:return [dict(r) for r in db.execute("SELECT * FROM positions ORDER BY opened_at DESC")]
 
+def _positive_decimal(value, name):
+    try:
+        result=Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError(f"{name} must be a valid decimal price")
+    if not result.is_finite() or result <= 0:
+        raise ValueError(f"{name} must be finite and greater than zero")
+    return result
+
 def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False):
+    """Create a paper fill only after a final, serialized safety check.
+
+    This is deliberately not a broker gateway: it never submits an exchange order.
+    """
+    if not settings.paper_only or settings.live_orders_enabled:
+        raise RuntimeError("Paper broker refuses operation outside PAPER_ONLY mode")
     if side not in {"LONG","SHORT"}:raise ValueError("Invalid side")
-    if qty<1 or qty>1000:raise ValueError("Quantity must be 1..1000")
-    entry=Decimal(ask if side=="LONG" else bid);sl=Decimal(stop);tp=Decimal(target)
+    if not isinstance(qty,int) or isinstance(qty,bool) or qty<1 or qty>1000:
+        raise ValueError("Quantity must be 1..1000")
+    symbol=str(symbol).strip().upper()
+    if not symbol or len(symbol)>40:raise ValueError("Invalid symbol")
+    bid_d=_positive_decimal(bid,"bid");ask_d=_positive_decimal(ask,"ask")
+    if bid_d>ask_d:raise ValueError("Crossed quote: bid cannot exceed ask")
+    entry=ask_d if side=="LONG" else bid_d
+    sl=_positive_decimal(stop,"stop");tp=_positive_decimal(target,"target")
     if side=="LONG" and not sl<entry<tp:raise ValueError("LONG requires stop < entry < target")
     if side=="SHORT" and not tp<entry<sl:raise ValueError("SHORT requires target < entry < stop")
     pid="PAPER-"+uuid.uuid4().hex[:10].upper();now=datetime.now(timezone.utc).isoformat()
+    # BEGIN IMMEDIATE serializes competing writers so slot/duplicate checks cannot race.
     with connect() as db:
-        if db.execute("SELECT COUNT(*) n FROM positions WHERE status='OPEN'").fetchone()["n"]>=2:
-            raise ValueError("Phase 1 max two open slots")
-        db.execute("""INSERT INTO positions(position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,initial_stop_loss,peak_r,strategy_managed)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",(pid,symbol,side,qty,str(entry),str(sl),str(tp),"OPEN",now,str(sl),"0",1 if strategy_managed else 0))
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            if entries_blocked(db):
+                raise ValueError("ENTRY_BLOCKED_BY_HIERARCHICAL_KILL_SWITCH")
+            legacy=db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
+            if legacy and str(legacy["value"]).upper() not in {"OFF","0","FALSE",""}:
+                raise ValueError("ENTRY_BLOCKED_BY_LEGACY_KILL_SWITCH")
+            if db.execute("SELECT COUNT(*) n FROM positions WHERE status='OPEN'").fetchone()["n"]>=2:
+                raise ValueError("Phase 1 max two open slots")
+            if db.execute("SELECT 1 FROM positions WHERE status='OPEN' AND symbol=?",(symbol,)).fetchone():
+                raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")
+            db.execute("""INSERT INTO positions(position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,initial_stop_loss,peak_r,strategy_managed)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",(pid,symbol,side,qty,str(entry),str(sl),str(tp),"OPEN",now,str(sl),"0",1 if strategy_managed else 0))
+            db.execute("COMMIT")
+        except Exception:
+            db.execute("ROLLBACK")
+            raise
     ev=append_event("PAPER_ORDER_FILLED",{"position_id":pid,"symbol":symbol,"side":side,"qty":qty,"fill":str(entry),"strategy_managed":bool(strategy_managed)})
     return {"position_id":pid,"symbol":symbol,"side":side,"quantity":qty,"entry_price":str(entry),"stop_loss":str(sl),"target_price":str(tp),"status":"OPEN","strategy_managed":bool(strategy_managed),"journal":ev}
 
 def close_position(pid,bid,ask,reason="MANUAL"):
+    bid_d=_positive_decimal(bid,"bid");ask_d=_positive_decimal(ask,"ask")
+    if bid_d>ask_d:raise ValueError("Crossed quote: bid cannot exceed ask")
     with connect() as db:
         p=db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
         if not p:raise ValueError("Open paper position not found")
-        exitp=Decimal(bid if p["side"]=="LONG" else ask);entry=Decimal(p["entry_price"]);qty=int(p["quantity"])
+        exitp=bid_d if p["side"]=="LONG" else ask_d;entry=Decimal(p["entry_price"]);qty=int(p["quantity"])
         gross=(exitp-entry)*qty if p["side"]=="LONG" else (entry-exitp)*qty
         costs=(entry+exitp)*qty*Decimal("0.0005")+Decimal("40");net=gross-costs
         db.execute("UPDATE positions SET status='CLOSED',closed_at=?,exit_price=?,gross_pnl=?,net_pnl=? WHERE position_id=?",
