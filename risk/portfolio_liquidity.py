@@ -39,8 +39,15 @@ def portfolio_liquidity_check(positions, *, observed_spread_bps: str,
         executable=min(qty,depth)
         if executable<=0:
             failed.append(symbol); results.append({"symbol":symbol,"status":"NO_EXECUTABLE_DEPTH"}); continue
-        per_5m=max(Decimal(1),stressed_volume*cap)
-        bars=(Decimal(qty)/per_5m)
+        # Never round a sub-share participation allowance up to one share:
+        # that would silently violate the configured participation ceiling.
+        per_5m=stressed_volume*cap
+        if per_5m<1:
+            failed.append(symbol)
+            results.append({"symbol":symbol,"status":"PARTICIPATION_CAP_BELOW_ONE_SHARE",
+                "maximum_shares_per_5m":str(per_5m),"required_quantity":qty})
+            continue
+        bars=Decimal(qty)/per_5m
         minutes=bars*Decimal(5); total_minutes=max(total_minutes,minutes)
         # Conservative linear impact proxy; must be calibrated against observed fills before release.
         impact=spread+Decimal(qty)/max(Decimal(1),stressed_volume)*Decimal(10000)

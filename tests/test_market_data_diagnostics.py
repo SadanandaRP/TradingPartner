@@ -27,3 +27,11 @@ def test_quote_age_uses_explicit_clock_for_deterministic_diagnostics():
 
 def test_quote_age_preserves_sub_millisecond_precision():
     assert market_data.quote_age_seconds(1_000, now=1_000.0004) == 0.0004
+
+
+def test_negative_market_volume_invalidates_quote_not_only_entry_eligibility():
+    result=market_data.validate_quote(bid=100,ask=100.02,ltp=100.01,volume=-1,
+        timestamp=1_000,now=1_000)
+    assert result["quote_valid"] is False
+    assert result["entry_eligible"] is False
+    assert "INVALID_VOLUME" in result["quality_reasons"]

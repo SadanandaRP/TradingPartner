@@ -47,3 +47,13 @@ def test_portfolio_liquidity_uses_stressed_volume_not_raw_volume():
     assert row["stressed_5m_volume"]=="50.00"
     assert row["estimated_liquidation_minutes"]=="50"
     assert result["entries_allowed"] is False
+
+
+def test_liquidity_capacity_never_rounds_sub_share_participation_up():
+    from risk.portfolio_liquidity import portfolio_liquidity_check
+    result=portfolio_liquidity_check([{"symbol":"ILLIQUID","side":"LONG","quantity":1,
+        "exit_depth_quantity":10,"observed_5m_volume":"10"}],observed_spread_bps="1",
+        participation_cap="0.02",volume_stress_multiplier="0.50")
+    assert result["entries_allowed"] is False
+    assert result["positions"][0]["status"]=="PARTICIPATION_CAP_BELOW_ONE_SHARE"
+    assert result["positions"][0]["maximum_shares_per_5m"]=="0.1000"
