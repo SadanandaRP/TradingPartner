@@ -101,7 +101,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
             entry=dec(p["entry"]);one_r=dec(p["one_r"])
             favorable=hi if p["side"]=="LONG" else lo
             move=favorable-entry if p["side"]=="LONG" else entry-favorable
-            p["peak_r"]=max(dec(p["peak_r"]),move/one_r)
             friction=(entry+favorable)*fee+fixed/Decimal(p["qty"])+slippage
             net_peak=max(Decimal(0),(move-friction)/one_r)
             p["peak_r"]=max(dec(p["peak_r"]),net_peak)
