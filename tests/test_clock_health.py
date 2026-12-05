@@ -1,3 +1,4 @@
+import pytest
 import services.clock_health as clock_health
 
 
@@ -149,3 +150,68 @@ def test_ntp_uncertainty_threshold_is_reported_separately(monkeypatch):
     result = clock_health.get_clock_health(force=True)
     assert result["max_measurement_uncertainty_ms"] == 10.0
     assert result["max_allowed_measurement_uncertainty_ms"] == 50.0
+
+
+def _ntp_wire_timestamp(unix_seconds):
+    ntp_seconds = int(unix_seconds + clock_health.NTP_EPOCH_DELTA)
+    fraction = int(((unix_seconds + clock_health.NTP_EPOCH_DELTA) - ntp_seconds) * 2**32)
+    return __import__("struct").pack("!II", ntp_seconds, fraction)
+
+
+class _FakeNtpSocket:
+    def __init__(self, *, connect_callback=None):
+        self.connect_callback = connect_callback
+        self.request = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def settimeout(self, value):
+        self.timeout = value
+
+    def connect(self, address):
+        if self.connect_callback:
+            self.connect_callback()
+        self.address = address
+
+    def send(self, packet):
+        self.request = bytes(packet)
+
+    def recv(self, size):
+        response = bytearray(48)
+        response[0] = 0x24  # LI=0, VN=4, server mode
+        response[1] = 2
+        response[24:32] = self.request[40:48]
+        response[32:40] = _ntp_wire_timestamp(1000.010)
+        response[40:48] = _ntp_wire_timestamp(1000.010)
+        return bytes(response)
+
+
+def test_ntp_round_trip_timer_starts_after_socket_connection(monkeypatch):
+    connected = []
+    fake_socket = _FakeNtpSocket(connect_callback=lambda: connected.append(True))
+    monotonic_values = iter((10.0, 10.040))
+    wall_values = iter((1000.0, 1000.040))
+    monkeypatch.setattr(clock_health.socket, "socket", lambda *args: fake_socket)
+    monkeypatch.setattr(clock_health.time, "monotonic", lambda: next(monotonic_values))
+    monkeypatch.setattr(clock_health.time, "time", lambda: next(wall_values))
+
+    _, delay, _, _ = clock_health._query_ntp("time.google.com")
+
+    assert connected == [True]
+    assert delay == pytest.approx(0.040, abs=0.00001)
+
+
+def test_ntp_probe_rejects_wall_clock_step_during_exchange(monkeypatch):
+    fake_socket = _FakeNtpSocket()
+    monotonic_values = iter((10.0, 10.040))
+    wall_values = iter((1000.0, 1000.200))
+    monkeypatch.setattr(clock_health.socket, "socket", lambda *args: fake_socket)
+    monkeypatch.setattr(clock_health.time, "monotonic", lambda: next(monotonic_values))
+    monkeypatch.setattr(clock_health.time, "time", lambda: next(wall_values))
+
+    with pytest.raises(ValueError, match="wall clock changed"):
+        clock_health._query_ntp("time.google.com")
