@@ -13,6 +13,7 @@ from services.paper_performance import paper_performance,is_strategy_analytics_t
 from services.risk import assess_new_entry
 from services.governance import register_experiment,list_experiments,DEFAULT_PARAMETERS,canonical_hash
 from services.health import system_health
+from services.market_intelligence import market_intelligence_snapshot
 from services.release import gates
 router=APIRouter()
 class Trade(BaseModel):
@@ -30,8 +31,9 @@ def _quotes_or_empty():
 @router.get('/dashboard')
 def dashboard():
  quotes,data_quality=_quotes_or_empty()
- regime={"regime":"NOT_CALCULATED","entries_allowed":False,"reason":"Live historical candle indicators are not yet wired into the regime model."}
- return {'mode':'LOCAL_DEV_ONLY / PAPER','live_orders_enabled':False,'quotes':quotes,'data_quality':data_quality,'positions':positions(),'performance':paper_performance(),'regime':regime,'health':system_health(quotes),'journal':verify_chain(),'config_hash':canonical_hash(DEFAULT_PARAMETERS)}
+ intelligence=market_intelligence_snapshot()
+ regime=intelligence.get("regime",{"regime":"UNKNOWN","entries_allowed":False,"reason":"MARKET_INTELLIGENCE_UNAVAILABLE"})
+ return {'mode':'LOCAL_DEV_ONLY / PAPER','live_orders_enabled':False,'quotes':quotes,'data_quality':data_quality,'positions':positions(),'performance':paper_performance(),'regime':regime,'market_session':intelligence.get("market_session"),'market_intelligence_source':intelligence.get("source"),'entry_authorized':False,'health':system_health(quotes),'journal':verify_chain(),'config_hash':canonical_hash(DEFAULT_PARAMETERS)}
 
 @router.get('/paper/monitor')
 def paper_trade_monitor():
