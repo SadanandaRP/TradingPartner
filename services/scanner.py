@@ -117,16 +117,20 @@ def composite_score(*, liquidity_score: str, adr_score: str) -> Decimal:
         raise ValueError("component scores must be between 0 and 100")
     return Decimal(".60")*liquidity + Decimal(".40")*adr
 
-def rank_candidates(rows: list[dict]) -> list[dict]:
-    ranked = []
-    sector_counts = {}
+def rank_candidates(rows: list[dict], *, sector_cap: int = 5, limit: int = 25) -> list[dict]:
+    """Rank globally first, then apply deterministic per-sector caps."""
+    if not 1 <= sector_cap <= 25 or not 1 <= limit <= 25:
+        raise ValueError("sector_cap and limit must be 1..25")
+    ranked=[]
     for row in rows:
-        sector = str(row["sector"])
-        if sector_counts.get(sector, 0) >= 5:
-            continue
-        score = composite_score(liquidity_score=row["liquidity_score"], adr_score=row["adr_score"])
-        ranked.append({**row, "composite_score": str(score)})
-        sector_counts[sector] = sector_counts.get(sector, 0)+1
-    ranked.sort(key=lambda x: (-Decimal(x["composite_score"]), -Decimal(x["tod_rvol"]),
-                               Decimal(x["spread_pct"]), str(x["symbol"])))
-    return ranked[:25]
+        score=composite_score(liquidity_score=row["liquidity_score"],adr_score=row["adr_score"])
+        ranked.append({**row,"composite_score":str(score)})
+    ranked.sort(key=lambda x:(-Decimal(x["composite_score"]),-Decimal(x["tod_rvol"]),
+                              Decimal(x["spread_pct"]),str(x["symbol"])))
+    selected=[];counts={}
+    for row in ranked:
+        sector=str(row["sector"])
+        if counts.get(sector,0)>=sector_cap:continue
+        selected.append(row);counts[sector]=counts.get(sector,0)+1
+        if len(selected)>=limit:break
+    return selected
