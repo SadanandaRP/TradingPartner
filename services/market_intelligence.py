@@ -30,7 +30,7 @@ def _completed_intraday(candles, minutes: int, now: datetime):
 def _completed_daily(candles, local_date, include_today: bool):
     result = []
     for candle in candles:
-        candle_date = datetime.fromtimestamp(int(candle["timestamp"]), timezone.utc).astimezone(IST).date()
+        candle_date = epoch_datetime(candle["timestamp"]).astimezone(IST).date()
         if candle_date < local_date or (include_today and candle_date == local_date):
             result.append(candle)
     return result
