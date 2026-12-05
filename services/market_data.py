@@ -98,15 +98,20 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
     if ltp_value <= 0: reasons.append("MISSING_OR_ZERO_LTP")
     crossed = bid_value > 0 and ask_value > 0 and ask_value < bid_value
     if crossed: reasons.append("CROSSED_MARKET")
-    # FYERS `tt` is the last-traded time, not the timestamp of the bid/ask
-    # snapshot. Measure REST snapshot freshness from when this response was
-    # received, and retain last-trade age as a separate market-data diagnostic.
-    snapshot_time = received_at if received_at is not None else timestamp
-    age = quote_age_seconds(snapshot_time, now=now)
+    # FYERS `tt` is the last-traded timestamp. A newly received REST
+    # response does NOT prove that its market values are current. Use last-trade
+    # age as the conservative market-data freshness proxy and retain response
+    # receipt age separately for diagnostics.
+    snapshot_time = received_at
+    snapshot_age = quote_age_seconds(snapshot_time, now=now)
     last_trade_age = quote_age_seconds(timestamp, now=now)
-    if age is None: reasons.append("MISSING_OR_INVALID_SNAPSHOT_TIME")
-    elif age < -5: reasons.append("FUTURE_SNAPSHOT_TIME")
+    age = last_trade_age
+    if age is None: reasons.append("MISSING_LAST_TRADE_TIMESTAMP")
+    elif age < -5: reasons.append("FUTURE_LAST_TRADE_TIMESTAMP")
     elif age > max_age_seconds: reasons.append("STALE_QUOTE")
+    if snapshot_age is None: reasons.append("MISSING_OR_INVALID_SNAPSHOT_TIME")
+    elif snapshot_age < -5: reasons.append("FUTURE_SNAPSHOT_TIME")
+    elif snapshot_age > max_age_seconds: reasons.append("STALE_RESPONSE_SNAPSHOT")
     if volume_value < 0: reasons.append("INVALID_VOLUME")
     spread_pct = None
     if bid_value > 0 and ask_value > 0 and not crossed:
@@ -115,8 +120,6 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
     structural_reasons = [x for x in reasons if x not in {"INVALID_VOLUME"}]
     quote_valid = not structural_reasons
     entry_reasons = list(reasons)
-    # A newly fetched REST snapshot alone does not prove that the instrument is
-    # actively trading. Keep the last-trade age as an independent entry gate.
     if last_trade_age is None: entry_reasons.append("MISSING_LAST_TRADE_TIMESTAMP")
     elif last_trade_age < -5: entry_reasons.append("FUTURE_LAST_TRADE_TIMESTAMP")
     elif last_trade_age > max_age_seconds: entry_reasons.append("STALE_LAST_TRADE")
@@ -125,11 +128,12 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
     elif spread_pct > max_spread_pct: entry_reasons.append("SPREAD_ABOVE_ENTRY_LIMIT")
     return {
         "quote_valid": quote_valid,
-        "entry_eligible": quote_valid and volume_value > 0 and spread_pct is not None and spread_pct <= max_spread_pct,
+        "entry_eligible": quote_valid and not entry_reasons,
         "spread_pct": round(spread_pct, 4) if spread_pct is not None else None,
         "quote_age_seconds": age,
         "quote_fresh": age is not None and -5 <= age <= max_age_seconds,
         "snapshot_received_at": snapshot_time,
+        "snapshot_age_seconds": snapshot_age,
         "last_trade_age_seconds": last_trade_age,
         "last_trade_timestamp": timestamp,
         "quality_reasons": list(dict.fromkeys(reasons)),
@@ -219,6 +223,7 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
         "snapshot_received_at": row.get("snapshot_received_at"),
         "last_trade_timestamp": row.get("last_trade_timestamp"),
         "last_trade_age_seconds": row.get("last_trade_age_seconds"),
+        "snapshot_age_seconds": row.get("snapshot_age_seconds"),
         "volume": row.get("volume"), "reasons": row.get("quality_reasons", []),
         "entry_rejection_reasons": row.get("entry_rejection_reasons", []),
     } for row in rows]
@@ -238,7 +243,7 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
         "entry_eligible_symbols": entry_eligible,
         "invalid_or_stale_symbols": len(rows) - valid,
         "max_quote_age_seconds": MAX_QUOTE_AGE_SECONDS,
-        "snapshot_timestamp_basis": "LOCAL_RESPONSE_RECEIPT_TIME; FYERS tt is retained separately as last-trade time",
+        "snapshot_timestamp_basis": "FYERS_TT_LAST_TRADE_TIME_USED_AS_CONSERVATIVE_MARKET_FRESHNESS_PROXY; LOCAL_RESPONSE_RECEIPT_TIME_IS_DIAGNOSTIC_ONLY",
         "max_last_trade_age_seconds_for_entry": MAX_QUOTE_AGE_SECONDS,
         "max_entry_spread_pct": MAX_ENTRY_SPREAD_PCT,
         "per_symbol": per_symbol,
