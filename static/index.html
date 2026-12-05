@@ -14,6 +14,7 @@
     <a class="active" href="#overview"><span>▦</span> Overview</a>
     <a href="#markets"><span>◫</span> Markets & scanner</a>
     <a href="#portfolio"><span>◈</span> Portfolio</a>
+    <a href="#analytics"><span>▥</span> Strategy analytics</a>
     <a href="#execution"><span>⇄</span> Paper execution</a>
     <a href="#live-monitor"><span>⌁</span> Open trade monitor</a>
     <a href="#research"><span>⌘</span> Research lab</a>
@@ -56,6 +57,25 @@
 <article class="panel"><div class="section-heading"><div><div class="eyebrow">RISK &amp; GOVERNANCE</div><h2>Control posture</h2></div><span class="status-chip red">RESEARCH ONLY</span></div><div class="control-row"><span>Entry authorization</span><b class="negative">DISABLED</b></div><div class="control-row"><span>Live order routing</span><b class="negative">DISABLED</b></div><div class="control-row"><span>Historical risk model</span><b class="amber-text">INSUFFICIENT DATA</b></div><div class="control-row"><span>Portfolio FHS / bootstrap</span><b class="amber-text">NOT IMPLEMENTED</b></div><div class="control-row"><span>Release approval</span><b class="negative">NOT APPROVED</b></div></article>
 </section>
 
+<section id="analytics" class="section panel">
+<div class="section-heading"><div><div class="eyebrow">STRATEGY INTELLIGENCE</div><h2>Module performance &amp; trade explainability</h2><p class="muted">Realized paper-trade outcomes linked to persisted strategy signals and journal events.</p></div><button id="analytics-refresh" class="secondary">Refresh analytics</button></div>
+<div id="analytics-notice" class="analytics-notice">Loading trade attribution…</div>
+<div id="analytics-kpis" class="analytics-kpis"></div>
+<div class="analytics-grid">
+<article class="analytics-card"><div class="analytics-card-head"><b>Outcome distribution</b><span>Closed trades</span></div><div id="outcome-chart" class="chart-panel"></div></article>
+<article class="analytics-card"><div class="analytics-card-head"><b>Module score comparison</b><span>Winners vs losers</span></div><div id="module-chart" class="chart-panel"></div></article>
+<article class="analytics-card"><div class="analytics-card-head"><b>Performance by module</b><span>Win rate and sample size</span></div><div id="module-table" class="analytics-table"></div></article>
+<article class="analytics-card"><div class="analytics-card-head"><b>Performance by exit reason</b><span>Net P&amp;L by recorded exit cause</span></div><div id="exit-chart" class="chart-panel"></div></article>
+<article class="analytics-card"><div class="analytics-card-head"><b>Symbol performance</b><span>Closed trade net P&amp;L</span></div><div id="symbol-chart" class="chart-panel"></div></article>
+<article class="analytics-card"><div class="analytics-card-head"><b>Long vs short</b><span>Direction comparison</span></div><div id="direction-chart" class="chart-panel"></div></article>
+</div>
+<div class="analytics-lower-grid">
+<article class="analytics-card"><div class="analytics-card-head"><b>Why trades succeeded / failed</b><span>Evidence from attributed trades</span></div><div id="trade-explain" class="explain-list"></div></article>
+<article class="analytics-card"><div class="analytics-card-head"><b>Latest scan decisions</b><span>Why a candidate was rejected</span></div><div id="scan-decisions" class="decision-list"></div></article>
+</div>
+<div class="table-wrap analytics-trades"><table><thead><tr><th>POSITION</th><th>SYMBOL</th><th>DIRECTION</th><th>RESULT</th><th>NET P&amp;L</th><th>EXIT REASON</th><th>SCORE</th><th>MODULE EVIDENCE</th></tr></thead><tbody id="analytics-trades-body"><tr><td colspan="8">Waiting for analytics…</td></tr></tbody></table></div>
+<p class="chart-footnote">Attribution is available only for strategy entries that persisted module scores. Existing legacy/manual trades may not have module evidence. Correlation is descriptive, not proof that a module caused a win or loss. Sample sizes are shown to prevent over-interpreting small datasets.</p>
+</section>
 <section id="execution" class="section panel">
 <div class="section-heading"><div><div class="eyebrow">SIMULATED EXECUTION</div><h2>Paper trading blotter</h2></div><span class="status-chip">MAX 2 OPEN SLOTS</span></div>
 <div class="trade-form"><label>Instrument<select id="symbol"></select></label><label>Direction<select id="side"><option value="LONG">BUY / LONG</option><option value="SHORT">SELL / SHORT</option></select></label><label>Quantity<input id="qty" type="number" min="1" max="1000" value="1"></label><label>Stop loss<input id="stop" type="number" step=".05" placeholder="Stop price"></label><label>Target<input id="target" type="number" step=".05" placeholder="Target price"></label><button id="enter">Record paper trade</button></div>
