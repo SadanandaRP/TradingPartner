@@ -10,10 +10,13 @@ from services.paper_guardian import manage_strategy_positions
 _stop=threading.Event()
 _thread=None
 _last_scan=0.0
+_last_clock_warning=0.0
+_last_data_warning=0.0
+_last_unexpected_warning=0.0
 _logger=logging.getLogger("tradingpartner.guardian")
 
 def _run():
-    global _last_scan
+    global _last_scan,_last_clock_warning,_last_data_warning,_last_unexpected_warning
     while not _stop.is_set():
         try:
             active=[p for p in positions() if p["status"]=="OPEN" and p.get("strategy_managed")]
@@ -21,10 +24,11 @@ def _run():
                 quotes=fetch_live_quotes([p["symbol"] for p in active])
                 mapping={q["symbol"]:q for q in quotes}
                 actions=manage_strategy_positions(mapping)
-                for action in actions:
-                    if action.get("action")=="TIME_BASED_EXIT_UNAVAILABLE":
-                        _logger.error("Guardian cannot verify time-based exit for position %s: %s",
-                            action.get("position_id"),action.get("reason"))
+                time_issues=[x for x in actions if x.get("action")=="TIME_BASED_EXIT_UNAVAILABLE"]
+                if time_issues and time.monotonic()-_last_clock_warning>=60:
+                    _last_clock_warning=time.monotonic()
+                    _logger.error("Guardian time-based exits unavailable for %s position(s): %s",
+                        len(time_issues),",".join(sorted({x.get("reason","UNKNOWN") for x in time_issues})))
             if os.getenv("PAPER_AUTO_ENTRY_ENABLED","false").strip().lower()=="true":
                 now=time.monotonic()
                 if now-_last_scan>=300:
@@ -33,13 +37,15 @@ def _run():
                     from services.market_data import WATCHLIST
                     run_paper_strategy(",".join(WATCHLIST.keys()))
         except (MarketDataUnavailable,ValueError):
-            # Expected data/session failures are visible at warning level without
-            # logging credentials, quote payloads or other sensitive values.
-            _logger.warning("Guardian cycle skipped: market data unavailable or invalid",exc_info=True)
+            # Expected data/session failures are visible but rate-limited.
+            if time.monotonic()-_last_data_warning>=60:
+                _last_data_warning=time.monotonic()
+                _logger.warning("Guardian cycle skipped: market data unavailable or invalid")
         except Exception:
-            # Fail closed and retain a traceback for diagnosis; never silently
-            # discard an unexpected guardian or entry-worker failure.
-            _logger.exception("Unexpected guardian worker failure")
+            # Retain tracebacks without flooding logs during a persistent fault.
+            if time.monotonic()-_last_unexpected_warning>=60:
+                _last_unexpected_warning=time.monotonic()
+                _logger.exception("Unexpected guardian worker failure")
         _stop.wait(5)
 
 def start_guardian_worker():
