@@ -1,0 +1,33 @@
+name: Python tests
+
+on:
+  push:
+    branches:
+      - main
+      - feature/**
+  pull_request:
+    branches:
+      - main
+      - feature/**
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run tests
+        env:
+          APP_ENV: LOCAL_DEV_ONLY
+          APP_HOST: 127.0.0.1
+          APP_PORT: "8501"
+          PAPER_ONLY: "true"
+          FYERS_REDIRECT_URI: http://127.0.0.1:8501/api/fyers/callback
+        run: pytest -q
