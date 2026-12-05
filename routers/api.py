@@ -50,7 +50,13 @@ def paper_trade_monitor():
  unavailable=[]
  if opened:
   try:
-   for q in fetch_live_quotes(valid_symbols): quote_map[q['symbol']]=q
+   for q in fetch_live_quotes(valid_symbols):
+    try:
+     depth=fetch_live_depth(q['fyers_symbol'])
+     q=attach_market_depth(q,depth)
+     quote_map[q['symbol']]=q
+    except (MarketDataUnavailable,ValueError) as exc:
+     unavailable.append({"symbol":q.get("symbol"),"reason":"FYERS_DEPTH_UNAVAILABLE: "+str(exc)})
   except (MarketDataUnavailable,ValueError) as exc:
    unavailable=[{"position_id":p["position_id"],"symbol":p["symbol"],"reason":str(exc)} for p in opened]
  management_actions=[]
@@ -83,7 +89,7 @@ def strategy_analytics():
     from collections import defaultdict
     with connect() as db:
         trades=[dict(r) for r in db.execute("SELECT * FROM positions WHERE status='CLOSED' ORDER BY closed_at")]
-        events=[dict(r) for r in db.execute("SELECT event_type,payload,created_at FROM journal WHERE event_type IN ('STRATEGY_PAPER_ENTRY','PAPER_POSITION_CLOSED','STRATEGY_SCAN_DECISION') ORDER BY seq")]
+        events=[dict(r) for r in db.execute("SELECT event_type,payload,created_at FROM journal WHERE event_type IN ('STRATEGY_PAPER_ENTRY','PAPER_POSITION_CLOSED','STRATEGY_SCAN_DECISION','STRATEGY_SCAN_SUMMARY') ORDER BY seq")]
     entry_by_id={};exit_by_id={};decisions=[]
     for ev in events:
         try: payload=json.loads(ev["payload"])
@@ -91,7 +97,9 @@ def strategy_analytics():
         pid=payload.get("position_id")
         if ev["event_type"]=="STRATEGY_PAPER_ENTRY" and pid: entry_by_id[pid]=payload
         elif ev["event_type"]=="PAPER_POSITION_CLOSED" and pid: exit_by_id[pid]=payload
-        elif ev["event_type"]=="STRATEGY_SCAN_DECISION": decisions.append(payload)
+        elif ev["event_type"] in {"STRATEGY_SCAN_DECISION","STRATEGY_SCAN_SUMMARY"}:
+            payload.setdefault("created_at",ev.get("created_at"))
+            decisions.append(payload)
     enriched=[]
     for t in trades:
         entry=entry_by_id.get(t["position_id"],{});exit_event=exit_by_id.get(t["position_id"],{})
