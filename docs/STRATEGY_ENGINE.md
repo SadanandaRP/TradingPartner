@@ -3,14 +3,14 @@
 ## Implemented on this branch
 
 ### Data and universe
-- 25 configured NSE cash-equity symbols with coarse sector buckets and a five-symbol-per-sector ranking cap.
+- 26 configured NSE cash-equity symbols with coarse sector buckets and a five-symbol-per-sector ranking cap.
 - FYERS REST quotes and historical 5-minute, 15-minute and daily candles only; no synthetic or demo fallback.
 - Fresh two-sided quotes are required for entries and position management.
 - Normalized local FYERS instrument-master file supplies per-symbol tick sizes. Active-equity count is checked against the configured rolling baseline.
 - NSE holiday calendar is loaded from a local JSON file. Missing/stale calendar or missing instrument master blocks scans and entries.
 
 ### Market filters and signal engine
-- NIFTY 50 trend, ADX14, live India VIX and breadth from the configured 25-stock universe.
+- NIFTY 50 trend, ADX14, live India VIX and breadth from the configured 26-stock universe.
 - Two distinct completed 5-minute bars must confirm a bullish/bearish market regime.
 - 20 completed sessions with at least 72 of 75 expected 5-minute bars per session.
 - Price range INR 150–3,500, average 20-day turnover >= INR 5 crore, live spread <= 0.08%, opening gap exclusion, 5-per-sector ranking.
