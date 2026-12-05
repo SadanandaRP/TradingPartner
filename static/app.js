@@ -175,4 +175,22 @@ async function loadGoldDashboard(){
 }
 $('#gold-refresh').onclick=async()=>{await loadGoldDashboard();toast('Control-centre snapshot refreshed.')};
 
+
+async function runOpportunityScan(){
+ const btn=$('#opportunity-scan'),host=$('#opportunity-rows'),summary=$('#opportunity-summary');
+ btn.disabled=true;btn.textContent='Scanning FYERS…';summary.textContent='Requesting current FYERS quotes and completed historical candles. No order or paper position will be created.';
+ try{
+  const r=await api('/strategy/scan');
+  const signals=r.signals||[];
+  const regime=r.market_regime?.regime||'NOT AVAILABLE';
+  summary.textContent='Status: '+(r.status||'UNKNOWN')+' · Regime: '+regime+' · Ranked universe: '+(r.universe_ranked??0)+' / '+(r.universe_requested??0)+' · Entry authorized: NO · '+(r.reason||r.warning||'Research-only scanner output.');
+  host.innerHTML=signals.length?signals.map(x=>{
+   const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');
+   return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip '+(x.status==='SIGNAL'?'':'amber')+'">'+esc(x.status||'—')+'</span></td><td>'+esc(x.side||'—')+'</td><td>'+ (x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'No additional explanation recorded')+'</td></tr>';
+  }).join(''):'<tr><td colspan="5">No candidate signals returned. Scanner status: '+esc(r.status||'UNKNOWN')+(r.reason?' · '+esc(r.reason):'')+'</td></tr>';
+ }catch(e){summary.textContent='Scan unavailable: '+e.message;host.innerHTML='<tr><td colspan="5">No scan results. Check FYERS connection, market session and scanner prerequisites.</td></tr>'}
+ finally{btn.disabled=false;btn.textContent='Run FYERS scan'}
+}
+$('#opportunity-scan').onclick=runOpportunityScan;
+
 load();loadGoldDashboard();loadFyers();loadTradeMonitor();setInterval(loadTradeMonitor,5000);setInterval(loadGoldDashboard,30000);
