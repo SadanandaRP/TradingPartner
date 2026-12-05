@@ -53,13 +53,17 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
         book=[]
         for position in positions:
             if position.get("status")!="OPEN":continue
-            existing_symbol=str(position["symbol"])
-            normalized=existing_symbol.replace("NSE:","").replace("-EQ","")
-            existing_sector=SECTOR_MAP.get(existing_symbol) or SECTOR_MAP.get(normalized) or "UNKNOWN"
+            raw_symbol=str(position["symbol"])
+            from services.market_data import canonical_symbol
+            existing_symbol=canonical_symbol(raw_symbol)
+            normalized=raw_symbol.replace("NSE:","").replace("-EQ","")
+            existing_sector=SECTOR_MAP.get(raw_symbol) or SECTOR_MAP.get(normalized) or "UNKNOWN"
             book.append({"symbol":existing_symbol,"sector":existing_sector,
                 "side":position["side"],"notional":str(_decimal(position["entry_price"],"position_entry")*
                     _decimal(position["quantity"],"position_quantity"))})
-        book.append({"symbol":str(symbol),"sector":sector or SECTOR_MAP.get(str(symbol),"UNKNOWN"),
+        from services.market_data import canonical_symbol
+        canonical=canonical_symbol(str(symbol))
+        book.append({"symbol":canonical,"sector":sector or SECTOR_MAP.get(str(symbol),"UNKNOWN"),
             "side":side,"notional":str(e*q)})
         concentration=assess_concentration(book,portfolio_equity=str(eq),
             correlation_matrix=correlation_matrix)
