@@ -48,6 +48,11 @@ _DEPTH_MIN_INTERVAL_SECONDS = 0.205
 _DEPTH_WINDOW_SECONDS = 60.0
 _DEPTH_MAX_PER_MINUTE = 48
 _DEPTH_MAX_PER_SECOND = 4
+_DEPTH_CACHE = {}
+_DEPTH_CACHE_LOCK = threading.Lock()
+_DEPTH_CACHE_TTL_SECONDS = 10.0
+_DEPTH_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
+_DEPTH_ERROR_CACHE_TTL_SECONDS = 5.0
 
 def _wait_for_depth_rate_slot() -> None:
     """Serialize depth calls under conservative Standard-plan limits."""
@@ -259,7 +264,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
             })
     return rows
 
-def fetch_live_depth(symbol: str) -> dict:
+def _fetch_live_depth_uncached(symbol: str) -> dict:
     """Fetch genuine FYERS five-level market depth for exactly one NSE symbol.
 
     FYERS depth is a separate REST request (one symbol per request). No quote
@@ -357,6 +362,40 @@ def fetch_live_depth(symbol: str) -> dict:
         "request_latency_seconds":round(max(0.0,time.monotonic()-started),6),
         "source":"FYERS_DEPTH","depth_valid":True,"depth_fresh":last_trade_fresh,
     }
+
+
+def fetch_live_depth(symbol: str) -> dict:
+    """Reuse short-lived provider snapshots to prevent dashboard rerun bursts.
+
+    Successful books are reused for 10 seconds. FYERS -360 errors are cached
+    for 60 seconds. Original receipt timestamps are retained, so cache hits
+    never make old market data appear fresh.
+    """
+    requested = canonical_symbol(symbol)
+    now = time.monotonic()
+    with _DEPTH_CACHE_LOCK:
+        cached = _DEPTH_CACHE.get(requested)
+        if cached is not None:
+            cached_at, value, error = cached
+            ttl = (_DEPTH_RATE_LIMIT_COOLDOWN_SECONDS if error and "code=-360" in error
+                   else _DEPTH_ERROR_CACHE_TTL_SECONDS if error
+                   else _DEPTH_CACHE_TTL_SECONDS)
+            if now - cached_at < ttl:
+                if error:
+                    raise MarketDataUnavailable(error)
+                return dict(value)
+            _DEPTH_CACHE.pop(requested, None)
+    try:
+        result = _fetch_live_depth_uncached(requested)
+    except (MarketDataUnavailable, ValueError) as exc:
+        message = str(exc)
+        with _DEPTH_CACHE_LOCK:
+            _DEPTH_CACHE[requested] = (time.monotonic(), None, message)
+        raise
+    with _DEPTH_CACHE_LOCK:
+        _DEPTH_CACHE[requested] = (time.monotonic(), dict(result), None)
+    return result
+
 
 def attach_market_depth(quote: dict, depth: dict) -> dict:
     """Enrich a quote from the matching FYERS L2 book.
