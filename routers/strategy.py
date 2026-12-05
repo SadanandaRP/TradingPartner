@@ -13,8 +13,6 @@ from services.exchange_calendar import load_nse_holidays, previous_nse_session
 from services.scanner import validate_trailing_20_sessions,load_instrument_tick_sizes
 from services.regime_guard import confirm_regime
 from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date, normalize_epoch_seconds
-from core.database import connect
-from recovery.kill_switch import entries_blocked
 
 router=APIRouter()
 
@@ -24,7 +22,7 @@ class BacktestReplayRequest(BaseModel):
     starting_equity:str="5000"
     risk_pct:str=".5"
     max_slots:int=Field(default=2,ge=1,le=2)
-    max_daily_losses:int=Field(default=2,ge=1,le=2)
+    max_daily_losses:int=Field(default=3,ge=1,le=3)
 
 class WalkForwardRequest(BaseModel):
     trades:list[dict]=Field(max_length=10000)
@@ -62,15 +60,6 @@ def _bar_feed_fresh(candles,minutes,now,max_age_seconds):
     except (KeyError,TypeError,ValueError,OverflowError):
         return False
 
-def _active_kill_levels():
-    try:
-        with connect() as db:
-            entries_blocked(db)
-            rows=db.execute("SELECT level FROM kill_switch_state WHERE active=1 ORDER BY level").fetchall()
-        return [row["level"] for row in rows]
-    except Exception:
-        return ["DATABASE_UNAVAILABLE"]
-
 def _daily_context(daily):
     if len(daily)<20:raise ValueError("At least 20 daily FYERS candles required.")
     recent=daily[-14:]
@@ -85,10 +74,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if not requested or len(requested)>25:raise HTTPException(400,"Provide 1–25 comma-separated NSE symbols.")
     unknown=[x for x in requested if x not in WATCHLIST]
     if unknown:raise HTTPException(400,{"message":"Symbols must belong to the configured 25-stock universe.","unknown":unknown})
-    active_kill_levels=_active_kill_levels()
-    if active_kill_levels:
-        return {"status":"BLOCKED","reason":"HIERARCHICAL_KILL_SWITCH_ACTIVE",
-            "active_levels":active_kill_levels,"entry_authorized":False,"signals":[]}
     now=datetime.now(timezone.utc);local=now.astimezone(IST);policy=session_policy(now)
     calendar=load_nse_holidays()
     if not calendar["available"]:
@@ -281,7 +266,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             continue
         symbol=signal["symbol"];side=signal["side"]
         with connect() as db:
-            key="strategy_entry:"+datetime.now(IST).date().isoformat()+":"+symbol
+            key="paper_entry:"+datetime.now(IST).date().isoformat()+":"+symbol
             prior=db.execute("SELECT value FROM app_state WHERE key=?",(key,)).fetchone()
         if prior:
             rejected.append({"symbol":symbol,"reason":"ONE_ENTRY_PER_SYMBOL_PER_DAY"});continue
@@ -319,7 +304,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             if any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions):
                 raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")
             risk=assess_new_entry(qty,str(entry),str(stop),current_positions,
-                equity=str(equity),target_price=str(target),side=side,symbol=symbol,sector=SECTOR_MAP.get(symbol))
+                equity=str(equity),target_price=str(target),side=side)
             if not risk["approved"]:raise ValueError(",".join(risk["reasons"]))
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key)

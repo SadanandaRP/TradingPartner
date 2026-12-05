@@ -50,3 +50,8 @@ def test_manual_quality_path_can_omit_strategy_candles_but_not_quote_integrity()
     invalid=assess_quality(age_seconds=1,candles_complete=False,candles_required=True)
     assert valid["status"]=="VALID"
     assert invalid["status"]=="INVALID"
+
+def test_phase_promotion_requires_explicit_approval_not_equity_alone():
+    from services.portfolio_risk_engine import resolve_phase
+    assert resolve_phase("5000")=="PHASE_1_VALIDATION"
+    assert resolve_phase("5000",phase2_approved=True)=="PHASE_2_TIER_1"

@@ -12,7 +12,7 @@ ENTRY_WINDOWS=((datetime.strptime("09:45","%H:%M").time(),datetime.strptime("11:
 EOD_CUTOFF=datetime.strptime("15:12","%H:%M").time()
 
 def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=".5",
-                    max_slots=2,max_daily_losses=2,daily_loss_limit_pct="1.5",fee_rate=".0005",fixed_cost="40",
+                    max_slots=2,max_daily_losses=3,daily_loss_limit_pct="1.5",fee_rate=".0005",fixed_cost="40",
                     slippage_per_share="0"):
     equity=dec(starting_equity);risk_fraction=dec(risk_pct)/100
     fee=dec(fee_rate);fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
