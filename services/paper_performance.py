@@ -4,6 +4,17 @@ from core.database import connect
 STARTING_CAPITAL = Decimal("5000.00")
 
 
+def is_strategy_analytics_trade(trade):
+    """Only count persisted strategy-managed trades with module evidence.
+
+    Manual, legacy, and explicitly named test/demo trades remain in the audit
+    history but are excluded from strategy-performance analytics.
+    """
+    symbol = str(trade.get("symbol") or "").strip().upper()
+    is_test_symbol = symbol.startswith(("TEST-", "TEST_", "DEMO-", "DEMO_"))
+    return bool(trade.get("strategy_managed")) and bool(trade.get("module_scores")) and not is_test_symbol
+
+
 def summarize_trades(trades):
     """Summarize realized paper results; open positions do not affect balance or win rate."""
     total_trades = len(trades)
