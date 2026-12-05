@@ -18,6 +18,14 @@ def test_backtest_uses_candle_close_for_entry_window_and_never_fills_same_bar_ex
     ts=int(datetime(2026,12,7,9,40,tzinfo=IST).timestamp())
     bars={"ABC":[{"timestamp":ts,"open":"100","high":"103","low":"97","close":"100"}]}
     signals=[{"timestamp":ts,"symbol":"ABC","side":"LONG","entry":"100","stop":"98","target":"102","status":"SIGNAL"}]
-    result=simulate_trades(bars,signals)
+    result=simulate_trades(bars,signals,fixed_cost="0")
     assert result["closed_trades"]==0
     assert result["open_at_end"]==1
+
+def test_backtest_blocks_entries_when_fixed_cost_exceeds_risk_budget():
+    ts=int(datetime(2026,12,7,9,40,tzinfo=IST).timestamp())
+    bars={"ABC":[{"timestamp":ts,"open":"100","high":"103","low":"97","close":"100"}]}
+    signals=[{"timestamp":ts,"symbol":"ABC","side":"LONG","entry":"100","stop":"98","target":"104","status":"SIGNAL"}]
+    result=simulate_trades(bars,signals,starting_equity="5000",risk_pct=".5",fixed_cost="40")
+    assert result["open_at_end"]==0
+    assert result["closed_trades"]==0

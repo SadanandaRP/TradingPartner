@@ -2,7 +2,7 @@
 from decimal import Decimal
 from datetime import datetime,timezone
 from core.database import connect
-from core.journal import append_event
+from core.journal import append_event_in_transaction
 from services.paper_broker import close_position
 from services.strategy_engine import target_stop_r
 from zoneinfo import ZoneInfo
@@ -42,8 +42,20 @@ def manage_strategy_positions(quotes_by_symbol):
             continue
         if improves:
             with connect() as db:
-                db.execute("UPDATE positions SET stop_loss=?,peak_r=?,last_managed_at=? WHERE position_id=? AND status='OPEN'",
-                  (str(candidate),str(peak),datetime.now(timezone.utc).isoformat(),p["position_id"]))
-            append_event("PAPER_PROTECTIVE_STOP_RAISED",{"position_id":p["position_id"],"old_stop":str(stop),"new_stop":str(candidate),"peak_r":str(peak)})
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    managed_at=datetime.now(timezone.utc).isoformat()
+                    updated=db.execute("UPDATE positions SET stop_loss=?,peak_r=?,last_managed_at=? WHERE position_id=? AND status='OPEN'",
+                      (str(candidate),str(peak),managed_at,p["position_id"]))
+                    if updated.rowcount!=1:
+                        db.execute("ROLLBACK")
+                        continue
+                    append_event_in_transaction(db,"PAPER_PROTECTIVE_STOP_RAISED",{
+                      "position_id":p["position_id"],"old_stop":str(stop),
+                      "new_stop":str(candidate),"peak_r":str(peak)},created_at=managed_at)
+                    db.execute("COMMIT")
+                except Exception:
+                    db.execute("ROLLBACK")
+                    raise
             actions.append({"position_id":p["position_id"],"action":"STOP_RAISED","stop_loss":str(candidate),"peak_r":str(peak)})
     return actions

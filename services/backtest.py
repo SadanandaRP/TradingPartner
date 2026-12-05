@@ -107,12 +107,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
             if entry<=0 or stop<=0 or target<=0 or entry==stop:continue
             if (side=="LONG" and not stop<entry<target) or (side=="SHORT" and not target<entry<stop):continue
             risk_budget=equity*risk_fraction
-            qty=int((risk_budget/abs(entry-stop)).to_integral_value(rounding=ROUND_FLOOR))
+            cost_inclusive_per_share=abs(entry-stop)+(entry+stop)*fee+slippage
+            available_risk=risk_budget-fixed
+            if available_risk<=0 or cost_inclusive_per_share<=0:continue
+            qty=int((available_risk/cost_inclusive_per_share).to_integral_value(rounding=ROUND_FLOOR))
             qty=min(qty,int((equity*Decimal(".98")/entry).to_integral_value(rounding=ROUND_FLOOR)))
             if qty<1:continue
             open_trades.append({"symbol":symbol,"side":side,"entry":str(entry),"stop":str(stop),
                 "initial_stop":str(stop),"target":str(target),"one_r":str(abs(entry-stop)),
-                "peak_r":"0","qty":qty,"entry_timestamp":ts,"session_date":day,"risk_budget":str(risk_budget)})
+                "peak_r":"0","qty":qty,"entry_timestamp":ts,"session_date":day,"risk_budget":str(risk_budget),
+                "estimated_stop_risk":str(cost_inclusive_per_share*qty+fixed)})
             traded_symbols[day].add(symbol)
         equity_curve.append({"timestamp":ts,"bar_end_timestamp":int(bar_end.timestamp()),
             "equity":str(equity),"open_positions":len(open_trades)})

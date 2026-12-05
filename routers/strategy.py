@@ -296,7 +296,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             sized=size_position(equity,entry,stop,risk_pct=risk_pct,available_funds=available_cash,
                 margin_per_share=entry,participation_cap="2",volume=bar_volume)
             qty=min(1000,int(sized["quantity"]))
-            if qty<1:raise ValueError("QUANTITY_ZERO_AFTER_CASH_AND_RISK_CAPS")
+            if qty<1:raise ValueError(sized.get("reason") or "QUANTITY_ZERO_AFTER_CASH_AND_RISK_CAPS")
             current_positions=positions()
             if any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions):
                 raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")

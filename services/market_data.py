@@ -119,7 +119,7 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
     if volume_value < 0: reasons.append("INVALID_VOLUME")
     spread_pct = None
     if bid_value > 0 and ask_value > 0 and not crossed:
-        midpoint = (bid_value + ask_value) / 2
+        midpoint = bid_value + (ask_value - bid_value) / 2
         spread_pct = (ask_value - bid_value) / midpoint * 100 if midpoint else None
     structural_reasons = [x for x in reasons if x not in {"INVALID_VOLUME"}]
     quote_valid = not structural_reasons
