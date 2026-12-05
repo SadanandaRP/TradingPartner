@@ -166,3 +166,22 @@ def test_depth_ltt_is_authoritative_for_quote_freshness(monkeypatch):
     with pytest.raises(market_data.MarketDataUnavailable,match="stale last-trade"):
         market_data.fetch_live_depth("RELIANCE")
     assert quote["last_trade_timestamp"] is None
+
+
+def test_quote_batch_depth_enrichment_verifies_freshness_without_using_tt(monkeypatch):
+    import time
+    now=int(time.time())
+    class FakeFyers:
+        def quotes(self,payload):
+            return {"s":"ok","d":[{"s":"ok","n":"NSE:RELIANCE-EQ","v":{
+                "bid":100.0,"ask":100.05,"lp":100.02,"volume":1000,
+                "tt":"1796428800"}}]}
+        def depth(self,data):
+            return {"s":"ok","d":{"NSE:RELIANCE-EQ":{
+                "bids":[{"price":100.0,"volume":50}],
+                "ask":[{"price":100.05,"volume":40}],"ltt":now}}}
+    monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    rows=market_data.fetch_live_quotes_with_depth(["RELIANCE"])
+    assert rows[0]["quote_valid"] is True
+    assert rows[0]["entry_eligible"] is True
+    assert rows[0]["last_trade_timestamp"]==now
