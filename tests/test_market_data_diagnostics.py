@@ -96,6 +96,9 @@ def test_fyers_depth_rejects_fractional_or_stale_book_data(monkeypatch):
                 "bids":[{"price":100,"volume":10.5}],
                 "ask":[{"price":100.05,"volume":20}],"ltt":now}}}
     monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    # Do not let a prior valid same-symbol snapshot mask this malformed provider response.
+    with market_data._DEPTH_CACHE_LOCK:
+        market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ",None)
     import pytest
     with pytest.raises(market_data.MarketDataUnavailable):
         market_data.fetch_live_depth("RELIANCE")
