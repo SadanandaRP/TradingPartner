@@ -9,7 +9,7 @@ from core.journal import verify_chain,append_event,append_event_in_transaction
 from core.time_utils import parse_utc_datetime
 from recovery.kill_switch import activate
 from services.scanner import load_instrument_tick_sizes
-from services.market_data import fetch_live_quotes,quality_report,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP
+from services.market_data import fetch_live_quotes,fetch_live_depth,attach_market_depth,quality_report,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP
 from services.fyers_connection import get_fyers_client
 from services.paper_broker import open_position,close_position,positions
 from services.paper_performance import paper_performance,is_strategy_analytics_trade
@@ -169,6 +169,7 @@ def create_position(req:Trade):
  try:
   symbol=canonical_symbol(req.symbol)
   q=next((x for x in fetch_live_quotes([symbol]) if x['fyers_symbol']==symbol),None)
+  if q:q=attach_market_depth(q,fetch_live_depth(symbol))
  except (MarketDataUnavailable,ValueError) as exc:
   raise HTTPException(503,str(exc))
  if not q or not q.get('entry_eligible'):
