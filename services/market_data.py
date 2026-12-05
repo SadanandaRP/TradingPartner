@@ -348,12 +348,12 @@ def _fetch_live_depth_uncached(symbol: str) -> dict:
                       "FUTURE" if last_trade_age<0 else "STALE")
     return {
         "symbol":display_symbol(requested),"fyers_symbol":requested,
-        "bid":format(best_bid,"f"),"ask":format(best_ask,"f"),
+        "bid":format(best_bid,".2f"),"ask":format(best_ask,".2f"),
         "bid_depth_qty":bid_qty,"ask_depth_qty":ask_qty,
         "bid_top_qty":next(x["volume"] for x in bid_levels if x["price"]==best_bid),
         "ask_top_qty":next(x["volume"] for x in ask_levels if x["price"]==best_ask),
-        "bid_levels":[{"price":format(x["price"],"f"),"volume":x["volume"]} for x in bid_levels],
-        "ask_levels":[{"price":format(x["price"],"f"),"volume":x["volume"]} for x in ask_levels],
+        "bid_levels":[{"price":format(x["price"],".2f"),"volume":x["volume"]} for x in bid_levels],
+        "ask_levels":[{"price":format(x["price"],".2f"),"volume":x["volume"]} for x in ask_levels],
         "last_trade_timestamp":last_trade,"last_trade_age_seconds":last_trade_age,
         "last_trade_fresh":last_trade_fresh,"depth_timestamp_status":timestamp_status,
         "ltp":book.get("ltp"),
