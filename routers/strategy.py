@@ -214,7 +214,10 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     opened=[];rejected=[]
     equity=Decimal(paper_performance()["balance"])
     for signal in result.get("signals",[]):
-        if signal.get("status")!="SIGNAL":continue
+        if signal.get("status")!="SIGNAL":
+            append_event("STRATEGY_SCAN_DECISION",{"symbol":signal.get("symbol"),"status":signal.get("status"),
+                "reason":signal.get("reason","NO_SIGNAL"),"source":"FYERS","mode":"PAPER"})
+            continue
         symbol=signal["symbol"];side=signal["side"]
         with connect() as db:
             key="strategy_entry:"+datetime.now(IST).date().isoformat()+":"+symbol
@@ -247,7 +250,9 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 str(stop),str(target),strategy_managed=True)
             with connect() as db:db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",(key,position["position_id"]))
             append_event("STRATEGY_PAPER_ENTRY",{"position_id":position["position_id"],"symbol":symbol,
-                "side":side,"quantity":qty,"score":signal["score"],"source":"FYERS","mode":"PAPER"})
+                "side":side,"quantity":qty,"score":signal["score"],"module_scores":signal.get("module_scores",{}),
+                "indicators":signal.get("indicators",{}),"risk_checks":signal.get("risk_checks",{}),
+                "runway_r":signal.get("runway_r"),"source":"FYERS","mode":"PAPER"})
             opened.append(position)
         except Exception as exc:
             rejected.append({"symbol":symbol,"reason":str(exc)})
