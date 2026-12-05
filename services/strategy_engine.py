@@ -254,8 +254,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                    session_candles=None,time_of_day_rvol=None):
     if len(candles_5m)<40 or len(candles_15m)<30:
         return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS"}
-    closes=[dec(c["close"]) for c in candles_5m];e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20);rsi14=rsi(closes,14)
-    trend_closes=[dec(c["close"]) for c in candles_15m];trend_ema=ema(trend_closes,20);adx15=adx(candles_15m,14)
+    closes=[dec(c["close"]) for c in candles_5m];e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20)
+    adx15=adx(candles_15m,14)
     i=len(candles_5m)-1
     if None in (e20[i],a14[i],vw[i],rv[i],rsi14[i]) or not trend_ema or trend_ema[-1] is None or not adx15 or adx15[-1] is None:
         return {"symbol":symbol,"status":"REJECTED","reason":"INDICATOR_WARMUP"}
@@ -281,8 +281,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
     if len(session_rows)<5:
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"INSUFFICIENT_SAME_SESSION_SETUP_BARS"}
     c=session_rows[-1];prev=session_rows[-2]
-    trend_up=trend_closes[-1]>trend_ema[-1] and trend_ema[-1]>=trend_ema[-2]
-    trend_down=trend_closes[-1]<trend_ema[-1] and trend_ema[-1]<=trend_ema[-2]
     results=[]
     for impulse_len,pull_len,impulse,pull in disjoint_impulse_pullback_windows(session_rows):
         imp_high=max(dec(x["high"]) for x in impulse)
@@ -330,7 +328,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10)))),
                 "one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),
                 "indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),
-                    "rsi14":str(rsi14[i]),"rvol":str(tod_rvol),"rvol_per_bar":str(rv[i]),
+                    "rvol":str(tod_rvol),"rvol_per_bar":str(rv[i]),
                     "adx15":str(adx15[-1])},
                 "risk_checks":{"minimum_score":str(dec(minimum_score)),
                     "minimum_runway_r":2.0,"trigger_valid":True}})
