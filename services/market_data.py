@@ -75,7 +75,8 @@ def quote_is_fresh(timestamp, *, max_age_seconds=MAX_QUOTE_AGE_SECONDS, now=None
     age = quote_age_seconds(timestamp, now=now)
     return age is not None and -5 <= age <= max_age_seconds
 
-def validate_quote(*, bid, ask, ltp, volume, timestamp, max_age_seconds=MAX_QUOTE_AGE_SECONDS,
+def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
+                   max_age_seconds=MAX_QUOTE_AGE_SECONDS,
                    max_spread_pct=MAX_ENTRY_SPREAD_PCT, now=None) -> dict:
     """Return separate quote usability and new-entry eligibility decisions.
 
@@ -97,10 +98,15 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, max_age_seconds=MAX_QUOT
     if ltp_value <= 0: reasons.append("MISSING_OR_ZERO_LTP")
     crossed = bid_value > 0 and ask_value > 0 and ask_value < bid_value
     if crossed: reasons.append("CROSSED_MARKET")
-    age = quote_age_seconds(timestamp, now=now)
-    if age is None: reasons.append("MISSING_OR_INVALID_TIMESTAMP")
-    elif age < -5: reasons.append("FUTURE_TIMESTAMP")
-    elif age > max_age_seconds: reasons.append("STALE_QUOTE")
+    # FYERS `tt` is the last-traded time, not the timestamp of the bid/ask
+    # snapshot. Measure REST snapshot freshness from when this response was
+    # received, and retain last-trade age as a separate market-data diagnostic.
+    snapshot_time = received_at if received_at is not None else timestamp
+    age = quote_age_seconds(snapshot_time, now=now)
+    last_trade_age = quote_age_seconds(timestamp, now=now)
+    if age is None: reasons.append("MISSING_OR_INVALID_SNAPSHOT_TIME")
+    elif age < -5: reasons.append("FUTURE_SNAPSHOT_TIME")
+    elif age > max_age_seconds: reasons.append("STALE_QUOTE_SNAPSHOT")
     if volume_value < 0: reasons.append("INVALID_VOLUME")
     spread_pct = None
     if bid_value > 0 and ask_value > 0 and not crossed:
@@ -118,6 +124,9 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, max_age_seconds=MAX_QUOT
         "spread_pct": round(spread_pct, 4) if spread_pct is not None else None,
         "quote_age_seconds": age,
         "quote_fresh": age is not None and -5 <= age <= max_age_seconds,
+        "snapshot_received_at": snapshot_time,
+        "last_trade_age_seconds": last_trade_age,
+        "last_trade_timestamp": timestamp,
         "quality_reasons": list(dict.fromkeys(reasons)),
         "entry_rejection_reasons": list(dict.fromkeys(entry_reasons)),
     }
@@ -137,6 +146,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
         raise MarketDataUnavailable("FYERS quote request failed. Check token validity and Market Data permission.") from exc
     if not isinstance(response, dict) or response.get("s") != "ok":
         raise MarketDataUnavailable("FYERS did not return a successful quote response.")
+    received_at = datetime.now(timezone.utc).timestamp()
     by_symbol = {}
     for item in response.get("d", []):
         if not isinstance(item, dict) or item.get("s") != "ok":
@@ -146,7 +156,8 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
         if symbol not in requested:
             continue
         check = validate_quote(bid=values.get("bid"), ask=values.get("ask"),
-            ltp=values.get("lp"), volume=values.get("volume"), timestamp=values.get("tt"))
+            ltp=values.get("lp"), volume=values.get("volume"), timestamp=values.get("tt"),
+            received_at=received_at)
         try:
             bid, ask, ltp = float(values.get("bid") or 0), float(values.get("ask") or 0), float(values.get("lp") or 0)
             volume = int(values.get("volume") or 0)
@@ -161,6 +172,9 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
             "open": values.get("open_price"), "high": values.get("high_price"),
             "low": values.get("low_price"), "previous_close": values.get("prev_close_price"),
             "timestamp": values.get("tt"), "quote_age_seconds": check["quote_age_seconds"],
+            "snapshot_received_at": check["snapshot_received_at"],
+            "last_trade_timestamp": check["last_trade_timestamp"],
+            "last_trade_age_seconds": check["last_trade_age_seconds"],
             "quote_fresh": check["quote_fresh"], "quote_valid": check["quote_valid"],
             "entry_eligible": check["entry_eligible"],
             "quality_reasons": check["quality_reasons"],
@@ -177,6 +191,8 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
                 "symbol": display_symbol(symbol), "fyers_symbol": symbol,
                 "bid": None, "ask": None, "ltp": None, "spread_pct": None,
                 "volume": 0, "timestamp": None, "quote_age_seconds": None,
+                "snapshot_received_at": received_at, "last_trade_timestamp": None,
+                "last_trade_age_seconds": None,
                 "quote_fresh": False, "quote_valid": False, "entry_eligible": False,
                 "quality_reasons": ["SYMBOL_MISSING_FROM_FYERS_RESPONSE"],
                 "entry_rejection_reasons": ["SYMBOL_MISSING_FROM_FYERS_RESPONSE"],
@@ -195,6 +211,9 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
         "entry_status": "ELIGIBLE" if row.get("entry_eligible") else "BLOCKED",
         "bid": row.get("bid"), "ask": row.get("ask"), "ltp": row.get("ltp"),
         "spread_pct": row.get("spread_pct"), "quote_age_seconds": row.get("quote_age_seconds"),
+        "snapshot_received_at": row.get("snapshot_received_at"),
+        "last_trade_timestamp": row.get("last_trade_timestamp"),
+        "last_trade_age_seconds": row.get("last_trade_age_seconds"),
         "volume": row.get("volume"), "reasons": row.get("quality_reasons", []),
         "entry_rejection_reasons": row.get("entry_rejection_reasons", []),
     } for row in rows]
