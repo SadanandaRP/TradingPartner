@@ -38,11 +38,14 @@ def _next_token_expiry(now: datetime | None = None) -> datetime:
         expiry += timedelta(days=1)
     return expiry
 
-def _expire_token_if_needed(now: datetime | None = None) -> bool:
-    global _access_token, _fyers_client, _connected_at, _token_expires_at, _last_error
-    current = (now or datetime.now(IST)).astimezone(IST)
+def _expire_token_if_needed(now: datetime | None = None, *, monotonic_now: float | None = None) -> bool:
+    global _access_token, _fyers_client, _connected_at, _token_expires_at, _token_expiry_monotonic, _last_error
+    current = datetime.now(IST) if now is None else require_aware(now, field="now").astimezone(IST)
+    elapsed_clock = time.monotonic() if monotonic_now is None else float(monotonic_now)
     with _lock:
-        if _token_expires_at is not None and current >= _token_expires_at:
+        wall_expired = _token_expires_at is not None and current >= _token_expires_at
+        monotonic_expired = _token_expiry_monotonic is not None and elapsed_clock >= _token_expiry_monotonic
+        if wall_expired or monotonic_expired:
             _access_token = None
             _fyers_client = None
             _connected_at = None
@@ -51,7 +54,6 @@ def _expire_token_if_needed(now: datetime | None = None) -> bool:
             _last_error = "FYERS access token expired; reconnect required."
             return True
     return False
-
 
 def _settings() -> tuple[str, str, str]:
     app_id = os.getenv("FYERS_APP_ID", "").strip()
