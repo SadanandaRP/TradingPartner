@@ -174,6 +174,10 @@ def test_depth_ltt_is_authoritative_for_quote_freshness(monkeypatch):
                 "ask":[{"price":100.05,"volume":40}],
                 "ltt":now-60}}}
     monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    # The preceding malformed-depth test intentionally caches its provider error.
+    # Clear it so this test exercises the stale-LTT response below.
+    with market_data._DEPTH_CACHE_LOCK:
+        market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ",None)
     quote=market_data.fetch_live_quotes(["RELIANCE"])[0]
     # Adapter rejects stale depth before it can be attached to a quote.
     import pytest
