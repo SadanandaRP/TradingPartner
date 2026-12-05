@@ -27,9 +27,10 @@ class Fill:
 def walk_book(side: str, quantity: int, levels: Iterable[Level], decision_price,
               *, max_levels: int=20) -> Fill:
     """Consume observed opposite-side depth in executable price order; absent depth means no fill."""
-    if side not in {"BUY","SELL"} or isinstance(quantity,bool) or quantity<=0:
+    if side not in {"BUY","SELL"} or isinstance(quantity,bool) or not isinstance(quantity,int) or quantity<=0:
         raise ValueError("Invalid side or quantity")
-    if isinstance(max_levels,bool) or max_levels<=0:raise ValueError("max_levels must be positive")
+    if isinstance(max_levels,bool) or not isinstance(max_levels,int) or max_levels<=0:
+        raise ValueError("max_levels must be a positive integer")
     decision=D(decision_price)
     if decision<=0:raise ValueError("decision_price must be positive")
     book=list(levels)
@@ -60,7 +61,7 @@ def limit_order_fill(*, limit_price, observed_executions: Iterable[Decimal], qua
     """A touched price is not a fill; trade-through still requires queue evidence."""
     if side not in {"BUY","SELL"}:raise ValueError("side must be BUY or SELL")
     limit=D(limit_price)
-    if limit<=0 or isinstance(quantity,bool) or quantity<=0:raise ValueError("Invalid limit or quantity")
+    if limit<=0 or isinstance(quantity,bool) or not isinstance(quantity,int) or quantity<=0:raise ValueError("Invalid limit or quantity")
     executions=[D(x) for x in observed_executions]
     if any(x<=0 for x in executions):raise ValueError("Observed executions must be positive")
     crossed=any(x<limit for x in executions) if side=="BUY" else any(x>limit for x in executions)
@@ -71,7 +72,8 @@ def execution_metrics(*, decision_ns: int, dispatch_ns: int, ack_ns: int|None,
                       first_fill_ns: int|None, submitted: int, filled: int,
                       rejected: bool, decision_price, executed_average,side:str="BUY") -> dict:
     if side not in {"BUY","SELL"}:raise ValueError("side must be BUY or SELL")
-    if isinstance(submitted,bool) or isinstance(filled,bool) or submitted<=0 or filled<0 or filled>submitted:
+    if (isinstance(submitted,bool) or not isinstance(submitted,int) or isinstance(filled,bool)
+        or not isinstance(filled,int) or submitted<=0 or filled<0 or filled>submitted):
         raise ValueError("Invalid quantities")
     stamps={"decision_ns":decision_ns,"dispatch_ns":dispatch_ns,"ack_ns":ack_ns,"first_fill_ns":first_fill_ns}
     for name,value in stamps.items():
@@ -90,6 +92,7 @@ def execution_metrics(*, decision_ns: int, dispatch_ns: int, ack_ns: int|None,
     return {"decision_to_order_ms":ms(decision_ns,dispatch_ns),
       "acknowledgement_ms":ms(dispatch_ns,ack_ns),"fill_latency_ms":ms(dispatch_ns,first_fill_ns),
       "implementation_shortfall_bps":str(shortfall) if shortfall is not None else None,
-      "partial_fill_ratio":str(Decimal(submitted-filled)/submitted),
+      "partial_fill_ratio":str(Decimal(filled)/submitted),
+      "unfilled_ratio":str(Decimal(submitted-filled)/submitted),
       "rejection_rate_sample":int(bool(rejected)),"filled_quantity":filled,"submitted_quantity":submitted,
       "timestamp_clock":"MONOTONIC_NS","timing_valid":True}

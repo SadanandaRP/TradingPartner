@@ -23,3 +23,16 @@ def test_execution_metrics_reject_non_monotonic_timestamps_and_sign_shortfall():
       submitted=2,filled=2,rejected=False,decision_price="100",executed_average="99",side="SELL")
     assert Decimal(result["implementation_shortfall_bps"])==Decimal("100")
     assert result["timestamp_clock"]=="MONOTONIC_NS"
+
+def test_execution_fill_ratios_report_filled_and_unfilled_fractions():
+    result=execution_metrics(decision_ns=10,dispatch_ns=20,ack_ns=30,first_fill_ns=40,
+      submitted=4,filled=1,rejected=False,decision_price="100",executed_average="100",side="BUY")
+    assert Decimal(result["partial_fill_ratio"])==Decimal(".25")
+    assert Decimal(result["unfilled_ratio"])==Decimal(".75")
+
+def test_execution_quantity_types_must_be_integers():
+    with pytest.raises(ValueError,match="quantity"):
+        walk_book("BUY",1.5,[Level(Decimal("100"),2)],"100")
+    with pytest.raises(ValueError,match="quantities"):
+        execution_metrics(decision_ns=1,dispatch_ns=2,ack_ns=3,first_fill_ns=4,
+          submitted=2.5,filled=1,rejected=False,decision_price="100",executed_average="100")

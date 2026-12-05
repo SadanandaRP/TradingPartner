@@ -1,10 +1,13 @@
 """Conservative whole-portfolio liquidation capacity checks for PAPER/RESEARCH."""
 from __future__ import annotations
-from decimal import Decimal
+from decimal import Decimal,InvalidOperation
 
 def D(x):
-    if isinstance(x,float): raise ValueError("Use decimal strings, not floats")
-    return Decimal(str(x))
+    if isinstance(x,(float,bool)):raise ValueError("Use decimal strings, not floats or booleans")
+    try:value=Decimal(str(x))
+    except (InvalidOperation,TypeError,ValueError) as exc:raise ValueError("Invalid decimal liquidity input") from exc
+    if not value.is_finite():raise ValueError("Liquidity inputs must be finite")
+    return value
 
 def portfolio_liquidity_check(positions, *, stressed_spread_bps: str,
                                participation_cap: str="0.02",
@@ -12,15 +15,22 @@ def portfolio_liquidity_check(positions, *, stressed_spread_bps: str,
                                max_slippage_bps: str="50") -> dict:
     """positions contain symbol, side, quantity, bid/ask depth quantity and 5m volume.
     Depth/volume are observed inputs; missing values fail closed."""
-    spread=D(stressed_spread_bps); cap=D(participation_cap)
-    if spread<0 or not (0<cap<=1): raise ValueError("Invalid stress configuration")
-    results=[]; total_minutes=Decimal(0); failed=[]
+    spread=D(stressed_spread_bps);cap=D(participation_cap)
+    max_minutes=D(max_liquidation_minutes);max_slippage=D(max_slippage_bps)
+    if spread<0 or not (0<cap<=1) or max_minutes<=0 or max_slippage<0:
+        raise ValueError("Invalid stress configuration")
+    results=[];total_minutes=Decimal(0);failed=[]
     for p in positions:
-        symbol=str(p["symbol"]); qty=int(p["quantity"])
-        depth=p.get("exit_depth_quantity"); volume=p.get("observed_5m_volume")
+        symbol=str(p["symbol"]);raw_qty=p["quantity"]
+        if isinstance(raw_qty,bool) or not isinstance(raw_qty,int):
+            raise ValueError("Position quantity must be an integer")
+        qty=raw_qty
+        depth=p.get("exit_depth_quantity");volume=p.get("observed_5m_volume")
         if qty<=0 or depth is None or volume is None:
             failed.append(symbol); results.append({"symbol":symbol,"status":"INSUFFICIENT_LIQUIDITY_DATA"}); continue
-        depth=int(depth); volume=D(volume)
+        if isinstance(depth,bool) or not isinstance(depth,int):
+            failed.append(symbol);results.append({"symbol":symbol,"status":"INVALID_LIQUIDITY_DATA"});continue
+        volume=D(volume)
         if depth<0 or volume<=0:
             failed.append(symbol); results.append({"symbol":symbol,"status":"INVALID_LIQUIDITY_DATA"}); continue
         executable=min(qty,depth)
@@ -31,7 +41,7 @@ def portfolio_liquidity_check(positions, *, stressed_spread_bps: str,
         minutes=bars*Decimal(5); total_minutes=max(total_minutes,minutes)
         # Conservative linear impact proxy; must be calibrated against observed fills before release.
         impact=spread+Decimal(qty)/max(Decimal(1),volume)*Decimal(10000)
-        status="PASS" if executable==qty and minutes<=D(max_liquidation_minutes) and impact<=D(max_slippage_bps) else "FAIL"
+        status="PASS" if executable==qty and minutes<=max_minutes and impact<=max_slippage else "FAIL"
         if status!="PASS": failed.append(symbol)
         results.append({"symbol":symbol,"executable_exit_quantity":executable,
           "required_quantity":qty,"estimated_liquidation_minutes":str(minutes),
