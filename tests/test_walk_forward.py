@@ -20,3 +20,9 @@ def test_walk_forward_accepts_iso_timestamps_and_orders_by_instant():
           {"timestamp":"2026-12-07T09:15:00+05:30","r_multiple":"-.5"}]
     result=chronological_validation(rows)
     assert result["status"]=="INSUFFICIENT_SAMPLE"
+
+def test_walk_forward_rejects_naive_iso_timestamp():
+    import pytest
+    rows=[{"timestamp":"2026-12-07T09:15:00","r_multiple":"1"}]
+    with pytest.raises(ValueError,match="naive timestamp"):
+        chronological_validation(rows)

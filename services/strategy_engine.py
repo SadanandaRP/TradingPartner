@@ -100,6 +100,7 @@ def aggregate_15m(candles):
     buckets={}
     for candle in candles:
         ts=normalize_epoch_seconds(candle["timestamp"])
+        if ts%300:raise ValueError("5-minute candle timestamp is not aligned to its interval")
         bucket=ts-(ts%900)
         buckets.setdefault(bucket,[]).append((ts,candle))
     result=[]

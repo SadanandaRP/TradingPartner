@@ -12,7 +12,7 @@ def _epoch(row):
     value=row.get("timestamp")
     if isinstance(value,(int,float)) or (isinstance(value,str) and value.strip().replace(".","",1).isdigit()):
         return normalize_epoch_seconds(value)
-    return parse_utc_datetime(value).timestamp()
+    return parse_utc_datetime(value,naive_timezone=None).timestamp()
 
 def _date(row):
     return datetime.fromtimestamp(_epoch(row),timezone.utc).astimezone(IST).date().isoformat()

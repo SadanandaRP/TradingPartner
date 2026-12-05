@@ -1,12 +1,12 @@
 """Read-only FYERS historical candle adapter; returns only broker-provided candles."""
 from __future__ import annotations
-from datetime import date,datetime,timedelta
+from datetime import date,datetime,timedelta,timezone
 from decimal import Decimal,InvalidOperation
 from zoneinfo import ZoneInfo
 import threading,time
 from services.fyers_connection import get_fyers_client
 from services.market_data import MarketDataUnavailable,canonical_symbol
-from core.time_utils import normalize_epoch_seconds
+from core.time_utils import normalize_epoch_seconds,epoch_ist_date
 
 _CACHE={}
 _CACHE_LOCK=threading.RLock()
@@ -17,7 +17,11 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     if client is None:raise MarketDataUnavailable("FYERS disconnected; historical candles unavailable.")
     if resolution not in {"5","15","D"}:raise ValueError("resolution must be 5, 15 or D")
     if not 1<=days<=365:raise ValueError("days must be 1..365")
-    end=end_date or datetime.now(ZoneInfo("Asia/Kolkata")).date();start=end-timedelta(days=days*2)
+    today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    end=end_date or today
+    if isinstance(end,datetime) or not isinstance(end,date):raise ValueError("end_date must be a date, not a datetime")
+    if end>today:raise ValueError("Historical end_date cannot be in the future")
+    start=end-timedelta(days=days*2)
     key=(canonical_symbol(symbol),resolution,days,end.isoformat())
     now=time.monotonic()
     with _CACHE_LOCK:
@@ -40,6 +44,11 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         ts,o,h,l,c,v=row[:6]
         try:
             epoch=normalize_epoch_seconds(ts)
+            if epoch>datetime.now(timezone.utc).timestamp():
+                raise ValueError("future candle timestamp")
+            candle_day=epoch_ist_date(epoch)
+            if candle_day<start or candle_day>end:
+                raise ValueError("candle timestamp outside requested date range")
             op,hi,lo,cl,vol=(Decimal(str(x)) for x in (o,h,l,c,v))
         except (ValueError,TypeError,InvalidOperation):
             raise MarketDataUnavailable("FYERS candle contains an invalid timestamp or numeric field.")

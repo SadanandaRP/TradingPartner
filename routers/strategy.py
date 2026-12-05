@@ -124,8 +124,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "symbols_with_daily_data":len(daily_by_symbol),"live_breadth_observations":breadth_observations,
             "required_live_breadth_observations":20,"entry_authorized":False,"signals":[]}
     regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down)
-    if not regime.get("entries_allowed"):
-        return {"status":"OBSERVE_ONLY","reason":"MARKET_REGIME_FILTER","market_regime":regime,"entry_authorized":False,"signals":[]}
     current_session_15m=[x for x in index15 if epoch_ist_date(x["timestamp"])==local.date()]
     if len(current_session_15m)<2:
         return {"status":"OBSERVE_ONLY","reason":"TWO_COMPLETED_CURRENT_SESSION_15M_BARS_REQUIRED",
@@ -137,12 +135,14 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         prefix5=[x for x in index5 if int(x["timestamp"])+300<=bar_end]
         bar_regime=market_regime(prefix5,prefix15,vix_value,breadth_up,breadth_down)
         candidate=bar_regime.get("regime","ABNORMAL_MARKET")
-        if not bar_regime.get("entries_allowed"):candidate="SIDEWAYS"
+        if not regime.get("entries_allowed") or not bar_regime.get("entries_allowed"):candidate="SIDEWAYS"
         confirmation=confirm_regime(candidate,local.date().isoformat(),bar_start)
         hysteresis_history.append({"bar_timestamp":bar_start,"regime":candidate,
             "confirmed":confirmation["confirmed"],"confirmations":confirmation["confirmations"]})
     regime["hysteresis"]=confirmation
     regime["hysteresis_history"]=hysteresis_history
+    if not regime.get("entries_allowed"):
+        return {"status":"OBSERVE_ONLY","reason":"MARKET_REGIME_FILTER","market_regime":regime,"entry_authorized":False,"signals":[]}
     if not confirmation["confirmed"]:
         return {"status":"OBSERVE_ONLY","reason":"REGIME_REQUIRES_TWO_CONFIRMATIONS","market_regime":regime,"entry_authorized":False,"signals":[]}
     candidates=[];inputs={}

@@ -41,6 +41,8 @@ def test_15m_aggregation_never_bridges_missing_or_partial_5m_bars():
     assert len(aggregate_15m(complete))==1
     assert aggregate_15m(complete[:2])==[]
     assert aggregate_15m([complete[0],complete[2],_bar(start+600,103)])==[]
+    with pytest.raises(ValueError,match="not aligned"):
+        aggregate_15m([_bar(start+1,100)])
 
 def test_strategy_setup_rejects_candles_crossing_session_boundary():
     start=int(datetime(2026,12,4,9,15,tzinfo=IST).timestamp())

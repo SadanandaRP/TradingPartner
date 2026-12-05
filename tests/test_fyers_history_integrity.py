@@ -35,3 +35,12 @@ def test_history_rejects_duplicate_bars_and_missing_candle_list(monkeypatch):
     monkeypatch.setattr(history,"get_fyers_client",lambda:NoCandles())
     with pytest.raises(MarketDataUnavailable,match="candle list"):
         history.fetch_history("NSE:NOCANDLE-EQ","5",1,end_date=date(2026,12,4))
+
+def test_history_rejects_future_candles(monkeypatch):
+    from datetime import timedelta
+    today=datetime.now(IST).date()
+    future=datetime(today.year,today.month,today.day,9,15,tzinfo=IST)+timedelta(days=1)
+    ts=int(future.timestamp())
+    monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([[ts,"100","102","99","101","1000"]]))
+    with pytest.raises(MarketDataUnavailable,match="invalid timestamp"):
+        history.fetch_history("NSE:FUTUREBAR-EQ","5",1,end_date=today)
