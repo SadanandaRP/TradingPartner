@@ -20,12 +20,10 @@ function renderPerformance(p){if(!p)return;
 function isTestDemoPosition(p){return /^(TEST|DEMO)[-_]/i.test(String(p.symbol||''))}
 function renderPositions(ps){
  const open=ps.filter(p=>p.status==='OPEN');
- const visible=ps.filter(p=>p.status==='OPEN'||!isTestDemoPosition(p));
- const excluded=ps.filter(p=>p.status==='CLOSED'&&isTestDemoPosition(p)).length;
+ const ordered=ps.slice().sort((a,b)=>String(b.closed_at||b.opened_at||'').localeCompare(String(a.closed_at||a.opened_at||'')));
  $('#portfolio-open').textContent=open.length;$('#slot-text').textContent=open.length+' / 2 slots';$('#slot-meter').style.width=Math.min(100,open.length/2*100)+'%';
- const rows=visible.map(p=>'<tr><td>'+esc(p.position_id)+'</td><td>'+esc(p.symbol||'—')+'</td><td>'+esc(p.side)+'</td><td>'+esc(p.quantity)+'</td><td>'+fmt(p.entry_price)+'</td><td>'+fmt(p.stop_loss)+'</td><td>'+fmt(p.target_price)+'</td><td><span class="status-chip '+(p.status==='OPEN'?'amber':'')+'">'+esc(p.status)+'</span></td><td>'+(p.status==='OPEN'?'<button class="close" data-id="'+esc(p.position_id)+'">Square off</button>':'—')+'</td></tr>').join('');
- const note=excluded?'<tr class="audit-exclusion"><td colspan="9">'+excluded+' closed test/demo record(s) excluded from account performance and retained in the audit history.</td></tr>':'';
- $('#positions-body').innerHTML=(rows||'<tr><td colspan="9">No non-test paper positions recorded yet.</td></tr>')+note;
+ const rows=ordered.map(p=>'<tr><td>'+esc(p.position_id)+'</td><td>'+esc(p.symbol||'—')+'</td><td>'+esc(p.side)+'</td><td>'+esc(p.quantity)+'</td><td>'+fmt(p.entry_price)+'</td><td>'+fmt(p.stop_loss)+'</td><td>'+fmt(p.target_price)+'</td><td><span class="status-chip '+(p.status==='OPEN'?'amber':'')+'">'+esc(p.status)+'</span></td><td>'+esc(p.closed_at||'—')+'</td><td>'+(p.status==='OPEN'?'<button class="close" data-id="'+esc(p.position_id)+'">Square off</button>':'—')+'</td></tr>').join('');
+ $('#positions-body').innerHTML=rows||'<tr><td colspan="10">No paper positions recorded yet.</td></tr>';
  document.querySelectorAll('.close').forEach(b=>b.onclick=async()=>{try{const r=await api('/paper/positions/'+encodeURIComponent(b.dataset.id)+'/close',{method:'POST'});toast('Paper position closed. Net P&L '+money(r.net_pnl));await load()}catch(e){toast(e.message)}})
 }
 function renderTradeMonitor(items,source='FYERS',unavailable=[]){
@@ -103,7 +101,9 @@ function renderAnalytics(d){
  $('#trade-explain').innerHTML=explanation||'<p class="muted">No strategy-attributed closed trades yet. Manual and older trades do not contain module evidence. New strategy entries will store module scores and indicators.</p>';
  const decisions=d.scan_decisions||[];
  $('#scan-decisions').innerHTML=decisions.length?decisions.slice(-20).reverse().map(x=>'<div class="decision-row"><b>'+esc(x.symbol||'—')+'</b><span>'+esc(x.status||'—')+(x.score?' · '+fmt(x.score)+' pts':'')+'</span><small>'+esc(x.reason||'NO_REASON_RECORDED')+(Object.keys(x.module_scores||{}).length?' · Module evidence: '+Object.entries(x.module_scores).map(([k,v])=>k+' '+fmt(v)).join(', '):'')+'</small></div>').join(''):'<p class="muted">No persisted scanner decisions yet. Run a manual strategy scan to populate this section.</p>';
- $('#analytics-trades-body').innerHTML=trades.length?trades.slice().reverse().map(t=>'<tr><td>'+esc(t.position_id)+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td><span class="'+(t.outcome==='WIN'?'positive':t.outcome==='LOSS'?'negative':'')+'">'+esc(t.outcome)+'</span></td><td class="'+(t.net_pnl>=0?'positive':'negative')+'">'+money(t.net_pnl)+'</td><td>'+esc(t.exit_reason)+'</td><td>'+(t.score===null?'—':fmt(t.score))+'</td><td>'+Object.keys(t.module_scores||{}).length+' modules</td></tr>').join(''):'<tr><td colspan="8">No closed paper trades recorded yet.</td></tr>';
+ $('#analytics-trades-body').innerHTML=trades.length?trades.slice().reverse().map(t=>'<tr><td>'+esc(t.position_id)+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td><span class="'+(t.outcome==='WIN'?'positive':t.outcome==='LOSS'?'negative':'')+'">'+esc(t.outcome)+'</span></td><td class="'+(t.net_pnl>=0?'positive':'negative')+'">'+money(t.net_pnl)+'</td><td>'+esc(t.exit_reason)+'</td><td>'+(t.score===null?'—':fmt(t.score))+'</td><td>'+Object.keys(t.module_scores||{}).length+' modules</td></tr>').join(''):'<tr><td colspan="8">No strategy-attributed closed trades recorded yet.</td></tr>';
+ const excluded=d.excluded_trades||[];
+ $('#excluded-trades-body').innerHTML=excluded.length?excluded.slice().reverse().map(t=>'<tr><td>'+esc(t.position_id)+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.trade_class||'MANUAL / LEGACY')+'</td><td>'+esc(t.closed_at||'—')+'</td><td><span class="'+(t.outcome==='WIN'?'positive':t.outcome==='LOSS'?'negative':'')+'">'+esc(t.outcome)+'</span></td><td class="'+(t.net_pnl>=0?'positive':'negative')+'">'+money(t.net_pnl)+'</td><td>'+esc(t.exit_reason)+'</td></tr>').join(''):'<tr><td colspan="8">No excluded closed trades. All closed ledger records, including excluded records, are also listed in the Paper trading blotter.</td></tr>';
 }
 async function loadAnalytics(){try{renderAnalytics(await api('/analytics'))}catch(e){$('#analytics-notice').textContent='Analytics unavailable: '+e.message}}
 $('#analytics-refresh').onclick=loadAnalytics;
