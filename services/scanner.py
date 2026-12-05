@@ -46,7 +46,12 @@ def validate_instrument_master(csv_bytes: bytes, *, session_date: str,
     required = required_columns or EXPECTED_MASTER_COLUMNS
     try:
         text = csv_bytes.decode("utf-8-sig")
+        text = text.replace("\r\n","\n").replace("\r","\n")
+        if "\n" not in text and r"\n" in text:
+            text=text.replace(r"\n","\n")
         reader = csv.DictReader(io.StringIO(text))
+        if reader.fieldnames:
+            reader.fieldnames=[name.strip().lower() for name in reader.fieldnames]
         columns = set(reader.fieldnames or [])
         if not required.issubset(columns):
             return {"valid": False, "reason": "SCHEMA_MISMATCH", "missing_columns": sorted(required-columns)}
