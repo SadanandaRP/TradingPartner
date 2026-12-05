@@ -7,10 +7,13 @@ IST=ZoneInfo("Asia/Kolkata")
 from services.strategy_engine import dec,target_stop_r
 
 def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=".5",
-                    max_slots=2,max_daily_losses=2,fee_rate=".0005",fixed_cost="40",
+                    max_slots=2,max_daily_losses=2,daily_loss_limit_pct="1.5",fee_rate=".0005",fixed_cost="40",
                     slippage_per_share="0"):
     equity=dec(starting_equity);risk_fraction=dec(risk_pct)/100
     fee=dec(fee_rate);fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
+    daily_loss_fraction=dec(daily_loss_limit_pct)/100
+    if not Decimal(0)<daily_loss_fraction<=Decimal(".05"):
+        raise ValueError("daily_loss_limit_pct must be >0 and <=5%")
     if equity<=0 or not Decimal(0)<risk_fraction<=Decimal(".01"):
         raise ValueError("equity must be positive and risk_pct must be >0 and <=1%")
     by_time=defaultdict(list)
@@ -18,9 +21,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
         if signal.get("status")=="SIGNAL":by_time[int(signal["timestamp"])].append(signal)
     timeline=sorted({int(c["timestamp"]) for rows in candles_by_symbol.values() for c in rows})
     indexes={s:{int(c["timestamp"]):c for c in rows} for s,rows in candles_by_symbol.items()}
-    open_trades=[];closed=[];daily_losses=defaultdict(int);traded_symbols=defaultdict(set);equity_curve=[]
+    open_trades=[];closed=[];daily_losses=defaultdict(int);daily_net=defaultdict(lambda:Decimal(0));daily_start_equity={};traded_symbols=defaultdict(set);equity_curve=[]
     for ts in timeline:
-        day=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST).date().isoformat()
+        local_dt=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST)
+        day=local_dt.date().isoformat()
+        daily_start_equity.setdefault(day,equity)
         # Existing stop/target checks happen before any same-bar stop improvement.
         for p in list(open_trades):
             c=indexes[p["symbol"]].get(ts)
@@ -33,9 +38,18 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
                 px=stop if stop_hit else target
                 gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
                 costs=(dec(p["entry"])+px)*p["qty"]*fee+fixed+slippage*p["qty"]
-                net=gross-costs;equity+=net
+                net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
                 closed.append({**p,"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),"costs":str(costs),"net_pnl":str(net),"exit_reason":"STOP" if stop_hit else "TARGET"})
+                open_trades.remove(p)
+                continue
+            if local_dt.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time():
+                px=dec(c["close"])
+                gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                costs=(dec(p["entry"])+px)*p["qty"]*fee+fixed+slippage*p["qty"]
+                net=gross-costs;equity+=net;daily_net[day]+=net
+                if net<0:daily_losses[day]+=1
+                closed.append({**p,"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),"costs":str(costs),"net_pnl":str(net),"exit_reason":"EOD_SQUARE_OFF"})
                 open_trades.remove(p)
                 continue
             entry=dec(p["entry"]);one_r=dec(p["one_r"])
@@ -51,6 +65,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
         for s in by_time.get(ts,[]):
             if len(open_trades)>=max_slots:break
             if daily_losses[day]>=max_daily_losses:continue
+            if daily_net[day] <= -daily_start_equity[day]*daily_loss_fraction:continue
+            local_time=local_dt.time().replace(tzinfo=None)
+            if not (datetime.strptime("09:45","%H:%M").time() <= local_time < datetime.strptime("11:30","%H:%M").time()
+                    or datetime.strptime("13:30","%H:%M").time() <= local_time < datetime.strptime("14:45","%H:%M").time()):
+                continue
             symbol=s["symbol"]
             if symbol not in indexes or symbol in traded_symbols[day]:continue
             if any(p["symbol"]==symbol for p in open_trades):continue
@@ -76,4 +95,4 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
       "win_rate_pct":str(Decimal(wins)/len(closed)*100 if closed else Decimal(0)),
       "profit_factor":str(gross_profit/gross_loss if gross_loss else Decimal("Infinity") if gross_profit else Decimal(0)),
       "max_drawdown_pct":str(max_dd),"trades":closed,"equity_curve":equity_curve,
-      "warning":"Replay uses supplied timestamped signals. Stop/target ambiguity assumes stop first; unclosed end-of-data trades are excluded from realized equity."}
+      "warning":"Replay uses supplied timestamped signals. Stop/target ambiguity assumes stop first; session windows, two-loss lock, daily realized-loss lock and 15:12 IST square-off are simulated. Unclosed end-of-data trades are excluded from realized equity."}
