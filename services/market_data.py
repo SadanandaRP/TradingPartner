@@ -50,7 +50,7 @@ _DEPTH_MAX_PER_MINUTE = 48
 _DEPTH_MAX_PER_SECOND = 4
 _DEPTH_CACHE = {}
 _DEPTH_CACHE_LOCK = threading.Lock()
-_DEPTH_CACHE_TTL_SECONDS = 10.0
+_DEPTH_CACHE_TTL_SECONDS = 35.0
 _DEPTH_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 _DEPTH_ERROR_CACHE_TTL_SECONDS = 5.0
 
@@ -367,7 +367,9 @@ def _fetch_live_depth_uncached(symbol: str) -> dict:
 def fetch_live_depth(symbol: str) -> dict:
     """Reuse short-lived provider snapshots to prevent dashboard rerun bursts.
 
-    Successful books are reused for 10 seconds. FYERS -360 errors are cached
+    Successful books are reused for 35 seconds. Their original timestamps remain
+    authoritative, so they become display-only/stale when the 15-second entry
+    freshness window expires. FYERS -360 errors are cached
     for 60 seconds. Original receipt timestamps are retained, so cache hits
     never make old market data appear fresh.
     """
