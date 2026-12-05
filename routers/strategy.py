@@ -232,7 +232,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 reasons=(q or {}).get("entry_rejection_reasons",[])
                 raise ValueError("FYERS_ENTRY_QUALITY_BLOCKED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
             from services.entry_authority import authorize_paper_entry
-            authority=authorize_paper_entry(quote=q, strategy_health="WATCH",
+            authority=authorize_paper_entry(quote=q,
                 risk_model_status="INSUFFICIENT_DATA", phase="PHASE_1_VALIDATION",
                 instrument_valid=True, candles_complete=True)
             if not authority["authorized"]:

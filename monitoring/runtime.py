@@ -44,7 +44,12 @@ def current_strategy_health(*, minimum_trades=50):
       short_expectancy_r=str(sum(short,Decimal(0))/len(short)) if short else "0",
       regime_metrics={"status":"NOT_AVAILABLE_FROM_CURRENT_LEDGER"},
       data_quality_valid=True,minimum_trades=minimum_trades)
-    result.update({"closed_strategy_trades":n,"entry_rejection_events":rejects,
+    # The ledger does not yet contain measured slippage, regime attribution or a
+    # persisted signal-frequency baseline. Never let placeholder values promote
+    # the strategy to HEALTHY or authorize entries.
+    result.update({"strategy_health":"WATCH","entries_allowed":False,
+      "reason":"REQUIRED_MONITORING_TELEMETRY_UNAVAILABLE",
+      "closed_strategy_trades":n,"entry_rejection_events":rejects,
       "rejection_rate":str(rejection_rate),"max_observed_drawdown_pct":str(max_dd),
       "diagnostic_limitations":["No persisted regime attribution","No observed execution slippage series",
         "Signal frequency baseline is not yet persisted","Expected drawdown baseline is provisional"]})

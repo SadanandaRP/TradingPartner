@@ -17,9 +17,14 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                           instrument_valid:bool=True,
                           candles_complete:bool=True) -> dict:
     """Return explicit, auditable gate decisions for a proposed paper entry."""
+    health_decision=None
     if strategy_health is None:
         from monitoring.runtime import current_strategy_health
-        strategy_health=current_strategy_health()["strategy_health"]
+        health_decision=current_strategy_health()
+        strategy_health=health_decision["strategy_health"]
+    # A status label alone is not authorization: the detector must explicitly
+    # allow entries after meeting its minimum sample and telemetry requirements.
+    health_entries_allowed=bool(health_decision and health_decision.get("entries_allowed"))
     age=quote.get("last_trade_age_seconds",quote.get("quote_age_seconds"))
     spread=quote.get("spread_pct")
     quality=assess_quality(
@@ -39,7 +44,9 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
             "passed":depth_valid,"reason":None if depth_valid else "Conservative paper fills require observed bid/ask depth; top-of-book alone is insufficient."},
         "data_quality":{"status":quality["status"],"passed":quality["status"]=="VALID","reasons":quality.get("reasons",[])},
         "kill_switch":{"status":"BLOCKED" if frozen else "CLEAR","passed":not frozen},
-        "strategy_health":{"status":strategy_health,"passed":strategy_health not in BLOCKING_HEALTH},
+        "strategy_health":{"status":strategy_health,"passed":strategy_health=="HEALTHY" and health_entries_allowed,
+            "reason":None if strategy_health=="HEALTHY" and health_entries_allowed else
+                (health_decision or {}).get("reason","NO_VERIFIED_HEALTH_AUTHORIZATION")},
         "risk_model":{"status":risk_model_status,
             "passed":risk_model_status not in BLOCKING_RISK and phase=="PHASE_1_VALIDATION",
             "exposure_increase_allowed":risk_model_status=="VALID"},

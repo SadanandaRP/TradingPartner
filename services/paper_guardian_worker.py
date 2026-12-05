@@ -2,6 +2,7 @@
 import os
 import threading
 import time
+import logging
 from services.paper_broker import positions
 from services.market_data import fetch_live_quotes,MarketDataUnavailable
 from services.paper_guardian import manage_strategy_positions
@@ -9,6 +10,7 @@ from services.paper_guardian import manage_strategy_positions
 _stop=threading.Event()
 _thread=None
 _last_scan=0.0
+_logger=logging.getLogger("tradingpartner.guardian")
 
 def _run():
     global _last_scan
@@ -27,10 +29,13 @@ def _run():
                     from services.market_data import WATCHLIST
                     run_paper_strategy(",".join(WATCHLIST.keys()))
         except (MarketDataUnavailable,ValueError):
-            pass
+            # Expected data/session failures are visible at warning level without
+            # logging credentials, quote payloads or other sensitive values.
+            _logger.warning("Guardian cycle skipped: market data unavailable or invalid",exc_info=True)
         except Exception:
-            # Fail closed: never invent a price or alter a position without a valid quote.
-            pass
+            # Fail closed and retain a traceback for diagnosis; never silently
+            # discard an unexpected guardian or entry-worker failure.
+            _logger.exception("Unexpected guardian worker failure")
         _stop.wait(5)
 
 def start_guardian_worker():
