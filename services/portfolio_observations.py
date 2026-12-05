@@ -117,7 +117,11 @@ def build_pairwise_correlation_matrix(symbols, *, now=None):
         intraday[symbol]={}
         for row in mrows:
             stamp=normalize_epoch_seconds(row["timestamp"])
-            if stamp+900<=now_epoch:intraday[symbol][stamp]=float(row["close"])
+            local=epoch_datetime(stamp).astimezone(IST)
+            clock=local.time().replace(tzinfo=None)
+            if (stamp%900==0 and time(9,15)<=clock<time(15,30)
+                    and stamp+900<=now_epoch):
+                intraday[symbol][stamp]=float(row["close"])
     matrix={}
     for i,a in enumerate(unique):
         for b in unique[i+1:]:
