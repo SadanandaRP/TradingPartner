@@ -237,9 +237,9 @@ def test_final_paper_commit_rechecks_fresh_quote_depth_and_exchange_session(tmp_
         "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
     from services.paper_broker import open_position
     now=time.time()
-    quote={"bid":"99.00","ask":"100.00","ltp":"99.50","volume":1000,
+    quote={"bid":"99.95","ask":"100.00","ltp":"99.50","volume":1000,
         "timestamp":now,"response_received_at":now,"bid_depth_qty":100,"ask_depth_qty":100}
-    position=open_position("NSE:ABC-EQ","LONG",1,"99.00","100.00","95.00","110.00",
+    position=open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","95.00","110.00",
         session_key="paper_entry:2026-12-07:ABC",tick_size=".05",
         quote_snapshot=quote,require_market_session=True)
     assert position["status"]=="OPEN"
@@ -251,13 +251,13 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
     initialize_database()
     from services.paper_broker import open_position
     now=time.time()
-    quote={"bid":"99.00","ask":"100.00","ltp":"99.50","volume":1000,
+    quote={"bid":"99.95","ask":"100.00","ltp":"99.50","volume":1000,
         "timestamp":now-30,"response_received_at":now,"bid_depth_qty":100,"ask_depth_qty":100}
     monkeypatch.setattr(market_session,"market_session_status",lambda: {
         "calendar_verified":True,"is_trading_day":True,
         "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
     with pytest.raises(ValueError,match="FINAL_FYERS_QUOTE_VALIDATION_FAILED"):
-        open_position("NSE:ABC-EQ","LONG",1,"99.00","100.00","95.00","110.00",
+        open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","95.00","110.00",
             session_key="paper_entry:2026-12-07:ABC",tick_size=".05",
             quote_snapshot=quote,require_market_session=True)
     quote["timestamp"]=now
@@ -265,6 +265,6 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
         "calendar_verified":True,"is_trading_day":False,
         "entry_window_allowed_by_clock":False,"session_date":"2026-12-05"})
     with pytest.raises(ValueError,match="FINAL_NSE_ENTRY_SESSION_CHECK_FAILED"):
-        open_position("NSE:ABC-EQ","LONG",1,"99.00","100.00","95.00","110.00",
+        open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","95.00","110.00",
             session_key="paper_entry:2026-12-05:ABC",tick_size=".05",
             quote_snapshot=quote,require_market_session=True)
