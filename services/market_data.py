@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import time
 from datetime import datetime, timezone
 from typing import Iterable
 
@@ -41,7 +42,6 @@ class MarketDataUnavailable(RuntimeError):
 
 def canonical_symbol(symbol: str) -> str:
     import re
-import time
     value = str(symbol or "").strip().upper()
     if value in WATCHLIST:return WATCHLIST[value]
     if value in WATCHLIST.values():return value
