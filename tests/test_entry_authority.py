@@ -11,7 +11,7 @@ def isolated_db(tmp_path,monkeypatch):
     initialize_database()
 
 def valid_quote():
-    return {"last_trade_age_seconds":1,"spread_pct":"0.04","volume":10000,
+    return {"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS",\n            "last_trade_age_seconds":1,"spread_pct":"0.04","volume":10000,
             "entry_eligible":True,"bid":"99.95","ask":"100.00",
             "bid_depth_qty":1000,"ask_depth_qty":1000}
 
@@ -83,3 +83,12 @@ def test_final_authority_blocks_verified_nse_holiday(isolated_db,monkeypatch):
         instrument_valid=True,candles_complete=True,
         now=datetime(2026,12,7,10,0,tzinfo=ZoneInfo("Asia/Kolkata")))
     assert result["gates"]["exchange_session"]["passed"] is False
+
+
+def test_entry_authority_rejects_non_fyers_or_mismatched_symbol_quotes(isolated_db):
+    q=valid_quote();q["source"]="DEMO"
+    result=authorize_paper_entry(quote=q)
+    assert "market_data_source" in result["failed_gates"]
+    q=valid_quote();q["fyers_symbol"]="NSE:OTHER-EQ"
+    result=authorize_paper_entry(quote=q)
+    assert "market_data_source" in result["failed_gates"]

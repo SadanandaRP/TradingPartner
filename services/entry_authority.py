@@ -30,6 +30,10 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
     # allow entries after meeting its minimum sample and telemetry requirements.
     health_entries_allowed=(entry_kind=="MANUAL" or bool(health_decision and health_decision.get("entries_allowed")))
     if entry_kind=="MANUAL":strategy_health="MANUAL_OPERATOR_ENTRY"
+    from services.market_data import canonical_symbol
+    quote_symbol=quote.get("symbol")
+    source_valid=(quote.get("source")=="FYERS" and isinstance(quote_symbol,str)
+                  and quote.get("fyers_symbol")==canonical_symbol(quote_symbol))
     age=quote.get("last_trade_age_seconds",quote.get("quote_age_seconds"))
     spread=quote.get("spread_pct")
     quality=assess_quality(
@@ -51,6 +55,8 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
     depth_valid=(isinstance(bid_depth,int) and not isinstance(bid_depth,bool) and bid_depth>0
                  and isinstance(ask_depth,int) and not isinstance(ask_depth,bool) and ask_depth>0)
     gates={
+        "market_data_source":{"status":"FYERS_READ_ONLY" if source_valid else "UNTRUSTED_OR_MISSING_SOURCE",
+            "passed":source_valid,"reason":None if source_valid else "Entries require a quote from the authenticated FYERS read-only adapter for the same instrument."},
         "execution_depth":{"status":"VALID" if depth_valid else "NO_VERIFIED_L2_DEPTH",
             "passed":depth_valid,"reason":None if depth_valid else "Conservative paper fills require observed bid/ask depth; top-of-book alone is insufficient."},
         "data_quality":{"status":quality["status"],"passed":quality["status"]=="VALID","reasons":quality.get("reasons",[])},
