@@ -1,6 +1,9 @@
 """Deterministic OHLC trade simulator for research-only signal streams."""
 from collections import defaultdict
 from decimal import Decimal
+from datetime import datetime,timezone
+from zoneinfo import ZoneInfo
+IST=ZoneInfo('Asia/Kolkata')
 from services.strategy_engine import dec
 
 def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=".5",
@@ -29,7 +32,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
                 gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
                 costs=(dec(p["entry"])+px)*p["qty"]*fee+fixed+slippage*p["qty"]
                 net=gross-costs;equity+=net
-                day=str(ts)[:8]
+                day=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST).date().isoformat()
                 if net<0:daily_losses[day]+=1
                 closed.append({**p,"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),"costs":str(costs),"net_pnl":str(net),"exit_reason":"STOP" if stop_hit else "TARGET"})
                 open_trades.remove(p)
