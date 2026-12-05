@@ -1,6 +1,6 @@
 """Point-in-time market context calculations; no external or synthetic data."""
 from decimal import Decimal
-from services.strategy_engine import ema,dec,atr
+from services.strategy_engine import ema,dec,atr,adx
 
 def daily_return(candles,lookback=20):
     if len(candles)<=lookback:return None
@@ -36,8 +36,8 @@ def market_regime(index_5m,index_15m,vix_value,breadth_advancers,breadth_decline
     if len(index_5m)<60 or len(index_15m)<60 or vix_value is None:
         return {"regime":"UNKNOWN","entries_allowed":False,"reason":"INSUFFICIENT_INDEX_OR_VIX_DATA"}
     closes5=[dec(x["close"]) for x in index_5m];closes15=[dec(x["close"]) for x in index_15m]
-    e20=ema(closes5,20);e50=ema(closes15,50);a=atr(index_5m,14)
-    if e20[-1] is None or e50[-1] is None or a[-1] is None or a[-1]<=0:
+    e20=ema(closes5,20);e50=ema(closes15,50);a=atr(index_5m,14);adx_values=adx(index_5m,14)
+    if e20[-1] is None or e50[-1] is None or a[-1] is None or a[-1]<=0 or adx_values[-1] is None:
         return {"regime":"UNKNOWN","entries_allowed":False,"reason":"INDICATOR_WARMUP"}
     vix=dec(vix_value);total=breadth_advancers+breadth_decliners
     breadth=Decimal(breadth_advancers)/total*100 if total else None
@@ -46,14 +46,14 @@ def market_regime(index_5m,index_15m,vix_value,breadth_advancers,breadth_decline
     if vix>=Decimal(25):return {"regime":"HIGH_VOLATILITY","entries_allowed":False,"breadth_pct":str(breadth),"india_vix":str(vix)}
     if vix>=Decimal(20):risk="REDUCED"
     else:risk="NORMAL"
-    if px>e20[-1] and closes15[-1]>e50[-1] and breadth>=60:
+    if adx_values[-1]>=Decimal(18) and px>e20[-1] and closes15[-1]>e50[-1] and breadth>=60:
         regime="BULL_TREND"
-    elif px<e20[-1] and closes15[-1]<e50[-1] and breadth<=40:
+    elif adx_values[-1]>=Decimal(18) and px<e20[-1] and closes15[-1]<e50[-1] and breadth<=40:
         regime="BEAR_TREND"
     elif breadth>=45 and breadth<=55:
         regime="RANGE"
     else:regime="MIXED"
     return {"regime":regime,"entries_allowed":regime in {"BULL_TREND","BEAR_TREND"} and risk!="REDUCED",
       "volatility_risk":risk,"breadth_pct":str(breadth),"india_vix":str(vix),
-      "index_ema20":str(e20[-1]),"index_ema50":str(e50[-1]),"index_atr14":str(a[-1]),
+      "index_ema20":str(e20[-1]),"index_ema50":str(e50[-1]),"index_atr14":str(a[-1]),"index_adx14":str(adx_values[-1]),
       "reason":"Point-in-time index trend, breadth and India VIX filter."}
