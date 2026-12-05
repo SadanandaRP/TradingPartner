@@ -38,16 +38,23 @@ def recovery_authorized(conn: sqlite3.Connection, *, actor: str, reconciliation_
     initialize(conn)
     now=datetime.now(timezone.utc).isoformat()
     active=conn.execute("SELECT level FROM kill_switch_state WHERE active=1").fetchall()
-    if not active: return True
-    # Only the explicit operator recovery path can clear the hierarchy.
+    try:
+        legacy=conn.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
+    except sqlite3.OperationalError:
+        legacy=None
+    legacy_active=bool(legacy and str(legacy["value"]).strip().upper() not in {"OFF","0","FALSE",""})
+    if not active and not legacy_active:return True
+    # Only the explicit operator recovery path can clear either generation.
     for row in active:
         level=row[0]
         conn.execute("UPDATE kill_switch_state SET active=0,reason='',updated_at=? WHERE level=?",(now,level))
         conn.execute("INSERT INTO kill_switch_events VALUES(?,?,?,?,?,?)",(str(uuid.uuid4()),level,"RECOVERY",actor,"Reconciled, integrity-valid operator recovery",now))
+    if legacy_active and not any(row[0]=="ACCOUNT_FREEZE" for row in active):
+        conn.execute("INSERT INTO kill_switch_events VALUES(?,?,?,?,?,?)",
+            (str(uuid.uuid4()),"ACCOUNT_FREEZE","RECOVERY",actor,
+             "Legacy dashboard freeze cleared after reconciliation",now))
     # Clear the legacy dashboard flag in the same caller-owned transaction so
     # it cannot silently re-freeze entries after hierarchical recovery.
-    try:
+    if legacy is not None:
         conn.execute("UPDATE app_state SET value='OFF' WHERE key='kill_switch'")
-    except sqlite3.OperationalError:
-        pass
     return True
