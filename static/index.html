@@ -28,7 +28,7 @@
 </aside>
 <main>
 <header class="topbar"><div><div class="eyebrow">TRADING OPERATIONS / CONTROL CENTRE</div><h1>Overview</h1><p>Portfolio performance, market conditions and system controls.</p></div><div class="top-actions"><span class="clock-label">INDIA · IST</span><button id="kill" class="danger">Freeze new entries</button></div></header>
-<div class="environment-banner"><div><b>Simulation environment</b><p>Paper trading only. FYERS integration is read-only; dashboard scanner quotes are demo data. No live orders can be placed.</p></div><span class="status-chip">LIVE ORDERS DISABLED</span></div>
+<div class="environment-banner"><div><b>Simulation environment</b><p>Paper trading only. All market prices must come from FYERS read-only data. No demo-price fallback and no live orders.</p></div><span class="status-chip">LIVE ORDERS DISABLED</span></div>
 
 <section id="overview" class="section">
 <div class="section-heading"><div><div class="eyebrow">ACCOUNT SNAPSHOT</div><h2>Paper account performance</h2></div><span class="subtle">Realized results · INR · Starting capital ₹5,000</span></div>
@@ -44,8 +44,8 @@
 </section>
 
 <section id="markets" class="section panel">
-<div class="section-heading"><div><div class="eyebrow">MARKET INTELLIGENCE</div><h2>Market watch</h2></div><span class="status-chip amber">DEMO UNIVERSE</span></div>
-<div class="market-summary"><div><span>Market regime</span><b id="regime">Loading…</b><small id="regime-reason">Waiting for regime service</small></div><div><span>Quote source</span><b>DEMO ONLY</b><small>Not eligible for live execution</small></div><div><span>Data quality</span><b class="negative">DEGRADED</b><small>Licensed feed not connected to scanner</small></div></div>
+<div class="section-heading"><div><div class="eyebrow">MARKET INTELLIGENCE</div><h2>Market watch</h2></div><span class="status-chip amber">FYERS · READ-ONLY</span></div>
+<div class="market-summary"><div><span>Market regime</span><b id="regime">Loading…</b><small id="regime-reason">Waiting for regime service</small></div><div><span>Quote source</span><b>FYERS</b><small>Read-only market data</small></div><div><span>Data quality</span><b id="market-quality" class="negative">CHECKING</b><small>Live quote validation</small></div></div>
 <div class="table-wrap"><table><thead><tr><th>INSTRUMENT</th><th>BID</th><th>ASK</th><th>SPREAD</th><th>RESEARCH SCORE</th></tr></thead><tbody id="quotes"><tr><td colspan="5">Loading market watch…</td></tr></tbody></table></div>
 </section>
 
@@ -64,8 +64,8 @@
 
 
 <section id="live-monitor" class="section panel">
-<div class="section-heading"><div><div class="eyebrow">OPEN POSITION INTELLIGENCE</div><h2>Open trades · Live monitor</h2><p class="muted">Auto-refreshes every 5 seconds · Local chart history resets when this page is reloaded.</p></div><div class="monitor-actions"><span id="monitor-source" class="status-chip amber">DEMO PRICES</span><span id="monitor-updated" class="subtle">Waiting for first update</span></div></div>
-<div id="trade-monitor-summary" class="monitor-summary"><div><span>Open trades</span><b>0</b></div><div><span>Unrealized net P&amp;L</span><b>₹0.00</b></div><div><span>Estimated exit costs</span><b>—</b></div><div><span>Feed</span><b>DEMO ONLY</b></div></div>
+<div class="section-heading"><div><div class="eyebrow">OPEN POSITION INTELLIGENCE</div><h2>Open trades · Live monitor</h2><p class="muted">Auto-refreshes every 5 seconds · Local chart history resets when this page is reloaded.</p></div><div class="monitor-actions"><span id="monitor-source" class="status-chip amber">FYERS · READ-ONLY</span><span id="monitor-updated" class="subtle">Waiting for first update</span></div></div>
+<div id="trade-monitor-summary" class="monitor-summary"><div><span>Open trades</span><b>0</b></div><div><span>Unrealized net P&amp;L</span><b>₹0.00</b></div><div><span>Estimated exit costs</span><b>—</b></div><div><span>Feed</span><b>FYERS</b></div></div>
 <div id="trade-charts" class="trade-chart-grid"><div class="empty-monitor">No open paper trades. Record a paper trade to see its price chart here.</div></div>
 </section>
 
