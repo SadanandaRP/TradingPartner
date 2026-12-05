@@ -33,6 +33,17 @@ Open http://127.0.0.1:8501. Run tests with `pytest -q`.
 ### Token handling and limits
 The access token is kept in server process memory only; it is not saved to disk, shown to the browser, or logged. Restarting the server clears it. OAuth state is one-time and expires after ten minutes. This first integration is REST quote retrieval, not a streaming DataSocket feed. The strategy scanner uses FYERS read-only quotes and historical candles. Strategy-managed paper entries use fresh FYERS quotes for simulated fills; the paper ledger is local. This is not a broker execution integration. No order-placement endpoint is added. Do not expose the local server to the internet.
 
+## Executive intelligence dashboard
+The Overview workspace includes a gold-standard executive snapshot with:
+- Realized paper-ledger equity curve and realized peak-to-trough drawdown (closed positions only).
+- Paper risk budget estimates: active stop risk, configured global stop-risk allowance, daily loss allowance and remaining budget. These are local-ledger estimates, not broker margin or live account risk.
+- FYERS quote-quality and clock-health status, journal hash-chain verification, entry freeze status and release-gate evidence.
+- Recent persisted journal events for signal/entry/rejection/exit traceability.
+- A manually triggered FYERS-only opportunity radar. It calls the research scanner and never opens a position or places an order.
+- Automatic refresh of the executive operational snapshot every 30 seconds; trade monitor refresh remains 5 seconds.
+
+The equity curve is reconstructed from closed paper positions and is not a broker statement. The opportunity radar is research-only and may report blocked/observe-only when market session, calendar, instrument master, data freshness or scanner prerequisites are not satisfied. No demo-data fallback is used.
+
 ## Included application features
 FastAPI dashboard, FYERS-only 25-symbol research scanner, seven-state regime classifier and two-bar hysteresis, impulse/pullback/trigger research signals, risk-gated cash-funded paper entries, protective paper-position guardian, SQLite WAL with synchronous=FULL, SHA-256 event chain, experiment registry, backtest replay, walk-forward and portfolio stress research utilities, health and 22-gate visibility, CSV/JSON exports, optional FYERS OAuth and read-only REST quotes.
 
