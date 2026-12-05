@@ -20,7 +20,11 @@ def _run():
             if active:
                 quotes=fetch_live_quotes([p["symbol"] for p in active])
                 mapping={q["symbol"]:q for q in quotes}
-                manage_strategy_positions(mapping)
+                actions=manage_strategy_positions(mapping)
+                for action in actions:
+                    if action.get("action")=="TIME_BASED_EXIT_UNAVAILABLE":
+                        _logger.error("Guardian cannot verify time-based exit for position %s: %s",
+                            action.get("position_id"),action.get("reason"))
             if os.getenv("PAPER_AUTO_ENTRY_ENABLED","false").strip().lower()=="true":
                 now=time.monotonic()
                 if now-_last_scan>=300:
