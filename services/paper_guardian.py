@@ -26,14 +26,17 @@ def manage_strategy_positions(quotes_by_symbol):
         target=Decimal(p["target_price"])
         stop=Decimal(p["stop_loss"])
         now_ist=datetime.now(timezone.utc).astimezone(IST)
+        opened_at=datetime.fromisoformat(p["opened_at"])
+        if opened_at.tzinfo is None: opened_at=opened_at.replace(tzinfo=timezone.utc)
+        prior_session=opened_at.astimezone(IST).date()<now_ist.date()
         eod_freeze=now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time()
         stop_hit=mark<=stop if side=="LONG" else mark>=stop
         target_hit=mark>=target if side=="LONG" else mark<=target
         candidate=Decimal(new_stop["stop_price"]) if new_stop else stop
         improves=candidate>stop if side=="LONG" else candidate<stop
         tightened_stop_hit=(mark<=candidate if side=="LONG" else mark>=candidate) if improves else False
-        if stop_hit or target_hit or tightened_stop_hit or eod_freeze:
-            reason="AUTO_STOP" if stop_hit or tightened_stop_hit else "AUTO_TARGET" if target_hit else "EOD_SQUARE_OFF"
+        if stop_hit or target_hit or tightened_stop_hit or eod_freeze or prior_session:
+            reason="AUTO_STOP" if stop_hit or tightened_stop_hit else "AUTO_TARGET" if target_hit else "RECOVERY_PRIOR_SESSION" if prior_session else "EOD_SQUARE_OFF"
             result=close_position(p["position_id"],str(q["bid"]),str(q["ask"]),reason)
             actions.append({"position_id":p["position_id"],"action":"CLOSED","reason":reason,"result":result})
             continue
