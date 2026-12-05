@@ -85,12 +85,20 @@ def _daily_context(daily):
     previous=daily[-1]
     return adr_abs,adr_pct,[previous["high"],previous["low"]]
 
+def _validated_scan_symbols(symbols: str) -> list[str]:
+    """Validate against the actual configured universe, including its full default set."""
+    requested=list(dict.fromkeys(x.strip().upper() for x in symbols.split(",") if x.strip()))
+    if not requested or len(requested)>len(WATCHLIST):
+        raise HTTPException(400,f"Provide 1–{len(WATCHLIST)} comma-separated NSE symbols.")
+    unknown=[x for x in requested if x not in WATCHLIST]
+    if unknown:
+        raise HTTPException(400,{"message":"Symbols must belong to the configured NSE watchlist.","unknown":unknown})
+    return requested
+
+
 @router.get("/scan")
 def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
-    requested=list(dict.fromkeys(x.strip().upper() for x in symbols.split(",") if x.strip()))
-    if not requested or len(requested)>25:raise HTTPException(400,"Provide 1–25 comma-separated NSE symbols.")
-    unknown=[x for x in requested if x not in WATCHLIST]
-    if unknown:raise HTTPException(400,{"message":"Symbols must belong to the configured 25-stock universe.","unknown":unknown})
+    requested=_validated_scan_symbols(symbols)
     active_kill_levels=_active_kill_levels()
     if active_kill_levels:
         return {"status":"BLOCKED","reason":"HIERARCHICAL_KILL_SWITCH_ACTIVE",
