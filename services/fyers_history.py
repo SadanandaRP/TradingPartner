@@ -1,6 +1,7 @@
 """Read-only FYERS historical candle adapter; returns only broker-provided candles."""
 from __future__ import annotations
-from datetime import date,timedelta
+from datetime import date,datetime,timedelta
+from zoneinfo import ZoneInfo
 import threading,time
 from services.fyers_connection import get_fyers_client
 from services.market_data import MarketDataUnavailable,canonical_symbol
@@ -14,7 +15,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     if client is None:raise MarketDataUnavailable("FYERS disconnected; historical candles unavailable.")
     if resolution not in {"5","15","D"}:raise ValueError("resolution must be 5, 15 or D")
     if not 1<=days<=365:raise ValueError("days must be 1..365")
-    end=end_date or date.today();start=end-timedelta(days=days*2)
+    end=end_date or datetime.now(ZoneInfo("Asia/Kolkata")).date();start=end-timedelta(days=days*2)
     key=(canonical_symbol(symbol),resolution,days,end.isoformat())
     now=time.monotonic()
     with _CACHE_LOCK:
