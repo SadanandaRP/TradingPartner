@@ -12,3 +12,43 @@ def register_experiment(hypothesis,parameters,period,count):
  return {'experiment_id':eid,'status':'PROPOSED','configuration_hash':canonical_hash(parameters)}
 def list_experiments():
  with connect() as db:return [dict(r) for r in db.execute('SELECT * FROM experiments ORDER BY created_at DESC')]
+
+
+def register_hypothesis(*, hypothesis, reason, expected_improvement, parameters,
+                        development_period, experiment_count, failure_conditions,
+                        acceptance_criteria, rejection_criteria, strategy_version):
+    """Persist a v21.9 hypothesis in the dedicated append-only research registry."""
+    from research_governance.registry import register
+    with connect() as db:
+        result=register(db,hypothesis=hypothesis,reason=reason,
+            expected_improvement=expected_improvement,parameters=parameters,
+            development_period=development_period,experiment_count=experiment_count,
+            failure_conditions=failure_conditions,acceptance_criteria=acceptance_criteria,
+            rejection_criteria=rejection_criteria,strategy_version=strategy_version)
+        db.commit()
+    append_event("V219_HYPOTHESIS_REGISTERED",result)
+    return result
+
+def decide_hypothesis(*, experiment_id, decision, reviewer, evidence, note=""):
+    """Record a reviewer-attributed decision and evidence hash.
+
+    This records an assertion; it does not authenticate reviewer independence.
+    Release approval still requires separately verified independent evidence.
+    """
+    from research_governance.registry import decide
+    with connect() as db:
+        decide(db,experiment_id=experiment_id,decision=decision,
+               reviewer=reviewer,evidence=evidence,note=note)
+        db.commit()
+    append_event("V219_RESEARCH_DECISION",{"experiment_id":experiment_id,
+        "decision":decision.upper(),"reviewer":reviewer})
+    return {"experiment_id":experiment_id,"decision":decision.upper(),
+            "reviewer":reviewer,"evidence_recorded":True,
+            "independence_verified":False}
+
+def list_hypotheses():
+    from research_governance.registry import initialize
+    with connect() as db:
+        initialize(db)
+        rows=db.execute("SELECT * FROM research_experiments ORDER BY created_at DESC").fetchall()
+        return [dict(row) for row in rows]
