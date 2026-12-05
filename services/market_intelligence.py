@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time as dt_time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from services.exchange_calendar import load_nse_holidays
@@ -97,7 +97,7 @@ def market_intelligence_snapshot(moment: datetime | None = None, *, use_cache: b
                 vix_value = vix_daily[-1]["close"]
                 vix_source = "FYERS_LAST_COMPLETED_DAILY_CLOSE"
 
-            include_today = not session["market_open"] and local.time().replace(tzinfo=None) >= time(15, 30)
+            include_today = not session["market_open"] and local.time().replace(tzinfo=None) >= dt_time(15, 30)
             breadth_up = breadth_down = 0
             breadth_dates = []
             symbols_with_data = 0
