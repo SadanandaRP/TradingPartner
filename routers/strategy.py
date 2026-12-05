@@ -81,7 +81,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down)
     if not regime.get("entries_allowed"):
         return {"status":"OBSERVE_ONLY","reason":"MARKET_REGIME_FILTER","market_regime":regime,"entry_authorized":False,"signals":[]}
-    confirmation=confirm_regime(regime["regime"],local.date().isoformat())
+    confirmation=confirm_regime(regime["regime"],local.date().isoformat(),index5[-1]["timestamp"])
     regime["hysteresis"]=confirmation
     if not confirmation["confirmed"]:
         return {"status":"OBSERVE_ONLY","reason":"REGIME_REQUIRES_TWO_CONFIRMATIONS","market_regime":regime,"entry_authorized":False,"signals":[]}
