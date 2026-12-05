@@ -28,7 +28,7 @@
       const status = $("#market-session-status");
       const detail = $("#market-session-detail");
       if (status) status.textContent = session.label || session.status || "UNKNOWN";
-      if (detail) detail.textContent = (session.reason || "Session status unavailable") + (session.calendar_verified ? " · NSE calendar verified" : " · NSE calendar not verified");
+      if (detail) detail.textContent = (session.reason || "Session status unavailable") + (session.status === "CALENDAR_UNVERIFIED" ? " · NSE holiday calendar must be configured" : (session.calendar_verified ? " · NSE calendar verified" : ""));
 
       const regimeEl = $("#regime");
       const reasonEl = $("#regime-reason");
@@ -46,10 +46,14 @@
 
       const quality = $("#market-quality");
       const qualityDetail = quality?.parentElement?.querySelector("small");
-      if (quality && session.status === "CLOSED_WEEKEND") {
+      if (quality && ["CLOSED_WEEKEND", "CLOSED_PRE_SESSION", "CLOSED_POST_SESSION"].includes(session.status)) {
         quality.textContent = "MARKET CLOSED";
         quality.className = "amber-text";
-        if (qualityDetail) qualityDetail.textContent = "Weekend closure · quotes remain non-entry-quality; stale timestamps and missing fields are still shown below.";
+        if (qualityDetail) qualityDetail.textContent = (session.reason || "NSE cash market is closed") + " · quotes remain non-entry-quality; stale timestamps and missing fields are still shown below.";
+      } else if (quality && session.status === "PRE_OPEN") {
+        quality.textContent = "PRE-OPEN";
+        quality.className = "amber-text";
+        if (qualityDetail) qualityDetail.textContent = "Pre-open session · strategy entries remain disabled until the regular session and strategy entry window."; 
       } else if (quality && session.status === "CLOSED_EXCHANGE_HOLIDAY") {
         quality.textContent = "NSE HOLIDAY";
         quality.className = "amber-text";
