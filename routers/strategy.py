@@ -325,7 +325,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             if any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions):
                 raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")
             risk=assess_new_entry(qty,str(entry),str(stop),current_positions,
-                equity=str(equity),target_price=str(target),side=side)
+                equity=str(equity),target_price=str(target),side=side,symbol=symbol,sector=SECTOR_MAP.get(symbol))
             if not risk["approved"]:raise ValueError(",".join(risk["reasons"]))
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key)
