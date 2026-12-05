@@ -82,7 +82,6 @@
 <div class="table-wrap"><table><thead><tr><th>POSITION ID</th><th>SYMBOL</th><th>SIDE</th><th>QTY</th><th>ENTRY</th><th>STOP</th><th>TARGET</th><th>STATUS</th><th>ACTION</th></tr></thead><tbody id="positions-body"><tr><td colspan="9">No positions loaded.</td></tr></tbody></table></div>
 </section>
 
-
 <section id="live-monitor" class="section panel">
 <div class="section-heading"><div><div class="eyebrow">OPEN POSITION INTELLIGENCE</div><h2>Open trades · Live monitor</h2><p class="muted">Auto-refreshes every 5 seconds · Local chart history resets when this page is reloaded.</p></div><div class="monitor-actions"><span id="monitor-source" class="status-chip amber">FYERS · READ-ONLY</span><span id="monitor-updated" class="subtle">Waiting for first update</span></div></div>
 <div id="trade-monitor-summary" class="monitor-summary"><div><span>Open trades</span><b>0</b></div><div><span>Unrealized net P&amp;L</span><b>₹0.00</b></div><div><span>Estimated exit costs</span><b>—</b></div><div><span>Feed</span><b>FYERS</b></div></div>
@@ -99,5 +98,5 @@
 <section id="release" class="section panel"><div class="section-heading"><div><div class="eyebrow">PRODUCTION READINESS</div><h2>Release evidence gates</h2></div><span class="status-chip red">NOT APPROVED</span></div><p class="muted">A gate can pass only with independently verifiable evidence. Code presence or a passing unit test does not establish production readiness.</p><div id="gates" class="gate-grid"></div></section>
 <section id="audit" class="section panel"><div class="section-heading"><div><div class="eyebrow">RECORDS &amp; TRACEABILITY</div><h2>Audit exports</h2></div></div><div class="button-row"><a class="button" href="/api/reports/trades.csv">Export trade ledger CSV</a><a class="button secondary" href="/api/reports/audit.json">Export governance &amp; journal JSON</a></div><p class="muted">Local paper-ledger exports. Estimated costs are illustrative, not contract-note charges.</p></section>
 <footer>TradingPartner Enterprise Control Centre · LOCAL_DEV_ONLY · PAPER / RESEARCH · Live order placement hard-disabled</footer>
-</main><div id="toast" role="status"></div><script src="/static/app.js"></script>
+</main><div id="toast" role="status"></div><script src="/static/app.js"></script><script src="/static/market-session.js"></script>
 </body></html>
