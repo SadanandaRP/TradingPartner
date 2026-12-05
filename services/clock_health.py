@@ -219,7 +219,7 @@ def get_clock_health(*, force: bool = False) -> dict:
         "all_responding_sources_must_pass": True,
         "max_offset_ms": MAX_OFFSET_SECONDS * 1000,
         "max_inter_source_skew_ms": MAX_INTER_SOURCE_SKEW_SECONDS * 1000,
-        "max_measurement_uncertainty_ms": MAX_MEASUREMENT_UNCERTAINTY_SECONDS * 1000,
+        "max_allowed_measurement_uncertainty_ms": MAX_MEASUREMENT_UNCERTAINTY_SECONDS * 1000,
         "checked_at_utc": datetime.now(timezone.utc).isoformat(),
         "reason": reason,
     }
