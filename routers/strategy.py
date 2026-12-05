@@ -284,7 +284,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     from services.paper_broker import open_position,positions
     from services.paper_performance import paper_performance
     from services.risk import assess_new_entry,daily_paper_stats
-    from services.strategy_engine import size_position
+    from services.strategy_engine import size_position,round_target_to_tick
     result=scan(symbols)
     if result.get("status")!="RESEARCH_ONLY":
         return {"status":"NO_ENTRIES","reason":"SCANNER_NOT_RESEARCH_READY",
@@ -324,7 +324,8 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             target_r=abs(Decimal(signal["target_price"])-reference)/one_r
             actual_one_r=abs(entry-stop)
             if actual_one_r<=0:raise ValueError("INVALID_EXECUTABLE_STOP_DISTANCE")
-            target=entry+(actual_one_r*target_r if side=="LONG" else -actual_one_r*target_r)
+            target_raw=entry+(actual_one_r*target_r if side=="LONG" else -actual_one_r*target_r)
+            target=round_target_to_tick(target_raw,tick_size,side)
             tick_size=Decimal(master["tick_sizes"][symbol])
             target_rounding=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
             target=(target/tick_size).to_integral_value(rounding=target_rounding)*tick_size
