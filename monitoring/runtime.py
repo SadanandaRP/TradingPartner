@@ -10,8 +10,14 @@ def current_strategy_health(*, minimum_trades=50):
             net_pnl,closed_at FROM positions
             WHERE status='CLOSED' AND strategy_managed=1
             ORDER BY closed_at DESC LIMIT 250""").fetchall()
-        rejects=db.execute("""SELECT COUNT(*) n FROM journal
-            WHERE event_type='STRATEGY_SCAN_DECISION'""").fetchone()["n"]
+        decisions=db.execute("""SELECT payload FROM journal
+            WHERE event_type='STRATEGY_SCAN_DECISION'""").fetchall()
+    rejects=0
+    for event in decisions:
+        try:
+            if json.loads(event["payload"]).get("status")=="ENTRY_REJECTED": rejects+=1
+        except (TypeError,ValueError):
+            rejects+=1
     trades=[];long=[];short=[];equity=Decimal(0);peak=Decimal(0);max_dd=Decimal(0)
     for row in reversed(rows):
         entry=Decimal(row["entry_price"]);stop=Decimal(row["initial_stop_loss"] or row["entry_price"])
@@ -38,7 +44,7 @@ def current_strategy_health(*, minimum_trades=50):
       short_expectancy_r=str(sum(short,Decimal(0))/len(short)) if short else "0",
       regime_metrics={"status":"NOT_AVAILABLE_FROM_CURRENT_LEDGER"},
       data_quality_valid=True,minimum_trades=minimum_trades)
-    result.update({"closed_strategy_trades":n,"rejection_events":rejects,
+    result.update({"closed_strategy_trades":n,"entry_rejection_events":rejects,
       "rejection_rate":str(rejection_rate),"max_observed_drawdown_pct":str(max_dd),
       "diagnostic_limitations":["No persisted regime attribution","No observed execution slippage series",
         "Signal frequency baseline is not yet persisted","Expected drawdown baseline is provisional"]})
