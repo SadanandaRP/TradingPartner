@@ -9,6 +9,7 @@ from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime
 from services.scanner import rank_candidates
 from services.exchange_calendar import load_nse_holidays
+from services.scanner import validate_trailing_20_sessions
 
 router=APIRouter()
 IST=ZoneInfo("Asia/Kolkata")
@@ -97,8 +98,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             m5=_completed(fetch_history(symbol,"5",20),5,now)
             m15=_completed(fetch_history(symbol,"15",30),15,now)
             today=[x for x in m5 if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()==local.date()]
-            if len(m5)<75 or len(m15)<30 or not today:
-                results.append({"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_COMPLETED_INTRADAY_BARS"});continue
+            completed_days=sorted({datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date().isoformat() for x in m5
+                if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()})
+            counts={}
+            for x in m5:
+                day=datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date().isoformat()
+                counts[day]=counts.get(day,0)+1
+            integrity=validate_trailing_20_sessions(sessions=completed_days,bars_by_symbol={symbol:counts})
+            if len(m15)<30 or not today or not integrity["valid"]:
+                results.append({"symbol":symbol,"status":"REJECTED","reason":"HISTORICAL_20_SESSION_INTEGRITY_FAILED","integrity":integrity});continue
             day_range=max(float(x["high"]) for x in today)-min(float(x["low"]) for x in today)
             ctx["obstacles"].extend([max(float(x["high"]) for x in m5[-20:-1]),min(float(x["low"]) for x in m5[-20:-1])])
             result=evaluate_setup(symbol,m5,m15,tick_size="0.05",obstacles=ctx["obstacles"],
