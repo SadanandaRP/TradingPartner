@@ -71,7 +71,11 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             raise ValueError("FINAL_VERIFIED_L2_DEPTH_REQUIRED")
         from services.market_session import market_session_status
         from services.clock_health import get_clock_health
+        from core.journal import verify_chain
         clock=get_clock_health()
+        journal=verify_chain()
+        if not journal.get("valid"):
+            raise ValueError("FINAL_JOURNAL_INTEGRITY_CHECK_FAILED")
         if clock.get("status")!="VALID":
             raise ValueError("FINAL_DUAL_NTP_CLOCK_SYNC_NOT_VERIFIED")
         session=market_session_status()
