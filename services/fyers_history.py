@@ -1,8 +1,13 @@
 """Read-only FYERS historical candle adapter; returns only broker-provided candles."""
 from __future__ import annotations
 from datetime import date,timedelta
+import threading,time
 from services.fyers_connection import get_fyers_client
 from services.market_data import MarketDataUnavailable,canonical_symbol
+
+_CACHE={}
+_CACHE_LOCK=threading.RLock()
+_CACHE_TTL={"5":45,"15":90,"D":1800}
 
 def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None):
     client=get_fyers_client()
@@ -10,6 +15,12 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     if resolution not in {"5","15","D"}:raise ValueError("resolution must be 5, 15 or D")
     if not 1<=days<=365:raise ValueError("days must be 1..365")
     end=end_date or date.today();start=end-timedelta(days=days*2)
+    key=(canonical_symbol(symbol),resolution,days,end.isoformat())
+    now=time.monotonic()
+    with _CACHE_LOCK:
+        cached=_CACHE.get(key)
+        if cached and now-cached[0]<_CACHE_TTL[resolution]:
+            return [dict(x) for x in cached[1]]
     payload={"symbol":canonical_symbol(symbol),"resolution":resolution,"date_format":"1",
       "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
     try:response=client.history(payload)
@@ -24,4 +35,6 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     candles.sort(key=lambda x:x["timestamp"])
     # Duplicate timestamps or malformed bars fail closed; no synthetic repair.
     if len({x["timestamp"] for x in candles})!=len(candles):raise MarketDataUnavailable("Duplicate FYERS candle timestamps.")
-    return candles
+    with _CACHE_LOCK:
+        _CACHE[key]=(time.monotonic(),candles)
+    return [dict(x) for x in candles]
