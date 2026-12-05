@@ -87,7 +87,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         vix_value=vix_quote[0]["ltp"]
         quotes=fetch_live_quotes(requested)
         quote_map={q["symbol"]:q for q in quotes}
-        index_daily=fetch_history("NSE:NIFTY50-INDEX","D",45)
+        index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",45)
+        index_daily=[x for x in index_daily_raw if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()]
     except (MarketDataUnavailable,ValueError) as exc:
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
     daily_by_symbol={};breadth_up=breadth_down=0;preliminary=[]
@@ -228,7 +229,11 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             one_r=Decimal(signal["one_r"])
             target_r=abs(Decimal(signal["target_price"])-reference)/one_r
             target=entry+(one_r*target_r if side=="LONG" else -one_r*target_r)
-            sized=size_position(equity,entry,stop,risk_pct=".50",available_funds=equity,
+            # Reserve cash already committed to other open paper positions.
+            committed=sum((Decimal(str(p["entry_price"]))*Decimal(str(p["quantity"]))
+                for p in positions() if p["status"]=="OPEN"),Decimal("0"))
+            available_cash=max(Decimal("0"),equity-committed)
+            sized=size_position(equity,entry,stop,risk_pct=".50",available_funds=available_cash,
                 margin_per_share=entry,participation_cap="1",volume=q.get("volume") or 0)
             qty=min(1000,int(sized["quantity"]))
             if qty<1:raise ValueError("QUANTITY_ZERO_AFTER_CASH_AND_RISK_CAPS")
