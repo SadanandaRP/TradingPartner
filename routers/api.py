@@ -148,6 +148,35 @@ def paper_performance_summary():return paper_performance()
 def quotes():
  rows,quality=_quotes_or_empty()
  return {'source':quality['source'],'items':rows,'data_quality':quality}
+@router.get('/dashboard/gold')
+def gold_dashboard_snapshot():
+    """Read-only operational snapshot for the enhanced control-centre UI."""
+    with connect() as db:
+        position_rows=[dict(r) for r in db.execute(
+            "SELECT position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,closed_at,net_pnl,exit_price FROM positions ORDER BY opened_at DESC LIMIT 250"
+        )]
+        event_rows=[dict(r) for r in db.execute(
+            "SELECT seq,event_type,payload,created_at FROM journal ORDER BY seq DESC LIMIT 40"
+        )]
+        state_rows={r["key"]:r["value"] for r in db.execute(
+            "SELECT key,value FROM app_state WHERE key IN ('kill_switch')"
+        )}
+    events=[]
+    for row in event_rows:
+        try: payload=json.loads(row.get("payload") or "{}")
+        except (TypeError,ValueError): payload={"payload_unavailable":True}
+        events.append({"seq":row.get("seq"),"event_type":row.get("event_type"),
+            "created_at":row.get("created_at"),"symbol":payload.get("symbol"),
+            "position_id":payload.get("position_id"),"reason":payload.get("reason") or payload.get("message")})
+    open_rows=[p for p in position_rows if p.get("status")=="OPEN"]
+    closed_rows=[p for p in position_rows if p.get("status")=="CLOSED"]
+    return {"mode":"LOCAL_DEV_ONLY / PAPER","live_orders_enabled":False,
+        "kill_switch":"ON" if state_rows.get("kill_switch")=="ON" else "NOT_REPORTED",
+        "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":2},
+        "closed_positions":list(reversed(closed_rows)),"recent_events":list(reversed(events)),
+        "event_count_returned":len(events),"event_history_truncated":len(events)>=40,
+        "source":"LOCAL_SQLITE_LEDGER_AND_HASH_CHAIN_JOURNAL"}
+
 @router.get('/health')
 def health():return system_health()
 @router.get('/data-quality')
