@@ -68,9 +68,10 @@ def test_quote_snapshot_freshness_is_separate_from_last_trade_age():
     now = 1796428800
     result = validate_quote(bid=100, ask=100.02, ltp=100.01, volume=1000,
                             timestamp=now-4*60*60, received_at=now-1, now=now)
-    assert result["quote_valid"] is True
-    assert result["quote_fresh"] is True
-    assert result["quote_age_seconds"] == 1
+    assert result["quote_valid"] is False
+    assert result["quote_fresh"] is False
+    assert result["quote_age_seconds"] == 4*60*60
+    assert result["snapshot_age_seconds"] == 1
     assert result["last_trade_age_seconds"] == 4*60*60
 
 
@@ -79,14 +80,15 @@ def test_stale_quote_snapshot_is_rejected_even_if_last_trade_timestamp_is_recent
     result = validate_quote(bid=100, ask=100.02, ltp=100.01, volume=1000,
                             timestamp=now, received_at=now-16, now=now)
     assert result["quote_valid"] is False
-    assert "STALE_QUOTE_SNAPSHOT" in result["quality_reasons"]
+    assert "STALE_RESPONSE_SNAPSHOT" in result["quality_reasons"]
 
 
 def test_old_last_trade_does_not_fake_fresh_entry_eligibility():
     now = 1796428800
     result = validate_quote(bid=100, ask=100.02, ltp=100.01, volume=1000,
                             timestamp=now-4*60*60, received_at=now-1, now=now)
-    assert result["quote_valid"] is True
-    assert result["quote_fresh"] is True
+    assert result["quote_valid"] is False
+    assert result["quote_fresh"] is False
     assert result["entry_eligible"] is False
+    assert "STALE_QUOTE" in result["quality_reasons"]
     assert "STALE_LAST_TRADE" in result["entry_rejection_reasons"]
