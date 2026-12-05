@@ -7,6 +7,7 @@ from core.journal import verify_chain,append_event
 from services.market_data import demo_quotes,quality_report
 from services.regime import classify_regime
 from services.paper_broker import open_position,close_position,positions
+from services.paper_performance import paper_performance
 from services.risk import assess_new_entry
 from services.governance import register_experiment,list_experiments,DEFAULT_PARAMETERS,canonical_hash
 from services.health import system_health
@@ -17,7 +18,9 @@ class Trade(BaseModel):
 class Experiment(BaseModel):
  hypothesis:str;parameters:dict;development_period:str='UNSPECIFIED';experiment_count:int=Field(ge=1,le=10000)
 @router.get('/dashboard')
-def dashboard():return {'mode':'LOCAL_DEV_ONLY / PAPER','live_orders_enabled':False,'quotes':demo_quotes(),'positions':positions(),'regime':classify_regime(),'health':system_health(),'journal':verify_chain(),'config_hash':canonical_hash(DEFAULT_PARAMETERS)}
+def dashboard():return {'mode':'LOCAL_DEV_ONLY / PAPER','live_orders_enabled':False,'quotes':demo_quotes(),'positions':positions(),'performance':paper_performance(),'regime':classify_regime(),'health':system_health(),'journal':verify_chain(),'config_hash':canonical_hash(DEFAULT_PARAMETERS)}
+@router.get('/paper/performance')
+def paper_performance_summary():return paper_performance()
 @router.get('/quotes')
 def quotes():return {'source':'DEMO_ONLY','items':demo_quotes(),'data_quality':quality_report()}
 @router.get('/health')
