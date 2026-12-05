@@ -7,6 +7,7 @@ from pydantic import BaseModel,Field
 from core.database import connect
 from core.journal import verify_chain,append_event
 from services.market_data import fetch_live_quotes,quality_report,MarketDataUnavailable,canonical_symbol
+from services.fyers_connection import get_fyers_client
 from services.paper_broker import open_position,close_position,positions
 from services.paper_performance import paper_performance
 from services.risk import assess_new_entry
@@ -66,7 +67,8 @@ def paper_trade_monitor():
   except Exception: elapsed=0
   hours,rem=divmod(elapsed,3600); mins=rem//60
   result.append({**p,'current_price':str(mark),'quote_source':'FYERS','unrealized_gross_pnl':str(gross),'estimated_exit_costs':str(costs),'unrealized_net_pnl':str(gross-costs),'target_progress_pct':round(progress,2),'distance_to_stop_pct':round(float(stop_dist),3),'distance_to_target_pct':round(float(target_dist),3),'time_open':(str(hours)+'h ' if hours else '')+str(mins)+'m'})
- return {'source':'FYERS','data_access':'READ_ONLY','refresh_interval_seconds':5,'positions':result,'unavailable_positions':unavailable}
+ source='FYERS' if get_fyers_client() is not None else 'DISCONNECTED'
+ return {'source':source,'data_access':'READ_ONLY','refresh_interval_seconds':5,'positions':result,'unavailable_positions':unavailable}
 
 @router.get('/paper/performance')
 def paper_performance_summary():return paper_performance()
