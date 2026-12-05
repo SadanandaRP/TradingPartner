@@ -5,7 +5,7 @@ from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
 from services.fyers_history import fetch_history
 from services.strategy_engine import evaluate_setup
-from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes
+from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes,fetch_live_depth,attach_market_depth
 from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime,time_of_day_relative_volume
 from services.scanner import rank_candidates
@@ -309,6 +309,8 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             rejected.append({"symbol":symbol,"reason":"ONE_ENTRY_PER_SYMBOL_PER_DAY"});continue
         try:
             q=next((x for x in fetch_live_quotes([symbol]) if x["symbol"]==symbol),None)
+            if q:
+                q=attach_market_depth(q,fetch_live_depth(symbol))
             if not q or not q.get("entry_eligible"):
                 reasons=(q or {}).get("entry_rejection_reasons",[])
                 raise ValueError("FYERS_ENTRY_QUALITY_BLOCKED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
