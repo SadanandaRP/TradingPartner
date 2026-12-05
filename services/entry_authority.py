@@ -30,7 +30,13 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         instrument_valid=instrument_valid,candles_complete=candles_complete)
     with connect() as db:
         frozen=entries_blocked(db)
+    bid_depth=quote.get("bid_depth_qty")
+    ask_depth=quote.get("ask_depth_qty")
+    depth_valid=(isinstance(bid_depth,int) and not isinstance(bid_depth,bool) and bid_depth>0
+                 and isinstance(ask_depth,int) and not isinstance(ask_depth,bool) and ask_depth>0)
     gates={
+        "execution_depth":{"status":"VALID" if depth_valid else "NO_VERIFIED_L2_DEPTH",
+            "passed":depth_valid,"reason":None if depth_valid else "Conservative paper fills require observed bid/ask depth; top-of-book alone is insufficient."},
         "data_quality":{"status":quality["status"],"passed":quality["status"]=="VALID","reasons":quality.get("reasons",[])},
         "kill_switch":{"status":"BLOCKED" if frozen else "CLEAR","passed":not frozen},
         "strategy_health":{"status":strategy_health,"passed":strategy_health not in BLOCKING_HEALTH},
