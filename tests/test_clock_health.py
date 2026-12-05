@@ -177,6 +177,9 @@ class _FakeNtpSocket:
             self.connect_callback()
         self.address = address
 
+    def getpeername(self):
+        return ("192.0.2.10", 123)
+
     def send(self, packet):
         self.request = bytes(packet)
 
@@ -204,10 +207,20 @@ def test_ntp_round_trip_timer_starts_after_socket_connection(monkeypatch):
     monkeypatch.setattr(clock_health.time, "monotonic", monotonic_after_connect)
     monkeypatch.setattr(clock_health.time, "time", lambda: next(wall_values))
 
-    _, delay, _, _ = clock_health._query_ntp("time.google.com")
+    measurement = clock_health._query_ntp("time.google.com")
+    _, delay, _, _ = measurement
 
     assert connected == [True]
     assert delay == pytest.approx(0.040, abs=0.00001)
+    assert measurement.diagnostics["resolved_peer"] == {
+        "ip": "192.0.2.10",
+        "port": 123,
+    }
+    assert measurement.diagnostics["stratum"] == 2
+    assert measurement.diagnostics["root_delay_raw_hex"] == "00000000"
+    assert measurement.diagnostics["reference_id_hex"] == "00000000"
+    assert measurement.diagnostics["network_round_trip_ms"] == pytest.approx(40.0)
+    assert measurement.diagnostics["wall_vs_monotonic_elapsed_delta_ms"] == pytest.approx(0.0)
 
 
 def test_ntp_probe_rejects_wall_clock_step_during_exchange(monkeypatch):
