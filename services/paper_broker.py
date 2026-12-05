@@ -130,39 +130,50 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             raise
     return {"position_id":pid,"symbol":symbol,"side":side,"quantity":qty,"entry_price":str(entry),"stop_loss":str(sl),"target_price":str(tp),"status":"OPEN","strategy_managed":bool(strategy_managed),"journal":ev,"strategy_journal":strategy_ev}
 
+def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot):
+    from services.market_data import canonical_symbol,validate_quote
+    if quote_snapshot.get("source")!="FYERS" or quote_snapshot.get("fyers_symbol")!=canonical_symbol(position["symbol"]):
+        raise ValueError("FINAL_EXIT_QUOTE_SOURCE_OR_SYMBOL_MISMATCH")
+    check=validate_quote(bid=quote_snapshot.get("bid"),ask=quote_snapshot.get("ask"),
+        ltp=quote_snapshot.get("ltp"),volume=quote_snapshot.get("volume"),
+        timestamp=quote_snapshot.get("timestamp"),
+        received_at=quote_snapshot.get("response_received_at"),max_age_seconds=15)
+    if not check["quote_valid"]:
+        raise ValueError("FINAL_EXIT_FYERS_QUOTE_INVALID_OR_STALE")
+    if Decimal(str(quote_snapshot.get("bid")))!=bid_d or Decimal(str(quote_snapshot.get("ask")))!=ask_d:
+        raise ValueError("FINAL_EXIT_QUOTE_CHANGED_BEFORE_COMMIT")
+    if not (quote_snapshot.get("depth_valid") is True and quote_snapshot.get("depth_source")=="FYERS_DEPTH"):
+        raise ValueError("FINAL_EXIT_VERIFIED_FYERS_DEPTH_REQUIRED")
+    exit_top=quote_snapshot.get("bid_top_qty") if position["side"]=="LONG" else quote_snapshot.get("ask_top_qty")
+    if not isinstance(exit_top,int) or isinstance(exit_top,bool) or exit_top<int(position["quantity"]):
+        raise ValueError("FINAL_EXIT_TOP_OF_BOOK_DEPTH_INSUFFICIENT")
+    exit_price=bid_d if position["side"]=="LONG" else ask_d
+    if position["tick_size"] and exit_price%Decimal(position["tick_size"])!=0:
+        raise ValueError("FINAL_EXIT_PRICE_NOT_TICK_ALIGNED")
+    from services.market_session import market_session_status
+    session=market_session_status()
+    if not (session.get("calendar_verified") and session.get("is_trading_day")
+            and session.get("market_open") and session.get("clock_verified")):
+        raise ValueError("FINAL_EXIT_SESSION_OR_CLOCK_NOT_VERIFIED")
+
 def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
     bid_d=_positive_decimal(bid,"bid");ask_d=_positive_decimal(ask,"ask")
     if bid_d>ask_d:raise ValueError("Crossed quote: bid cannot exceed ask")
+    pre=None
+    if quote_snapshot is not None:
+        with connect() as read_db:
+            pre=read_db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
+        if not pre:raise ValueError("Open paper position not found or already closed")
+        _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot)
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
             p=db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
             if not p:raise ValueError("Open paper position not found or already closed")
+            if pre is not None and (p["symbol"]!=pre["symbol"] or p["side"]!=pre["side"]
+                    or int(p["quantity"])!=int(pre["quantity"]) or p["tick_size"]!=pre["tick_size"]):
+                raise ValueError("POSITION_CHANGED_DURING_EXIT_VALIDATION")
             exitp=bid_d if p["side"]=="LONG" else ask_d;entry=Decimal(p["entry_price"]);qty=int(p["quantity"])
-            if quote_snapshot is not None:
-                from services.market_data import canonical_symbol,validate_quote
-                if quote_snapshot.get("source")!="FYERS" or quote_snapshot.get("fyers_symbol")!=canonical_symbol(p["symbol"]):
-                    raise ValueError("FINAL_EXIT_QUOTE_SOURCE_OR_SYMBOL_MISMATCH")
-                check=validate_quote(bid=quote_snapshot.get("bid"),ask=quote_snapshot.get("ask"),
-                    ltp=quote_snapshot.get("ltp"),volume=quote_snapshot.get("volume"),
-                    timestamp=quote_snapshot.get("timestamp"),
-                    received_at=quote_snapshot.get("response_received_at"),max_age_seconds=15)
-                if not check["quote_valid"]:
-                    raise ValueError("FINAL_EXIT_FYERS_QUOTE_INVALID_OR_STALE")
-                if Decimal(str(quote_snapshot.get("bid")))!=bid_d or Decimal(str(quote_snapshot.get("ask")))!=ask_d:
-                    raise ValueError("FINAL_EXIT_QUOTE_CHANGED_BEFORE_COMMIT")
-                if not (quote_snapshot.get("depth_valid") is True and quote_snapshot.get("depth_source")=="FYERS_DEPTH"):
-                    raise ValueError("FINAL_EXIT_VERIFIED_FYERS_DEPTH_REQUIRED")
-                exit_top=quote_snapshot.get("bid_top_qty") if p["side"]=="LONG" else quote_snapshot.get("ask_top_qty")
-                if not isinstance(exit_top,int) or isinstance(exit_top,bool) or exit_top<qty:
-                    raise ValueError("FINAL_EXIT_TOP_OF_BOOK_DEPTH_INSUFFICIENT")
-                if p["tick_size"] and exitp%Decimal(p["tick_size"])!=0:
-                    raise ValueError("FINAL_EXIT_PRICE_NOT_TICK_ALIGNED")
-                from services.market_session import market_session_status
-                session=market_session_status()
-                if not (session.get("calendar_verified") and session.get("is_trading_day")
-                        and session.get("market_open") and session.get("clock_verified")):
-                    raise ValueError("FINAL_EXIT_SESSION_OR_CLOCK_NOT_VERIFIED")
             gross=(exitp-entry)*qty if p["side"]=="LONG" else (entry-exitp)*qty
             costs=(entry+exitp)*qty*Decimal("0.0005")+Decimal("40");net=gross-costs
             closed_at=datetime.now(timezone.utc).isoformat()
