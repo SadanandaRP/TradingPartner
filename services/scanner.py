@@ -1,0 +1,156 @@
+"""Fail-closed daily instrument-master and scanner policy primitives.
+
+The caller must supply licensed historical candles and the official session calendar.
+No synthetic candles are generated here.
+"""
+from __future__ import annotations
+import csv
+import io
+import os
+from pathlib import Path
+import ssl
+from decimal import Decimal
+from urllib.parse import urlparse
+from urllib.request import Request, build_opener, HTTPSHandler, HTTPRedirectHandler
+from core.spec_controls import parse_canonical_decimal
+
+ALLOWED_MASTER_HOST = "public.fyers.in"
+EXPECTED_MASTER_COLUMNS = {
+    "symbol", "exch", "segment", "instrument_type", "tick_size",
+    "min_lot_size", "isin", "company_name",
+}
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("cross-domain or redirected instrument-master URLs are rejected")
+
+def fetch_instrument_master(url: str, *, timeout: float = 10.0) -> bytes:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname != ALLOWED_MASTER_HOST or parsed.port not in (None, 443):
+        raise ValueError("instrument master must use HTTPS on public.fyers.in")
+    if parsed.username or parsed.password:
+        raise ValueError("credentials are not allowed in instrument-master URL")
+    context = ssl.create_default_context()
+    opener = build_opener(HTTPSHandler(context=context), _NoRedirect())
+    request = Request(url, headers={"User-Agent": "TradingPartner-Research/1.0"})
+    with opener.open(request, timeout=timeout) as response:
+        if response.geturl() != url:
+            raise ValueError("redirects are not allowed for instrument master")
+        return response.read()
+
+def validate_instrument_master(csv_bytes: bytes, *, session_date: str,
+                               rolling_20_session_baseline: int,
+                               required_columns: set[str] | None = None,
+                               manual_review_override: bool = False) -> dict:
+    required = required_columns or EXPECTED_MASTER_COLUMNS
+    try:
+        text = csv_bytes.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(text))
+        columns = set(reader.fieldnames or [])
+        if not required.issubset(columns):
+            return {"valid": False, "reason": "SCHEMA_MISMATCH", "missing_columns": sorted(required-columns)}
+        rows = list(reader)
+    except (UnicodeDecodeError, csv.Error):
+        return {"valid": False, "reason": "CSV_PARSE_ERROR"}
+    equities = []
+    for row in rows:
+        if row.get("segment") != "NSE_CM":
+            continue
+        symbol = (row.get("symbol") or "").strip()
+        if not symbol:
+            return {"valid": False, "reason": "EMPTY_SYMBOL"}
+        try:
+            tick = parse_canonical_decimal(row.get("tick_size", ""), field="tick_size")
+        except ValueError:
+            return {"valid": False, "reason": "INVALID_TICK_SIZE", "symbol": symbol}
+        if tick <= 0:
+            return {"valid": False, "reason": "INVALID_TICK_SIZE", "symbol": symbol}
+        equities.append({"symbol": symbol, "tick_size": format(tick, "f"), "raw": row})
+    count = len(equities)
+    if rolling_20_session_baseline <= 0:
+        return {"valid": False, "reason": "MISSING_ROLLING_BASELINE", "active_equity_count": count}
+    deviation = abs(Decimal(count)-Decimal(rolling_20_session_baseline))/Decimal(rolling_20_session_baseline)
+    anomalous = deviation > Decimal("0.15")
+    if anomalous and not manual_review_override:
+        return {"valid": False, "reason": "ACTIVE_COUNT_ANOMALY", "active_equity_count": count,
+                "baseline": rolling_20_session_baseline, "deviation_pct": str(deviation*100)}
+    return {"valid": True, "session_date": session_date, "active_equity_count": count,
+            "baseline": rolling_20_session_baseline, "manual_review_override": bool(anomalous and manual_review_override),
+            "instruments": equities}
+
+def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict) -> dict:
+    if len(sessions) < 20:
+        return {"valid": False, "reason": "FEWER_THAN_20_SESSIONS"}
+    selected = sessions[-20:]
+    rejected = {}
+    for symbol, per_session in bars_by_symbol.items():
+        missing = [day for day in selected if int(per_session.get(day, 0)) < 72]
+        if missing:
+            rejected[symbol] = missing
+    return {"valid": not rejected, "sessions": selected, "rejected_symbols": rejected,
+            "minimum_bars_per_session": 72, "expected_bars_per_session": 75,
+            "synthetic_candles_allowed": False}
+
+def screen_equity(row: dict, *, india_vix: str, slot_margin_cap: str,
+                  opening_gap_pct: str, max_sector_count: int = 5) -> tuple[bool, list[str]]:
+    reasons = []
+    price = parse_canonical_decimal(row["price"])
+    margin = parse_canonical_decimal(row["live_margin_per_share"])
+    turnover = parse_canonical_decimal(row["avg_turnover_20d"])
+    adr = parse_canonical_decimal(row["adr14_pct"])
+    spread = parse_canonical_decimal(row["max_spread_pct"])
+    leverage = parse_canonical_decimal(row["mis_leverage"])
+    vix = parse_canonical_decimal(india_vix)
+    gap = abs(parse_canonical_decimal(opening_gap_pct))
+    adr_floor = Decimal("1.2") if vix < Decimal("11.5") else Decimal("1.5")
+    if not Decimal("150") <= price <= Decimal("3500"): reasons.append("PRICE_RANGE")
+    if margin > parse_canonical_decimal(slot_margin_cap): reasons.append("SLOT_MARGIN_CAP")
+    if turnover < Decimal("50000000"): reasons.append("TURNOVER_BELOW_5CR")
+    if adr < adr_floor: reasons.append("ADR_BELOW_THRESHOLD")
+    if spread > Decimal("0.08"): reasons.append("SPREAD_TOO_WIDE")
+    if leverage < Decimal("4.0"): reasons.append("MIS_LEVERAGE")
+    if gap > max(Decimal("3.5"), Decimal("2.0")*adr): reasons.append("OPENING_GAP_EXCLUSION")
+    return not reasons, reasons
+
+def composite_score(*, liquidity_score: str, adr_score: str) -> Decimal:
+    liquidity = parse_canonical_decimal(liquidity_score)
+    adr = parse_canonical_decimal(adr_score)
+    if not (0 <= liquidity <= 100 and 0 <= adr <= 100):
+        raise ValueError("component scores must be between 0 and 100")
+    return Decimal(".60")*liquidity + Decimal(".40")*adr
+
+def rank_candidates(rows: list[dict], *, sector_cap: int = 5, limit: int = 25) -> list[dict]:
+    """Rank globally first, then apply deterministic per-sector caps."""
+    if not 1 <= sector_cap <= 25 or not 1 <= limit <= 25:
+        raise ValueError("sector_cap and limit must be 1..25")
+    ranked=[]
+    for row in rows:
+        score=composite_score(liquidity_score=row["liquidity_score"],adr_score=row["adr_score"])
+        ranked.append({**row,"composite_score":str(score)})
+    ranked.sort(key=lambda x:(-Decimal(x["composite_score"]),-Decimal(x["tod_rvol"]),
+                              Decimal(x["spread_pct"]),str(x["symbol"])))
+    selected=[];counts={}
+    for row in ranked:
+        sector=str(row["sector"])
+        if counts.get(sector,0)>=sector_cap:continue
+        selected.append(row);counts[sector]=counts.get(sector,0)+1
+        if len(selected)>=limit:break
+    return selected
+
+
+def load_instrument_tick_sizes():
+    """Load a locally reviewed normalized FYERS instrument-master CSV."""
+    path=os.getenv("FYERS_INSTRUMENT_MASTER_FILE","data/fyers_instrument_master.csv")
+    baseline_raw=os.getenv("NSE_ACTIVE_EQUITY_BASELINE","").strip()
+    if not Path(path).is_file() or not baseline_raw:
+        return {"valid":False,"reason":"INSTRUMENT_MASTER_OR_BASELINE_MISSING","path":path}
+    try:
+        baseline=int(baseline_raw)
+        from datetime import date
+        result=validate_instrument_master(Path(path).read_bytes(),session_date=date.today().isoformat(),
+            rolling_20_session_baseline=baseline)
+        if not result.get("valid"):return {**result,"path":path}
+        ticks={x["symbol"].upper():x["tick_size"] for x in result["instruments"]}
+        return {"valid":True,"tick_sizes":ticks,"path":path,"active_equity_count":result["active_equity_count"]}
+    except (OSError,ValueError,TypeError):
+        return {"valid":False,"reason":"INSTRUMENT_MASTER_LOAD_FAILED","path":path}

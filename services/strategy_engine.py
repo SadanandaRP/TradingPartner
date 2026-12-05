@@ -1,0 +1,206 @@
+"""Deterministic FYERS-candle strategy research engine.
+
+Pure calculations only: no broker order submission, no synthetic candles.
+Signals are proposals and remain PAPER/RESEARCH until independently validated.
+"""
+from __future__ import annotations
+from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
+from statistics import mean
+from typing import Iterable
+
+D=Decimal
+def dec(x): 
+    if isinstance(x,float): return D(str(x))
+    return D(str(x))
+
+def ema(values: list[Decimal], period: int) -> list[Decimal|None]:
+    out=[None]*len(values)
+    if period<1 or len(values)<period:return out
+    seed=sum(values[:period],D(0))/period;out[period-1]=seed
+    alpha=D(2)/D(period+1);prev=seed
+    for i in range(period,len(values)):
+        prev=values[i]*alpha+prev*(1-alpha);out[i]=prev
+    return out
+
+def true_ranges(candles):
+    out=[]
+    for i,c in enumerate(candles):
+        h,l=dec(c["high"]),dec(c["low"])
+        prev=dec(candles[i-1]["close"]) if i else dec(c["close"])
+        out.append(max(h-l,abs(h-prev),abs(l-prev)))
+    return out
+
+def atr(candles,period=14):
+    tr=true_ranges(candles);out=[None]*len(tr)
+    if len(tr)<period:return out
+    value=sum(tr[:period],D(0))/period;out[period-1]=value
+    for i in range(period,len(tr)):
+        value=(value*(period-1)+tr[i])/period;out[i]=value
+    return out
+
+def rsi(values,period=14):
+    out=[None]*len(values)
+    if len(values)<=period:return out
+    gains=[];losses=[]
+    for i in range(1,period+1):
+        delta=values[i]-values[i-1];gains.append(max(delta,D(0)));losses.append(max(-delta,D(0)))
+    avg_g=sum(gains,D(0))/period;avg_l=sum(losses,D(0))/period
+    def calc(g,l): return D(100) if l==0 else D(100)-D(100)/(1+g/l)
+    out[period]=calc(avg_g,avg_l)
+    for i in range(period+1,len(values)):
+        delta=values[i]-values[i-1];avg_g=(avg_g*(period-1)+max(delta,D(0)))/period;avg_l=(avg_l*(period-1)+max(-delta,D(0)))/period;out[i]=calc(avg_g,avg_l)
+    return out
+
+def adx(candles,period=14):
+    n=len(candles);out=[None]*n
+    if n<period*2+1:return out
+    plus=[];minus=[];trs=true_ranges(candles)
+    for i in range(1,n):
+        up=dec(candles[i]["high"])-dec(candles[i-1]["high"])
+        dn=dec(candles[i-1]["low"])-dec(candles[i]["low"])
+        plus.append(max(up,D(0)) if up>dn and up>0 else D(0))
+        minus.append(max(dn,D(0)) if dn>up and dn>0 else D(0))
+    dx=[]
+    for i in range(period-1,len(plus)):
+        start=i-period+1
+        tr=sum(trs[start+1:i+2],D(0))
+        p=sum(plus[start:i+1],D(0));m=sum(minus[start:i+1],D(0))
+        dx.append(D(0) if tr==0 or p+m==0 else abs(p-m)/(p+m)*100)
+    if len(dx)<period:return out
+    value=sum(dx[:period],D(0))/period;idx=period*2-1;out[idx]=value
+    for j in range(period,len(dx)):
+        value=(value*(period-1)+dx[j])/period;out[period+j]=value
+    return out
+
+def vwap(candles):
+    from datetime import datetime,timezone
+    from zoneinfo import ZoneInfo
+    ist=ZoneInfo("Asia/Kolkata")
+    pv=vol=D(0);out=[];session=None
+    for c in candles:
+        ts=c.get("timestamp")
+        day=datetime.fromtimestamp(int(ts),timezone.utc).astimezone(ist).date() if ts is not None else session
+        if session is not None and day!=session:pv=vol=D(0)
+        session=day
+        typical=(dec(c["high"])+dec(c["low"])+dec(c["close"]))/3
+        volume=dec(c["volume"]);pv+=typical*volume;vol+=volume
+        out.append(pv/vol if vol else None)
+    return out
+
+def relative_volume(candles,lookback=20):
+    out=[None]*len(candles)
+    for i in range(lookback,len(candles)):
+        avg=sum((dec(x["volume"]) for x in candles[i-lookback:i]),D(0))/lookback
+        out[i]=dec(candles[i]["volume"])/avg if avg else None
+    return out
+
+def aggregate_15m(candles):
+    result=[]
+    for i in range(0,len(candles)-2,3):
+        group=candles[i:i+3]
+        if len(group)<3:continue
+        result.append({"timestamp":group[-1]["timestamp"],"open":group[0]["open"],
+          "high":max(dec(x["high"]) for x in group),"low":min(dec(x["low"]) for x in group),
+          "close":group[-1]["close"],"volume":sum(dec(x["volume"]) for x in group)})
+    return result
+
+def trigger_ok(side,c,previous,atr14,vwap_value):
+    o,h,l,cl=[dec(c[k]) for k in ("open","high","low","close")]
+    if h<=l or atr14 is None or atr14<=0 or vwap_value is None:return False
+    body=abs(cl-o)/(h-l);location=(cl-l)/(h-l)
+    if abs(cl-vwap_value)>D("2.20")*atr14:return False
+    if side=="LONG":return cl>dec(previous["high"]) and body>=D(".50") and location>=D(".70")
+    return cl<dec(previous["low"]) and body>=D(".50") and location<=D(".30")
+
+def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
+    e,a=dec(entry),dec(atr14);ts=dec(tick)
+    if a<=0 or ts<=0:return None
+    min_dist=max(a,e*D(".0045"));max_dist=min(a*D("2.5"),e*D(".015"))
+    if min_dist>max_dist:return None
+    raw=dec(pullback["low"])-D(".5")*a if side=="LONG" else dec(pullback["high"])+D(".5")*a
+    mode=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
+    sl=(raw/ts).to_integral_value(rounding=mode)*ts
+    one_r=abs(e-sl)
+    if not min_dist<=one_r<=max_dist:return None
+    levels=[dec(x) for x in obstacles]
+    forward=[x-e for x in levels if x>e] if side=="LONG" else [e-x for x in levels if x<e]
+    if not forward:return None
+    runway=min(min(forward),max(D(0),D(".85")*dec(adr_abs)-dec(travelled)))
+    if runway/one_r<D("1.8"):return None
+    target=e+(D("1.8")*one_r if side=="LONG" else -D("1.8")*one_r)
+    return {"stop":sl,"one_r":one_r,"runway":runway,"r_available":runway/one_r,"target":target}
+
+def target_stop_r(peak_r, entry, one_r, side, friction_per_share=0):
+    """Cost-aware profit lock: +1.55R BE+F, +2R lock 1.80R+F,
+    +2.5R lock 2.15R+F, >=3R peak minus .45R+F, max 10R."""
+    peak=min(dec(peak_r),D(10));e=dec(entry);r=dec(one_r);f=dec(friction_per_share)
+    if peak<D("1.55"):return None
+    if peak<D(2):locked=D(0)
+    elif peak<D("2.5"):locked=D("1.80")
+    elif peak<D(3):locked=D("2.15")
+    else:locked=max(D("2.15"),peak-D(".45"))
+    px=e+(locked*r+f if side=="LONG" else -(locked*r+f))
+    return {"locked_r":locked,"stop_price":px,"peak_r":peak}
+
+def size_position(equity,entry,stop,risk_pct=.5,available_funds=None,margin_per_share=None,participation_cap=None,volume=None):
+    eq,e,s=dec(equity),dec(entry),dec(stop);risk=eq*dec(risk_pct)/100;per_share=abs(e-s)
+    if min(eq,e,per_share)<=0:return {"quantity":0,"reason":"INVALID_EQUITY_OR_PRICES"}
+    qty=int((risk/per_share).to_integral_value(rounding=ROUND_FLOOR))
+    caps=[]
+    if available_funds is not None and margin_per_share is not None:
+        m=dec(margin_per_share)
+        if m<=0:return {"quantity":0,"reason":"INVALID_MARGIN"}
+        caps.append(int((dec(available_funds)*D(".98")/m).to_integral_value(rounding=ROUND_FLOOR)))
+    if participation_cap is not None and volume is not None:
+        caps.append(int((dec(volume)*dec(participation_cap)/100).to_integral_value(rounding=ROUND_FLOOR)))
+    if caps:qty=min([qty]+caps)
+    return {"quantity":max(0,qty),"risk_budget":str(risk),"estimated_stop_risk":str(per_share*max(0,qty))}
+
+def score_signal(parts):
+    weights={"regime":20,"relative_strength":15,"structure":20,"momentum":15,"rvol":10,"pullback":10,"liquidity":10}
+    if set(parts)!=set(weights):raise ValueError("all seven score components are required")
+    total=D(0)
+    for k,w in weights.items():
+        v=dec(parts[k])
+        if not D(0)<=v<=D(100):raise ValueError(f"{k} score must be 0..100")
+        total+=v*D(w)/100
+    return total
+
+def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,relative_strength=50,liquidity=50):
+    if len(candles_5m)<40 or len(candles_15m)<30:
+        return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS"}
+    closes=[dec(c["close"]) for c in candles_5m];e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20);rsi14=rsi(closes,14)
+    trend_closes=[dec(c["close"]) for c in candles_15m];trend_ema=ema(trend_closes,20);adx15=adx(candles_15m,14)
+    i=len(candles_5m)-1;c=candles_5m[i];prev=candles_5m[i-1]
+    if None in (e20[i],a14[i],vw[i],rv[i],rsi14[i]) or not trend_ema or trend_ema[-1] is None or not adx15 or adx15[-1] is None:
+        return {"symbol":symbol,"status":"REJECTED","reason":"INDICATOR_WARMUP"}
+    if adx15[-1]<D(18):
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_BELOW_18"}
+    impulse=candles_5m[-10:-5];pull=candles_5m[-5:-1]
+    imp_high=max(dec(x["high"]) for x in impulse);imp_low=min(dec(x["low"]) for x in impulse)
+    imp_open=dec(impulse[0]["open"]);imp_close=dec(impulse[-1]["close"]);imp_range=imp_high-imp_low
+    retrace_long=(imp_high-max(dec(x["low"]) for x in pull))/imp_range if imp_range else D(1)
+    retrace_short=(min(dec(x["high"]) for x in pull)-imp_low)/imp_range if imp_range else D(1)
+    bullish=imp_close>imp_open;bearish=imp_close<imp_open
+    sides=[]
+    if bullish and D(".25")<=retrace_long<=D(".60") and dec(c["close"])>dec(c["open"]):sides.append(("LONG",retrace_long))
+    if bearish and D(".25")<=retrace_short<=D(".60") and dec(c["close"])<dec(c["open"]):sides.append(("SHORT",retrace_short))
+    results=[]
+    for side,retrace in sides:
+        if not trigger_ok(side,c,prev,a14[i],vw[i]):continue
+        trend_up=trend_closes[-1]>trend_ema[-1] and trend_ema[-1]>=trend_ema[-2]
+        trend_down=trend_closes[-1]<trend_ema[-1] and trend_ema[-1]<=trend_ema[-2]
+        regime_score=100 if (side=="LONG" and trend_up) or (side=="SHORT" and trend_down) else 0
+        structure_score=100 if (side=="LONG" and closes[i]>e20[i]) or (side=="SHORT" and closes[i]<e20[i]) else 0
+        momentum_score=100 if (side=="LONG" and D(50)<=rsi14[i]<=D(75)) or (side=="SHORT" and D(25)<=rsi14[i]<=D(50)) else 0
+        rvol_score=min(D(100),rv[i]/D("1.3")*100)
+        pull_score=max(D(0),100-abs(retrace-D(".425"))*400)
+        score=score_signal({"regime":regime_score,"relative_strength":relative_strength,"structure":structure_score,"momentum":momentum_score,"rvol":rvol_score,"pullback":pull_score,"liquidity":liquidity})
+        if score<D(75):continue
+        pb={"low":min(dec(x["low"]) for x in pull),"high":max(dec(x["high"]) for x in pull)}
+        entry=dec(c["close"])
+        levels=stop_and_runway(side,entry,pb,a14[i],tick_size,obstacles,adr_abs,day_range)
+        if not levels:continue
+        module_scores={"regime":str(regime_score),"relative_strength":str(dec(relative_strength)),"structure":str(structure_score),"momentum":str(momentum_score),"rvol":str(rvol_score),"pullback":str(pull_score),"liquidity":str(dec(liquidity))}
+        results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),"module_scores":module_scores,"entry_reference":str(entry),"stop_loss":str(levels["stop"]),"target_price":str(entry+(levels["one_r"]*min(levels["r_available"],D(10)) if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10)))),"one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),"indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),"rsi14":str(rsi14[i]),"rvol":str(rv[i]),"adx15":str(adx15[-1])},"risk_checks":{"minimum_score":75,"minimum_runway_r":1.8,"trigger_valid":True}})
+    return results[0] if results else {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_VALID_IMPULSE_PULLBACK_TRIGGER"}

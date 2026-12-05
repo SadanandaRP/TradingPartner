@@ -1,0 +1,21 @@
+"""Exchange calendar loader. Missing or malformed holiday data blocks new entries."""
+import json,os
+from datetime import date,datetime
+from zoneinfo import ZoneInfo
+from pathlib import Path
+
+def load_nse_holidays():
+    path=os.getenv("NSE_HOLIDAYS_FILE","data/nse_holidays.json")
+    p=Path(path)
+    if not p.is_file():return {"available":False,"reason":"NSE_HOLIDAY_FILE_MISSING","holidays":set(),"path":str(p)}
+    try:
+        data=json.loads(p.read_text(encoding="utf-8"))
+        if data.get("exchange")!="NSE" or not isinstance(data.get("holidays"),list):raise ValueError("invalid exchange calendar schema")
+        holidays={date.fromisoformat(x).isoformat() for x in data["holidays"]}
+        years={date.fromisoformat(x).year for x in holidays}
+        current_year=datetime.now(ZoneInfo("Asia/Kolkata")).date().year
+        if current_year not in years and current_year+1 not in years:
+            return {"available":False,"reason":"NSE_HOLIDAY_CALENDAR_STALE","holidays":holidays,"path":str(p)}
+        return {"available":True,"reason":None,"holidays":holidays,"path":str(p)}
+    except Exception:
+        return {"available":False,"reason":"NSE_HOLIDAY_FILE_INVALID","holidays":set(),"path":str(p)}

@@ -1,0 +1,288 @@
+"""FYERS-only 25-stock scanner and research signal API."""
+from datetime import datetime,timezone,timedelta
+from zoneinfo import ZoneInfo
+from fastapi import APIRouter,HTTPException,Query
+from pydantic import BaseModel,Field
+from services.fyers_history import fetch_history
+from services.strategy_engine import evaluate_setup
+from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes
+from services.session_guard import session_policy,is_nse_trading_day
+from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime
+from services.scanner import rank_candidates
+from services.exchange_calendar import load_nse_holidays
+from services.scanner import validate_trailing_20_sessions,load_instrument_tick_sizes
+from services.regime_guard import confirm_regime
+
+router=APIRouter()
+
+class BacktestReplayRequest(BaseModel):
+    candles_by_symbol:dict[str,list[dict]]={}
+    signals:list[dict]=Field(max_length=10000)
+    starting_equity:str="5000"
+    risk_pct:str=".5"
+    max_slots:int=Field(default=2,ge=1,le=2)
+    max_daily_losses:int=Field(default=2,ge=1,le=2)
+
+class WalkForwardRequest(BaseModel):
+    trades:list[dict]=Field(max_length=10000)
+    folds:int=Field(default=3,ge=2,le=5)
+    holdout_fraction:str='.20'
+    embargo_trades:int=Field(default=5,ge=0,le=100)
+
+class PortfolioStressRequest(BaseModel):
+    returns_by_symbol:dict[str,list[str]]
+    weights:dict[str,str]
+
+class OutcomeValidationRequest(BaseModel):
+    r_multiples:list[str]=Field(max_length=10000)
+    bootstrap_samples:int=Field(default=5000,ge=100,le=20000)
+
+IST=ZoneInfo("Asia/Kolkata")
+
+def _completed(candles,minutes,now):
+    return [c for c in candles if datetime.fromtimestamp(int(c["timestamp"]),timezone.utc)+timedelta(minutes=minutes)<=now]
+
+def _bar_feed_fresh(candles,minutes,now,max_age_seconds):
+    if not candles:return False
+    end=datetime.fromtimestamp(int(candles[-1]["timestamp"]),timezone.utc)+timedelta(minutes=minutes)
+    age=(now-end).total_seconds()
+    return 0<=age<=max_age_seconds
+
+def _daily_context(daily):
+    if len(daily)<20:raise ValueError("At least 20 daily FYERS candles required.")
+    recent=daily[-14:]
+    adr_abs=sum(float(x["high"])-float(x["low"]) for x in recent)/len(recent)
+    adr_pct=sum((float(x["high"])-float(x["low"]))/float(x["close"])*100 for x in recent)/len(recent)
+    previous=daily[-1]
+    return adr_abs,adr_pct,[previous["high"],previous["low"]]
+
+@router.get("/scan")
+def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
+    requested=list(dict.fromkeys(x.strip().upper() for x in symbols.split(",") if x.strip()))
+    if not requested or len(requested)>25:raise HTTPException(400,"Provide 1–25 comma-separated NSE symbols.")
+    unknown=[x for x in requested if x not in WATCHLIST]
+    if unknown:raise HTTPException(400,{"message":"Symbols must belong to the configured 25-stock universe.","unknown":unknown})
+    now=datetime.now(timezone.utc);local=now.astimezone(IST);policy=session_policy(now)
+    calendar=load_nse_holidays()
+    if not calendar["available"]:
+        return {"status":"BLOCKED","reason":calendar["reason"],"entry_authorized":False,"signals":[]}
+    if not is_nse_trading_day(local.date(),calendar["holidays"]):
+        return {"status":"BLOCKED","reason":"NOT_A_TRADING_DAY","source":"FYERS","signals":[]}
+    master=load_instrument_tick_sizes()
+    if not master.get("valid"):
+        return {"status":"BLOCKED","reason":master.get("reason"),"instrument_master":master.get("path"),"entry_authorized":False,"signals":[]}
+    missing_ticks=[s for s in requested if s not in master["tick_sizes"]]
+    if missing_ticks:
+        return {"status":"BLOCKED","reason":"INSTRUMENT_MASTER_SYMBOLS_MISSING","symbols":missing_ticks,"entry_authorized":False,"signals":[]}
+    if not policy["new_entries_allowed_by_clock"]:
+        return {"status":"OBSERVE_ONLY","reason":policy["activity"],"source":"FYERS","signals":[]}
+    try:
+        index5=_completed(fetch_history("NSE:NIFTY50-INDEX","5",20),5,now)
+        index15=_completed(fetch_history("NSE:NIFTY50-INDEX","15",30),15,now)
+        if not _bar_feed_fresh(index5,5,now,600) or not _bar_feed_fresh(index15,15,now,1200):
+            raise ValueError("NIFTY historical candle feed is stale.")
+        vix_quote=fetch_live_quotes(["NSE:INDIAVIX-INDEX"])
+        if not vix_quote or not vix_quote[0].get("ltp") or not vix_quote[0].get("quote_fresh"):
+            raise ValueError("Live India VIX quote unavailable or stale.")
+        vix_value=vix_quote[0]["ltp"]
+        quotes=fetch_live_quotes(requested)
+        quote_map={q["symbol"]:q for q in quotes}
+        index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",45)
+        index_daily=[x for x in index_daily_raw if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()]
+    except (MarketDataUnavailable,ValueError) as exc:
+        return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
+    daily_by_symbol={};breadth_up=breadth_down=0;preliminary=[]
+    for symbol in requested:
+        try:
+            daily_raw=fetch_history(symbol,"D",45)
+            daily=[x for x in daily_raw if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()]
+            if len(daily)<21:continue
+            daily_by_symbol[symbol]=daily
+            if len(daily)>=2:
+                if float(daily[-1]["close"])>float(daily[-2]["close"]):breadth_up+=1
+                elif float(daily[-1]["close"])<float(daily[-2]["close"]):breadth_down+=1
+        except (MarketDataUnavailable,ValueError):
+            continue
+    if len(daily_by_symbol)<20:
+        return {"status":"BLOCKED","reason":"INSUFFICIENT_BREADTH_COVERAGE","symbols_with_daily_data":len(daily_by_symbol),"entry_authorized":False,"signals":[]}
+    regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down)
+    if not regime.get("entries_allowed"):
+        return {"status":"OBSERVE_ONLY","reason":"MARKET_REGIME_FILTER","market_regime":regime,"entry_authorized":False,"signals":[]}
+    confirmation=confirm_regime(regime["regime"],local.date().isoformat(),index5[-1]["timestamp"])
+    regime["hysteresis"]=confirmation
+    if not confirmation["confirmed"]:
+        return {"status":"OBSERVE_ONLY","reason":"REGIME_REQUIRES_TWO_CONFIRMATIONS","market_regime":regime,"entry_authorized":False,"signals":[]}
+    candidates=[];inputs={}
+    for symbol,daily in daily_by_symbol.items():
+        try:
+            quote=quote_map.get(symbol)
+            if not quote or not quote.get("quote_valid"):continue
+            adr_abs,adr_pct,obstacles=_daily_context(daily)
+            price=float(quote["ltp"]);prev=float(daily[-1]["close"]);opening=float(quote.get("open") or 0)
+            if prev<=0 or opening<=0:continue
+            gap=abs(opening-prev)/prev*100
+            spread=float(quote["spread_pct"])
+            avg_turnover=sum(float(x["close"])*float(x["volume"]) for x in daily[-20:])/20
+            adr_floor=1.2 if float(vix_value)<11.5 else 1.5
+            if not 150<=price<=3500 or avg_turnover<50000000 or spread>.08 or adr_pct<adr_floor:continue
+            if gap>max(3.5,2*adr_pct):continue
+            index_completed=[x for x in index_daily if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()]
+            rs=relative_strength_score(daily,index_completed)
+            liq=liquidity_score(daily,quote);adr=adr_score(daily)
+            if rs is None or liq is None or adr is None:continue
+            sector=SECTOR_MAP.get(symbol)
+            if not sector:continue
+            avg_daily_volume=sum(float(x["volume"]) for x in daily[-20:])/20
+            candidates.append({"symbol":symbol,"sector":sector,"liquidity_score":str(liq),
+              "adr_score":str(adr),"tod_rvol":str(float(quote.get("volume") or 0)/max(1,avg_daily_volume)),
+              "spread_pct":str(spread),"price":str(price)})
+            inputs[symbol]={"daily":daily,"quote":quote,"adr_abs":adr_abs,"adr_pct":adr_pct,
+              "obstacles":obstacles,"relative_strength":rs,"liquidity":liq,"gap_pct":gap}
+        except (MarketDataUnavailable,ValueError,ZeroDivisionError):
+            continue
+    ranked=rank_candidates(candidates,sector_cap=5,limit=25)
+    results=[]
+    for row in ranked:
+        symbol=row["symbol"];ctx=inputs[symbol]
+        try:
+            m5=_completed(fetch_history(symbol,"5",20),5,now)
+            m15=_completed(fetch_history(symbol,"15",30),15,now)
+            today=[x for x in m5 if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()==local.date()]
+            completed_days=sorted({datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date().isoformat() for x in m5
+                if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()})
+            counts={}
+            for x in m5:
+                day=datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date().isoformat()
+                counts[day]=counts.get(day,0)+1
+            integrity=validate_trailing_20_sessions(sessions=completed_days,bars_by_symbol={symbol:counts})
+            if len(m15)<30 or not today or not integrity["valid"]:
+                results.append({"symbol":symbol,"status":"REJECTED","reason":"HISTORICAL_20_SESSION_INTEGRITY_FAILED","integrity":integrity});continue
+            day_range=max(float(x["high"]) for x in today)-min(float(x["low"]) for x in today)
+            ctx["obstacles"].extend([max(float(x["high"]) for x in m5[-20:-1]),min(float(x["low"]) for x in m5[-20:-1])])
+            result=evaluate_setup(symbol,m5,m15,tick_size=master["tick_sizes"][symbol],obstacles=ctx["obstacles"],
+              adr_abs=str(ctx["adr_abs"]),day_range=str(day_range),
+              relative_strength=str(ctx["relative_strength"]),liquidity=str(ctx["liquidity"]))
+            if result.get("status")=="SIGNAL":
+                if regime["regime"]=="BULL_TREND" and result["side"]!="LONG":result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
+                elif regime["regime"]=="BEAR_TREND" and result["side"]!="SHORT":result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
+            result.update({"source":"FYERS_HISTORICAL","sector":row["sector"],
+              "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"])})
+            results.append(result)
+        except (MarketDataUnavailable,ValueError) as exc:
+            results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
+    return {"status":"RESEARCH_ONLY","source":"FYERS_HISTORICAL_AND_QUOTES","market_regime":regime,
+      "breadth":{"advancers":breadth_up,"decliners":breadth_down},
+      "universe_requested":len(requested),"universe_ranked":len(ranked),
+      "sector_cap":5,"entry_authorized":False,"live_orders_enabled":False,
+      "margin_and_mis_leverage":"NOT_VERIFIED","exchange_calendar":calendar["path"],"instrument_master":master["path"],"signals":results,
+      "warning":"Scanner uses live FYERS data and point-in-time filters. It remains research-only until margin/leverage, holiday calendar, costs and validation gates are independently verified."}
+
+
+@router.post("/backtest/replay")
+def backtest_replay(req:BacktestReplayRequest):
+    total=sum(len(rows) for rows in req.candles_by_symbol.values())
+    if not req.candles_by_symbol or len(req.candles_by_symbol)>25:raise HTTPException(400,"Replay requires 1–25 symbols.")
+    if total>100000:raise HTTPException(413,"Replay is limited to 100,000 candles.")
+    try:
+        from services.backtest import simulate_trades
+        return simulate_trades(req.candles_by_symbol,req.signals,starting_equity=req.starting_equity,
+          risk_pct=req.risk_pct,max_slots=req.max_slots,max_daily_losses=req.max_daily_losses)
+    except (ValueError,ArithmeticError) as exc:
+        raise HTTPException(400,str(exc))
+
+@router.post("/validate/outcomes")
+def validate_outcomes_endpoint(req:OutcomeValidationRequest):
+    try:
+        from services.validation import validate_outcomes
+        return validate_outcomes(req.r_multiples,bootstrap_samples=req.bootstrap_samples)
+    except (ValueError,ArithmeticError) as exc:
+        raise HTTPException(400,str(exc))
+
+@router.post("/paper-run")
+def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
+    """Manually trigger a single FYERS scan and risk-approved PAPER-only entries."""
+    from decimal import Decimal
+    from core.database import connect
+    from core.journal import append_event
+    from services.paper_broker import open_position,positions
+    from services.paper_performance import paper_performance
+    from services.risk import assess_new_entry
+    from services.strategy_engine import size_position
+    result=scan(symbols)
+    if result.get("status")!="RESEARCH_ONLY":
+        return {"status":"NO_ENTRIES","scan":result,"opened":[]}
+    opened=[];rejected=[]
+    equity=Decimal(paper_performance()["balance"])
+    for signal in result.get("signals",[]):
+        if signal.get("status")!="SIGNAL":
+            append_event("STRATEGY_SCAN_DECISION",{"symbol":signal.get("symbol"),"status":signal.get("status"),
+                "reason":signal.get("reason","NO_SIGNAL"),"source":"FYERS","mode":"PAPER"})
+            continue
+        symbol=signal["symbol"];side=signal["side"]
+        with connect() as db:
+            key="strategy_entry:"+datetime.now(IST).date().isoformat()+":"+symbol
+            prior=db.execute("SELECT value FROM app_state WHERE key=?",(key,)).fetchone()
+        if prior:
+            rejected.append({"symbol":symbol,"reason":"ONE_ENTRY_PER_SYMBOL_PER_DAY"});continue
+        try:
+            q=next((x for x in fetch_live_quotes([symbol]) if x["symbol"]==symbol),None)
+            if not q or not q.get("entry_eligible"):
+                reasons=(q or {}).get("entry_rejection_reasons",[])
+                raise ValueError("FYERS_ENTRY_QUALITY_BLOCKED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
+            entry=Decimal(str(q["ask"] if side=="LONG" else q["bid"]))
+            reference=Decimal(signal["entry_reference"]);stop=Decimal(signal["stop_loss"])
+            one_r=Decimal(signal["one_r"])
+            target_r=abs(Decimal(signal["target_price"])-reference)/one_r
+            target=entry+(one_r*target_r if side=="LONG" else -one_r*target_r)
+            # Reserve cash already committed to other open paper positions.
+            committed=sum((Decimal(str(p["entry_price"]))*Decimal(str(p["quantity"]))
+                for p in positions() if p["status"]=="OPEN"),Decimal("0"))
+            available_cash=max(Decimal("0"),equity-committed)
+            sized=size_position(equity,entry,stop,risk_pct=".50",available_funds=available_cash,
+                margin_per_share=entry,participation_cap="1",volume=q.get("volume") or 0)
+            qty=min(1000,int(sized["quantity"]))
+            if qty<1:raise ValueError("QUANTITY_ZERO_AFTER_CASH_AND_RISK_CAPS")
+            current_positions=positions()
+            if any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions):
+                raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")
+            risk=assess_new_entry(qty,str(entry),str(stop),current_positions,
+                equity=str(equity),target_price=str(target))
+            if not risk["approved"]:raise ValueError(",".join(risk["reasons"]))
+            position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
+                str(stop),str(target),strategy_managed=True)
+            with connect() as db:db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",(key,position["position_id"]))
+            append_event("STRATEGY_PAPER_ENTRY",{"position_id":position["position_id"],"symbol":symbol,
+                "side":side,"quantity":qty,"score":signal["score"],"module_scores":signal.get("module_scores",{}),
+                "indicators":signal.get("indicators",{}),"risk_checks":signal.get("risk_checks",{}),
+                "runway_r":signal.get("runway_r"),"source":"FYERS","mode":"PAPER"})
+            opened.append(position)
+        except Exception as exc:
+            reason=str(exc)
+            append_event("STRATEGY_SCAN_DECISION",{"symbol":symbol,"status":"ENTRY_REJECTED",
+                "reason":reason,"score":signal.get("score"),"module_scores":signal.get("module_scores",{}),
+                "source":"FYERS","mode":"PAPER"})
+            rejected.append({"symbol":symbol,"reason":reason})
+        if sum(1 for p in positions() if p['status']=='OPEN')>=2:break
+    return {"status":"PAPER_RUN_COMPLETE","opened":opened,"rejected":rejected,
+        "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
+        "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
+        "note":"Manual scan trigger only. Cash-funded paper sizing; no leverage or broker order routing."}
+
+
+@router.post("/portfolio/stress")
+def portfolio_stress_endpoint(req:PortfolioStressRequest):
+    try:
+        from services.portfolio_stress import historical_portfolio_stress
+        return historical_portfolio_stress(req.returns_by_symbol,req.weights)
+    except (ValueError,ArithmeticError) as exc:
+        raise HTTPException(400,str(exc))
+
+
+@router.post("/validate/walk-forward")
+def walk_forward_endpoint(req:WalkForwardRequest):
+    try:
+        from services.walk_forward import chronological_validation
+        return chronological_validation(req.trades,folds=req.folds,
+          holdout_fraction=req.holdout_fraction,embargo_trades=req.embargo_trades)
+    except (ValueError,ArithmeticError,KeyError) as exc:
+        raise HTTPException(400,str(exc))

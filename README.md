@@ -1,10 +1,11 @@
 # TradingPartner v21.9
 
-Local-first trading research, governance and paper-execution dashboard.
+Local-first trading research, governance and paper-execution dashboard with an optional FYERS read-only market-data connection.
 
 ## Safety boundary
 - LOCAL_DEV_ONLY / PAPER / RESEARCH only. Live broker order placement is hard-disabled.
-- Quotes are deterministic demo data, not licensed market data. Fills are simplified bid/ask simulations, not exchange queue simulation.
+- Paper execution continues to use deterministic demo quotes. The separate FYERS panel can retrieve read-only quotes; it does not feed the paper simulator or authorize trades.
+- Prefer a FYERS **non-trading app** for this integration. FYERS documents non-trading apps as allowing profile, transaction info, historical data and quotes/market data without order placement.
 - Never commit credentials, OAuth tokens, Fernet keys or messaging secrets. Do not use this application for live trading decisions.
 
 ## Run on Windows
@@ -17,14 +18,26 @@ uvicorn app:app --host 127.0.0.1 --port 8501
 ```
 Open http://127.0.0.1:8501. Run tests with `pytest -q`.
 
+## Configure FYERS read-only quotes
+1. In FYERS API Dashboard, use a **non-trading app** and confirm its Redirect URL is exactly `http://127.0.0.1:8501/api/fyers/callback`. The app ID and app secret must belong to that app.
+2. Edit your local `.env` (never `.env.example`) and set:
+   ```env
+   FYERS_APP_ID=your_app_id
+   FYERS_APP_SECRET=your_app_secret
+   FYERS_REDIRECT_URI=http://127.0.0.1:8501/api/fyers/callback
+   ```
+3. Restart the server, open the dashboard, and click **Connect FYERS**. Complete login on the official FYERS page.
+4. The FYERS panel should show CONNECTED. Click **Refresh FYERS quotes** to request the sample NSE symbols. The read-only endpoint is `/api/fyers/quotes?symbols=NSE:RELIANCE-EQ,NSE:INFY-EQ`; status is `/api/fyers/status`.
+5. FYERS access tokens expire daily at 6:30 AM. After expiry or a server restart, connect again.
+
+### Token handling and limits
+The access token is kept in server process memory only; it is not saved to disk, shown to the browser, or logged. Restarting the server clears it. OAuth state is one-time and expires after ten minutes. This first integration is REST quote retrieval, not a streaming DataSocket feed. The existing scanner and paper simulator remain on DEMO_ONLY quotes; FYERS data is shown separately. No order-placement endpoint is added. Do not expose the local server to the internet.
+
 ## Included
-FastAPI dashboard, demo scanner, seven-state regime rules, paper position workflow, SQLite WAL with synchronous=FULL, SHA-256 event chain, experiment registry, basic risk pre-check, health and 22-gate visibility, CSV/JSON exports.
+FastAPI dashboard, demo scanner, seven-state regime rules, paper position workflow, SQLite WAL with synchronous=FULL, SHA-256 event chain, experiment registry, basic risk pre-check, health and 22-gate visibility, CSV/JSON exports, optional FYERS OAuth and read-only REST quotes.
 
 ## Not production complete
-FYERS OAuth and encrypted token custody; licensed NSE data; production ExecutionGateway and OS fencing; watchdog takeover and broker reconciliation; true L2 queue/partial-fill simulation; calibrated execution-quality distributions; full FHS and bootstrap validation; portfolio liquidity stress; verified FY 2026-27 statutory charges; WhatsApp delivery; immutable signed evidence and independent approval; complete 22-gate test evidence; staged rollout and rollback. The UI marks these as unavailable or NOT_EVIDENCED. A gate list is not a passed gate.
-
-## OAuth redirect
-Do not assume `https://127.0.0` is valid. Use only the exact callback URI registered and approved by FYERS, including scheme, loopback host, port and callback path. OAuth is not initiated by this build.
+Encrypted durable token custody; licensed NSE data entitlement verification; production ExecutionGateway and OS fencing; watchdog takeover and broker reconciliation; true L2 queue/partial-fill simulation; calibrated execution-quality distributions; full FHS and bootstrap validation; portfolio liquidity stress; verified FY 2026-27 statutory charges; WhatsApp delivery; immutable signed evidence and independent approval; complete 22-gate test evidence; streaming market data; staged rollout and rollback. The UI marks these as unavailable or NOT_EVIDENCED. A gate list is not a passed gate.
 
 ## Audit
 SQLite is stored under `data/` and excluded from Git. Exports derive from the local paper ledger. Back up the database before testing recovery.

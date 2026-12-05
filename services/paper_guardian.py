@@ -1,0 +1,49 @@
+"""Persisted, fail-closed paper trade guardian for strategy-managed positions."""
+from decimal import Decimal
+from datetime import datetime,timezone
+from core.database import connect
+from core.journal import append_event
+from services.paper_broker import close_position
+from services.strategy_engine import target_stop_r
+from zoneinfo import ZoneInfo
+IST=ZoneInfo('Asia/Kolkata')
+
+def manage_strategy_positions(quotes_by_symbol):
+    actions=[]
+    with connect() as db:
+        rows=[dict(r) for r in db.execute("SELECT * FROM positions WHERE status='OPEN' AND strategy_managed=1")]
+    for p in rows:
+        q=quotes_by_symbol.get(p["symbol"])
+        if not q or not q.get("quote_valid"):continue
+        side=p["side"];mark=Decimal(str(q["bid"] if side=="LONG" else q["ask"]))
+        entry=Decimal(p["entry_price"]);initial=Decimal(p["initial_stop_loss"] or p["stop_loss"])
+        one_r=abs(entry-initial)
+        if one_r<=0:continue
+        move=mark-entry if side=="LONG" else entry-mark
+        peak=max(Decimal(p["peak_r"] or "0"),move/one_r)
+        friction=(entry+mark)*Decimal('0.0005')+Decimal('40')/Decimal(int(p['quantity']))
+        new_stop=target_stop_r(peak,entry,one_r,side,friction_per_share=friction)
+        target=Decimal(p["target_price"])
+        stop=Decimal(p["stop_loss"])
+        now_ist=datetime.now(timezone.utc).astimezone(IST)
+        opened_at=datetime.fromisoformat(p["opened_at"])
+        if opened_at.tzinfo is None: opened_at=opened_at.replace(tzinfo=timezone.utc)
+        prior_session=opened_at.astimezone(IST).date()<now_ist.date()
+        eod_freeze=now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time()
+        stop_hit=mark<=stop if side=="LONG" else mark>=stop
+        target_hit=mark>=target if side=="LONG" else mark<=target
+        candidate=Decimal(new_stop["stop_price"]) if new_stop else stop
+        improves=candidate>stop if side=="LONG" else candidate<stop
+        tightened_stop_hit=(mark<=candidate if side=="LONG" else mark>=candidate) if improves else False
+        if stop_hit or target_hit or tightened_stop_hit or eod_freeze or prior_session:
+            reason="AUTO_STOP" if stop_hit or tightened_stop_hit else "AUTO_TARGET" if target_hit else "RECOVERY_PRIOR_SESSION" if prior_session else "EOD_SQUARE_OFF"
+            result=close_position(p["position_id"],str(q["bid"]),str(q["ask"]),reason)
+            actions.append({"position_id":p["position_id"],"action":"CLOSED","reason":reason,"result":result})
+            continue
+        if improves:
+            with connect() as db:
+                db.execute("UPDATE positions SET stop_loss=?,peak_r=?,last_managed_at=? WHERE position_id=? AND status='OPEN'",
+                  (str(candidate),str(peak),datetime.now(timezone.utc).isoformat(),p["position_id"]))
+            append_event("PAPER_PROTECTIVE_STOP_RAISED",{"position_id":p["position_id"],"old_stop":str(stop),"new_stop":str(candidate),"peak_r":str(peak)})
+            actions.append({"position_id":p["position_id"],"action":"STOP_RAISED","stop_loss":str(candidate),"peak_r":str(peak)})
+    return actions

@@ -1,0 +1,112 @@
+from datetime import datetime,timezone
+from services.strategy_engine import vwap
+from services.market_data import quote_is_fresh
+from services.scanner import rank_candidates
+
+def test_vwap_resets_for_new_ist_session():
+    day1=int(datetime(2026,12,1,4,0,tzinfo=timezone.utc).timestamp())
+    day2=int(datetime(2026,12,2,4,0,tzinfo=timezone.utc).timestamp())
+    rows=[
+      {"timestamp":day1,"high":"110","low":"90","close":"100","volume":"10"},
+      {"timestamp":day2,"high":"220","low":"180","close":"200","volume":"10"},
+    ]
+    result=vwap(rows)
+    assert result[0]==100
+    assert result[1]==200
+
+def test_quote_freshness_rejects_missing_or_old_timestamp():
+    assert not quote_is_fresh(None)
+    assert not quote_is_fresh(1)
+
+def test_scanner_applies_sector_cap_after_global_ranking():
+    rows=[{"symbol":f"B{i}","sector":"BANKS","liquidity_score":str(100-i),"adr_score":"50","tod_rvol":"2","spread_pct":".01"} for i in range(7)]
+    selected=rank_candidates(rows,sector_cap=5,limit=25)
+    assert len(selected)==5
+    assert selected[0]["symbol"]=="B0"
+
+
+from services.market_data import validate_quote
+
+def test_quote_validation_accepts_fresh_two_sided_tight_spread():
+    now = 1796428800
+    result = validate_quote(bid=100, ask=100.05, ltp=100.02, volume=10000,
+                            timestamp=now, now=now)
+    assert result["quote_valid"] is True
+    assert result["entry_eligible"] is True
+    assert result["quality_reasons"] == []
+
+def test_wide_spread_blocks_entry_but_keeps_quote_for_exit_monitoring():
+    now = 1796428800
+    result = validate_quote(bid=100, ask=101, ltp=100.5, volume=10000,
+                            timestamp=now, now=now)
+    assert result["quote_valid"] is True
+    assert result["entry_eligible"] is False
+    assert "SPREAD_ABOVE_ENTRY_LIMIT" in result["entry_rejection_reasons"]
+
+def test_quote_validation_rejects_stale_missing_and_crossed_quotes():
+    now = 1796428800
+    stale = validate_quote(bid=100, ask=100.02, ltp=100.01, volume=1000,
+                           timestamp=now-16, now=now)
+    assert stale["quote_valid"] is False
+    assert "STALE_QUOTE" in stale["quality_reasons"]
+    missing = validate_quote(bid=0, ask=100.02, ltp=100.01, volume=1000,
+                             timestamp=now, now=now)
+    assert "MISSING_OR_ZERO_BID" in missing["quality_reasons"]
+    crossed = validate_quote(bid=100.1, ask=100, ltp=100.05, volume=1000,
+                             timestamp=now, now=now)
+    assert "CROSSED_MARKET" in crossed["quality_reasons"]
+    assert crossed["entry_eligible"] is False
+
+def test_quote_validation_handles_epoch_milliseconds():
+    now = 1796428800
+    result = validate_quote(bid=100, ask=100.02, ltp=100.01, volume=1000,
+                            timestamp=now*1000, now=now)
+    assert result["quote_fresh"] is True
+
+
+def test_quote_snapshot_freshness_is_separate_from_last_trade_age():
+    now = 1796428800
+    result = validate_quote(bid=100, ask=100.02, ltp=100.01, volume=1000,
+                            timestamp=now-4*60*60, received_at=now-1, now=now)
+    assert result["quote_valid"] is False
+    assert result["quote_fresh"] is False
+    assert result["quote_age_seconds"] == 4*60*60
+    assert result["snapshot_age_seconds"] == 1
+    assert result["last_trade_age_seconds"] == 4*60*60
+
+
+def test_stale_quote_snapshot_is_rejected_even_if_last_trade_timestamp_is_recent():
+    now = 1796428800
+    result = validate_quote(bid=100, ask=100.02, ltp=100.01, volume=1000,
+                            timestamp=now, received_at=now-16, now=now)
+    assert result["quote_valid"] is False
+    assert "STALE_RESPONSE_SNAPSHOT" in result["quality_reasons"]
+
+
+def test_old_last_trade_does_not_fake_fresh_entry_eligibility():
+    now = 1796428800
+    result = validate_quote(bid=100, ask=100.02, ltp=100.01, volume=1000,
+                            timestamp=now-4*60*60, received_at=now-1, now=now)
+    assert result["quote_valid"] is False
+    assert result["quote_fresh"] is False
+    assert result["entry_eligible"] is False
+    assert "STALE_QUOTE" in result["quality_reasons"]
+    assert "STALE_LAST_TRADE" in result["entry_rejection_reasons"]
+
+
+def test_fetch_live_quotes_preserves_response_snapshot_age(monkeypatch):
+    import services.market_data as market_data
+
+    now = int(datetime.now(timezone.utc).timestamp())
+
+    class FakeFyers:
+        def quotes(self, payload):
+            return {"s": "ok", "d": [{"s": "ok", "n": "NSE:RELIANCE-EQ", "v": {
+                "bid": 100, "ask": 100.02, "lp": 100.01, "volume": 1000, "tt": now
+            }}]}
+
+    monkeypatch.setattr(market_data, "get_fyers_client", lambda: FakeFyers())
+    rows = market_data.fetch_live_quotes(["RELIANCE"])
+    assert rows[0]["snapshot_age_seconds"] is not None
+    report = market_data.quality_report(rows, expected_symbols=["RELIANCE"])
+    assert report["per_symbol"][0]["snapshot_age_seconds"] is not None
