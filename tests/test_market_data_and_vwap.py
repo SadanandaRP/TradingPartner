@@ -222,6 +222,7 @@ def test_stale_depth_is_displayable_but_never_entry_eligible(monkeypatch):
 
 def test_fyers_depth_ignores_empty_zero_quantity_book_slots(monkeypatch):
     import time
+    import services.market_data as market_data
     now=int(time.time())
     class FakeFyers:
         def depth(self,data):
@@ -267,3 +268,40 @@ def test_fyers_depth_rate_limiter_enforces_safe_standard_plan_budget(monkeypatch
     finally:
         with module._DEPTH_RATE_LOCK:
             module._DEPTH_REQUEST_TIMES.clear()
+
+
+def test_fyers_depth_cache_reuses_success_without_refreshing_snapshot_time(monkeypatch):
+    import services.market_data as market_data
+    calls = []
+    payload = {"fyers_symbol": "NSE:RELIANCE-EQ", "bid": "100", "ask": "100.05",
+               "snapshot_received_at": 123, "depth_valid": True}
+    monkeypatch.setattr(market_data, "_fetch_live_depth_uncached",
+                        lambda symbol: calls.append(symbol) or payload)
+    with market_data._DEPTH_CACHE_LOCK:
+        market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ", None)
+    first = market_data.fetch_live_depth("RELIANCE")
+    second = market_data.fetch_live_depth("RELIANCE")
+    assert calls == ["NSE:RELIANCE-EQ"]
+    assert first["snapshot_received_at"] == second["snapshot_received_at"] == 123
+
+
+def test_fyers_depth_rate_limit_error_is_cached(monkeypatch):
+    import services.market_data as market_data
+    calls = []
+    def fail(symbol):
+        calls.append(symbol)
+        raise market_data.MarketDataUnavailable(
+            "FYERS depth API rejected NSE:RELIANCE-EQ: status='error', code=-360, message=rate limit")
+    monkeypatch.setattr(market_data, "_fetch_live_depth_uncached", fail)
+    with market_data._DEPTH_CACHE_LOCK:
+        market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ", None)
+    for _ in range(2):
+        try:
+            market_data.fetch_live_depth("RELIANCE")
+        except market_data.MarketDataUnavailable:
+            pass
+        else:
+            raise AssertionError("Expected rate-limit error")
+    assert calls == ["NSE:RELIANCE-EQ"]
+    with market_data._DEPTH_CACHE_LOCK:
+        market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ", None)
