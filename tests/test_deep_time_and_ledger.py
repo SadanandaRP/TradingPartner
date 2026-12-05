@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import pytest
 
@@ -256,7 +256,7 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
     from services.paper_broker import open_position
     now=time.time()
     quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS","bid":"99.95","ask":"100.00","ltp":"99.50","volume":1000,
-        "timestamp":now-30,"response_received_at":now,"bid_depth_qty":100,"ask_depth_qty":100,"depth_valid":True,"depth_source":"FYERS_DEPTH"}
+        "timestamp":now-30,"response_received_at":now,"bid_depth_qty":100,"ask_depth_qty":100,"bid_top_qty":10,"ask_top_qty":10,"depth_valid":True,"depth_source":"FYERS_DEPTH"}
     monkeypatch.setattr(market_session,"market_session_status",lambda: {
         "calendar_verified":True,"is_trading_day":True,
         "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
