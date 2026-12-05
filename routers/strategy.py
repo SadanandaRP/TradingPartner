@@ -13,6 +13,8 @@ from services.exchange_calendar import load_nse_holidays, previous_nse_session
 from services.scanner import validate_trailing_20_sessions,load_instrument_tick_sizes
 from services.regime_guard import confirm_regime
 from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date, normalize_epoch_seconds
+from core.database import connect
+from recovery.kill_switch import entries_blocked
 
 router=APIRouter()
 
@@ -39,6 +41,21 @@ class OutcomeValidationRequest(BaseModel):
     bootstrap_samples:int=Field(default=5000,ge=100,le=20000)
 
 IST=ZoneInfo("Asia/Kolkata")
+
+def _active_kill_levels():
+    """Return every active emergency freeze; database uncertainty blocks scans."""
+    try:
+        with connect() as db:
+            frozen=entries_blocked(db)
+            rows=db.execute("SELECT level FROM kill_switch_state WHERE active=1 ORDER BY level").fetchall()
+            levels=[row["level"] for row in rows]
+            legacy=db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
+            if legacy and str(legacy["value"]).strip().upper() not in {"OFF","0","FALSE",""}:
+                levels.append("LEGACY_KILL_SWITCH")
+            return sorted(set(levels)) if frozen else []
+    except Exception:
+        return ["DATABASE_UNAVAILABLE"]
+
 
 def _completed(candles,minutes,now):
     """Keep only broker candles whose full interval has ended; reject malformed times."""
@@ -74,6 +91,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if not requested or len(requested)>25:raise HTTPException(400,"Provide 1–25 comma-separated NSE symbols.")
     unknown=[x for x in requested if x not in WATCHLIST]
     if unknown:raise HTTPException(400,{"message":"Symbols must belong to the configured 25-stock universe.","unknown":unknown})
+    active_kill_levels=_active_kill_levels()
+    if active_kill_levels:
+        return {"status":"BLOCKED","reason":"HIERARCHICAL_KILL_SWITCH_ACTIVE",
+            "active_levels":active_kill_levels,"entry_authorized":False,"signals":[]}
     now=datetime.now(timezone.utc);local=now.astimezone(IST);policy=session_policy(now)
     calendar=load_nse_holidays()
     if not calendar["available"]:
