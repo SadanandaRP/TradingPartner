@@ -64,6 +64,10 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 and isinstance(depth_ask,int) and not isinstance(depth_ask,bool) and depth_ask>0):
             raise ValueError("FINAL_VERIFIED_L2_DEPTH_REQUIRED")
         from services.market_session import market_session_status
+        from services.clock_health import get_clock_health
+        clock=get_clock_health()
+        if clock.get("status")!="VALID":
+            raise ValueError("FINAL_DUAL_NTP_CLOCK_SYNC_NOT_VERIFIED")
         session=market_session_status()
         if not (session.get("calendar_verified") and session.get("is_trading_day")
                 and session.get("entry_window_allowed_by_clock")):
