@@ -23,6 +23,12 @@ class BacktestReplayRequest(BaseModel):
     max_slots:int=Field(default=2,ge=1,le=2)
     max_daily_losses:int=Field(default=2,ge=1,le=2)
 
+class WalkForwardRequest(BaseModel):
+    trades:list[dict]=Field(max_length=10000)
+    folds:int=Field(default=3,ge=2,le=5)
+    holdout_fraction:str='.20'
+    embargo_trades:int=Field(default=5,ge=0,le=100)
+
 class PortfolioStressRequest(BaseModel):
     returns_by_symbol:dict[str,list[str]]
     weights:dict[str,str]
@@ -242,4 +248,14 @@ def portfolio_stress_endpoint(req:PortfolioStressRequest):
         from services.portfolio_stress import historical_portfolio_stress
         return historical_portfolio_stress(req.returns_by_symbol,req.weights)
     except (ValueError,ArithmeticError) as exc:
+        raise HTTPException(400,str(exc))
+
+
+@router.post("/validate/walk-forward")
+def walk_forward_endpoint(req:WalkForwardRequest):
+    try:
+        from services.walk_forward import chronological_validation
+        return chronological_validation(req.trades,folds=req.folds,
+          holdout_fraction=req.holdout_fraction,embargo_trades=req.embargo_trades)
+    except (ValueError,ArithmeticError,KeyError) as exc:
         raise HTTPException(400,str(exc))
