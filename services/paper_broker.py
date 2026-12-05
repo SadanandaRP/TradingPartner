@@ -51,6 +51,10 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             raise ValueError("FINAL_MARKET_DATA_SOURCE_MUST_BE_FYERS")
         if quote_snapshot.get("fyers_symbol")!=canonical_symbol(symbol):
             raise ValueError("FINAL_FYERS_QUOTE_SYMBOL_MISMATCH")
+        from services.market_data import canonical_symbol
+        if (quote_snapshot.get("source")!="FYERS"
+            or quote_snapshot.get("fyers_symbol")!=canonical_symbol(symbol)):
+            raise ValueError("FINAL_QUOTE_SOURCE_OR_SYMBOL_MISMATCH")
         check=validate_quote(bid=quote_snapshot.get("bid"),ask=quote_snapshot.get("ask"),
             ltp=quote_snapshot.get("ltp"),volume=quote_snapshot.get("volume"),
             timestamp=quote_snapshot.get("timestamp"),
@@ -60,7 +64,9 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         if Decimal(str(quote_snapshot.get("bid")))!=bid_d or Decimal(str(quote_snapshot.get("ask")))!=ask_d:
             raise ValueError("FINAL_FYERS_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
         depth_bid=quote_snapshot.get("bid_depth_qty");depth_ask=quote_snapshot.get("ask_depth_qty")
-        if not (isinstance(depth_bid,int) and not isinstance(depth_bid,bool) and depth_bid>0
+        if not (quote_snapshot.get("depth_valid") is True
+                and quote_snapshot.get("depth_source")=="FYERS_DEPTH"
+                and isinstance(depth_bid,int) and not isinstance(depth_bid,bool) and depth_bid>0
                 and isinstance(depth_ask,int) and not isinstance(depth_ask,bool) and depth_ask>0):
             raise ValueError("FINAL_VERIFIED_L2_DEPTH_REQUIRED")
         from services.market_session import market_session_status
