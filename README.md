@@ -33,11 +33,22 @@ Open http://127.0.0.1:8501. Run tests with `pytest -q`.
 ### Token handling and limits
 The access token is kept in server process memory only; it is not saved to disk, shown to the browser, or logged. Restarting the server clears it. OAuth state is one-time and expires after ten minutes. This first integration is REST quote retrieval, not a streaming DataSocket feed. The strategy scanner uses FYERS read-only quotes and historical candles. Strategy-managed paper entries use fresh FYERS quotes for simulated fills; the paper ledger is local. This is not a broker execution integration. No order-placement endpoint is added. Do not expose the local server to the internet.
 
-## Included
+## Included application features
 FastAPI dashboard, FYERS-only 25-symbol research scanner, seven-state regime classifier and two-bar hysteresis, impulse/pullback/trigger research signals, risk-gated cash-funded paper entries, protective paper-position guardian, SQLite WAL with synchronous=FULL, SHA-256 event chain, experiment registry, backtest replay, walk-forward and portfolio stress research utilities, health and 22-gate visibility, CSV/JSON exports, optional FYERS OAuth and read-only REST quotes.
 
+## v21.9 safety foundations added
+- `research_governance/`: hypothesis/experiment records, canonical parameter hashes and reviewer-evidence decision primitives.
+- `execution/`: conservative visible-depth book walking, limit-touch non-fill rule, latency/shortfall metrics and uncalibrated market-impact/slippage research primitives.
+- `risk/`: FHS readiness states, stationary-block bootstrap research utility, concentration checks and portfolio liquidity stress checks.
+- `monitoring/`: hard-failure market-data quality assessment and minimum-sample strategy-health/degradation diagnostics.
+- `recovery/`: hierarchical persistent kill-switch primitives and staged rollback policy.
+- `release/`: evidence-package completeness validator; completeness never authorizes live trading.
+- New unit tests cover these isolated primitives.
+
+These are **foundational, not end-to-end integrated production features**. Several outputs deliberately return research-only/degraded/insufficient states. They are not connected to the order-entry path as complete hard gates and do not constitute broker reconciliation, calibrated FHS, a real L2 exchange simulator, signed immutable release approval, WhatsApp delivery or production disaster recovery.
+
 ## Not production complete
-Encrypted durable token custody; licensed NSE data entitlement verification; production ExecutionGateway and OS fencing; watchdog takeover and broker reconciliation; true L2 queue/partial-fill simulation; calibrated execution-quality distributions; full FHS and bootstrap validation; portfolio liquidity stress; verified FY 2026-27 statutory charges; WhatsApp delivery; immutable signed evidence and independent approval; complete 22-gate test evidence; streaming market data; staged rollout and rollback. The UI marks these as unavailable or NOT_EVIDENCED. A gate list is not a passed gate.
+Encrypted durable token custody; licensed NSE data entitlement verification; production ExecutionGateway and OS fencing; watchdog takeover and broker reconciliation; true L2 queue-position/partial-fill calibration; calibrated execution-quality distributions; full validated FHS model with 1,600+ licensed aligned sessions and independent review; fully integrated portfolio liquidity and concentration approvals; verified FY 2026-27 statutory charges; WhatsApp delivery; immutable signed evidence and independent approval; complete 22-gate test evidence; streaming market data; staged live rollout. The UI marks these as unavailable or NOT_EVIDENCED. A gate list is not a passed gate.
 
 ## Audit
 SQLite is stored under `data/` and excluded from Git. Exports derive from the local paper ledger. Back up the database before testing recovery.
