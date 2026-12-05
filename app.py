@@ -7,11 +7,13 @@ from fastapi.staticfiles import StaticFiles
 from core.config import settings
 from core.database import initialize_database
 from routers.api import router
+from routers.strategy import router as strategy_router
 from services.fyers_connection import router as fyers_router
 BASE=Path(__file__).resolve().parent
 initialize_database()
 app=FastAPI(title='TradingPartner v21.9',version='21.9.0',description='Local-first paper-only trading governance dashboard with optional read-only FYERS market data.')
 app.include_router(router,prefix='/api')
+app.include_router(strategy_router,prefix='/api/strategy',tags=['Strategy Research'])
 app.include_router(fyers_router,prefix='/api/fyers',tags=['FYERS'])
 app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
 @app.get('/',include_in_schema=False)
