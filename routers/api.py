@@ -12,7 +12,7 @@ from services.scanner import load_instrument_tick_sizes
 from services.market_data import fetch_live_quotes,fetch_live_depth,attach_market_depth,quality_report,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP
 from services.fyers_connection import get_fyers_client
 from services.paper_broker import open_position,close_position,positions
-from services.paper_performance import paper_performance,is_strategy_analytics_trade
+from services.paper_performance import paper_performance,is_strategy_analytics_trade,is_test_or_demo_trade
 from services.risk import assess_new_entry
 from services.governance import register_experiment,list_experiments,DEFAULT_PARAMETERS,canonical_hash
 from services.health import system_health
@@ -194,7 +194,7 @@ def gold_dashboard_snapshot():
         "kill_switch":"ON" if state_rows.get("kill_switch")=="ON" else "NOT_REPORTED",
         "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":2},
         "risk":risk_snapshot,
-        "closed_positions":list(reversed(closed_rows)),"recent_events":list(reversed(events)),
+        "closed_positions":list(reversed([p for p in closed_rows if not is_test_or_demo_trade(p)])),"recent_events":list(reversed(events)),
         "event_count_returned":len(events),"event_history_truncated":len(events)>=40,
         "source":"LOCAL_SQLITE_LEDGER_AND_HASH_CHAIN_JOURNAL"}
 
