@@ -15,7 +15,7 @@ from services.scanner import validate_trailing_20_sessions
 router=APIRouter()
 
 class BacktestReplayRequest(BaseModel):
-    candles_by_symbol:dict[str,list[dict]]=Field(min_length=1,max_length=25)
+    candles_by_symbol:dict[str,list[dict]]={}
     signals:list[dict]=Field(max_length=10000)
     starting_equity:str="5000"
     risk_pct:str=".5"
@@ -145,6 +145,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
 @router.post("/backtest/replay")
 def backtest_replay(req:BacktestReplayRequest):
     total=sum(len(rows) for rows in req.candles_by_symbol.values())
+    if not req.candles_by_symbol or len(req.candles_by_symbol)>25:raise HTTPException(400,"Replay requires 1–25 symbols.")
     if total>100000:raise HTTPException(413,"Replay is limited to 100,000 candles.")
     try:
         from services.backtest import simulate_trades
@@ -160,3 +161,53 @@ def validate_outcomes_endpoint(req:OutcomeValidationRequest):
         return validate_outcomes(req.r_multiples,bootstrap_samples=req.bootstrap_samples)
     except (ValueError,ArithmeticError) as exc:
         raise HTTPException(400,str(exc))
+
+@router.post("/paper-run")
+def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
+    """Manually trigger a single FYERS scan and risk-approved PAPER-only entries."""
+    from decimal import Decimal
+    from core.database import connect
+    from core.journal import append_event
+    from services.paper_broker import open_position,positions
+    from services.paper_performance import paper_performance
+    from services.risk import assess_new_entry
+    from services.strategy_engine import size_position
+    result=scan(symbols)
+    if result.get("status")!="RESEARCH_ONLY":
+        return {"status":"NO_ENTRIES","scan":result,"opened":[]}
+    opened=[];rejected=[]
+    equity=Decimal(paper_performance()["balance"])
+    for signal in result.get("signals",[]):
+        if signal.get("status")!="SIGNAL":continue
+        symbol=signal["symbol"];side=signal["side"]
+        with connect() as db:
+            key="strategy_entry:"+datetime.now(IST).date().isoformat()+":"+symbol
+            prior=db.execute("SELECT value FROM app_state WHERE key=?",(key,)).fetchone()
+        if prior:
+            rejected.append({"symbol":symbol,"reason":"ONE_ENTRY_PER_SYMBOL_PER_DAY"});continue
+        try:
+            q=next((x for x in fetch_live_quotes([symbol]) if x["symbol"]==symbol),None)
+            if not q or not q.get("quote_valid"):raise ValueError("NO_VALID_TWO_SIDED_FYERS_QUOTE")
+            entry=Decimal(str(q["ask"] if side=="LONG" else q["bid"]))
+            stop=Decimal(signal["stop_loss"]);target=Decimal(signal["target_price"])
+            sized=size_position(equity,entry,stop,risk_pct=".50",available_funds=equity,
+                margin_per_share=entry,participation_cap="1",volume=q.get("volume") or 0)
+            qty=min(1000,int(sized["quantity"]))
+            if qty<1:raise ValueError("QUANTITY_ZERO_AFTER_CASH_AND_RISK_CAPS")
+            current_positions=positions()
+            risk=assess_new_entry(qty,str(entry),str(stop),current_positions,
+                equity=str(equity),target_price=str(target))
+            if not risk["approved"]:raise ValueError(",".join(risk["reasons"]))
+            position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
+                str(stop),str(target),strategy_managed=True)
+            with connect() as db:db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",(key,position["position_id"]))
+            append_event("STRATEGY_PAPER_ENTRY",{"position_id":position["position_id"],"symbol":symbol,
+                "side":side,"quantity":qty,"score":signal["score"],"source":"FYERS","mode":"PAPER"})
+            opened.append(position)
+        except Exception as exc:
+            rejected.append({"symbol":symbol,"reason":str(exc)})
+        if len(positions())>=2:break
+    return {"status":"PAPER_RUN_COMPLETE","opened":opened,"rejected":rejected,
+        "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
+        "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
+        "note":"Manual scan trigger only. Cash-funded paper sizing; no leverage or broker order routing."}
