@@ -35,6 +35,29 @@ def daily_paper_stats(now=None):
       "realized_net_pnl":sum(selected,Decimal("0")),"journal_available":True,
       "session_date":current.date().isoformat()}
 
+def active_position_stop_risk(positions):
+    """Estimate current open stop risk; BE/profit-locked positions retain 0.35 initial R."""
+    total=Decimal("0");issues=[]
+    for p in positions:
+        if p.get("status")!="OPEN":continue
+        try:
+            entry=_decimal(p["entry_price"],"open_entry")
+            stop=_decimal(p["stop_loss"],"open_stop")
+            initial=_decimal(p.get("initial_stop_loss") or p["stop_loss"],"initial_stop")
+            qty=_decimal(p["quantity"],"open_quantity")
+            side=str(p["side"]).upper()
+            if side not in {"LONG","SHORT"} or min(entry,stop,initial,qty)<=0:
+                raise ValueError("invalid open position risk fields")
+            initial_r=abs(entry-initial)
+            if initial_r<=0:raise ValueError("initial stop distance unavailable")
+            residual=max(Decimal("0"),entry-stop) if side=="LONG" else max(Decimal("0"),stop-entry)
+            if residual<=0:residual=initial_r*Decimal(".35")
+            costs=(entry+stop)*qty*Decimal(".0005")+Decimal("40")
+            total+=residual*qty+costs
+        except (KeyError,TypeError,ValueError,ArithmeticError):
+            issues.append(str(p.get("symbol","UNKNOWN")))
+    return total,issues
+
 def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None,
                      symbol=None,sector=None,liquidity_positions=None,observed_spread_bps=None,
                      correlation_matrix=None):
@@ -82,6 +105,11 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
     estimated_exit_costs=(e+sl)*q*Decimal("0.0005")+Decimal("40")
     risk=abs(e-sl)*q+estimated_exit_costs
     risk_pct=(risk/eq*100) if eq>0 else Decimal("999")
+    active_risk,active_risk_issues=active_position_stop_risk(positions)
+    total_active_risk=active_risk+risk
+    global_active_risk_cap=eq*Decimal("2.50")/100
+    if active_risk_issues:reasons.append("OPEN_POSITION_RISK_DATA_MISSING")
+    if total_active_risk>global_active_risk_cap:reasons.append("GLOBAL_ACTIVE_STOP_RISK_LIMIT")
     if risk_pct>Decimal("0.50"):reasons.append("PHASE_1_RISK_PER_TRADE")
     stop_pct=(abs(e-sl)/e*100) if e>0 else Decimal("999")
     if stop_pct>Decimal("1.00"):reasons.append("PHASE_1_STOP_DISTANCE")
@@ -114,5 +142,9 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
     return {"approved":not reasons,"risk_rupees":str(risk),"risk_pct":str(risk_pct),
       "daily":{k:str(v) for k,v in daily.items()},"daily_loss_limit_rupees":str(daily_cap),
       "day_start_equity":str(day_start_equity),"estimated_exit_costs_rupees":str(estimated_exit_costs),
+      "existing_active_stop_risk_rupees":str(active_risk),
+      "proposed_plus_existing_stop_risk_rupees":str(total_active_risk),
+      "global_active_stop_risk_limit_rupees":str(global_active_risk_cap),
+      "active_risk_data_issues":active_risk_issues,
       "reward_risk":str(rr),"concentration":concentration,"portfolio_liquidity":liquidity,"phase":"PHASE_1_VALIDATION","reasons":list(dict.fromkeys(reasons)),
       "note":"Paper equity is starting capital plus realized paper P&L; FYERS cash is not used."}
