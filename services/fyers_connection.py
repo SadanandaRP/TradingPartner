@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from typing import Any
 from urllib.parse import quote
+from core.time_utils import require_aware
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import RedirectResponse
@@ -30,7 +31,7 @@ IST = ZoneInfo("Asia/Kolkata")
 
 def _next_token_expiry(now: datetime | None = None) -> datetime:
     """FYERS daily access tokens expire at 06:30 IST; use an aware local deadline."""
-    current = (now or datetime.now(IST)).astimezone(IST)
+    current = datetime.now(IST) if now is None else require_aware(now, field="now").astimezone(IST)
     expiry = current.replace(hour=6, minute=30, second=0, microsecond=0)
     if current >= expiry:
         expiry += timedelta(days=1)
