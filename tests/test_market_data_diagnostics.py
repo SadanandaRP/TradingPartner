@@ -126,3 +126,41 @@ def test_pairwise_correlations_require_aligned_daily_and_consecutive_15m_data(mo
     pair=matrix["NSE:RELIANCE-EQ"]["NSE:TCS-EQ"]
     assert float(pair["corr_60d"])>0.99
     assert float(pair["corr_15m"])>0.99
+
+
+def test_quotes_api_tt_is_not_misclassified_as_last_trade_time(monkeypatch):
+    class FakeFyers:
+        def quotes(self, payload):
+            return {"s":"ok","d":[{"s":"ok","n":"NSE:RELIANCE-EQ","v":{
+                "bid":100.0,"ask":100.05,"lp":100.02,"volume":1000,
+                # FYERS documents tt as today's time; it is not an LTT field.
+                "tt":"1796428800"}}]}
+    monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    row=market_data.fetch_live_quotes(["RELIANCE"])[0]
+    assert row["provider_time"]=="1796428800"
+    assert row["timestamp"] is None
+    assert row["last_trade_timestamp"] is None
+    assert row["quote_valid"] is False
+    assert "MISSING_LAST_TRADE_TIMESTAMP" in row["quality_reasons"]
+
+
+def test_depth_ltt_is_authoritative_for_quote_freshness(monkeypatch):
+    import time
+    now=int(time.time())
+    class FakeFyers:
+        def quotes(self,payload):
+            return {"s":"ok","d":[{"s":"ok","n":"NSE:RELIANCE-EQ","v":{
+                "bid":100.0,"ask":100.05,"lp":100.02,"volume":1000,
+                "tt":"1796428800"}}]}
+        def depth(self,data):
+            return {"s":"ok","d":{"NSE:RELIANCE-EQ":{
+                "bids":[{"price":100.0,"volume":50}],
+                "ask":[{"price":100.05,"volume":40}],
+                "ltt":now-60}}}
+    monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    quote=market_data.fetch_live_quotes(["RELIANCE"])[0]
+    depth=market_data.fetch_live_depth("RELIANCE")
+    # Adapter rejects stale depth before it can be attached to a quote.
+    import pytest
+    with pytest.raises(market_data.MarketDataUnavailable,match="stale last-trade"):
+        depth
