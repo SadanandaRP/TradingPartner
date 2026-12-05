@@ -14,9 +14,9 @@ FIELDS = [
 ]
 
 
-def write_csv(path: Path, rows):
+def write_csv(path: Path, rows, fields=FIELDS):
     with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=FIELDS)
+        writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
 
@@ -54,7 +54,7 @@ def test_duplicate_trade_ids_are_rejected(tmp_path):
 
 def test_missing_required_column_is_rejected(tmp_path):
     path = tmp_path / "trades.csv"
-    write_csv(path, [{k: v for k, v in row().items() if k != "mfe_r"}])
+    write_csv(path, [row()], fields=[field for field in FIELDS if field != "mfe_r"])
     with pytest.raises(ValueError, match="Missing required"):
         load_trades(path)
 
@@ -63,4 +63,11 @@ def test_negative_cost_is_rejected(tmp_path):
     path = tmp_path / "trades.csv"
     write_csv(path, [row(brokerage_inr="-1")])
     with pytest.raises(ValueError, match="costs cannot be negative"):
+        load_trades(path)
+
+
+def test_blank_required_numeric_value_is_rejected(tmp_path):
+    path = tmp_path / "trades.csv"
+    write_csv(path, [row(mfe_r="")])
+    with pytest.raises(ValueError, match="mfe_r is required"):
         load_trades(path)
