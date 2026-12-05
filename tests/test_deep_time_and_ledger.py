@@ -148,3 +148,15 @@ def test_journal_rejects_naive_created_at_and_exchange_calendar_rejects_datetime
             append_event_in_transaction(db,"BAD_TIMESTAMP",{},created_at=datetime(2026,12,5,10,0))
     with pytest.raises(ValueError,match="without a time component"):
         previous_nse_session(datetime(2026,12,5,10,0),set())
+
+def test_exchange_calendar_requires_current_year_and_date_only(tmp_path,monkeypatch):
+    import json
+    from services.exchange_calendar import load_nse_holidays,is_nse_trading_day
+    holiday_file=tmp_path/"holidays.json"
+    holiday_file.write_text(json.dumps({"exchange":"NSE","holidays":["2027-01-26"]}),encoding="utf-8")
+    monkeypatch.setenv("NSE_HOLIDAYS_FILE",str(holiday_file))
+    result=load_nse_holidays()
+    assert result["available"] is False
+    assert result["reason"]=="NSE_HOLIDAY_CALENDAR_STALE"
+    with pytest.raises(ValueError,match="without a time component"):
+        is_nse_trading_day(datetime(2026,12,5,10,0))
