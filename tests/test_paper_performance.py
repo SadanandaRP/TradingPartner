@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from services.paper_performance import STARTING_CAPITAL, summarize_trades
+from services.paper_performance import STARTING_CAPITAL, summarize_trades, is_strategy_analytics_trade
 
 
 def test_empty_paper_account_starts_at_five_thousand():
@@ -30,3 +30,11 @@ def test_performance_uses_closed_trade_net_pnl_only():
     assert result["losing_trades"] == 1
     assert result["breakeven_trades"] == 1
     assert result["win_rate"] == "33.33"
+
+
+def test_strategy_analytics_excludes_manual_legacy_and_test_trades():
+    assert is_strategy_analytics_trade({"symbol": "RELIANCE", "strategy_managed": True, "module_scores": {"momentum": 80}})
+    assert not is_strategy_analytics_trade({"symbol": "RELIANCE", "strategy_managed": False, "module_scores": {"momentum": 80}})
+    assert not is_strategy_analytics_trade({"symbol": "RELIANCE", "strategy_managed": True, "module_scores": {}})
+    assert not is_strategy_analytics_trade({"symbol": "TEST-DEMO", "strategy_managed": True, "module_scores": {"momentum": 80}})
+    assert not is_strategy_analytics_trade({"symbol": "DEMO-TRADE", "strategy_managed": True, "module_scores": {"momentum": 80}})
