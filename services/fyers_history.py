@@ -12,7 +12,8 @@ _CACHE={}
 _CACHE_LOCK=threading.RLock()
 _CACHE_TTL={"5":45,"15":90,"D":1800}
 
-def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None):
+def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None,
+                  *, use_cache: bool=True):
     client=get_fyers_client()
     if client is None:raise MarketDataUnavailable("FYERS disconnected; historical candles unavailable.")
     if resolution not in {"5","15","D"}:raise ValueError("resolution must be 5, 15 or D")
@@ -24,10 +25,11 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     start=end-timedelta(days=days*2)
     key=(canonical_symbol(symbol),resolution,days,end.isoformat())
     now=time.monotonic()
-    with _CACHE_LOCK:
-        cached=_CACHE.get(key)
-        if cached and now-cached[0]<_CACHE_TTL[resolution]:
-            return [dict(x) for x in cached[1]]
+    if use_cache:
+        with _CACHE_LOCK:
+            cached=_CACHE.get(key)
+            if cached and now-cached[0]<_CACHE_TTL[resolution]:
+                return [dict(x) for x in cached[1]]
     payload={"symbol":canonical_symbol(symbol),"resolution":resolution,"date_format":"1",
       "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
     try:response=client.history(payload)
