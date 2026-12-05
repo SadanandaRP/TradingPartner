@@ -200,6 +200,12 @@ def test_stale_depth_is_displayable_but_never_entry_eligible(monkeypatch):
                 "ltt": stale_ltt, "ltp": 100.02, "v": 12000,
             }}, "message": ""}
 
+    # This test must exercise its fake provider response, not a cached result
+    # left by another test. Preserve production cache behaviour; isolate only
+    # this test's RELIANCE cache entry.
+    with market_data._DEPTH_CACHE_LOCK:
+        market_data._DEPTH_CACHE.pop(market_data.canonical_symbol("RELIANCE"), None)
+
     monkeypatch.setattr(market_data, "get_fyers_client", lambda: FakeFyers())
     depth = market_data.fetch_live_depth("RELIANCE")
     assert depth["depth_valid"] is True
