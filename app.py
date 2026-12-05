@@ -8,6 +8,7 @@ from core.config import settings
 from core.database import initialize_database
 from routers.api import router
 from routers.strategy import router as strategy_router
+from routers.market import router as market_router
 from services.fyers_connection import router as fyers_router
 BASE=Path(__file__).resolve().parent
 initialize_database()
@@ -24,6 +25,7 @@ def stop_paper_guardian():
     stop_guardian_worker()
 app.include_router(router,prefix='/api')
 app.include_router(strategy_router,prefix='/api/strategy',tags=['Strategy Research'])
+app.include_router(market_router,prefix='/api',tags=['NSE Market Intelligence'])
 app.include_router(fyers_router,prefix='/api/fyers',tags=['FYERS'])
 app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
 @app.get('/',include_in_schema=False)
