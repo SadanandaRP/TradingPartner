@@ -36,6 +36,9 @@ def test_authority_blocks_kill_switch_and_health_failure(isolated_db):
 
 def test_authority_blocks_calibration_failure_and_non_phase_one(isolated_db):
     assert not authorize_paper_entry(quote=valid_quote(),risk_model_status="CALIBRATION_FAILURE")["authorized"]
+    insufficient=authorize_paper_entry(quote=valid_quote(),risk_model_status="INSUFFICIENT_DATA")
+    assert insufficient["gates"]["risk_model"]["passed"] is False
+    assert "risk_model" in insufficient["failed_gates"]
     assert not authorize_paper_entry(quote=valid_quote(),phase="PHASE_2_TIER_1")["authorized"]
 
 def test_authority_blocks_when_verified_l2_depth_is_unavailable(isolated_db):

@@ -1,7 +1,7 @@
-"""Central fail-closed authority checks for strategy-managed PAPER entries.
+"""Central fail-closed authority checks for PAPER entries.
 
-This policy never routes broker orders. Insufficient calibration permits only the
-existing Phase-1 paper risk cap; calibration failures and unsafe data block entry.
+This policy never routes broker orders. Until FHS or a verified Phase-1 fallback
+is calibrated and evidenced, INSUFFICIENT_DATA cannot authorize a new entry.
 """
 from decimal import Decimal
 from datetime import datetime, timezone
@@ -59,8 +59,9 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
             "reason":None if strategy_health=="HEALTHY" and health_entries_allowed else
                 (health_decision or {}).get("reason","NO_VERIFIED_HEALTH_AUTHORIZATION")},
         "risk_model":{"status":risk_model_status,
-            "passed":risk_model_status in {"VALID","INSUFFICIENT_DATA"} and phase=="PHASE_1_VALIDATION",
-            "exposure_increase_allowed":risk_model_status=="VALID"},
+            "passed":risk_model_status=="VALID" and phase=="PHASE_1_VALIDATION",
+            "exposure_increase_allowed":risk_model_status=="VALID",
+            "reason":None if risk_model_status=="VALID" else "NO_VERIFIED_FHS_OR_PHASE_1_FALLBACK"},
         "exchange_session":{"status":session.get("status"),"session_date":session.get("session_date"),"passed":session_ok,
             "reason":None if session_ok else session.get("reason","ENTRY_WINDOW_OR_CALENDAR_NOT_VALID")},
         "operating_phase":{"status":phase,"passed":phase=="PHASE_1_VALIDATION"},
