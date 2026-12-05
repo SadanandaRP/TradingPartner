@@ -11,14 +11,15 @@ REGULAR_OPEN = time(9, 15)
 REGULAR_CLOSE = time(15, 30)
 
 
-def market_session_status(moment: datetime | None = None) -> dict:
+def market_session_status(moment: datetime | None = None, *, clock_report: dict | None = None) -> dict:
+    """Evaluate the NSE session using one consistent, caller-supplied clock report when available."""
     moment = moment or datetime.now(IST)
     moment = require_aware(moment, field="moment")
     local = moment.astimezone(IST)
     day = local.date()
     clock = local.time().replace(tzinfo=None)
     calendar = load_nse_holidays()
-    clock_report = get_clock_health()
+    clock_report = clock_report if clock_report is not None else get_clock_health()
     clock_verified = clock_report.get("status") == "VALID"
     weekday = day.weekday() < 5
 
