@@ -19,6 +19,35 @@ class Experiment(BaseModel):
  hypothesis:str;parameters:dict;development_period:str='UNSPECIFIED';experiment_count:int=Field(ge=1,le=10000)
 @router.get('/dashboard')
 def dashboard():return {'mode':'LOCAL_DEV_ONLY / PAPER','live_orders_enabled':False,'quotes':demo_quotes(),'positions':positions(),'performance':paper_performance(),'regime':classify_regime(),'health':system_health(),'journal':verify_chain(),'config_hash':canonical_hash(DEFAULT_PARAMETERS)}
+
+@router.get('/paper/monitor')
+def paper_trade_monitor():
+ from decimal import Decimal
+ from datetime import datetime,timezone
+ from services.market_data import demo_quotes
+ quote_map={q['symbol']:q for q in demo_quotes()}
+ now=datetime.now(timezone.utc)
+ result=[]
+ for p in positions():
+  if p['status']!='OPEN': continue
+  q=quote_map.get(p['symbol'])
+  if not q: continue
+  side=p['side']; qty=int(p['quantity']); entry=Decimal(str(p['entry_price']))
+  mark=Decimal(str(q['bid'] if side=='LONG' else q['ask']))
+  gross=(mark-entry)*qty if side=='LONG' else (entry-mark)*qty
+  costs=(entry+mark)*qty*Decimal('0.0005')+Decimal('40')
+  risk=abs(entry-Decimal(str(p['stop_loss'])))
+  reward=abs(Decimal(str(p['target_price']))-entry)
+  move=(mark-entry) if side=='LONG' else (entry-mark)
+  progress=float(move/risk*Decimal('100')) if risk else 0.0
+  stop_dist=abs(mark-Decimal(str(p['stop_loss'])))/mark*Decimal('100') if mark else Decimal('0')
+  target_dist=abs(Decimal(str(p['target_price']))-mark)/mark*Decimal('100') if mark else Decimal('0')
+  try: opened=datetime.fromisoformat(p['opened_at'].replace('Z','+00:00')); elapsed=max(0,int((now-opened).total_seconds()))
+  except Exception: elapsed=0
+  hours,rem=divmod(elapsed,3600); mins=rem//60
+  result.append({**p,'current_price':str(mark),'quote_source':'DEMO_ONLY','unrealized_gross_pnl':str(gross),'estimated_exit_costs':str(costs),'unrealized_net_pnl':str(gross-costs),'target_progress_pct':round(progress,2),'distance_to_stop_pct':round(float(stop_dist),3),'distance_to_target_pct':round(float(target_dist),3),'time_open':(str(hours)+'h ' if hours else '')+str(mins)+'m'})
+ return {'source':'DEMO_ONLY','refresh_interval_seconds':5,'positions':result}
+
 @router.get('/paper/performance')
 def paper_performance_summary():return paper_performance()
 @router.get('/quotes')
