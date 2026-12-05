@@ -8,12 +8,13 @@ class DataQualityStatus(str,Enum):
 
 def assess_quality(*, age_seconds, max_age_seconds=5, missing=0, duplicates=0,
                    out_of_order=0, timestamp_consistent=True, spread_valid=True,
-                   volume_valid=True, instrument_valid=True, candles_complete=True,
+                   volume_valid=True, instrument_valid=True, candles_complete=True, candles_required=True,
                    recovery_required=False) -> dict:
     if recovery_required:
         return {"status":DataQualityStatus.RECOVERY_REQUIRED.value,"score":0,"entries_allowed":False,"reasons":["recovery_required"]}
     hard={"timestamp_consistent":timestamp_consistent,"spread_valid":spread_valid,
-          "volume_valid":volume_valid,"instrument_valid":instrument_valid,"candles_complete":candles_complete}
+          "volume_valid":volume_valid,"instrument_valid":instrument_valid}
+    if candles_required:hard["candles_complete"]=candles_complete
     failed=[k for k,v in hard.items() if not v]
     if failed: return {"status":DataQualityStatus.INVALID.value,"score":0,"entries_allowed":False,"reasons":failed}
     if age_seconds is None or age_seconds<0 or age_seconds>max_age_seconds:

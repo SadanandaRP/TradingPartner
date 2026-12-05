@@ -17,16 +17,19 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                           phase:str="PHASE_1_VALIDATION",
                           instrument_valid:bool=False,
                           candles_complete:bool=False,
-                          now:datetime|None=None) -> dict:
+                          now:datetime|None=None,
+                          entry_kind:str="STRATEGY",candles_required:bool=True) -> dict:
     """Return explicit, auditable gate decisions for a proposed paper entry."""
+    if entry_kind not in {"STRATEGY","MANUAL"}:raise ValueError("entry_kind must be STRATEGY or MANUAL")
     health_decision=None
-    if strategy_health is None:
+    if entry_kind=="STRATEGY" and strategy_health is None:
         from monitoring.runtime import current_strategy_health
         health_decision=current_strategy_health()
         strategy_health=health_decision["strategy_health"]
     # A status label alone is not authorization: the detector must explicitly
     # allow entries after meeting its minimum sample and telemetry requirements.
-    health_entries_allowed=bool(health_decision and health_decision.get("entries_allowed"))
+    health_entries_allowed=(entry_kind=="MANUAL" or bool(health_decision and health_decision.get("entries_allowed")))
+    if entry_kind=="MANUAL":strategy_health="MANUAL_OPERATOR_ENTRY"
     age=quote.get("last_trade_age_seconds",quote.get("quote_age_seconds"))
     spread=quote.get("spread_pct")
     quality=assess_quality(
@@ -34,7 +37,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         timestamp_consistent=age is not None and age>=0,
         spread_valid=spread is not None and Decimal(str(spread))>=0 and Decimal(str(spread))<=Decimal("0.08"),
         volume_valid=int(quote.get("volume") or 0)>0,
-        instrument_valid=instrument_valid,candles_complete=candles_complete)
+        instrument_valid=instrument_valid,candles_complete=candles_complete,candles_required=candles_required)
     with connect() as db:
         frozen=entries_blocked(db)
     # Recheck the exchange calendar and entry window at the final authorization
@@ -52,7 +55,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
             "passed":depth_valid,"reason":None if depth_valid else "Conservative paper fills require observed bid/ask depth; top-of-book alone is insufficient."},
         "data_quality":{"status":quality["status"],"passed":quality["status"]=="VALID","reasons":quality.get("reasons",[])},
         "kill_switch":{"status":"BLOCKED" if frozen else "CLEAR","passed":not frozen},
-        "strategy_health":{"status":strategy_health,"passed":strategy_health=="HEALTHY" and health_entries_allowed,
+        "strategy_health":{"status":strategy_health,"passed":(entry_kind=="MANUAL" and health_entries_allowed) or (strategy_health=="HEALTHY" and health_entries_allowed),
             "reason":None if strategy_health=="HEALTHY" and health_entries_allowed else
                 (health_decision or {}).get("reason","NO_VERIFIED_HEALTH_AUTHORIZATION")},
         "risk_model":{"status":risk_model_status,
@@ -67,4 +70,4 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         "gates":gates,"failed_gates":failures,
         "risk_cap_pct":"0.50" if not failures else "0",
         "max_positions":2 if not failures else 0,
-        "live_orders_enabled":False,"broker_data_access":"FYERS_READ_ONLY"}
+        "live_orders_enabled":False,"broker_data_access":"FYERS_READ_ONLY","entry_kind":entry_kind}

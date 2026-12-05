@@ -43,3 +43,10 @@ def test_midday_is_confirmation_only():
     policy=session_policy(dt)
     assert not policy["new_entries_allowed_by_clock"]
     assert policy["activity"]=="MIDDAY_CONFIRMATION_NO_NEW_ENTRIES"
+
+def test_manual_quality_path_can_omit_strategy_candles_but_not_quote_integrity():
+    from monitoring.data_quality import assess_quality
+    valid=assess_quality(age_seconds=1,candles_complete=False,candles_required=False)
+    invalid=assess_quality(age_seconds=1,candles_complete=False,candles_required=True)
+    assert valid["status"]=="VALID"
+    assert invalid["status"]=="INVALID"

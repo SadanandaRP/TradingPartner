@@ -5,7 +5,10 @@ from fastapi import APIRouter,HTTPException
 from fastapi.responses import PlainTextResponse,Response
 from pydantic import BaseModel,Field
 from core.database import connect
-from core.journal import verify_chain,append_event
+from core.journal import verify_chain,append_event,append_event_in_transaction
+from core.time_utils import parse_utc_datetime
+from recovery.kill_switch import activate
+from services.scanner import load_instrument_tick_sizes
 from services.market_data import fetch_live_quotes,quality_report,MarketDataUnavailable,canonical_symbol
 from services.fyers_connection import get_fyers_client
 from services.paper_broker import open_position,close_position,positions
@@ -67,8 +70,8 @@ def paper_trade_monitor():
   progress=float(move/risk*Decimal('100')) if risk else 0.0
   stop_dist=abs(mark-Decimal(str(p['stop_loss'])))/mark*Decimal('100') if mark else Decimal('0')
   target_dist=abs(Decimal(str(p['target_price']))-mark)/mark*Decimal('100') if mark else Decimal('0')
-  try: opened_at=datetime.fromisoformat(p['opened_at'].replace('Z','+00:00')); elapsed=max(0,int((now-opened_at).total_seconds()))
-  except Exception: elapsed=0
+  try: opened_at=parse_utc_datetime(p['opened_at']); elapsed=max(0,int((now-opened_at).total_seconds()))
+  except (TypeError,ValueError): elapsed=0
   hours,rem=divmod(elapsed,3600); mins=rem//60
   result.append({**p,'current_price':str(mark),'quote_source':'FYERS','unrealized_gross_pnl':str(gross),'estimated_exit_costs':str(costs),'unrealized_net_pnl':str(gross-costs),'target_progress_pct':round(progress,2),'distance_to_stop_pct':round(float(stop_dist),3),'distance_to_target_pct':round(float(target_dist),3),'time_open':(str(hours)+'h ' if hours else '')+str(mins)+'m'})
  source='FYERS' if get_fyers_client() is not None else 'DISCONNECTED'
@@ -172,9 +175,20 @@ def create_position(req:Trade):
   reasons=(q or {}).get('entry_rejection_reasons',[])
   raise HTTPException(409,{'message':'FYERS quote failed entry-quality validation. Paper entry blocked.','reasons':reasons})
  entry=q['ask'] if side=='LONG' else q['bid']
- risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,positions(),target_price=req.target_price)
+ risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,positions(),target_price=req.target_price,side=side)
  if not risk['approved']:raise HTTPException(409,{'message':'Risk approval rejected','risk':risk})
- try:return open_position(q['symbol'],side,req.quantity,str(q['bid']),str(q['ask']),req.stop_loss,req.target_price,strategy_managed=req.strategy_managed)
+ if req.strategy_managed:
+  raise HTTPException(400,'Strategy-managed entries must originate from the governed strategy scanner.')
+ master=load_instrument_tick_sizes()
+ if not master.get("valid") or symbol not in master.get("tick_sizes",{}):
+  raise HTTPException(409,{'message':'A valid reviewed FYERS instrument master entry is required.','instrument_master':master})
+ from services.entry_authority import authorize_paper_entry
+ authority=authorize_paper_entry(quote=q,risk_model_status="INSUFFICIENT_DATA",
+     phase="PHASE_1_VALIDATION",instrument_valid=True,candles_complete=False,
+     entry_kind="MANUAL",candles_required=False)
+ if not authority["authorized"]:
+  raise HTTPException(409,{'message':'Central paper-entry authority blocked the entry','authority':authority})
+ try:return open_position(q['symbol'],side,req.quantity,str(q['bid']),str(q['ask']),req.stop_loss,req.target_price,strategy_managed=False)
  except Exception as e:raise HTTPException(400,str(e))
 @router.post('/paper/positions/{pid}/close')
 def close_trade(pid:str):
@@ -190,9 +204,17 @@ def close_trade(pid:str):
  except Exception as e:raise HTTPException(400,str(e))
 @router.post('/kill-switch')
 def kill():
- append_event('OPERATOR_KILL_SWITCH',{'scope':'LOCAL_PAPER_APP'})
- with connect() as db:db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES('kill_switch','ON')")
- return {'kill_switch':'ON','entries_authorized':False}
+ with connect() as db:
+  db.execute("BEGIN IMMEDIATE")
+  try:
+   activate(db,level="ACCOUNT_FREEZE",actor="LOCAL_OPERATOR",reason="Dashboard operator kill switch")
+   db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES('kill_switch','ON')")
+   append_event_in_transaction(db,"OPERATOR_KILL_SWITCH",{"scope":"ACCOUNT_FREEZE","mode":"LOCAL_PAPER_APP"})
+   db.execute("COMMIT")
+  except Exception:
+   db.execute("ROLLBACK")
+   raise
+ return {'kill_switch':'ON','hierarchical_level':'ACCOUNT_FREEZE','entries_authorized':False}
 @router.get('/reports/trades.csv')
 def csv_report():
  with connect() as db:rows=db.execute('SELECT * FROM positions ORDER BY opened_at').fetchall()
