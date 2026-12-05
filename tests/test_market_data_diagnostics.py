@@ -1,0 +1,25 @@
+from services import market_data
+
+
+class EmptyQuoteClient:
+    def quotes(self, payload):
+        return {"s": "ok", "d": []}
+
+
+def test_missing_fyers_symbol_has_measured_response_age(monkeypatch):
+    monkeypatch.setattr(market_data, "get_fyers_client", lambda: EmptyQuoteClient())
+
+    rows = market_data.fetch_live_quotes(["RELIANCE"])
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["quality_reasons"] == ["SYMBOL_MISSING_FROM_FYERS_RESPONSE"]
+    assert row["snapshot_received_at"] is not None
+    assert row["snapshot_age_seconds"] is not None
+    assert 0 <= row["snapshot_age_seconds"] < 1
+    assert row["quote_valid"] is False
+    assert row["entry_eligible"] is False
+
+
+def test_quote_age_uses_explicit_clock_for_deterministic_diagnostics():
+    assert market_data.quote_age_seconds(1_000, now=1_002.5) == 2.5
