@@ -9,7 +9,7 @@ from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetc
 from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime,time_of_day_relative_volume
 from services.scanner import rank_candidates
-from services.exchange_calendar import load_nse_holidays
+from services.exchange_calendar import load_nse_holidays, previous_nse_session
 from services.scanner import validate_trailing_20_sessions,load_instrument_tick_sizes
 from services.regime_guard import confirm_regime
 from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date, normalize_epoch_seconds
@@ -88,10 +88,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"BLOCKED","reason":"INSTRUMENT_MASTER_SYMBOLS_MISSING","symbols":missing_ticks,"entry_authorized":False,"signals":[]}
     if not policy["new_entries_allowed_by_clock"]:
         return {"status":"OBSERVE_ONLY","reason":policy["activity"],"source":"FYERS","signals":[]}
+    expected_previous_session=previous_nse_session(local.date(),calendar["holidays"])
     try:
         index5=_completed(fetch_history("NSE:NIFTY50-INDEX","5",20),5,now)
         index15=_completed(fetch_history("NSE:NIFTY50-INDEX","15",30),15,now)
-        if not _bar_feed_fresh(index5,5,now,300) or not _bar_feed_fresh(index15,15,now,900):
+        if not _bar_feed_fresh(index5,5,now,60) or not _bar_feed_fresh(index15,15,now,120):
             raise ValueError("NIFTY historical candle feed is stale.")
         vix_quote=fetch_live_quotes(["NSE:INDIAVIX-INDEX"])
         if not vix_quote or not vix_quote[0].get("ltp") or not vix_quote[0].get("quote_fresh"):
@@ -101,6 +102,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         quote_map={q["symbol"]:q for q in quotes}
         index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",45)
         index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
+        if not index_daily or epoch_ist_date(index_daily[-1]["timestamp"])!=expected_previous_session:
+            raise ValueError("STALE_OR_MISSING_INDEX_DAILY_CANDLE")
     except (MarketDataUnavailable,ValueError) as exc:
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[]
@@ -108,7 +111,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         try:
             daily_raw=fetch_history(symbol,"D",45)
             daily=[x for x in daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
-            if len(daily)<21:continue
+            if len(daily)<21 or epoch_ist_date(daily[-1]["timestamp"])!=expected_previous_session:continue
             daily_by_symbol[symbol]=daily
             quote=quote_map.get(symbol)
             previous_close=float(daily[-1]["close"])
@@ -151,7 +154,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             quote=quote_map.get(symbol)
             if not quote or not quote.get("quote_valid"):continue
             m5=_completed(fetch_history(symbol,"5",20),5,now)
-            if not _bar_feed_fresh(m5,5,now,300):continue
+            if not _bar_feed_fresh(m5,5,now,60):continue
             tod_rvol=time_of_day_relative_volume(m5,lookback=20)
             if tod_rvol is None:continue
             adr_abs,adr_pct,obstacles=_daily_context(daily)
@@ -163,7 +166,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             adr_floor=1.2 if float(vix_value)<11.5 else 1.5
             if not 150<=price<=3500 or avg_turnover<50000000 or spread>.08 or adr_pct<adr_floor:continue
             if gap>max(3.5,2*adr_pct):continue
-            index_completed=[x for x in index_daily if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()]
+            index_completed=[x for x in index_daily if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
             rs=relative_strength_score(daily,index_completed)
             liq=liquidity_score(daily,quote);adr=adr_score(daily)
             if rs is None or liq is None or adr is None:continue
