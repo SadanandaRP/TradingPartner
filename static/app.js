@@ -154,6 +154,25 @@ function renderGoldSnapshot(g,d,gatesData){
  (gateRows.length?'<div class="risk-gates">'+gateRows.map(x=>'<div><span>'+esc(x.name||('Gate '+x.gate))+'</span><b class="'+statusTone(x.status)+'">'+esc(x.status)+'</b></div>').join('')+'</div>':'<p class="muted">No release-gate evidence returned.</p>');
  const ev=(g.recent_events||[]).slice().reverse();
  $('#gold-events').innerHTML=ev.length?ev.map(e=>'<div class="gold-event"><i></i><div><b>'+esc(e.event_type||'EVENT')+'</b><small>'+esc(e.created_at||'Timestamp unavailable')+(e.symbol?' · '+esc(e.symbol):'')+(e.position_id?' · '+esc(e.position_id):'')+'</small>'+(e.reason?'<p>'+esc(e.reason)+'</p>':'')+'</div></div>').join(''):'<div class="equity-empty">No journal events are currently available.</div>';
+ const alerts=[];
+ if(dq.status!=='OK')alerts.push({level:'WARNING',title:'Market data quality degraded',detail:dq.reason||'One or more FYERS quotes are missing or invalid.'});
+ if(h.clock_sync_status!=='VALID')alerts.push({level:'CRITICAL',title:'Clock synchronization not verified',detail:'Time-sensitive entry controls should remain fail-closed.'});
+ if(!j.valid)alerts.push({level:'CRITICAL',title:'Journal integrity verification failed',detail:'Audit chain requires investigation; do not treat records as verified.'});
+ if(g.kill_switch==='ON')alerts.push({level:'WARNING',title:'Paper entries are frozen',detail:'Kill switch is active. This dashboard does not provide an automatic reset.'});
+ if(g.risk?.risk_data_status==='INSUFFICIENT_DATA')alerts.push({level:'WARNING',title:'Risk observations incomplete',detail:(g.risk?.risk_data_issues||[]).join(', ')||'Some paper risk inputs are unavailable.'});
+ if(gd?.status!=='APPROVED')alerts.push({level:'INFO',title:'Release is not approved',detail:'Research and paper-only status remains in force.'});
+ if(!alerts.length)alerts.push({level:'INFO',title:'No active dashboard alerts',detail:'This is a local snapshot, not an external alert-delivery or monitoring service.'});
+ $('#gold-alerts').innerHTML=alerts.map(a=>'<div class="gold-alert '+a.level.toLowerCase()+'"><span>'+esc(a.level)+'</span><div><b>'+esc(a.title)+'</b><small>'+esc(a.detail)+'</small></div></div>').join('');
+ $('#gold-recovery').innerHTML=[
+  ['Entry freeze',g.kill_switch==='ON'?'ACTIVE':'NOT REPORTED'],
+  ['Execution gateway',h.gateway_status||'UNKNOWN'],
+  ['Entry authorization','DISABLED'],
+  ['Audit verification',j.valid?'VALID':'INVALID'],
+  ['Journal events returned',String(g.event_count_returned??0)],
+  ['History truncated',g.event_history_truncated?'YES · older events omitted':'NO · within current fetch window'],
+  ['Automated failover','NOT IMPLEMENTED'],
+  ['External alert delivery','NOT CONFIGURED']
+ ].map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b class="'+statusTone(x[1])+'">'+esc(x[1])+'</b></div>').join('');
  const items=[
   ['FYERS connection',dq.source||'UNKNOWN'],
   ['Quote quality',dq.status||'UNKNOWN'],
