@@ -211,8 +211,9 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     from services.risk import assess_new_entry,daily_paper_stats
     from services.strategy_engine import size_position
     result=scan(symbols)
-    if result.get("status")!="RESEARCH_ONLY":
-        return {"status":"NO_ENTRIES","scan":result,"opened":[]}
+    if result.get("status")!="RESEARCH_ONLY" or result.get("entry_authorized") is not True:
+        return {"status":"NO_ENTRIES","reason":"SCANNER_ENTRY_AUTHORITY_NOT_GRANTED",
+            "scan":result,"opened":[]}
     opened=[];rejected=[]
     equity=Decimal(paper_performance()["balance"])
     for signal in result.get("signals",[]):
