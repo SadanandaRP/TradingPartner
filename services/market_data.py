@@ -115,6 +115,11 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
     structural_reasons = [x for x in reasons if x not in {"INVALID_VOLUME"}]
     quote_valid = not structural_reasons
     entry_reasons = list(reasons)
+    # A newly fetched REST snapshot alone does not prove that the instrument is
+    # actively trading. Keep the last-trade age as an independent entry gate.
+    if last_trade_age is None: entry_reasons.append("MISSING_LAST_TRADE_TIMESTAMP")
+    elif last_trade_age < -5: entry_reasons.append("FUTURE_LAST_TRADE_TIMESTAMP")
+    elif last_trade_age > max_age_seconds: entry_reasons.append("STALE_LAST_TRADE")
     if volume_value <= 0: entry_reasons.append("ZERO_OR_MISSING_VOLUME")
     if spread_pct is None: entry_reasons.append("SPREAD_UNAVAILABLE")
     elif spread_pct > max_spread_pct: entry_reasons.append("SPREAD_ABOVE_ENTRY_LIMIT")
@@ -221,7 +226,7 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
     missing = [display_symbol(symbol) for symbol in expected if symbol not in received_symbols]
     # A missing response row is already represented as invalid, but report its symbol explicitly.
     missing.extend(row["symbol"] for row in rows if "SYMBOL_MISSING_FROM_FYERS_RESPONSE" in row.get("quality_reasons", []))
-    complete = bool(expected) and len(rows) == len(expected) and valid == len(expected)
+    complete = bool(expected) and len(rows) == len(expected) and valid == len(expected) and entry_eligible == len(expected)
     connected = get_fyers_client() is not None
     return {
         "status": "OK" if complete else "DEGRADED",
@@ -233,6 +238,8 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
         "entry_eligible_symbols": entry_eligible,
         "invalid_or_stale_symbols": len(rows) - valid,
         "max_quote_age_seconds": MAX_QUOTE_AGE_SECONDS,
+        "snapshot_timestamp_basis": "LOCAL_RESPONSE_RECEIPT_TIME; FYERS tt is retained separately as last-trade time",
+        "max_last_trade_age_seconds_for_entry": MAX_QUOTE_AGE_SECONDS,
         "max_entry_spread_pct": MAX_ENTRY_SPREAD_PCT,
         "per_symbol": per_symbol,
         "checked_at": datetime.now(timezone.utc).isoformat(),
