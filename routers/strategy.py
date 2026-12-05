@@ -275,7 +275,7 @@ def validate_outcomes_endpoint(req:OutcomeValidationRequest):
 @router.post("/paper-run")
 def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     """Manually trigger a single FYERS scan and risk-approved PAPER-only entries."""
-    from decimal import Decimal
+    from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
     from core.database import connect
     from core.journal import append_event
     from services.paper_broker import open_position,positions
@@ -317,6 +317,9 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             actual_one_r=abs(entry-stop)
             if actual_one_r<=0:raise ValueError("INVALID_EXECUTABLE_STOP_DISTANCE")
             target=entry+(actual_one_r*target_r if side=="LONG" else -actual_one_r*target_r)
+            tick_size=Decimal(master["tick_sizes"][symbol])
+            target_rounding=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
+            target=(target/tick_size).to_integral_value(rounding=target_rounding)*tick_size
             # Reserve cash already committed to other open paper positions.
             committed=sum((Decimal(str(p["entry_price"]))*Decimal(str(p["quantity"]))
                 for p in positions() if p["status"]=="OPEN"),Decimal("0"))
@@ -344,7 +347,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 liquidity_positions=liquidity_book,observed_spread_bps=observed_spread_bps)
             if not risk["approved"]:raise ValueError(",".join(risk["reasons"]))
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
-                str(stop),str(target),strategy_managed=True,session_key=key)
+                str(stop),str(target),strategy_managed=True,session_key=key,tick_size=str(tick_size))
             append_event("STRATEGY_PAPER_ENTRY",{"position_id":position["position_id"],"symbol":symbol,
                 "side":side,"quantity":qty,"score":signal["score"],"module_scores":signal.get("module_scores",{}),
                 "indicators":signal.get("indicators",{}),"risk_checks":signal.get("risk_checks",{}),

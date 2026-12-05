@@ -1,5 +1,5 @@
 """Persisted, fail-closed paper trade guardian for strategy-managed positions."""
-from decimal import Decimal
+from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
 from datetime import datetime,timezone
 from core.database import connect
 from core.journal import append_event_in_transaction
@@ -8,6 +8,15 @@ from services.strategy_engine import target_stop_r
 from zoneinfo import ZoneInfo
 from core.time_utils import parse_utc_datetime
 IST=ZoneInfo('Asia/Kolkata')
+
+def round_protective_stop(price,tick_size,side):
+    """Round a protective stop conservatively to the instrument tick."""
+    if side not in {"LONG","SHORT"}:raise ValueError("side must be LONG or SHORT")
+    value=Decimal(str(price));tick=Decimal(str(tick_size))
+    if not value.is_finite() or not tick.is_finite() or tick<=0:
+        raise ValueError("price and tick_size must be finite; tick_size must be positive")
+    rounding=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
+    return (value/tick).to_integral_value(rounding=rounding)*tick
 
 def manage_strategy_positions(quotes_by_symbol):
     actions=[]
@@ -32,7 +41,11 @@ def manage_strategy_positions(quotes_by_symbol):
         eod_freeze=now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time()
         stop_hit=mark<=stop if side=="LONG" else mark>=stop
         target_hit=mark>=target if side=="LONG" else mark<=target
-        candidate=Decimal(new_stop["stop_price"]) if new_stop else stop
+        if new_stop and p.get("tick_size"):
+            candidate=round_protective_stop(new_stop["stop_price"],p["tick_size"],side)
+        else:
+            # Legacy positions without persisted tick metadata retain their existing stop.
+            candidate=stop
         improves=candidate>stop if side=="LONG" else candidate<stop
         tightened_stop_hit=(mark<=candidate if side=="LONG" else mark>=candidate) if improves else False
         if stop_hit or target_hit or tightened_stop_hit or eod_freeze or prior_session:

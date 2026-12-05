@@ -18,7 +18,7 @@ def _positive_decimal(value, name):
         raise ValueError(f"{name} must be finite and greater than zero")
     return result
 
-def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,session_key=None):
+def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,session_key=None,tick_size=None):
     """Create a paper fill only after a final, serialized safety check.
 
     This is deliberately not a broker gateway: it never submits an exchange order.
@@ -34,6 +34,11 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
     if bid_d>ask_d:raise ValueError("Crossed quote: bid cannot exceed ask")
     entry=ask_d if side=="LONG" else bid_d
     sl=_positive_decimal(stop,"stop");tp=_positive_decimal(target,"target")
+    tick=_positive_decimal(tick_size,"tick_size") if tick_size is not None else None
+    if tick is not None:
+        for name,price in (("bid",bid_d),("ask",ask_d),("entry",entry),("stop",sl),("target",tp)):
+            if price % tick != 0:
+                raise ValueError(f"{name} price is not aligned to instrument tick size")
     if side=="LONG" and not sl<entry<tp:raise ValueError("LONG requires stop < entry < target")
     if side=="SHORT" and not tp<entry<sl:raise ValueError("SHORT requires target < entry < stop")
     pid="PAPER-"+uuid.uuid4().hex[:10].upper();now=datetime.now(timezone.utc).isoformat()
@@ -55,8 +60,8 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                     raise ValueError("Invalid strategy session reservation key")
                 if db.execute("SELECT 1 FROM app_state WHERE key=?",(session_key,)).fetchone():
                     raise ValueError("ONE_ENTRY_PER_SYMBOL_PER_DAY")
-            db.execute("""INSERT INTO positions(position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,initial_stop_loss,peak_r,strategy_managed)
-              VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",(pid,symbol,side,qty,str(entry),str(sl),str(tp),"OPEN",now,str(sl),"0",1 if strategy_managed else 0))
+            db.execute("""INSERT INTO positions(position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,initial_stop_loss,peak_r,strategy_managed,tick_size)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",(pid,symbol,side,qty,str(entry),str(sl),str(tp),"OPEN",now,str(sl),"0",1 if strategy_managed else 0,str(tick) if tick is not None else None))
             if session_key:
                 db.execute("INSERT INTO app_state(key,value) VALUES(?,?)",(session_key,pid))
             ev=append_event_in_transaction(db,"PAPER_ORDER_FILLED",{

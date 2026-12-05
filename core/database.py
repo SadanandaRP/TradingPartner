@@ -26,6 +26,7 @@ def initialize_database():
           "peak_r":"TEXT NOT NULL DEFAULT '0'",
           "last_managed_at":"TEXT",
           "strategy_managed":"INTEGER NOT NULL DEFAULT 0",
+          "tick_size":"TEXT",
         }
         for name,definition in migrations.items():
             if name not in existing:

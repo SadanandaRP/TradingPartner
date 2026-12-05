@@ -180,3 +180,18 @@ def test_quote_age_accepts_aware_datetime_now():
     stamp=int((now-timedelta(seconds=7)).timestamp())
     assert quote_age_seconds(stamp,now=now)==7.0
     assert quote_age_seconds(stamp,now=datetime(2026,12,7,10,0)) is None
+
+
+def test_protective_stop_rounds_long_down_and_short_up_to_tick():
+    from decimal import Decimal
+    from services.paper_guardian import round_protective_stop
+    assert round_protective_stop("101.239",".05","LONG")==Decimal("101.20")
+    assert round_protective_stop("101.239",".05","SHORT")==Decimal("101.25")
+
+def test_paper_open_rejects_prices_off_instrument_tick(tmp_path,monkeypatch):
+    import pytest
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"tick.db")})())
+    initialize_database()
+    from services.paper_broker import open_position
+    with pytest.raises(ValueError,match="tick size"):
+        open_position("NSE:ABC-EQ","LONG",1,"99.00","100.00","95.02","110.00",tick_size=".05")
