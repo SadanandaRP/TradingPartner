@@ -13,7 +13,7 @@ def test_backtest_executes_one_bar_after_signal_not_at_trigger_close():
     t0=epoch(9,40);t1=epoch(9,45);t2=epoch(9,50)
     result=simulate_trades({"ABC":[candle(t0,100,101,99,100.5),
         candle(t1,102,102.5,101.5,102.2),candle(t2,102.2,108.5,102,108.2)]},
-        [{"status":"SIGNAL","symbol":"ABC","timestamp":t0,"entry":"100.5","stop":"99","target":"108"}],
+        [{"status":"SIGNAL","symbol":"ABC","side":"LONG","timestamp":t0,"entry":"100.5","stop":"99","target":"108"}],
         starting_equity="50000",risk_pct=".5",fixed_cost="0")
     assert result["closed_trades"]==1
     trade=result["trades"][0]
