@@ -60,7 +60,7 @@ def test_fyers_depth_adapter_reads_real_five_level_book_and_matches_quote(monkey
     assert merged["quote_valid"] is True
     assert merged["last_trade_timestamp"]==now
 
-def test_fyers_depth_price_or_timestamp_mismatch_blocks_entry(monkeypatch):
+def test_fyers_depth_price_mismatch_is_diagnostic_and_depth_remains_authoritative(monkeypatch):
     import time
     now=int(time.time())
     class FakeFyers:
@@ -69,12 +69,23 @@ def test_fyers_depth_price_or_timestamp_mismatch_blocks_entry(monkeypatch):
                 "bids":[{"price":99.95,"volume":50}],
                 "ask":[{"price":100.05,"volume":40}],"ltt":now}}}
     monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
-    quote={"symbol":"RELIANCE","fyers_symbol":"NSE:RELIANCE-EQ","bid":100.0,"ask":100.05,
+    # Keep this provider-response test independent of the preceding same-symbol
+    # test; successful production depth snapshots are intentionally cached.
+    with market_data._DEPTH_CACHE_LOCK:
+        market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ",None)
+    quote={"symbol":"RELIANCE","fyers_symbol":"NSE:RELIANCE-EQ",
+        "bid":100.0,"ask":100.05,"ltp":100.02,"volume":1000,
+        "response_received_at":now,"snapshot_received_at":now,
         "timestamp":now,"last_trade_timestamp":now,"entry_eligible":True,
         "entry_rejection_reasons":[]}
     merged=market_data.attach_market_depth(quote,market_data.fetch_live_depth("RELIANCE"))
-    assert merged["entry_eligible"] is False
-    assert "QUOTE_DEPTH_BEST_PRICE_MISMATCH" in merged["entry_rejection_reasons"]
+    assert merged["bid"]==99.95
+    assert merged["ask"]==100.05
+    assert merged["quote_depth_price_changed"] is True
+    assert merged["diagnostic_reasons"]==["QUOTE_DEPTH_PRICE_CHANGED_BETWEEN_REQUESTS"]
+    assert "QUOTE_DEPTH_PRICE_CHANGED_BETWEEN_REQUESTS" not in merged["entry_rejection_reasons"]
+    assert merged["quote_valid"] is True
+    assert merged["entry_eligible"] is True
 
 def test_fyers_depth_rejects_fractional_or_stale_book_data(monkeypatch):
     import time
