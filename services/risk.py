@@ -39,7 +39,7 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
         target=Decimal(str(target_price))
         reward=(target-e) if target>e else (e-target)
         rr=reward/abs(e-sl) if e!=sl else Decimal("0")
-        if rr<Decimal("2.00"):reasons.append("MINIMUM_2R_REWARD")
+        if rr<Decimal("2.00"):reasons.append("MINIMUM_1_8R_REWARD")
     daily=daily_paper_stats(now)
     if not daily.get("journal_available",False):reasons.append("DATABASE_UNAVAILABLE")
     daily_cap=eq*Decimal("1.50")/100
