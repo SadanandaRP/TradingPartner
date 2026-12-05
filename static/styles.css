@@ -33,3 +33,23 @@
 .analytics-trades{margin-top:12px}.analytics-trades td{font-size:8px}.analytics-trades th{font-size:7px}
 @media(max-width:1100px){.analytics-kpis{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:700px){.analytics-grid,.analytics-lower-grid{grid-template-columns:1fr}.analytics-kpis{grid-template-columns:repeat(2,1fr)}.donut-layout{gap:14px}.donut{width:112px;height:112px}.decision-row{grid-template-columns:65px 70px 1fr}}
+
+
+/* Gold-standard executive dashboard panels */
+.gold-status-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0}
+.gold-status-card,.gold-card{min-width:0;padding:12px;background:#0b1520;border:1px solid #293b50;border-radius:5px}
+.gold-status-card span,.gold-status-card small{display:block;color:#899bb0;font-size:8px}
+.gold-status-card b{display:block;margin:7px 0 5px;font:600 11px var(--mono);overflow-wrap:anywhere}
+.good{color:var(--green)!important}.warn{color:var(--amber)!important}.bad{color:var(--red)!important}
+.gold-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:10px;margin-top:10px}
+.gold-card{padding:14px;background:linear-gradient(145deg,#101c2a,#0b1520)}
+.equity-chart{min-height:190px}.equity-chart svg{display:block;width:100%;height:auto;max-height:220px}
+.equity-axis{stroke:#42566d;stroke-width:1}.equity-gridline{stroke:#26394e;stroke-dasharray:4 4}
+.equity-area{fill:#4c9c8a;fill-opacity:.12}.equity-line{fill:none;stroke:#69c6a4;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.equity-point{fill:#8de0bd;stroke:#102a28;stroke-width:2}.equity-label{fill:#91a5bb;font:9px var(--mono)}
+.equity-current{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 10px;background:#111f2e;border:1px solid #26394d;border-radius:4px}.equity-current span,.equity-current small{color:#899bb0;font-size:8px}.equity-current b{color:#e8f2f8;font:600 12px var(--mono)}.equity-empty{padding:27px 10px;text-align:center;color:#8295aa;font-size:9px;border:1px dashed #34475d;border-radius:4px}
+.risk-line{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid #223246;font-size:9px}.risk-line span{color:#91a2b6}.risk-line b{font:600 8px var(--mono);text-align:right;overflow-wrap:anywhere}
+.risk-gates{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}.risk-gates>div{display:flex;justify-content:space-between;gap:7px;padding:7px;background:#101d2b;border:1px solid #25374a;border-radius:4px;font-size:8px}.risk-gates span{color:#91a2b6}.risk-gates b{font:600 7px var(--mono);text-align:right}
+.gold-events{max-height:330px;overflow:auto}.gold-event{display:grid;grid-template-columns:10px 1fr;gap:9px;padding:9px 0;border-bottom:1px solid #223246}.gold-event i{width:7px;height:7px;margin-top:3px;border-radius:50%;background:#79a9df;box-shadow:0 0 0 3px #29415b}.gold-event b{display:block;color:#dce7f2;font:600 8px var(--mono)}.gold-event small{display:block;margin-top:4px;color:#8094aa;font:8px var(--mono)}.gold-event p{margin:5px 0 0;color:#a7b5c5;font-size:8px;line-height:1.45}
+.gold-checklist{display:grid;grid-template-columns:1fr;gap:0}
+@media(max-width:1000px){.gold-grid{grid-template-columns:1fr}.gold-status-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:600px){.gold-status-grid{grid-template-columns:1fr 1fr}.risk-gates{grid-template-columns:1fr}.equity-current{align-items:flex-start;flex-direction:column;gap:5px}}
