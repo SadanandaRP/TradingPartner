@@ -101,7 +101,7 @@ def create_position(req:Trade):
   raise HTTPException(503,str(exc))
  if not q or not q.get('quote_valid'):raise HTTPException(409,'A valid live FYERS bid and ask are required for a paper entry.')
  entry=q['ask'] if side=='LONG' else q['bid']
- risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,positions())
+ risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,positions(),target_price=req.target_price)
  if not risk['approved']:raise HTTPException(409,{'message':'Risk approval rejected','risk':risk})
  try:return open_position(q['symbol'],side,req.quantity,str(q['bid']),str(q['ask']),req.stop_loss,req.target_price)
  except Exception as e:raise HTTPException(400,str(e))
