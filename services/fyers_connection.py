@@ -9,6 +9,8 @@ import os
 import secrets
 import threading
 import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from typing import Any
 from urllib.parse import quote
 
@@ -22,7 +24,30 @@ _pending_at: float = 0.0
 _access_token: str | None = None
 _fyers_client: Any = None
 _connected_at: float | None = None
+_token_expires_at: datetime | None = None
 _last_error: str | None = None
+IST = ZoneInfo("Asia/Kolkata")
+
+def _next_token_expiry(now: datetime | None = None) -> datetime:
+    """FYERS daily access tokens expire at 06:30 IST; use an aware local deadline."""
+    current = (now or datetime.now(IST)).astimezone(IST)
+    expiry = current.replace(hour=6, minute=30, second=0, microsecond=0)
+    if current >= expiry:
+        expiry += timedelta(days=1)
+    return expiry
+
+def _expire_token_if_needed(now: datetime | None = None) -> bool:
+    global _access_token, _fyers_client, _connected_at, _token_expires_at, _last_error
+    current = (now or datetime.now(IST)).astimezone(IST)
+    with _lock:
+        if _token_expires_at is not None and current >= _token_expires_at:
+            _access_token = None
+            _fyers_client = None
+            _connected_at = None
+            _token_expires_at = None
+            _last_error = "FYERS access token expired; reconnect required."
+            return True
+    return False
 
 
 def _settings() -> tuple[str, str, str]:
@@ -47,6 +72,7 @@ def _settings() -> tuple[str, str, str]:
 
 @router.get("/status")
 def fyers_status():
+    _expire_token_if_needed()
     with _lock:
         return {
             "connected": bool(_access_token and _fyers_client),
@@ -55,6 +81,7 @@ def fyers_status():
             "live_orders_enabled": False,
             "token_storage": "PROCESS_MEMORY_ONLY",
             "connected_at": _connected_at,
+            "token_expires_at": _token_expires_at.isoformat() if _token_expires_at else None,
             "last_error": _last_error,
         }
 
@@ -97,7 +124,7 @@ def fyers_callback(
     code: str | None = Query(default=None),
     message: str | None = Query(default=None),
 ):
-    global _pending_state, _access_token, _fyers_client, _connected_at, _last_error
+    global _pending_state, _access_token, _fyers_client, _connected_at, _token_expires_at, _last_error
     if not auth_code:
         # Do not reflect arbitrary provider error text or sensitive query values.
         with _lock:
@@ -138,6 +165,7 @@ def fyers_callback(
             _access_token = token
             _fyers_client = client
             _connected_at = time.time()
+            _token_expires_at = _next_token_expiry()
             _last_error = None
         return RedirectResponse(url="/?fyers=connected", status_code=303)
     except Exception as exc:
@@ -145,6 +173,7 @@ def fyers_callback(
             _access_token = None
             _fyers_client = None
             _connected_at = None
+            _token_expires_at = None
             _last_error = type(exc).__name__
         raise HTTPException(
             status_code=502,
@@ -156,8 +185,7 @@ def fyers_callback(
 def fyers_quotes(
     symbols: str = Query(default="NSE:RELIANCE-EQ", min_length=1, max_length=1500)
 ):
-    with _lock:
-        client = _fyers_client
+    client = get_fyers_client()
     if client is None:
         raise HTTPException(status_code=503, detail="FYERS is not connected. Open /api/fyers/login first.")
     requested = [item.strip() for item in symbols.split(",") if item.strip()]
@@ -178,6 +206,7 @@ def fyers_quotes(
 
 
 def get_fyers_client():
-    """Return the in-memory authenticated FYERS client for read-only services."""
+    """Return the in-memory authenticated FYERS client only while its token is valid."""
+    _expire_token_if_needed()
     with _lock:
         return _fyers_client
