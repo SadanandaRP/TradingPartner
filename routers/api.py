@@ -164,7 +164,9 @@ def create_position(req:Trade):
   q=next((x for x in fetch_live_quotes([symbol]) if x['fyers_symbol']==symbol),None)
  except (MarketDataUnavailable,ValueError) as exc:
   raise HTTPException(503,str(exc))
- if not q or not q.get('quote_valid'):raise HTTPException(409,'A valid live FYERS bid and ask are required for a paper entry.')
+ if not q or not q.get('entry_eligible'):
+  reasons=(q or {}).get('entry_rejection_reasons',[])
+  raise HTTPException(409,{'message':'FYERS quote failed entry-quality validation. Paper entry blocked.','reasons':reasons})
  entry=q['ask'] if side=='LONG' else q['bid']
  risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,positions(),target_price=req.target_price)
  if not risk['approved']:raise HTTPException(409,{'message':'Risk approval rejected','risk':risk})
