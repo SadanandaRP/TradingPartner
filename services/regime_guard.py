@@ -2,7 +2,7 @@
 from core.database import connect
 
 def confirm_regime(raw_regime,session_date,bar_timestamp):
-    allowed={"BULL_TREND","BEAR_TREND"}
+    allowed={"STRONG_BULLISH","WEAK_BULLISH","STRONG_BEARISH","WEAK_BEARISH"}
     if raw_regime not in allowed:
         with connect() as db:
             db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES('regime_candidate','')")
