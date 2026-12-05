@@ -61,6 +61,43 @@ async function loadTradeMonitor(){
  }catch(e){$('#trade-charts').innerHTML='<div class="empty-monitor">Trade monitor unavailable: '+esc(e.message)+'</div>'}
 }
 
+
+function barRows(rows,labelKey,valueKey,formatFn){
+ if(!rows.length)return '<p class="muted">No realized data yet.</p>';
+ const max=Math.max(1,...rows.map(x=>Math.abs(Number(x[valueKey]||0))));
+ return rows.map(x=>{const v=Number(x[valueKey]||0),w=Math.max(2,Math.abs(v)/max*100);
+  return '<div class="analytics-bar-row"><div class="analytics-bar-label"><span>'+esc(x[labelKey])+'</span><b>'+formatFn(v)+'</b></div><div class="analytics-bar-track"><i class="'+(v<0?'bar-negative':'bar-positive')+'" style="width:'+w+'%"></i></div></div>';
+ }).join('');
+}
+function renderAnalytics(d){
+ const o=d.outcomes||{},n=Number(d.trade_count||0),at=Number(d.attributed_trade_count||0);
+ $('#analytics-notice').textContent=n+' closed trades · '+at+' with module attribution · '+Number(d.unattributed_trade_count||0)+' legacy/manual or unattributed. Module comparisons are descriptive, not causal.';
+ $('#analytics-kpis').innerHTML=[
+  ['Closed trades',n],['Attributed trades',at],['Wins',o.wins||0],['Losses',o.losses||0],['Breakeven',o.breakeven||0]
+ ].map(x=>'<div class="analytics-kpi"><span>'+x[0]+'</span><b>'+x[1]+'</b></div>').join('');
+ const total=Math.max(1,n),wins=Number(o.wins||0),losses=Number(o.losses||0),be=Number(o.breakeven||0);
+ const wp=wins/total*100,lp=losses/total*100,bp=be/total*100;
+ $('#outcome-chart').innerHTML='<div class="donut-layout"><div class="donut" style="background:conic-gradient(#45c69a 0 '+wp+'%,#ed7882 '+wp+'% '+(wp+lp)+'%,#d8ad69 '+(wp+lp)+'% 100%)"><div><b>'+n+'</b><span>trades</span></div></div><div class="donut-legend"><div><i class="legend-win"></i>Wins <b>'+wins+' · '+fmt(wp)+'%</b></div><div><i class="legend-loss"></i>Losses <b>'+losses+' · '+fmt(lp)+'%</b></div><div><i class="legend-be"></i>Breakeven <b>'+be+' · '+fmt(bp)+'%</b></div></div></div>';
+ const modules=d.modules||[];
+ $('#module-chart').innerHTML=modules.length?modules.map(m=>'<div class="module-compare"><div><b>'+esc(m.module.replaceAll('_',' '))+'</b><span>n='+m.samples+'</span></div><div class="compare-line"><label>Winner avg</label><div class="analytics-bar-track"><i class="bar-positive" style="width:'+Math.max(0,Math.min(100,Number(m.average_score_winners||0)))+'%"></i></div><b>'+ (m.average_score_winners===null?'—':fmt(m.average_score_winners))+'</b></div><div class="compare-line"><label>Loser avg</label><div class="analytics-bar-track"><i class="bar-negative" style="width:'+Math.max(0,Math.min(100,Number(m.average_score_losers||0)))+'%"></i></div><b>'+(m.average_score_losers===null?'—':fmt(m.average_score_losers))+'</b></div></div>').join(''):'<p class="muted">No attributed strategy trades yet. Module analysis begins when strategy paper trades are closed.</p>';
+ $('#module-table').innerHTML=modules.length?'<table><thead><tr><th>MODULE</th><th>AVG SCORE</th><th>WIN RATE</th><th>SAMPLE</th></tr></thead><tbody>'+modules.map(m=>'<tr><td>'+esc(m.module)+'</td><td>'+fmt(m.average_score)+'</td><td>'+(m.win_rate===null?'—':fmt(m.win_rate)+'%')+'</td><td>'+m.samples+'</td></tr>').join('')+'</tbody></table>':'<p class="muted">No module-attributed outcomes yet.</p>';
+ $('#exit-chart').innerHTML=barRows(d.by_exit_reason||[],'name','net_pnl',money);
+ $('#symbol-chart').innerHTML=barRows(d.by_symbol||[],'name','net_pnl',money);
+ $('#direction-chart').innerHTML=barRows(d.by_direction||[],'name','net_pnl',money);
+ const trades=d.trades||[];
+ const successful=trades.filter(t=>t.outcome==='WIN'&&Object.keys(t.module_scores||{}).length);
+ const failed=trades.filter(t=>t.outcome==='LOSS'&&Object.keys(t.module_scores||{}).length);
+ const avg=(arr,k)=>{const vals=arr.map(t=>Number((t.module_scores||{})[k])).filter(Number.isFinite);return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null};
+ const keys=[...new Set(trades.flatMap(t=>Object.keys(t.module_scores||{})))];
+ const explanation=keys.map(k=>{const w=avg(successful,k),l=avg(failed,k);return '<div class="explain-row"><b>'+esc(k.replaceAll('_',' '))+'</b><span>Winner avg: '+(w===null?'—':fmt(w))+'</span><span>Loser avg: '+(l===null?'—':fmt(l))+'</span><em>'+(w!==null&&l!==null?(w>l?'Higher in winners':'Higher in losers'):'Insufficient comparison')+'</em></div>'}).join('');
+ $('#trade-explain').innerHTML=explanation||'<p class="muted">No strategy-attributed closed trades yet. Manual and older trades do not contain module evidence. New strategy entries will store module scores and indicators.</p>';
+ const decisions=d.scan_decisions||[];
+ $('#scan-decisions').innerHTML=decisions.length?decisions.slice(-20).reverse().map(x=>'<div class="decision-row"><b>'+esc(x.symbol||'—')+'</b><span>'+esc(x.status||'—')+'</span><small>'+esc(x.reason||'NO_REASON_RECORDED')+'</small></div>').join(''):'<p class="muted">No persisted scanner decisions yet. Run a manual strategy scan to populate this section.</p>';
+ $('#analytics-trades-body').innerHTML=trades.length?trades.slice().reverse().map(t=>'<tr><td>'+esc(t.position_id)+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td><span class="'+(t.outcome==='WIN'?'positive':t.outcome==='LOSS'?'negative':'')+'">'+esc(t.outcome)+'</span></td><td class="'+(t.net_pnl>=0?'positive':'negative')+'">'+money(t.net_pnl)+'</td><td>'+esc(t.exit_reason)+'</td><td>'+(t.score===null?'—':fmt(t.score))+'</td><td>'+Object.keys(t.module_scores||{}).length+' modules</td></tr>').join(''):'<tr><td colspan="8">No closed paper trades recorded yet.</td></tr>';
+}
+async function loadAnalytics(){try{renderAnalytics(await api('/analytics'))}catch(e){$('#analytics-notice').textContent='Analytics unavailable: '+e.message}}
+$('#analytics-refresh').onclick=loadAnalytics;
+
 function renderHealth(h){$('#health-detail').innerHTML=Object.entries(h||{}).map(([k,v])=>'<div class="health-item"><span>'+esc(k.replaceAll('_',' '))+'</span><b>'+esc(typeof v==='object'?JSON.stringify(v):v)+'</b></div>').join('')||'<p class="muted">No health data returned.</p>'}
 async function loadExperiments(){const xs=await api('/experiments');$('#experiments').innerHTML=xs.map(x=>'<div class="experiment"><b>'+esc(x.experiment_id)+'</b> · '+esc(x.status)+'<br>'+esc(x.hypothesis)+'</div>').join('')||'<p class="muted">No research proposals registered.</p>'}
 async function loadGates(){const r=await api('/release-gates');$('#gates').innerHTML=r.gates.map(g=>'<div class="gate"><span>'+esc(String(g.gate).padStart(2,'0'))+' · '+esc(g.name)+'</span><b>'+esc(g.status)+'</b></div>').join('')}
@@ -68,7 +105,7 @@ async function load(){try{const d=await api('/dashboard');renderPerformance(d.pe
  $('#quotes').innerHTML=(d.quotes||[]).map(q=>'<tr><td><b>'+esc(q.symbol)+'</b><small>'+esc(q.fyers_symbol||'')+'</small></td><td>'+quoteValue(q.bid)+'</td><td>'+quoteValue(q.ask)+'</td><td>'+(q.spread_pct===null?'—':esc(q.spread_pct)+'%')+'</td><td>Not calculated</td></tr>').join('')||'<tr><td colspan="5">No FYERS quotes. Connect FYERS and verify Market Data permission.</td></tr>';
  const dq=d.data_quality||{};const badges=document.querySelectorAll('#markets .section-heading .status-chip');if(badges[0]){badges[0].textContent=dq.source||'FYERS';badges[0].className='status-chip '+(dq.status==='OK'?'':'amber')};const ms=document.querySelectorAll('.market-summary');if(ms[0]){const cells=ms[0].querySelectorAll('div');if(cells[1]){cells[1].querySelector('b').textContent=dq.source||'FYERS';cells[1].querySelector('small').textContent='Read-only quotes from FYERS';}if(cells[2]){cells[2].querySelector('b').textContent=dq.status||'DEGRADED';cells[2].querySelector('small').textContent=dq.reason||'Awaiting FYERS quote validation';}}
  $('#symbol').innerHTML=(d.quotes||[]).map(q=>'<option value="'+esc(q.symbol)+'">'+esc(q.symbol)+'</option>').join('');
- await Promise.all([loadExperiments(),loadGates()]);}catch(e){toast('Dashboard refresh failed: '+e.message)}}
+ await Promise.all([loadExperiments(),loadGates(),loadAnalytics()]);}catch(e){toast('Dashboard refresh failed: '+e.message)}}
 $('#enter').onclick=async()=>{try{const r=await api('/paper/positions',{method:'POST',body:JSON.stringify({symbol:$('#symbol').value,side:$('#side').value,quantity:Number($('#qty').value),stop_loss:$('#stop').value,target_price:$('#target').value})});toast('Paper fill recorded at '+money(r.entry_price));await load()}catch(e){toast(e.message)}};
 $('#experiment-form').onsubmit=async e=>{e.preventDefault();try{const r=await api('/experiments',{method:'POST',body:JSON.stringify({hypothesis:$('#hypothesis').value,parameters:{proposal:true,min_signal_score:75,max_positions:2},development_period:$('#period').value,experiment_count:Number($('#count').value)})});toast('Research proposal registered: '+r.experiment_id);$('#hypothesis').value='';await loadExperiments()}catch(err){toast(err.message)}};
 $('#kill').onclick=async()=>{if(confirm('Freeze new paper entries? This action is recorded in the local audit journal.'))try{await api('/kill-switch',{method:'POST'});toast('Paper entry kill switch enabled. Reset is intentionally unavailable.')}catch(e){toast(e.message)}};
