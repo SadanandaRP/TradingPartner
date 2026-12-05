@@ -97,7 +97,7 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
     from core.time_utils import normalize_epoch_seconds
     observed=set(str(day) for day in sessions)
     selected=list(expected_sessions[-20:]) if expected_sessions is not None else list(sessions[-20:])
-    if len(selected)<20 or len(set(selected))!=20 or selected!=sorted(selected):
+    if len(selected)<20 or len(set(selected))!=20 or (expected_sessions is not None and selected!=sorted(selected)):
         return {"valid":False,"reason":"INVALID_OR_INSUFFICIENT_EXPECTED_SESSIONS","sessions":selected}
     missing_sessions=[day for day in selected if day not in observed]
     rejected={};timestamp_errors={}
