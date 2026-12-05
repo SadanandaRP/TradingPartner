@@ -87,12 +87,15 @@ def quality_report(quotes: list[dict] | None = None) -> dict:
     connected = get_fyers_client() is not None
     rows = quotes or []
     valid = sum(1 for row in rows if row.get("quote_valid"))
-    complete = bool(rows) and valid == len(rows)
+    expected = len(WATCHLIST)
+    complete = bool(rows) and len(rows) == expected and valid == len(rows)
     return {
         "status": "OK" if complete else "DEGRADED",
         "source": "FYERS" if connected else "DISCONNECTED",
         "provider": "FYERS",
+        "symbols_expected": expected,
         "symbols_received": len(rows),
+        "missing_symbols": max(0, expected - len(rows)),
         "valid_two_sided_quotes": valid,
         "missing_or_invalid_quotes": len(rows) - valid,
         "timestamp": datetime.now(timezone.utc).isoformat(),
