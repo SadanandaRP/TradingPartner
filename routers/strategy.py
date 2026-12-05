@@ -208,7 +208,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         try:
             m5=ctx["m5"]
             m15=_completed(fetch_history(symbol,"15",30),15,now)
-            today=[x for x in m5 if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()==local.date()]
+            today=[x for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date()==local.date()]
             completed_days=sorted({epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat() for x in m5
                 if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()})
             counts={}
