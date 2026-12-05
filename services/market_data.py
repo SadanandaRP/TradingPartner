@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Iterable
 
 from services.fyers_connection import get_fyers_client
+from core.time_utils import require_aware
 
 WATCHLIST = {
     "RELIANCE": "NSE:RELIANCE-EQ", "HDFCBANK": "NSE:HDFCBANK-EQ",
