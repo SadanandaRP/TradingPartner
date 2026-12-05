@@ -11,7 +11,7 @@ def _date(row):
     return datetime.fromtimestamp(int(ts),timezone.utc).date().isoformat()
 
 def chronological_validation(trades,*,folds=3,holdout_fraction=".20",embargo_trades=5):
-    rows=sorted(trades,key=lambda x:int(x["timestamp"]) if str(x["timestamp"]).isdigit() else str(x["timestamp"]))
+    rows=sorted(trades,key=lambda x:(0,int(x["timestamp"])) if str(x["timestamp"]).isdigit() else (1,str(x["timestamp"])))
     if len(rows)<60:return {"status":"INSUFFICIENT_SAMPLE","trades":len(rows),"minimum_required":60}
     holdout_n=max(30,int(len(rows)*dec(holdout_fraction)))
     development=rows[:-holdout_n];holdout=rows[-holdout_n:]
