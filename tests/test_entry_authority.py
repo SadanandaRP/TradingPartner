@@ -7,7 +7,9 @@ from recovery.kill_switch import activate
 
 @pytest.fixture
 def isolated_db(tmp_path,monkeypatch):
+    import services.clock_health as clock_health
     monkeypatch.setattr(database,"settings",SimpleNamespace(database_path=str(tmp_path/"authority.db")))
+    monkeypatch.setattr(clock_health,"get_clock_health",lambda:{"status":"VALID"})
     initialize_database()
 
 def valid_quote():
@@ -71,6 +73,7 @@ def test_final_authority_rechecks_exchange_calendar_and_ist_entry_window(isolate
     allowed=authorize_paper_entry(**kwargs,now=inside)
     blocked=authorize_paper_entry(**kwargs,now=outside)
     assert allowed["gates"]["exchange_session"]["passed"] is True
+    assert allowed["gates"]["clock_sync"]["passed"] is True
     assert blocked["gates"]["exchange_session"]["passed"] is False
 
 def test_final_authority_blocks_verified_nse_holiday(isolated_db,monkeypatch):
