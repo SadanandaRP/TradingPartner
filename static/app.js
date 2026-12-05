@@ -190,6 +190,7 @@ async function runOpportunityScan(){
    const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');
    return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip '+(x.status==='SIGNAL'?'':'amber')+'">'+esc(x.status||'—')+'</span></td><td>'+esc(x.side||'—')+'</td><td>'+ (x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'No additional explanation recorded')+'</td></tr>';
   }).join(''):'<tr><td colspan="5">No candidate signals returned. Scanner status: '+esc(r.status||'UNKNOWN')+(r.reason?' · '+esc(r.reason):'')+'</td></tr>';
+  await loadAnalytics();
  }catch(e){summary.textContent='Scan unavailable: '+e.message;host.innerHTML='<tr><td colspan="5">No scan results. Check FYERS connection, market session and scanner prerequisites.</td></tr>'}
  finally{btn.disabled=false;btn.textContent='Run FYERS scan'}
 }
