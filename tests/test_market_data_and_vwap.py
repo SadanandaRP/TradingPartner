@@ -185,3 +185,36 @@ def test_fetch_live_quotes_with_depth_does_not_skip_one_sided_quote(monkeypatch)
     assert calls == ["NSE:RELIANCE-EQ"]
     assert rows[0]["bid"] == 100.0
     assert rows[0]["quote_valid"] is True
+
+
+def test_stale_depth_is_displayable_but_never_entry_eligible(monkeypatch):
+    import services.market_data as market_data
+
+    now = int(datetime.now(timezone.utc).timestamp())
+    stale_ltt = now - 3600
+    class FakeFyers:
+        def depth(self, data):
+            return {"s": "ok", "d": {data["symbol"]: {
+                "bids": [{"price": 100.00, "volume": 500, "ord": 5}],
+                "ask": [{"price": 100.05, "volume": 600, "ord": 4}],
+                "ltt": stale_ltt, "ltp": 100.02, "v": 12000,
+            }}, "message": ""}
+
+    monkeypatch.setattr(market_data, "get_fyers_client", lambda: FakeFyers())
+    depth = market_data.fetch_live_depth("RELIANCE")
+    assert depth["depth_valid"] is True
+    assert depth["depth_fresh"] is False
+    assert depth["depth_timestamp_status"] == "STALE"
+    quote = {
+        "symbol": "RELIANCE", "fyers_symbol": "NSE:RELIANCE-EQ",
+        "bid": None, "ask": None, "ltp": None, "volume": 0,
+        "response_received_at": now, "snapshot_received_at": now,
+    }
+    result = market_data.attach_market_depth(quote, depth)
+    assert result["bid"] == 100.0
+    assert result["ask"] == 100.05
+    assert result["spread_pct"] is not None
+    assert result["quote_valid"] is False
+    assert result["entry_eligible"] is False
+    assert "STALE_QUOTE" in result["quality_reasons"]
+    assert result["depth_timestamp_status"] == "STALE"
