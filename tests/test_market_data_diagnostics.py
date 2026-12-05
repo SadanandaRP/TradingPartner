@@ -174,15 +174,19 @@ def test_depth_ltt_is_authoritative_for_quote_freshness(monkeypatch):
                 "ask":[{"price":100.05,"volume":40}],
                 "ltt":now-60}}}
     monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
-    # The preceding malformed-depth test intentionally caches its provider error.
-    # Clear it so this test exercises the stale-LTT response below.
     with market_data._DEPTH_CACHE_LOCK:
         market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ",None)
     quote=market_data.fetch_live_quotes(["RELIANCE"])[0]
-    # Adapter rejects stale depth before it can be attached to a quote.
-    import pytest
-    with pytest.raises(market_data.MarketDataUnavailable,match="stale last-trade"):
-        market_data.fetch_live_depth("RELIANCE")
+    # Structurally valid stale depth remains displayable, but LTT—not Quotes.tt—
+    # controls freshness and therefore entry eligibility.
+    depth=market_data.fetch_live_depth("RELIANCE")
+    assert depth["depth_valid"] is True
+    assert depth["last_trade_fresh"] is False
+    assert depth["depth_timestamp_status"]=="STALE"
+    enriched=market_data.attach_market_depth(quote,depth)
+    assert enriched["last_trade_timestamp"]==now-60
+    assert enriched["quote_valid"] is False
+    assert enriched["entry_eligible"] is False
     assert quote["last_trade_timestamp"] is None
 
 
@@ -199,6 +203,8 @@ def test_quote_batch_depth_enrichment_verifies_freshness_without_using_tt(monkey
                 "bids":[{"price":100.0,"volume":50}],
                 "ask":[{"price":100.05,"volume":40}],"ltt":now}}}
     monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    with market_data._DEPTH_CACHE_LOCK:
+        market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ",None)
     rows=market_data.fetch_live_quotes_with_depth(["RELIANCE"])
     assert rows[0]["quote_valid"] is True
     assert rows[0]["entry_eligible"] is True
