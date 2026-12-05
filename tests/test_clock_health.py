@@ -195,8 +195,13 @@ def test_ntp_round_trip_timer_starts_after_socket_connection(monkeypatch):
     fake_socket = _FakeNtpSocket(connect_callback=lambda: connected.append(True))
     monotonic_values = iter((10.0, 10.040))
     wall_values = iter((1000.0, 1000.040))
+
+    def monotonic_after_connect():
+        assert connected, "RTT timer must not start before socket connection"
+        return next(monotonic_values)
+
     monkeypatch.setattr(clock_health.socket, "socket", lambda *args: fake_socket)
-    monkeypatch.setattr(clock_health.time, "monotonic", lambda: next(monotonic_values))
+    monkeypatch.setattr(clock_health.time, "monotonic", monotonic_after_connect)
     monkeypatch.setattr(clock_health.time, "time", lambda: next(wall_values))
 
     _, delay, _, _ = clock_health._query_ntp("time.google.com")
