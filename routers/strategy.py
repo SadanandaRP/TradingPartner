@@ -242,8 +242,10 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             available_cash=max(Decimal("0"),equity-committed)
             daily_risk=daily_paper_stats()
             risk_pct=".25" if daily_risk.get("losing_trades",0)>=2 else ".50"
+            bar_volume=Decimal(str(signal.get("trigger_bar_volume") or "0"))
+            if bar_volume<=0:raise ValueError("MISSING_COMPLETED_5M_BAR_VOLUME_PARTICIPATION_BLOCK")
             sized=size_position(equity,entry,stop,risk_pct=risk_pct,available_funds=available_cash,
-                margin_per_share=entry,participation_cap="2",volume=q.get("volume") or 0)
+                margin_per_share=entry,participation_cap="2",volume=bar_volume)
             qty=min(1000,int(sized["quantity"]))
             if qty<1:raise ValueError("QUANTITY_ZERO_AFTER_CASH_AND_RISK_CAPS")
             current_positions=positions()
