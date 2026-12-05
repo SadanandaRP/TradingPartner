@@ -20,7 +20,18 @@ def _check(name: str, passed: bool, detail: str) -> dict:
     return {"name": name, "status": "PASS" if passed else "FAIL", "detail": detail}
 
 
+def _ensure_project_root_on_path(root: Path) -> None:
+    """Make project packages importable when this file is run as a script."""
+    project_root = str(root.resolve())
+    if project_root not in sys.path:
+        sys.path.insert(0, project_root)
+
+
 def environment_checks(root: Path) -> list[dict]:
+    # Running `python scripts/paper_readiness.py` puts scripts/, not the
+    # repository root, at sys.path[0]. Add the root before importing core.
+    _ensure_project_root_on_path(root)
+
     # Load local settings without printing or serializing credentials.
     try:
         from dotenv import load_dotenv
