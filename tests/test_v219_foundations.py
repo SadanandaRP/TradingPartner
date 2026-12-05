@@ -43,7 +43,7 @@ def test_health_never_increases_risk():
 
 def test_portfolio_liquidity_missing_depth_fails_closed():
     result=portfolio_liquidity_check([{"symbol":"NSE:ABC","quantity":100,
-      "exit_depth_quantity":None,"observed_5m_volume":1000}],stressed_spread_bps="20")
+      "exit_depth_quantity":None,"observed_5m_volume":1000}],observed_spread_bps="10")
     assert result["status"]=="FAIL" and not result["entries_allowed"]
 
 def test_kill_switch_requires_reconciliation_for_recovery():
