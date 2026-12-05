@@ -8,6 +8,7 @@ from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetc
 from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime
 from services.scanner import rank_candidates
+from services.exchange_calendar import load_nse_holidays
 
 router=APIRouter()
 IST=ZoneInfo("Asia/Kolkata")
@@ -30,24 +31,30 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     unknown=[x for x in requested if x not in WATCHLIST]
     if unknown:raise HTTPException(400,{"message":"Symbols must belong to the configured 25-stock universe.","unknown":unknown})
     now=datetime.now(timezone.utc);local=now.astimezone(IST);policy=session_policy(now)
-    if not is_nse_trading_day(local.date()):
+    calendar=load_nse_holidays()
+    if not calendar["available"]:
+        return {"status":"BLOCKED","reason":calendar["reason"],"entry_authorized":False,"signals":[]}
+    if not is_nse_trading_day(local.date(),calendar["holidays"]):
         return {"status":"BLOCKED","reason":"NOT_A_TRADING_DAY","source":"FYERS","signals":[]}
     if not policy["new_entries_allowed_by_clock"]:
         return {"status":"OBSERVE_ONLY","reason":policy["activity"],"source":"FYERS","signals":[]}
     try:
         index5=_completed(fetch_history("NSE:NIFTY50-INDEX","5",20),5,now)
         index15=_completed(fetch_history("NSE:NIFTY50-INDEX","15",30),15,now)
-        vix_daily=fetch_history("NSE:INDIAVIX-INDEX","D",30)
-        if len(vix_daily)<2:raise ValueError("India VIX daily history unavailable.")
-        vix_value=vix_daily[-1]["close"]
+        vix_quote=fetch_live_quotes(["NSE:INDIAVIX-INDEX"])
+        if not vix_quote or not vix_quote[0].get("ltp"):raise ValueError("Live India VIX quote unavailable.")
+        vix_value=vix_quote[0]["ltp"]
         quotes=fetch_live_quotes(requested)
         quote_map={q["symbol"]:q for q in quotes}
+        index_daily=fetch_history("NSE:NIFTY50-INDEX","D",45)
     except (MarketDataUnavailable,ValueError) as exc:
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
     daily_by_symbol={};breadth_up=breadth_down=0;preliminary=[]
     for symbol in requested:
         try:
-            daily=fetch_history(symbol,"D",45);daily_by_symbol[symbol]=daily
+            daily_raw=fetch_history(symbol,"D",45)
+            daily=[x for x in daily_raw if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()]
+            daily_by_symbol[symbol]=daily
             if len(daily)>=2:
                 if float(daily[-1]["close"])>float(daily[-2]["close"]):breadth_up+=1
                 elif float(daily[-1]["close"])<float(daily[-2]["close"]):breadth_down+=1
@@ -69,7 +76,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             avg_turnover=sum(float(x["close"])*float(x["volume"]) for x in daily[-20:])/20
             if not 150<=price<=3500 or avg_turnover<50000000 or spread>.08:continue
             if gap>max(3.5,2*adr_pct):continue
-            rs=relative_strength_score(daily,fetch_history("NSE:NIFTY50-INDEX","D",45))
+            index_completed=[x for x in index_daily if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()]
+            rs=relative_strength_score(daily,index_completed)
             liq=liquidity_score(daily,quote);adr=adr_score(daily)
             if rs is None or liq is None or adr is None:continue
             sector=SECTOR_MAP.get(symbol)
@@ -108,5 +116,5 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "breadth":{"advancers":breadth_up,"decliners":breadth_down},
       "universe_requested":len(requested),"universe_ranked":len(ranked),
       "sector_cap":5,"entry_authorized":False,"live_orders_enabled":False,
-      "margin_and_mis_leverage":"NOT_VERIFIED","signals":results,
+      "margin_and_mis_leverage":"NOT_VERIFIED","exchange_calendar":calendar["path"],"signals":results,
       "warning":"Scanner uses live FYERS data and point-in-time filters. It remains research-only until margin/leverage, holiday calendar, costs and validation gates are independently verified."}
