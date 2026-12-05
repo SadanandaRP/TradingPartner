@@ -9,7 +9,7 @@ from core.journal import verify_chain,append_event
 from services.market_data import fetch_live_quotes,quality_report,MarketDataUnavailable,canonical_symbol
 from services.fyers_connection import get_fyers_client
 from services.paper_broker import open_position,close_position,positions
-from services.paper_performance import paper_performance
+from services.paper_performance import paper_performance,is_strategy_analytics_trade
 from services.risk import assess_new_entry
 from services.governance import register_experiment,list_experiments,DEFAULT_PARAMETERS,canonical_hash
 from services.health import system_health
@@ -98,8 +98,10 @@ def strategy_analytics():
           "strategy_managed":bool(t.get("strategy_managed")),
           "score":float(entry.get("score") or 0) if entry else None,
           "module_scores":entry.get("module_scores",{}),"indicators":entry.get("indicators",{})})
+    strategy_trades=[t for t in enriched if is_strategy_analytics_trade(t)]
+    excluded_trades=[t for t in enriched if not is_strategy_analytics_trade(t)]
     modules=defaultdict(lambda:{"samples":0,"wins":0,"losses":0,"score_sum":0.0,"win_score_sum":0.0,"loss_score_sum":0.0})
-    for t in enriched:
+    for t in strategy_trades:
         for name,value in t["module_scores"].items():
             try: v=float(value)
             except (TypeError,ValueError): continue
@@ -115,25 +117,25 @@ def strategy_analytics():
           "win_rate":round(m["wins"]/(m["wins"]+m["losses"])*100,2) if m["wins"]+m["losses"] else None})
     def group_stats(key):
         groups=defaultdict(lambda:{"trades":0,"wins":0,"losses":0,"net_pnl":0.0})
-        for t in enriched:
+        for t in strategy_trades:
             g=groups[str(t.get(key) or "UNKNOWN")];g["trades"]+=1;g["net_pnl"]+=t["net_pnl"]
             if t["outcome"]=="WIN":g["wins"]+=1
             if t["outcome"]=="LOSS":g["losses"]+=1
         return [{"name":k,**v,"win_rate":round(v["wins"]/(v["wins"]+v["losses"])*100,2) if v["wins"]+v["losses"] else 0} for k,v in sorted(groups.items())]
-    winners=[t for t in enriched if t["outcome"]=="WIN"];losers=[t for t in enriched if t["outcome"]=="LOSS"]
+    winners=[t for t in strategy_trades if t["outcome"]=="WIN"];losers=[t for t in strategy_trades if t["outcome"]=="LOSS"]
     gross_wins=sum(t["net_pnl"] for t in winners);gross_losses=abs(sum(t["net_pnl"] for t in losers))
     net_total=sum(t["net_pnl"] for t in enriched)
-    return {"trade_count":len(enriched),"realized_net_pnl":round(net_total,2),
-      "expectancy_per_trade":round(net_total/len(enriched),2) if enriched else 0,
+    return {"trade_count":len(strategy_trades),"audit_trade_count":len(enriched),"excluded_trade_count":len(excluded_trades),"realized_net_pnl":round(net_total,2),
+      "expectancy_per_trade":round(net_total/len(strategy_trades),2) if strategy_trades else 0,
       "profit_factor":round(gross_wins/gross_losses,3) if gross_losses else (None if not gross_wins else "INF"),
       "average_win":round(gross_wins/len(winners),2) if winners else 0,
       "average_loss":round(-gross_losses/len(losers),2) if losers else 0,
-      "attributed_trade_count":sum(bool(t["module_scores"]) for t in enriched),
-      "unattributed_trade_count":sum(not bool(t["module_scores"]) for t in enriched),
-      "outcomes":{"wins":len(winners),"losses":len(losers),"breakeven":len(enriched)-len(winners)-len(losers)},
+      "attributed_trade_count":len(strategy_trades),
+      "unattributed_trade_count":len(excluded_trades),
+      "outcomes":{"wins":len(winners),"losses":len(losers),"breakeven":len(strategy_trades)-len(winners)-len(losers)},
       "modules":module_rows,"by_symbol":group_stats("symbol"),"by_direction":group_stats("side"),
-      "by_exit_reason":group_stats("exit_reason"),"trades":enriched[-100:],"scan_decisions":decisions[-100:],
-      "interpretation":"Module averages are descriptive associations from attributed paper trades, not proof of causation. Legacy/manual trades and decisions without persisted module scores are not attributed."}
+      "by_exit_reason":group_stats("exit_reason"),"trades":strategy_trades[-100:],"excluded_trades":excluded_trades[-100:],"scan_decisions":decisions[-100:],
+      "interpretation":"Strategy metrics include only strategy-managed trades with persisted module-score evidence. Manual, legacy, and TEST/DEMO trades are excluded from these metrics but retained in the audit history. Module averages are descriptive associations, not proof of causation."}
 
 @router.get('/paper/performance')
 def paper_performance_summary():return paper_performance()
