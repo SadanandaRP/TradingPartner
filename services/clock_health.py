@@ -57,21 +57,31 @@ def _query_ntp(host: str) -> tuple[float, float, float, float]:
     packet = bytearray(48)
     packet[0] = 0x23  # LI=0, VN=4, client mode
 
-    t1 = time.time()
-    t1_monotonic = time.monotonic()
-    ntp = t1 + NTP_EPOCH_DELTA
-    seconds = int(ntp)
-    fraction = int((ntp - seconds) * 2**32)
-    originate = struct.pack("!II", seconds, fraction)
-    packet[40:48] = originate
-
+    # Resolve/connect before starting the exchange timer: DNS and socket
+    # setup are not part of the NTP packet round trip.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(1.0)
         sock.connect((host, 123))
+
+        # Use a wall-clock epoch timestamp for the NTP packet, but monotonic
+        # time for elapsed duration so wall-clock slews do not distort RTT.
+        t1 = time.time()
+        ntp = t1 + NTP_EPOCH_DELTA
+        seconds = int(ntp)
+        fraction = int((ntp - seconds) * 2**32)
+        originate = struct.pack("!II", seconds, fraction)
+        packet[40:48] = originate
+        t1_monotonic = time.monotonic()
         sock.send(packet)
         response = sock.recv(512)
+        elapsed = time.monotonic() - t1_monotonic
+        wall_elapsed = time.time() - t1
 
-    elapsed = time.monotonic() - t1_monotonic
+    # A wall-clock step during the probe makes the epoch conversion ambiguous.
+    # Reject it rather than publishing an apparently precise offset.
+    if abs(wall_elapsed - elapsed) > MAX_OFFSET_SECONDS:
+        raise ValueError("System wall clock changed during NTP measurement")
+
     t4 = t1 + elapsed
 
     if len(response) < 48:
