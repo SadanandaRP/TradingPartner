@@ -201,7 +201,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
                 "symbol": display_symbol(symbol), "fyers_symbol": symbol,
                 "bid": None, "ask": None, "ltp": None, "spread_pct": None,
                 "volume": 0, "timestamp": None, "quote_age_seconds": None,
-                "snapshot_received_at": received_at, "snapshot_age_seconds": 0.0,
+                "snapshot_received_at": received_at, "snapshot_age_seconds": quote_age_seconds(received_at),
                 "last_trade_timestamp": None, "last_trade_age_seconds": None,
                 "quote_fresh": False, "quote_valid": False, "entry_eligible": False,
                 "quality_reasons": ["SYMBOL_MISSING_FROM_FYERS_RESPONSE"],
