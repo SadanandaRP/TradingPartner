@@ -163,7 +163,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             adr_floor=1.2 if float(vix_value)<11.5 else 1.5
             if not 150<=price<=3500 or avg_turnover<50000000 or spread>.08 or adr_pct<adr_floor:continue
             if gap>max(3.5,2*adr_pct):continue
-            index_completed=[x for x in index_daily if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()<local.date()]
+            index_completed=[x for x in index_daily if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
             rs=relative_strength_score(daily,index_completed)
             liq=liquidity_score(daily,quote);adr=adr_score(daily)
             if rs is None or liq is None or adr is None:continue
