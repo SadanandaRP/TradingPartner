@@ -105,12 +105,15 @@ def strategy_analytics():
         entry=entry_by_id.get(t["position_id"],{});exit_event=exit_by_id.get(t["position_id"],{})
         try: pnl=float(t.get("net_pnl") or 0)
         except (TypeError,ValueError): pnl=0.0
-        enriched.append({"position_id":t["position_id"],"symbol":t["symbol"],"side":t["side"],
+        trade_row={"position_id":t["position_id"],"symbol":t["symbol"],"side":t["side"],
           "net_pnl":pnl,"outcome":"WIN" if pnl>0 else "LOSS" if pnl<0 else "BREAKEVEN",
           "exit_reason":exit_event.get("reason","UNKNOWN_OR_LEGACY"),
           "strategy_managed":bool(t.get("strategy_managed")),
+          "opened_at":t.get("opened_at"),"closed_at":t.get("closed_at"),
           "score":float(entry.get("score") or 0) if entry else None,
-          "module_scores":entry.get("module_scores",{}),"indicators":entry.get("indicators",{})})
+          "module_scores":entry.get("module_scores",{}),"indicators":entry.get("indicators",{})}
+        trade_row["trade_class"]="TEST/DEMO" if is_test_or_demo_trade(trade_row) else ("STRATEGY" if is_strategy_analytics_trade(trade_row) else "MANUAL / LEGACY")
+        enriched.append(trade_row)
     strategy_trades=[t for t in enriched if is_strategy_analytics_trade(t)]
     excluded_trades=[t for t in enriched if not is_strategy_analytics_trade(t)]
     modules=defaultdict(lambda:{"samples":0,"wins":0,"losses":0,"score_sum":0.0,"win_score_sum":0.0,"loss_score_sum":0.0})
