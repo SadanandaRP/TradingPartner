@@ -47,7 +47,8 @@ def market_intelligence_snapshot(moment:datetime|None=None,*,use_cache:bool=True
                 # session/calendar state across an entry-window boundary.
                 refreshed={**cached,"market_session":session,"entry_authorized":False}
                 regime={**cached.get("regime",{})}
-                if (not session.get("market_open") or not session.get("calendar_verified")\n                        or not session.get("entry_window_allowed_by_clock")):
+                if (not session.get("market_open") or not session.get("calendar_verified")
+                        or not session.get("entry_window_allowed_by_clock")):
                     regime["entries_allowed"]=False
                     regime["is_current"]=False
                 refreshed["regime"]=regime
