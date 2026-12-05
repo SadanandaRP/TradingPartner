@@ -355,8 +355,6 @@ def attach_market_depth(quote: dict, depth: dict) -> dict:
     rejection_reasons = list(check["entry_rejection_reasons"])
     if not response_fresh:
         rejection_reasons.append("STALE_OR_INVALID_QUOTES_RESPONSE")
-    if price_changed:
-        rejection_reasons.append("QUOTE_DEPTH_PRICE_CHANGED_BETWEEN_REQUESTS")
     quote_valid = bool(check["quote_valid"] and response_fresh)
     return {
         **quote,
@@ -379,6 +377,7 @@ def attach_market_depth(quote: dict, depth: dict) -> dict:
         "depth_request_latency_seconds": depth.get("request_latency_seconds"),
         "depth_source": "FYERS_DEPTH", "depth_valid": True,
         "quote_depth_price_changed": price_changed,
+        "diagnostic_reasons": (["QUOTE_DEPTH_PRICE_CHANGED_BETWEEN_REQUESTS"] if price_changed else []),
         "entry_eligible": bool(quote_valid and check["entry_eligible"]),
         "quality_reasons": list(check["quality_reasons"]),
         "entry_rejection_reasons": list(dict.fromkeys(rejection_reasons)),
