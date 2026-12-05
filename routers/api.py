@@ -72,6 +72,62 @@ def paper_trade_monitor():
  source='FYERS' if get_fyers_client() is not None else 'DISCONNECTED'
  return {'source':source,'data_access':'READ_ONLY','refresh_interval_seconds':5,'positions':result,'unavailable_positions':unavailable,'management_actions':management_actions}
 
+@router.get('/analytics')
+def strategy_analytics():
+    """Explain realized outcomes using persisted strategy-entry and exit journal events."""
+    from collections import defaultdict
+    with connect() as db:
+        trades=[dict(r) for r in db.execute("SELECT * FROM positions WHERE status='CLOSED' ORDER BY closed_at")]
+        events=[dict(r) for r in db.execute("SELECT event_type,payload,created_at FROM journal WHERE event_type IN ('STRATEGY_PAPER_ENTRY','PAPER_POSITION_CLOSED','STRATEGY_SCAN_DECISION') ORDER BY seq")]
+    entry_by_id={};exit_by_id={};decisions=[]
+    for ev in events:
+        try: payload=json.loads(ev["payload"])
+        except (TypeError,ValueError): continue
+        pid=payload.get("position_id")
+        if ev["event_type"]=="STRATEGY_PAPER_ENTRY" and pid: entry_by_id[pid]=payload
+        elif ev["event_type"]=="PAPER_POSITION_CLOSED" and pid: exit_by_id[pid]=payload
+        elif ev["event_type"]=="STRATEGY_SCAN_DECISION": decisions.append(payload)
+    enriched=[]
+    for t in trades:
+        entry=entry_by_id.get(t["position_id"],{});exit_event=exit_by_id.get(t["position_id"],{})
+        try: pnl=float(t.get("net_pnl") or 0)
+        except (TypeError,ValueError): pnl=0.0
+        enriched.append({"position_id":t["position_id"],"symbol":t["symbol"],"side":t["side"],
+          "net_pnl":pnl,"outcome":"WIN" if pnl>0 else "LOSS" if pnl<0 else "BREAKEVEN",
+          "exit_reason":exit_event.get("reason","UNKNOWN_OR_LEGACY"),
+          "strategy_managed":bool(t.get("strategy_managed")),
+          "score":float(entry.get("score") or 0) if entry else None,
+          "module_scores":entry.get("module_scores",{}),"indicators":entry.get("indicators",{})})
+    modules=defaultdict(lambda:{"samples":0,"wins":0,"losses":0,"score_sum":0.0,"win_score_sum":0.0,"loss_score_sum":0.0})
+    for t in enriched:
+        for name,value in t["module_scores"].items():
+            try: v=float(value)
+            except (TypeError,ValueError): continue
+            m=modules[name];m["samples"]+=1;m["score_sum"]+=v
+            if t["outcome"]=="WIN":m["wins"]+=1;m["win_score_sum"]+=v
+            elif t["outcome"]=="LOSS":m["losses"]+=1;m["loss_score_sum"]+=v
+    module_rows=[]
+    for name,m in sorted(modules.items()):
+        module_rows.append({"module":name,"samples":m["samples"],"wins":m["wins"],"losses":m["losses"],
+          "average_score":round(m["score_sum"]/m["samples"],2) if m["samples"] else 0,
+          "average_score_winners":round(m["win_score_sum"]/m["wins"],2) if m["wins"] else None,
+          "average_score_losers":round(m["loss_score_sum"]/m["losses"],2) if m["losses"] else None,
+          "win_rate":round(m["wins"]/(m["wins"]+m["losses"])*100,2) if m["wins"]+m["losses"] else None})
+    def group_stats(key):
+        groups=defaultdict(lambda:{"trades":0,"wins":0,"losses":0,"net_pnl":0.0})
+        for t in enriched:
+            g=groups[str(t.get(key) or "UNKNOWN")];g["trades"]+=1;g["net_pnl"]+=t["net_pnl"]
+            if t["outcome"]=="WIN":g["wins"]+=1
+            if t["outcome"]=="LOSS":g["losses"]+=1
+        return [{"name":k,**v,"win_rate":round(v["wins"]/(v["wins"]+v["losses"])*100,2) if v["wins"]+v["losses"] else 0} for k,v in sorted(groups.items())]
+    winners=[t for t in enriched if t["outcome"]=="WIN"];losers=[t for t in enriched if t["outcome"]=="LOSS"]
+    return {"trade_count":len(enriched),"attributed_trade_count":sum(bool(t["module_scores"]) for t in enriched),
+      "unattributed_trade_count":sum(not bool(t["module_scores"]) for t in enriched),
+      "outcomes":{"wins":len(winners),"losses":len(losers),"breakeven":len(enriched)-len(winners)-len(losers)},
+      "modules":module_rows,"by_symbol":group_stats("symbol"),"by_direction":group_stats("side"),
+      "by_exit_reason":group_stats("exit_reason"),"trades":enriched[-100:],"scan_decisions":decisions[-100:],
+      "interpretation":"Module averages are descriptive associations from attributed paper trades, not proof of causation. Legacy/manual trades and decisions without persisted module scores are not attributed."}
+
 @router.get('/paper/performance')
 def paper_performance_summary():return paper_performance()
 @router.get('/quotes')
