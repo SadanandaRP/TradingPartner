@@ -36,7 +36,8 @@ def daily_paper_stats(now=None):
       "session_date":current.date().isoformat()}
 
 def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None,
-                     symbol=None,sector=None,liquidity_positions=None,observed_spread_bps=None):
+                     symbol=None,sector=None,liquidity_positions=None,observed_spread_bps=None,
+                     correlation_matrix=None):
     if equity is not None:eq=_decimal(equity,"equity")
     else:
         try:eq=_decimal(paper_performance()["balance"],"equity")
@@ -60,7 +61,8 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
                     _decimal(position["quantity"],"position_quantity"))})
         book.append({"symbol":str(symbol),"sector":sector or SECTOR_MAP.get(str(symbol),"UNKNOWN"),
             "side":side,"notional":str(e*q)})
-        concentration=assess_concentration(book,portfolio_equity=str(eq))
+        concentration=assess_concentration(book,portfolio_equity=str(eq),
+            correlation_matrix=correlation_matrix)
         if not concentration["entries_allowed"]:reasons.append("PORTFOLIO_CONCENTRATION_OR_CORRELATION")
     liquidity=None
     if symbol:
