@@ -257,7 +257,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
     closes=[dec(c["close"]) for c in candles_5m];e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20)
     adx15=adx(candles_15m,14)
     i=len(candles_5m)-1
-    if None in (e20[i],a14[i],vw[i],rv[i],rsi14[i]) or not trend_ema or trend_ema[-1] is None or not adx15 or adx15[-1] is None:
+    if None in (e20[i],a14[i],vw[i],rv[i]) or not adx15 or adx15[-1] is None:
         return {"symbol":symbol,"status":"REJECTED","reason":"INDICATOR_WARMUP"}
     if adx15[-1]<D(18):
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_BELOW_18"}
