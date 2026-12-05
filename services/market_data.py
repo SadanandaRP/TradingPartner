@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import math
 import time
+import threading
+from collections import deque
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Iterable
@@ -18,7 +20,7 @@ WATCHLIST = {
     "KOTAKBANK": "NSE:KOTAKBANK-EQ", "INDUSINDBK": "NSE:INDUSINDBK-EQ",
     "BAJFINANCE": "NSE:BAJFINANCE-EQ", "BAJAJFINSV": "NSE:BAJAJFINSV-EQ",
     "SHRIRAMFIN": "NSE:SHRIRAMFIN-EQ", "MARUTI": "NSE:MARUTI-EQ",
-    "M&M": "NSE:M&M-EQ", "TATAMOTORS": "NSE:TATAMOTORS-EQ",
+    "M&M": "NSE:M&M-EQ", "TMPV": "NSE:TMPV-EQ", "TMCV": "NSE:TMCV-EQ",
     "SUNPHARMA": "NSE:SUNPHARMA-EQ", "DRREDDY": "NSE:DRREDDY-EQ",
     "CIPLA": "NSE:CIPLA-EQ", "HCLTECH": "NSE:HCLTECH-EQ",
     "WIPRO": "NSE:WIPRO-EQ", "BEL": "NSE:BEL-EQ", "HAL": "NSE:HAL-EQ",
@@ -29,7 +31,7 @@ SECTOR_MAP = {
     "AXISBANK":"BANKS","KOTAKBANK":"BANKS","INDUSINDBK":"BANKS",
     "BAJFINANCE":"FINANCE","BAJAJFINSV":"FINANCE","SHRIRAMFIN":"FINANCE",
     "LT":"INDUSTRIALS","BEL":"INDUSTRIALS","HAL":"INDUSTRIALS",
-    "MARUTI":"AUTOMOBILES","M&M":"AUTOMOBILES","TATAMOTORS":"AUTOMOBILES",
+    "MARUTI":"AUTOMOBILES","M&M":"AUTOMOBILES","TMPV":"AUTOMOBILES","TMCV":"AUTOMOBILES",
     "SUNPHARMA":"PHARMA","DRREDDY":"PHARMA","CIPLA":"PHARMA",
     "TCS":"IT","INFY":"IT","HCLTECH":"IT","WIPRO":"IT",
     "BHARTIARTL":"TELECOM","ITC":"FMCG",
@@ -38,6 +40,34 @@ SECTOR_MAP = {
 MAX_QUOTE_AGE_SECONDS = 15
 MAX_FUTURE_CLOCK_SKEW_SECONDS = 0.0
 MAX_ENTRY_SPREAD_PCT = 0.08
+
+# FYERS Standard Data API: 5 requests/second and 50 requests/minute.
+_DEPTH_RATE_LOCK = threading.Lock()
+_DEPTH_REQUEST_TIMES = deque()
+_DEPTH_MIN_INTERVAL_SECONDS = 0.205
+_DEPTH_WINDOW_SECONDS = 60.0
+_DEPTH_MAX_PER_MINUTE = 48
+_DEPTH_MAX_PER_SECOND = 4
+
+def _wait_for_depth_rate_slot() -> None:
+    """Serialize depth calls under conservative Standard-plan limits."""
+    while True:
+        with _DEPTH_RATE_LOCK:
+            now = time.monotonic()
+            while _DEPTH_REQUEST_TIMES and now - _DEPTH_REQUEST_TIMES[0] >= _DEPTH_WINDOW_SECONDS:
+                _DEPTH_REQUEST_TIMES.popleft()
+            recent_second = [t for t in _DEPTH_REQUEST_TIMES if now - t < 1.0]
+            wait_for = 0.0
+            if len(recent_second) >= _DEPTH_MAX_PER_SECOND:
+                wait_for = max(wait_for, 1.0 - (now - recent_second[0]) + 0.01)
+            if len(_DEPTH_REQUEST_TIMES) >= _DEPTH_MAX_PER_MINUTE:
+                wait_for = max(wait_for, _DEPTH_WINDOW_SECONDS - (now - _DEPTH_REQUEST_TIMES[0]) + 0.01)
+            if _DEPTH_REQUEST_TIMES:
+                wait_for = max(wait_for, _DEPTH_MIN_INTERVAL_SECONDS - (now - _DEPTH_REQUEST_TIMES[-1]))
+            if wait_for <= 0:
+                _DEPTH_REQUEST_TIMES.append(now)
+                return
+        time.sleep(wait_for)
 
 class MarketDataUnavailable(RuntimeError):
     pass
@@ -157,8 +187,8 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     requested = list(dict.fromkeys(canonical_symbol(s) for s in (symbols or WATCHLIST.keys())))
     if not requested:
         return []
-    if len(requested) > 25:
-        raise ValueError("A maximum of 25 symbols can be requested.")
+    if len(requested) > 50:
+        raise ValueError("A maximum of 50 symbols can be requested by the FYERS Standard Quotes API.")
     request_started_at = datetime.now(timezone.utc).timestamp()
     request_started_monotonic = time.monotonic()
     try:
@@ -239,6 +269,7 @@ def fetch_live_depth(symbol: str) -> dict:
     if client is None:
         raise MarketDataUnavailable("FYERS is disconnected; market depth is unavailable.")
     requested=canonical_symbol(symbol)
+    _wait_for_depth_rate_slot()
     started=time.monotonic()
     received_at=datetime.now(timezone.utc).timestamp()
     try:
@@ -280,16 +311,21 @@ def fetch_live_depth(symbol: str) -> dict:
                 qty=level.get("volume")
                 if isinstance(qty,bool):raise ValueError()
                 qty_decimal=Decimal(str(qty))
-                if not qty_decimal.is_finite() or qty_decimal<0 or qty_decimal!=qty_decimal.to_integral_value():
+                if not price.is_finite() or price<0 or not qty_decimal.is_finite() or qty_decimal<0 or qty_decimal!=qty_decimal.to_integral_value():
                     raise ValueError()
                 quantity=int(qty_decimal)
             except (InvalidOperation,TypeError,ValueError,OverflowError):
                 raise MarketDataUnavailable("FYERS depth contains invalid "+name+" price or quantity.")
-            if not price.is_finite() or price<=0 or quantity<0:
-                raise MarketDataUnavailable("FYERS depth contains non-positive or non-finite "+name+" data.")
+            # Empty FYERS book slots are not executable liquidity.
+            if price<=0 or quantity<=0:
+                continue
             parsed.append({"price":price,"volume":quantity})
+        if not parsed:
+            raise MarketDataUnavailable("FYERS depth has no positive-price, positive-quantity "+name+" levels.")
         return parsed
     bid_levels=levels(bids,"bid");ask_levels=levels(asks,"ask")
+    bid_levels.sort(key=lambda x:x["price"],reverse=True)
+    ask_levels.sort(key=lambda x:x["price"])
     best_bid=max(x["price"] for x in bid_levels)
     best_ask=min(x["price"] for x in ask_levels)
     bid_qty=sum(x["volume"] for x in bid_levels)
