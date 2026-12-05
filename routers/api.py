@@ -9,7 +9,7 @@ from core.journal import verify_chain,append_event,append_event_in_transaction
 from core.time_utils import parse_utc_datetime
 from recovery.kill_switch import activate
 from services.scanner import load_instrument_tick_sizes
-from services.market_data import fetch_live_quotes,quality_report,MarketDataUnavailable,canonical_symbol,display_symbol
+from services.market_data import fetch_live_quotes,quality_report,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP
 from services.fyers_connection import get_fyers_client
 from services.paper_broker import open_position,close_position,positions
 from services.paper_performance import paper_performance,is_strategy_analytics_trade
@@ -196,7 +196,7 @@ def create_position(req:Trade):
    if not is_tick_aligned(str(value),tick):raise ValueError(f"{field} is not aligned to tick size {tick}")
  except ValueError as exc:raise HTTPException(400,str(exc))
  session_date=authority["gates"]["exchange_session"]["session_date"]
- session_key=f"manual_entry:{session_date}:{symbol_key}"
+ session_key=f"paper_entry:{session_date}:{symbol_key}"
  try:return open_position(q['symbol'],side,req.quantity,str(q['bid']),str(q['ask']),req.stop_loss,req.target_price,
      strategy_managed=False,session_key=session_key)
  except Exception as e:raise HTTPException(400,str(e))
