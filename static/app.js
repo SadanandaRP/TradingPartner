@@ -125,8 +125,9 @@ function renderMarketWatch(d){
   const quoteLabel=valid?'QUOTE VALID':(q.bid!=null&&q.ask!=null?'UNVERIFIED · LTT REQUIRED':'QUOTE INCOMPLETE');
   const depthLabel=depth==='NOT_CHECKED'?'DEPTH NOT CHECKED':(q.depth_valid?'L2 DEPTH VALID':'DEPTH UNAVAILABLE');
   const quality=(valid?'':'red');
-  return '<tr><td><b>'+esc(q.symbol||'—')+'</b><small>'+esc(q.fyers_symbol||'')+'</small></td><td>'+quoteValue(q.bid)+'</td><td>'+quoteValue(q.ask)+'</td><td>'+(q.spread_pct==null?'—':esc(q.spread_pct)+'%')+'</td><td>'+(q.score==null?'Awaiting validated inputs':esc(q.score))+'</td><td title="'+esc(reasons.join(', ')||'Quote checks passed')+'"><span class="status-chip '+quality+'">'+quoteLabel+'</span> <span class="status-chip amber">'+depthLabel+'</span> <span class="status-chip amber">'+(entry?'ENTRY QUALITY OK':'ENTRY BLOCKED')+'</span><small>'+esc(age)+' · '+esc(responseAge)+(reasons.length?' · '+esc(reasons.join(', ')):'')+(q.depth_error?' · DEPTH ERROR: '+esc(q.depth_error):'')+'</small></td></tr>';
- }).join('')||'<tr><td colspan="6">No FYERS quote rows returned. Check the FYERS connection and Market Data permission; no demo prices are substituted.</td></tr>';
+  const ltp=q.lp??q.ltp??q.last_price??null;
+  return '<tr><td><b>'+esc(q.symbol||'—')+'</b><small>'+esc(q.fyers_symbol||'')+'</small></td><td>'+quoteValue(ltp)+'</td><td>'+quoteValue(q.bid)+'</td><td>'+quoteValue(q.ask)+'</td><td>'+(q.spread_pct==null?'—':esc(q.spread_pct)+'%')+'</td><td>'+(q.score==null?'Awaiting validated inputs':esc(q.score))+'</td><td title="'+esc(reasons.join(', ')||'Quote checks passed')+'"><span class="status-chip '+quality+'">'+quoteLabel+'</span> <span class="status-chip amber">'+depthLabel+'</span> <span class="status-chip amber">'+(entry?'ENTRY QUALITY OK':'ENTRY BLOCKED')+'</span><small>'+esc(age)+' · '+esc(responseAge)+' · LTP is informational; trade time is not verified'+(reasons.length?' · '+esc(reasons.join(', ')):'')+(q.depth_error?' · DEPTH ERROR: '+esc(q.depth_error):'')+'</small></td></tr>';
+ }).join('')||'<tr><td colspan="7">No FYERS quote rows returned. Check the FYERS connection and Market Data permission; no demo prices are substituted.</td></tr>';
  const dq=d.data_quality||{};
  const source=dq.source||'FYERS';
  const badges=document.querySelectorAll('#markets .section-heading .status-chip');
@@ -162,7 +163,7 @@ async function load(dashboardData=null){
   await Promise.all([loadExperiments(),loadGates(),loadAnalytics()]);
  }catch(e){
   const host=$('#quotes');
-  if(host&&!host.querySelector('tr[data-market-row]'))host.innerHTML='<tr><td colspan="6">Market Watch refresh failed: '+esc(e.message)+'</td></tr>';
+  if(host&&!host.querySelector('tr[data-market-row]'))host.innerHTML='<tr><td colspan="7">Market Watch refresh failed: '+esc(e.message)+'</td></tr>';
   toast('Dashboard refresh failed: '+e.message);
  }
 }
