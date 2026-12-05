@@ -58,3 +58,12 @@ def test_trailing_sessions_validate_actual_regular_session_timestamps():
         timestamps_by_symbol={"ABC":stamps})
     assert not result["valid"]
     assert days[-1] in result["timestamp_errors"]["ABC"]
+
+def test_expected_exchange_sessions_cannot_be_replaced_by_older_available_days():
+    expected=[f"D{i:02d}" for i in range(20)]
+    observed=expected[:-1]+["D-OLD"]
+    counts={day:75 for day in observed}
+    result=validate_trailing_20_sessions(sessions=observed,bars_by_symbol={"ABC":counts},
+        expected_sessions=expected)
+    assert result["valid"] is False
+    assert result["missing_expected_sessions"]==["D19"]

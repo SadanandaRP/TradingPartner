@@ -165,3 +165,11 @@ def test_session_guard_uses_strict_exchange_date_validation():
     from services.session_guard import is_nse_trading_day
     with pytest.raises(ValueError,match="without a time component"):
         is_nse_trading_day(datetime(2026,12,5,10,0),set())
+
+def test_regime_hysteresis_resets_when_a_completed_15m_bar_was_missed(tmp_path,monkeypatch):
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"regime-gap.db")})())
+    initialize_database()
+    first=confirm_regime("STRONG_BULLISH","2026-12-07",1796634900)
+    skipped=confirm_regime("STRONG_BULLISH","2026-12-07",1796636700)
+    assert first["confirmations"]==1 and not first["confirmed"]
+    assert skipped["confirmations"]==1 and not skipped["confirmed"]

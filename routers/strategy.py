@@ -155,7 +155,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # Only a newly completed candle advances hysteresis. Replaying historical
     # bars with current breadth/VIX would introduce look-ahead into confirmation.
     latest_bar_start=normalize_epoch_seconds(current_session_15m[-1]["timestamp"])
-    confirmation=confirm_regime(regime.get("regime","ABNORMAL_MARKET"),
+    regime_candidate=regime.get("regime","ABNORMAL_MARKET") if regime.get("entries_allowed") else "SIDEWAYS"
+    confirmation=confirm_regime(regime_candidate,
         local.date().isoformat(),latest_bar_start)
     regime["hysteresis"]=confirmation
     regime["hysteresis_history"]=[{"bar_timestamp":latest_bar_start,

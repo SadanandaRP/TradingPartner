@@ -30,6 +30,10 @@ def confirm_regime(raw_regime,session_date,bar_timestamp):
             if raw_regime not in allowed:
                 n=0
                 candidate=""
+            elif previous_ts is not None and bar_ts-previous_ts!=900:
+                # Require consecutive completed 15m bars, not merely increasing timestamps.
+                n=1
+                candidate=raw_regime
             elif same_session and candidate==raw_regime:
                 n+=1
             else:
