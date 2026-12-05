@@ -6,6 +6,8 @@ No synthetic candles are generated here.
 from __future__ import annotations
 import csv
 import io
+import os
+from pathlib import Path
 import ssl
 from decimal import Decimal
 from urllib.parse import urlparse
@@ -134,3 +136,21 @@ def rank_candidates(rows: list[dict], *, sector_cap: int = 5, limit: int = 25) -
         selected.append(row);counts[sector]=counts.get(sector,0)+1
         if len(selected)>=limit:break
     return selected
+
+
+def load_instrument_tick_sizes():
+    """Load a locally reviewed normalized FYERS instrument-master CSV."""
+    path=os.getenv("FYERS_INSTRUMENT_MASTER_FILE","data/fyers_instrument_master.csv")
+    baseline_raw=os.getenv("NSE_ACTIVE_EQUITY_BASELINE","").strip()
+    if not Path(path).is_file() or not baseline_raw:
+        return {"valid":False,"reason":"INSTRUMENT_MASTER_OR_BASELINE_MISSING","path":path}
+    try:
+        baseline=int(baseline_raw)
+        from datetime import date
+        result=validate_instrument_master(Path(path).read_bytes(),session_date=date.today().isoformat(),
+            rolling_20_session_baseline=baseline)
+        if not result.get("valid"):return {**result,"path":path}
+        ticks={x["symbol"].upper():x["tick_size"] for x in result["instruments"]}
+        return {"valid":True,"tick_sizes":ticks,"path":path,"active_equity_count":result["active_equity_count"]}
+    except (OSError,ValueError,TypeError):
+        return {"valid":False,"reason":"INSTRUMENT_MASTER_LOAD_FAILED","path":path}
