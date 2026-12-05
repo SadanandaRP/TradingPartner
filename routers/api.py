@@ -26,16 +26,43 @@ class Experiment(BaseModel):
 
 def _quotes_or_empty():
  try:
-  # Dashboard quotes must include the matching L2 book and its last-trade time.
-  # The Quotes API alone cannot supply the freshness evidence used by entry gates.
+  # Full L2 validation is deliberately kept for explicit quote/depth checks.
   rows=fetch_live_quotes_with_depth()
   return rows,quality_report(rows)
  except (MarketDataUnavailable,ValueError) as exc:
   return [],quality_report([])|{"reason":str(exc)}
 
+def _dashboard_quote_snapshot():
+ """Return the fast FYERS Quotes API snapshot for immediate Market Watch rendering.
+
+ The Quotes API does not provide a last-trade timestamp or executable L2 depth.
+ These rows are display-only; every entry gate continues to require independently
+ validated FYERS Depth API data and a genuine last-trade timestamp.
+ """
+ try:
+  rows=fetch_live_quotes()
+  for row in rows:
+   row["depth_status"]="NOT_CHECKED"
+   row["depth_valid"]=False
+   row["entry_eligible"]=False
+   row["entry_rejection_reasons"]=list(dict.fromkeys(
+    list(row.get("entry_rejection_reasons",[]))+["FYERS_DEPTH_NOT_CHECKED_ON_DASHBOARD"]
+   ))
+  quality=quality_report(rows)
+  quality.update({
+   "display_mode":"FYERS_QUOTES_API_SNAPSHOT",
+   "depth_checked_symbols":0,
+   "depth_pending_symbols":len(rows),
+   "entry_authorized":False,
+   "reason":"Displaying the actual FYERS Quotes API snapshot immediately. Last-trade freshness and L2 depth are not verified in this view; all new entries remain blocked."
+  })
+  return rows,quality
+ except (MarketDataUnavailable,ValueError) as exc:
+  return [],quality_report([])|{"display_mode":"FYERS_QUOTES_API_SNAPSHOT","depth_checked_symbols":0,"depth_pending_symbols":0,"entry_authorized":False,"reason":str(exc)}
+
 @router.get('/dashboard')
 def dashboard():
- quotes,data_quality=_quotes_or_empty()
+ quotes,data_quality=_dashboard_quote_snapshot()
  intelligence=market_intelligence_snapshot()
  regime=intelligence.get("regime",{"regime":"UNKNOWN","entries_allowed":False,"reason":"MARKET_INTELLIGENCE_UNAVAILABLE"})
  return {'mode':'LOCAL_DEV_ONLY / PAPER','live_orders_enabled':False,'quotes':quotes,'data_quality':data_quality,'positions':positions(),'performance':paper_performance(),'regime':regime,'market_session':intelligence.get("market_session"),'market_intelligence_source':intelligence.get("source"),'entry_authorized':False,'health':system_health(quotes),'journal':verify_chain(),'config_hash':canonical_hash(DEFAULT_PARAMETERS)}
