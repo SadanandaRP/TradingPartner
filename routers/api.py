@@ -121,7 +121,14 @@ def strategy_analytics():
             if t["outcome"]=="LOSS":g["losses"]+=1
         return [{"name":k,**v,"win_rate":round(v["wins"]/(v["wins"]+v["losses"])*100,2) if v["wins"]+v["losses"] else 0} for k,v in sorted(groups.items())]
     winners=[t for t in enriched if t["outcome"]=="WIN"];losers=[t for t in enriched if t["outcome"]=="LOSS"]
-    return {"trade_count":len(enriched),"attributed_trade_count":sum(bool(t["module_scores"]) for t in enriched),
+    gross_wins=sum(t["net_pnl"] for t in winners);gross_losses=abs(sum(t["net_pnl"] for t in losers))
+    net_total=sum(t["net_pnl"] for t in enriched)
+    return {"trade_count":len(enriched),"realized_net_pnl":round(net_total,2),
+      "expectancy_per_trade":round(net_total/len(enriched),2) if enriched else 0,
+      "profit_factor":round(gross_wins/gross_losses,3) if gross_losses else (None if not gross_wins else "INF"),
+      "average_win":round(gross_wins/len(winners),2) if winners else 0,
+      "average_loss":round(-gross_losses/len(losers),2) if losers else 0,
+      "attributed_trade_count":sum(bool(t["module_scores"]) for t in enriched),
       "unattributed_trade_count":sum(not bool(t["module_scores"]) for t in enriched),
       "outcomes":{"wins":len(winners),"losses":len(losers),"breakeven":len(enriched)-len(winners)-len(losers)},
       "modules":module_rows,"by_symbol":group_stats("symbol"),"by_direction":group_stats("side"),
