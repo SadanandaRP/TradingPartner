@@ -59,3 +59,30 @@ logs, reports, screenshots, or Git.
 A passing test suite is not a profitability result. Paper results are not live
 execution results. Do not tune strategy settings until the baseline evidence is
 collected and reviewed.
+
+
+## One-command paper-readiness automation
+
+Run locally from the repository root with the virtual environment activated:
+
+```powershell
+python scripts/paper_readiness.py
+```
+
+The runner validates the local paper-only configuration and required validation
+components, executes the complete pytest suite, and writes:
+- `artifacts/paper_readiness_report.md`
+- `artifacts/paper_readiness_report.json`
+- `artifacts/pytest-junit.xml`
+
+GitHub Actions runs the same automation on pushes and pull requests to
+`main`, on manual dispatch, and on weekday schedule. Reports are uploaded as
+workflow artifacts for 30 days.
+
+This automation is intentionally offline-safe: it does not authenticate with
+FYERS, call market-data endpoints, create paper trades, place broker orders,
+or change strategy configuration. It cannot automatically prove real-session
+market-data continuity, full-session stability, broker-side permissions,
+exchange fill quality, or profitability. Those require a supervised read-only
+market session and auditable paper-trading records. A PASS is not release
+approval and never authorizes live trading.
