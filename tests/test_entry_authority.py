@@ -16,7 +16,8 @@ def valid_quote():
     return {"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS",
             "last_trade_age_seconds":1,"spread_pct":"0.04","volume":10000,
             "entry_eligible":True,"bid":"99.95","ask":"100.00",
-            "bid_depth_qty":1000,"ask_depth_qty":1000}
+            "bid_depth_qty":1000,"ask_depth_qty":1000,
+            "depth_valid":True,"depth_source":"FYERS_DEPTH"}
 
 def test_phase_one_authority_stays_blocked_until_health_telemetry_is_verified(isolated_db):
     result=authorize_paper_entry(quote=valid_quote())
@@ -96,3 +97,15 @@ def test_entry_authority_rejects_non_fyers_or_mismatched_symbol_quotes(isolated_
     q=valid_quote();q["fyers_symbol"]="NSE:OTHER-EQ"
     result=authorize_paper_entry(quote=q)
     assert "market_data_source" in result["failed_gates"]
+
+def test_caller_cannot_self_assert_a_valid_risk_model(isolated_db):
+    result=authorize_paper_entry(quote=valid_quote(),risk_model_status="VALID",
+        entry_kind="MANUAL",candles_required=False,instrument_valid=True)
+    assert result["gates"]["risk_model"]["passed"] is False
+    assert result["gates"]["risk_model"]["status"]=="INSUFFICIENT_DATA"
+    assert result["gates"]["risk_model"]["reason"]=="RISK_MODEL_STATUS_NOT_BACKED_BY_VERIFIED_CALIBRATION"
+
+def test_depth_quantities_without_fyers_depth_provenance_do_not_pass(isolated_db):
+    quote=valid_quote();quote.pop("depth_source")
+    result=authorize_paper_entry(quote=quote)
+    assert "execution_depth" in result["failed_gates"]
