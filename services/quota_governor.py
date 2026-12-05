@@ -92,4 +92,6 @@ class WebSocketHealth:
         self.last_tick_monotonic = time.monotonic() if now is None else now
     def stale(self, now: float | None = None, threshold_seconds: float = 5.0) -> bool:
         current = time.monotonic() if now is None else now
-        return self.last_tick_monotonic is None or current - self.last_tick_monotonic > threshold_seconds
+        if self.last_tick_monotonic is None:return True
+        age=current-self.last_tick_monotonic
+        return age<0 or age>threshold_seconds

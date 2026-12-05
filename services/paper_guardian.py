@@ -6,6 +6,7 @@ from core.journal import append_event
 from services.paper_broker import close_position
 from services.strategy_engine import target_stop_r
 from zoneinfo import ZoneInfo
+from core.time_utils import parse_utc_datetime
 IST=ZoneInfo('Asia/Kolkata')
 
 def manage_strategy_positions(quotes_by_symbol):
@@ -26,8 +27,7 @@ def manage_strategy_positions(quotes_by_symbol):
         target=Decimal(p["target_price"])
         stop=Decimal(p["stop_loss"])
         now_ist=datetime.now(timezone.utc).astimezone(IST)
-        opened_at=datetime.fromisoformat(p["opened_at"])
-        if opened_at.tzinfo is None: opened_at=opened_at.replace(tzinfo=timezone.utc)
+        opened_at=parse_utc_datetime(p["opened_at"])
         prior_session=opened_at.astimezone(IST).date()<now_ist.date()
         eod_freeze=now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time()
         stop_hit=mark<=stop if side=="LONG" else mark>=stop

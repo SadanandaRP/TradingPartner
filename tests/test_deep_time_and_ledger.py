@@ -1,0 +1,110 @@
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+import pytest
+
+from core.time_utils import normalize_epoch_seconds, parse_utc_datetime, candle_is_complete
+from services.market_data import validate_quote
+from services.strategy_engine import aggregate_15m, evaluate_setup
+from services.regime_guard import confirm_regime
+from core.database import initialize_database, connect
+import core.database as database
+
+IST=ZoneInfo("Asia/Kolkata")
+
+def test_epoch_normalization_and_timezone_rules():
+    stamp=int(datetime(2026,12,7,9,15,tzinfo=IST).timestamp())
+    assert normalize_epoch_seconds(stamp*1000)==stamp
+    with pytest.raises(ValueError):normalize_epoch_seconds(float("nan"))
+    with pytest.raises(ValueError):parse_utc_datetime(datetime(2026,12,7,9,15),naive_timezone=None)
+
+def test_candle_completion_requires_full_interval():
+    start=datetime(2026,12,7,9,15,tzinfo=IST)
+    ts=int(start.timestamp())
+    assert candle_is_complete(ts,300,now=start+timedelta(minutes=5))
+    assert not candle_is_complete(ts,300,now=start+timedelta(minutes=4,seconds=59))
+
+def test_quote_timestamp_future_values_are_rejected():
+    now=1796428800
+    ok=validate_quote(bid=100,ask=100.02,ltp=100.01,volume=1000,timestamp=now,now=now)
+    bad=validate_quote(bid=100,ask=100.02,ltp=100.01,volume=1000,timestamp=now+1,now=now)
+    assert ok["quote_fresh"] is True
+    assert bad["quote_valid"] is False
+    assert "FUTURE_LAST_TRADE_TIMESTAMP" in bad["quality_reasons"]
+
+def _bar(ts,price):
+    return {"timestamp":ts,"open":str(price),"high":str(price+1),"low":str(price-1),
+            "close":str(price+.5),"volume":"1000"}
+
+def test_15m_aggregation_never_bridges_missing_or_partial_5m_bars():
+    start=int(datetime(2026,12,7,9,15,tzinfo=IST).timestamp())
+    complete=[_bar(start+i*300,100+i) for i in range(3)]
+    assert len(aggregate_15m(complete))==1
+    assert aggregate_15m(complete[:2])==[]
+    assert aggregate_15m([complete[0],complete[2],_bar(start+600,103)])==[]
+
+def test_strategy_setup_rejects_candles_crossing_session_boundary():
+    start=int(datetime(2026,12,4,9,15,tzinfo=IST).timestamp())
+    bars5=[_bar(start+i*300,100+i*.1) for i in range(60)]
+    start15=int(datetime(2026,12,4,9,15,tzinfo=IST).timestamp())
+    bars15=[_bar(start15+i*900,100+i*.5) for i in range(30)]
+    previous_day=int(datetime(2026,12,4,15,10,tzinfo=IST).timestamp())
+    next_day=int(datetime(2026,12,7,9,15,tzinfo=IST).timestamp())
+    setup=[_bar(previous_day+i*300,110+i*.1) for i in range(5)]
+    setup += [_bar(next_day+i*300,111+i*.1) for i in range(5)]
+    result=evaluate_setup("ABC",bars5,bars15,tick_size=".05",obstacles=["120"],
+        adr_abs="10",day_range="1",session_candles=setup)
+    assert result["reason"]=="CROSS_SESSION_SETUP_WINDOW"
+
+def test_regime_hysteresis_requires_two_new_monotonic_15m_bars(tmp_path,monkeypatch):
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"regime.db")})())
+    initialize_database()
+    first=confirm_regime("STRONG_BULLISH","2026-12-07",1796634900)
+    duplicate=confirm_regime("STRONG_BULLISH","2026-12-07",1796634900)
+    second=confirm_regime("STRONG_BULLISH","2026-12-07",1796635800)
+    repeated=confirm_regime("STRONG_BULLISH","2026-12-07",1796635800)
+    old=confirm_regime("STRONG_BULLISH","2026-12-07",1796634900)
+    assert first["confirmed"] is False and first["confirmations"]==1
+    assert duplicate["reason"]=="DUPLICATE_OR_OUT_OF_ORDER_BAR"
+    assert second["confirmed"] is True
+    assert repeated["confirmed"] is True
+    assert old["reason"]=="DUPLICATE_OR_OUT_OF_ORDER_BAR"
+
+def test_regime_guard_rejects_session_date_mismatch(tmp_path,monkeypatch):
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"date.db")})())
+    initialize_database()
+    result=confirm_regime("STRONG_BULLISH","2026-12-08",1796634900)
+    assert not result["confirmed"]
+    assert result["reason"]=="INVALID_SESSION_OR_15M_BAR_TIMESTAMP"
+
+def test_paper_open_and_close_journal_are_atomic_and_close_is_idempotent(tmp_path,monkeypatch):
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"paper.db")})())
+    initialize_database()
+    from services.paper_broker import open_position,close_position
+    from core.journal import verify_chain
+    pos=open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",session_key="strategy_entry:2026-12-07:ABC")
+    close_position(pos["position_id"],"105","106","TEST_CLOSE")
+    with pytest.raises(ValueError,match="already closed"):
+        close_position(pos["position_id"],"105","106","DUPLICATE_CLOSE")
+    with pytest.raises(ValueError,match="ONE_ENTRY_PER_SYMBOL_PER_DAY"):
+        open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",session_key="strategy_entry:2026-12-07:ABC")
+    assert verify_chain()["valid"] is True
+    with connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM journal").fetchone()[0]==2
+        assert db.execute("SELECT status FROM positions").fetchone()[0]=="CLOSED"
+
+def test_failed_open_journal_append_rolls_back_position_and_event(tmp_path,monkeypatch):
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"atomic.db")})())
+    initialize_database()
+    import services.paper_broker as broker
+    def fail(*args,**kwargs):raise RuntimeError("journal unavailable")
+    monkeypatch.setattr(broker,"append_event_in_transaction",fail)
+    with pytest.raises(RuntimeError,match="journal unavailable"):
+        broker.open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110")
+    with connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM positions").fetchone()[0]==0
+        assert db.execute("SELECT COUNT(*) FROM journal").fetchone()[0]==0
+
+def test_daily_risk_clock_rejects_naive_datetime():
+    from services.risk import daily_paper_stats
+    with pytest.raises(ValueError,match="timezone-aware"):
+        daily_paper_stats(datetime(2026,12,7,10,0))

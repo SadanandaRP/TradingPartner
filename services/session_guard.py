@@ -1,8 +1,9 @@
 from datetime import datetime,time
 from zoneinfo import ZoneInfo
+from core.time_utils import require_aware
 IST=ZoneInfo("Asia/Kolkata")
 def session_policy(moment:datetime)->dict:
-    if moment.tzinfo is None:raise ValueError("moment must be timezone-aware")
+    moment=require_aware(moment,field="moment")
     local=moment.astimezone(IST);t=local.time().replace(tzinfo=None)
     if t<time(8,15):activity,entries="PRE_WAKE",False
     elif t<time(8,30):activity,entries="WAKE_AND_HOLIDAY_CHECK",False

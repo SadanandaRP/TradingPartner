@@ -3,6 +3,7 @@ from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 from services.exchange_calendar import load_nse_holidays
+from core.time_utils import require_aware
 
 IST = ZoneInfo("Asia/Kolkata")
 REGULAR_OPEN = time(9, 15)
@@ -11,8 +12,7 @@ REGULAR_CLOSE = time(15, 30)
 
 def market_session_status(moment: datetime | None = None) -> dict:
     moment = moment or datetime.now(IST)
-    if moment.tzinfo is None:
-        raise ValueError("moment must be timezone-aware")
+    moment = require_aware(moment, field="moment")
     local = moment.astimezone(IST)
     day = local.date()
     clock = local.time().replace(tzinfo=None)

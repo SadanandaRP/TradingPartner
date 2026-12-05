@@ -1,0 +1,37 @@
+from datetime import date,datetime
+from zoneinfo import ZoneInfo
+import pytest
+import services.fyers_history as history
+from services.market_data import MarketDataUnavailable
+
+IST=ZoneInfo("Asia/Kolkata")
+TS=int(datetime(2026,12,4,9,15,tzinfo=IST).timestamp())
+
+class FakeFyers:
+    def __init__(self,candles):self.candles=candles
+    def history(self,payload):return {"s":"ok","candles":self.candles}
+
+def test_history_normalizes_milliseconds_and_validates_ohlcv(monkeypatch):
+    monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([[TS*1000,"100","102","99","101","1000"]]))
+    rows=history.fetch_history("NSE:TIMEFIX-EQ","5",1,end_date=date(2026,12,4))
+    assert rows[0]["timestamp"]==TS
+    assert rows[0]["volume"]=="1000"
+
+def test_history_rejects_invalid_ohlc_and_unaligned_intraday_timestamp(monkeypatch):
+    monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([[TS,"100","99","98","101","1000"]]))
+    with pytest.raises(MarketDataUnavailable,match="OHLCV"):
+        history.fetch_history("NSE:BADOHLC-EQ","5",1,end_date=date(2026,12,4))
+    monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([[TS+1,"100","102","99","101","1000"]]))
+    with pytest.raises(MarketDataUnavailable,match="aligned"):
+        history.fetch_history("NSE:BADALIGN-EQ","5",1,end_date=date(2026,12,4))
+
+def test_history_rejects_duplicate_bars_and_missing_candle_list(monkeypatch):
+    row=[TS,"100","102","99","101","1000"]
+    monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([row,row]))
+    with pytest.raises(MarketDataUnavailable,match="Duplicate"):
+        history.fetch_history("NSE:DUPBAR-EQ","5",1,end_date=date(2026,12,4))
+    class NoCandles:
+        def history(self,payload):return {"s":"ok","candles":None}
+    monkeypatch.setattr(history,"get_fyers_client",lambda:NoCandles())
+    with pytest.raises(MarketDataUnavailable,match="candle list"):
+        history.fetch_history("NSE:NOCANDLE-EQ","5",1,end_date=date(2026,12,4))

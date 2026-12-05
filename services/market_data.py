@@ -33,6 +33,7 @@ SECTOR_MAP = {
 }
 
 MAX_QUOTE_AGE_SECONDS = 15
+MAX_FUTURE_CLOCK_SKEW_SECONDS = 0.0
 MAX_ENTRY_SPREAD_PCT = 0.08
 
 class MarketDataUnavailable(RuntimeError):
@@ -66,14 +67,17 @@ def _epoch_seconds(timestamp) -> float | None:
 
 def quote_age_seconds(timestamp, *, now=None) -> float | None:
     epoch = _epoch_seconds(timestamp)
-    if epoch is None:
+    if epoch is None:return None
+    try:
+        current=datetime.now(timezone.utc).timestamp() if now is None else float(now)
+    except (TypeError,ValueError,OverflowError):
         return None
-    age = (datetime.now(timezone.utc).timestamp() if now is None else float(now)) - epoch
-    return round(age, 6)
+    if not math.isfinite(current):return None
+    return round(current-epoch,6)
 
 def quote_is_fresh(timestamp, *, max_age_seconds=MAX_QUOTE_AGE_SECONDS, now=None) -> bool:
-    age = quote_age_seconds(timestamp, now=now)
-    return age is not None and -5 <= age <= max_age_seconds
+    age=quote_age_seconds(timestamp,now=now)
+    return age is not None and 0<=age<=max_age_seconds
 
 def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
                    max_age_seconds=MAX_QUOTE_AGE_SECONDS,
@@ -107,10 +111,10 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
     last_trade_age = quote_age_seconds(timestamp, now=now)
     age = last_trade_age
     if age is None: reasons.append("MISSING_LAST_TRADE_TIMESTAMP")
-    elif age < -5: reasons.append("FUTURE_LAST_TRADE_TIMESTAMP")
+    elif age < 0: reasons.append("FUTURE_LAST_TRADE_TIMESTAMP")
     elif age > max_age_seconds: reasons.append("STALE_QUOTE")
     if snapshot_age is None: reasons.append("MISSING_OR_INVALID_SNAPSHOT_TIME")
-    elif snapshot_age < -5: reasons.append("FUTURE_SNAPSHOT_TIME")
+    elif snapshot_age < 0: reasons.append("FUTURE_SNAPSHOT_TIME")
     elif snapshot_age > max_age_seconds: reasons.append("STALE_RESPONSE_SNAPSHOT")
     if volume_value < 0: reasons.append("INVALID_VOLUME")
     spread_pct = None
@@ -121,7 +125,7 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
     quote_valid = not structural_reasons
     entry_reasons = list(reasons)
     if last_trade_age is None: entry_reasons.append("MISSING_LAST_TRADE_TIMESTAMP")
-    elif last_trade_age < -5: entry_reasons.append("FUTURE_LAST_TRADE_TIMESTAMP")
+    elif last_trade_age < 0: entry_reasons.append("FUTURE_LAST_TRADE_TIMESTAMP")
     elif last_trade_age > max_age_seconds: entry_reasons.append("STALE_LAST_TRADE")
     if volume_value <= 0: entry_reasons.append("ZERO_OR_MISSING_VOLUME")
     if spread_pct is None: entry_reasons.append("SPREAD_UNAVAILABLE")
@@ -131,7 +135,7 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
         "entry_eligible": quote_valid and not entry_reasons,
         "spread_pct": round(spread_pct, 4) if spread_pct is not None else None,
         "quote_age_seconds": age,
-        "quote_fresh": age is not None and -5 <= age <= max_age_seconds,
+        "quote_fresh": age is not None and 0<=age<=max_age_seconds,
         "snapshot_received_at": snapshot_time,
         "snapshot_age_seconds": snapshot_age,
         "last_trade_age_seconds": last_trade_age,
@@ -149,6 +153,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
         return []
     if len(requested) > 25:
         raise ValueError("A maximum of 25 symbols can be requested.")
+    request_started_at = datetime.now(timezone.utc).timestamp()
     try:
         response = client.quotes({"symbols": ",".join(requested)})
     except Exception as exc:
@@ -156,6 +161,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     if not isinstance(response, dict) or response.get("s") != "ok":
         raise MarketDataUnavailable("FYERS did not return a successful quote response.")
     received_at = datetime.now(timezone.utc).timestamp()
+    request_latency_seconds = max(0.0, received_at - request_started_at)
     by_symbol = {}
     for item in response.get("d", []):
         if not isinstance(item, dict) or item.get("s") != "ok":
@@ -183,6 +189,9 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
             "timestamp": values.get("tt"), "quote_age_seconds": check["quote_age_seconds"],
             "snapshot_received_at": check["snapshot_received_at"],
             "snapshot_age_seconds": check["snapshot_age_seconds"],
+            "request_started_at": request_started_at,
+            "response_received_at": received_at,
+            "request_latency_seconds": round(request_latency_seconds, 6),
             "last_trade_timestamp": check["last_trade_timestamp"],
             "last_trade_age_seconds": check["last_trade_age_seconds"],
             "quote_fresh": check["quote_fresh"], "quote_valid": check["quote_valid"],
@@ -202,6 +211,8 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
                 "bid": None, "ask": None, "ltp": None, "spread_pct": None,
                 "volume": 0, "timestamp": None, "quote_age_seconds": None,
                 "snapshot_received_at": received_at, "snapshot_age_seconds": quote_age_seconds(received_at),
+                "request_started_at": request_started_at, "response_received_at": received_at,
+                "request_latency_seconds": round(request_latency_seconds, 6),
                 "last_trade_timestamp": None, "last_trade_age_seconds": None,
                 "quote_fresh": False, "quote_valid": False, "entry_eligible": False,
                 "quality_reasons": ["SYMBOL_MISSING_FROM_FYERS_RESPONSE"],
@@ -244,6 +255,7 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
         "entry_eligible_symbols": entry_eligible,
         "invalid_or_stale_symbols": len(rows) - valid,
         "max_quote_age_seconds": MAX_QUOTE_AGE_SECONDS,
+        "max_future_clock_skew_seconds": MAX_FUTURE_CLOCK_SKEW_SECONDS,
         "snapshot_timestamp_basis": "FYERS_TT_LAST_TRADE_TIME_USED_AS_CONSERVATIVE_MARKET_FRESHNESS_PROXY; LOCAL_RESPONSE_RECEIPT_TIME_IS_DIAGNOSTIC_ONLY",
         "max_last_trade_age_seconds_for_entry": MAX_QUOTE_AGE_SECONDS,
         "max_entry_spread_pct": MAX_ENTRY_SPREAD_PCT,

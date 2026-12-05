@@ -13,6 +13,7 @@ from decimal import Decimal
 from urllib.parse import urlparse
 from urllib.request import Request, build_opener, HTTPSHandler, HTTPRedirectHandler
 from core.spec_controls import parse_canonical_decimal
+from core.time_utils import IST
 
 ALLOWED_MASTER_HOST = "public.fyers.in"
 EXPECTED_MASTER_COLUMNS = {
@@ -146,8 +147,8 @@ def load_instrument_tick_sizes():
         return {"valid":False,"reason":"INSTRUMENT_MASTER_OR_BASELINE_MISSING","path":path}
     try:
         baseline=int(baseline_raw)
-        from datetime import date
-        result=validate_instrument_master(Path(path).read_bytes(),session_date=date.today().isoformat(),
+        from datetime import datetime
+        result=validate_instrument_master(Path(path).read_bytes(),session_date=datetime.now(IST).date().isoformat(),
             rolling_20_session_baseline=baseline)
         if not result.get("valid"):return {**result,"path":path}
         ticks={x["symbol"].upper():x["tick_size"] for x in result["instruments"]}

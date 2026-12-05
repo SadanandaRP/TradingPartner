@@ -1,10 +1,12 @@
 """Read-only FYERS historical candle adapter; returns only broker-provided candles."""
 from __future__ import annotations
 from datetime import date,datetime,timedelta
+from decimal import Decimal,InvalidOperation
 from zoneinfo import ZoneInfo
 import threading,time
 from services.fyers_connection import get_fyers_client
 from services.market_data import MarketDataUnavailable,canonical_symbol
+from core.time_utils import normalize_epoch_seconds
 
 _CACHE={}
 _CACHE_LOCK=threading.RLock()
@@ -27,15 +29,32 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     try:response=client.history(payload)
     except Exception as exc:raise MarketDataUnavailable("FYERS historical candle request failed.") from exc
     if not isinstance(response,dict) or response.get("s")!="ok":raise MarketDataUnavailable("FYERS returned no successful historical candle response.")
+    raw_candles=response.get("candles")
+    if not isinstance(raw_candles,list):
+        raise MarketDataUnavailable("FYERS historical response has no candle list.")
     candles=[]
-    for row in response.get("candles",[]):
-        if not isinstance(row,list) or len(row)<6:continue
+    interval_seconds={"5":300,"15":900,"D":None}[resolution]
+    for row in raw_candles:
+        if not isinstance(row,list) or len(row)<6:
+            raise MarketDataUnavailable("Malformed FYERS candle row.")
         ts,o,h,l,c,v=row[:6]
-        if min(float(o),float(h),float(l),float(c))<=0 or float(h)<max(float(o),float(c)) or float(l)>min(float(o),float(c)) or float(v)<0:continue
-        candles.append({"timestamp":int(ts),"open":str(o),"high":str(h),"low":str(l),"close":str(c),"volume":str(v)})
+        try:
+            epoch=normalize_epoch_seconds(ts)
+            op,hi,lo,cl,vol=(Decimal(str(x)) for x in (o,h,l,c,v))
+        except (ValueError,TypeError,InvalidOperation):
+            raise MarketDataUnavailable("FYERS candle contains an invalid timestamp or numeric field.")
+        if not all(x.is_finite() for x in (op,hi,lo,cl,vol)):
+            raise MarketDataUnavailable("FYERS candle contains a non-finite numeric value.")
+        if min(op,hi,lo,cl)<=0 or vol<0 or hi<max(op,cl,lo) or lo>min(op,cl,hi):
+            raise MarketDataUnavailable("FYERS candle OHLCV integrity check failed.")
+        if interval_seconds and epoch%interval_seconds!=0:
+            raise MarketDataUnavailable("FYERS intraday candle timestamp is not aligned to its interval.")
+        candles.append({"timestamp":epoch,"open":str(op),"high":str(hi),"low":str(lo),"close":str(cl),"volume":str(vol)})
     candles.sort(key=lambda x:x["timestamp"])
-    # Duplicate timestamps or malformed bars fail closed; no synthetic repair.
-    if len({x["timestamp"] for x in candles})!=len(candles):raise MarketDataUnavailable("Duplicate FYERS candle timestamps.")
+    if not candles:
+        raise MarketDataUnavailable("FYERS returned no valid historical candles.")
+    if len({x["timestamp"] for x in candles})!=len(candles):
+        raise MarketDataUnavailable("Duplicate FYERS candle timestamps.")
     with _CACHE_LOCK:
         _CACHE[key]=(time.monotonic(),candles)
     return [dict(x) for x in candles]

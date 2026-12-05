@@ -19,6 +19,7 @@ def test_429_halts_entries_but_preserves_p0():
 def test_websocket_staleness():
     ws=WebSocketHealth(2,1); assert ws.subscribe("A") and ws.subscribe("B")
     assert not ws.subscribe("C"); ws.tick(5); assert ws.stale(10.1)
+    assert ws.stale(4)  # monotonic regression is a data-health failure
 def test_session_clock():
     dt=datetime(2026,12,7,4,15,tzinfo=timezone.utc)
     assert session_policy(dt)["new_entries_allowed_by_clock"]

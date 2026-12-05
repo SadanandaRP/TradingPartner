@@ -7,6 +7,7 @@ from __future__ import annotations
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
 from statistics import mean
 from typing import Iterable
+from core.time_utils import IST, normalize_epoch_seconds, epoch_ist_date
 
 D=Decimal
 def dec(x): 
@@ -95,11 +96,20 @@ def relative_volume(candles,lookback=20):
     return out
 
 def aggregate_15m(candles):
+    """Aggregate only complete, contiguous triples within the same IST session bucket."""
+    buckets={}
+    for candle in candles:
+        ts=normalize_epoch_seconds(candle["timestamp"])
+        bucket=ts-(ts%900)
+        buckets.setdefault(bucket,[]).append((ts,candle))
     result=[]
-    for i in range(0,len(candles)-2,3):
-        group=candles[i:i+3]
-        if len(group)<3:continue
-        result.append({"timestamp":group[-1]["timestamp"],"open":group[0]["open"],
+    for bucket,items in sorted(buckets.items()):
+        items.sort(key=lambda x:x[0])
+        if len(items)!=3 or [x[0] for x in items]!=[bucket,bucket+300,bucket+600]:
+            continue
+        group=[x[1] for x in items]
+        if len({epoch_ist_date(x[0]) for x in items})!=1:continue
+        result.append({"timestamp":bucket,"open":group[0]["open"],
           "high":max(dec(x["high"]) for x in group),"low":min(dec(x["low"]) for x in group),
           "close":group[-1]["close"],"volume":sum(dec(x["volume"]) for x in group)})
     return result
@@ -166,17 +176,42 @@ def score_signal(parts):
         total+=v*D(w)/100
     return total
 
-def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,relative_strength=50,liquidity=50,minimum_score=75):
+def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,relative_strength=50,liquidity=50,minimum_score=75,session_candles=None,time_of_day_rvol=None):
     if len(candles_5m)<40 or len(candles_15m)<30:
         return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS"}
     closes=[dec(c["close"]) for c in candles_5m];e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20);rsi14=rsi(closes,14)
     trend_closes=[dec(c["close"]) for c in candles_15m];trend_ema=ema(trend_closes,20);adx15=adx(candles_15m,14)
-    i=len(candles_5m)-1;c=candles_5m[i];prev=candles_5m[i-1]
+    i=len(candles_5m)-1
     if None in (e20[i],a14[i],vw[i],rv[i],rsi14[i]) or not trend_ema or trend_ema[-1] is None or not adx15 or adx15[-1] is None:
         return {"symbol":symbol,"status":"REJECTED","reason":"INDICATOR_WARMUP"}
     if adx15[-1]<D(18):
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_BELOW_18"}
-    impulse=candles_5m[-10:-5];pull=candles_5m[-5:-1]
+    tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv[i]
+    if tod_rvol is None or tod_rvol<=0:
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"TIME_OF_DAY_RVOL_UNAVAILABLE"}
+    session_rows=list(session_candles) if session_candles is not None else list(candles_5m)
+    if not session_rows:
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_CURRENT_SESSION_CANDLES"}
+    try:
+        session_dates={epoch_ist_date(x["timestamp"]) for x in session_rows}
+        stamps=[normalize_epoch_seconds(x["timestamp"]) for x in session_rows]
+    except (KeyError,ValueError,TypeError):
+        return {"symbol":symbol,"status":"REJECTED","reason":"INVALID_SESSION_CANDLE_TIMESTAMP"}
+    if len(session_dates)!=1:
+        return {"symbol":symbol,"status":"REJECTED","reason":"CROSS_SESSION_SETUP_WINDOW"}
+    if stamps!=sorted(stamps) or len(set(stamps))!=len(stamps):
+        return {"symbol":symbol,"status":"REJECTED","reason":"OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES"}
+    if any(b-a!=300 for a,b in zip(stamps,stamps[1:])):
+        return {"symbol":symbol,"status":"REJECTED","reason":"GAP_IN_SESSION_SETUP_CANDLES"}
+    if len(session_rows)<5:
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"INSUFFICIENT_SAME_SESSION_SETUP_BARS"}
+    pull_len=min(4,len(session_rows)-4)
+    impulse_len=min(5,len(session_rows)-pull_len-1)
+    if impulse_len<3 or pull_len<1:
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"INSUFFICIENT_IMPULSE_PULLBACK_BARS"}
+    c=session_rows[-1];prev=session_rows[-2]
+    impulse=session_rows[-(impulse_len+pull_len+1):-(pull_len+1)]
+    pull=session_rows[-(pull_len+1):-1]
     imp_high=max(dec(x["high"]) for x in impulse);imp_low=min(dec(x["low"]) for x in impulse)
     imp_open=dec(impulse[0]["open"]);imp_close=dec(impulse[-1]["close"]);imp_range=imp_high-imp_low
     retrace_long=(imp_high-max(dec(x["low"]) for x in pull))/imp_range if imp_range else D(1)
@@ -193,7 +228,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         regime_score=100 if (side=="LONG" and trend_up) or (side=="SHORT" and trend_down) else 0
         structure_score=100 if (side=="LONG" and closes[i]>e20[i]) or (side=="SHORT" and closes[i]<e20[i]) else 0
         momentum_score=100 if (side=="LONG" and D(50)<=rsi14[i]<=D(75)) or (side=="SHORT" and D(25)<=rsi14[i]<=D(50)) else 0
-        rvol_score=min(D(100),rv[i]/D("1.3")*100)
+        rvol_score=min(D(100),tod_rvol/D("1.3")*100)
         pull_score=max(D(0),100-abs(retrace-D(".425"))*400)
         score=score_signal({"regime":regime_score,"relative_strength":relative_strength,"structure":structure_score,"momentum":momentum_score,"rvol":rvol_score,"pullback":pull_score,"liquidity":liquidity})
         if score<D(minimum_score):continue
@@ -202,5 +237,5 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         levels=stop_and_runway(side,entry,pb,a14[i],tick_size,obstacles,adr_abs,day_range)
         if not levels:continue
         module_scores={"regime":str(regime_score),"relative_strength":str(dec(relative_strength)),"structure":str(structure_score),"momentum":str(momentum_score),"rvol":str(rvol_score),"pullback":str(pull_score),"liquidity":str(dec(liquidity))}
-        results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),"trigger_bar_volume":str(dec(c.get("volume",0))),"trigger_bar_timestamp":c.get("timestamp"),"module_scores":module_scores,"entry_reference":str(entry),"stop_loss":str(levels["stop"]),"target_price":str(entry+(levels["one_r"]*min(levels["r_available"],D(10)) if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10)))),"one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),"indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),"rsi14":str(rsi14[i]),"rvol":str(rv[i]),"adx15":str(adx15[-1])},"risk_checks":{"minimum_score":str(dec(minimum_score)),"minimum_runway_r":2.0,"trigger_valid":True}})
+        results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),"time_of_day_rvol":str(tod_rvol),"trigger_bar_volume":str(dec(c.get("volume",0))),"trigger_bar_timestamp":c.get("timestamp"),"module_scores":module_scores,"entry_reference":str(entry),"stop_loss":str(levels["stop"]),"target_price":str(entry+(levels["one_r"]*min(levels["r_available"],D(10)) if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10)))),"one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),"indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),"rsi14":str(rsi14[i]),"rvol":str(tod_rvol),"rvol_per_bar":str(rv[i]),"adx15":str(adx15[-1])},"risk_checks":{"minimum_score":str(dec(minimum_score)),"minimum_runway_r":2.0,"trigger_valid":True}})
     return results[0] if results else {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_VALID_IMPULSE_PULLBACK_TRIGGER"}

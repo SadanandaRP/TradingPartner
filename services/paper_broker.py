@@ -2,7 +2,7 @@ from decimal import Decimal, InvalidOperation
 from datetime import datetime,timezone
 import uuid
 from core.database import connect
-from core.journal import append_event
+from core.journal import append_event_in_transaction
 from core.config import settings
 from recovery.kill_switch import entries_blocked
 
@@ -18,7 +18,7 @@ def _positive_decimal(value, name):
         raise ValueError(f"{name} must be finite and greater than zero")
     return result
 
-def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False):
+def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,session_key=None):
     """Create a paper fill only after a final, serialized safety check.
 
     This is deliberately not a broker gateway: it never submits an exchange order.
@@ -50,25 +50,44 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False):
                 raise ValueError("Phase 1 max two open slots")
             if db.execute("SELECT 1 FROM positions WHERE status='OPEN' AND symbol=?",(symbol,)).fetchone():
                 raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")
+            if session_key:
+                if not isinstance(session_key,str) or not session_key.strip():
+                    raise ValueError("Invalid strategy session reservation key")
+                if db.execute("SELECT 1 FROM app_state WHERE key=?",(session_key,)).fetchone():
+                    raise ValueError("ONE_ENTRY_PER_SYMBOL_PER_DAY")
             db.execute("""INSERT INTO positions(position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,initial_stop_loss,peak_r,strategy_managed)
               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",(pid,symbol,side,qty,str(entry),str(sl),str(tp),"OPEN",now,str(sl),"0",1 if strategy_managed else 0))
+            if session_key:
+                db.execute("INSERT INTO app_state(key,value) VALUES(?,?)",(session_key,pid))
+            ev=append_event_in_transaction(db,"PAPER_ORDER_FILLED",{
+                "position_id":pid,"symbol":symbol,"side":side,"qty":qty,"fill":str(entry),
+                "strategy_managed":bool(strategy_managed),"session_key":session_key})
             db.execute("COMMIT")
         except Exception:
             db.execute("ROLLBACK")
             raise
-    ev=append_event("PAPER_ORDER_FILLED",{"position_id":pid,"symbol":symbol,"side":side,"qty":qty,"fill":str(entry),"strategy_managed":bool(strategy_managed)})
     return {"position_id":pid,"symbol":symbol,"side":side,"quantity":qty,"entry_price":str(entry),"stop_loss":str(sl),"target_price":str(tp),"status":"OPEN","strategy_managed":bool(strategy_managed),"journal":ev}
 
 def close_position(pid,bid,ask,reason="MANUAL"):
     bid_d=_positive_decimal(bid,"bid");ask_d=_positive_decimal(ask,"ask")
     if bid_d>ask_d:raise ValueError("Crossed quote: bid cannot exceed ask")
     with connect() as db:
-        p=db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
-        if not p:raise ValueError("Open paper position not found")
-        exitp=bid_d if p["side"]=="LONG" else ask_d;entry=Decimal(p["entry_price"]);qty=int(p["quantity"])
-        gross=(exitp-entry)*qty if p["side"]=="LONG" else (entry-exitp)*qty
-        costs=(entry+exitp)*qty*Decimal("0.0005")+Decimal("40");net=gross-costs
-        db.execute("UPDATE positions SET status='CLOSED',closed_at=?,exit_price=?,gross_pnl=?,net_pnl=? WHERE position_id=?",
-          (datetime.now(timezone.utc).isoformat(),str(exitp),str(gross),str(net),pid))
-    ev=append_event("PAPER_POSITION_CLOSED",{"position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),"estimated_costs":str(costs),"net_pnl":str(net),"reason":reason})
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            p=db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
+            if not p:raise ValueError("Open paper position not found or already closed")
+            exitp=bid_d if p["side"]=="LONG" else ask_d;entry=Decimal(p["entry_price"]);qty=int(p["quantity"])
+            gross=(exitp-entry)*qty if p["side"]=="LONG" else (entry-exitp)*qty
+            costs=(entry+exitp)*qty*Decimal("0.0005")+Decimal("40");net=gross-costs
+            closed_at=datetime.now(timezone.utc).isoformat()
+            updated=db.execute("UPDATE positions SET status='CLOSED',closed_at=?,exit_price=?,gross_pnl=?,net_pnl=? WHERE position_id=? AND status='OPEN'",
+              (closed_at,str(exitp),str(gross),str(net),pid))
+            if updated.rowcount!=1:raise ValueError("Position close lost a concurrent state race")
+            ev=append_event_in_transaction(db,"PAPER_POSITION_CLOSED",{
+                "position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),
+                "estimated_costs":str(costs),"net_pnl":str(net),"reason":reason},created_at=closed_at)
+            db.execute("COMMIT")
+        except Exception:
+            db.execute("ROLLBACK")
+            raise
     return {"position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),"estimated_costs":str(costs),"net_pnl":str(net),"journal":ev}

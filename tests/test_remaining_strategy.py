@@ -1,6 +1,9 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime
 from services.backtest import simulate_trades
 
+IST=ZoneInfo("Asia/Kolkata")
 def daily(n=30):
     return [{"timestamp":i,"open":str(100+i),"high":str(102+i),"low":str(99+i),"close":str(101+i),"volume":"1000000"} for i in range(n)]
 
@@ -11,8 +14,10 @@ def test_relative_strength_and_liquidity_are_data_derived():
     assert liquidity_score(d,q) is not None
     assert adr_score(d) is not None
 
-def test_backtest_is_pessimistic_when_stop_and_target_same_bar():
-    bars={"ABC":[{"timestamp":202601010930,"open":"100","high":"103","low":"97","close":"100"}]}
-    signals=[{"timestamp":202601010930,"symbol":"ABC","side":"LONG","entry":"100","stop":"98","target":"102","status":"SIGNAL"}]
+def test_backtest_uses_candle_close_for_entry_window_and_never_fills_same_bar_exit():
+    ts=int(datetime(2026,12,7,9,40,tzinfo=IST).timestamp())
+    bars={"ABC":[{"timestamp":ts,"open":"100","high":"103","low":"97","close":"100"}]}
+    signals=[{"timestamp":ts,"symbol":"ABC","side":"LONG","entry":"100","stop":"98","target":"102","status":"SIGNAL"}]
     result=simulate_trades(bars,signals)
-    assert result["closed_trades"]==0 or result["open_at_end"]==1
+    assert result["closed_trades"]==0
+    assert result["open_at_end"]==1

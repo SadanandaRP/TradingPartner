@@ -29,7 +29,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
     spread=quote.get("spread_pct")
     quality=assess_quality(
         age_seconds=age,max_age_seconds=15,
-        timestamp_consistent=age is not None and age>=-5,
+        timestamp_consistent=age is not None and age>=0,
         spread_valid=spread is not None and Decimal(str(spread))>=0 and Decimal(str(spread))<=Decimal("0.08"),
         volume_valid=int(quote.get("volume") or 0)>0,
         instrument_valid=instrument_valid,candles_complete=candles_complete)
@@ -48,7 +48,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
             "reason":None if strategy_health=="HEALTHY" and health_entries_allowed else
                 (health_decision or {}).get("reason","NO_VERIFIED_HEALTH_AUTHORIZATION")},
         "risk_model":{"status":risk_model_status,
-            "passed":risk_model_status not in BLOCKING_RISK and phase=="PHASE_1_VALIDATION",
+            "passed":risk_model_status in {"VALID","INSUFFICIENT_DATA"} and phase=="PHASE_1_VALIDATION",
             "exposure_increase_allowed":risk_model_status=="VALID"},
         "operating_phase":{"status":phase,"passed":phase=="PHASE_1_VALIDATION"},
     }
