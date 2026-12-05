@@ -389,12 +389,14 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
         "invalid_or_stale_symbols": len(rows) - valid,
         "max_quote_age_seconds": MAX_QUOTE_AGE_SECONDS,
         "max_future_clock_skew_seconds": MAX_FUTURE_CLOCK_SKEW_SECONDS,
-        "snapshot_timestamp_basis": "FYERS_TT_LAST_TRADE_TIME_USED_AS_CONSERVATIVE_MARKET_FRESHNESS_PROXY; LOCAL_RESPONSE_RECEIPT_TIME_IS_DIAGNOSTIC_ONLY",
+        "snapshot_timestamp_basis": "FYERS_QUOTES_TT_IS_TODAYS_TIME_NOT_LTT; DEPTH_API_LTT_REQUIRED_FOR_MARKET_FRESHNESS; LOCAL_RESPONSE_RECEIPT_TIME_IS_DIAGNOSTIC_ONLY",
+        "quotes_api_last_trade_timestamp_available": False,
+        "depth_api_ltt_required_for_freshness": True,
         "max_last_trade_age_seconds_for_entry": MAX_QUOTE_AGE_SECONDS,
         "max_entry_spread_pct": MAX_ENTRY_SPREAD_PCT,
         "per_symbol": per_symbol,
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "entry_authorized": False,
         "reason": "All requested symbols have fresh, valid two-sided quotes." if complete else
-            "One or more requested symbols are missing, stale, crossed or have invalid prices. New entries remain blocked unless the individual quote passes every entry-quality check.",
+            "Quotes API tt is not a last-trade timestamp. Freshness requires a matching FYERS Depth API ltt plus valid two-sided prices; unverified or stale data remains blocked.",
     }
