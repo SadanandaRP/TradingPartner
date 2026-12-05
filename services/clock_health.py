@@ -15,6 +15,7 @@ _CACHE_TTL_SECONDS=60.0
 _lock=threading.RLock()
 _cache=None
 _cache_at=0.0
+_cache_wall_at=0.0
 
 def _ntp_timestamp(raw):
     seconds,fraction=struct.unpack("!II",raw)
@@ -53,11 +54,16 @@ def _query_ntp(host):
 
 def get_clock_health(*,force=False):
     """Verify two independent NTP sources; no environment override can force VALID."""
-    global _cache,_cache_at
+    global _cache,_cache_at,_cache_wall_at
     now_mono=time.monotonic()
+    now_wall=time.time()
     with _lock:
-        if not force and _cache is not None and now_mono-_cache_at<_CACHE_TTL_SECONDS:
-            return {**_cache,"cache_age_seconds":round(now_mono-_cache_at,3)}
+        cache_age=now_mono-_cache_at
+        wall_elapsed=now_wall-_cache_wall_at
+        wall_clock_jump=abs(wall_elapsed-cache_age)>MAX_OFFSET_SECONDS
+        if (not force and _cache is not None and cache_age<_CACHE_TTL_SECONDS
+                and not wall_clock_jump):
+            return {**_cache,"cache_age_seconds":round(cache_age,3)}
     measurements={};errors={}
     for host in NTP_SERVERS:
         try:
@@ -78,5 +84,5 @@ def get_clock_health(*,force=False):
         "checked_at_utc":datetime.now(timezone.utc).isoformat(),
         "reason":None if valid else "DUAL_NTP_SYNC_NOT_VERIFIED_WITHIN_50MS"}
     with _lock:
-        _cache=result;_cache_at=time.monotonic()
+        _cache=result;_cache_at=time.monotonic();_cache_wall_at=time.time()
     return {**result,"cache_age_seconds":0.0}

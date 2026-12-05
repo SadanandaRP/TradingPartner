@@ -23,3 +23,16 @@ def test_dual_ntp_unavailable_source_never_reports_valid(monkeypatch):
     result=clock_health.get_clock_health(force=True)
     assert result["status"]=="UNVERIFIED"
     assert len(result["sources"])==1
+
+
+def test_wall_clock_step_invalidates_cached_ntp_result(monkeypatch):
+    calls=[]
+    monkeypatch.setattr(clock_health,"_query_ntp",lambda host:(calls.append(host) or (0.001,0.02)))
+    monkeypatch.setattr(clock_health,"_cache",{"status":"VALID"})
+    monkeypatch.setattr(clock_health,"_cache_at",100.0)
+    monkeypatch.setattr(clock_health,"_cache_wall_at",1000.0)
+    monkeypatch.setattr(clock_health.time,"monotonic",lambda:101.0)
+    monkeypatch.setattr(clock_health.time,"time",lambda:1001.1)
+    result=clock_health.get_clock_health()
+    assert result["status"]=="VALID"
+    assert len(calls)==2
