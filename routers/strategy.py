@@ -255,7 +255,11 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 "runway_r":signal.get("runway_r"),"source":"FYERS","mode":"PAPER"})
             opened.append(position)
         except Exception as exc:
-            rejected.append({"symbol":symbol,"reason":str(exc)})
+            reason=str(exc)
+            append_event("STRATEGY_SCAN_DECISION",{"symbol":symbol,"status":"ENTRY_REJECTED",
+                "reason":reason,"score":signal.get("score"),"module_scores":signal.get("module_scores",{}),
+                "source":"FYERS","mode":"PAPER"})
+            rejected.append({"symbol":symbol,"reason":reason})
         if sum(1 for p in positions() if p['status']=='OPEN')>=2:break
     return {"status":"PAPER_RUN_COMPLETE","opened":opened,"rejected":rejected,
         "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
