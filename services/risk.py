@@ -35,7 +35,7 @@ def daily_paper_stats(now=None):
       "realized_net_pnl":sum(selected,Decimal("0")),"journal_available":True,
       "session_date":current.date().isoformat()}
 
-def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None):
+def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None,symbol=None,sector=None):
     if equity is not None:eq=_decimal(equity,"equity")
     else:
         try:eq=_decimal(paper_performance()["balance"],"equity")
@@ -44,6 +44,23 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
     reasons=[]
     if eq<=0 or e<=0 or sl<=0 or q<=0:reasons.append("INVALID_EQUITY_OR_ORDER")
     if sum(p.get("status")=="OPEN" for p in positions)>=2:reasons.append("MAX_SLOTS")
+    concentration=None
+    if symbol and side in {"LONG","SHORT"} and eq>0 and q>0 and e>0:
+        from risk.concentration_guard import assess_concentration
+        from services.market_data import SECTOR_MAP
+        book=[]
+        for position in positions:
+            if position.get("status")!="OPEN":continue
+            existing_symbol=str(position["symbol"])
+            normalized=existing_symbol.replace("NSE:","").replace("-EQ","")
+            existing_sector=SECTOR_MAP.get(existing_symbol) or SECTOR_MAP.get(normalized) or "UNKNOWN"
+            book.append({"symbol":existing_symbol,"sector":existing_sector,
+                "side":position["side"],"notional":str(_decimal(position["entry_price"],"position_entry")*
+                    _decimal(position["quantity"],"position_quantity"))})
+        book.append({"symbol":str(symbol),"sector":sector or SECTOR_MAP.get(str(symbol),"UNKNOWN"),
+            "side":side,"notional":str(e*q)})
+        concentration=assess_concentration(book,portfolio_equity=str(eq))
+        if not concentration["entries_allowed"]:reasons.append("PORTFOLIO_CONCENTRATION_OR_CORRELATION")
     estimated_exit_costs=(e+sl)*q*Decimal("0.0005")+Decimal("40")
     risk=abs(e-sl)*q+estimated_exit_costs
     risk_pct=(risk/eq*100) if eq>0 else Decimal("999")
@@ -79,5 +96,5 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
     return {"approved":not reasons,"risk_rupees":str(risk),"risk_pct":str(risk_pct),
       "daily":{k:str(v) for k,v in daily.items()},"daily_loss_limit_rupees":str(daily_cap),
       "day_start_equity":str(day_start_equity),"estimated_exit_costs_rupees":str(estimated_exit_costs),
-      "reward_risk":str(rr),"phase":"PHASE_1_VALIDATION","reasons":list(dict.fromkeys(reasons)),
+      "reward_risk":str(rr),"concentration":concentration,"phase":"PHASE_1_VALIDATION","reasons":list(dict.fromkeys(reasons)),
       "note":"Paper equity is starting capital plus realized paper P&L; FYERS cash is not used."}

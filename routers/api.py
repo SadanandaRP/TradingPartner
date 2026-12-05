@@ -175,7 +175,7 @@ def create_position(req:Trade):
   reasons=(q or {}).get('entry_rejection_reasons',[])
   raise HTTPException(409,{'message':'FYERS quote failed entry-quality validation. Paper entry blocked.','reasons':reasons})
  entry=q['ask'] if side=='LONG' else q['bid']
- risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,positions(),target_price=req.target_price,side=side)
+ risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,positions(),target_price=req.target_price,side=side,symbol=q["symbol"],sector=SECTOR_MAP.get(q["symbol"]))
  if not risk['approved']:raise HTTPException(409,{'message':'Risk approval rejected','risk':risk})
  if req.strategy_managed:
   raise HTTPException(400,'Strategy-managed entries must originate from the governed strategy scanner.')
@@ -196,7 +196,7 @@ def create_position(req:Trade):
    if not is_tick_aligned(str(value),tick):raise ValueError(f"{field} is not aligned to tick size {tick}")
  except ValueError as exc:raise HTTPException(400,str(exc))
  session_date=authority["gates"]["exchange_session"]["session_date"]
- session_key=f"paper_entry:{session_date}:{symbol_key}"
+ session_key=f"manual_entry:{session_date}:{symbol_key}"
  try:return open_position(q['symbol'],side,req.quantity,str(q['bid']),str(q['ask']),req.stop_loss,req.target_price,
      strategy_managed=False,session_key=session_key)
  except Exception as e:raise HTTPException(400,str(e))

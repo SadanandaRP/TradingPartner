@@ -38,3 +38,23 @@ def test_stages_never_enable_live_orders():
     assert stage_policy("D")["live_orders_enabled"] is False
     assert rollback_decision(reconciliation_complete=False,journal_valid=True,data_valid=True,
       risk_valid=True,independent_approval=True,operator_authorized=True)["decision"].startswith("ROLLBACK")
+
+def test_concentration_uses_account_equity_not_gross_position_total():
+    single=assess_concentration([
+      {"symbol":"A","sector":"IT","side":"LONG","notional":"800"}],portfolio_equity="5000")
+    assert single["status"]=="PASS"
+    assert single["denominator_basis"]=="PORTFOLIO_EQUITY"
+    same_sector=assess_concentration([
+      {"symbol":"A","sector":"BANK","side":"LONG","notional":"1000"},
+      {"symbol":"B","sector":"BANK","side":"LONG","notional":"1000"}],
+      portfolio_equity="5000",correlation_matrix={"A":{"B":{"corr_60d":"0.2","corr_15m":"0.1"}}})
+    assert same_sector["status"]=="FAIL"
+    assert "sector:BANK" in same_sector["violations"]
+
+def test_concentration_fails_closed_when_pairwise_correlation_is_missing():
+    result=assess_concentration([
+      {"symbol":"A","sector":"IT","side":"LONG","notional":"500"},
+      {"symbol":"B","sector":"BANK","side":"SHORT","notional":"500"}],
+      portfolio_equity="5000")
+    assert result["status"]=="FAIL"
+    assert any(x.startswith("correlation_data_missing") for x in result["violations"])

@@ -1,0 +1,25 @@
+from types import SimpleNamespace
+import core.database as database
+from core.database import initialize_database
+from services.risk import assess_new_entry
+
+def _setup(tmp_path,monkeypatch):
+    monkeypatch.setattr(database,"settings",SimpleNamespace(database_path=str(tmp_path/"risk-concentration.db")))
+    initialize_database()
+
+def test_phase_one_entry_uses_account_equity_concentration_denominator(tmp_path,monkeypatch):
+    _setup(tmp_path,monkeypatch)
+    result=assess_new_entry(1,"100","99",[],equity="20000",target_price="102",
+        side="LONG",symbol="RELIANCE",sector="ENERGY")
+    assert result["concentration"]["denominator_basis"]=="PORTFOLIO_EQUITY"
+    assert result["concentration"]["entries_allowed"] is True
+    assert result["approved"] is True
+
+def test_second_position_requires_observed_pairwise_correlation(tmp_path,monkeypatch):
+    _setup(tmp_path,monkeypatch)
+    existing=[{"status":"OPEN","symbol":"TCS","side":"SHORT","entry_price":"100","quantity":1}]
+    result=assess_new_entry(1,"100","99",existing,equity="20000",target_price="102",
+        side="LONG",symbol="RELIANCE",sector="ENERGY")
+    assert result["approved"] is False
+    assert "PORTFOLIO_CONCENTRATION_OR_CORRELATION" in result["reasons"]
+    assert any(x.startswith("correlation_data_missing") for x in result["concentration"]["violations"])
