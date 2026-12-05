@@ -1,6 +1,25 @@
 const $=s=>document.querySelector(s);
 const tradeSeries=new Map();
 const MAX_CHART_POINTS=60;
+// Share one dashboard request across initial load and overlapping refresh routines.
+let dashboardSnapshotCache=null;
+let dashboardSnapshotFetchedAt=0;
+let dashboardSnapshotInFlight=null;
+const DASHBOARD_SNAPSHOT_CACHE_MS=8000;
+async function fetchDashboardSnapshot({force=false}={}){
+ if(dashboardSnapshotInFlight)return dashboardSnapshotInFlight;
+ if(!force&&dashboardSnapshotCache&&Date.now()-dashboardSnapshotFetchedAt<DASHBOARD_SNAPSHOT_CACHE_MS)return dashboardSnapshotCache;
+ const request=api('/dashboard');
+ dashboardSnapshotInFlight=request;
+ try{
+  const snapshot=await request;
+  dashboardSnapshotCache=snapshot;
+  dashboardSnapshotFetchedAt=Date.now();
+  return snapshot;
+ }finally{
+  if(dashboardSnapshotInFlight===request)dashboardSnapshotInFlight=null;
+ }
+}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,options={}){const r=await fetch('/api'+path,{headers:{'Content-Type':'application/json'},...options});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail||d));return d}
 function toast(message){const el=$('#toast');el.textContent=message;el.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.style.display='none',3500)}
@@ -151,7 +170,7 @@ function renderMarketWatch(d){
 }
 async function load(dashboardData=null){
  try{
-  const d=dashboardData||await api('/dashboard');
+  const d=dashboardData||await fetchDashboardSnapshot({force:true});
   // Render Market Watch before secondary dashboard panels so a non-critical
   // analytics/health widget cannot prevent the quote table from appearing.
   renderMarketWatch(d);
@@ -175,7 +194,7 @@ $('#enter').onclick=async()=>{try{const r=await api('/paper/positions',{method:'
 $('#experiment-form').onsubmit=async e=>{e.preventDefault();try{const r=await api('/experiments',{method:'POST',body:JSON.stringify({hypothesis:$('#hypothesis').value,parameters:{proposal:true,min_signal_score:75,max_positions:2},development_period:$('#period').value,experiment_count:Number($('#count').value)})});toast('Research proposal registered: '+r.experiment_id);$('#hypothesis').value='';await loadExperiments()}catch(err){toast(err.message)}};
 $('#kill').onclick=async()=>{if(confirm('Freeze new paper entries? This action is recorded in the local audit journal.'))try{await api('/kill-switch',{method:'POST'});toast('Paper entry kill switch enabled. Reset is intentionally unavailable.')}catch(e){toast(e.message)}};
 async function loadFyers(){try{const s=await fetch('/api/fyers/status').then(r=>r.json());$('#fyers-status').textContent=s.connected?'CONNECTED · READ-ONLY':'NOT CONNECTED';$('#fyers-status').className=s.connected?'positive':'negative';if(s.last_error)$('#fyers-status').textContent+=' · '+s.last_error;return s.connected}catch(e){$('#fyers-status').textContent='STATUS UNAVAILABLE';$('#fyers-status').className='negative';return false}}
-$('#fyers-refresh').onclick=async()=>{try{if(!await loadFyers())throw Error('Connect FYERS first.');const d=await api('/dashboard');$('#fyers-quotes').textContent=JSON.stringify({source:d.data_quality?.source,request_received_at:d.data_quality?.checked_at,items:d.quotes,data_quality:d.data_quality},null,2);await load(d);toast('FYERS quote refresh completed for '+(d.data_quality?.symbols_received??0)+' requested symbols.')}catch(e){toast(e.message)}};
+$('#fyers-refresh').onclick=async()=>{try{if(!await loadFyers())throw Error('Connect FYERS first.');const d=await fetchDashboardSnapshot({force:true});$('#fyers-quotes').textContent=JSON.stringify({source:d.data_quality?.source,request_received_at:d.data_quality?.checked_at,items:d.quotes,data_quality:d.data_quality},null,2);await load(d);toast('FYERS quote refresh completed for '+(d.data_quality?.symbols_received??0)+' requested symbols.')}catch(e){toast(e.message)}};
 
 function statusTone(value){const s=String(value??'').toUpperCase();if(['VALID','OK','CONNECTED','HEALTHY','ON','PASS','PAPER_SIMULATOR_ONLY'].includes(s))return 'good';if(['INVALID','ERROR','FAILED','OFFLINE'].includes(s))return 'bad';return 'warn'}
 function renderEquityCurve(rows){
@@ -224,7 +243,7 @@ function renderGoldSnapshot(g,d,gatesData){
 }
 async function loadGoldDashboard(){
  try{
-  const [g,d,gd]=await Promise.all([api('/dashboard/gold'),api('/dashboard'),api('/release-gates')]);
+  const [g,d,gd]=await Promise.all([api('/dashboard/gold'),fetchDashboardSnapshot(),api('/release-gates')]);
   renderGoldSnapshot(g,d,gd);
  }catch(e){
   $('#gold-status').innerHTML='<div class="gold-status-card"><span>Dashboard snapshot</span><b class="bad">UNAVAILABLE</b><small>'+esc(e.message)+'</small></div>';
@@ -258,8 +277,20 @@ let marketWatchRefreshInFlight=false;
 async function refreshMarketWatch(){
  if(marketWatchRefreshInFlight)return;
  marketWatchRefreshInFlight=true;
- try{renderMarketWatch(await api('/dashboard'))}
- catch(e){const host=$('#quotes');if(host)host.insertAdjacentHTML('beforeend','<tr><td colspan="7">Market refresh delayed: '+esc(e.message)+'</td></tr>')}
+ try{
+  const snapshot=await fetchDashboardSnapshot();
+  const oldError=$('#quotes')?.querySelector('tr[data-refresh-error]');
+  if(oldError)oldError.remove();
+  renderMarketWatch(snapshot);
+ }catch(e){
+  const host=$('#quotes');
+  if(host){
+   const message='Market refresh delayed: '+e.message;
+   const oldError=host.querySelector('tr[data-refresh-error]');
+   if(oldError)oldError.querySelector('td').textContent=message;
+   else host.insertAdjacentHTML('beforeend','<tr data-refresh-error="true"><td colspan="7">'+esc(message)+'</td></tr>');
+  }
+ }
  finally{marketWatchRefreshInFlight=false}
 }
 setInterval(refreshMarketWatch,15000);
