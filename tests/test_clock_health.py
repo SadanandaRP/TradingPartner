@@ -118,6 +118,8 @@ def test_non_finite_or_malformed_measurement_is_rejected(monkeypatch):
     def query(host):
         if host == "time.google.com":
             return float("nan"), 0.02, 0.0, 0.0
+        if host == "time.cloudflare.com":
+            return _measurement(0.001, delay=-0.001)
         return _measurement(0.001)
 
     monkeypatch.setattr(clock_health, "_query_ntp", query)
