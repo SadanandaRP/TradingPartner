@@ -35,7 +35,8 @@ def daily_paper_stats(now=None):
       "realized_net_pnl":sum(selected,Decimal("0")),"journal_available":True,
       "session_date":current.date().isoformat()}
 
-def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None,symbol=None,sector=None):
+def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None,
+                     symbol=None,sector=None,liquidity_positions=None,stressed_spread_bps=None):
     if equity is not None:eq=_decimal(equity,"equity")
     else:
         try:eq=_decimal(paper_performance()["balance"],"equity")
@@ -61,6 +62,17 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
             "side":side,"notional":str(e*q)})
         concentration=assess_concentration(book,portfolio_equity=str(eq))
         if not concentration["entries_allowed"]:reasons.append("PORTFOLIO_CONCENTRATION_OR_CORRELATION")
+    liquidity=None
+    if symbol:
+        if liquidity_positions is None or stressed_spread_bps is None:
+            liquidity={"status":"INSUFFICIENT_DATA","entries_allowed":False,
+                "reason":"PORTFOLIO_LIQUIDITY_OBSERVATIONS_MISSING"}
+            reasons.append("PORTFOLIO_LIQUIDITY_DATA_UNAVAILABLE")
+        else:
+            from risk.portfolio_liquidity import portfolio_liquidity_check
+            liquidity=portfolio_liquidity_check(liquidity_positions,stressed_spread_bps=str(stressed_spread_bps))
+            if not liquidity.get("entries_allowed"):
+                reasons.append("PORTFOLIO_LIQUIDITY_STRESS_FAILED")
     estimated_exit_costs=(e+sl)*q*Decimal("0.0005")+Decimal("40")
     risk=abs(e-sl)*q+estimated_exit_costs
     risk_pct=(risk/eq*100) if eq>0 else Decimal("999")
@@ -96,5 +108,5 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
     return {"approved":not reasons,"risk_rupees":str(risk),"risk_pct":str(risk_pct),
       "daily":{k:str(v) for k,v in daily.items()},"daily_loss_limit_rupees":str(daily_cap),
       "day_start_equity":str(day_start_equity),"estimated_exit_costs_rupees":str(estimated_exit_costs),
-      "reward_risk":str(rr),"concentration":concentration,"phase":"PHASE_1_VALIDATION","reasons":list(dict.fromkeys(reasons)),
+      "reward_risk":str(rr),"concentration":concentration,"portfolio_liquidity":liquidity,"phase":"PHASE_1_VALIDATION","reasons":list(dict.fromkeys(reasons)),
       "note":"Paper equity is starting capital plus realized paper P&L; FYERS cash is not used."}

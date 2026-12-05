@@ -175,7 +175,17 @@ def create_position(req:Trade):
   reasons=(q or {}).get('entry_rejection_reasons',[])
   raise HTTPException(409,{'message':'FYERS quote failed entry-quality validation. Paper entry blocked.','reasons':reasons})
  entry=q['ask'] if side=='LONG' else q['bid']
- risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,positions(),target_price=req.target_price,side=side,symbol=q["symbol"],sector=SECTOR_MAP.get(q["symbol"]))
+ current_positions=positions()
+ liquidity_book=[{"symbol":p["symbol"],"side":p["side"],"quantity":int(p["quantity"]),
+     "exit_depth_quantity":None,"observed_5m_volume":None}
+     for p in current_positions if p["status"]=="OPEN"]
+ liquidity_book.append({"symbol":q["symbol"],"side":side,"quantity":req.quantity,
+     "exit_depth_quantity":q.get("bid_depth_qty") if side=="LONG" else q.get("ask_depth_qty"),
+     "observed_5m_volume":None})
+ spread_bps=str(Decimal(str(q["spread_pct"]))*Decimal("100"))
+ risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,current_positions,target_price=req.target_price,
+     side=side,symbol=q["symbol"],sector=SECTOR_MAP.get(q["symbol"]),
+     liquidity_positions=liquidity_book,stressed_spread_bps=spread_bps)
  if not risk['approved']:raise HTTPException(409,{'message':'Risk approval rejected','risk':risk})
  if req.strategy_managed:
   raise HTTPException(400,'Strategy-managed entries must originate from the governed strategy scanner.')
