@@ -218,3 +218,52 @@ def test_stale_depth_is_displayable_but_never_entry_eligible(monkeypatch):
     assert result["entry_eligible"] is False
     assert "STALE_QUOTE" in result["quality_reasons"]
     assert result["depth_timestamp_status"] == "STALE"
+
+
+def test_fyers_depth_ignores_empty_zero_quantity_book_slots(monkeypatch):
+    import time
+    now=int(time.time())
+    class FakeFyers:
+        def depth(self,data):
+            return {"s":"ok","d":{"NSE:RELIANCE-EQ":{
+                "bids":[
+                    {"price":100.00,"volume":50,"ord":2},
+                    {"price":0,"volume":0,"ord":0},
+                    {"price":99.95,"volume":20,"ord":1},
+                ],
+                "ask":[
+                    {"price":100.05,"volume":40,"ord":2},
+                    {"price":0,"volume":0,"ord":0},
+                ],
+                "ltt":now,"ltp":100.02,"v":1000}}}
+    monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    monkeypatch.setattr(market_data,"_wait_for_depth_rate_slot",lambda:None)
+    depth=market_data.fetch_live_depth("RELIANCE")
+    assert depth["depth_valid"] is True
+    assert depth["bid"]=="100.00"
+    assert depth["ask"]=="100.05"
+    assert depth["bid_depth_qty"]==70
+    assert depth["ask_depth_qty"]==40
+    assert depth["volume"]==1000
+
+
+def test_fyers_depth_rate_limiter_enforces_safe_standard_plan_budget(monkeypatch):
+    import services.market_data as module
+    now=[100.0]
+    sleeps=[]
+    monkeypatch.setattr(module.time,"monotonic",lambda:now[0])
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        now[0]+=seconds
+    monkeypatch.setattr(module.time,"sleep",fake_sleep)
+    with module._DEPTH_RATE_LOCK:
+        module._DEPTH_REQUEST_TIMES.clear()
+    try:
+        for _ in range(10):
+            module._wait_for_depth_rate_slot()
+        assert all(x>=0 for x in sleeps)
+        assert now[0]>=101.0
+        assert len(module._DEPTH_REQUEST_TIMES)==10
+    finally:
+        with module._DEPTH_RATE_LOCK:
+            module._DEPTH_REQUEST_TIMES.clear()
