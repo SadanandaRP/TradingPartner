@@ -38,3 +38,19 @@ def test_strategy_analytics_excludes_manual_legacy_and_test_trades():
     assert not is_strategy_analytics_trade({"symbol": "RELIANCE", "strategy_managed": True, "module_scores": {}})
     assert not is_strategy_analytics_trade({"symbol": "TEST-DEMO", "strategy_managed": True, "module_scores": {"momentum": 80}})
     assert not is_strategy_analytics_trade({"symbol": "DEMO-TRADE", "strategy_managed": True, "module_scores": {"momentum": 80}})
+
+
+def test_test_demo_trades_remain_in_audit_but_do_not_change_paper_account():
+    trades = [
+        {"symbol": "RELIANCE", "status": "CLOSED", "net_pnl": "12.50"},
+        {"symbol": "TEST-DEMO", "status": "CLOSED", "net_pnl": "39.95"},
+        {"symbol": "DEMO-TRADE", "status": "OPEN", "net_pnl": None},
+    ]
+    result = summarize_trades(trades)
+    assert Decimal(result["net_pnl"]) == Decimal("12.50")
+    assert Decimal(result["balance"]) == Decimal("5012.50")
+    assert result["total_trades"] == 1
+    assert result["closed_trades"] == 1
+    assert result["open_trades"] == 0
+    assert result["excluded_test_demo_trades"] == 2
+    assert result["audit_trade_count"] == 3
