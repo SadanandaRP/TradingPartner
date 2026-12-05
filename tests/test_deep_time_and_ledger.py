@@ -160,3 +160,8 @@ def test_exchange_calendar_requires_current_year_and_date_only(tmp_path,monkeypa
     assert result["reason"]=="NSE_HOLIDAY_CALENDAR_STALE"
     with pytest.raises(ValueError,match="without a time component"):
         is_nse_trading_day(datetime(2026,12,5,10,0))
+
+def test_session_guard_uses_strict_exchange_date_validation():
+    from services.session_guard import is_nse_trading_day
+    with pytest.raises(ValueError,match="without a time component"):
+        is_nse_trading_day(datetime(2026,12,5,10,0),set())

@@ -1,6 +1,7 @@
 from datetime import datetime,time
 from zoneinfo import ZoneInfo
 from core.time_utils import require_aware
+from services.exchange_calendar import is_nse_trading_day as _calendar_is_nse_trading_day
 IST=ZoneInfo("Asia/Kolkata")
 def session_policy(moment:datetime)->dict:
     moment=require_aware(moment,field="moment")
@@ -20,5 +21,4 @@ def session_policy(moment:datetime)->dict:
       "new_entries_allowed_by_clock":entries,"timezone":"Asia/Kolkata",
       "note":"NSE holiday and broker/data health gates are separate mandatory checks."}
 def is_nse_trading_day(session_date,holidays:set[str]|None=None):
-    holidays=holidays or set()
-    return session_date.weekday()<5 and session_date.isoformat() not in holidays
+    return _calendar_is_nse_trading_day(session_date,holidays)
