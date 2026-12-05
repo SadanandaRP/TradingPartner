@@ -148,3 +148,11 @@ def test_journal_rejects_naive_created_at_and_exchange_calendar_rejects_datetime
             append_event_in_transaction(db,"BAD_TIMESTAMP",{},created_at=datetime(2026,12,5,10,0))
     with pytest.raises(ValueError,match="without a time component"):
         previous_nse_session(datetime(2026,12,5,10,0),set())
+
+def test_scanner_completed_bar_helpers_normalize_epoch_milliseconds():
+    from routers.strategy import _completed, _bar_feed_fresh
+    start=int(datetime(2026,12,7,9,15,tzinfo=IST).timestamp())
+    candle={**_bar(start,100),"timestamp":start*1000}
+    now=datetime(2026,12,7,9,20,30,tzinfo=IST)
+    assert _completed([candle],5,now)==[candle]
+    assert _bar_feed_fresh([candle],5,now,60)
