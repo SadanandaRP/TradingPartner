@@ -45,7 +45,11 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
     daily_cap=eq*Decimal("1.50")/100
     if daily["losing_trades"]>=2:reasons.append("TWO_LOSSES_DAILY_LOCK")
     if daily["realized_net_pnl"]<=-daily_cap:reasons.append("DAILY_LOSS_LIMIT")
-    with connect() as db:row=db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
+    try:
+        with connect() as db:row=db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
+    except sqlite3.OperationalError:
+        row=None
+        if "DATABASE_UNAVAILABLE" not in reasons:reasons.append("DATABASE_UNAVAILABLE")
     if row and row["value"]=="ON":reasons.append("KILL_SWITCH")
     return {"approved":not reasons,"risk_rupees":str(risk),"risk_pct":str(risk_pct),
       "daily":{k:str(v) for k,v in daily.items()},"daily_loss_limit_rupees":str(daily_cap),
