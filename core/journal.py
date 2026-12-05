@@ -6,17 +6,23 @@ GENESIS='0'*64
 
 def append_event_in_transaction(db,event_type,payload,*,created_at=None):
  """Append to the hash chain using the caller's already-open SQLite transaction."""
+ # Normalize the candidate timestamp before comparing it with the previous row.
+ # Previously, an uninitialized local variable was referenced on every append
+ # after the first journal row, preventing subsequent audit-event writes.
+ if created_at is None:
+  created=datetime.now(timezone.utc).isoformat()
+ elif isinstance(created_at,datetime):
+  created=require_aware(created_at,field="created_at").astimezone(timezone.utc).isoformat()
+ else:
+  created=parse_utc_datetime(created_at,naive_timezone=None).isoformat()
  body=json.dumps(payload,sort_keys=True,separators=(',',':'),default=str)
  row=db.execute('SELECT entry_hash,created_at FROM journal ORDER BY seq DESC LIMIT 1').fetchone()
  prev=row['entry_hash'] if row else GENESIS
  if row:
   previous_time=parse_utc_datetime(row['created_at'])
-  current_time=parse_utc_datetime(created)
+  current_time=parse_utc_datetime(created,naive_timezone=None)
   if current_time<previous_time:
    raise ValueError("Journal created_at must be monotonic non-decreasing in UTC")
- if created_at is None:created=datetime.now(timezone.utc).isoformat()
- elif isinstance(created_at,datetime):created=require_aware(created_at,field="created_at").astimezone(timezone.utc).isoformat()
- else:created=parse_utc_datetime(created_at,naive_timezone=None).isoformat()
  eid=str(uuid.uuid4())
  digest=hashlib.sha256('|'.join((eid,event_type,body,prev,created)).encode()).hexdigest()
  db.execute('INSERT INTO journal(event_id,event_type,payload,previous_hash,entry_hash,created_at) VALUES(?,?,?,?,?,?)',
