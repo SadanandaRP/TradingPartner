@@ -1,59 +1,112 @@
-"""Local-only research endpoints for FYERS-backed strategy evaluation."""
-from datetime import datetime, timezone, timedelta
+"""FYERS-only 25-stock scanner and research signal API."""
+from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter,HTTPException,Query
 from services.fyers_history import fetch_history
 from services.strategy_engine import evaluate_setup
-from services.market_data import MarketDataUnavailable, WATCHLIST
-from services.session_guard import session_policy, is_nse_trading_day
+from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes
+from services.session_guard import session_policy,is_nse_trading_day
+from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime
+from services.scanner import rank_candidates
 
 router=APIRouter()
 IST=ZoneInfo("Asia/Kolkata")
 
-def _completed(candles, minutes, now):
-    result=[]
-    for c in candles:
-        close_at=datetime.fromtimestamp(int(c["timestamp"]),timezone.utc)+timedelta(minutes=minutes)
-        if close_at<=now:result.append(c)
-    return result
+def _completed(candles,minutes,now):
+    return [c for c in candles if datetime.fromtimestamp(int(c["timestamp"]),timezone.utc)+timedelta(minutes=minutes)<=now]
 
 def _daily_context(daily):
-    if len(daily)<15:raise ValueError("At least 15 daily FYERS candles are required for ADR and obstacle context.")
+    if len(daily)<20:raise ValueError("At least 20 daily FYERS candles required.")
     recent=daily[-15:-1]
-    adr=sum(float(x["high"])-float(x["low"]) for x in recent)/len(recent)
+    adr_abs=sum(float(x["high"])-float(x["low"]) for x in recent)/len(recent)
+    adr_pct=sum((float(x["high"])-float(x["low"]))/float(x["close"])*100 for x in recent)/len(recent)
     previous=daily[-2]
-    return adr,[previous["high"],previous["low"]]
+    return adr_abs,adr_pct,[previous["high"],previous["low"]]
 
 @router.get("/scan")
 def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     requested=list(dict.fromkeys(x.strip().upper() for x in symbols.split(",") if x.strip()))
     if not requested or len(requested)>25:raise HTTPException(400,"Provide 1–25 comma-separated NSE symbols.")
-    now=datetime.now(timezone.utc);local=now.astimezone(IST)
-    policy=session_policy(now)
+    unknown=[x for x in requested if x not in WATCHLIST]
+    if unknown:raise HTTPException(400,{"message":"Symbols must belong to the configured 25-stock universe.","unknown":unknown})
+    now=datetime.now(timezone.utc);local=now.astimezone(IST);policy=session_policy(now)
     if not is_nse_trading_day(local.date()):
         return {"status":"BLOCKED","reason":"NOT_A_TRADING_DAY","source":"FYERS","signals":[]}
     if not policy["new_entries_allowed_by_clock"]:
         return {"status":"OBSERVE_ONLY","reason":policy["activity"],"source":"FYERS","signals":[]}
-    results=[]
+    try:
+        index5=_completed(fetch_history("NSE:NIFTY50-INDEX","5",20),5,now)
+        index15=_completed(fetch_history("NSE:NIFTY50-INDEX","15",30),15,now)
+        vix_daily=fetch_history("NSE:INDIAVIX-INDEX","D",30)
+        if len(vix_daily)<2:raise ValueError("India VIX daily history unavailable.")
+        vix_value=vix_daily[-1]["close"]
+        quotes=fetch_live_quotes(requested)
+        quote_map={q["symbol"]:q for q in quotes}
+    except (MarketDataUnavailable,ValueError) as exc:
+        return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
+    daily_by_symbol={};breadth_up=breadth_down=0;preliminary=[]
     for symbol in requested:
+        try:
+            daily=fetch_history(symbol,"D",45);daily_by_symbol[symbol]=daily
+            if len(daily)>=2:
+                if float(daily[-1]["close"])>float(daily[-2]["close"]):breadth_up+=1
+                elif float(daily[-1]["close"])<float(daily[-2]["close"]):breadth_down+=1
+        except (MarketDataUnavailable,ValueError):
+            continue
+    regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down)
+    if not regime.get("entries_allowed"):
+        return {"status":"OBSERVE_ONLY","reason":"MARKET_REGIME_FILTER","market_regime":regime,"entry_authorized":False,"signals":[]}
+    candidates=[];inputs={}
+    for symbol,daily in daily_by_symbol.items():
+        try:
+            quote=quote_map.get(symbol)
+            if not quote or not quote.get("quote_valid"):continue
+            adr_abs,adr_pct,obstacles=_daily_context(daily)
+            price=float(quote["ltp"]);prev=float(daily[-2]["close"]);opening=float(quote.get("open") or 0)
+            if prev<=0 or opening<=0:continue
+            gap=abs(opening-prev)/prev*100
+            spread=float(quote["spread_pct"])
+            avg_turnover=sum(float(x["close"])*float(x["volume"]) for x in daily[-20:])/20
+            if not 150<=price<=3500 or avg_turnover<50000000 or spread>.08:continue
+            if gap>max(3.5,2*adr_pct):continue
+            rs=relative_strength_score(daily,fetch_history("NSE:NIFTY50-INDEX","D",45))
+            liq=liquidity_score(daily,quote);adr=adr_score(daily)
+            if rs is None or liq is None or adr is None:continue
+            sector=SECTOR_MAP.get(symbol)
+            if not sector:continue
+            candidates.append({"symbol":symbol,"sector":sector,"liquidity_score":str(liq),
+              "adr_score":str(adr),"tod_rvol":str(float(quote.get("volume") or 0)/max(1,float(daily[-1]["volume"]))),
+              "spread_pct":str(spread),"price":str(price)})
+            inputs[symbol]={"daily":daily,"quote":quote,"adr_abs":adr_abs,"adr_pct":adr_pct,
+              "obstacles":obstacles,"relative_strength":rs,"liquidity":liq,"gap_pct":gap}
+        except (MarketDataUnavailable,ValueError,ZeroDivisionError):
+            continue
+    ranked=rank_candidates(candidates,sector_cap=5,limit=25)
+    results=[]
+    for row in ranked:
+        symbol=row["symbol"];ctx=inputs[symbol]
         try:
             m5=_completed(fetch_history(symbol,"5",20),5,now)
             m15=_completed(fetch_history(symbol,"15",30),15,now)
-            daily=fetch_history(symbol,"D",30)
-            adr,obstacles=_daily_context(daily)
             today=[x for x in m5 if datetime.fromtimestamp(int(x["timestamp"]),timezone.utc).astimezone(IST).date()==local.date()]
-            if not today:
-                results.append({"symbol":symbol,"status":"REJECTED","reason":"NO_COMPLETED_TODAY_CANDLES"});continue
+            if len(m5)<75 or len(m15)<30 or not today:
+                results.append({"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_COMPLETED_INTRADAY_BARS"});continue
             day_range=max(float(x["high"]) for x in today)-min(float(x["low"]) for x in today)
-            # Add prior intraday swing obstacles from completed 5m bars.
-            obstacles.extend([max(float(x["high"]) for x in m5[-20:-1]),min(float(x["low"]) for x in m5[-20:-1])])
-            result=evaluate_setup(symbol,m5,m15,tick_size="0.05",obstacles=obstacles,
-                adr_abs=str(adr),day_range=str(day_range),relative_strength=50,liquidity=50)
-            result["source"]="FYERS_HISTORICAL"
-            result["context_quality"]="PARTIAL_NEUTRAL_INPUTS"
+            ctx["obstacles"].extend([max(float(x["high"]) for x in m5[-20:-1]),min(float(x["low"]) for x in m5[-20:-1])])
+            result=evaluate_setup(symbol,m5,m15,tick_size="0.05",obstacles=ctx["obstacles"],
+              adr_abs=str(ctx["adr_abs"]),day_range=str(day_range),
+              relative_strength=str(ctx["relative_strength"]),liquidity=str(ctx["liquidity"]))
+            if result.get("status")=="SIGNAL":
+                if regime["regime"]=="BULL_TREND" and result["side"]!="LONG":result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
+                elif regime["regime"]=="BEAR_TREND" and result["side"]!="SHORT":result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
+            result.update({"source":"FYERS_HISTORICAL","sector":row["sector"],
+              "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"])})
             results.append(result)
         except (MarketDataUnavailable,ValueError) as exc:
             results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
-    return {"status":"RESEARCH_ONLY","source":"FYERS_HISTORICAL","session":policy,
-      "entry_authorized":False,"live_orders_enabled":False,"signals":results,
-      "warning":"Neutral placeholders for relative strength and liquidity are not production-quality. No signal is eligible for automatic entry."}
+    return {"status":"RESEARCH_ONLY","source":"FYERS_HISTORICAL_AND_QUOTES","market_regime":regime,
+      "breadth":{"advancers":breadth_up,"decliners":breadth_down},
+      "universe_requested":len(requested),"universe_ranked":len(ranked),
+      "sector_cap":5,"entry_authorized":False,"live_orders_enabled":False,
+      "margin_and_mis_leverage":"NOT_VERIFIED","signals":results,
+      "warning":"Scanner uses live FYERS data and point-in-time filters. It remains research-only until margin/leverage, holiday calendar, costs and validation gates are independently verified."}
