@@ -50,12 +50,17 @@ def portfolio_liquidity_check(positions, *, observed_spread_bps: str,
         bars=Decimal(qty)/per_5m
         minutes=bars*Decimal(5); total_minutes=max(total_minutes,minutes)
         # Conservative linear impact proxy; must be calibrated against observed fills before release.
-        impact=spread+Decimal(qty)/max(Decimal(1),stressed_volume)*Decimal(10000)
+        position_spread=D(p.get("observed_spread_bps",observed_spread_bps))*spread_stress
+        if position_spread<0:
+            failed.append(symbol);results.append({"symbol":symbol,"status":"INVALID_SPREAD_DATA"});continue
+        impact=position_spread+Decimal(qty)/max(Decimal(1),stressed_volume)*Decimal(10000)
         status="PASS" if executable==qty and minutes<=max_minutes and impact<=max_slippage else "FAIL"
         if status!="PASS": failed.append(symbol)
         results.append({"symbol":symbol,"executable_exit_quantity":executable,
           "required_quantity":qty,"observed_5m_volume":str(volume),
           "stressed_5m_volume":format(stressed_volume,"f"),"estimated_liquidation_minutes":format(minutes,"f"),
+          "observed_spread_bps":str(p.get("observed_spread_bps",observed_spread_bps)),
+          "stressed_spread_bps":format(position_spread,"f"),
           "stressed_slippage_bps_proxy":format(impact,"f"),"status":status})
     return {"status":"FAIL" if failed else "PASS","entries_allowed":not failed,
       "portfolio_liquidation_minutes":str(total_minutes),"positions":results,
