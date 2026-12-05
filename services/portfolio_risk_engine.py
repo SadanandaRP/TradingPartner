@@ -23,7 +23,7 @@ def effective_risk_limits(phase, account_limits=None):
     account_limits=account_limits or {}; result={}
     for key,g in GLOBAL.items():
         p=PHASES[phase].get(key,g); a=account_limits.get(key,g)
-        result[key]=min(int(g),int(p),int(a)) if key=="max_slots" else min(Decimal(g),Decimal(p),parse_canonical_decimal(a,field=key))
+        result[key]=min(int(g),int(p),int(a)) if key=="max_slots" else min(Decimal(g),Decimal(p),parse_canonical_decimal(str(a),field=key))
     return result
 def consecutive_loss_multiplier(consecutive_losses, atr_percentile):
     if consecutive_losses<0: raise ValueError("consecutive_losses cannot be negative")
