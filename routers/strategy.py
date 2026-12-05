@@ -10,7 +10,7 @@ from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime
 from services.scanner import rank_candidates
 from services.exchange_calendar import load_nse_holidays
-from services.scanner import validate_trailing_20_sessions
+from services.scanner import validate_trailing_20_sessions,load_instrument_tick_sizes
 from services.regime_guard import confirm_regime
 
 router=APIRouter()
@@ -56,6 +56,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"BLOCKED","reason":calendar["reason"],"entry_authorized":False,"signals":[]}
     if not is_nse_trading_day(local.date(),calendar["holidays"]):
         return {"status":"BLOCKED","reason":"NOT_A_TRADING_DAY","source":"FYERS","signals":[]}
+    master=load_instrument_tick_sizes()
+    if not master.get("valid"):
+        return {"status":"BLOCKED","reason":master.get("reason"),"instrument_master":master.get("path"),"entry_authorized":False,"signals":[]}
+    missing_ticks=[s for s in requested if s not in master["tick_sizes"]]
+    if missing_ticks:
+        return {"status":"BLOCKED","reason":"INSTRUMENT_MASTER_SYMBOLS_MISSING","symbols":missing_ticks,"entry_authorized":False,"signals":[]}
     if not policy["new_entries_allowed_by_clock"]:
         return {"status":"OBSERVE_ONLY","reason":policy["activity"],"source":"FYERS","signals":[]}
     try:
@@ -135,7 +141,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 results.append({"symbol":symbol,"status":"REJECTED","reason":"HISTORICAL_20_SESSION_INTEGRITY_FAILED","integrity":integrity});continue
             day_range=max(float(x["high"]) for x in today)-min(float(x["low"]) for x in today)
             ctx["obstacles"].extend([max(float(x["high"]) for x in m5[-20:-1]),min(float(x["low"]) for x in m5[-20:-1])])
-            result=evaluate_setup(symbol,m5,m15,tick_size="0.05",obstacles=ctx["obstacles"],
+            result=evaluate_setup(symbol,m5,m15,tick_size=master["tick_sizes"][symbol],obstacles=ctx["obstacles"],
               adr_abs=str(ctx["adr_abs"]),day_range=str(day_range),
               relative_strength=str(ctx["relative_strength"]),liquidity=str(ctx["liquidity"]))
             if result.get("status")=="SIGNAL":
@@ -150,7 +156,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "breadth":{"advancers":breadth_up,"decliners":breadth_down},
       "universe_requested":len(requested),"universe_ranked":len(ranked),
       "sector_cap":5,"entry_authorized":False,"live_orders_enabled":False,
-      "margin_and_mis_leverage":"NOT_VERIFIED","exchange_calendar":calendar["path"],"signals":results,
+      "margin_and_mis_leverage":"NOT_VERIFIED","exchange_calendar":calendar["path"],"instrument_master":master["path"],"signals":results,
       "warning":"Scanner uses live FYERS data and point-in-time filters. It remains research-only until margin/leverage, holiday calendar, costs and validation gates are independently verified."}
 
 
