@@ -226,7 +226,9 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             rejected.append({"symbol":symbol,"reason":"ONE_ENTRY_PER_SYMBOL_PER_DAY"});continue
         try:
             q=next((x for x in fetch_live_quotes([symbol]) if x["symbol"]==symbol),None)
-            if not q or not q.get("quote_valid"):raise ValueError("NO_VALID_TWO_SIDED_FYERS_QUOTE")
+            if not q or not q.get("entry_eligible"):
+                reasons=(q or {}).get("entry_rejection_reasons",[])
+                raise ValueError("FYERS_ENTRY_QUALITY_BLOCKED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
             entry=Decimal(str(q["ask"] if side=="LONG" else q["bid"]))
             reference=Decimal(signal["entry_reference"]);stop=Decimal(signal["stop_loss"])
             one_r=Decimal(signal["one_r"])
