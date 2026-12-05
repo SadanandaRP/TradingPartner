@@ -134,6 +134,11 @@ def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
     one_r=abs(e-sl)
     if not min_dist<=one_r<=max_dist:return None
     levels=[dec(x) for x in obstacles]
+    # The next/previous ₹50 round-number level is a mandatory obstacle.
+    if side=="LONG":
+        levels.append(((e/D("50")).to_integral_value(rounding=ROUND_FLOOR)+1)*D("50"))
+    else:
+        levels.append(((e/D("50")).to_integral_value(rounding=ROUND_CEILING)-1)*D("50"))
     forward=[x-e for x in levels if x>e] if side=="LONG" else [e-x for x in levels if x<e]
     if not forward:return None
     runway=min(min(forward),max(D(0),D(".85")*dec(adr_abs)-dec(travelled)))

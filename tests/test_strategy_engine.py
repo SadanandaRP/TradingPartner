@@ -57,3 +57,13 @@ def test_directional_session_travel_uses_side_and_session_open():
     assert directional_session_travel("SHORT","98","100")==Decimal("2")
     assert directional_session_travel("LONG","98","100")==Decimal("0")
     assert directional_session_travel("SHORT","102","100")==Decimal("0")
+
+
+def test_stop_runway_rejects_when_next_or_previous_fifty_rupee_level_is_too_close():
+    from services.strategy_engine import stop_and_runway
+    long_result=stop_and_runway("LONG","149",{"low":"148.5","high":"149"},
+        "1","0.05",["200"],"100","0")
+    short_result=stop_and_runway("SHORT","151",{"low":"151","high":"152.5"},
+        "1","0.05",["100"],"100","0")
+    assert long_result is None
+    assert short_result is None
