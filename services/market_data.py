@@ -267,7 +267,10 @@ def fetch_live_depth(symbol: str) -> dict:
                 price=Decimal(str(level.get("price")))
                 qty=level.get("volume")
                 if isinstance(qty,bool):raise ValueError()
-                quantity=int(qty)
+                qty_decimal=Decimal(str(qty))
+                if not qty_decimal.is_finite() or qty_decimal<0 or qty_decimal!=qty_decimal.to_integral_value():
+                    raise ValueError()
+                quantity=int(qty_decimal)
             except (InvalidOperation,TypeError,ValueError,OverflowError):
                 raise MarketDataUnavailable("FYERS depth contains invalid "+name+" price or quantity.")
             if not price.is_finite() or price<=0 or quantity<0:
