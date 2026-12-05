@@ -142,7 +142,13 @@ function renderGoldSnapshot(g,d,gatesData){
   ['Entry authorization',h.entries_authorized===true?'AUTHORIZED':'DISABLED'],
   ['Release status',gatesData?.status||h.release_status||'NOT REPORTED'],
   ['Kill switch',g.kill_switch||'NOT REPORTED'],
-  ['Market data',dq.status||'NOT REPORTED']
+  ['Market data',dq.status||'NOT REPORTED'],
+  ['Paper equity',money(g.risk?.equity)],
+  ['Open stop risk',money(g.risk?.active_stop_risk)],
+  ['Global risk remaining',money(g.risk?.global_risk_remaining)],
+  ['Daily loss remaining',money(g.risk?.daily_loss_remaining)],
+  ['Losing trades today',g.risk?.losing_trades_today??'UNKNOWN'],
+  ['Risk data quality',g.risk?.risk_data_status||'NOT REPORTED']
  ].map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b class="'+statusTone(x[1])+'">'+esc(x[1])+'</b></div>').join('')+
  (gateRows.length?'<div class="risk-gates">'+gateRows.map(x=>'<div><span>'+esc(x.name||('Gate '+x.gate))+'</span><b class="'+statusTone(x.status)+'">'+esc(x.status)+'</b></div>').join('')+'</div>':'<p class="muted">No release-gate evidence returned.</p>');
  const ev=(g.recent_events||[]).slice().reverse();
