@@ -240,7 +240,7 @@ def test_final_paper_commit_rechecks_fresh_quote_depth_and_exchange_session(tmp_
     from services.paper_broker import open_position
     now=time.time()
     quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS","bid":"99.95","ask":"100.00","ltp":"99.50","volume":1000,
-        "timestamp":now,"response_received_at":now,"bid_depth_qty":100,"ask_depth_qty":100,"depth_valid":True,"depth_source":"FYERS_DEPTH"}
+        "timestamp":now,"response_received_at":now,"bid_depth_qty":100,"ask_depth_qty":100,"bid_top_qty":10,"ask_top_qty":10,"depth_valid":True,"depth_source":"FYERS_DEPTH"}
     position=open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","95.00","110.00",
         session_key="paper_entry:2026-12-07:ABC",tick_size=".05",
         quote_snapshot=quote,require_market_session=True)
@@ -299,3 +299,19 @@ def test_journal_rejects_backwards_utc_timestamps(tmp_path,monkeypatch):
             append_event_in_transaction(db,"BACKDATED",{},created_at=first-timedelta(seconds=1))
         db.rollback()
     assert verify_chain()["valid"] is True
+
+
+def test_final_paper_commit_rejects_quantity_above_best_ask_depth(tmp_path,monkeypatch):
+    import pytest
+    from services.paper_broker import open_position
+    now=datetime.now(timezone.utc).timestamp()
+    quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS",
+        "bid":"99.95","ask":"100.00","ltp":"99.98","volume":1000,
+        "timestamp":now,"response_received_at":now,
+        "bid_depth_qty":100,"ask_depth_qty":100,"bid_top_qty":10,"ask_top_qty":10,
+        "depth_valid":True,"depth_source":"FYERS_DEPTH"}
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"top-depth.db")})())
+    initialize_database()
+    with pytest.raises(ValueError,match="TOP_OF_BOOK_DEPTH_BELOW"):
+        open_position("NSE:ABC-EQ","LONG",20,"99.95","100.00","99.00","102.00",
+            strategy_managed=True,tick_size=".05",quote_snapshot=quote,require_market_session=True)

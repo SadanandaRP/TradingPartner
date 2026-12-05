@@ -16,7 +16,7 @@ def valid_quote():
     return {"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS",
             "last_trade_age_seconds":1,"spread_pct":"0.04","volume":10000,
             "entry_eligible":True,"bid":"99.95","ask":"100.00",
-            "bid_depth_qty":1000,"ask_depth_qty":1000,
+            "bid_depth_qty":1000,"ask_depth_qty":1000,"bid_top_qty":500,"ask_top_qty":500,
             "depth_valid":True,"depth_source":"FYERS_DEPTH"}
 
 def test_phase_one_authority_stays_blocked_until_health_telemetry_is_verified(isolated_db):
