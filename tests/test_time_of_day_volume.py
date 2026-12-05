@@ -35,3 +35,13 @@ def test_tod_rvol_requires_current_session_bars_to_be_contiguous():
     for offset in range(1,21):rows.extend(_session(current-timedelta(days=offset),100))
     rows.extend(_session(current,200,missing_index=2))
     assert time_of_day_relative_volume(rows) is None
+
+
+def test_tod_relative_volume_normalizes_epoch_millisecond_candles():
+    current=date(2026,12,7)
+    rows=[]
+    for offset in range(1,21):
+        rows.extend(_session(current-timedelta(days=offset),100))
+    rows.extend(_session(current,200))
+    millisecond_rows=[{**row,"timestamp":row["timestamp"]*1000} for row in rows]
+    assert time_of_day_relative_volume(millisecond_rows)==2

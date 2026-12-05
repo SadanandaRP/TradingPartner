@@ -38,8 +38,8 @@ def time_of_day_relative_volume(candles,*,lookback=20):
     """Current cumulative 5m volume / mean cumulative volume at the same time over 20 prior sessions."""
     if lookback<20 or not candles:return None
     try:
-        rows=sorted(candles,key=lambda x:int(x["timestamp"]))
-        stamps=[int(x["timestamp"]) for x in rows]
+        rows=sorted(candles,key=lambda x:normalize_epoch_seconds(x["timestamp"]))
+        stamps=[normalize_epoch_seconds(x["timestamp"]) for x in rows]
         if len(stamps)!=len(set(stamps)):return None
         grouped={}
         for candle in rows:
@@ -53,11 +53,11 @@ def time_of_day_relative_volume(candles,*,lookback=20):
         expected=(current_minutes-start_minutes)//5+1
         def valid_prefix(day_rows):
             selected=[x for x in day_rows if epoch_datetime(x["timestamp"]).astimezone(IST).time().replace(tzinfo=None)<=current_clock]
-            selected.sort(key=lambda x:int(x["timestamp"]))
+            selected.sort(key=lambda x:normalize_epoch_seconds(x["timestamp"]))
             if len(selected)!=expected:return None
             local_first=epoch_datetime(selected[0]["timestamp"]).astimezone(IST)
             if local_first.time().replace(tzinfo=None)!=time(9,15):return None
-            ts=[int(x["timestamp"]) for x in selected]
+            ts=[normalize_epoch_seconds(x["timestamp"]) for x in selected]
             if any(b-a!=300 for a,b in zip(ts,ts[1:])):return None
             volumes=[dec(x["volume"]) for x in selected]
             if any(v<0 for v in volumes):return None
