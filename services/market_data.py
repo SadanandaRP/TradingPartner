@@ -69,7 +69,7 @@ def quote_age_seconds(timestamp, *, now=None) -> float | None:
     if epoch is None:
         return None
     age = (datetime.now(timezone.utc).timestamp() if now is None else float(now)) - epoch
-    return round(age, 3)
+    return round(age, 6)
 
 def quote_is_fresh(timestamp, *, max_age_seconds=MAX_QUOTE_AGE_SECONDS, now=None) -> bool:
     age = quote_age_seconds(timestamp, now=now)
