@@ -123,6 +123,17 @@ def trigger_ok(side,c,previous,atr14,vwap_value):
     if side=="LONG":return cl>dec(previous["high"]) and body>=D(".50") and location>=D(".70")
     return cl<dec(previous["low"]) and body>=D(".50") and location<=D(".30")
 
+def round_target_to_tick(price, tick_size, side):
+    """Round a target conservatively to the instrument tick."""
+    if side not in {"LONG","SHORT"}:
+        raise ValueError("side must be LONG or SHORT")
+    value,tick=dec(price),dec(tick_size)
+    if value<=0 or tick<=0:raise ValueError("target and tick_size must be positive")
+    rounding=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
+    rounded=(value/tick).to_integral_value(rounding=rounding)*tick
+    if rounded<=0:raise ValueError("rounded target must remain positive")
+    return rounded
+
 def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
     e,a=dec(entry),dec(atr14);ts=dec(tick)
     if a<=0 or ts<=0:return None
@@ -143,7 +154,9 @@ def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
     if not forward:return None
     runway=min(min(forward),max(D(0),D(".85")*dec(adr_abs)-dec(travelled)))
     if runway/one_r<D("2.0"):return None
-    target=e+(D("2.0")*one_r if side=="LONG" else -D("2.0")*one_r)
+    target_raw=e+(D("2.0")*one_r if side=="LONG" else -D("2.0")*one_r)
+    target=round_target_to_tick(target_raw,ts,side)
+    if abs(target-e)/one_r<D("2.0"):return None
     return {"stop":sl,"one_r":one_r,"runway":runway,"r_available":runway/one_r,"target":target}
 
 def target_stop_r(peak_r, entry, one_r, side, friction_per_share=0):
@@ -324,8 +337,10 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 "setup_window":{"impulse_bars":impulse_len,"pullback_bars":pull_len},
                 "context_scores":{"liquidity":str(dec(liquidity))},
                 "entry_reference":str(entry),"stop_loss":str(levels["stop"]),
-                "target_price":str(entry+(levels["one_r"]*min(levels["r_available"],D(10))
-                    if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10)))),
+                "target_price":str(round_target_to_tick(
+                    entry+(levels["one_r"]*min(levels["r_available"],D(10))
+                    if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10))),
+                    tick_size,side)),
                 "one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),
                 "indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),
                     "rvol":str(tod_rvol),"rvol_per_bar":str(rv[i]),
