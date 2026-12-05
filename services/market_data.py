@@ -296,64 +296,94 @@ def fetch_live_depth(symbol: str) -> dict:
         "bid_levels":[{"price":format(x["price"],"f"),"volume":x["volume"]} for x in bid_levels],
         "ask_levels":[{"price":format(x["price"],"f"),"volume":x["volume"]} for x in ask_levels],
         "last_trade_timestamp":last_trade,"last_trade_age_seconds":last_trade_age,
+        "ltp":book.get("ltp"),
+        "volume":book.get("vol_traded_today", book.get("volume")),
         "snapshot_received_at":received_at,
         "request_latency_seconds":round(max(0.0,time.monotonic()-started),6),
         "source":"FYERS_DEPTH","depth_valid":True,
     }
 
 def attach_market_depth(quote: dict, depth: dict) -> dict:
-    """Validate quote prices against FYERS L2 and use depth.ltt for freshness.
+    """Enrich a quote from the matching FYERS L2 book.
 
-    Quotes API `tt` is not a last-trade timestamp. Market freshness is
-    established from the Depth API's `ltt`, never from receipt time or `tt`.
+    Depth is authoritative for best bid/ask and its ltt is authoritative for
+    last-trade freshness. Quotes and depth are separate requests, so a price
+    change between them is diagnostic rather than grounds to discard depth.
     """
-    if not isinstance(quote,dict) or not isinstance(depth,dict):
+    if not isinstance(quote, dict) or not isinstance(depth, dict):
         raise ValueError("Quote and FYERS depth must be dictionaries")
-    reasons=[]
-    valid=bool(depth.get("depth_valid") and quote.get("fyers_symbol")==depth.get("fyers_symbol"))
+    if not (depth.get("depth_valid") and quote.get("fyers_symbol") == depth.get("fyers_symbol")):
+        raise MarketDataUnavailable("FYERS depth does not match the requested quote symbol.")
     try:
-        same_prices=(Decimal(str(quote.get("bid")))==Decimal(str(depth.get("bid")))
-                     and Decimal(str(quote.get("ask")))==Decimal(str(depth.get("ask"))))
-    except (InvalidOperation,TypeError,ValueError):
-        same_prices=False
-    if not same_prices:
-        reasons.append("QUOTE_DEPTH_BEST_PRICE_MISMATCH")
-    if not valid:
-        reasons.append("NO_MATCHED_FYERS_L2_DEPTH")
-    now=datetime.now(timezone.utc)
-    depth_check=validate_quote(
-        bid=quote.get("bid"),ask=quote.get("ask"),ltp=quote.get("ltp"),
-        volume=quote.get("volume"),timestamp=depth.get("last_trade_timestamp"),
-        received_at=depth.get("snapshot_received_at"),now=now)
-    quote_received=quote.get("response_received_at",quote.get("snapshot_received_at"))
-    quote_response_age=quote_age_seconds(quote_received,now=now)
-    if quote_response_age is None or quote_response_age<0 or quote_response_age>MAX_QUOTE_AGE_SECONDS:
-        reasons.append("STALE_OR_INVALID_QUOTES_RESPONSE")
-    reasons.extend(depth_check["quality_reasons"])
-    reasons.extend(depth_check["entry_rejection_reasons"])
-    entry_ok=(valid and same_prices and quote_response_age is not None
-        and 0<=quote_response_age<=MAX_QUOTE_AGE_SECONDS
-        and depth_check["quote_valid"] and depth_check["entry_eligible"])
-    return {**quote,
-        "timestamp":depth.get("last_trade_timestamp"),
-        "last_trade_timestamp":depth.get("last_trade_timestamp"),
-        "last_trade_age_seconds":depth_check["last_trade_age_seconds"],
-        "quote_age_seconds":depth_check["quote_age_seconds"],
-        "quote_fresh":depth_check["quote_fresh"],
-        "quote_valid":bool(valid and same_prices and depth_check["quote_valid"]),
-        "spread_pct":depth_check["spread_pct"],
-        "bid_depth_qty":depth.get("bid_depth_qty") if valid and same_prices else None,
-        "ask_depth_qty":depth.get("ask_depth_qty") if valid and same_prices else None,
-        "bid_top_qty":depth.get("bid_top_qty") if valid and same_prices else None,
-        "ask_top_qty":depth.get("ask_top_qty") if valid and same_prices else None,
-        "depth_snapshot_received_at":depth.get("snapshot_received_at"),
-        "depth_request_latency_seconds":depth.get("request_latency_seconds"),
-        "depth_source":"FYERS_DEPTH" if valid and same_prices else None,
-        "depth_valid":bool(valid and same_prices),
-        "entry_eligible":bool(entry_ok),
-        "quality_reasons":list(dict.fromkeys(depth_check["quality_reasons"])),
-        "entry_rejection_reasons":list(dict.fromkeys(reasons))}
-    
+        depth_bid, depth_ask = Decimal(str(depth.get("bid"))), Decimal(str(depth.get("ask")))
+        if not depth_bid.is_finite() or not depth_ask.is_finite() or depth_bid <= 0 or depth_ask <= depth_bid:
+            raise InvalidOperation()
+    except (InvalidOperation, TypeError, ValueError):
+        raise MarketDataUnavailable("FYERS depth best bid/ask are invalid or crossed.")
+
+    def positive_number(value):
+        try:
+            number = Decimal(str(value))
+            return number if number.is_finite() and number > 0 else None
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+
+    quote_bid, quote_ask = positive_number(quote.get("bid")), positive_number(quote.get("ask"))
+    price_changed = ((quote_bid is not None and quote_bid != depth_bid)
+                     or (quote_ask is not None and quote_ask != depth_ask))
+    ltp = positive_number(quote.get("ltp")) or positive_number(depth.get("ltp"))
+    try:
+        volume = int(quote.get("volume")) if int(quote.get("volume") or 0) > 0 else None
+    except (TypeError, ValueError, OverflowError):
+        volume = None
+    if volume is None:
+        try:
+            depth_volume = int(depth.get("volume") or 0)
+            volume = depth_volume if depth_volume > 0 else 0
+        except (TypeError, ValueError, OverflowError):
+            volume = 0
+
+    now = datetime.now(timezone.utc)
+    check = validate_quote(
+        bid=depth_bid, ask=depth_ask, ltp=ltp, volume=volume,
+        timestamp=depth.get("last_trade_timestamp"),
+        received_at=depth.get("snapshot_received_at"), now=now,
+    )
+    quote_received = quote.get("response_received_at", quote.get("snapshot_received_at"))
+    quote_age = quote_age_seconds(quote_received, now=now)
+    response_fresh = quote_age is not None and 0 <= quote_age <= MAX_QUOTE_AGE_SECONDS
+    rejection_reasons = list(check["entry_rejection_reasons"])
+    if not response_fresh:
+        rejection_reasons.append("STALE_OR_INVALID_QUOTES_RESPONSE")
+    if price_changed:
+        rejection_reasons.append("QUOTE_DEPTH_PRICE_CHANGED_BETWEEN_REQUESTS")
+    quote_valid = bool(check["quote_valid"] and response_fresh)
+    return {
+        **quote,
+        "bid": float(depth_bid), "ask": float(depth_ask),
+        "ltp": float(ltp) if ltp is not None else None, "volume": volume,
+        "timestamp": depth.get("last_trade_timestamp"),
+        "last_trade_timestamp": depth.get("last_trade_timestamp"),
+        "last_trade_age_seconds": check["last_trade_age_seconds"],
+        "quote_age_seconds": check["last_trade_age_seconds"],
+        "quote_fresh": check["quote_fresh"], "quote_valid": quote_valid,
+        "spread_pct": check["spread_pct"],
+        "snapshot_received_at": depth.get("snapshot_received_at"),
+        "snapshot_age_seconds": check["snapshot_age_seconds"],
+        "bid_depth_qty": depth.get("bid_depth_qty"),
+        "ask_depth_qty": depth.get("ask_depth_qty"),
+        "bid_top_qty": depth.get("bid_top_qty"),
+        "ask_top_qty": depth.get("ask_top_qty"),
+        "bid_levels": depth.get("bid_levels", []), "ask_levels": depth.get("ask_levels", []),
+        "depth_snapshot_received_at": depth.get("snapshot_received_at"),
+        "depth_request_latency_seconds": depth.get("request_latency_seconds"),
+        "depth_source": "FYERS_DEPTH", "depth_valid": True,
+        "quote_depth_price_changed": price_changed,
+        "entry_eligible": bool(quote_valid and check["entry_eligible"]),
+        "quality_reasons": list(check["quality_reasons"]),
+        "entry_rejection_reasons": list(dict.fromkeys(rejection_reasons)),
+    }
+
 def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[dict]:
     """Return FYERS quotes enriched with independently verified fresh L2 timestamps.
 
@@ -364,9 +394,7 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[d
     rows=fetch_live_quotes(symbols)
     enriched=[]
     for quote in rows:
-        if not quote.get("bid") or not quote.get("ask") or not quote.get("ltp"):
-            enriched.append(quote)
-            continue
+        # Always query genuine depth, including when Quotes API fields are missing.
         try:
             depth=fetch_live_depth(quote["fyers_symbol"])
             enriched.append(attach_market_depth(quote,depth))
@@ -374,7 +402,7 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[d
             reasons=list(quote.get("entry_rejection_reasons",[]))
             reasons.append("FYERS_DEPTH_VALIDATION_FAILED")
             enriched.append({**quote,"quote_valid":False,"quote_fresh":False,
-                "entry_eligible":False,"depth_valid":False,
+                "entry_eligible":False,"depth_valid":False,"depth_source":None,
                 "depth_error":str(exc),
                 "quality_reasons":list(dict.fromkeys(list(quote.get("quality_reasons",[]))+["FYERS_DEPTH_VALIDATION_FAILED"])),
                 "entry_rejection_reasons":list(dict.fromkeys(reasons))})
