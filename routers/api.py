@@ -5,7 +5,7 @@ from fastapi import APIRouter,HTTPException
 from fastapi.responses import PlainTextResponse,Response
 from pydantic import BaseModel,Field
 from core.database import connect
-from core.journal import verify_chain,append_event,append_event_in_transaction
+from core.journal import verify_chain,append_event,append_event_in_transaction,append_event_in_transaction
 from core.time_utils import parse_utc_datetime
 from recovery.kill_switch import activate
 from services.scanner import load_instrument_tick_sizes
