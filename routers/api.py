@@ -9,7 +9,7 @@ from core.journal import verify_chain,append_event,append_event_in_transaction
 from core.time_utils import parse_utc_datetime
 from recovery.kill_switch import activate
 from services.scanner import load_instrument_tick_sizes
-from services.market_data import fetch_live_quotes,fetch_live_depth,attach_market_depth,quality_report,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP
+from services.market_data import fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth,quality_report,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP
 from services.fyers_connection import get_fyers_client
 from services.paper_broker import open_position,close_position,positions
 from services.paper_performance import paper_performance,is_strategy_analytics_trade,is_test_or_demo_trade
@@ -26,7 +26,9 @@ class Experiment(BaseModel):
 
 def _quotes_or_empty():
  try:
-  rows=fetch_live_quotes()
+  # Dashboard quotes must include the matching L2 book and its last-trade time.
+  # The Quotes API alone cannot supply the freshness evidence used by entry gates.
+  rows=fetch_live_quotes_with_depth()
   return rows,quality_report(rows)
  except (MarketDataUnavailable,ValueError) as exc:
   return [],quality_report([])|{"reason":str(exc)}
