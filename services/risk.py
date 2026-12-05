@@ -1,9 +1,45 @@
 from decimal import Decimal
+from datetime import datetime,timezone
+from zoneinfo import ZoneInfo
 from core.database import connect
-def assess_new_entry(qty,entry,stop,positions,equity='100000'):
- risk=abs(Decimal(entry)-Decimal(stop))*qty; pct=risk/Decimal(equity)*100; reasons=[]
- if sum(p.get('status')=='OPEN' for p in positions)>=2:reasons.append('MAX_SLOTS')
- if pct>Decimal('0.50'):reasons.append('PHASE_1_RISK_PER_TRADE')
- with connect() as db:row=db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
- if row and row['value']=='ON':reasons.append('KILL_SWITCH')
- return {'approved':not reasons,'risk_rupees':str(risk),'risk_pct':str(pct),'reasons':reasons,'note':'Illustrative demo equity; not broker-reconciled.'}
+from services.paper_performance import paper_performance
+
+IST=ZoneInfo("Asia/Kolkata")
+def daily_paper_stats(now=None):
+    current=(now or datetime.now(timezone.utc)).astimezone(IST)
+    start=datetime.combine(current.date(),datetime.min.time(),tzinfo=IST).astimezone(timezone.utc).isoformat()
+    end=datetime.combine(current.date(),datetime.max.time(),tzinfo=IST).astimezone(timezone.utc).isoformat()
+    with connect() as db:
+        rows=db.execute("SELECT net_pnl,closed_at FROM positions WHERE status='CLOSED' AND closed_at>=? AND closed_at<=? ORDER BY closed_at",(start,end)).fetchall()
+    values=[Decimal(str(r["net_pnl"] or "0")) for r in rows]
+    return {"closed_trades":len(values),"losing_trades":sum(1 for x in values if x<0),
+      "realized_net_pnl":sum(values,Decimal("0"))}
+
+def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None):
+    eq=Decimal(str(equity if equity is not None else paper_performance()["balance"]))
+    e,sl=Decimal(str(entry)),Decimal(str(stop));q=Decimal(str(qty))
+    reasons=[]
+    if eq<=0 or e<=0 or q<=0:reasons.append("INVALID_EQUITY_OR_ORDER")
+    if sum(p.get("status")=="OPEN" for p in positions)>=2:reasons.append("MAX_SLOTS")
+    risk=abs(e-sl)*q
+    risk_pct=(risk/eq*100) if eq>0 else Decimal("999")
+    if risk_pct>Decimal("0.50"):reasons.append("PHASE_1_RISK_PER_TRADE")
+    stop_pct=(abs(e-sl)/e*100) if e>0 else Decimal("999")
+    if stop_pct>Decimal("1.00"):reasons.append("PHASE_1_STOP_DISTANCE")
+    if target_price is None:reasons.append("TARGET_REQUIRED")
+    else:
+        target=Decimal(str(target_price))
+        reward=(target-e) if target>e else (e-target)
+        rr=reward/abs(e-sl) if e!=sl else Decimal("0")
+        if rr<Decimal("2.00"):reasons.append("MINIMUM_2R_REWARD")
+    daily=daily_paper_stats(now)
+    daily_cap=eq*Decimal("1.50")/100
+    if daily["losing_trades"]>=2:reasons.append("TWO_LOSSES_DAILY_LOCK")
+    if daily["realized_net_pnl"]<=-daily_cap:reasons.append("DAILY_LOSS_LIMIT")
+    with connect() as db:row=db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
+    if row and row["value"]=="ON":reasons.append("KILL_SWITCH")
+    return {"approved":not reasons,"risk_rupees":str(risk),"risk_pct":str(risk_pct),
+      "daily":{k:str(v) for k,v in daily.items()},"daily_loss_limit_rupees":str(daily_cap),
+      "reward_risk":str(rr if target_price is not None and e!=sl else Decimal("0")),
+      "phase":"PHASE_1_VALIDATION","reasons":reasons,
+      "note":"Paper equity is starting capital plus realized paper P&L; FYERS cash is not used."}
