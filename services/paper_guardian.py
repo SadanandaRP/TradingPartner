@@ -81,7 +81,7 @@ def manage_strategy_positions(quotes_by_symbol):
         try:
             from services.market_data import attach_market_depth,fetch_live_depth
             q=attach_market_depth(q,fetch_live_depth(p["symbol"]))
-        except (ValueError,KeyError) as exc:
+        except (ValueError,KeyError,RuntimeError) as exc:
             actions.append({"position_id":p["position_id"],"action":"EXIT_DATA_UNAVAILABLE",
                 "reason":"FYERS_DEPTH_UNAVAILABLE","detail":str(exc)[:160]})
             continue
