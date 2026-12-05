@@ -113,4 +113,60 @@ $('#experiment-form').onsubmit=async e=>{e.preventDefault();try{const r=await ap
 $('#kill').onclick=async()=>{if(confirm('Freeze new paper entries? This action is recorded in the local audit journal.'))try{await api('/kill-switch',{method:'POST'});toast('Paper entry kill switch enabled. Reset is intentionally unavailable.')}catch(e){toast(e.message)}};
 async function loadFyers(){try{const s=await fetch('/api/fyers/status').then(r=>r.json());$('#fyers-status').textContent=s.connected?'CONNECTED · READ-ONLY':'NOT CONNECTED';$('#fyers-status').className=s.connected?'positive':'negative';if(s.last_error)$('#fyers-status').textContent+=' · '+s.last_error;return s.connected}catch(e){$('#fyers-status').textContent='STATUS UNAVAILABLE';$('#fyers-status').className='negative';return false}}
 $('#fyers-refresh').onclick=async()=>{try{if(!await loadFyers())throw Error('Connect FYERS first.');const d=await api('/dashboard');$('#fyers-quotes').textContent=JSON.stringify({source:d.data_quality?.source,request_received_at:d.data_quality?.checked_at,items:d.quotes,data_quality:d.data_quality},null,2);await load(d);toast('FYERS quote refresh completed for '+(d.data_quality?.symbols_received??0)+' requested symbols.')}catch(e){toast(e.message)}};
-load();loadFyers();loadTradeMonitor();setInterval(loadTradeMonitor,5000);
+
+function statusTone(value){const s=String(value??'').toUpperCase();if(['VALID','OK','CONNECTED','HEALTHY','ON','PASS','PAPER_SIMULATOR_ONLY'].includes(s))return 'good';if(['INVALID','ERROR','FAILED','OFFLINE'].includes(s))return 'bad';return 'warn'}
+function renderEquityCurve(rows){
+ const host=$('#equity-curve');const ordered=(rows||[]).slice().sort((a,b)=>String(a.closed_at||a.opened_at||'').localeCompare(String(b.closed_at||b.opened_at||'')));
+ let balance=5000;const points=[{label:'Start',balance}];
+ ordered.forEach(p=>{const n=Number(p.net_pnl);if(Number.isFinite(n)){balance+=n;points.push({label:p.closed_at||p.opened_at||p.position_id,balance})}});
+ if(points.length===1){host.innerHTML='<div class="equity-empty">No closed paper trades yet. The curve will populate from the ledger after a position is closed.</div>';return}
+ const values=points.map(p=>p.balance),min=Math.min(...values),max=Math.max(...values),pad=Math.max((max-min)*.16,5),lo=min-pad,hi=max+pad;
+ const x=i=>38+i/(points.length-1)*620,y=v=>12+(hi-v)/(hi-lo)*150;
+ const line=points.map((p,i)=>x(i)+','+y(p.balance)).join(' ');
+ const area='38,162 '+line+' 658,162';
+ host.innerHTML='<svg viewBox="0 0 690 190" role="img" aria-label="Realized paper equity curve"><line x1="38" y1="162" x2="658" y2="162" class="equity-axis"/><line x1="38" y1="87" x2="658" y2="87" class="equity-gridline"/><polygon points="'+area+'" class="equity-area"/><polyline points="'+line+'" class="equity-line"/><text x="38" y="10" class="equity-label">₹'+fmt(max)+'</text><text x="38" y="184" class="equity-label">₹'+fmt(min)+'</text><text x="658" y="184" text-anchor="end" class="equity-label">'+points.length-1+' closed trades</text><circle cx="'+x(points.length-1)+'" cy="'+y(balance)+'" r="4" class="equity-point"/></svg><div class="equity-current"><span>Latest realized ledger balance</span><b>'+money(balance)+'</b><small>'+ordered.length+' closed positions · '+(balance>=5000?'+':'')+money(balance-5000)+' vs starting capital</small></div>';
+}
+function renderGoldSnapshot(g,d,gatesData){
+ const h=d.health||{},dq=d.data_quality||{},j=d.journal||{};
+ const cards=[
+  ['FYERS market data',dq.source==='FYERS'&&dq.status==='OK'?'VALIDATED':dq.source==='DISCONNECTED'?'DISCONNECTED':'DEGRADED',dq.valid_two_sided_quotes+' / '+dq.symbols_expected+' valid quotes'],
+  ['Clock synchronization',h.clock_sync_status||'NOT VERIFIED','Dual-source NTP health'],
+  ['Journal integrity',j.valid?'VALID':'INVALID',(j.checked??0)+' events verified'],
+  ['Entry controls',g.kill_switch==='ON'?'FROZEN':'NOT AUTHORIZED','Live orders disabled · paper/research only']
+ ];
+ $('#gold-status').innerHTML=cards.map(c=>'<div class="gold-status-card"><span>'+esc(c[0])+'</span><b class="'+statusTone(c[1])+'">'+esc(c[1])+'</b><small>'+esc(c[2]??'')+'</small></div>').join('');
+ const gateRows=(gatesData?.gates||[]).slice(0,12);
+ $('#risk-posture').innerHTML=[
+  ['Risk model',h.risk_model_status||'NOT REPORTED'],
+  ['Strategy health',h.strategy_health||'NOT REPORTED'],
+  ['Entry authorization',h.entries_authorized===true?'AUTHORIZED':'DISABLED'],
+  ['Release status',gatesData?.status||h.release_status||'NOT REPORTED'],
+  ['Kill switch',g.kill_switch||'NOT REPORTED'],
+  ['Market data',dq.status||'NOT REPORTED']
+ ].map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b class="'+statusTone(x[1])+'">'+esc(x[1])+'</b></div>').join('')+
+ (gateRows.length?'<div class="risk-gates">'+gateRows.map(x=>'<div><span>'+esc(x.name||('Gate '+x.gate))+'</span><b class="'+statusTone(x.status)+'">'+esc(x.status)+'</b></div>').join('')+'</div>':'<p class="muted">No release-gate evidence returned.</p>');
+ const ev=(g.recent_events||[]).slice().reverse();
+ $('#gold-events').innerHTML=ev.length?ev.map(e=>'<div class="gold-event"><i></i><div><b>'+esc(e.event_type||'EVENT')+'</b><small>'+esc(e.created_at||'Timestamp unavailable')+(e.symbol?' · '+esc(e.symbol):'')+(e.position_id?' · '+esc(e.position_id):'')+'</small>'+(e.reason?'<p>'+esc(e.reason)+'</p>':'')+'</div></div>').join(''):'<div class="equity-empty">No journal events are currently available.</div>';
+ const items=[
+  ['FYERS connection',dq.source||'UNKNOWN'],
+  ['Quote quality',dq.status||'UNKNOWN'],
+  ['Clock verification',h.clock_sync_status||'UNKNOWN'],
+  ['Hash-chain journal',j.valid?'VALID':'INVALID'],
+  ['Paper execution gateway',h.gateway_status||'UNKNOWN'],
+  ['Release approval',gatesData?.status||'UNKNOWN'],
+  ['Live order routing','HARD DISABLED']
+ ];
+ $('#gold-checklist').innerHTML=items.map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b class="'+(x[1]==='HARD DISABLED'?'good':statusTone(x[1]))+'">'+esc(x[1])+'</b></div>').join('');
+ renderEquityCurve(g.closed_positions||[]);
+}
+async function loadGoldDashboard(){
+ try{
+  const [g,d,gd]=await Promise.all([api('/dashboard/gold'),api('/dashboard'),api('/release-gates')]);
+  renderGoldSnapshot(g,d,gd);
+ }catch(e){
+  $('#gold-status').innerHTML='<div class="gold-status-card"><span>Dashboard snapshot</span><b class="bad">UNAVAILABLE</b><small>'+esc(e.message)+'</small></div>';
+ }
+}
+$('#gold-refresh').onclick=async()=>{await loadGoldDashboard();toast('Control-centre snapshot refreshed.')};
+
+load();loadGoldDashboard();loadFyers();loadTradeMonitor();setInterval(loadTradeMonitor,5000);setInterval(loadGoldDashboard,30000);
