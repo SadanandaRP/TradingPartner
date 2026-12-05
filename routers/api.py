@@ -16,7 +16,7 @@ from services.health import system_health
 from services.release import gates
 router=APIRouter()
 class Trade(BaseModel):
- symbol:str=Field(min_length=1,max_length=40);side:str;quantity:int=Field(ge=1,le=1000);stop_loss:str;target_price:str
+ symbol:str=Field(min_length=1,max_length=40);side:str;quantity:int=Field(ge=1,le=1000);stop_loss:str;target_price:str;strategy_managed:bool=False
 class Experiment(BaseModel):
  hypothesis:str;parameters:dict;development_period:str='UNSPECIFIED';experiment_count:int=Field(ge=1,le=10000)
 
@@ -48,6 +48,9 @@ def paper_trade_monitor():
    for q in fetch_live_quotes(valid_symbols): quote_map[q['symbol']]=q
   except (MarketDataUnavailable,ValueError) as exc:
    unavailable=[{"position_id":p["position_id"],"symbol":p["symbol"],"reason":str(exc)} for p in opened]
+ from services.paper_guardian import manage_strategy_positions
+ management_actions=manage_strategy_positions(quote_map) if quote_map else []
+ opened=[p for p in positions() if p['status']=='OPEN']
  result=[]
  for p in opened:
   q=quote_map.get(p['symbol'])
@@ -68,7 +71,7 @@ def paper_trade_monitor():
   hours,rem=divmod(elapsed,3600); mins=rem//60
   result.append({**p,'current_price':str(mark),'quote_source':'FYERS','unrealized_gross_pnl':str(gross),'estimated_exit_costs':str(costs),'unrealized_net_pnl':str(gross-costs),'target_progress_pct':round(progress,2),'distance_to_stop_pct':round(float(stop_dist),3),'distance_to_target_pct':round(float(target_dist),3),'time_open':(str(hours)+'h ' if hours else '')+str(mins)+'m'})
  source='FYERS' if get_fyers_client() is not None else 'DISCONNECTED'
- return {'source':source,'data_access':'READ_ONLY','refresh_interval_seconds':5,'positions':result,'unavailable_positions':unavailable}
+ return {'source':source,'data_access':'READ_ONLY','refresh_interval_seconds':5,'positions':result,'unavailable_positions':unavailable,'management_actions':management_actions}
 
 @router.get('/paper/performance')
 def paper_performance_summary():return paper_performance()
@@ -103,7 +106,7 @@ def create_position(req:Trade):
  entry=q['ask'] if side=='LONG' else q['bid']
  risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,positions(),target_price=req.target_price)
  if not risk['approved']:raise HTTPException(409,{'message':'Risk approval rejected','risk':risk})
- try:return open_position(q['symbol'],side,req.quantity,str(q['bid']),str(q['ask']),req.stop_loss,req.target_price)
+ try:return open_position(q['symbol'],side,req.quantity,str(q['bid']),str(q['ask']),req.stop_loss,req.target_price,strategy_managed=req.strategy_managed)
  except Exception as e:raise HTTPException(400,str(e))
 @router.post('/paper/positions/{pid}/close')
 def close_trade(pid:str):
