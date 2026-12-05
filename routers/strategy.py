@@ -11,6 +11,7 @@ from services.market_context import relative_strength_score,liquidity_score,adr_
 from services.scanner import rank_candidates
 from services.exchange_calendar import load_nse_holidays
 from services.scanner import validate_trailing_20_sessions
+from services.regime_guard import confirm_regime
 
 router=APIRouter()
 
@@ -75,9 +76,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 elif float(daily[-1]["close"])<float(daily[-2]["close"]):breadth_down+=1
         except (MarketDataUnavailable,ValueError):
             continue
+    if len(daily_by_symbol)<20:
+        return {"status":"BLOCKED","reason":"INSUFFICIENT_BREADTH_COVERAGE","symbols_with_daily_data":len(daily_by_symbol),"entry_authorized":False,"signals":[]}
     regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down)
     if not regime.get("entries_allowed"):
         return {"status":"OBSERVE_ONLY","reason":"MARKET_REGIME_FILTER","market_regime":regime,"entry_authorized":False,"signals":[]}
+    confirmation=confirm_regime(regime["regime"],local.date().isoformat())
+    regime["hysteresis"]=confirmation
+    if not confirmation["confirmed"]:
+        return {"status":"OBSERVE_ONLY","reason":"REGIME_REQUIRES_TWO_CONFIRMATIONS","market_regime":regime,"entry_authorized":False,"signals":[]}
     candidates=[];inputs={}
     for symbol,daily in daily_by_symbol.items():
         try:
