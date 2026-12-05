@@ -315,6 +315,11 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 reasons=(q or {}).get("entry_rejection_reasons",[])
                 raise ValueError("FYERS_ENTRY_QUALITY_BLOCKED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
             from services.entry_authority import authorize_paper_entry
+            from services.portfolio_observations import (current_5m_bar_observation,
+                build_portfolio_liquidity_book,build_pairwise_correlation_matrix)
+            active_bar=current_5m_bar_observation(symbol)
+            if normalize_epoch_seconds(signal["trigger_bar_timestamp"])!=active_bar["bar_start"]-300:
+                raise ValueError("STALE_SIGNAL_TRIGGER_BAR_NOT_LAST_COMPLETED_CANDLE")
             authority=authorize_paper_entry(quote=q,
                 risk_model_status="INSUFFICIENT_DATA", phase="PHASE_1_VALIDATION",
                 instrument_valid=True, candles_complete=True)
@@ -335,8 +340,8 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             available_cash=max(Decimal("0"),equity-committed)
             daily_risk=daily_paper_stats()
             risk_pct=".25" if daily_risk.get("losing_trades",0)>=2 else ".50"
-            bar_volume=Decimal(str(signal.get("trigger_bar_volume") or "0"))
-            if bar_volume<=0:raise ValueError("MISSING_COMPLETED_5M_BAR_VOLUME_PARTICIPATION_BLOCK")
+            bar_volume=Decimal(active_bar["volume"])
+            if bar_volume<=0:raise ValueError("MISSING_CURRENT_5M_BAR_VOLUME_PARTICIPATION_BLOCK")
             sized=size_position(equity,entry,stop,risk_pct=risk_pct,available_funds=available_cash,
                 margin_per_share=entry,participation_cap="2",volume=bar_volume,fee_rate=".0005",fixed_cost="40")
             qty=min(1000,int(sized["quantity"]))
@@ -344,16 +349,15 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             current_positions=positions()
             if any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions):
                 raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")
-            liquidity_book=[{"symbol":p["symbol"],"side":p["side"],"quantity":int(p["quantity"]),
-                "exit_depth_quantity":None,"observed_5m_volume":None}
-                for p in current_positions if p["status"]=="OPEN"]
-            liquidity_book.append({"symbol":symbol,"side":side,"quantity":qty,
-                "exit_depth_quantity":q.get("bid_depth_qty") if side=="LONG" else q.get("ask_depth_qty"),
-                "observed_5m_volume":str(bar_volume)})
+            liquidity_book=build_portfolio_liquidity_book(current_positions,{"symbol":symbol,
+                "side":side,"quantity":qty,"quote":q,"active_bar":active_bar})
+            correlation_matrix=build_pairwise_correlation_matrix(
+                [p["symbol"] for p in current_positions if p["status"]=="OPEN"]+[symbol])
             observed_spread_bps=str(Decimal(str(q["spread_pct"]))*Decimal("100"))
             risk=assess_new_entry(qty,str(entry),str(stop),current_positions,
                 equity=str(equity),target_price=str(target),side=side,symbol=symbol,sector=SECTOR_MAP.get(symbol),
-                liquidity_positions=liquidity_book,observed_spread_bps=observed_spread_bps)
+                liquidity_positions=liquidity_book,observed_spread_bps=observed_spread_bps,
+                correlation_matrix=correlation_matrix)
             if not risk["approved"]:raise ValueError(",".join(risk["reasons"]))
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key,tick_size=str(tick_size),
