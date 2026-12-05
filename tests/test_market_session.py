@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import pytest
 from zoneinfo import ZoneInfo
 
 from services.market_session import market_session_status
@@ -9,6 +10,10 @@ def _verified_clock():
 
 IST = ZoneInfo("Asia/Kolkata")
 
+
+@pytest.fixture(autouse=True)
+def verified_ntp_clock(monkeypatch):
+    monkeypatch.setattr("services.market_session.get_clock_health", _verified_clock)
 
 def _moment(year, month, day, hour, minute):
     return datetime(year, month, day, hour, minute, tzinfo=IST)
@@ -50,3 +55,15 @@ def test_preopen_and_after_close_are_not_regular_market(monkeypatch):
     })
     assert market_session_status(_moment(2026, 12, 7, 9, 5))["status"] == "PRE_OPEN"
     assert market_session_status(_moment(2026, 12, 7, 15, 35))["status"] == "CLOSED_POST_SESSION"
+
+
+def test_unverified_ntp_clock_blocks_entry_window_even_when_market_is_open(monkeypatch):
+    monkeypatch.setattr("services.market_session.get_clock_health",lambda: {
+        "status":"UNVERIFIED","reason":"NTP_UNAVAILABLE"})
+    monkeypatch.setattr("services.market_session.load_nse_holidays",lambda: {
+        "available":True,"reason":None,"holidays":set(),"path":"calendar.json"})
+    result=market_session_status(_moment(2026,12,7,10,0))
+    assert result["status"]=="OPEN"
+    assert result["market_open"] is True
+    assert result["clock_verified"] is False
+    assert result["entry_window_allowed_by_clock"] is False

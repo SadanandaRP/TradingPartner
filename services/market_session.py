@@ -18,8 +18,8 @@ def market_session_status(moment: datetime | None = None) -> dict:
     day = local.date()
     clock = local.time().replace(tzinfo=None)
     calendar = load_nse_holidays()
-    clock = get_clock_health()
-    clock_verified = clock.get("status") == "VALID"
+    clock_report = get_clock_health()
+    clock_verified = clock_report.get("status") == "VALID"
     weekday = day.weekday() < 5
 
     base = {
@@ -36,7 +36,7 @@ def market_session_status(moment: datetime | None = None) -> dict:
         "regular_close": REGULAR_CLOSE.isoformat(),
         "entry_window_allowed_by_clock": False,
         "clock_verified": clock_verified,
-        "clock_health": clock,
+        "clock_health": clock_report,
     }
 
     if not weekday:
