@@ -1,5 +1,103 @@
-from datetime import datetime,timezone
-def quality_report():return {'status':'DEGRADED','score':96,'source':'DETERMINISTIC_DEMO_FEED','feed_freshness_ms':120,'missing_observations':0,'duplicate_events':0,'out_of_order_events':0,'spread_valid':True,'volume_valid':True,'instrument_master_valid':False,'candle_completeness_pct':100.0,'timestamp':datetime.now(timezone.utc).isoformat(),'entry_authorized':False,'reason':'Demo data is not licensed live market data.'}
-def demo_quotes():
- data=[('RELIANCE',1284.5,1284.9,74),('HDFCBANK',1762.1,1762.55,82),('ICICIBANK',1398.2,1398.65,79),('INFY',1640,1640.6,71),('LT',3520,3521.2,68),('SBIN',842.2,842.55,77),('TCS',3125,3126,66),('BHARTIARTL',1580.1,1580.65,80)]
- return [{'symbol':s,'bid':b,'ask':a,'spread_pct':round((a-b)/((a+b)/2)*100,4),'score':score} for s,b,a,score in data]
+"""Live-only FYERS market-data adapter. No synthetic/demo fallback is permitted."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Iterable
+
+from services.fyers_connection import get_fyers_client
+
+WATCHLIST = {
+    "RELIANCE": "NSE:RELIANCE-EQ",
+    "HDFCBANK": "NSE:HDFCBANK-EQ",
+    "ICICIBANK": "NSE:ICICIBANK-EQ",
+    "INFY": "NSE:INFY-EQ",
+    "LT": "NSE:LT-EQ",
+    "SBIN": "NSE:SBIN-EQ",
+    "TCS": "NSE:TCS-EQ",
+    "BHARTIARTL": "NSE:BHARTIARTL-EQ",
+}
+
+class MarketDataUnavailable(RuntimeError):
+    pass
+
+def canonical_symbol(symbol: str) -> str:
+    value = str(symbol or "").strip().upper()
+    if value in WATCHLIST:
+        return WATCHLIST[value]
+    if value in WATCHLIST.values():
+        return value
+    raise ValueError(f"Unsupported FYERS watchlist symbol: {value or '(empty)'}")
+
+def display_symbol(fyers_symbol: str) -> str:
+    return next((name for name, code in WATCHLIST.items() if code == fyers_symbol), fyers_symbol)
+
+def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
+    client = get_fyers_client()
+    if client is None:
+        raise MarketDataUnavailable("FYERS is disconnected. Connect FYERS to load market data.")
+    requested = list(dict.fromkeys(canonical_symbol(s) for s in (symbols or WATCHLIST.keys())))
+    if not requested:
+        return []
+    if len(requested) > 25:
+        raise ValueError("A maximum of 25 symbols can be requested.")
+    try:
+        response = client.quotes({"symbols": ",".join(requested)})
+    except Exception as exc:
+        raise MarketDataUnavailable("FYERS quote request failed. Check token validity and Market Data permission.") from exc
+    if not isinstance(response, dict) or response.get("s") != "ok":
+        raise MarketDataUnavailable("FYERS did not return a successful quote response.")
+    rows = []
+    for item in response.get("d", []):
+        if not isinstance(item, dict) or item.get("s") != "ok":
+            continue
+        values = item.get("v") or {}
+        symbol = item.get("n") or values.get("symbol")
+        if symbol not in requested:
+            continue
+        try:
+            bid = float(values.get("bid") or 0)
+            ask = float(values.get("ask") or 0)
+            ltp = float(values.get("lp") or 0)
+            volume = int(values.get("volume") or 0)
+        except (TypeError, ValueError):
+            continue
+        spread = ((ask - bid) / ((ask + bid) / 2) * 100) if bid > 0 and ask > 0 and ask >= bid else None
+        rows.append({
+            "symbol": display_symbol(symbol),
+            "fyers_symbol": symbol,
+            "bid": bid if bid > 0 else None,
+            "ask": ask if ask > 0 else None,
+            "ltp": ltp if ltp > 0 else None,
+            "spread_pct": round(spread, 4) if spread is not None else None,
+            "volume": volume,
+            "change": values.get("ch"),
+            "change_pct": values.get("chp"),
+            "open": values.get("open_price"),
+            "high": values.get("high_price"),
+            "low": values.get("low_price"),
+            "previous_close": values.get("prev_close_price"),
+            "timestamp": values.get("tt"),
+            "score": None,
+            "source": "FYERS",
+            "quote_valid": bool(bid > 0 and ask > 0 and ask >= bid),
+        })
+    return rows
+
+def quality_report(quotes: list[dict] | None = None) -> dict:
+    connected = get_fyers_client() is not None
+    rows = quotes or []
+    valid = sum(1 for row in rows if row.get("quote_valid"))
+    complete = bool(rows) and valid == len(rows)
+    return {
+        "status": "OK" if complete else "DEGRADED",
+        "source": "FYERS" if connected else "DISCONNECTED",
+        "provider": "FYERS",
+        "symbols_received": len(rows),
+        "valid_two_sided_quotes": valid,
+        "missing_or_invalid_quotes": len(rows) - valid,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "entry_authorized": False,
+        "reason": "Live FYERS quotes received." if complete else (
+            "FYERS is disconnected or one or more symbols have missing/invalid bid-ask data."
+        ),
+    }
