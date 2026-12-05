@@ -73,12 +73,12 @@ def get_clock_health(*,force=False):
             errors[host]=type(exc).__name__+": "+str(exc)[:180]
     offsets=[x["offset_ms"]/1000 for x in measurements.values()]
     valid=(len(offsets)>=2 and max(abs(x) for x in offsets)<=MAX_OFFSET_SECONDS
-           and abs(offsets[0]-offsets[1])<=MAX_INTER_SOURCE_SKEW_SECONDS
+           and (max(offsets)-min(offsets))<=MAX_INTER_SOURCE_SKEW_SECONDS
            and all(x["round_trip_ms"]<=MAX_ROUND_TRIP_SECONDS*1000 for x in measurements.values()))
-    status="VALID" if valid else ("DEGRADED" if len(offsets)==2 else "UNVERIFIED")
+    status="VALID" if valid else ("DEGRADED" if len(offsets)>=2 else "UNVERIFIED")
     result={"status":status,"sources":measurements,"errors":errors,
         "max_absolute_offset_ms":round(max((abs(x)*1000 for x in offsets),default=0),3),
-        "inter_source_skew_ms":round(abs(offsets[0]-offsets[1])*1000,3) if len(offsets)==2 else None,
+        "inter_source_skew_ms":round((max(offsets)-min(offsets))*1000,3) if len(offsets)>=2 else None,
         "required_sources":2,"configured_sources":len(NTP_SERVERS),"max_offset_ms":MAX_OFFSET_SECONDS*1000,
         "max_inter_source_skew_ms":MAX_INTER_SOURCE_SKEW_SECONDS*1000,
         "checked_at_utc":datetime.now(timezone.utc).isoformat(),
