@@ -1,0 +1,61 @@
+# Paper-trading validation plan
+
+This plan supplements automated tests. It does not enable live broker orders,
+change strategy parameters, or manufacture paper-trading performance.
+
+## Automated execution
+
+Run on Python 3.11 in a clean environment:
+
+```powershell
+python -m pip install -r requirements.txt
+python -m pytest -q
+```
+
+CI already runs the complete pytest suite on pushes and pull requests to
+`main`. A green test suite proves only the covered software contracts; it does
+not prove a profitable strategy or successful live-market operation.
+
+## Acceptance tracks
+
+| Track | Automated coverage | Additional acceptance evidence |
+|---|---|---|
+| 1. Full suite | Entire existing pytest suite plus this file | Attach unedited CI run URL, commit SHA, pass/fail/skip counts; fix every failure before proceeding. |
+| 2. FYERS → scanner → signal → risk → paper entry | Scanner blocked/no-signal cases, paper broker final-snapshot requirement, broker safety tests | In a controlled test session, record one complete trace from FYERS candles/quotes/depth through scanner proposal, risk decision, authority gates and persisted paper entry. Confirm journal events and no broker order API call. |
+| 3. Stops/profit lock/monitoring | Stop rounding and net peak-R calculations | Exercise long and short positions with rising/falling marks, stop hit, target hit, trailing-stop raise, missing depth, stale quote, clock invalid, end-of-day and prior-session recovery. Verify persisted stop and close events. |
+| 4. Data failures/recovery | Disconnected FYERS, provider timeout, stale/future quote rejection | Simulate token expiry, malformed/partial quote response, missing symbol, rate limit, depth failure and reconnection. Confirm entries stay blocked until fresh quote + verified depth return. |
+| 5. Fills and costs | Directional bid/ask fill logic and cost-sensitive peak-R calculation | Reconcile each simulated fill against executable side of quote, quantity/depth, tick size, spread, slippage and current statutory charges. Do not treat configured cost estimates as verified exchange charges. |
+| 6. Paper results | Net-P&L accounting and exclusion of TEST/DEMO rows | Persist every signal, rejection, fill, modification and exit. Produce daily/monthly reports from closed strategy-managed trades only, with costs and drawdown. |
+
+## Required paper-trading record
+
+For every candidate/trade, retain:
+- session date, symbol, side, strategy version and configuration hash;
+- signal candle timestamp, score and module scores;
+- quote/depth timestamps, bid, ask, LTP, spread and available quantities;
+- risk decision, rejection reasons, approved quantity and stop/target;
+- simulated entry/exit prices, fill assumptions and slippage;
+- brokerage, exchange charges, STT, GST, stamp duty and other applicable costs;
+- gross P&L, net P&L, R multiple, MAE/MFE and exit reason;
+- journal sequence/hash and software commit SHA.
+
+Never put FYERS access tokens, app secrets, or other credentials in test fixtures,
+logs, reports, screenshots, or Git.
+
+## Exit criteria before unattended paper operation
+
+- Complete pytest suite passes with no unexplained skips or xfails.
+- End-to-end paper-entry trace succeeds using FYERS read-only data and verified
+  depth; all invalid/stale/missing data cases block entries.
+- Stop/target/profit-lock/guardian tests pass for long and short positions.
+- Restart/recovery and journal-integrity checks pass.
+- Fill and cost assumptions are documented and reconciled to current charges.
+- Paper operation has a sufficiently populated, auditable sample across market
+  regimes. Set sample-size and duration criteria before reviewing outcomes.
+- Live order placement remains disabled.
+
+## Important boundary
+
+A passing test suite is not a profitability result. Paper results are not live
+execution results. Do not tune strategy settings until the baseline evidence is
+collected and reviewed.
