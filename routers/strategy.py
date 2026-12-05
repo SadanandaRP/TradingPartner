@@ -159,12 +159,14 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 results.append({"symbol":symbol,"status":"REJECTED","reason":"HISTORICAL_20_SESSION_INTEGRITY_FAILED","integrity":integrity});continue
             day_range=max(float(x["high"]) for x in today)-min(float(x["low"]) for x in today)
             ctx["obstacles"].extend([max(float(x["high"]) for x in m5[-20:-1]),min(float(x["low"]) for x in m5[-20:-1])])
+            minimum_score=82 if regime["regime"] in {"WEAK_BULLISH","WEAK_BEARISH"} else 75
             result=evaluate_setup(symbol,m5,m15,tick_size=master["tick_sizes"][symbol],obstacles=ctx["obstacles"],
               adr_abs=str(ctx["adr_abs"]),day_range=str(day_range),
-              relative_strength=str(ctx["relative_strength"]),liquidity=str(ctx["liquidity"]))
+              relative_strength=str(ctx["relative_strength"]),liquidity=str(ctx["liquidity"]),
+              minimum_score=minimum_score)
             if result.get("status")=="SIGNAL":
-                if regime["regime"]=="BULL_TREND" and result["side"]!="LONG":result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
-                elif regime["regime"]=="BEAR_TREND" and result["side"]!="SHORT":result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
+                if regime["regime"] in {"STRONG_BULLISH","WEAK_BULLISH"} and result["side"]!="LONG":result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
+                elif regime["regime"] in {"STRONG_BEARISH","WEAK_BEARISH"} and result["side"]!="SHORT":result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
             result.update({"source":"FYERS_HISTORICAL","sector":row["sector"],
               "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"])})
             results.append(result)
