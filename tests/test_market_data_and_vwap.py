@@ -155,6 +155,8 @@ def test_depth_prices_remain_authoritative_when_quotes_change_between_requests()
     result = market_data.attach_market_depth(quote, depth)
     assert result["bid"] == 100.0 and result["ask"] == 100.04
     assert result["quote_depth_price_changed"] is True
+    assert result["diagnostic_reasons"] == ["QUOTE_DEPTH_PRICE_CHANGED_BETWEEN_REQUESTS"]
+    assert "QUOTE_DEPTH_PRICE_CHANGED_BETWEEN_REQUESTS" not in result["entry_rejection_reasons"]
     assert result["quote_valid"] is True
     assert result["entry_eligible"] is True
 
