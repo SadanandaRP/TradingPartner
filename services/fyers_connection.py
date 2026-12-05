@@ -1,0 +1,177 @@
+"""FYERS OAuth and read-only market-data connection.
+
+Access tokens are intentionally held in process memory only. They are never
+written to disk, returned to the browser, or included in logs.
+"""
+from __future__ import annotations
+
+import os
+import secrets
+import threading
+import time
+from typing import Any
+from urllib.parse import quote
+
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import RedirectResponse
+
+router = APIRouter()
+_lock = threading.RLock()
+_pending_state: str | None = None
+_pending_at: float = 0.0
+_access_token: str | None = None
+_fyers_client: Any = None
+_connected_at: float | None = None
+_last_error: str | None = None
+
+
+def _settings() -> tuple[str, str, str]:
+    app_id = os.getenv("FYERS_APP_ID", "").strip()
+    app_secret = os.getenv("FYERS_APP_SECRET", "").strip()
+    redirect_uri = os.getenv(
+        "FYERS_REDIRECT_URI", "http://127.0.0.1:8501/api/fyers/callback"
+    ).strip()
+    expected = "http://127.0.0.1:8501/api/fyers/callback"
+    if not app_id or not app_secret:
+        raise HTTPException(
+            status_code=503,
+            detail="FYERS credentials are not configured in the local .env file.",
+        )
+    if redirect_uri != expected:
+        raise HTTPException(
+            status_code=400,
+            detail=f"FYERS_REDIRECT_URI must exactly equal {expected}",
+        )
+    return app_id, app_secret, redirect_uri
+
+
+@router.get("/status")
+def fyers_status():
+    with _lock:
+        return {
+            "connected": bool(_access_token and _fyers_client),
+            "provider": "FYERS",
+            "data_access": "READ_ONLY",
+            "live_orders_enabled": False,
+            "token_storage": "PROCESS_MEMORY_ONLY",
+            "connected_at": _connected_at,
+            "last_error": _last_error,
+        }
+
+
+@router.get("/login")
+def fyers_login():
+    global _pending_state, _pending_at, _last_error
+    app_id, _secret, redirect_uri = _settings()
+    try:
+        from fyers_apiv3 import fyersModel
+
+        state = secrets.token_urlsafe(32)
+        session = fyersModel.SessionModel(
+            client_id=app_id,
+            redirect_uri=redirect_uri,
+            response_type="code",
+            state=state,
+        )
+        auth_url = session.generate_authcode()
+        if not isinstance(auth_url, str) or not auth_url.startswith("https://"):
+            raise RuntimeError("FYERS SDK did not return a valid HTTPS authorization URL")
+        with _lock:
+            _pending_state = state
+            _pending_at = time.monotonic()
+            _last_error = None
+        return RedirectResponse(auth_url, status_code=302)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        with _lock:
+            _last_error = type(exc).__name__
+        raise HTTPException(status_code=502, detail="Could not start FYERS authorization.") from exc
+
+
+@router.get("/callback")
+def fyers_callback(
+    auth_code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    s: str | None = Query(default=None),
+    code: str | None = Query(default=None),
+    message: str | None = Query(default=None),
+):
+    global _pending_state, _access_token, _fyers_client, _connected_at, _last_error
+    if not auth_code:
+        # Do not reflect arbitrary provider error text or sensitive query values.
+        with _lock:
+            _last_error = "Authorization was not completed"
+        raise HTTPException(status_code=400, detail="FYERS authorization did not return an auth_code.")
+    with _lock:
+        expected_state = _pending_state
+        issued_at = _pending_at
+        _pending_state = None  # one-time use, including failed attempts
+    if not expected_state or not state or not secrets.compare_digest(state, expected_state):
+        raise HTTPException(status_code=400, detail="OAuth state validation failed. Start login again.")
+    if time.monotonic() - issued_at > 600:
+        raise HTTPException(status_code=400, detail="FYERS login expired. Start login again.")
+    if s and s.lower() != "ok":
+        raise HTTPException(status_code=401, detail="FYERS authorization was rejected. Start login again.")
+
+    try:
+        app_id, app_secret, redirect_uri = _settings()
+        from fyers_apiv3 import fyersModel
+
+        session = fyersModel.SessionModel(
+            client_id=app_id,
+            secret_key=app_secret,
+            redirect_uri=redirect_uri,
+            response_type="code",
+            grant_type="authorization_code",
+        )
+        session.set_token(auth_code)
+        token_response = session.generate_token()
+        token = token_response.get("access_token") if isinstance(token_response, dict) else None
+        if not token or (token_response.get("s") not in (None, "ok")):
+            raise RuntimeError("FYERS token exchange was unsuccessful")
+        client = fyersModel.FyersModel(client_id=app_id, token=token, is_async=False, log_path="")
+        profile = client.get_profile()
+        if not isinstance(profile, dict) or profile.get("s") != "ok":
+            raise RuntimeError("FYERS profile verification failed")
+        with _lock:
+            _access_token = token
+            _fyers_client = client
+            _connected_at = time.time()
+            _last_error = None
+        return RedirectResponse(url="/?fyers=connected", status_code=303)
+    except Exception as exc:
+        with _lock:
+            _access_token = None
+            _fyers_client = None
+            _connected_at = None
+            _last_error = type(exc).__name__
+        raise HTTPException(
+            status_code=502,
+            detail="FYERS token exchange or profile verification failed. Check local credentials and FYERS app permissions.",
+        ) from exc
+
+
+@router.get("/quotes")
+def fyers_quotes(
+    symbols: str = Query(default="NSE:RELIANCE-EQ", min_length=1, max_length=1500)
+):
+    with _lock:
+        client = _fyers_client
+    if client is None:
+        raise HTTPException(status_code=503, detail="FYERS is not connected. Open /api/fyers/login first.")
+    requested = [item.strip() for item in symbols.split(",") if item.strip()]
+    if not requested or len(requested) > 25 or any(
+        not item.startswith("NSE:") or len(item) > 40 for item in requested
+    ):
+        raise HTTPException(status_code=400, detail="Provide 1–25 NSE symbols, comma-separated.")
+    try:
+        result = client.quotes({"symbols": ",".join(requested)})
+        if not isinstance(result, dict) or result.get("s") != "ok":
+            raise RuntimeError("FYERS quotes API returned an unsuccessful response")
+        return {"source": "FYERS", "data_access": "READ_ONLY", "result": result}
+    except Exception as exc:
+        with _lock:
+            global _last_error
+            _last_error = type(exc).__name__
+        raise HTTPException(status_code=502, detail="FYERS quote request failed.") from exc
