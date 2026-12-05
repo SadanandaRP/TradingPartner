@@ -23,3 +23,7 @@ def test_missing_fyers_symbol_has_measured_response_age(monkeypatch):
 
 def test_quote_age_uses_explicit_clock_for_deterministic_diagnostics():
     assert market_data.quote_age_seconds(1_000, now=1_002.5) == 2.5
+
+
+def test_quote_age_preserves_sub_millisecond_precision():
+    assert market_data.quote_age_seconds(1_000, now=1_000.0004) == 0.0004
