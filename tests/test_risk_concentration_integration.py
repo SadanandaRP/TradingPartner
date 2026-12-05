@@ -10,7 +10,9 @@ def _setup(tmp_path,monkeypatch):
 def test_phase_one_entry_uses_account_equity_concentration_denominator(tmp_path,monkeypatch):
     _setup(tmp_path,monkeypatch)
     result=assess_new_entry(1,"100","99",[],equity="20000",target_price="102",
-        side="LONG",symbol="RELIANCE",sector="ENERGY")
+        side="LONG",symbol="RELIANCE",sector="ENERGY",
+        liquidity_positions=[{"symbol":"RELIANCE","side":"LONG","quantity":1,
+            "exit_depth_quantity":100,"observed_5m_volume":"1000"}],stressed_spread_bps="5")
     assert result["concentration"]["denominator_basis"]=="PORTFOLIO_EQUITY"
     assert result["concentration"]["entries_allowed"] is True
     assert result["approved"] is True
@@ -19,7 +21,18 @@ def test_second_position_requires_observed_pairwise_correlation(tmp_path,monkeyp
     _setup(tmp_path,monkeypatch)
     existing=[{"status":"OPEN","symbol":"TCS","side":"SHORT","entry_price":"100","quantity":1}]
     result=assess_new_entry(1,"100","99",existing,equity="20000",target_price="102",
-        side="LONG",symbol="RELIANCE",sector="ENERGY")
+        side="LONG",symbol="RELIANCE",sector="ENERGY",
+        liquidity_positions=[
+            {"symbol":"TCS","side":"SHORT","quantity":1,"exit_depth_quantity":100,"observed_5m_volume":"1000"},
+            {"symbol":"RELIANCE","side":"LONG","quantity":1,"exit_depth_quantity":100,"observed_5m_volume":"1000"}],
+        stressed_spread_bps="5")
     assert result["approved"] is False
     assert "PORTFOLIO_CONCENTRATION_OR_CORRELATION" in result["reasons"]
     assert any(x.startswith("correlation_data_missing") for x in result["concentration"]["violations"])
+
+def test_entry_fails_closed_when_portfolio_liquidity_observations_are_missing(tmp_path,monkeypatch):
+    _setup(tmp_path,monkeypatch)
+    result=assess_new_entry(1,"100","99",[],equity="20000",target_price="102",
+        side="LONG",symbol="RELIANCE",sector="ENERGY")
+    assert result["approved"] is False
+    assert "PORTFOLIO_LIQUIDITY_DATA_UNAVAILABLE" in result["reasons"]
