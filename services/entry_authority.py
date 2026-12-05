@@ -55,8 +55,15 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                     and session.get("entry_window_allowed_by_clock"))
     bid_depth=quote.get("bid_depth_qty")
     ask_depth=quote.get("ask_depth_qty")
-    depth_valid=(isinstance(bid_depth,int) and not isinstance(bid_depth,bool) and bid_depth>0
+    depth_valid=(quote.get("depth_valid") is True and quote.get("depth_source")=="FYERS_DEPTH"
+                 and isinstance(bid_depth,int) and not isinstance(bid_depth,bool) and bid_depth>0
                  and isinstance(ask_depth,int) and not isinstance(ask_depth,bool) and ask_depth>0)
+    # A status string supplied by a caller is not calibration evidence. Until
+    # the licensed 1,600-session FHS / independently reviewed Phase-1 fallback
+    # evidence is wired to a trusted registry, risk remains INSUFFICIENT_DATA.
+    verified_risk_status="INSUFFICIENT_DATA"
+    risk_status_reason=("RISK_MODEL_STATUS_NOT_BACKED_BY_VERIFIED_CALIBRATION"
+        if risk_model_status=="VALID" else "NO_VERIFIED_FHS_OR_PHASE_1_FALLBACK")
     gates={
         "market_data_source":{"status":"FYERS_READ_ONLY" if source_valid else "UNTRUSTED_OR_MISSING_SOURCE",
             "passed":source_valid,"reason":None if source_valid else "Entries require a quote from the authenticated FYERS read-only adapter for the same instrument."},
@@ -67,10 +74,10 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         "strategy_health":{"status":strategy_health,"passed":(entry_kind=="MANUAL" and health_entries_allowed) or (strategy_health=="HEALTHY" and health_entries_allowed),
             "reason":None if strategy_health=="HEALTHY" and health_entries_allowed else
                 (health_decision or {}).get("reason","NO_VERIFIED_HEALTH_AUTHORIZATION")},
-        "risk_model":{"status":risk_model_status,
-            "passed":risk_model_status=="VALID" and phase=="PHASE_1_VALIDATION",
-            "exposure_increase_allowed":risk_model_status=="VALID",
-            "reason":None if risk_model_status=="VALID" else "NO_VERIFIED_FHS_OR_PHASE_1_FALLBACK"},
+        "risk_model":{"status":verified_risk_status,
+            "caller_reported_status":risk_model_status,
+            "passed":False,"exposure_increase_allowed":False,
+            "reason":risk_status_reason},
         "exchange_session":{"status":session.get("status"),"session_date":session.get("session_date"),"passed":session_ok,
             "reason":None if session_ok else session.get("reason","ENTRY_WINDOW_OR_CALENDAR_NOT_VALID")},
         "clock_sync":{"status":clock.get("status"),"passed":clock_ok,
