@@ -4,6 +4,7 @@ import json
 from core.database import connect
 from monitoring.degradation_detector import detect_degradation
 from services.paper_performance import STARTING_CAPITAL
+from core.time_utils import parse_utc_datetime
 
 def current_strategy_health(*, minimum_trades=50):
     with connect() as db:
@@ -13,6 +14,13 @@ def current_strategy_health(*, minimum_trades=50):
             ORDER BY closed_at ASC""").fetchall()
         decisions=db.execute("""SELECT event_type,payload FROM journal
             WHERE event_type IN ('STRATEGY_SCAN_DECISION','PAPER_ORDER_FILLED')""").fetchall()
+    timestamp_errors=0
+    ordered=[]
+    for row in rows:
+        try: ordered.append((parse_utc_datetime(row["closed_at"]),row))
+        except (TypeError,ValueError): timestamp_errors+=1
+    ordered.sort(key=lambda item:item[0])
+    rows=[row for _,row in ordered]
     rejects=accepted=0
     for event in decisions:
         try:
@@ -48,8 +56,10 @@ def current_strategy_health(*, minimum_trades=50):
       "reason":"REQUIRED_MONITORING_TELEMETRY_UNAVAILABLE",
       "closed_strategy_trades":n,"entry_rejection_events":rejects,
       "accepted_strategy_entries":accepted,"rejection_rate":str(rejection_rate),
+      "closed_trade_timestamp_errors":timestamp_errors,
       "account_equity_from_starting_capital":str(equity),
       "max_observed_drawdown_pct":str(max_dd),
-      "diagnostic_limitations":["No persisted regime attribution","No observed execution slippage series",
-        "Signal frequency baseline is not yet persisted","Expected drawdown baseline is provisional"]})
+      "diagnostic_limitations":[x for x in (("Closed-trade timestamps are invalid or missing" if timestamp_errors else None),
+        "No persisted regime attribution","No observed execution slippage series",
+        "Signal frequency baseline is not yet persisted","Expected drawdown baseline is provisional") if x]})
     return result

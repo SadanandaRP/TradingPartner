@@ -66,7 +66,16 @@ def market_intelligence_snapshot(moment: datetime | None = None, *, use_cache: b
         with _CACHE_LOCK:
             cached = _CACHE["value"]
             if cached is not None and time.monotonic() - _CACHE["at"] < _CACHE_TTL_SECONDS:
-                return cached
+                # Cached indicators may be reused briefly, but session state is
+                # time-sensitive and must always reflect this request's clock.
+                refreshed={**cached,"market_session":session}
+                regime={**cached.get("regime",{})}
+                if not session.get("market_open") or not session.get("calendar_verified"):
+                    regime["entries_allowed"]=False
+                    regime["is_current"]=False
+                refreshed["regime"]=regime
+                refreshed["entry_authorized"]=False
+                return refreshed
 
     if session["status"] == "CALENDAR_UNVERIFIED":
         result = _unknown("NSE_HOLIDAY_CALENDAR_UNVERIFIED", session)
