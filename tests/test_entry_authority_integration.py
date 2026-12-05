@@ -45,3 +45,14 @@ def test_operator_recovery_clears_legacy_and_hierarchical_switches_atomically(is
         assert recovery_authorized(db,actor="operator",reconciliation_complete=True,
             integrity_valid=True,explicit_authorization=True) is True
         assert entries_blocked(db) is False
+
+def test_operator_recovery_clears_legacy_only_freeze(isolated_db):
+    from core.database import connect
+    from recovery.kill_switch import entries_blocked,recovery_authorized
+    with connect() as db:
+        db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES('kill_switch','ON')")
+        assert entries_blocked(db) is True
+        assert recovery_authorized(db,actor="operator",reconciliation_complete=True,
+            integrity_valid=True,explicit_authorization=True) is True
+        assert entries_blocked(db) is False
+        assert db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()["value"]=="OFF"
