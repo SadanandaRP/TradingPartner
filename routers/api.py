@@ -170,9 +170,30 @@ def gold_dashboard_snapshot():
             "position_id":payload.get("position_id"),"reason":payload.get("reason") or payload.get("message")})
     open_rows=[p for p in position_rows if p.get("status")=="OPEN"]
     closed_rows=[p for p in position_rows if p.get("status")=="CLOSED"]
+    from services.risk import daily_paper_stats,active_position_stop_risk
+    from services.paper_performance import paper_performance
+    risk_positions=positions()
+    active_risk,risk_issues=active_position_stop_risk(risk_positions)
+    daily=daily_paper_stats()
+    equity=Decimal(str(paper_performance().get("balance","0")))
+    global_cap=equity*Decimal("0.025")
+    daily_cap=max(Decimal("0"),equity-daily.get("realized_net_pnl",Decimal("0")))*Decimal("0.015")
+    daily_pnl=daily.get("realized_net_pnl",Decimal("0"))
+    risk_snapshot={
+        "equity":str(equity),"active_stop_risk":str(active_risk),
+        "global_active_risk_limit":str(global_cap),
+        "global_risk_remaining":str(max(Decimal("0"),global_cap-active_risk)),
+        "daily_realized_pnl":str(daily_pnl),"daily_loss_limit":str(daily_cap),
+        "daily_loss_remaining":str(max(Decimal("0"),daily_cap+daily_pnl)),
+        "losing_trades_today":daily.get("losing_trades"),
+        "risk_data_status":"INSUFFICIENT_DATA" if risk_issues or not daily.get("journal_available") else "ESTIMATED_FROM_PAPER_LEDGER",
+        "risk_data_issues":risk_issues,
+        "note":"Risk budgets are estimates from the local paper ledger and configured limits; they are not broker margin or live account risk."
+    }
     return {"mode":"LOCAL_DEV_ONLY / PAPER","live_orders_enabled":False,
         "kill_switch":"ON" if state_rows.get("kill_switch")=="ON" else "NOT_REPORTED",
         "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":2},
+        "risk":risk_snapshot,
         "closed_positions":list(reversed(closed_rows)),"recent_events":list(reversed(events)),
         "event_count_returned":len(events),"event_history_truncated":len(events)>=40,
         "source":"LOCAL_SQLITE_LEDGER_AND_HASH_CHAIN_JOURNAL"}
