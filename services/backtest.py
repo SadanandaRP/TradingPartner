@@ -38,7 +38,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
                 open_trades.remove(p)
         for s in by_time.get(ts,[]):
             if len(open_trades)>=max_slots:break
-            day=str(ts)[:8]
+            day=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST).date().isoformat()
             if daily_losses[day]>=max_daily_losses:continue
             symbol=s["symbol"]
             if any(p["symbol"]==symbol for p in open_trades):continue
