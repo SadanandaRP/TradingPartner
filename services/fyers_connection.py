@@ -175,3 +175,9 @@ def fyers_quotes(
             global _last_error
             _last_error = type(exc).__name__
         raise HTTPException(status_code=502, detail="FYERS quote request failed.") from exc
+
+
+def get_fyers_client():
+    """Return the in-memory authenticated FYERS client for read-only services."""
+    with _lock:
+        return _fyers_client
