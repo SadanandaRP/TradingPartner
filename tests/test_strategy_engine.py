@@ -16,7 +16,7 @@ def test_indicators_are_computed_from_supplied_bars():
     assert relative_volume(c,20)[-1] == Decimal("1")
 
 def test_score_and_risk_sizing():
-    parts={"regime":100,"relative_strength":100,"structure":100,"momentum":100,"rvol":100,"pullback":100,"liquidity":100}
+    parts={"adx_momentum":100,"dual_relative_strength":100,"time_of_day_rvol":100,"golden_retracement":100,"candle_conviction_spread":100}
     assert score_signal(parts)==Decimal("100")
     s=size_position("5000","100","99",risk_pct=".5")
     assert s["quantity"]==25 and Decimal(s["estimated_stop_risk"])==Decimal("25")
@@ -86,3 +86,21 @@ def test_retracement_uses_deepest_pullback_extreme():
     assert pullback_retracement("LONG","110","90",pull)==Decimal("1")
     short=[{"low":"101","high":"104"},{"low":"100","high":"108"}]
     assert pullback_retracement("SHORT","110","90",short)==Decimal(".9")
+
+
+def test_v219_score_weights_match_five_specified_components():
+    assert score_signal({"adx_momentum":100,"dual_relative_strength":0,
+        "time_of_day_rvol":0,"golden_retracement":0,"candle_conviction_spread":0})==25
+    assert score_signal({"adx_momentum":0,"dual_relative_strength":100,
+        "time_of_day_rvol":0,"golden_retracement":0,"candle_conviction_spread":0})==25
+    assert score_signal({"adx_momentum":0,"dual_relative_strength":0,
+        "time_of_day_rvol":100,"golden_retracement":0,"candle_conviction_spread":0})==20
+
+def test_candle_conviction_spread_score_is_bounded_and_directional():
+    from services.strategy_engine import candle_conviction_spread_score
+    long_score=candle_conviction_spread_score("LONG",
+        {"open":"100","high":"102","low":"99","close":"101.8"},"0.02")
+    short_score=candle_conviction_spread_score("SHORT",
+        {"open":"102","high":"103","low":"100","close":"100.2"},"0.02")
+    assert 0<=long_score<=100 and 0<=short_score<=100
+    assert long_score>50 and short_score>50

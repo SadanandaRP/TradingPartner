@@ -191,14 +191,33 @@ def size_position(equity,entry,stop,risk_pct=.5,available_funds=None,margin_per_
       "reason":None if qty else "QUANTITY_ZERO_AFTER_COST_AND_CAPS"}
 
 def score_signal(parts):
-    weights={"regime":20,"relative_strength":15,"structure":20,"momentum":15,"rvol":10,"pullback":10,"liquidity":10}
-    if set(parts)!=set(weights):raise ValueError("all seven score components are required")
+    weights={"adx_momentum":25,"dual_relative_strength":25,"time_of_day_rvol":20,"golden_retracement":15,"candle_conviction_spread":15}
+    if set(parts)!=set(weights):raise ValueError("all five v21.9 score components are required")
     total=D(0)
     for k,w in weights.items():
         v=dec(parts[k])
         if not D(0)<=v<=D(100):raise ValueError(f"{k} score must be 0..100")
         total+=v*D(w)/100
     return total
+
+def adx_momentum_score(adx_value):
+    """Map directional ADX strength to a bounded 0–100 score component."""
+    value=dec(adx_value)
+    return max(D(0),min(D(100),D(60)+(value-D(18))*D(5)))
+
+def candle_conviction_spread_score(side,candle,spread_pct):
+    """Score candle body, close location and executable bid/ask spread."""
+    if side not in {"LONG","SHORT"}:raise ValueError("side must be LONG or SHORT")
+    o,h,l,cl=[dec(candle[k]) for k in ("open","high","low","close")]
+    spread=dec(spread_pct)
+    if h<=l or spread<0:raise ValueError("invalid trigger candle or spread")
+    body=min(D(100),abs(cl-o)/(h-l)/D(".75")*100)
+    location=(cl-l)/(h-l)
+    close_score=((location-D(".70"))/D(".30")*100 if side=="LONG"
+                 else (D(".30")-location)/D(".30")*100)
+    close_score=max(D(0),min(D(100),close_score))
+    spread_score=max(D(0),min(D(100),D(100)-spread/D(".08")*100))
+    return body*D(".40")+close_score*D(".30")+spread_score*D(".30")
 
 def directional_session_travel(side, entry, day_open):
     """Directional distance already travelled from the regular-session open."""
@@ -231,7 +250,7 @@ def pullback_retracement(side,impulse_high,impulse_low,pullback):
     return (deepest-low)/impulse_range
 
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
-                   day_open=None,relative_strength=50,liquidity=50,minimum_score=75,
+                   day_open=None,relative_strength=50,liquidity=50,spread_pct=".08",minimum_score=75,
                    session_candles=None,time_of_day_rvol=None):
     if len(candles_5m)<40 or len(candles_15m)<30:
         return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS"}
@@ -283,14 +302,14 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 sides.append(("SHORT",retrace))
         for side,retrace in sides:
             if not trigger_ok(side,c,prev,a14[i],vw[i]):continue
-            regime_score=100 if (side=="LONG" and trend_up) or (side=="SHORT" and trend_down) else 0
-            structure_score=100 if (side=="LONG" and closes[i]>e20[i]) or (side=="SHORT" and closes[i]<e20[i]) else 0
-            momentum_score=100 if (side=="LONG" and D(50)<=rsi14[i]<=D(75)) or (side=="SHORT" and D(25)<=rsi14[i]<=D(50)) else 0
+            adx_score=adx_momentum_score(adx15[-1])
+            dual_rs_score=dec(relative_strength)
             rvol_score=min(D(100),tod_rvol/D("1.3")*100)
             pull_score=max(D(0),100-abs(retrace-D(".425"))*400)
-            score=score_signal({"regime":regime_score,"relative_strength":relative_strength,
-                "structure":structure_score,"momentum":momentum_score,"rvol":rvol_score,
-                "pullback":pull_score,"liquidity":liquidity})
+            candle_score=candle_conviction_spread_score(side,c,spread_pct)
+            score=score_signal({"adx_momentum":adx_score,
+                "dual_relative_strength":dual_rs_score,"time_of_day_rvol":rvol_score,
+                "golden_retracement":pull_score,"candle_conviction_spread":candle_score})
             if score<D(minimum_score):continue
             pb={"low":min(dec(x["low"]) for x in pull),
                 "high":max(dec(x["high"]) for x in pull)}
@@ -298,13 +317,14 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             travelled=directional_session_travel(side,entry,day_open) if day_open is not None else dec(day_range)
             levels=stop_and_runway(side,entry,pb,a14[i],tick_size,obstacles,adr_abs,travelled)
             if not levels:continue
-            module_scores={"regime":str(regime_score),"relative_strength":str(dec(relative_strength)),
-                "structure":str(structure_score),"momentum":str(momentum_score),
-                "rvol":str(rvol_score),"pullback":str(pull_score),"liquidity":str(dec(liquidity))}
+            module_scores={"adx_momentum":str(adx_score),
+                "dual_relative_strength":str(dual_rs_score),"time_of_day_rvol":str(rvol_score),
+                "golden_retracement":str(pull_score),"candle_conviction_spread":str(candle_score)}
             results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),
                 "time_of_day_rvol":str(tod_rvol),"trigger_bar_volume":str(dec(c.get("volume",0))),
                 "trigger_bar_timestamp":c.get("timestamp"),"module_scores":module_scores,
                 "setup_window":{"impulse_bars":impulse_len,"pullback_bars":pull_len},
+                "context_scores":{"liquidity":str(dec(liquidity))},
                 "entry_reference":str(entry),"stop_loss":str(levels["stop"]),
                 "target_price":str(entry+(levels["one_r"]*min(levels["r_available"],D(10))
                     if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10)))),

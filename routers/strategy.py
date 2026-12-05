@@ -185,9 +185,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             if not 150<=price<=3500 or avg_turnover<50000000 or spread>.08 or adr_pct<adr_floor:continue
             if gap>max(3.5,2*adr_pct):continue
             index_completed=[x for x in index_daily if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
-            rs=relative_strength_score(daily,index_completed)
+            rs20=relative_strength_score(daily,index_completed,lookback=20)
+            rs5=relative_strength_score(daily,index_completed,lookback=5)
+            if rs20 is None or rs5 is None:continue
+            rs=(rs20+rs5)/2
             liq=liquidity_score(daily,quote);adr=adr_score(daily)
-            if rs is None or liq is None or adr is None:continue
+            if liq is None or adr is None:continue
             sector=SECTOR_MAP.get(symbol)
             if not sector:continue
             candidates.append({"symbol":symbol,"sector":sector,"liquidity_score":str(liq),
@@ -232,7 +235,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
               adr_abs=str(ctx["adr_abs"]),day_range=str(day_range),
               relative_strength=str(ctx["relative_strength"]),liquidity=str(ctx["liquidity"]),
               minimum_score=minimum_score,session_candles=today,time_of_day_rvol=ctx["tod_rvol"],
-              day_open=today[0]["open"])
+              day_open=today[0]["open"],spread_pct=str(ctx["quote"]["spread_pct"]))
             if result.get("status")=="SIGNAL":
                 trigger_close=epoch_datetime(result["trigger_bar_timestamp"])+timedelta(minutes=5)
                 if not session_policy(trigger_close)["new_entries_allowed_by_clock"]:
