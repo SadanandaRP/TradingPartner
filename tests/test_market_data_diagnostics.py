@@ -48,7 +48,7 @@ def test_fyers_depth_adapter_reads_real_five_level_book_and_matches_quote(monkey
                 "ltt":now}}}
         def quotes(self,payload):
             return {"s":"ok","d":[{"s":"ok","n":"NSE:RELIANCE-EQ","v":{
-                "bid":100.00,"ask":100.05,"lp":100.02,"volume":1000,"tt":now}}]}
+                "bid":100.00,"ask":100.05,"lp":100.02,"volume":1000,"tt":"1796428800"}}]}
     monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
     quote=market_data.fetch_live_quotes(["RELIANCE"])[0]
     depth=market_data.fetch_live_depth("RELIANCE")
@@ -57,6 +57,8 @@ def test_fyers_depth_adapter_reads_real_five_level_book_and_matches_quote(monkey
     assert depth["ask_depth_qty"]==60
     assert merged["depth_valid"] is True
     assert merged["entry_eligible"] is True
+    assert merged["quote_valid"] is True
+    assert merged["last_trade_timestamp"]==now
 
 def test_fyers_depth_price_or_timestamp_mismatch_blocks_entry(monkeypatch):
     import time
