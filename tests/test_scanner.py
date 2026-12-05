@@ -67,3 +67,34 @@ def test_expected_exchange_sessions_cannot_be_replaced_by_older_available_days()
         expected_sessions=expected)
     assert result["valid"] is False
     assert result["missing_expected_sessions"]==["D19"]
+
+
+def test_research_scan_decisions_are_persisted_without_execution(monkeypatch):
+    import core.journal as journal
+    from routers.strategy import _persist_research_scan_decisions
+    events=[]
+    monkeypatch.setattr(journal,"append_event",lambda event,payload:events.append((event,payload)))
+    result={"status":"RESEARCH_ONLY","market_regime":{"regime":"WEAK_BULLISH"},"signals":[
+        {"symbol":"RELIANCE","status":"SIGNAL","side":"LONG","score":81,
+         "module_scores":{"momentum":84},"indicators":{"rsi":"62"},
+         "trigger_bar_timestamp":1796428500},
+        {"symbol":"TCS","status":"REJECTED","reason":"SPREAD_ABOVE_LIMIT"}]}
+    persisted=_persist_research_scan_decisions(result)
+    assert persisted=={"persisted_decisions":2,"persisted_summary":False}
+    assert [x[0] for x in events]==["STRATEGY_SCAN_DECISION","STRATEGY_SCAN_DECISION"]
+    assert events[0][1]["module_scores"]=={"momentum":84}
+    assert events[0][1]["entry_authorized"] is False
+    assert events[0][1]["live_orders_enabled"] is False
+    assert events[1][1]["reason"]=="SPREAD_ABOVE_LIMIT"
+
+
+def test_blocked_research_scan_persists_reason(monkeypatch):
+    import core.journal as journal
+    from routers.strategy import _persist_research_scan_decisions
+    events=[]
+    monkeypatch.setattr(journal,"append_event",lambda event,payload:events.append((event,payload)))
+    persisted=_persist_research_scan_decisions({"status":"BLOCKED","reason":"NOT_A_TRADING_DAY","signals":[]})
+    assert persisted["persisted_summary"] is True
+    assert events[0][0]=="STRATEGY_SCAN_SUMMARY"
+    assert events[0][1]["reason"]=="NOT_A_TRADING_DAY"
+    assert events[0][1]["entry_authorized"] is False
