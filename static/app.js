@@ -127,10 +127,10 @@ function renderMarketWatch(d){
   const age=q.quote_age_seconds==null?'last-trade age unavailable':fmt(q.quote_age_seconds)+'s since last trade';
   const responseAge=q.snapshot_age_seconds==null?'response age unavailable':(Number(q.snapshot_age_seconds)<0.01?'<0.01s response age':fmt(q.snapshot_age_seconds)+'s response age');
   const quoteLabel=valid?'QUOTE VALID':(q.bid!=null&&q.ask!=null?'UNVERIFIED · LTT REQUIRED':'QUOTE INCOMPLETE');
-  const depthLabel=depth==='NOT_CHECKED'?'DEPTH NOT CHECKED':(q.depth_valid?'L2 DEPTH VALID':'DEPTH UNAVAILABLE');
+  const depthLabel=depth==='NOT_CHECKED'?'DEPTH NOT CHECKED':depth==='VALID'?'L2 DEPTH VALID':depth==='STALE'?'DEPTH STALE':'DEPTH UNAVAILABLE';
   const quality=(valid?'':'red');
   const ltp=q.lp??q.ltp??q.last_price??null;
-  return '<tr data-market-row="true"><td><b>'+esc(q.symbol||'—')+'</b><small>'+esc(q.fyers_symbol||'')+'</small></td><td>'+quoteValue(ltp)+'</td><td>'+quoteValue(q.bid)+'</td><td>'+quoteValue(q.ask)+'</td><td>'+(q.bid==null||q.ask==null||q.spread_pct==null||!Number.isFinite(Number(q.spread_pct))?'—':fmt(q.spread_pct)+'%')+'</td><td>'+(q.score==null?'Awaiting validated inputs':esc(q.score))+'</td><td title="'+esc(reasons.join(', ')||'Quote checks passed')+'"><span class="status-chip '+quality+'">'+quoteLabel+'</span> <span class="status-chip amber">'+depthLabel+'</span> <span class="status-chip amber">'+(entry?'ENTRY QUALITY OK':'ENTRY BLOCKED')+'</span><small>'+esc(age)+' · '+esc(responseAge)+' · LTP is informational; trade time is not verified'+(reasons.length?' · '+esc(reasons.join(', ')):'')+(q.depth_error?' · DEPTH ERROR: '+esc(q.depth_error):'')+'</small></td></tr>';
+  return '<tr data-market-row="true"><td><b>'+esc(q.symbol||'—')+'</b><small>'+esc(q.fyers_symbol||'')+'</small></td><td>'+quoteValue(ltp)+'</td><td>'+quoteValue(q.bid)+'</td><td>'+quoteValue(q.ask)+'</td><td>'+(q.bid==null||q.ask==null||q.spread_pct==null||!Number.isFinite(Number(q.spread_pct))?'—':fmt(q.spread_pct)+'%')+'</td><td>'+(q.score==null?'Awaiting validated inputs':esc(q.score))+'</td><td title="'+esc(reasons.join(', ')||'Quote checks passed')+'"><span class="status-chip '+quality+'">'+quoteLabel+'</span> <span class="status-chip amber">'+depthLabel+'</span> <span class="status-chip amber">'+(entry?'ENTRY QUALITY OK':'ENTRY BLOCKED')+'</span><small>'+esc(age)+' · '+esc(responseAge)+' · '+(q.last_trade_timestamp?'FYERS depth last-trade time independently checked':'LTP is informational; trade time is not verified')'+(reasons.length?' · '+esc(reasons.join(', ')):'')+(q.depth_error?' · DEPTH ERROR: '+esc(q.depth_error):'')+'</small></td></tr>';
  }).join('')||'<tr data-market-row="true"><td colspan="7">No FYERS quote rows returned. Check the FYERS connection and Market Data permission; no demo prices are substituted.</td></tr>';
  const dq=d.data_quality||{};
  const source=dq.source||'FYERS';
@@ -139,12 +139,12 @@ function renderMarketWatch(d){
  const quality=$('#market-quality');
  if(quality){quality.textContent=rows.length?(dq.valid_two_sided_quotes??0)+' / '+(dq.symbols_expected??rows.length)+' VALID':'UNAVAILABLE';quality.className=dq.status==='OK'?'positive':'negative'}
  const detail=quality?.parentElement?.querySelector('small');
- if(detail)detail.textContent=(dq.depth_pending_symbols??0)+' symbols shown from FYERS Quotes API · L2 depth not checked in dashboard · entries blocked';
+ if(detail)detail.textContent=(dq.depth_checked_symbols??0)+' depth checked · '+(dq.depth_valid_symbols??0)+' fresh · '+(dq.depth_stale_symbols??0)+' stale · '+(dq.depth_unavailable_symbols??0)+' unavailable · '+(dq.depth_pending_symbols??0)+' pending · entries blocked';
  const summary=document.querySelectorAll('.market-summary');
  if(summary[0]){
   const cells=summary[0].querySelectorAll('div');
   if(cells[1]){const b=cells[1].querySelector('b'),s=cells[1].querySelector('small');if(b)b.textContent=source;if(s)s.textContent='FYERS Quotes API · read-only'}
-  if(cells[2]){const b=cells[2].querySelector('b'),s=cells[2].querySelector('small');if(b)b.textContent=dq.status||'DEGRADED';if(s)s.textContent=(dq.valid_two_sided_quotes??0)+'/'+(dq.symbols_expected??rows.length)+' validated · '+(dq.depth_pending_symbols??0)+' depth not checked · entries blocked'}
+  if(cells[2]){const b=cells[2].querySelector('b'),s=cells[2].querySelector('small');if(b)b.textContent=dq.status||'DEGRADED';if(s)s.textContent=(dq.valid_two_sided_quotes??0)+'/'+(dq.symbols_expected??rows.length)+' validated · '+'L2 '+(dq.depth_valid_symbols??0)+' fresh / '+(dq.depth_stale_symbols??0)+' stale / '+(dq.depth_unavailable_symbols??0)+' unavailable / '+(dq.depth_pending_symbols??0)+' pending · entries blocked'}
  }
  const symbol=$('#symbol');
  if(symbol)symbol.innerHTML=rows.map(q=>'<option value="'+esc(q.symbol)+'">'+esc(q.symbol)+'</option>').join('');
@@ -252,3 +252,7 @@ async function runOpportunityScan(){
 $('#opportunity-scan').onclick=runOpportunityScan;
 
 load();loadGoldDashboard();loadFyers();loadTradeMonitor();setInterval(loadTradeMonitor,5000);setInterval(loadGoldDashboard,30000);
+// Refresh the read-only market snapshot and rotating L2 sample every 15 seconds.
+// Four depth checks per refresh remain below the FYERS Standard-plan request budget.
+async function refreshMarketWatch(){try{renderMarketWatch(await api('/dashboard'))}catch(e){const host=$('#quotes');if(host)host.insertAdjacentHTML('beforeend','<tr><td colspan="7">Market refresh delayed: '+esc(e.message)+'</td></tr>')}}
+setInterval(refreshMarketWatch,15000);
