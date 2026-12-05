@@ -5,6 +5,8 @@ from core.database import connect
 from core.journal import append_event
 from services.paper_broker import close_position
 from services.strategy_engine import target_stop_r
+from zoneinfo import ZoneInfo
+IST=ZoneInfo('Asia/Kolkata')
 
 def manage_strategy_positions(quotes_by_symbol):
     actions=[]
@@ -23,11 +25,14 @@ def manage_strategy_positions(quotes_by_symbol):
         new_stop=target_stop_r(peak,entry,one_r,side,friction_per_share=friction)
         target=Decimal(p["target_price"])
         stop=Decimal(p["stop_loss"])
+        now_ist=datetime.now(timezone.utc).astimezone(IST)
+        eod_freeze=now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time()
         stop_hit=mark<=stop if side=="LONG" else mark>=stop
         target_hit=mark>=target if side=="LONG" else mark<=target
-        if stop_hit or target_hit:
-            result=close_position(p["position_id"],str(q["bid"]),str(q["ask"]),"AUTO_STOP" if stop_hit else "AUTO_TARGET")
-            actions.append({"position_id":p["position_id"],"action":"CLOSED","reason":"STOP" if stop_hit else "TARGET","result":result})
+        if stop_hit or target_hit or eod_freeze:
+            reason="AUTO_STOP" if stop_hit else "AUTO_TARGET" if target_hit else "EOD_SQUARE_OFF"
+            result=close_position(p["position_id"],str(q["bid"]),str(q["ask"]),reason)
+            actions.append({"position_id":p["position_id"],"action":"CLOSED","reason":reason,"result":result})
             continue
         if new_stop:
             candidate=Decimal(new_stop["stop_price"])
