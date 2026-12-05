@@ -35,3 +35,10 @@ def test_risk_phase_and_throttle():
 def test_release_gate_fail_closed():
     r=evaluate_release_gates({"G1":True,"G4":True})
     assert r["status"]=="NOT_APPROVED" and all(x["status"]=="NOT_EVIDENCED" for x in r["gates"])
+
+
+def test_midday_is_confirmation_only():
+    dt=datetime(2026,12,7,6,45,tzinfo=timezone.utc)  # 12:15 IST
+    policy=session_policy(dt)
+    assert not policy["new_entries_allowed_by_clock"]
+    assert policy["activity"]=="MIDDAY_CONFIRMATION_NO_NEW_ENTRIES"
