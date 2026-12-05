@@ -31,7 +31,7 @@ def _quotes_or_empty():
 def dashboard():
  quotes,data_quality=_quotes_or_empty()
  regime={"regime":"NOT_CALCULATED","entries_allowed":False,"reason":"Live historical candle indicators are not yet wired into the regime model."}
- return {'mode':'LOCAL_DEV_ONLY / PAPER','live_orders_enabled':False,'quotes':quotes,'data_quality':data_quality,'positions':positions(),'performance':paper_performance(),'regime':regime,'health':system_health(),'journal':verify_chain(),'config_hash':canonical_hash(DEFAULT_PARAMETERS)}
+ return {'mode':'LOCAL_DEV_ONLY / PAPER','live_orders_enabled':False,'quotes':quotes,'data_quality':data_quality,'positions':positions(),'performance':paper_performance(),'regime':regime,'health':system_health(quotes),'journal':verify_chain(),'config_hash':canonical_hash(DEFAULT_PARAMETERS)}
 
 @router.get('/paper/monitor')
 def paper_trade_monitor():
