@@ -159,8 +159,8 @@ def test_depth_ltt_is_authoritative_for_quote_freshness(monkeypatch):
                 "ltt":now-60}}}
     monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
     quote=market_data.fetch_live_quotes(["RELIANCE"])[0]
-    depth=market_data.fetch_live_depth("RELIANCE")
     # Adapter rejects stale depth before it can be attached to a quote.
     import pytest
     with pytest.raises(market_data.MarketDataUnavailable,match="stale last-trade"):
-        depth
+        market_data.fetch_live_depth("RELIANCE")
+    assert quote["last_trade_timestamp"] is None
