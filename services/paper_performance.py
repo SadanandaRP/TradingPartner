@@ -4,21 +4,26 @@ from core.database import connect
 STARTING_CAPITAL = Decimal("5000.00")
 
 
+def is_test_or_demo_trade(trade):
+    """Identify explicitly named test/demo instruments without deleting audit history."""
+    symbol = str(trade.get("symbol") or "").strip().upper()
+    return symbol.startswith(("TEST-", "TEST_", "DEMO-", "DEMO_"))
+
+
 def is_strategy_analytics_trade(trade):
     """Only count persisted strategy-managed trades with module evidence.
 
     Manual, legacy, and explicitly named test/demo trades remain in the audit
     history but are excluded from strategy-performance analytics.
     """
-    symbol = str(trade.get("symbol") or "").strip().upper()
-    is_test_symbol = symbol.startswith(("TEST-", "TEST_", "DEMO-", "DEMO_"))
-    return bool(trade.get("strategy_managed")) and bool(trade.get("module_scores")) and not is_test_symbol
+    return bool(trade.get("strategy_managed")) and bool(trade.get("module_scores")) and not is_test_or_demo_trade(trade)
 
 
 def summarize_trades(trades):
-    """Summarize realized paper results; open positions do not affect balance or win rate."""
-    total_trades = len(trades)
-    closed = [t for t in trades if t.get("status") == "CLOSED"]
+    """Summarize the real paper account; explicitly named test/demo rows stay audit-only."""
+    all_trades = list(trades)
+    account_trades = [t for t in all_trades if not is_test_or_demo_trade(t)]
+    closed = [t for t in account_trades if t.get("status") == "CLOSED"]
     net_values = [Decimal(str(t.get("net_pnl") or "0")) for t in closed]
     total_profit = sum((p for p in net_values if p > 0), Decimal("0"))
     total_loss = sum((-p for p in net_values if p < 0), Decimal("0"))
@@ -31,19 +36,21 @@ def summarize_trades(trades):
         "net_pnl": str(net_pnl),
         "total_profit": str(total_profit),
         "total_loss": str(total_loss),
-        "total_trades": total_trades,
+        "total_trades": len(account_trades),
         "closed_trades": len(closed),
-        "open_trades": total_trades - len(closed),
+        "open_trades": len(account_trades) - len(closed),
         "winning_trades": winning_trades,
         "losing_trades": sum(1 for p in net_values if p < 0),
         "breakeven_trades": sum(1 for p in net_values if p == 0),
         "win_rate": str(win_rate.quantize(Decimal("0.01"))),
-        "win_rate_basis": "closed trades only",
+        "win_rate_basis": "closed non-test paper trades only",
+        "excluded_test_demo_trades": len(all_trades) - len(account_trades),
+        "audit_trade_count": len(all_trades),
         "account_type": "PAPER",
     }
 
 
 def paper_performance():
     with connect() as db:
-        rows = db.execute("SELECT status, net_pnl FROM positions ORDER BY opened_at").fetchall()
+        rows = db.execute("SELECT symbol, status, net_pnl FROM positions ORDER BY opened_at").fetchall()
     return summarize_trades([dict(row) for row in rows])
