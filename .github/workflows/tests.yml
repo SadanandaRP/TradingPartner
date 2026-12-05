@@ -30,4 +30,4 @@ jobs:
           APP_PORT: "8501"
           PAPER_ONLY: "true"
           FYERS_REDIRECT_URI: http://127.0.0.1:8501/api/fyers/callback
-        run: pytest -q
+        run: python -m pytest -q
