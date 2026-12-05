@@ -12,12 +12,12 @@ def D(x):
 def portfolio_liquidity_check(positions, *, stressed_spread_bps: str,
                                participation_cap: str="0.02",
                                max_liquidation_minutes: str="30",
-                               max_slippage_bps: str="50") -> dict:
+                               max_slippage_bps: str="50", volume_stress_multiplier: str="0.50") -> dict:
     """positions contain symbol, side, quantity, bid/ask depth quantity and 5m volume.
     Depth/volume are observed inputs; missing values fail closed."""
     spread=D(stressed_spread_bps);cap=D(participation_cap)
-    max_minutes=D(max_liquidation_minutes);max_slippage=D(max_slippage_bps)
-    if spread<0 or not (0<cap<=1) or max_minutes<=0 or max_slippage<0:
+    max_minutes=D(max_liquidation_minutes);max_slippage=D(max_slippage_bps);volume_stress=D(volume_stress_multiplier)
+    if spread<0 or not (0<cap<=1) or max_minutes<=0 or max_slippage<0 or not (0<volume_stress<=1):
         raise ValueError("Invalid stress configuration")
     results=[];total_minutes=Decimal(0);failed=[]
     for p in positions:
@@ -31,22 +31,25 @@ def portfolio_liquidity_check(positions, *, stressed_spread_bps: str,
         if isinstance(depth,bool) or not isinstance(depth,int):
             failed.append(symbol);results.append({"symbol":symbol,"status":"INVALID_LIQUIDITY_DATA"});continue
         volume=D(volume)
-        if depth<0 or volume<=0:
+        stressed_volume=volume*volume_stress
+        if depth<0 or volume<=0 or stressed_volume<=0:
             failed.append(symbol); results.append({"symbol":symbol,"status":"INVALID_LIQUIDITY_DATA"}); continue
         executable=min(qty,depth)
         if executable<=0:
             failed.append(symbol); results.append({"symbol":symbol,"status":"NO_EXECUTABLE_DEPTH"}); continue
-        per_5m=max(Decimal(1),volume*cap)
+        per_5m=max(Decimal(1),stressed_volume*cap)
         bars=(Decimal(qty)/per_5m)
         minutes=bars*Decimal(5); total_minutes=max(total_minutes,minutes)
         # Conservative linear impact proxy; must be calibrated against observed fills before release.
-        impact=spread+Decimal(qty)/max(Decimal(1),volume)*Decimal(10000)
+        impact=spread+Decimal(qty)/max(Decimal(1),stressed_volume)*Decimal(10000)
         status="PASS" if executable==qty and minutes<=max_minutes and impact<=max_slippage else "FAIL"
         if status!="PASS": failed.append(symbol)
         results.append({"symbol":symbol,"executable_exit_quantity":executable,
-          "required_quantity":qty,"estimated_liquidation_minutes":str(minutes),
+          "required_quantity":qty,"observed_5m_volume":str(volume),
+          "stressed_5m_volume":str(stressed_volume),"estimated_liquidation_minutes":str(minutes),
           "stressed_slippage_bps_proxy":str(impact),"status":status})
     return {"status":"FAIL" if failed else "PASS","entries_allowed":not failed,
       "portfolio_liquidation_minutes":str(total_minutes),"positions":results,
       "failed_symbols":sorted(set(failed)),
+      "volume_stress_multiplier":str(volume_stress),
       "warning":"Impact is a conservative uncalibrated proxy, not a validated market-impact model."}

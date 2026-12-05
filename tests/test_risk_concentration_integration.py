@@ -36,3 +36,14 @@ def test_entry_fails_closed_when_portfolio_liquidity_observations_are_missing(tm
         side="LONG",symbol="RELIANCE",sector="ENERGY")
     assert result["approved"] is False
     assert "PORTFOLIO_LIQUIDITY_DATA_UNAVAILABLE" in result["reasons"]
+
+def test_portfolio_liquidity_uses_stressed_volume_not_raw_volume():
+    from risk.portfolio_liquidity import portfolio_liquidity_check
+    result=portfolio_liquidity_check([{"symbol":"A","side":"LONG","quantity":10,
+        "exit_depth_quantity":20,"observed_5m_volume":"100"}],stressed_spread_bps="5",
+        participation_cap="0.02",volume_stress_multiplier="0.50")
+    row=result["positions"][0]
+    assert row["observed_5m_volume"]=="100"
+    assert row["stressed_5m_volume"]=="50.00"
+    assert row["estimated_liquidation_minutes"]=="50"
+    assert result["entries_allowed"] is False
