@@ -1,0 +1,28 @@
+from decimal import Decimal
+from services.strategy_engine import ema,atr,rsi,vwap,relative_volume,score_signal,size_position,target_stop_r,evaluate_setup
+
+def bars(n=60):
+    return [{"timestamp":i,"open":str(100+i*.1),"high":str(101+i*.1),"low":str(99+i*.1),"close":str(100.5+i*.1),"volume":"1000"} for i in range(n)]
+
+def test_indicators_are_computed_from_supplied_bars():
+    c=bars()
+    assert ema([Decimal("1"),Decimal("2"),Decimal("3")],2)[1] == Decimal("1.5")
+    assert atr(c,14)[-1] is not None
+    assert rsi([Decimal(str(100+i)) for i in range(20)],14)[-1] == Decimal("100")
+    assert vwap(c)[-1] is not None
+    assert relative_volume(c,20)[-1] == Decimal("1")
+
+def test_score_and_risk_sizing():
+    parts={"regime":100,"relative_strength":100,"structure":100,"momentum":100,"rvol":100,"pullback":100,"liquidity":100}
+    assert score_signal(parts)==Decimal("100")
+    s=size_position("5000","100","99",risk_pct=".5")
+    assert s["quantity"]==25 and Decimal(s["estimated_stop_risk"])==Decimal("25")
+
+def test_profit_lock_ladder():
+    assert target_stop_r("1.55","100","1","LONG")["locked_r"]==0
+    assert target_stop_r("2","100","1","LONG")["locked_r"]==Decimal("1.80")
+    assert target_stop_r("2.5","100","1","SHORT")["locked_r"]==Decimal("2.15")
+    assert target_stop_r("12","100","1","LONG")["peak_r"]==10
+
+def test_insufficient_bars_fail_closed():
+    assert evaluate_setup("TEST",bars(20),bars(20),tick_size=".05",obstacles=["110"],adr_abs="10",day_range="1")["status"]=="REJECTED"
