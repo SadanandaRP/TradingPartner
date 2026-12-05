@@ -256,6 +256,48 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "warning":"Scanner uses live FYERS data and point-in-time filters. It remains research-only until margin/leverage, holiday calendar, costs and validation gates are independently verified."}
 
 
+def _persist_research_scan_decisions(result: dict) -> dict:
+    """Persist explainable research outcomes without authorizing or opening positions."""
+    from core.journal import append_event
+    signals=result.get("signals") or []
+    if not signals:
+        append_event("STRATEGY_SCAN_SUMMARY",{
+            "status":result.get("status","UNKNOWN"),
+            "reason":result.get("reason") or result.get("detail") or "NO_SCAN_CANDIDATES",
+            "source":result.get("source","FYERS"),
+            "mode":"RESEARCH_ONLY",
+            "entry_authorized":False,
+            "live_orders_enabled":False,
+        })
+        return {"persisted_decisions":0,"persisted_summary":True}
+    for signal in signals:
+        append_event("STRATEGY_SCAN_DECISION",{
+            "symbol":signal.get("symbol"),
+            "status":signal.get("status","UNKNOWN"),
+            "reason":signal.get("reason") or ("SIGNAL_CANDIDATE" if signal.get("status")=="SIGNAL" else "NO_REASON_RECORDED"),
+            "side":signal.get("side"),
+            "score":signal.get("score"),
+            "module_scores":signal.get("module_scores",{}),
+            "indicators":signal.get("indicators",{}),
+            "risk_checks":signal.get("risk_checks",{}),
+            "trigger_bar_timestamp":signal.get("trigger_bar_timestamp"),
+            "market_regime":(result.get("market_regime") or {}).get("regime"),
+            "source":"FYERS",
+            "mode":"RESEARCH_ONLY",
+            "entry_authorized":False,
+            "live_orders_enabled":False,
+        })
+    return {"persisted_decisions":len(signals),"persisted_summary":False}
+
+
+@router.post("/scan/research")
+def run_research_scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
+    """Run the research-only scanner and append auditable candidate decisions."""
+    result=scan(symbols)
+    persistence=_persist_research_scan_decisions(result)
+    return {**result,"audit_persistence":persistence}
+
+
 @router.post("/backtest/replay")
 def backtest_replay(req:BacktestReplayRequest):
     total=sum(len(rows) for rows in req.candles_by_symbol.values())
