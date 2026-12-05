@@ -27,3 +27,21 @@ def test_paper_broker_enforces_duplicate_symbol_inside_transaction(isolated_db):
     open_position("NSE:TEST", "LONG", 1, "99", "100", "95", "110")
     with pytest.raises(ValueError, match="SYMBOL_ALREADY_HAS_OPEN_POSITION"):
         open_position("NSE:TEST", "LONG", 1, "99", "100", "95", "110")
+
+def test_legacy_dashboard_kill_switch_is_seen_by_central_authority(isolated_db):
+    from core.database import connect
+    from recovery.kill_switch import entries_blocked
+    with connect() as db:
+        db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES('kill_switch','ON')")
+        assert entries_blocked(db) is True
+
+def test_operator_recovery_clears_legacy_and_hierarchical_switches_atomically(isolated_db):
+    from core.database import connect
+    from recovery.kill_switch import activate,entries_blocked,recovery_authorized
+    with connect() as db:
+        activate(db,level="ACCOUNT_FREEZE",actor="test",reason="freeze")
+        db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES('kill_switch','ON')")
+        assert entries_blocked(db) is True
+        assert recovery_authorized(db,actor="operator",reconciliation_complete=True,
+            integrity_valid=True,explicit_authorization=True) is True
+        assert entries_blocked(db) is False

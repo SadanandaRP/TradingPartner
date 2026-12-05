@@ -22,7 +22,15 @@ def activate(conn: sqlite3.Connection, *, level: str, actor: str, reason: str):
 
 def entries_blocked(conn: sqlite3.Connection) -> bool:
     initialize(conn)
-    return conn.execute("SELECT 1 FROM kill_switch_state WHERE active=1 LIMIT 1").fetchone() is not None
+    hierarchical=conn.execute("SELECT 1 FROM kill_switch_state WHERE active=1 LIMIT 1").fetchone() is not None
+    # The legacy dashboard switch remains a supported emergency stop until all
+    # clients have migrated to the hierarchical control table.
+    try:
+        legacy=conn.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
+    except sqlite3.OperationalError:
+        legacy=None
+    legacy_active=bool(legacy and str(legacy["value"]).strip().upper() not in {"OFF","0","FALSE",""})
+    return hierarchical or legacy_active
 
 def recovery_authorized(conn: sqlite3.Connection, *, actor: str, reconciliation_complete: bool,
                         integrity_valid: bool, explicit_authorization: bool) -> bool:
@@ -36,4 +44,10 @@ def recovery_authorized(conn: sqlite3.Connection, *, actor: str, reconciliation_
         level=row[0]
         conn.execute("UPDATE kill_switch_state SET active=0,reason='',updated_at=? WHERE level=?",(now,level))
         conn.execute("INSERT INTO kill_switch_events VALUES(?,?,?,?,?,?)",(str(uuid.uuid4()),level,"RECOVERY",actor,"Reconciled, integrity-valid operator recovery",now))
+    # Clear the legacy dashboard flag in the same caller-owned transaction so
+    # it cannot silently re-freeze entries after hierarchical recovery.
+    try:
+        conn.execute("UPDATE app_state SET value='OFF' WHERE key='kill_switch'")
+    except sqlite3.OperationalError:
+        pass
     return True
