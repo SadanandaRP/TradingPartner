@@ -71,7 +71,7 @@ function barRows(rows,labelKey,valueKey,formatFn){
 }
 function renderAnalytics(d){
  const o=d.outcomes||{},n=Number(d.trade_count||0),at=Number(d.attributed_trade_count||0);
- $('#analytics-notice').textContent=n+' closed trades · '+at+' with module attribution · '+Number(d.unattributed_trade_count||0)+' legacy/manual or unattributed. Module comparisons are descriptive, not causal.';
+ $('#analytics-notice').textContent=n+' strategy trades · '+Number(d.excluded_trade_count||0)+' manual/test/legacy trades excluded from strategy metrics (retained in audit). Module comparisons are descriptive, not causal.';
  $('#analytics-kpis').innerHTML=[
   ['Closed trades',n],['Attributed trades',at],['Realized net P&L',money(d.realized_net_pnl)],['Expectancy / trade',money(d.expectancy_per_trade)],
   ['Profit factor',d.profit_factor===null?'—':d.profit_factor],['Average win',money(d.average_win)],['Average loss',money(d.average_loss)],
