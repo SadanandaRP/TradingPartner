@@ -27,7 +27,7 @@ LOCK_EXITS = {"BREAK_EVEN_STOP", "LOCKED_PROFIT_STOP", "TRAILING_STOP"}
 
 def _number(row: dict[str, str], key: str) -> float:
     value = float(row[key])
-    if value != value or value in (float("inf"), float("-inf"))):
+    if value != value or value in (float("inf"), float("-inf")):
         raise ValueError(f"{key} must be finite")
     return value
 
