@@ -1,88 +1,230 @@
-"""Fail-closed dual-source NTP clock verification for timestamp-sensitive entry gates."""
+"""Fail-closed NTP clock verification for timestamp-sensitive entry gates.
+
+The reported offset is the standard four-timestamp NTP estimate.  The
+uncertainty estimate is deliberately conservative: half the measured network
+round-trip delay plus the server's root dispersion and half its root delay.
+All responding sources are considered; a disagreeing source is never silently
+discarded to make the clock gate pass.
+"""
 from __future__ import annotations
-from datetime import datetime,timezone
+
+from datetime import datetime, timezone
+import math
 import socket
 import struct
 import threading
 import time
 
-NTP_EPOCH_DELTA=2208988800
-NTP_SERVERS=("time.google.com","time.cloudflare.com","time.windows.com")
-MAX_OFFSET_SECONDS=0.050
-MAX_INTER_SOURCE_SKEW_SECONDS=0.050
-MAX_ROUND_TRIP_SECONDS=1.0
-_CACHE_TTL_SECONDS=60.0
-_lock=threading.RLock()
-_cache=None
-_cache_at=0.0
-_cache_wall_at=0.0
+NTP_EPOCH_DELTA = 2208988800
+NTP_SERVERS = ("time.google.com", "time.cloudflare.com", "time.windows.com")
+MAX_OFFSET_SECONDS = 0.050
+MAX_INTER_SOURCE_SKEW_SECONDS = 0.050
+MAX_ROUND_TRIP_SECONDS = 1.0
+MAX_ROOT_DISTANCE_SECONDS = 1.0
+MAX_MEASUREMENT_UNCERTAINTY_SECONDS = 0.050
+_CACHE_TTL_SECONDS = 60.0
 
-def _ntp_timestamp(raw):
-    seconds,fraction=struct.unpack("!II",raw)
-    return seconds-NTP_EPOCH_DELTA+fraction/2**32
+_lock = threading.RLock()
+_cache = None
+_cache_at = 0.0
+_cache_wall_at = 0.0
 
-def _query_ntp(host):
-    """Return measured (offset, round_trip_delay) using the four NTP timestamps."""
-    packet=bytearray(48)
-    packet[0]=0x23  # LI=0, VN=4, client mode
-    t1=time.time()
-    t1_monotonic=time.monotonic()
-    ntp=t1+NTP_EPOCH_DELTA
-    sec=int(ntp);frac=int((ntp-sec)*2**32)
-    originate=struct.pack("!II",sec,frac)
-    packet[40:48]=originate
-    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+
+def _ntp_timestamp(raw: bytes) -> float:
+    seconds, fraction = struct.unpack("!II", raw)
+    return seconds - NTP_EPOCH_DELTA + fraction / 2**32
+
+
+def _signed_16_16(raw: bytes) -> float:
+    """Decode an NTP signed 16.16 fixed-point field."""
+    value = struct.unpack("!i", raw)[0]
+    return value / 65536.0
+
+
+def _unsigned_16_16(raw: bytes) -> float:
+    """Decode an NTP unsigned 16.16 fixed-point field."""
+    value = struct.unpack("!I", raw)[0]
+    return value / 65536.0
+
+
+def _query_ntp(host: str) -> tuple[float, float, float, float]:
+    """Return offset, network delay, root delay and root dispersion.
+
+    A connected UDP socket restricts received datagrams to the resolved peer
+    endpoint.  Monotonic time measures elapsed network time; wall time is used
+    only for the NTP epoch timestamps.
+    """
+    packet = bytearray(48)
+    packet[0] = 0x23  # LI=0, VN=4, client mode
+
+    t1 = time.time()
+    t1_monotonic = time.monotonic()
+    ntp = t1 + NTP_EPOCH_DELTA
+    seconds = int(ntp)
+    fraction = int((ntp - seconds) * 2**32)
+    originate = struct.pack("!II", seconds, fraction)
+    packet[40:48] = originate
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(1.0)
-        sock.sendto(packet,(host,123))
-        response,_=sock.recvfrom(512)
-    t4=t1+(time.monotonic()-t1_monotonic)
-    if len(response)<48:
-        raise ValueError("NTP response shorter than 48 bytes")
-    li=response[0]>>6;version=(response[0]>>3)&7;mode=response[0]&7;stratum=response[1]
-    if li==3 or version not in {3,4} or mode!=4 or not 1<=stratum<=15:
-        raise ValueError("NTP server response is unsynchronized or invalid")
-    if response[24:32]!=originate:
-        raise ValueError("NTP originate timestamp does not match request")
-    t2=_ntp_timestamp(response[32:40]);t3=_ntp_timestamp(response[40:48])
-    if t3<t2:
-        raise ValueError("NTP server timestamps are out of order")
-    delay=(t4-t1)-(t3-t2)
-    offset=((t2-t1)+(t3-t4))/2
-    if delay<0 or delay>MAX_ROUND_TRIP_SECONDS:
-        raise ValueError("NTP round-trip delay is outside the accepted bound")
-    return offset,delay
+        sock.connect((host, 123))
+        sock.send(packet)
+        response = sock.recv(512)
 
-def get_clock_health(*,force=False):
-    """Verify two independent NTP sources; no environment override can force VALID."""
-    global _cache,_cache_at,_cache_wall_at
-    now_mono=time.monotonic()
-    now_wall=time.time()
+    elapsed = time.monotonic() - t1_monotonic
+    t4 = t1 + elapsed
+
+    if len(response) < 48:
+        raise ValueError("NTP response shorter than 48 bytes")
+
+    leap = response[0] >> 6
+    version = (response[0] >> 3) & 7
+    mode = response[0] & 7
+    stratum = response[1]
+    if leap == 3 or version not in {3, 4} or mode != 4 or not 1 <= stratum <= 15:
+        raise ValueError("NTP server response is unsynchronized or invalid")
+    if response[24:32] != originate:
+        raise ValueError("NTP originate timestamp does not match request")
+
+    root_delay = _signed_16_16(response[4:8])
+    root_dispersion = _unsigned_16_16(response[8:12])
+    if not math.isfinite(root_delay) or not math.isfinite(root_dispersion):
+        raise ValueError("NTP root quality fields are not finite")
+    if abs(root_delay) > MAX_ROOT_DISTANCE_SECONDS:
+        raise ValueError("NTP root delay exceeds the accepted quality bound")
+    if root_dispersion > MAX_ROOT_DISTANCE_SECONDS:
+        raise ValueError("NTP root dispersion exceeds the accepted quality bound")
+
+    receive_raw = response[32:40]
+    transmit_raw = response[40:48]
+    if receive_raw == bytes(8) or transmit_raw == bytes(8):
+        raise ValueError("NTP server returned a zero receive/transmit timestamp")
+    t2 = _ntp_timestamp(receive_raw)
+    t3 = _ntp_timestamp(transmit_raw)
+    if t3 < t2:
+        raise ValueError("NTP server timestamps are out of order")
+
+    delay = elapsed - (t3 - t2)
+    offset = ((t2 - t1) + (t3 - t4)) / 2
+    if not math.isfinite(delay) or not math.isfinite(offset):
+        raise ValueError("NTP calculation produced a non-finite result")
+    if delay < 0 or delay > MAX_ROUND_TRIP_SECONDS:
+        raise ValueError("NTP round-trip delay is outside the accepted bound")
+
+    return offset, delay, root_delay, root_dispersion
+
+
+def _measurement_uncertainty(delay: float, root_delay: float, root_dispersion: float) -> float:
+    """Conservative bound for path asymmetry and upstream time uncertainty."""
+    return delay / 2 + abs(root_delay) / 2 + root_dispersion
+
+
+def _unpack_measurement(measurement) -> tuple[float, float, float, float]:
+    """Validate an NTP measurement returned by _query_ntp."""
+    if not isinstance(measurement, (tuple, list)) or len(measurement) != 4:
+        raise ValueError("NTP measurement must contain offset, delay, root delay and root dispersion")
+    offset, delay, root_delay, root_dispersion = (float(value) for value in measurement)
+    if not all(math.isfinite(value) for value in (offset, delay, root_delay, root_dispersion)):
+        raise ValueError("NTP measurement contains a non-finite value")
+    if delay < 0 or delay > MAX_ROUND_TRIP_SECONDS:
+        raise ValueError("NTP round-trip delay is outside the accepted bound")
+    if abs(root_delay) > MAX_ROOT_DISTANCE_SECONDS or not 0 <= root_dispersion <= MAX_ROOT_DISTANCE_SECONDS:
+        raise ValueError("NTP root quality fields are outside the accepted bound")
+    return offset, delay, root_delay, root_dispersion
+
+
+def get_clock_health(*, force: bool = False) -> dict:
+    """Verify at least two independent sources without suppressing outliers.
+
+    Two is the minimum number of successful providers.  Every responding
+    provider must satisfy the offset and uncertainty bounds, and all responding
+    providers must agree within the configured inter-source skew.
+    """
+    global _cache, _cache_at, _cache_wall_at
+
+    now_monotonic = time.monotonic()
+    now_wall = time.time()
     with _lock:
-        cache_age=now_mono-_cache_at
-        wall_elapsed=now_wall-_cache_wall_at
-        wall_clock_jump=abs(wall_elapsed-cache_age)>MAX_OFFSET_SECONDS
-        if (not force and _cache is not None and cache_age<_CACHE_TTL_SECONDS
-                and not wall_clock_jump):
-            return {**_cache,"cache_age_seconds":round(cache_age,3)}
-    measurements={};errors={}
+        cache_age = now_monotonic - _cache_at
+        wall_elapsed = now_wall - _cache_wall_at
+        wall_clock_jump = abs(wall_elapsed - cache_age) > MAX_OFFSET_SECONDS
+        if (
+            not force
+            and _cache is not None
+            and 0 <= cache_age < _CACHE_TTL_SECONDS
+            and not wall_clock_jump
+        ):
+            return {**_cache, "cache_age_seconds": round(cache_age, 3)}
+
+    measurements = {}
+    errors = {}
     for host in NTP_SERVERS:
         try:
-            offset,delay=_query_ntp(host)
-            measurements[host]={"offset_ms":round(offset*1000,3),"round_trip_ms":round(delay*1000,3)}
+            offset, delay, root_delay, root_dispersion = _unpack_measurement(_query_ntp(host))
+            uncertainty = _measurement_uncertainty(delay, root_delay, root_dispersion)
+            measurements[host] = {
+                "offset_ms": round(offset * 1000, 3),
+                "round_trip_ms": round(delay * 1000, 3),
+                "root_delay_ms": round(root_delay * 1000, 3),
+                "root_dispersion_ms": round(root_dispersion * 1000, 3),
+                "uncertainty_ms": round(uncertainty * 1000, 3),
+            }
         except Exception as exc:
-            errors[host]=type(exc).__name__+": "+str(exc)[:180]
-    offsets=[x["offset_ms"]/1000 for x in measurements.values()]
-    valid=(len(offsets)>=2 and max(abs(x) for x in offsets)<=MAX_OFFSET_SECONDS
-           and (max(offsets)-min(offsets))<=MAX_INTER_SOURCE_SKEW_SECONDS
-           and all(x["round_trip_ms"]<=MAX_ROUND_TRIP_SECONDS*1000 for x in measurements.values()))
-    status="VALID" if valid else ("DEGRADED" if len(offsets)>=2 else "UNVERIFIED")
-    result={"status":status,"sources":measurements,"errors":errors,
-        "max_absolute_offset_ms":round(max((abs(x)*1000 for x in offsets),default=0),3),
-        "inter_source_skew_ms":round((max(offsets)-min(offsets))*1000,3) if len(offsets)>=2 else None,
-        "required_sources":2,"configured_sources":len(NTP_SERVERS),"max_offset_ms":MAX_OFFSET_SECONDS*1000,
-        "max_inter_source_skew_ms":MAX_INTER_SOURCE_SKEW_SECONDS*1000,
-        "checked_at_utc":datetime.now(timezone.utc).isoformat(),
-        "reason":None if valid else "DUAL_NTP_SYNC_NOT_VERIFIED_WITHIN_50MS"}
+            errors[host] = type(exc).__name__ + ": " + str(exc)[:180]
+
+    offsets = [item["offset_ms"] / 1000 for item in measurements.values()]
+    uncertainties = [item["uncertainty_ms"] / 1000 for item in measurements.values()]
+    enough_sources = len(measurements) >= 2
+    all_offsets_within_limit = enough_sources and all(
+        abs(offset) <= MAX_OFFSET_SECONDS for offset in offsets
+    )
+    all_uncertainties_within_limit = enough_sources and all(
+        uncertainty <= MAX_MEASUREMENT_UNCERTAINTY_SECONDS for uncertainty in uncertainties
+    )
+    sources_agree = enough_sources and (
+        max(offsets) - min(offsets) <= MAX_INTER_SOURCE_SKEW_SECONDS
+    )
+    valid = (
+        enough_sources
+        and all_offsets_within_limit
+        and all_uncertainties_within_limit
+        and sources_agree
+    )
+
+    status = "VALID" if valid else ("DEGRADED" if enough_sources else "UNVERIFIED")
+    reason = None
+    if not enough_sources:
+        reason = "INSUFFICIENT_NTP_SOURCES"
+    elif not all_offsets_within_limit:
+        reason = "NTP_OFFSET_EXCEEDS_50MS"
+    elif not all_uncertainties_within_limit:
+        reason = "NTP_MEASUREMENT_UNCERTAINTY_EXCEEDS_50MS"
+    elif not sources_agree:
+        reason = "NTP_SOURCES_DISAGREE"
+
+    result = {
+        "status": status,
+        "sources": measurements,
+        "errors": errors,
+        "max_absolute_offset_ms": round(
+            max((abs(value) * 1000 for value in offsets), default=0), 3
+        ),
+        "max_measurement_uncertainty_ms": round(
+            max((value * 1000 for value in uncertainties), default=0), 3
+        ),
+        "inter_source_skew_ms": round((max(offsets) - min(offsets)) * 1000, 3)
+        if enough_sources else None,
+        "required_sources": 2,
+        "configured_sources": len(NTP_SERVERS),
+        "all_responding_sources_must_pass": True,
+        "max_offset_ms": MAX_OFFSET_SECONDS * 1000,
+        "max_inter_source_skew_ms": MAX_INTER_SOURCE_SKEW_SECONDS * 1000,
+        "max_measurement_uncertainty_ms": MAX_MEASUREMENT_UNCERTAINTY_SECONDS * 1000,
+        "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+        "reason": reason,
+    }
     with _lock:
-        _cache=result;_cache_at=time.monotonic();_cache_wall_at=time.time()
-    return {**result,"cache_age_seconds":0.0}
+        _cache = result
+        _cache_at = time.monotonic()
+        _cache_wall_at = time.time()
+    return {**result, "cache_age_seconds": 0.0}
