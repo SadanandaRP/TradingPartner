@@ -61,7 +61,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         "risk_model":{"status":risk_model_status,
             "passed":risk_model_status in {"VALID","INSUFFICIENT_DATA"} and phase=="PHASE_1_VALIDATION",
             "exposure_increase_allowed":risk_model_status=="VALID"},
-        "exchange_session":{"status":session.get("status"),"passed":session_ok,
+        "exchange_session":{"status":session.get("status"),"session_date":session.get("session_date"),"passed":session_ok,
             "reason":None if session_ok else session.get("reason","ENTRY_WINDOW_OR_CALENDAR_NOT_VALID")},
         "operating_phase":{"status":phase,"passed":phase=="PHASE_1_VALIDATION"},
     }

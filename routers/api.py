@@ -5,11 +5,11 @@ from fastapi import APIRouter,HTTPException
 from fastapi.responses import PlainTextResponse,Response
 from pydantic import BaseModel,Field
 from core.database import connect
-from core.journal import verify_chain,append_event,append_event_in_transaction,append_event_in_transaction
+from core.journal import verify_chain,append_event,append_event_in_transaction
 from core.time_utils import parse_utc_datetime
 from recovery.kill_switch import activate
 from services.scanner import load_instrument_tick_sizes
-from services.market_data import fetch_live_quotes,quality_report,MarketDataUnavailable,canonical_symbol
+from services.market_data import fetch_live_quotes,quality_report,MarketDataUnavailable,canonical_symbol,display_symbol
 from services.fyers_connection import get_fyers_client
 from services.paper_broker import open_position,close_position,positions
 from services.paper_performance import paper_performance,is_strategy_analytics_trade
@@ -180,15 +180,25 @@ def create_position(req:Trade):
  if req.strategy_managed:
   raise HTTPException(400,'Strategy-managed entries must originate from the governed strategy scanner.')
  master=load_instrument_tick_sizes()
- if not master.get("valid") or symbol not in master.get("tick_sizes",{}):
+ symbol_key=display_symbol(symbol)
+ if not master.get("valid") or symbol_key not in master.get("tick_sizes",{}):
   raise HTTPException(409,{'message':'A valid reviewed FYERS instrument master entry is required.','instrument_master':master})
  from services.entry_authority import authorize_paper_entry
+ from core.spec_controls import is_tick_aligned
  authority=authorize_paper_entry(quote=q,risk_model_status="INSUFFICIENT_DATA",
      phase="PHASE_1_VALIDATION",instrument_valid=True,candles_complete=False,
      entry_kind="MANUAL",candles_required=False)
  if not authority["authorized"]:
   raise HTTPException(409,{'message':'Central paper-entry authority blocked the entry','authority':authority})
- try:return open_position(q['symbol'],side,req.quantity,str(q['bid']),str(q['ask']),req.stop_loss,req.target_price,strategy_managed=False)
+ tick=master["tick_sizes"][symbol_key]
+ try:
+  for field,value in (("entry",entry),("stop_loss",req.stop_loss),("target_price",req.target_price)):
+   if not is_tick_aligned(str(value),tick):raise ValueError(f"{field} is not aligned to tick size {tick}")
+ except ValueError as exc:raise HTTPException(400,str(exc))
+ session_date=authority["gates"]["exchange_session"]["session_date"]
+ session_key=f"manual_entry:{session_date}:{symbol_key}"
+ try:return open_position(q['symbol'],side,req.quantity,str(q['bid']),str(q['ask']),req.stop_loss,req.target_price,
+     strategy_managed=False,session_key=session_key)
  except Exception as e:raise HTTPException(400,str(e))
 @router.post('/paper/positions/{pid}/close')
 def close_trade(pid:str):
