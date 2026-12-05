@@ -285,8 +285,13 @@ def fetch_live_depth(symbol: str) -> dict:
         raise MarketDataUnavailable("FYERS depth is crossed or has no executable displayed quantity.")
     last_trade=book.get("ltt")
     last_trade_age=quote_age_seconds(last_trade,now=received_at)
-    if last_trade_age is None or last_trade_age<0 or last_trade_age>MAX_QUOTE_AGE_SECONDS:
-        raise MarketDataUnavailable("FYERS market depth has a missing, future or stale last-trade timestamp.")
+    # Keep structurally valid depth for display/diagnostics even outside market
+    # hours. Freshness is an independent gate applied by attach_market_depth;
+    # stale/missing timestamps must never authorize a paper entry.
+    last_trade_fresh=(last_trade_age is not None and 0<=last_trade_age<=MAX_QUOTE_AGE_SECONDS)
+    timestamp_status=("FRESH" if last_trade_fresh else
+                      "MISSING" if last_trade_age is None else
+                      "FUTURE" if last_trade_age<0 else "STALE")
     return {
         "symbol":display_symbol(requested),"fyers_symbol":requested,
         "bid":format(best_bid,"f"),"ask":format(best_ask,"f"),
@@ -296,11 +301,12 @@ def fetch_live_depth(symbol: str) -> dict:
         "bid_levels":[{"price":format(x["price"],"f"),"volume":x["volume"]} for x in bid_levels],
         "ask_levels":[{"price":format(x["price"],"f"),"volume":x["volume"]} for x in ask_levels],
         "last_trade_timestamp":last_trade,"last_trade_age_seconds":last_trade_age,
+        "last_trade_fresh":last_trade_fresh,"depth_timestamp_status":timestamp_status,
         "ltp":book.get("ltp"),
         "volume":book.get("vol_traded_today", book.get("volume")),
         "snapshot_received_at":received_at,
         "request_latency_seconds":round(max(0.0,time.monotonic()-started),6),
-        "source":"FYERS_DEPTH","depth_valid":True,
+        "source":"FYERS_DEPTH","depth_valid":True,"depth_fresh":last_trade_fresh,
     }
 
 def attach_market_depth(quote: dict, depth: dict) -> dict:
@@ -376,6 +382,8 @@ def attach_market_depth(quote: dict, depth: dict) -> dict:
         "depth_snapshot_received_at": depth.get("snapshot_received_at"),
         "depth_request_latency_seconds": depth.get("request_latency_seconds"),
         "depth_source": "FYERS_DEPTH", "depth_valid": True,
+        "depth_fresh": bool(depth.get("last_trade_fresh")),
+        "depth_timestamp_status": depth.get("depth_timestamp_status", "UNKNOWN"),
         "quote_depth_price_changed": price_changed,
         "diagnostic_reasons": (["QUOTE_DEPTH_PRICE_CHANGED_BETWEEN_REQUESTS"] if price_changed else []),
         "entry_eligible": bool(quote_valid and check["entry_eligible"]),
