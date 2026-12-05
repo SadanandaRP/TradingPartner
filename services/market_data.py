@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import time
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Iterable
 
 from services.fyers_connection import get_fyers_client
@@ -228,6 +229,109 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
                 "score": None, "source": "FYERS",
             })
     return rows
+
+def fetch_live_depth(symbol: str) -> dict:
+    """Fetch genuine FYERS five-level market depth for exactly one NSE symbol.
+
+    FYERS depth is a separate REST request (one symbol per request). No quote
+    or simulated-liquidity fallback is permitted.
+    """
+    client=get_fyers_client()
+    if client is None:
+        raise MarketDataUnavailable("FYERS is disconnected; market depth is unavailable.")
+    requested=canonical_symbol(symbol)
+    started=time.monotonic()
+    received_at=datetime.now(timezone.utc).timestamp()
+    try:
+        response=client.depth(data={"symbol":requested,"ohlcv_flag":"1"})
+    except Exception as exc:
+        raise MarketDataUnavailable("FYERS market-depth request failed.") from exc
+    received_at=datetime.now(timezone.utc).timestamp()
+    if not isinstance(response,dict) or response.get("s")!="ok":
+        raise MarketDataUnavailable("FYERS did not return a successful market-depth response.")
+    payload=response.get("d")
+    if not isinstance(payload,dict):
+        raise MarketDataUnavailable("FYERS market-depth response has no symbol map.")
+    book=payload.get(requested)
+    if not isinstance(book,dict):
+        raise MarketDataUnavailable("FYERS market-depth response omitted the requested symbol.")
+    bids,asks=book.get("bids"),book.get("ask")
+    if not isinstance(bids,list) or not isinstance(asks,list) or not bids or not asks:
+        raise MarketDataUnavailable("FYERS returned an incomplete five-level order book.")
+    def levels(raw,name):
+        parsed=[]
+        for level in raw:
+            if not isinstance(level,dict):
+                raise MarketDataUnavailable("FYERS depth contains a malformed "+name+" level.")
+            try:
+                price=Decimal(str(level.get("price")))
+                qty=level.get("volume")
+                if isinstance(qty,bool):raise ValueError()
+                quantity=int(qty)
+            except (InvalidOperation,TypeError,ValueError,OverflowError):
+                raise MarketDataUnavailable("FYERS depth contains invalid "+name+" price or quantity.")
+            if not price.is_finite() or price<=0 or quantity<0:
+                raise MarketDataUnavailable("FYERS depth contains non-positive or non-finite "+name+" data.")
+            parsed.append({"price":price,"volume":quantity})
+        return parsed
+    bid_levels=levels(bids,"bid");ask_levels=levels(asks,"ask")
+    best_bid=max(x["price"] for x in bid_levels)
+    best_ask=min(x["price"] for x in ask_levels)
+    bid_qty=sum(x["volume"] for x in bid_levels)
+    ask_qty=sum(x["volume"] for x in ask_levels)
+    if best_bid>=best_ask or bid_qty<=0 or ask_qty<=0:
+        raise MarketDataUnavailable("FYERS depth is crossed or has no executable displayed quantity.")
+    last_trade=book.get("ltt")
+    last_trade_age=quote_age_seconds(last_trade,now=received_at)
+    if last_trade_age is None or last_trade_age<0 or last_trade_age>MAX_QUOTE_AGE_SECONDS:
+        raise MarketDataUnavailable("FYERS market depth has a missing, future or stale last-trade timestamp.")
+    return {
+        "symbol":display_symbol(requested),"fyers_symbol":requested,
+        "bid":format(best_bid,"f"),"ask":format(best_ask,"f"),
+        "bid_depth_qty":bid_qty,"ask_depth_qty":ask_qty,
+        "bid_top_qty":next(x["volume"] for x in bid_levels if x["price"]==best_bid),
+        "ask_top_qty":next(x["volume"] for x in ask_levels if x["price"]==best_ask),
+        "bid_levels":[{"price":format(x["price"],"f"),"volume":x["volume"]} for x in bid_levels],
+        "ask_levels":[{"price":format(x["price"],"f"),"volume":x["volume"]} for x in ask_levels],
+        "last_trade_timestamp":last_trade,"last_trade_age_seconds":last_trade_age,
+        "snapshot_received_at":received_at,
+        "request_latency_seconds":round(max(0.0,time.monotonic()-started),6),
+        "source":"FYERS_DEPTH","depth_valid":True,
+    }
+
+def attach_market_depth(quote: dict, depth: dict) -> dict:
+    """Attach depth only when its symbol, best prices and trade clock match the quote."""
+    if not isinstance(quote,dict) or not isinstance(depth,dict):
+        raise ValueError("Quote and FYERS depth must be dictionaries")
+    reasons=list(quote.get("entry_rejection_reasons",[]))
+    valid=bool(depth.get("depth_valid") and quote.get("fyers_symbol")==depth.get("fyers_symbol"))
+    try:
+        same_prices=(Decimal(str(quote.get("bid")))==Decimal(str(depth.get("bid")))
+                     and Decimal(str(quote.get("ask")))==Decimal(str(depth.get("ask"))))
+        quote_ts=_epoch_seconds(quote.get("last_trade_timestamp",quote.get("timestamp")))
+        depth_ts=_epoch_seconds(depth.get("last_trade_timestamp"))
+        same_trade_time=(quote_ts is not None and depth_ts is not None and abs(quote_ts-depth_ts)<=MAX_QUOTE_AGE_SECONDS)
+    except (InvalidOperation,TypeError,ValueError):
+        same_prices=same_trade_time=False
+    if not same_prices:
+        reasons.append("QUOTE_DEPTH_BEST_PRICE_MISMATCH")
+    if not same_trade_time:
+        reasons.append("QUOTE_DEPTH_TIMESTAMP_MISMATCH")
+    valid=valid and same_prices and same_trade_time
+    if not valid:
+        reasons.append("NO_MATCHED_FYERS_L2_DEPTH")
+    result={**quote,
+        "bid_depth_qty":depth.get("bid_depth_qty") if valid else None,
+        "ask_depth_qty":depth.get("ask_depth_qty") if valid else None,
+        "bid_top_qty":depth.get("bid_top_qty") if valid else None,
+        "ask_top_qty":depth.get("ask_top_qty") if valid else None,
+        "depth_snapshot_received_at":depth.get("snapshot_received_at"),
+        "depth_request_latency_seconds":depth.get("request_latency_seconds"),
+        "depth_source":"FYERS_DEPTH" if valid else None,
+        "depth_valid":valid,
+        "entry_eligible":bool(quote.get("entry_eligible") and valid),
+        "entry_rejection_reasons":list(dict.fromkeys(reasons))}
+    return result
 
 def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterable[str] | None = None) -> dict:
     expected = list(dict.fromkeys(canonical_symbol(s) for s in (expected_symbols or WATCHLIST.keys())))
