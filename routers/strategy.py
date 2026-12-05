@@ -321,11 +321,6 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             active_bar=current_5m_bar_observation(symbol)
             if normalize_epoch_seconds(signal["trigger_bar_timestamp"])!=active_bar["bar_start"]-300:
                 raise ValueError("STALE_SIGNAL_TRIGGER_BAR_NOT_LAST_COMPLETED_CANDLE")
-            authority=authorize_paper_entry(quote=q,
-                risk_model_status="INSUFFICIENT_DATA", phase="PHASE_1_VALIDATION",
-                instrument_valid=True, candles_complete=True)
-            if not authority["authorized"]:
-                raise ValueError("ENTRY_AUTHORITY_BLOCKED:"+",".join(authority["failed_gates"]))
             entry=Decimal(str(q["ask"] if side=="LONG" else q["bid"]))
             reference=Decimal(signal["entry_reference"]);stop=Decimal(signal["stop_loss"])
             one_r=Decimal(signal["one_r"])
@@ -363,6 +358,12 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 liquidity_positions=liquidity_book,observed_spread_bps=observed_spread_bps,
                 correlation_matrix=correlation_matrix)
             if not risk["approved"]:raise ValueError(",".join(risk["reasons"]))
+            # Final central authority runs after quote, active-bar, sizing,
+            # concentration, correlation and liquidity checks have been computed.
+            authority=authorize_paper_entry(quote=q,phase="PHASE_1_VALIDATION",
+                instrument_valid=True,candles_complete=True)
+            if not authority["authorized"]:
+                raise ValueError("ENTRY_AUTHORITY_BLOCKED:"+",".join(authority["failed_gates"]))
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key,tick_size=str(tick_size),
                 quote_snapshot=q,require_market_session=True,
