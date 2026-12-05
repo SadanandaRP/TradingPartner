@@ -195,7 +195,16 @@ def score_signal(parts):
         total+=v*D(w)/100
     return total
 
-def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,relative_strength=50,liquidity=50,minimum_score=75,session_candles=None,time_of_day_rvol=None):
+def directional_session_travel(side, entry, day_open):
+    """Directional distance already travelled from the regular-session open."""
+    if side not in {"LONG","SHORT"}:
+        raise ValueError("side must be LONG or SHORT")
+    current, opening = dec(entry), dec(day_open)
+    return max(D(0), current-opening) if side=="LONG" else max(D(0), opening-current)
+
+def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
+                   day_open=None,relative_strength=50,liquidity=50,minimum_score=75,
+                   session_candles=None,time_of_day_rvol=None):
     if len(candles_5m)<40 or len(candles_15m)<30:
         return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS"}
     closes=[dec(c["close"]) for c in candles_5m];e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20);rsi14=rsi(closes,14)

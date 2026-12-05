@@ -50,3 +50,10 @@ def test_cost_inclusive_sizing_and_non_finite_values_fail_closed():
         dec("NaN")
     with pytest.raises(ValueError,match="LONG or SHORT"):
         target_stop_r("2","100","1","SIDEWAYS")
+
+def test_directional_session_travel_uses_side_and_session_open():
+    from services.strategy_engine import directional_session_travel
+    assert directional_session_travel("LONG","102","100")==Decimal("2")
+    assert directional_session_travel("SHORT","98","100")==Decimal("2")
+    assert directional_session_travel("LONG","98","100")==Decimal("0")
+    assert directional_session_travel("SHORT","102","100")==Decimal("0")

@@ -38,3 +38,23 @@ def test_instrument_master_file_must_be_refreshed_on_session_date(tmp_path,monke
     result=load_instrument_tick_sizes()
     assert result["valid"] is False
     assert result["reason"]=="INSTRUMENT_MASTER_NOT_REFRESHED_TODAY"
+
+def test_trailing_sessions_validate_actual_regular_session_timestamps():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from services.scanner import validate_trailing_20_sessions
+    ist=ZoneInfo("Asia/Kolkata")
+    days=[(datetime(2026,1,1,tzinfo=ist).date()+timedelta(days=i)).isoformat() for i in range(20)]
+    stamps={}
+    for day in days:
+        start=datetime.fromisoformat(day).replace(hour=9,minute=15,tzinfo=ist)
+        stamps[day]=[int((start+timedelta(minutes=5*i)).timestamp()) for i in range(72)]
+    counts={d:72 for d in days}
+    result=validate_trailing_20_sessions(sessions=days,bars_by_symbol={"ABC":counts},
+        timestamps_by_symbol={"ABC":stamps})
+    assert result["valid"]
+    stamps[days[-1]][-1]+=60
+    result=validate_trailing_20_sessions(sessions=days,bars_by_symbol={"ABC":counts},
+        timestamps_by_symbol={"ABC":stamps})
+    assert not result["valid"]
+    assert days[-1] in result["timestamp_errors"]["ABC"]

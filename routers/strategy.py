@@ -173,7 +173,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     for symbol,daily in daily_by_symbol.items():
         try:
             quote=quote_map.get(symbol)
-            if not quote or not quote.get("quote_valid") or not quote.get("entry_eligible"):continue
+            if not quote or not quote.get("quote_valid"):continue
             m5=_completed(fetch_history(symbol,"5",20),5,now)
             if not _bar_feed_fresh(m5,5,now,60):continue
             tod_rvol=time_of_day_relative_volume(m5,lookback=20)
@@ -211,11 +211,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             today=[x for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date()==local.date()]
             completed_days=sorted({epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat() for x in m5
                 if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()})
-            counts={}
+            counts={};timestamps_by_day={}
             for x in m5:
-                day=epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat()
+                stamp=normalize_epoch_seconds(x["timestamp"])
+                day=epoch_datetime(stamp).astimezone(IST).date().isoformat()
                 counts[day]=counts.get(day,0)+1
-            integrity=validate_trailing_20_sessions(sessions=completed_days,bars_by_symbol={symbol:counts})
+                timestamps_by_day.setdefault(day,[]).append(stamp)
+            integrity=validate_trailing_20_sessions(sessions=completed_days,
+                bars_by_symbol={symbol:counts},
+                timestamps_by_symbol={symbol:timestamps_by_day})
             if len(m15)<30 or not today or not integrity["valid"]:
                 results.append({"symbol":symbol,"status":"REJECTED","reason":"HISTORICAL_20_SESSION_INTEGRITY_FAILED","integrity":integrity});continue
             day_range=max(float(x["high"]) for x in today)-min(float(x["low"]) for x in today)
@@ -224,7 +228,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             result=evaluate_setup(symbol,m5,m15,tick_size=master["tick_sizes"][symbol],obstacles=ctx["obstacles"],
               adr_abs=str(ctx["adr_abs"]),day_range=str(day_range),
               relative_strength=str(ctx["relative_strength"]),liquidity=str(ctx["liquidity"]),
-              minimum_score=minimum_score,session_candles=today,time_of_day_rvol=ctx["tod_rvol"])
+              minimum_score=minimum_score,session_candles=today,time_of_day_rvol=ctx["tod_rvol"],
+              day_open=today[0]["open"])
             if result.get("status")=="SIGNAL":
                 trigger_close=epoch_datetime(result["trigger_bar_timestamp"])+timedelta(minutes=5)
                 if not session_policy(trigger_close)["new_entries_allowed_by_clock"]:
