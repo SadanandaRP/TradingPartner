@@ -24,7 +24,8 @@ def _run():
                 if now-_last_scan>=300:
                     _last_scan=now
                     from routers.strategy import run_paper_strategy
-                    run_paper_strategy()
+                    from services.market_data import WATCHLIST
+                    run_paper_strategy(",".join(WATCHLIST.keys()))
         except (MarketDataUnavailable,ValueError):
             pass
         except Exception:
