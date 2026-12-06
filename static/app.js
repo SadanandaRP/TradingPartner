@@ -125,7 +125,7 @@ function renderAnalytics(d){
  $('#excluded-trades-body').innerHTML=excluded.length?excluded.slice().reverse().map(t=>'<tr><td>'+esc(t.position_id)+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.trade_class||'MANUAL / LEGACY')+'</td><td>'+esc(t.closed_at||'—')+'</td><td><span class="'+(t.outcome==='WIN'?'positive':t.outcome==='LOSS'?'negative':'')+'">'+esc(t.outcome)+'</span></td><td class="'+(t.net_pnl>=0?'positive':'negative')+'">'+money(t.net_pnl)+'</td><td>'+esc(t.exit_reason)+'</td></tr>').join(''):'<tr><td colspan="8">No excluded closed trades. All closed ledger records, including excluded records, are also listed in the Paper trading blotter.</td></tr>';
 }
 async function loadAnalytics(){try{renderAnalytics(await api('/analytics'))}catch(e){$('#analytics-notice').textContent='Analytics unavailable: '+e.message}}
-$('#analytics-refresh').onclick=loadAnalytics;
+
 
 function renderHealth(h){$('#health-detail').innerHTML=Object.entries(h||{}).map(([k,v])=>'<div class="health-item"><span>'+esc(k.replaceAll('_',' '))+'</span><b>'+esc(typeof v==='object'?JSON.stringify(v):v)+'</b></div>').join('')||'<p class="muted">No health data returned.</p>'}
 async function loadExperiments(){const xs=await api('/experiments');$('#experiments').innerHTML=xs.map(x=>'<div class="experiment"><b>'+esc(x.experiment_id)+'</b> · '+esc(x.status)+'<br>'+esc(x.hypothesis)+'</div>').join('')||'<p class="muted">No research proposals registered.</p>'}
@@ -268,29 +268,29 @@ async function loadGoldDashboard(){
   $('#gold-status').innerHTML='<div class="gold-status-card"><span>Dashboard snapshot</span><b class="bad">UNAVAILABLE</b><small>'+esc(e.message)+'</small></div>';
  }
 }
-$('#gold-refresh').onclick=async()=>{await loadGoldDashboard();toast('Control-centre snapshot refreshed.')};
 
 
-async function runOpportunityScan(){
- const btn=$('#opportunity-scan'),host=$('#opportunity-rows'),summary=$('#opportunity-summary');
- btn.disabled=true;btn.textContent='Scanning FYERS…';summary.textContent='Requesting current FYERS quotes and completed historical candles. No order or paper position will be created.';
- try{
-  const r=await api('/strategy/scan/research',{method:'POST'});
-  const signals=(r.signals||[]).filter(x=>x.status==='SIGNAL')
-   .sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
-  const regime=r.market_regime?.regime||'NOT AVAILABLE';
-  summary.textContent='Scan: '+(r.status||'UNKNOWN')+' · Regime: '+regime+' · Valid opportunities: '+signals.length+' · Universe evaluated: '+(r.universe_ranked??0)+' / '+(r.universe_requested??0)+' · All decisions audited: '+(r.audit_persistence?.persisted_decisions??0)+' · Entry authorized: NO';
-  host.innerHTML=signals.length?signals.map(x=>{
-   const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');
-   return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip">'+esc(x.status)+'</span></td><td>'+esc(x.side||'—')+'</td><td>'+ (x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'Strategy validation passed')+'</td></tr>';
-  }).join(''):'<tr><td colspan="5">No validated opportunities in the latest scan. '+esc(r.reason||'Rejected and blocked symbols remain available in the audit journal.')+'</td></tr>';
-  await loadAnalytics();
- }catch(e){summary.textContent='Scan unavailable: '+e.message;host.innerHTML='<tr><td colspan="5">No scan results. Check FYERS connection, market session and scanner prerequisites.</td></tr>'}
- finally{btn.disabled=false;btn.textContent='Run FYERS scan'}
+
+function renderAutomaticResearch(r){
+ const host=$('#opportunity-rows'),summary=$('#opportunity-summary');
+ if(!host||!summary)return;
+ const signals=(r.last_signals||[]).slice().sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
+ const status=r.last_status||'WAITING_FOR_MARKET_SESSION';
+ const stamp=r.last_scan_at?'Last scan: '+new Date(r.last_scan_at).toLocaleString('en-IN'):'No completed scan yet';
+ const next=r.next_scan_at?' · Next scan target: '+new Date(Number(r.next_scan_at)*1000).toLocaleTimeString('en-IN'):'';
+ summary.textContent='Automatic scanner: '+status+' · '+stamp+next+' · Regime: '+(r.last_market_regime||'NOT AVAILABLE')+' · Valid opportunities: '+signals.length+' · Universe: '+(r.last_universe_ranked??0)+' / '+(r.last_universe_requested??0)+' · Audited decisions: '+(r.last_audit_persisted??0)+' · Paper entries: MANUAL · Entry authorized: NO';
+ host.innerHTML=signals.length?signals.map(x=>{const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip">SIGNAL</span></td><td>'+esc(x.side||'—')+'</td><td>'+(x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'Strategy validation passed')+'</td></tr>'}).join(''):'<tr><td colspan="5">No validated opportunities in the latest automatic scan. '+esc(r.last_reason||'Waiting for an eligible NSE session and healthy FYERS data.')+'</td></tr>';
 }
-$('#opportunity-scan').onclick=runOpportunityScan;
+let researchStatusInFlight=false;
+async function loadAutomaticResearchStatus(){
+ if(researchStatusInFlight)return;
+ researchStatusInFlight=true;
+ try{renderAutomaticResearch(await api('/strategy/scan/research/status'))}
+ catch(e){$('#opportunity-summary').textContent='Automatic scanner status unavailable: '+e.message}
+ finally{researchStatusInFlight=false}
+}
 
-load();loadGoldDashboard();loadFyers();loadTradeMonitor();
+load();loadGoldDashboard();loadFyers();loadTradeMonitor();loadAnalytics();loadAutomaticResearchStatus();
 const fyersCallback=new URLSearchParams(window.location.search).get('fyers');
 if(fyersCallback==='connected'){
  loadFyers().then(async connected=>{
@@ -302,7 +302,7 @@ if(fyersCallback==='connected'){
  window.history.replaceState({},document.title,window.location.pathname+window.location.hash);
 }
 setInterval(loadFyers,10000);
-setInterval(loadTradeMonitor,30000);setInterval(loadGoldDashboard,30000);
+setInterval(loadTradeMonitor,30000);setInterval(loadGoldDashboard,30000);setInterval(loadAnalytics,60000);setInterval(loadAutomaticResearchStatus,15000);
 // Refresh the read-only market snapshot and one rotating L2 sample every 60 seconds.
 // This reduces FYERS daily API consumption; explicit trade checks remain independent.
 let marketWatchRefreshInFlight=false;
