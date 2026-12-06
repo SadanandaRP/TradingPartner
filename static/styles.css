@@ -407,3 +407,22 @@ a{color:#83bfff}a:hover{color:#b3dcff}
 @media(max-width:1250px){main{padding:27px 25px}}
 @media(max-width:900px){aside{background:#0a1728}main{padding:22px}}
 @media(max-width:600px){main{padding:15px}.topbar h1{font-size:26px}.kpi strong{font-size:20px}.panel,.dashboard-block,.dashboard-card{padding:14px}.capacity-heading{align-items:flex-start;flex-direction:column}}
+
+
+/* Clean operator-facing diagnostics: readable summaries, never raw payloads */
+.stream-health{margin-top:14px;padding:14px 0;border-top:1px solid var(--line2)}
+.stream-health-title{font-size:12px;font-weight:700;color:var(--text);margin-bottom:10px}
+.fyers-symbol-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:9px}
+.fyers-symbol-row{display:grid;grid-template-columns:1fr auto;gap:5px 10px;padding:11px 12px;background:var(--surface2);border:1px solid var(--line);border-radius:9px;min-width:0}
+.fyers-symbol-row b{font-size:11px;color:var(--text)}
+.fyers-symbol-row span{font-size:10px;font-weight:700}
+.fyers-symbol-row small{grid-column:1/-1;color:var(--muted);font-size:10px}
+.fyers-symbol-row .good{color:var(--green)}.fyers-symbol-row .warn{color:var(--amber)}
+.fyers-quote-summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 0;color:var(--muted);font-size:11px}
+.fyers-quote-summary b{color:var(--text);font-size:12px}
+.fyers-quote-summary small{color:var(--muted)}
+#gold-status .gold-status-card:nth-child(2){display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px 10px}
+#gold-status .gold-status-card:nth-child(2)>span{grid-column:1/-1}
+#gold-status .gold-status-card:nth-child(2)>b{font-size:14px;letter-spacing:.02em}
+#gold-status .gold-status-card:nth-child(2)>small{font-variant-numeric:tabular-nums;font-size:11px}
+.data-output{display:none!important}
