@@ -259,8 +259,9 @@ async function loadFyers(){
   const expected=socket.symbols_expected??0;
   const fresh=socket.fresh_symbols??0;
   const recovery=socket.recovery_required?' · HISTORY RECOVERY REQUIRED':socket.status==='BOOTSTRAPPING'?' · HISTORY BACKFILL IN PROGRESS':'';
-  const equityExpected=Math.max(0,expected-2);
-  const socketSummary='Data Socket '+(socket.status||'NOT STARTED')+' · '+fresh+'/'+expected+' fresh total ('+equityExpected+' equities + 2 indices) · local candles 1m/5m/15m '+(socket.local_1m_candle_symbols??0)+'/'+(socket.local_5m_candle_symbols??0)+'/'+(socket.local_15m_candle_symbols??0)+recovery;
+  const feedSymbols=Object.entries(socket.symbol_health||{}),equityRows=feedSymbols.filter(([symbol])=>!symbol.endsWith('-INDEX')),indexRows=feedSymbols.filter(([symbol])=>symbol.endsWith('-INDEX'));
+  const equityExpected=equityRows.length||Math.max(0,expected-2),equityFresh=equityRows.filter(([,item])=>item.quote_fresh).length,indexFresh=indexRows.filter(([,item])=>item.quote_fresh).length;
+  const socketSummary='Data Socket '+equityFresh+'/'+equityExpected+' equities · '+indexFresh+'/'+(indexRows.length||2)+' indices fresh · local candles 1m/5m/15m '+(socket.local_1m_candle_symbols??0)+'/'+(socket.local_5m_candle_symbols??0)+'/'+(socket.local_15m_candle_symbols??0)+recovery;
   if(guidance)guidance.textContent=s.connected?'Authenticated in this server process. '+socketSummary:(s.next_action||'Use Connect FYERS to authorize read-only access.')+(s.last_error?' · '+s.last_error:'');
   const healthHost=$('#fyers-stream-health');
   if(healthHost){
@@ -288,7 +289,7 @@ function renderGoldSnapshot(g,d,gatesData){
  const h=d.health||{},dq=d.data_quality||{},j=d.journal||{},risk=g.risk||{};
  const cards=[
   ['FYERS data',dq.source==='FYERS'&&dq.status==='OK'?'HEALTHY':dq.source==='DISCONNECTED'?'DISCONNECTED':'DEGRADED',(dq.valid_two_sided_quotes??0)+' / '+(dq.symbols_expected??0)+' valid quotes'],
-  ['Clock',h.clock_sync_status==='VALID'?'VALID':(h.clock_sync_status||'NOT VERIFIED'),'Local drift '+(h.clock_health?.max_absolute_offset_ms==null?'—':Number(h.clock_health.max_absolute_offset_ms).toFixed(1)+' ms')+' · NTP skew '+(h.clock_health?.inter_source_skew_ms==null?'—':Number(h.clock_health.inter_source_skew_ms).toFixed(1)+' ms')],
+  ['Clock',h.clock_sync_status==='VALID'?'VALID':(h.clock_sync_status||'NOT VERIFIED'),'Local offset '+(h.clock_health?.max_absolute_offset_ms==null?'—':Number(h.clock_health.max_absolute_offset_ms).toFixed(1)+' ms')+' · NTP skew '+(h.clock_health?.inter_source_skew_ms==null?'—':Number(h.clock_health.inter_source_skew_ms).toFixed(1)+' ms')],
   ['Journal',j.valid?'VALID':'INVALID',(j.checked??0)+' events checked'],
   ['Entry control',g.kill_switch==='ON'?'FROZEN':'DISABLED','Paper-only · live orders hard-disabled']
  ];
@@ -303,7 +304,7 @@ function renderGoldSnapshot(g,d,gatesData){
  }
  const topFyers=$('#top-fyers'),topClock=$('#top-clock');
  if(topFyers){topFyers.textContent='FYERS · '+humanizeStatus(cards[0][1]);topFyers.className='top-status-pill '+(cards[0][1]==='HEALTHY'?'safe':cards[0][1]==='DISCONNECTED'?'danger':'warning');topFyers.title='Raw data status: '+cards[0][1]+' · '+cards[0][2]}
- if(topClock){topClock.textContent='CLOCK · '+humanizeStatus(h.clock_sync_status||'NOT VERIFIED')+(h.clock_health?.max_absolute_offset_ms==null?'':' · '+Number(h.clock_health.max_absolute_offset_ms).toFixed(1)+' ms');topClock.className='top-status-pill '+(h.clock_sync_status==='VALID'?'safe':'warning');topClock.title='Raw clock status: '+(h.clock_sync_status||'NOT VERIFIED')+' · '+cards[1][2]}
+ if(topClock){topClock.textContent='CLOCK · '+humanizeStatus(h.clock_sync_status||'NOT VERIFIED')+(h.clock_health?.max_absolute_offset_ms==null?'':' · LOCAL OFFSET '+Number(h.clock_health.max_absolute_offset_ms).toFixed(1)+' ms');topClock.className='top-status-pill '+(h.clock_sync_status==='VALID'?'safe':'warning');topClock.title='Raw clock status: '+(h.clock_sync_status||'NOT VERIFIED')+' · '+cards[1][2]}
  const metrics=[
   ['Open stop risk',money(risk.active_stop_risk)],
   ['Losing trades today',risk.losing_trades_today??'UNKNOWN']
