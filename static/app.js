@@ -52,7 +52,7 @@ function renderTradeMonitor(items,source='FYERS',unavailable=[]){
  summary.innerHTML='<div><span>Open trades</span><b>'+items.length+'</b></div><div><span>Unrealized net P&amp;L</span><b class="'+(totalNet>=0?'positive':'negative')+'">'+money(totalNet)+'</b></div><div><span>Estimated exit costs</span><b>'+money(totalCosts)+'</b></div><div><span>Feed</span><b>'+esc(source)+'</b></div>';
  $('#monitor-source').textContent=source==='FYERS'?'FYERS · READ-ONLY':source+' · NO LIVE FEED';
  $('#monitor-updated').textContent='Updated '+new Date().toLocaleTimeString('en-IN');
- if(!items.length){host.innerHTML='<div class="empty-monitor">No open paper positions. Validated opportunities will be simulated automatically when all entry gates pass.</div>';return}
+ if(!items.length){host.innerHTML='<div class="empty-monitor">No open positions. Validated opportunities are simulated automatically when all entry gates pass.</div>';return}
  host.innerHTML=items.map(p=>{
   const candles=(p.chart_candles||[]).filter(k=>[k.open,k.high,k.low,k.close].every(v=>Number.isFinite(Number(v))&&Number(v)>0)).slice(-90);
   const levels=[Number(p.entry_price),Number(p.stop_loss),Number(p.target_price)].filter(Number.isFinite);
@@ -79,12 +79,12 @@ function renderTradeMonitor(items,source='FYERS',unavailable=[]){
   const statusClass=chartStatus==='LIVE'?'good':chartStatus==='STALE'?'warn':'';
   const markAvailable=p.current_price!==null&&p.current_price!==undefined;
   const progress=Number(p.target_progress_pct||0);
-  return '<article class="trade-chart-card"><div class="trade-card-head"><div><b>'+esc(p.symbol)+' · '+esc(p.side)+'</b><small>'+esc(p.position_id)+'</small></div><span class="status-chip amber">OPEN · PAPER</span></div>'+
+  return '<article class="trade-chart-card"><div class="trade-card-head"><div><b>'+esc(p.symbol)+' · '+esc(p.side)+'</b><small>'+esc(p.position_id)+'</small></div><span class="status-chip amber">OPEN · SIMULATED</span></div>'+
    '<div class="trade-live-values"><div><span>Current mark</span><b>'+ (markAvailable?money(p.current_price):'—')+'</b></div><div><span>Unrealized net PnL*</span><b class="'+(Number(p.unrealized_net_pnl)>=0?'positive':'negative')+'">'+(p.unrealized_net_pnl==null?'—':money(p.unrealized_net_pnl))+'</b></div><div><span>Gross P&L</span><b>'+(p.unrealized_gross_pnl==null?'—':money(p.unrealized_gross_pnl))+'</b></div></div>'+
    '<div class="candle-toolbar"><b>1-minute candlesticks</b><span class="'+statusClass+'">'+esc(chartStatus)+' · FYERS WEBSOCKET</span><small>'+(p.chart_last_tick_age_seconds==null?'tick age unavailable':fmt(p.chart_last_tick_age_seconds)+'s since last trade')+'</small></div>'+
    '<div class="chart-wrap candle-chart"><svg viewBox="0 0 620 210" role="img" aria-label="One-minute FYERS candlestick chart for '+esc(p.symbol)+'"><line x1="'+left+'" x2="'+right+'" y1="'+bottom+'" y2="'+bottom+'" class="chart-axis"/>'+line(Number(p.entry_price),'entry-line','ENTRY')+line(Number(p.stop_loss),'stop-line','STOP')+line(Number(p.target_price),'target-line','TARGET')+(candles.length?candleSvg:'<text x="320" y="100" text-anchor="middle" class="chart-empty">Waiting for genuine FYERS WebSocket ticks. No synthetic candles are shown.</text>')+'</svg><div class="candle-time-axis"><span>'+firstTime+'</span><span>'+lastTime+'</span></div></div>'+
    '<div class="target-progress"><div><span>Target progress (risk-distance basis)</span><b>'+fmt(progress)+'%</b></div><div class="meter"><span style="width:'+Math.max(0,Math.min(100,progress))+'%"></span></div></div>'+
-   '<div class="trade-metrics"><div><span>Entry</span><b>'+fmt(p.entry_price)+'</b></div><div><span>Stop loss</span><b>'+fmt(p.stop_loss)+'</b></div><div><span>Target</span><b>'+fmt(p.target_price)+'</b></div><div><span>Est. exit costs*</span><b>'+(p.estimated_exit_costs==null?'—':money(p.estimated_exit_costs))+'</b></div><div><span>Distance to stop</span><b>'+(p.distance_to_stop_pct==null?'—':fmt(p.distance_to_stop_pct)+'%')+'</b></div><div><span>Distance to target</span><b>'+(p.distance_to_target_pct==null?'—':fmt(p.distance_to_target_pct)+'%')+'</b></div><div><span>Time open</span><b>'+esc(p.time_open||'—')+'</b></div><div><span>Chart source</span><b>FYERS socket</b></div></div><p class="chart-footnote">*Illustrative paper P&L and estimated costs. Candles are built from FYERS exchange-time ticks; a missing/stale feed is shown as such. No broker execution or live order is involved.</p></article>';
+   '<div class="trade-metrics"><div><span>Entry</span><b>'+fmt(p.entry_price)+'</b></div><div><span>Stop loss</span><b>'+fmt(p.stop_loss)+'</b></div><div><span>Target</span><b>'+fmt(p.target_price)+'</b></div><div><span>Est. exit costs*</span><b>'+(p.estimated_exit_costs==null?'—':money(p.estimated_exit_costs))+'</b></div><div><span>Distance to stop</span><b>'+(p.distance_to_stop_pct==null?'—':fmt(p.distance_to_stop_pct)+'%')+'</b></div><div><span>Distance to target</span><b>'+(p.distance_to_target_pct==null?'—':fmt(p.distance_to_target_pct)+'%')+'</b></div><div><span>Time open</span><b>'+esc(p.time_open||'—')+'</b></div><div><span>Chart source</span><b>FYERS socket</b></div></div><p class="chart-footnote">*Illustrative P&L and estimated costs. Candles are built from FYERS exchange-time ticks; a missing/stale feed is shown as such. No broker execution or live order is involved.</p></article>';
  }).join('');
 }
 async function loadTradeMonitor(){
@@ -143,7 +143,7 @@ function renderAnalytics(d){
  const wp=wins/total*100,lp=losses/total*100,bp=be/total*100;
  $('#outcome-chart').innerHTML='<div class="donut-layout"><div class="donut" style="background:conic-gradient(#45c69a 0 '+wp+'%,#ed7882 '+wp+'% '+(wp+lp)+'%,#d8ad69 '+(wp+lp)+'% 100%)"><div><b>'+n+'</b><span>trades</span></div></div><div class="donut-legend"><div><i class="legend-win"></i>Wins <b>'+wins+' · '+fmt(wp)+'%</b></div><div><i class="legend-loss"></i>Losses <b>'+losses+' · '+fmt(lp)+'%</b></div><div><i class="legend-be"></i>Breakeven <b>'+be+' · '+fmt(bp)+'%</b></div></div></div>';
  const modules=d.modules||[];
- $('#module-chart').innerHTML=modules.length?modules.map(m=>'<div class="module-compare"><div><b>'+esc(m.module.replaceAll('_',' '))+'</b><span>n='+m.samples+'</span></div><div class="compare-line"><label>Winner avg</label><div class="analytics-bar-track"><i class="bar-positive" style="width:'+Math.max(0,Math.min(100,Number(m.average_score_winners||0)))+'%"></i></div><b>'+ (m.average_score_winners===null?'—':fmt(m.average_score_winners))+'</b></div><div class="compare-line"><label>Loser avg</label><div class="analytics-bar-track"><i class="bar-negative" style="width:'+Math.max(0,Math.min(100,Number(m.average_score_losers||0)))+'%"></i></div><b>'+(m.average_score_losers===null?'—':fmt(m.average_score_losers))+'</b></div></div>').join(''):'<p class="muted">No attributed strategy trades yet. Module analysis begins when strategy paper trades are closed.</p>';
+ $('#module-chart').innerHTML=modules.length?modules.map(m=>'<div class="module-compare"><div><b>'+esc(m.module.replaceAll('_',' '))+'</b><span>n='+m.samples+'</span></div><div class="compare-line"><label>Winner avg</label><div class="analytics-bar-track"><i class="bar-positive" style="width:'+Math.max(0,Math.min(100,Number(m.average_score_winners||0)))+'%"></i></div><b>'+ (m.average_score_winners===null?'—':fmt(m.average_score_winners))+'</b></div><div class="compare-line"><label>Loser avg</label><div class="analytics-bar-track"><i class="bar-negative" style="width:'+Math.max(0,Math.min(100,Number(m.average_score_losers||0)))+'%"></i></div><b>'+(m.average_score_losers===null?'—':fmt(m.average_score_losers))+'</b></div></div>').join(''):'<p class="muted">No attributed strategy trades yet. Module analysis begins when strategy trades are closed.</p>';
  $('#module-table').innerHTML=modules.length?'<table><thead><tr><th>MODULE</th><th>AVG SCORE</th><th>WIN RATE</th><th>SAMPLE</th></tr></thead><tbody>'+modules.map(m=>'<tr><td>'+esc(m.module)+'</td><td>'+fmt(m.average_score)+'</td><td>'+(m.win_rate===null?'—':fmt(m.win_rate)+'%')+'</td><td>'+m.samples+'</td></tr>').join('')+'</tbody></table>':'<p class="muted">No module-attributed outcomes yet.</p>';
  $('#exit-chart').innerHTML=barRows(d.by_exit_reason||[],'name','net_pnl',money);
  $('#symbol-chart').innerHTML=barRows(d.by_symbol||[],'name','net_pnl',money);
@@ -242,7 +242,7 @@ async function load(dashboardData=null){
 }
 
 // Strategy experiments were removed from the dashboard; do not bind handlers to absent elements.
-$('#kill').onclick=async()=>{if(confirm('Freeze new paper entries? This action is recorded in the local audit journal.'))try{await api('/kill-switch',{method:'POST'});toast('Paper entry kill switch enabled. Reset is intentionally unavailable.')}catch(e){toast(e.message)}};
+$('#kill').onclick=async()=>{if(confirm('Freeze new entries? This action is recorded in the local audit journal.'))try{await api('/kill-switch',{method:'POST'});toast('Entry freeze enabled. Reset is intentionally unavailable.')}catch(e){toast(e.message)}};
 async function loadFyers(){
  try{
   const response=await fetch('/api/fyers/status',{cache:'no-store'});
@@ -282,7 +282,7 @@ async function loadFyers(){
 }
 
 
-function humanizeStatus(value){const raw=String(value??'').trim();if(!raw)return 'Not reported';const known={INSUFFICIENT_DATA:'Insufficient Data',NOT_APPROVED:'Not Approved',MARKET_CONTEXT_UNAVAILABLE:'Context Unavailable',NOT_EVIDENCED:'Not Evidenced',FAIL_CLOSED:'Fail-Closed',FAIL_CLOSED_MODE:'Fail-Closed',ESTIMATED_FROM_PAPER_LEDGER:'Estimated from Paper Ledger',PAPER_SIMULATOR_ONLY:'Paper Simulator Only'};return known[raw.toUpperCase()]||raw.toLowerCase().split('_').map(w=>w? w[0].toUpperCase()+w.slice(1):w).join(' ')}
+function humanizeStatus(value){const raw=String(value??'').trim();if(!raw)return 'Not reported';const known={INSUFFICIENT_DATA:'Insufficient Data',NOT_APPROVED:'Not Approved',MARKET_CONTEXT_UNAVAILABLE:'Context Unavailable',NOT_EVIDENCED:'Not Evidenced',FAIL_CLOSED:'Fail-Closed',FAIL_CLOSED_MODE:'Fail-Closed',ESTIMATED_FROM_PAPER_LEDGER:'Estimated from Ledger',PAPER_SIMULATOR_ONLY:'Simulation Only'};return known[raw.toUpperCase()]||raw.toLowerCase().split('_').map(w=>w? w[0].toUpperCase()+w.slice(1):w).join(' ')}
 function riskBar(label,used,limit,remaining){const u=Number(used),l=Number(limit),r=Number(remaining);if(!Number.isFinite(u)||!Number.isFinite(l)||l<=0||!Number.isFinite(r))return '<div class="risk-visual unavailable"><div><b>'+esc(label)+'</b><span>Unavailable · source data incomplete</span></div></div>';const pct=Math.max(0,Math.min(100,u/l*100)),tone=pct>=80?'danger':pct>=50?'warning':'safe';return '<div class="risk-visual"><div class="risk-visual-head"><b>'+esc(label)+'</b><strong>'+money(r)+' remaining</strong></div><div class="risk-track" role="img" aria-label="'+esc(label)+' '+fmt(pct)+' percent used"><span class="'+tone+'" style="width:'+pct.toFixed(1)+'%"></span></div><div class="risk-visual-foot"><span>'+money(u)+' used</span><span>'+money(l)+' limit · '+fmt(pct)+'%</span></div></div>'}
 function statusTone(value){const s=String(value??'').toUpperCase();if(['VALID','OK','CONNECTED','HEALTHY','ON','PASS','PAPER_SIMULATOR_ONLY'].includes(s))return 'good';if(['INVALID','ERROR','FAILED','OFFLINE'].includes(s))return 'bad';return 'warn'}
 function renderGoldSnapshot(g,d,gatesData){
@@ -291,7 +291,7 @@ function renderGoldSnapshot(g,d,gatesData){
   ['FYERS data',dq.source==='FYERS'&&dq.status==='OK'?'HEALTHY':dq.source==='DISCONNECTED'?'DISCONNECTED':'DEGRADED',(dq.valid_two_sided_quotes??0)+' / '+(dq.symbols_expected??0)+' valid quotes'],
   ['Clock',h.clock_sync_status==='VALID'?'VALID':(h.clock_sync_status||'NOT VERIFIED'),'Local offset '+(h.clock_health?.max_absolute_offset_ms==null?'—':Number(h.clock_health.max_absolute_offset_ms).toFixed(1)+' ms')+' · NTP skew '+(h.clock_health?.inter_source_skew_ms==null?'—':Number(h.clock_health.inter_source_skew_ms).toFixed(1)+' ms')],
   ['Journal',j.valid?'VALID':'INVALID',(j.checked??0)+' events checked'],
-  ['Entry control',g.kill_switch==='ON'?'FROZEN':'DISABLED','Paper-only · live orders hard-disabled']
+  ['Entry control',g.kill_switch==='ON'?'FROZEN':'DISABLED','Simulated execution · live orders disabled']
  ];
  $('#gold-status').innerHTML=cards.map(c=>'<div class="gold-status-card"><span>'+esc(c[0])+'</span><b class="'+statusTone(c[1])+'">'+esc(humanizeStatus(c[1]))+'</b><small>'+esc(c[2])+'</small></div>').join('');
  const equityHost=$('#equity-sparkline');
@@ -300,7 +300,7 @@ function renderGoldSnapshot(g,d,gatesData){
   const points=[5000];let equity=5000;closed.forEach(p=>{equity+=Number(p.net_pnl);points.push(equity)});if(points.length===1)points.push(5000);
   const min=Math.min(...points),max=Math.max(...points),span=Math.max(max-min,1),w=240,h=38;
   const coords=points.map((v,i)=>(i/(Math.max(points.length-1,1))*w).toFixed(1)+','+(h-5-(v-min)/span*(h-10)).toFixed(1)).join(' ');
-  equityHost.innerHTML='<svg viewBox="0 0 240 38" role="img" aria-label="Paper equity from '+points.length+' ledger observations"><polyline points="'+coords+'" fill="none" stroke="#65b8ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>'+closed.length+' closed ledger trades</span>';
+  equityHost.innerHTML='<svg viewBox="0 0 240 38" role="img" aria-label="Account equity from '+points.length+' ledger observations"><polyline points="'+coords+'" fill="none" stroke="#65b8ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>'+closed.length+' closed ledger trades</span>';
  }
  const topFyers=$('#top-fyers'),topClock=$('#top-clock');
  if(topFyers){topFyers.textContent='FYERS · '+humanizeStatus(cards[0][1]);topFyers.className='top-status-pill '+(cards[0][1]==='HEALTHY'?'safe':cards[0][1]==='DISCONNECTED'?'danger':'warning');topFyers.title='Raw data status: '+cards[0][1]+' · '+cards[0][2]}
@@ -319,9 +319,9 @@ function renderGoldSnapshot(g,d,gatesData){
  if(dq.status!=='OK')alerts.push(['WARNING','FYERS market data is not healthy',dq.reason||'Quotes are missing, stale or invalid.']);
  if(h.clock_sync_status!=='VALID'){const clock=h.clock_health||{},sources=Object.keys(clock.sources||{}),errors=Object.keys(clock.errors||{});let detail;if(sources.length<2&&errors.length)detail=(sources.length?'Secondary NTP source unreachable: ':'NTP sources unreachable: ')+errors.join(', ');else if(clock.reason==='NTP_SOURCES_DISAGREE')detail='NTP sources disagree by '+Number(clock.inter_source_skew_ms||0).toFixed(1)+' ms.';else if(clock.reason==='NTP_MEASUREMENT_UNCERTAINTY_EXCEEDS_50MS')detail='NTP measurement uncertainty exceeds the 50 ms verification limit.';else if(clock.reason==='NTP_OFFSET_EXCEEDS_50MS')detail='Measured local clock offset exceeds the 50 ms limit.';else detail='Clock verification is incomplete; secondary-source evidence is unavailable.';alerts.push(['WARNING','Clock synchronization degraded',detail]);}
  if(!j.valid)alerts.push(['CRITICAL','Journal integrity check failed','Do not treat the audit history as verified.']);
- if(g.kill_switch==='ON')alerts.push(['WARNING','New paper entries are frozen','The kill switch is active.']);
+ if(g.kill_switch==='ON')alerts.push(['WARNING','New entries are frozen','The kill switch is active.']);
 
- if(gatesData?.status!=='APPROVED')alerts.push(['INFO','Release is not approved','The application remains restricted to research and paper trading.']);
+ if(gatesData?.status!=='APPROVED')alerts.push(['INFO','Release is not approved','The application remains in restricted simulation mode.']);
  $('#gold-alerts').innerHTML=alerts.length?alerts.map(a=>'<div class="dashboard-alert '+a[0].toLowerCase()+'"><b>'+esc(a[0])+'</b><span>'+esc(a[1])+'</span><small>'+esc(a[2])+'</small></div>').join(''):'<div class="dashboard-clear">No current attention items from the available checks.</div>';
 }
 async function loadGoldDashboard(){
