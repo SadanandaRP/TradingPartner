@@ -104,6 +104,17 @@ def approval_message(*, evidence_hash: str, reviewer_id: str,
     }).encode("utf-8")
 
 
+def revocation_message(*, evidence_id: str, reviewer_id: str,
+                       revoked_at: str, reason: str) -> bytes:
+    return canonical_json({
+        "purpose": "TRADINGPARTNER_RISK_CALIBRATION_REVOCATION_V1",
+        "evidence_id": evidence_id,
+        "reviewer_id": reviewer_id,
+        "revoked_at": revoked_at,
+        "reason": reason,
+    }).encode("utf-8")
+
+
 def _validate_manifest(evidence: dict, evidence_root: str | Path) -> list[dict]:
     manifest = evidence.get("dataset_manifest")
     if not isinstance(manifest, list) or not manifest:
@@ -233,15 +244,23 @@ def approve_evidence(conn, *, evidence_id: str, reviewer_id: str,
             "new_entries_allowed": False}
 
 
-def revoke_evidence(conn, *, evidence_id: str, revoked_by: str, reason: str) -> dict:
+def revoke_evidence(conn, *, evidence_id: str, revoked_by: str, reason: str,
+                    revoked_at: str, signature_b64: str) -> dict:
     initialize(conn)
     if not revoked_by or not reason or not reason.strip():
         raise ValueError("revoked_by and a non-empty reason are required")
     if conn.execute("SELECT 1 FROM risk_calibration_evidence WHERE evidence_id=?", (evidence_id,)).fetchone() is None:
         raise KeyError(evidence_id)
+    _utc(revoked_at, "revoked_at")
+    message = revocation_message(evidence_id=evidence_id, reviewer_id=revoked_by,
+                                 revoked_at=revoked_at, reason=reason.strip())
+    valid, fingerprint = _verify_signature(revoked_by, message, signature_b64)
+    if not valid:
+        raise ValueError(f"revocation rejected: {fingerprint}")
     conn.execute("INSERT INTO risk_calibration_revocations VALUES(?,?,?,?,?)",
-                 (str(uuid.uuid4()), evidence_id, revoked_by, datetime.now(timezone.utc).isoformat(), reason.strip()))
-    return {"evidence_id": evidence_id, "status": "REVOKED", "new_entries_allowed": False}
+                 (str(uuid.uuid4()), evidence_id, revoked_by, revoked_at, reason.strip()))
+    return {"evidence_id": evidence_id, "status": "REVOKED",
+            "reviewer_key_fingerprint": fingerprint, "new_entries_allowed": False}
 
 
 def get_active_evidence(conn, *, evidence_root: str | Path | None = None,
