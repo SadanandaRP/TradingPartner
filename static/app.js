@@ -372,6 +372,7 @@ function initWorkspaceTabs(){
  const riskGrid=overview?.querySelector('.dashboard-main-grid'),operations=document.querySelector('#operations');
  if(safeguards){safeguards.classList.add('safeguards-panel');if(riskGrid)safeguards.appendChild(riskGrid);if(operations)safeguards.appendChild(operations);}
  const tabs=[...document.querySelectorAll('.workspace-tab')];
+ const sidebarLinks=[...document.querySelectorAll('.sidebar nav a')];
  const groups={live:['#overview','#live-monitor','#markets','.opportunity-card','#portfolio'],analytics:['#analytics'],ops:['#overview','#portfolio','#operations','#release','#audit','footer']};
  const apply=key=>{
   document.body.dataset.workspace=key;
@@ -387,7 +388,19 @@ function initWorkspaceTabs(){
   if(portfolioCards[0])portfolioCards[0].hidden=key==='ops';
   if(portfolioCards[1])portfolioCards[1].hidden=key==='live';
  };
- tabs.forEach(t=>t.addEventListener('click',()=>apply(t.dataset.tab)));apply('live');
+ const sectionWorkspace={overview:'live',markets:'live',portfolio:'live','live-monitor':'live',analytics:'analytics',operations:'ops',release:'ops',audit:'ops'};
+ tabs.forEach(t=>t.addEventListener('click',()=>apply(t.dataset.tab)));
+ sidebarLinks.forEach(link=>link.addEventListener('click',event=>{
+  const targetId=(link.getAttribute('href')||'').slice(1);
+  if(!targetId)return;
+  const key=sectionWorkspace[targetId]||'live';
+  apply(key);
+  const target=document.getElementById(targetId);
+  if(target){event.preventDefault();requestAnimationFrame(()=>target.scrollIntoView({behavior:'smooth',block:'start'}));}
+  sidebarLinks.forEach(item=>item.classList.toggle('active',item===link));
+ }));
+ apply('live');
+ sidebarLinks[0]?.classList.add('active');
 }
 initWorkspaceTabs();
 load();loadGoldDashboard();loadFyers();loadTradeMonitor();loadTradeCandles();loadAnalytics();loadAutomaticResearchStatus();
