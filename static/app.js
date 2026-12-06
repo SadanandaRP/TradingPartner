@@ -109,7 +109,7 @@ async function loadTradeMonitor(){
   tradeMonitorSource=r.source||'FYERS';
   tradeMonitorUnavailable=r.unavailable_positions||[];
   renderTradeMonitor(tradeMonitorPositions,tradeMonitorSource,tradeMonitorUnavailable);
-  if(tradeMonitorUnavailable.length)$('#trade-charts').insertAdjacentHTML('afterbegin','<div class="empty-monitor">Some open positions have no valid FYERS quote: '+esc(tradeMonitorUnavailable.map(x=>x.symbol+' ('+x.reason+')').join('; '))+'</div>');
+  if(tradeMonitorUnavailable.length)$('#trade-charts').insertAdjacentHTML('afterbegin','<div class="empty-monitor">'+tradeMonitorUnavailable.length+' position quote(s) are unavailable or stale. Entry safeguards remain active.</div>');
  }catch(e){$('#trade-charts').innerHTML='<div class="empty-monitor">Position chart is temporarily unavailable. Check connection status and refresh.</div>'}
 }
 async function loadTradeCandles(){
@@ -395,7 +395,7 @@ function renderAutomaticResearch(r){
  const budget=r.last_fyers_rest_budget||{};
  const rest=' · FYERS REST: '+(budget.status||'NOT_REPORTED')+' ('+(budget.requests_last_minute??'—')+'/'+(budget.max_requests_per_minute??'—')+' per min)';
  summary.innerHTML=[['Scanner',humanizeStatus(status)],['Cycle',(Number(r.last_scan_duration_seconds)||0).toFixed(2)+'s'],['Universe',(r.last_universe_ranked??0)+'/'+(r.last_universe_requested??0)],['Signals',signals.length],['Entry Auth','NO'],['Journal',humanizeStatus(r.last_scan_audit_status||'NOT_RUN')]].map(x=>'<span>'+esc(x[0])+' <b>'+esc(String(x[1]))+'</b></span>').join('')+'<small class="scanner-detail" title="'+esc([stamp,next,cycle,audit,feedStatus,missed,rest,blockers].filter(Boolean).join(' · '))+'">'+esc([stamp,'Regime: '+(r.last_market_regime||'NOT AVAILABLE'),'Rejected: '+(r.last_paper_entries_rejected??0)].join(' · '))+'</small>';
- host.innerHTML=signals.length?signals.map(x=>{const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip">SIGNAL</span></td><td>'+esc(x.side||'—')+'</td><td>'+(x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'Strategy validation passed')+'</td></tr>'}).join(''):'<tr><td colspan="5">No validated opportunities in the latest automatic scan. '+esc(r.last_reason||'Waiting for an eligible NSE session and healthy FYERS data.')+'</td></tr>';
+ host.innerHTML=signals.length?signals.map(x=>{const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip">SIGNAL</span></td><td>'+esc(x.side||'—')+'</td><td>'+(x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'Strategy validation passed')+'</td></tr>'}).join(''):'<tr><td colspan="5">No validated opportunities in the latest automatic scan. '+'Waiting for an eligible NSE session and healthy FYERS data.'+'</td></tr>';
 }
 let researchStatusInFlight=false;
 async function loadAutomaticResearchStatus(){
