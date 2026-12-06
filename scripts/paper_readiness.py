@@ -142,7 +142,12 @@ def main() -> int:
     pytest_exit = None
     if not args.skip_tests:
         output_dir.mkdir(parents=True, exist_ok=True)
-        command = [sys.executable, "-m", "pytest", "-q", f"--junitxml={junit_path}"]
+        command = [
+            sys.executable, "-m", "pytest", "-q", f"--junitxml={junit_path}",
+            "--cov=.", "--cov-branch", "--cov-report=term-missing",
+            f"--cov-report=xml:{output_dir / 'coverage.xml'}",
+            "--cov-omit=tests/*,scripts/*,*/.venv/*,*/venv/*",
+        ]
         print("Running full TradingPartner test suite...")
         pytest_exit = subprocess.run(command, cwd=root, check=False).returncode
     counts = junit_counts(junit_path) if not args.skip_tests else {
