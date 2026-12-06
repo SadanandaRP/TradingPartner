@@ -33,6 +33,24 @@ _state = {
 }
 _INTERVAL = 900
 _MAX_SCANS_PER_SESSION = 24
+_BUDGET_KEYS = ("automatic_research_scan_date", "automatic_research_scans_today", "automatic_research_last_scan_epoch")
+
+
+def _load_budget():
+    from core.database import connect
+    with connect() as db:
+        rows = {r["key"]: r["value"] for r in db.execute(
+            "SELECT key, value FROM app_state WHERE key IN (?, ?, ?)", _BUDGET_KEYS
+        ).fetchall()}
+    return rows
+
+
+def _save_budget(day, count, last_epoch):
+    from core.database import connect
+    with connect() as db:
+        db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)", (_BUDGET_KEYS[0], str(day)))
+        db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)", (_BUDGET_KEYS[1], str(count)))
+        db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)", (_BUDGET_KEYS[2], str(last_epoch)))
 
 
 def snapshot() -> dict:
@@ -82,7 +100,17 @@ def _run_scan():
 
 
 def _run():
-    last_scan_monotonic = 0.0
+    try:
+        persisted = _load_budget()
+        today = datetime.now(_ist).date().isoformat()
+        count = int(persisted.get(_BUDGET_KEYS[1], "0")) if persisted.get(_BUDGET_KEYS[0]) == today else 0
+        last_epoch = float(persisted.get(_BUDGET_KEYS[2], "0")) if persisted.get(_BUDGET_KEYS[0]) == today else 0.0
+        _set(scan_date=today, scans_today=count)
+        last_scan_monotonic = time.monotonic() - max(0.0, time.time() - last_epoch) if last_epoch else 0.0
+    except Exception:
+        _logger.exception("Could not restore automatic scanner daily budget; failing closed for this process.")
+        _set(last_status="ERROR", last_reason="Daily scan budget could not be restored from local database.")
+        return
     while not _stop.is_set():
         try:
             now = datetime.now(_ist)
@@ -90,6 +118,8 @@ def _run():
             state = snapshot()
             if state.get("scan_date") != date_key:
                 _set(scan_date=date_key, scans_today=0, quota_paused_date=None)
+                _save_budget(date_key, 0, 0)
+                last_scan_monotonic = 0.0
                 state = snapshot()
 
             from services.session_guard import session_policy, is_nse_trading_day
@@ -112,7 +142,9 @@ def _run():
                 last_scan_monotonic = time.monotonic()
                 _set(last_status="SCANNING", last_reason="Fetching and validating FYERS research data.")
                 _run_scan()
-                _set(scans_today=int(snapshot().get("scans_today", 0)) + 1)
+                new_count = int(snapshot().get("scans_today", 0)) + 1
+                _set(scans_today=new_count)
+                _save_budget(date_key, new_count, time.time())
             else:
                 remaining = max(1, int(_INTERVAL - (time.monotonic() - last_scan_monotonic)))
                 _set(next_scan_at=(now.timestamp() + remaining))
