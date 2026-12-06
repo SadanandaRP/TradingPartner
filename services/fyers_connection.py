@@ -147,10 +147,12 @@ def fyers_data_socket_candles(
     """Inspect recent locally aggregated candles; these are not entry authorization."""
     if resolution not in (1, 5):
         raise HTTPException(status_code=400, detail="resolution must be 1 or 5 minutes.")
-    from services.market_data import canonical_symbol
+    from services.market_data import WATCHLIST, canonical_symbol
     from services.fyers_data_socket import candle_snapshot
     try:
         fyers_symbol = canonical_symbol(symbol)
+        if fyers_symbol not in WATCHLIST.values():
+            raise ValueError("symbol is not in the configured watchlist")
         candles = candle_snapshot(fyers_symbol, resolution, completed_only=True)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid NSE watchlist symbol.") from exc
