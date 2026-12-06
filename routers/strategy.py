@@ -401,7 +401,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 for p in positions() if p["status"]=="OPEN"),Decimal("0"))
             available_cash=max(Decimal("0"),equity-committed)
             daily_risk=daily_paper_stats()
-            risk_pct=".25" if daily_risk.get("losing_trades",0)>=2 else ".50"
+            risk_pct=".10"
             bar_volume=Decimal(active_bar["volume"])
             if bar_volume<=0:raise ValueError("MISSING_CURRENT_5M_BAR_VOLUME_PARTICIPATION_BLOCK")
             sized=size_position(equity,entry,stop,risk_pct=risk_pct,available_funds=available_cash,
@@ -427,9 +427,11 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             # Final central authority runs after quote, active-bar, sizing,
             # concentration, correlation and liquidity checks have been computed.
             authority=authorize_paper_entry(quote=q,phase="PHASE_1_VALIDATION",
-                instrument_valid=True,candles_complete=True)
+                instrument_valid=True,candles_complete=True,owner_experimental_paper=True)
             if not authority["authorized"]:
                 raise ValueError("ENTRY_AUTHORITY_BLOCKED:"+",".join(authority["failed_gates"]))
+            if authority.get("mode")!="OWNER_APPROVED_EXPERIMENTAL_PAPER":
+                raise ValueError("EXPERIMENTAL_PAPER_MODE_NOT_CONFIRMED")
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key,tick_size=str(tick_size),
                 quote_snapshot=q,require_market_session=True,
