@@ -37,3 +37,32 @@ def test_guardian_uses_rest_and_depth_only_when_socket_quote_unavailable(monkeyp
     result = _build_position_quote_map([{"symbol": symbol}])
     assert result[symbol]["depth_valid"] is True
     assert calls == {"quotes": 1, "depth": 1}
+
+def test_routine_guardian_monitoring_does_not_request_l2_depth(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import time
+    import core.database as database
+    from core.database import initialize_database
+    import services.paper_guardian as guardian
+    from services.paper_broker import open_position
+
+    monkeypatch.setattr(database, "settings", SimpleNamespace(database_path=str(tmp_path / "guardian.db")))
+    initialize_database()
+    position = open_position(
+        "NSE:AAA-EQ", "LONG", 1, "100.00", "100.05", "98.50", "104.00",
+        strategy_managed=True,
+    )
+    now = time.time()
+    monkeypatch.setattr(guardian, "get_clock_health", lambda: {"status": "VALID"})
+    monkeypatch.setattr(guardian, "target_stop_r", lambda *args, **kwargs: None)
+    monkeypatch.setattr(guardian, "_close_with_verified_depth",
+                        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no exit should request depth")))
+    quote = {
+        "symbol": "AAA", "fyers_symbol": "NSE:AAA-EQ", "source": "FYERS_DATA_SOCKET",
+        "bid": 100.00, "ask": 100.05, "ltp": 100.02, "volume": 10000,
+        "timestamp": int(now), "last_trade_timestamp": int(now),
+        "response_received_at": now, "received_at": now,
+    }
+    actions = guardian.manage_strategy_positions({"NSE:AAA-EQ": quote})
+    assert actions == []
+    assert position["status"] == "OPEN"
