@@ -80,7 +80,8 @@ def _run_scan():
     started = time.monotonic()
     execution = run_paper_strategy(",".join(WATCHLIST.keys()))
     result = execution.get("scan") or {}
-    signals = list(result.get("signals") or [])
+    all_decisions = list(result.get("signals") or [])
+    signals = [row for row in all_decisions if row.get("status") == "SIGNAL"]
     opened = list(execution.get("opened") or [])
     rejected = list(execution.get("rejected") or [])
     # Per-symbol outcomes are already journaled by run_paper_strategy and
@@ -120,7 +121,7 @@ def _run_scan():
     _set(last_scan_at=now.isoformat(), last_scan_cycle_id=cycle_id,
         last_scan_duration_seconds=duration, last_scan_signal_count=len(signals),
         last_scan_audit_status=audit_status, last_status=status, last_reason=reason,
-        last_signals=signals, last_audit_persisted=len(result.get("signals") or []) + 1 if audit_status == "VALID" else 0,
+        last_signals=signals, last_audit_persisted=len(all_decisions) + 1 if audit_status == "VALID" else 0,
         last_market_regime=(result.get("market_regime") or {}).get("regime"),
         last_universe_ranked=result.get("universe_ranked", 0),
         last_universe_requested=result.get("universe_requested", 0),
