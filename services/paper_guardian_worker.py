@@ -29,13 +29,8 @@ def _run():
                     _last_clock_warning=time.monotonic()
                     _logger.error("Guardian time-based exits unavailable for %s position(s): %s",
                         len(time_issues),",".join(sorted({x.get("reason","UNKNOWN") for x in time_issues})))
-            if os.getenv("PAPER_AUTO_ENTRY_ENABLED","false").strip().lower()=="true":
-                now=time.monotonic()
-                if now-_last_scan>=300:
-                    _last_scan=now
-                    from routers.strategy import run_paper_strategy
-                    from services.market_data import WATCHLIST
-                    run_paper_strategy(",".join(WATCHLIST.keys()))
+            # Automatic paper entries are deliberately disabled. Paper positions
+            # can only be opened through the explicit manual paper-trade workflow.
         except (MarketDataUnavailable,ValueError):
             # Expected data/session failures are visible but rate-limited.
             if time.monotonic()-_last_data_warning>=60:

@@ -41,12 +41,13 @@ MAX_QUOTE_AGE_SECONDS = 15
 MAX_FUTURE_CLOCK_SKEW_SECONDS = 0.0
 MAX_ENTRY_SPREAD_PCT = 0.08
 
-# FYERS Standard Data API: 5 requests/second and 50 requests/minute.
+# Conservative shared FYERS Standard REST budget: 4 requests/second and 12/minute.
+# 12/minute leaves headroom below the 5,000/day Standard-plan ceiling.
 _DEPTH_RATE_LOCK = threading.Lock()
 _DEPTH_REQUEST_TIMES = deque()
 _DEPTH_MIN_INTERVAL_SECONDS = 0.205
 _DEPTH_WINDOW_SECONDS = 60.0
-_DEPTH_MAX_PER_MINUTE = 48
+_DEPTH_MAX_PER_MINUTE = 12
 _DEPTH_MAX_PER_SECOND = 4
 _DEPTH_CACHE = {}
 _DEPTH_CACHE_LOCK = threading.Lock()
@@ -55,7 +56,7 @@ _DEPTH_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 _DEPTH_ERROR_CACHE_TTL_SECONDS = 5.0
 
 def _wait_for_depth_rate_slot() -> None:
-    """Serialize depth calls under conservative Standard-plan limits."""
+    """Serialize all market-data REST calls under a conservative shared budget."""
     while True:
         with _DEPTH_RATE_LOCK:
             now = time.monotonic()
@@ -78,6 +79,68 @@ def _wait_for_depth_rate_slot() -> None:
 
 class MarketDataUnavailable(RuntimeError):
     pass
+
+_REST_COOLDOWN_LOCK = threading.Lock()
+_REST_COOLDOWN_UNTIL = 0.0
+
+
+def record_fyers_rate_limit(response) -> None:
+    """Apply provider-directed backoff without retrying a rate-limited request."""
+    global _REST_COOLDOWN_UNTIL
+    if not isinstance(response, dict):
+        return
+    code = response.get("code")
+    message = str(response.get("message") or response.get("msg") or response.get("error") or "")
+    text = message.lower()
+    now = time.time()
+    if code == -360 or "requests/day" in text or "daily api quota" in text:
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        ist = ZoneInfo("Asia/Kolkata")
+        next_day = (datetime.now(ist).date() + timedelta(days=1))
+        until = datetime.combine(next_day, datetime.min.time(), tzinfo=ist).timestamp()
+    elif code in (-429, 429) or "429" in text or "rate limit" in text or "too many requests" in text:
+        retry_after = response.get("retry_after") or response.get("Retry-After")
+        try:
+            delay = max(1.0, min(300.0, float(retry_after)))
+        except (TypeError, ValueError, OverflowError):
+            delay = 60.0
+        until = now + delay
+    else:
+        return
+    with _REST_COOLDOWN_LOCK:
+        _REST_COOLDOWN_UNTIL = max(_REST_COOLDOWN_UNTIL, until)
+
+
+def assert_fyers_rest_available() -> None:
+    with _REST_COOLDOWN_LOCK:
+        remaining = _REST_COOLDOWN_UNTIL - time.time()
+    if remaining > 0:
+        raise MarketDataUnavailable(
+            "FYERS REST requests are paused by the local rate-limit guard "
+            f"for another {int(remaining) + 1} seconds."
+        )
+
+
+def fyers_rest_budget_snapshot() -> dict:
+    now_mono = time.monotonic()
+    with _DEPTH_RATE_LOCK:
+        while _DEPTH_REQUEST_TIMES and now_mono - _DEPTH_REQUEST_TIMES[0] >= _DEPTH_WINDOW_SECONDS:
+            _DEPTH_REQUEST_TIMES.popleft()
+        recent_second = sum(1 for stamp in _DEPTH_REQUEST_TIMES if now_mono - stamp < 1.0)
+        recent_minute = len(_DEPTH_REQUEST_TIMES)
+    with _REST_COOLDOWN_LOCK:
+        cooldown_seconds = max(0, int(_REST_COOLDOWN_UNTIL - time.time()))
+    return {
+        "requests_last_minute": recent_minute,
+        "requests_last_second": recent_second,
+        "max_requests_per_minute": _DEPTH_MAX_PER_MINUTE,
+        "max_requests_per_second": _DEPTH_MAX_PER_SECOND,
+        "daily_budget_target": 4500,
+        "cooldown_seconds": cooldown_seconds,
+        "status": "PAUSED" if cooldown_seconds else "WITHIN_LOCAL_BUDGET",
+    }
+
 
 def canonical_symbol(symbol: str) -> str:
     import re
@@ -196,14 +259,35 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
         return []
     if len(requested) > 50:
         raise ValueError("A maximum of 50 symbols can be requested by the FYERS Standard Quotes API.")
+    assert_fyers_rest_available()
+    _wait_for_depth_rate_slot()
     request_started_at = datetime.now(timezone.utc).timestamp()
     request_started_monotonic = time.monotonic()
     try:
         response = client.quotes({"symbols": ",".join(requested)})
     except Exception as exc:
-        raise MarketDataUnavailable("FYERS quote request failed. Check token validity and Market Data permission.") from exc
-    if not isinstance(response, dict) or response.get("s") != "ok":
-        raise MarketDataUnavailable("FYERS did not return a successful quote response.")
+        record_fyers_rate_limit({"message": str(exc)})
+        # Surface only the exception class; SDK exception text can contain request details.
+        raise MarketDataUnavailable(
+            f"FYERS quote request failed ({type(exc).__name__}). Check token validity and Market Data permission."
+        ) from exc
+    if not isinstance(response, dict):
+        raise MarketDataUnavailable("FYERS quote response was not a JSON object.")
+    if response.get("s") != "ok":
+        record_fyers_rate_limit(response)
+        # Provider diagnostics are useful here, but never include request headers or tokens.
+        code = response.get("code")
+        message = response.get("message") or response.get("msg") or response.get("error") or "No provider message"
+        safe_message = " ".join(str(message).split())[:200]
+        raise MarketDataUnavailable(
+            f"FYERS Quotes API rejected the request: status={response.get('s')!r}, "
+            f"code={code!r}, message={safe_message}"
+        )
+    data = response.get("d")
+    if not isinstance(data, list):
+        raise MarketDataUnavailable(
+            f"FYERS Quotes API returned an invalid data collection (d_type={type(data).__name__})."
+        )
     received_at = datetime.now(timezone.utc).timestamp()
     request_latency_seconds = max(0.0, time.monotonic() - request_started_monotonic)
     by_symbol = {}
@@ -276,17 +360,20 @@ def _fetch_live_depth_uncached(symbol: str) -> dict:
     if client is None:
         raise MarketDataUnavailable("FYERS is disconnected; market depth is unavailable.")
     requested=canonical_symbol(symbol)
+    assert_fyers_rest_available()
     _wait_for_depth_rate_slot()
     started=time.monotonic()
     received_at=datetime.now(timezone.utc).timestamp()
     try:
         response=client.depth(data={"symbol":requested,"ohlcv_flag":"1"})
     except Exception as exc:
+        record_fyers_rate_limit({"message": str(exc)})
         raise MarketDataUnavailable("FYERS market-depth request failed.") from exc
     received_at=datetime.now(timezone.utc).timestamp()
     if not isinstance(response,dict):
         raise MarketDataUnavailable("FYERS depth response was not a JSON object.")
     if response.get("s")!="ok":
+        record_fyers_rate_limit(response)
         code=response.get("code")
         message=response.get("message") or response.get("msg") or "No provider message"
         raise MarketDataUnavailable(
@@ -381,7 +468,7 @@ def fetch_live_depth(symbol: str) -> dict:
         cached = _DEPTH_CACHE.get(requested)
         if cached is not None:
             cached_at, value, error = cached
-            ttl = (_DEPTH_RATE_LIMIT_COOLDOWN_SECONDS if error and "code=-360" in error
+            ttl = (_DEPTH_RATE_LIMIT_COOLDOWN_SECONDS if error and ("code=-360" in error or "code=-429" in error or "429" in error.lower())
                    else _DEPTH_ERROR_CACHE_TTL_SECONDS if error
                    else _DEPTH_CACHE_TTL_SECONDS)
             if now - cached_at < ttl:
@@ -484,35 +571,100 @@ def attach_market_depth(quote: dict, depth: dict) -> dict:
     }
 
 def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[dict]:
-    """Return FYERS quotes enriched with independently verified fresh L2 timestamps.
+    """Prefer fresh stream quotes and recover only missing/invalid symbols by REST.
 
-    Quotes API `tt` cannot establish last-trade freshness. A symbol is marked
-    valid only after its matching Depth API response supplies a fresh `ltt`.
-    Missing, stale, mismatched or unavailable depth remains fail-closed.
+    Streamed observations support research screening, not entry authorization.
+    A final paper entry still requires genuine FYERS L2 depth validation.
     """
-    rows=fetch_live_quotes(symbols)
-    enriched=[]
-    for quote in rows:
-        # Always query genuine depth, including when Quotes API fields are missing.
-        try:
-            depth=fetch_live_depth(quote["fyers_symbol"])
-            enriched.append(attach_market_depth(quote,depth))
-        except (MarketDataUnavailable,ValueError) as exc:
-            reasons=list(quote.get("entry_rejection_reasons",[]))
-            reasons.append("FYERS_DEPTH_VALIDATION_FAILED")
-            enriched.append({**quote,"quote_valid":False,"quote_fresh":False,
-                "entry_eligible":False,"depth_valid":False,"depth_source":None,
-                "depth_error":str(exc),
-                "quality_reasons":list(dict.fromkeys(list(quote.get("quality_reasons",[]))+["FYERS_DEPTH_VALIDATION_FAILED"])),
-                "entry_rejection_reasons":list(dict.fromkeys(reasons))})
-    return enriched
+    requested = list(dict.fromkeys(canonical_symbol(s) for s in (symbols or WATCHLIST.keys())))
+    stream_rows = {}
+    try:
+        from services.fyers_data_socket import quote_snapshot
+        for symbol in requested:
+            item = quote_snapshot(symbol)
+            if not item:
+                continue
+            check = validate_quote(
+                bid=item.get("bid"), ask=item.get("ask"), ltp=item.get("ltp"),
+                volume=item.get("volume"), timestamp=item.get("last_trade_timestamp"),
+                received_at=item.get("received_at"),
+            )
+            if not check["quote_valid"]:
+                continue
+            reasons = list(check["entry_rejection_reasons"])
+            reasons.append("DEPTH_REQUIRED_FOR_ENTRY")
+            stream_rows[symbol] = {
+                "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+                "bid": item.get("bid"), "ask": item.get("ask"), "ltp": item.get("ltp"),
+                "spread_pct": check["spread_pct"], "volume": item.get("volume", 0),
+                "open": item.get("open"), "high": item.get("high"), "low": item.get("low"),
+                "previous_close": item.get("previous_close"),
+                "timestamp": item.get("last_trade_timestamp"),
+                "last_trade_timestamp": item.get("last_trade_timestamp"),
+                "last_trade_age_seconds": check["last_trade_age_seconds"],
+                "quote_age_seconds": check["last_trade_age_seconds"],
+                "snapshot_received_at": item.get("received_at"),
+                "snapshot_age_seconds": check["snapshot_age_seconds"],
+                "quote_fresh": check["quote_fresh"], "quote_valid": True,
+                "entry_eligible": False, "depth_valid": False, "depth_fresh": False,
+                "depth_source": None, "source": "FYERS_DATA_SOCKET",
+                "quality_reasons": check["quality_reasons"],
+                "entry_rejection_reasons": list(dict.fromkeys(reasons)),
+                "score": None,
+            }
+    except (ImportError, RuntimeError, ValueError):
+        stream_rows = {}
 
+    # Avoid spending REST quota on symbols that already have a fresh,
+    # structurally valid stream observation.
+    fallback_symbols = [symbol for symbol in requested if symbol not in stream_rows]
+    recovered_rows = {}
+    if fallback_symbols:
+        rows = fetch_live_quotes(fallback_symbols)
+        for quote in rows:
+            symbol = quote["fyers_symbol"]
+            try:
+                depth = fetch_live_depth(symbol)
+                recovered_rows[symbol] = attach_market_depth(quote, depth)
+            except (MarketDataUnavailable, ValueError) as exc:
+                reasons = list(quote.get("entry_rejection_reasons", []))
+                reasons.append("FYERS_DEPTH_VALIDATION_FAILED")
+                recovered_rows[symbol] = {
+                    **quote, "quote_valid": False, "quote_fresh": False,
+                    "entry_eligible": False, "depth_valid": False, "depth_source": None,
+                    "depth_error": str(exc),
+                    "quality_reasons": list(dict.fromkeys(
+                        list(quote.get("quality_reasons", [])) + ["FYERS_DEPTH_VALIDATION_FAILED"]
+                    )),
+                    "entry_rejection_reasons": list(dict.fromkeys(reasons)),
+                }
+    return [stream_rows.get(symbol) or recovered_rows[symbol] for symbol in requested]
 
 def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterable[str] | None = None) -> dict:
     expected = list(dict.fromkeys(canonical_symbol(s) for s in (expected_symbols or WATCHLIST.keys())))
     rows = quotes or []
     valid = sum(1 for row in rows if row.get("quote_valid"))
     entry_eligible = sum(1 for row in rows if row.get("entry_eligible"))
+    # Separate a returned LTP snapshot from full trade-grade quote/depth validation.
+    def positive_price(value):
+        try:
+            number = float(value)
+            return math.isfinite(number) and number > 0
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    quote_snapshot_rows = sum(1 for row in rows if positive_price(row.get("ltp")))
+    quotes_api_two_sided = sum(
+        1 for row in rows
+        if positive_price(row.get("bid")) and positive_price(row.get("ask"))
+        and float(row.get("ask")) >= float(row.get("bid"))
+    )
+    depth_valid = sum(1 for row in rows if row.get("depth_valid"))
+    depth_fresh = sum(1 for row in rows if row.get("depth_fresh"))
+    depth_status_counts = {
+        status: sum(1 for row in rows if str(row.get("depth_status", "")).upper() == status)
+        for status in ("NOT_CHECKED", "UNAVAILABLE", "STALE", "VALID")
+    }
     per_symbol = [{
         "symbol": row.get("symbol"), "fyers_symbol": row.get("fyers_symbol"),
         "status": "VALID" if row.get("quote_valid") else "INVALID",
@@ -542,6 +694,13 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
         "symbols_expected": len(expected), "symbols_received": len(rows),
         "missing_symbols": list(dict.fromkeys(missing)),
         "valid_two_sided_quotes": valid,
+        "quote_snapshot_rows_with_ltp": quote_snapshot_rows,
+        "quotes_api_two_sided_rows": quotes_api_two_sided,
+        "depth_valid_symbols": depth_valid,
+        "depth_fresh_symbols": depth_fresh,
+        "depth_pending_symbols": depth_status_counts["NOT_CHECKED"],
+        "depth_unavailable_symbols": depth_status_counts["UNAVAILABLE"],
+        "depth_stale_symbols": depth_status_counts["STALE"],
         "entry_eligible_symbols": entry_eligible,
         "invalid_or_stale_symbols": len(rows) - valid,
         "max_quote_age_seconds": MAX_QUOTE_AGE_SECONDS,

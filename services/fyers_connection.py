@@ -42,6 +42,7 @@ def _expire_token_if_needed(now: datetime | None = None, *, monotonic_now: float
     global _access_token, _fyers_client, _connected_at, _token_expires_at, _token_expiry_monotonic, _last_error
     current = datetime.now(IST) if now is None else require_aware(now, field="now").astimezone(IST)
     elapsed_clock = time.monotonic() if monotonic_now is None else float(monotonic_now)
+    expired = False
     with _lock:
         wall_expired = _token_expires_at is not None and current >= _token_expires_at
         monotonic_expired = _token_expiry_monotonic is not None and elapsed_clock >= _token_expiry_monotonic
@@ -52,8 +53,14 @@ def _expire_token_if_needed(now: datetime | None = None, *, monotonic_now: float
             _token_expires_at = None
             _token_expiry_monotonic = None
             _last_error = "FYERS access token expired; reconnect required."
-            return True
-    return False
+            expired = True
+    if expired:
+        try:
+            from services.fyers_data_socket import stop_fyers_data_socket
+            stop_fyers_data_socket()
+        except Exception:
+            pass
+    return expired
 
 def _settings() -> tuple[str, str, str]:
     app_id = os.getenv("FYERS_APP_ID", "").strip()
@@ -77,18 +84,88 @@ def _settings() -> tuple[str, str, str]:
 
 @router.get("/status")
 def fyers_status():
+    """Expose safe connection diagnostics; never return credentials or tokens."""
     _expire_token_if_needed()
+    app_id = os.getenv("FYERS_APP_ID", "").strip()
+    app_secret = os.getenv("FYERS_APP_SECRET", "").strip()
+    credentials_configured = bool(app_id and app_secret)
+    try:
+        from fyers_apiv3 import fyersModel  # noqa: F401
+        sdk_installed = True
+    except Exception:
+        sdk_installed = False
     with _lock:
+        connected = bool(_access_token and _fyers_client)
+        if connected:
+            state = "CONNECTED"
+        elif not credentials_configured:
+            state = "CONFIGURATION_REQUIRED"
+        elif not sdk_installed:
+            state = "SDK_MISSING"
+        elif _last_error and "expired" in _last_error.lower():
+            state = "TOKEN_EXPIRED"
+        elif _last_error:
+            state = "ERROR"
+        else:
+            state = "NOT_CONNECTED"
         return {
-            "connected": bool(_access_token and _fyers_client),
+            "connected": connected,
+            "connection_state": state,
             "provider": "FYERS",
             "data_access": "READ_ONLY",
             "live_orders_enabled": False,
             "token_storage": "PROCESS_MEMORY_ONLY",
+            "credentials_configured": credentials_configured,
+            "sdk_installed": sdk_installed,
+            "redirect_uri_configured": bool(os.getenv("FYERS_REDIRECT_URI", "").strip()),
             "connected_at": _connected_at,
             "token_expires_at": _token_expires_at.isoformat() if _token_expires_at else None,
             "last_error": _last_error,
+            "next_action": (
+                "Open Connect FYERS and authorize the app" if credentials_configured and sdk_installed
+                else "Add FYERS_APP_ID and FYERS_APP_SECRET to local .env" if not credentials_configured
+                else "Install requirements.txt in the active virtual environment"
+            ) if not connected else "FYERS read-only market data connected",
+            "data_socket": __import__("services.fyers_data_socket", fromlist=["snapshot"]).snapshot(),
+            "rest_budget": __import__("services.market_data", fromlist=["fyers_rest_budget_snapshot"]).fyers_rest_budget_snapshot(),
         }
+
+
+@router.get("/data-socket/status")
+def fyers_data_socket_status():
+    """Safe diagnostics for the read-only streaming market-data connection."""
+    from services.fyers_data_socket import snapshot
+    return snapshot()
+
+
+@router.get("/data-socket/candles")
+def fyers_data_socket_candles(
+    symbol: str = Query(default="RELIANCE", min_length=1, max_length=40),
+    resolution: int = Query(default=5, ge=1, le=15),
+    limit: int = Query(default=20, ge=1, le=200),
+):
+    """Inspect recent locally aggregated candles; these are not entry authorization."""
+    if resolution not in (1, 5, 15):
+        raise HTTPException(status_code=400, detail="resolution must be 1, 5 or 15 minutes.")
+    from services.market_data import WATCHLIST, canonical_symbol
+    from services.fyers_data_socket import candle_snapshot
+    try:
+        fyers_symbol = canonical_symbol(symbol)
+        if fyers_symbol not in (*WATCHLIST.values(), "NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"):
+            raise ValueError("symbol is not in the configured stream universe")
+        candles = candle_snapshot(fyers_symbol, resolution, completed_only=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid NSE watchlist symbol.") from exc
+    return {
+        "source": "FYERS_DATA_SOCKET_LOCAL_AGGREGATION",
+        "symbol": symbol.upper(),
+        "fyers_symbol": fyers_symbol,
+        "resolution_minutes": resolution,
+        "count": min(limit, len(candles)),
+        "candles": candles[-limit:],
+        "entry_authorized": False,
+        "live_orders_enabled": False,
+    }
 
 
 @router.get("/login")
@@ -166,6 +243,11 @@ def fyers_callback(
         profile = client.get_profile()
         if not isinstance(profile, dict) or profile.get("s") != "ok":
             raise RuntimeError("FYERS profile verification failed")
+        try:
+            from services.fyers_data_socket import stop_fyers_data_socket
+            stop_fyers_data_socket()
+        except Exception:
+            pass
         with _lock:
             _access_token = token
             _fyers_client = client
@@ -174,7 +256,13 @@ def fyers_callback(
             _token_expires_at = _next_token_expiry(issued_at_ist)
             _token_expiry_monotonic = time.monotonic() + (_token_expires_at - issued_at_ist).total_seconds()
             _last_error = None
-        return RedirectResponse(url="/?fyers=connected", status_code=303)
+        # Optional read-only streaming channel; OAuth must remain successful if it is unavailable.
+        try:
+            from services.fyers_data_socket import start_fyers_data_socket
+            start_fyers_data_socket()
+        except Exception:
+            pass
+        return RedirectResponse(url="/dashboard?fyers=connected", status_code=303)
     except Exception as exc:
         with _lock:
             _access_token = None
@@ -202,11 +290,20 @@ def fyers_quotes(
     ):
         raise HTTPException(status_code=400, detail="Provide 1–25 NSE symbols, comma-separated.")
     try:
+        from services.market_data import assert_fyers_rest_available, record_fyers_rate_limit, _wait_for_depth_rate_slot
+        assert_fyers_rest_available()
+        _wait_for_depth_rate_slot()
         result = client.quotes({"symbols": ",".join(requested)})
         if not isinstance(result, dict) or result.get("s") != "ok":
+            record_fyers_rate_limit(result)
             raise RuntimeError("FYERS quotes API returned an unsuccessful response")
         return {"source": "FYERS", "data_access": "READ_ONLY", "result": result}
     except Exception as exc:
+        try:
+            from services.market_data import record_fyers_rate_limit
+            record_fyers_rate_limit({"message": str(exc)})
+        except Exception:
+            pass
         with _lock:
             global _last_error
             _last_error = type(exc).__name__
@@ -218,3 +315,13 @@ def get_fyers_client():
     _expire_token_if_needed()
     with _lock:
         return _fyers_client
+
+ 
+def get_fyers_socket_access_token() -> str | None:
+    """Return the SDK-required app-id:token pair internally; never expose it via HTTP."""
+    _expire_token_if_needed()
+    with _lock:
+        if not _access_token or not _fyers_client:
+            return None
+        app_id = os.getenv("FYERS_APP_ID", "").strip()
+        return f"{app_id}:{_access_token}" if app_id else None

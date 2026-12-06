@@ -16,16 +16,17 @@ import threading
 import time
 
 NTP_EPOCH_DELTA = 2208988800
-# Selected from repeated live-network measurements: Windows and Meta/Facebook
-# were the only two independent operators consistently below the strict 50 ms
-# measurement-uncertainty limit on the deployment network. Facebook documents
-# leap smearing; retain the strict offset/skew/uncertainty checks below.
-NTP_SERVERS = ("time.windows.com", "time.facebook.com")
+# Use independent NTP operators. Both providers must pass the same strict
+# offset, inter-source skew and measurement-uncertainty checks below.
+NTP_SERVERS = ("time.windows.com", "time.google.com")
 MAX_OFFSET_SECONDS = 0.050
 MAX_INTER_SOURCE_SKEW_SECONDS = 0.050
 MAX_ROUND_TRIP_SECONDS = 1.0
 MAX_ROOT_DISTANCE_SECONDS = 1.0
 MAX_MEASUREMENT_UNCERTAINTY_SECONDS = 0.050
+# NTP clock-filter sampling: select the lowest-delay valid probe per provider.
+# This reduces transient queueing/jitter without weakening any quality limit.
+NTP_SAMPLES_PER_SOURCE = 5
 _CACHE_TTL_SECONDS = 60.0
 
 _lock = threading.RLock()
@@ -203,6 +204,54 @@ def _unpack_measurement(measurement) -> tuple[float, float, float, float]:
     return offset, delay, root_delay, root_dispersion
 
 
+def _query_ntp_best(host: str):
+    """Take a short NTP sample burst and retain the provider's best valid probe.
+
+    NTP clock filtering uses the lowest-delay sample because transient queueing
+    inflates path-asymmetry uncertainty. Failed individual probes are tolerated
+    only when another valid probe from the same configured provider succeeds.
+    The provider itself is never omitted, and its selected sample must still
+    pass every existing offset, skew and uncertainty limit.
+    """
+    valid_samples = []
+    sample_errors = []
+    first_error = None
+
+    for sample_index in range(NTP_SAMPLES_PER_SOURCE):
+        try:
+            measurement = _query_ntp(host)
+            values = _unpack_measurement(measurement)
+            uncertainty = _measurement_uncertainty(values[1], values[2], values[3])
+            valid_samples.append((uncertainty, sample_index, measurement, values))
+        except Exception as exc:
+            if first_error is None:
+                first_error = exc
+            sample_errors.append(f"{type(exc).__name__}: {str(exc)[:120]}")
+
+    if not valid_samples:
+        # Preserve the original failure class for actionable diagnostics.
+        if first_error is not None:
+            raise first_error
+        raise ValueError(f"No valid NTP measurements returned by {host}")
+
+    uncertainty, selected_index, selected_measurement, values = min(
+        valid_samples, key=lambda item: (item[0], item[1])
+    )
+    diagnostics = getattr(selected_measurement, "diagnostics", None)
+    if isinstance(diagnostics, dict):
+        diagnostics = {
+            **diagnostics,
+            "probe_attempt_count": NTP_SAMPLES_PER_SOURCE,
+            "probe_success_count": len(valid_samples),
+            "selected_probe_number": selected_index + 1,
+            "probe_uncertainties_ms": [
+                round(item[0] * 1000, 3) for item in valid_samples
+            ],
+            "probe_errors": sample_errors,
+        }
+    return _NtpMeasurement(values, diagnostics)
+
+
 def get_clock_health(*, force: bool = False) -> dict:
     """Verify at least two independent sources without suppressing outliers.
 
@@ -230,7 +279,7 @@ def get_clock_health(*, force: bool = False) -> dict:
     errors = {}
     for host in NTP_SERVERS:
         try:
-            raw_measurement = _query_ntp(host)
+            raw_measurement = _query_ntp_best(host)
             offset, delay, root_delay, root_dispersion = _unpack_measurement(raw_measurement)
             uncertainty = _measurement_uncertainty(delay, root_delay, root_dispersion)
             measurements[host] = {

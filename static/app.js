@@ -38,12 +38,10 @@ function renderPerformance(p){if(!p)return;
 }
 function isTestDemoPosition(p){return /^(TEST|DEMO)[-_]/i.test(String(p.symbol||''))}
 function renderPositions(ps){
- const open=ps.filter(p=>p.status==='OPEN');
- const ordered=ps.slice().sort((a,b)=>String(b.closed_at||b.opened_at||'').localeCompare(String(a.closed_at||a.opened_at||'')));
- $('#portfolio-open').textContent=open.length;$('#slot-text').textContent=open.length+' / 2 slots';$('#slot-meter').style.width=Math.min(100,open.length/2*100)+'%';
- const rows=ordered.map(p=>'<tr><td>'+esc(p.position_id)+'</td><td>'+esc(p.symbol||'—')+'</td><td>'+esc(p.side)+'</td><td>'+esc(p.quantity)+'</td><td>'+fmt(p.entry_price)+'</td><td>'+fmt(p.stop_loss)+'</td><td>'+fmt(p.target_price)+'</td><td><span class="status-chip '+(p.status==='OPEN'?'amber':'')+'">'+esc(p.status)+'</span></td><td>'+esc(p.closed_at||'—')+'</td><td>'+(p.status==='OPEN'?'<button class="close" data-id="'+esc(p.position_id)+'">Square off</button>':'—')+'</td></tr>').join('');
- $('#positions-body').innerHTML=rows||'<tr><td colspan="10">No paper positions recorded yet.</td></tr>';
- document.querySelectorAll('.close').forEach(b=>b.onclick=async()=>{try{const r=await api('/paper/positions/'+encodeURIComponent(b.dataset.id)+'/close',{method:'POST'});toast('Paper position closed. Net P&L '+money(r.net_pnl));await load()}catch(e){toast(e.message)}})
+ const open=(ps||[]).filter(p=>p.status==='OPEN').length;
+ $('#portfolio-open').textContent=open;
+ $('#slot-text').textContent=open+' / 2 slots';
+ $('#slot-meter').style.width=Math.min(100,open/2*100)+'%';
 }
 function renderTradeMonitor(items,source='FYERS',unavailable=[]){
  const host=$('#trade-charts'),summary=$('#trade-monitor-summary');
@@ -52,7 +50,7 @@ function renderTradeMonitor(items,source='FYERS',unavailable=[]){
  summary.innerHTML='<div><span>Open trades</span><b>'+items.length+'</b></div><div><span>Unrealized net PnL</span><b class="'+(totalNet>=0?'positive':'negative')+'">'+money(totalNet)+'</b></div><div><span>Estimated exit costs</span><b>'+money(totalCosts)+'</b></div><div><span>Feed</span><b>'+esc(source)+'</b></div>';
  $('#monitor-source').textContent=source==='FYERS'?'FYERS · READ-ONLY':source+' · NO LIVE FEED';
  $('#monitor-updated').textContent='Updated '+new Date().toLocaleTimeString('en-IN');
- if(!items.length){host.innerHTML='<div class="empty-monitor">No open paper trades. Record a paper trade to see its price chart here.</div>';return}
+ if(!items.length){host.innerHTML='<div class="empty-monitor">No open paper positions. Validated opportunities will be simulated automatically when all entry gates pass.</div>';return}
  host.innerHTML=items.map(p=>{
   const points=tradeSeries.get(p.position_id)||[];
   const vals=[Number(p.entry_price),Number(p.stop_loss),Number(p.target_price),...points.map(x=>x.price)];
@@ -122,10 +120,10 @@ function renderAnalytics(d){
  $('#scan-decisions').innerHTML=decisions.length?decisions.slice(-20).reverse().map(x=>'<div class="decision-row"><b>'+esc(x.symbol||'—')+'</b><span>'+esc(x.status||'—')+(x.score?' · '+fmt(x.score)+' pts':'')+'</span><small>'+esc(x.reason||'NO_REASON_RECORDED')+(Object.keys(x.module_scores||{}).length?' · Module evidence: '+Object.entries(x.module_scores).map(([k,v])=>k+' '+fmt(v)).join(', '):'')+'</small></div>').join(''):'<p class="muted">No persisted scanner decisions yet. Run a manual strategy scan to populate this section.</p>';
  $('#analytics-trades-body').innerHTML=trades.length?trades.slice().reverse().map(t=>'<tr><td>'+esc(t.position_id)+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td><span class="'+(t.outcome==='WIN'?'positive':t.outcome==='LOSS'?'negative':'')+'">'+esc(t.outcome)+'</span></td><td class="'+(t.net_pnl>=0?'positive':'negative')+'">'+money(t.net_pnl)+'</td><td>'+esc(t.exit_reason)+'</td><td>'+(t.score===null?'—':fmt(t.score))+'</td><td>'+Object.keys(t.module_scores||{}).length+' modules</td></tr>').join(''):'<tr><td colspan="8">No strategy-attributed closed trades recorded yet.</td></tr>';
  const excluded=d.excluded_trades||[];
- $('#excluded-trades-body').innerHTML=excluded.length?excluded.slice().reverse().map(t=>'<tr><td>'+esc(t.position_id)+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.trade_class||'MANUAL / LEGACY')+'</td><td>'+esc(t.closed_at||'—')+'</td><td><span class="'+(t.outcome==='WIN'?'positive':t.outcome==='LOSS'?'negative':'')+'">'+esc(t.outcome)+'</span></td><td class="'+(t.net_pnl>=0?'positive':'negative')+'">'+money(t.net_pnl)+'</td><td>'+esc(t.exit_reason)+'</td></tr>').join(''):'<tr><td colspan="8">No excluded closed trades. All closed ledger records, including excluded records, are also listed in the Paper trading blotter.</td></tr>';
+ $('#excluded-trades-body').innerHTML=excluded.length?excluded.slice().reverse().map(t=>'<tr><td>'+esc(t.position_id)+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.trade_class||'MANUAL / LEGACY')+'</td><td>'+esc(t.closed_at||'—')+'</td><td><span class="'+(t.outcome==='WIN'?'positive':t.outcome==='LOSS'?'negative':'')+'">'+esc(t.outcome)+'</span></td><td class="'+(t.net_pnl>=0?'positive':'negative')+'">'+money(t.net_pnl)+'</td><td>'+esc(t.exit_reason)+'</td></tr>').join(''):'<tr><td colspan="8">No excluded closed trades. All closed ledger records remain available in the audit export.</td></tr>';
 }
 async function loadAnalytics(){try{renderAnalytics(await api('/analytics'))}catch(e){$('#analytics-notice').textContent='Analytics unavailable: '+e.message}}
-$('#analytics-refresh').onclick=loadAnalytics;
+
 
 function renderHealth(h){$('#health-detail').innerHTML=Object.entries(h||{}).map(([k,v])=>'<div class="health-item"><span>'+esc(k.replaceAll('_',' '))+'</span><b>'+esc(typeof v==='object'?JSON.stringify(v):v)+'</b></div>').join('')||'<p class="muted">No health data returned.</p>'}
 async function loadExperiments(){const xs=await api('/experiments');$('#experiments').innerHTML=xs.map(x=>'<div class="experiment"><b>'+esc(x.experiment_id)+'</b> · '+esc(x.status)+'<br>'+esc(x.hypothesis)+'</div>').join('')||'<p class="muted">No research proposals registered.</p>'}
@@ -165,8 +163,7 @@ function renderMarketWatch(d){
   if(cells[1]){const b=cells[1].querySelector('b'),s=cells[1].querySelector('small');if(b)b.textContent=source;if(s)s.textContent='FYERS Quotes API · read-only'}
   if(cells[2]){const b=cells[2].querySelector('b'),s=cells[2].querySelector('small');if(b)b.textContent=dq.status||'DEGRADED';if(s)s.textContent=(dq.valid_two_sided_quotes??0)+'/'+(dq.symbols_expected??rows.length)+' validated · '+'L2 '+(dq.depth_valid_symbols??0)+' fresh / '+(dq.depth_stale_symbols??0)+' stale / '+(dq.depth_unavailable_symbols??0)+' unavailable / '+(dq.depth_pending_symbols??0)+' pending · entries blocked'}
  }
- const symbol=$('#symbol');
- if(symbol)symbol.innerHTML=rows.map(q=>'<option value="'+esc(q.symbol)+'">'+esc(q.symbol)+'</option>').join('');
+
 }
 async function load(dashboardData=null){
  try{
@@ -190,11 +187,45 @@ async function load(dashboardData=null){
   toast('Dashboard refresh failed: '+e.message);
  }
 }
-$('#enter').onclick=async()=>{try{const r=await api('/paper/positions',{method:'POST',body:JSON.stringify({symbol:$('#symbol').value,side:$('#side').value,quantity:Number($('#qty').value),stop_loss:$('#stop').value,target_price:$('#target').value})});toast('Paper fill recorded at '+money(r.entry_price));await load()}catch(e){toast(e.message)}};
+
 $('#experiment-form').onsubmit=async e=>{e.preventDefault();try{const r=await api('/experiments',{method:'POST',body:JSON.stringify({hypothesis:$('#hypothesis').value,parameters:{proposal:true,min_signal_score:75,max_positions:2},development_period:$('#period').value,experiment_count:Number($('#count').value)})});toast('Research proposal registered: '+r.experiment_id);$('#hypothesis').value='';await loadExperiments()}catch(err){toast(err.message)}};
 $('#kill').onclick=async()=>{if(confirm('Freeze new paper entries? This action is recorded in the local audit journal.'))try{await api('/kill-switch',{method:'POST'});toast('Paper entry kill switch enabled. Reset is intentionally unavailable.')}catch(e){toast(e.message)}};
-async function loadFyers(){try{const s=await fetch('/api/fyers/status').then(r=>r.json());$('#fyers-status').textContent=s.connected?'CONNECTED · READ-ONLY':'NOT CONNECTED';$('#fyers-status').className=s.connected?'positive':'negative';if(s.last_error)$('#fyers-status').textContent+=' · '+s.last_error;return s.connected}catch(e){$('#fyers-status').textContent='STATUS UNAVAILABLE';$('#fyers-status').className='negative';return false}}
-$('#fyers-refresh').onclick=async()=>{try{if(!await loadFyers())throw Error('Connect FYERS first.');const d=await fetchDashboardSnapshot({force:true});$('#fyers-quotes').textContent=JSON.stringify({source:d.data_quality?.source,request_received_at:d.data_quality?.checked_at,items:d.quotes,data_quality:d.data_quality},null,2);await load(d);toast('FYERS quote refresh completed for '+(d.data_quality?.symbols_received??0)+' requested symbols.')}catch(e){toast(e.message)}};
+async function loadFyers(){
+ try{
+  const response=await fetch('/api/fyers/status',{cache:'no-store'});
+  if(!response.ok)throw Error('HTTP '+response.status);
+  const s=await response.json();
+  const label=s.connected?'CONNECTED · READ-ONLY':(s.connection_state||'NOT CONNECTED').replaceAll('_',' ');
+  $('#fyers-status').textContent=label+(s.token_expires_at?' · expires '+new Date(s.token_expires_at).toLocaleString():'');
+  $('#fyers-status').className=s.connected?'positive':'negative';
+  const detail=[s.next_action,s.last_error].filter(Boolean).join(' · ');
+  const host=$('#fyers-status');
+  if(host)host.title=detail||'FYERS connection status';
+  const guidance=$('#fyers-guidance');
+  const socket=s.data_socket||{};
+  const expected=socket.symbols_expected??0;
+  const fresh=socket.fresh_symbols??0;
+  const recovery=socket.recovery_required?' · HISTORY RECOVERY REQUIRED':socket.status==='BOOTSTRAPPING'?' · HISTORY BACKFILL IN PROGRESS':'';
+  const socketSummary='Data Socket '+(socket.status||'NOT STARTED')+' · '+fresh+'/'+expected+' fresh · local candle symbols 1m/5m/15m '+(socket.local_1m_candle_symbols??0)+'/'+(socket.local_5m_candle_symbols??0)+'/'+(socket.local_15m_candle_symbols??0)+recovery;
+  if(guidance)guidance.textContent=s.connected?'Authenticated in this server process. '+socketSummary:(s.next_action||'Use Connect FYERS to authorize read-only access.')+(s.last_error?' · '+s.last_error:'');
+  const healthHost=$('#fyers-stream-health');
+  if(healthHost){
+   const rows=Object.entries(socket.symbol_health||{}).map(([symbol,item])=>{
+    const frames=item.candles||{},five=frames['5m']||{},fifteen=frames['15m']||{};
+    const quote=item.quote_fresh?'FRESH':'STALE/MISSING';
+    const trade=item.last_trade_fresh?'fresh':'stale/missing';
+    return symbol+' | quote '+quote+' ('+(item.quote_age_seconds==null?'—':item.quote_age_seconds+'s')+') | trade '+trade+' | 5m '+(five.completed_candles??0)+' complete, baseline '+(five.latest_volume_baseline_valid?'valid':'unknown')+' | 15m '+(fifteen.completed_candles??0)+' complete, baseline '+(fifteen.latest_volume_baseline_valid?'valid':'unknown');
+   });
+   healthHost.textContent=rows.length?rows.join('\n'):'No per-symbol stream observations yet.';
+  }
+  return !!s.connected;
+ }catch(e){
+  $('#fyers-status').textContent='STATUS UNAVAILABLE · '+e.message;
+  $('#fyers-status').className='negative';
+  return false;
+ }
+}
+
 
 function statusTone(value){const s=String(value??'').toUpperCase();if(['VALID','OK','CONNECTED','HEALTHY','ON','PASS','PAPER_SIMULATOR_ONLY'].includes(s))return 'good';if(['INVALID','ERROR','FAILED','OFFLINE'].includes(s))return 'bad';return 'warn'}
 function renderEquityCurve(rows){
@@ -249,30 +280,44 @@ async function loadGoldDashboard(){
   $('#gold-status').innerHTML='<div class="gold-status-card"><span>Dashboard snapshot</span><b class="bad">UNAVAILABLE</b><small>'+esc(e.message)+'</small></div>';
  }
 }
-$('#gold-refresh').onclick=async()=>{await loadGoldDashboard();toast('Control-centre snapshot refreshed.')};
 
 
-async function runOpportunityScan(){
- const btn=$('#opportunity-scan'),host=$('#opportunity-rows'),summary=$('#opportunity-summary');
- btn.disabled=true;btn.textContent='Scanning FYERS…';summary.textContent='Requesting current FYERS quotes and completed historical candles. No order or paper position will be created.';
- try{
-  const r=await api('/strategy/scan/research',{method:'POST'});
-  const signals=r.signals||[];
-  const regime=r.market_regime?.regime||'NOT AVAILABLE';
-  summary.textContent='Status: '+(r.status||'UNKNOWN')+' · Regime: '+regime+' · Ranked universe: '+(r.universe_ranked??0)+' / '+(r.universe_requested??0)+' · Persisted decisions: '+(r.audit_persistence?.persisted_decisions??0)+' · Entry authorized: NO · '+(r.reason||r.warning||'Research-only scanner output.');
-  host.innerHTML=signals.length?signals.map(x=>{
-   const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');
-   return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip '+(x.status==='SIGNAL'?'':'amber')+'">'+esc(x.status||'—')+'</span></td><td>'+esc(x.side||'—')+'</td><td>'+ (x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'No additional explanation recorded')+'</td></tr>';
-  }).join(''):'<tr><td colspan="5">No candidate signals returned. Scanner status: '+esc(r.status||'UNKNOWN')+(r.reason?' · '+esc(r.reason):'')+'</td></tr>';
-  await loadAnalytics();
- }catch(e){summary.textContent='Scan unavailable: '+e.message;host.innerHTML='<tr><td colspan="5">No scan results. Check FYERS connection, market session and scanner prerequisites.</td></tr>'}
- finally{btn.disabled=false;btn.textContent='Run FYERS scan'}
+
+function renderAutomaticResearch(r){
+ const host=$('#opportunity-rows'),summary=$('#opportunity-summary');
+ if(!host||!summary)return;
+ const signals=(r.last_signals||[]).slice().sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
+ const status=r.last_status||'WAITING_FOR_MARKET_SESSION';
+ const stamp=r.last_scan_at?'Last scan: '+new Date(r.last_scan_at).toLocaleString('en-IN'):'No completed scan yet';
+ const next=r.next_scan_at?' · Next scan target: '+new Date(Number(r.next_scan_at)*1000).toLocaleTimeString('en-IN'):'';
+ const blockers=(r.last_paper_rejection_reasons||[]).slice(0,3).map(x=>(x.symbol||'')+': '+(x.reason||'ENTRY_REJECTED')).join(' | ');
+ summary.textContent='Automatic scanner: '+status+' · '+stamp+next+' · Regime: '+(r.last_market_regime||'NOT AVAILABLE')+' · Valid opportunities: '+signals.length+' · Universe: '+(r.last_universe_ranked??0)+' / '+(r.last_universe_requested??0)+' · Audited decisions: '+(r.last_audit_persisted??0)+' · Auto paper entries opened: '+(r.last_paper_entries_opened??0)+' · Rejected: '+(r.last_paper_entries_rejected??0)+' · Entry authorized: NO'+(blockers?' · Blockers: '+blockers:'');
+ host.innerHTML=signals.length?signals.map(x=>{const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip">SIGNAL</span></td><td>'+esc(x.side||'—')+'</td><td>'+(x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'Strategy validation passed')+'</td></tr>'}).join(''):'<tr><td colspan="5">No validated opportunities in the latest automatic scan. '+esc(r.last_reason||'Waiting for an eligible NSE session and healthy FYERS data.')+'</td></tr>';
 }
-$('#opportunity-scan').onclick=runOpportunityScan;
+let researchStatusInFlight=false;
+async function loadAutomaticResearchStatus(){
+ if(researchStatusInFlight)return;
+ researchStatusInFlight=true;
+ try{renderAutomaticResearch(await api('/strategy/scan/research/status'))}
+ catch(e){$('#opportunity-summary').textContent='Automatic scanner status unavailable: '+e.message}
+ finally{researchStatusInFlight=false}
+}
 
-load();loadGoldDashboard();loadFyers();loadTradeMonitor();setInterval(loadTradeMonitor,5000);setInterval(loadGoldDashboard,30000);
-// Refresh the read-only market snapshot and rotating L2 sample every 15 seconds.
-// Four depth checks per refresh remain below the FYERS Standard-plan request budget.
+load();loadGoldDashboard();loadFyers();loadTradeMonitor();loadAnalytics();loadAutomaticResearchStatus();
+const fyersCallback=new URLSearchParams(window.location.search).get('fyers');
+if(fyersCallback==='connected'){
+ loadFyers().then(async connected=>{
+  if(connected){
+   try{const snapshot=await fetchDashboardSnapshot({force:true});await load(snapshot);toast('FYERS connected. Read-only quote pipeline refreshed.');}
+   catch(e){toast('FYERS login succeeded, but quote verification failed: '+e.message);}
+  }else toast('FYERS callback returned, but the server reports no active connection. Check connection status.');
+ });
+ window.history.replaceState({},document.title,window.location.pathname+window.location.hash);
+}
+setInterval(loadFyers,10000);
+setInterval(loadTradeMonitor,30000);setInterval(loadGoldDashboard,30000);setInterval(loadAnalytics,60000);setInterval(loadAutomaticResearchStatus,15000);
+// Refresh the read-only market snapshot and one rotating L2 sample every 60 seconds.
+// This reduces FYERS daily API consumption; explicit trade checks remain independent.
 let marketWatchRefreshInFlight=false;
 async function refreshMarketWatch(){
  if(marketWatchRefreshInFlight)return;
@@ -293,4 +338,4 @@ async function refreshMarketWatch(){
  }
  finally{marketWatchRefreshInFlight=false}
 }
-setInterval(refreshMarketWatch,15000);
+setInterval(refreshMarketWatch,60000);

@@ -35,7 +35,8 @@ def test_signal_proposal_with_invalid_final_quote_is_rejected_without_position(
         "entry_eligible": False,
         "entry_rejection_reasons": ["STALE_QUOTE"],
     }
-    monkeypatch.setattr(strategy, "fetch_live_quotes", lambda symbols: [invalid_snapshot])
+    monkeypatch.setattr(strategy, "fetch_live_quotes_with_depth", lambda symbols: [invalid_snapshot])
+    monkeypatch.setattr(strategy, "fetch_live_depth", lambda symbol: {})
     monkeypatch.setattr(strategy, "attach_market_depth", lambda quote, depth: quote)
 
     result = strategy.run_paper_strategy("RELIANCE")

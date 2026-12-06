@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from core.time_utils import require_aware,normalize_epoch_seconds,epoch_ist_date,epoch_datetime
 from services.fyers_history import fetch_history
 from services.market_data import (
-    MarketDataUnavailable,canonical_symbol,fetch_live_quotes,fetch_live_depth,attach_market_depth
+    MarketDataUnavailable,canonical_symbol,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth
 )
 
 IST=ZoneInfo("Asia/Kolkata")
@@ -27,6 +27,25 @@ def current_5m_bar_observation(symbol, *, now=None):
     bar_local=epoch_datetime(bar_start).astimezone(IST)
     if bar_local.date()!=local.date() or not (time(9,15)<=bar_local.time().replace(tzinfo=None)<time(15,30)):
         raise MarketDataUnavailable("Current 5m interval is outside the NSE regular session.")
+    # Prefer the active local 5m candle when its cumulative-volume baseline
+    # is known and the socket has no unresolved reconnect gap. Otherwise retain
+    # the existing broker-history observation as the recovery path.
+    try:
+        from services.fyers_data_socket import snapshot as socket_snapshot, candle_snapshot
+        feed=socket_snapshot()
+        if feed.get("connected") and not feed.get("recovery_required"):
+            local_bars=candle_snapshot(canonical_symbol(symbol),5,completed_only=False)
+            local_active=[x for x in local_bars if x["timestamp"]==bar_start]
+            if len(local_active)==1:
+                bar=local_active[0]
+                if bar.get("volume_baseline_valid") and bar.get("ticks",0)>0:
+                    volume=Decimal(str(bar["volume"]))
+                    if volume>0:
+                        return {"symbol":canonical_symbol(symbol),"bar_start":bar_start,
+                            "bar_end":bar_start+300,"observed_at_utc":moment.astimezone(timezone.utc).isoformat(),
+                            "volume":format(volume,"f"),"source":"FYERS_DATA_SOCKET_ACTIVE_5M_BAR"}
+    except (ImportError,ValueError,TypeError,KeyError,InvalidOperation):
+        pass
     rows=fetch_history(symbol,"5",1,use_cache=False)
     active=[x for x in rows if normalize_epoch_seconds(x["timestamp"])==bar_start]
     if len(active)!=1:
@@ -46,15 +65,15 @@ def build_portfolio_liquidity_book(open_positions, candidate):
     existing=[p for p in open_positions if p.get("status")=="OPEN"]
     if existing:
         symbols=list(dict.fromkeys(canonical_symbol(p["symbol"]) for p in existing))
-        quotes=fetch_live_quotes(symbols)
+        quotes=fetch_live_quotes_with_depth(symbols)
         quote_map={q.get("fyers_symbol"):q for q in quotes}
         for p in existing:
             symbol=canonical_symbol(p["symbol"])
             quote=quote_map.get(symbol)
             if not quote or not quote.get("quote_valid"):
                 raise MarketDataUnavailable("A fresh FYERS quote is required for existing portfolio position "+symbol)
-            depth=fetch_live_depth(symbol)
-            merged=attach_market_depth(quote,depth)
+            merged=(quote if quote.get("depth_valid") else
+                     attach_market_depth(quote,fetch_live_depth(symbol)))
             if not merged.get("depth_valid"):
                 raise MarketDataUnavailable("Matched FYERS depth is unavailable for existing position "+symbol)
             active=current_5m_bar_observation(symbol)

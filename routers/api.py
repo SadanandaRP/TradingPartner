@@ -33,12 +33,12 @@ def _quotes_or_empty():
  except (MarketDataUnavailable,ValueError) as exc:
   return [],quality_report([])|{"reason":str(exc)}
 
-# Dashboard checks a small rotating slice of genuine L2 books on each refresh.
-# Four checks per 15-second UI refresh stays comfortably below the 48/minute
-# process limiter while rotating coverage across the full watchlist.
+# Dashboard uses a conservative rotating L2 sample to preserve the FYERS daily quota.
+# One depth request per 60-second dashboard refresh; this is display-only and
+# never grants entry authorization. Full L2 checks remain on explicit trade actions.
 _DASHBOARD_DEPTH_LOCK=threading.Lock()
 _DASHBOARD_DEPTH_CURSOR=0
-_DASHBOARD_DEPTH_BATCH_SIZE=4
+_DASHBOARD_DEPTH_BATCH_SIZE=1
 
 def _next_dashboard_depth_symbols(rows):
  global _DASHBOARD_DEPTH_CURSOR

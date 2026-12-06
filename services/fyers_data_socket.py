@@ -1,0 +1,394 @@
+"""Single-instance FYERS SymbolUpdate socket and validated local candle cache.
+
+This feed is read-only. It never authorizes an entry; final paper entries still
+require the existing REST depth, risk, session, instrument and release gates.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+from services.market_data import WATCHLIST
+
+_logger = logging.getLogger("tradingpartner.fyers_socket")
+_IST = ZoneInfo("Asia/Kolkata")
+_INDEX_SYMBOLS = ("NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX")
+_SYMBOLS = tuple(WATCHLIST.values()) + _INDEX_SYMBOLS
+_LOCK = threading.RLock()
+_socket = None
+_thread = None
+_quotes: dict[str, dict] = {}
+_candles: dict[tuple[str, int], dict[int, dict]] = {}
+_last_day_volume: dict[str, int] = {}
+_last_volume_date: dict[str, str] = {}
+_last_trade_timestamp: dict[str, int] = {}
+_recovery_cancel = threading.Event()
+_recovery_lock = threading.Lock()
+_state = {
+    "status": "STOPPED", "connected": False, "started_at": None,
+    "last_message_at": None, "last_error": None, "messages_received": 0,
+    "symbols_expected": len(_SYMBOLS), "symbols_seen": 0,
+    "data_type": "SymbolUpdate", "live_orders_enabled": False,
+    "entry_authorized": False, "reconnect_gap_detected": False,
+    "recovery_required": False, "local_resolutions": [1, 5, 15],
+}
+
+
+def _number(value):
+    try:
+        number = float(value)
+        if number > 0 and number < float("inf"):
+            return number
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def _epoch(value):
+    try:
+        number = int(float(value))
+        if number > 10_000_000_000:
+            number //= 1000
+        return number if number > 0 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _update_candles(symbol: str, price: float, volume_total: int, stamp: int, last_qty: int = 0):
+    """Build 1m/5m OHLCV from exchange-time ticks; never synthesize missing bars."""
+    local = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST)
+    if local.weekday() >= 5 or not (local.hour > 9 or (local.hour == 9 and local.minute >= 15)):
+        return
+    if local.hour > 15 or (local.hour == 15 and local.minute >= 30):
+        return
+    session_date = local.date().isoformat()
+    with _LOCK:
+        previous_total = _last_day_volume.get(symbol)
+        previous_date = _last_volume_date.get(symbol)
+        if previous_date != session_date:
+            previous_total = None
+            _last_volume_date[symbol] = session_date
+        if previous_total is not None and volume_total < previous_total:
+            # A cumulative-volume reset inside one session invalidates the
+            # baseline; restart from this observation without inventing volume.
+            previous_total = None
+        delta_volume = max(0, volume_total - previous_total) if previous_total is not None else max(0, last_qty)
+        _last_day_volume[symbol] = volume_total
+    for minutes in (1, 5, 15):
+        interval = minutes * 60
+        start = stamp - (stamp % interval)
+        key = (symbol, minutes)
+        current = _candles.setdefault(key, {})
+        bar = current.get(start)
+        if bar is None:
+            previous = current[max(current)] if current else None
+            contiguous = previous is None or start == previous["timestamp"] + interval
+            bar = {
+                "timestamp": start, "open": price, "high": price, "low": price,
+                "close": price, "volume": 0, "ticks": 0,
+                "complete": False, "contiguous_from_previous": contiguous,
+                "volume_baseline_valid": previous_total is not None or last_qty > 0,
+                "volume_source": "FYERS_CUMULATIVE_DELTA" if previous_total is not None else ("FYERS_LAST_TRADE_QTY" if last_qty > 0 else "PARTIAL_BASELINE"),
+            }
+            current[start] = bar
+        bar["high"] = max(bar["high"], price)
+        bar["low"] = min(bar["low"], price)
+        bar["close"] = price
+        bar["ticks"] += 1
+        # The FYERS field is cumulative day volume. Count only positive deltas.
+        bar["volume"] += delta_volume
+        # A candle is complete only after its exchange-time interval has ended.
+        if stamp >= start + interval:
+            bar["complete"] = True
+        if len(current) > 1200:
+            for old in sorted(current)[:-1000]:
+                current.pop(old, None)
+
+
+def handle_message(message):
+    """Normalize documented FYERS SymbolUpdate fields without logging payloads."""
+    if not isinstance(message, dict) or message.get("type") not in {"sf", "if"}:
+        return False
+    symbol = message.get("symbol")
+    if not isinstance(symbol, str) or symbol not in _SYMBOLS:
+        return False
+    ltp = _number(message.get("ltp"))
+    traded_at = _epoch(message.get("last_traded_time"))
+    if ltp is None or traded_at is None:
+        return False
+    received_at = time.time()
+    volume = message.get("vol_traded_today", 0)
+    try:
+        volume = max(0, int(volume))
+    except (TypeError, ValueError, OverflowError):
+        volume = 0
+    bid = _number(message.get("bid_price"))
+    ask = _number(message.get("ask_price"))
+    snapshot = {
+        "symbol": symbol, "ltp": ltp, "bid": bid, "ask": ask,
+        "volume": volume, "last_trade_timestamp": traded_at,
+        "received_at": received_at, "exchange_feed_time": _epoch(message.get("exch_feed_time")),
+        "open": _number(message.get("open_price")),
+        "high": _number(message.get("high_price")),
+        "low": _number(message.get("low_price")),
+        "previous_close": _number(message.get("prev_close_price")),
+        "change": message.get("ch"), "change_pct": message.get("chp"),
+        "source": "FYERS_DATA_SOCKET",
+    }
+    try:
+        last_qty = max(0, int(message.get("last_traded_qty") or 0))
+    except (TypeError, ValueError, OverflowError):
+        last_qty = 0
+    with _LOCK:
+        previous_trade = _last_trade_timestamp.get(symbol)
+        if previous_trade is not None and traded_at < previous_trade:
+            return False
+        _last_trade_timestamp[symbol] = traded_at
+        _quotes[symbol] = snapshot
+        if 0 <= received_at - traded_at <= 15:
+            _update_candles(symbol, ltp, volume, traded_at, last_qty)
+        _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()
+        _state["messages_received"] += 1
+        _state["symbols_seen"] = len(_quotes)
+    return True
+
+
+def quote_snapshot(symbol: str, *, max_age_seconds: float = 15.0):
+    with _LOCK:
+        if not _state.get("connected") or _state.get("recovery_required"):
+            return None
+        row = _quotes.get(symbol)
+        if not row:
+            return None
+        result = dict(row)
+    age = time.time() - result["received_at"]
+    if age < 0 or age > max_age_seconds:
+        return None
+    return result
+
+
+def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = True):
+    if minutes not in (1, 5, 15):
+        raise ValueError("Only local 1-minute, 5-minute and 15-minute candles are supported.")
+    with _LOCK:
+        rows = [dict(row) for row in _candles.get((symbol, minutes), {}).values()]
+    rows.sort(key=lambda row: row["timestamp"])
+    if completed_only:
+        now = int(time.time())
+        rows = [row for row in rows if row["timestamp"] + minutes * 60 <= now]
+        for row in rows:
+            row["complete"] = True
+    return rows
+
+
+def snapshot():
+    with _LOCK:
+        now = time.time()
+        symbol_health = {}
+        for symbol in _SYMBOLS:
+            quote = _quotes.get(symbol)
+            received_age = (now - quote["received_at"]) if quote else None
+            trade_age = (now - quote["last_trade_timestamp"]) if quote else None
+            frames = {}
+            for minutes in (1, 5, 15):
+                bars = sorted(_candles.get((symbol, minutes), {}).values(),
+                              key=lambda row: row["timestamp"])
+                completed = [bar for bar in bars if bar["timestamp"] + minutes * 60 <= now]
+                latest = completed[-1] if completed else None
+                frames[f"{minutes}m"] = {
+                    "candles": len(bars),
+                    "completed_candles": len(completed),
+                    "latest_completed_timestamp": latest["timestamp"] if latest else None,
+                    "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
+                    "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
+                }
+            symbol_health[symbol] = {
+                "quote_seen": bool(quote),
+                "quote_age_seconds": round(received_age, 1) if received_age is not None else None,
+                "last_trade_age_seconds": round(trade_age, 1) if trade_age is not None else None,
+                "quote_fresh": bool(received_age is not None and 0 <= received_age <= 15),
+                "last_trade_fresh": bool(trade_age is not None and 0 <= trade_age <= 15),
+                "candles": frames,
+            }
+        return {
+            **_state,
+            "symbols_seen": len(_quotes),
+            "fresh_symbols": sum(1 for item in symbol_health.values() if item["quote_fresh"]),
+            "symbol_health": symbol_health,
+            "local_1m_candle_symbols": sum(1 for key in _candles if key[1] == 1),
+            "local_5m_candle_symbols": sum(1 for key in _candles if key[1] == 5),
+            "local_15m_candle_symbols": sum(1 for key in _candles if key[1] == 15),
+            "symbols_with_local_candles": sorted({key[0] for key in _candles}),
+            "rest_fallback_enabled": True,
+            "note": "Per-symbol feed freshness and candle coverage are diagnostics. Gaps or invalid volume baselines never authorize entries.",
+        }
+
+
+def _recover_history_after_connect():
+    """Backfill candle history once after connect/reconnect before trusting local bars."""
+    if not _recovery_lock.acquire(blocking=False):
+        return
+    try:
+        from services.fyers_history import fetch_history
+        today = datetime.now(_IST).date()
+        now_epoch = time.time()
+        for symbol in _SYMBOLS:
+            if _recovery_cancel.is_set():
+                return
+            resolutions = ("5",) if symbol == "NSE:INDIAVIX-INDEX" else ("5", "15")
+            for resolution in resolutions:
+                if _recovery_cancel.is_set():
+                    return
+                rows = fetch_history(symbol, resolution, 20 if resolution == "5" else 30, use_cache=False)
+                minutes = int(resolution)
+                interval = minutes * 60
+                key = (symbol, minutes)
+                with _LOCK:
+                    current = _candles.setdefault(key, {})
+                    for row in rows:
+                        stamp = int(row["timestamp"])
+                        if stamp in current and current[stamp].get("ticks", 0) > 0:
+                            continue
+                        complete = stamp + interval <= now_epoch
+                        local_day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date()
+                        current[stamp] = {
+                            "timestamp": stamp, "open": float(row["open"]),
+                            "high": float(row["high"]), "low": float(row["low"]),
+                            "close": float(row["close"]), "volume": float(row["volume"]),
+                            "ticks": 0, "complete": complete,
+                            "contiguous_from_previous": True,
+                            "volume_baseline_valid": complete,
+                            "volume_source": "FYERS_HISTORY_BACKFILL",
+                        }
+                    if len(current) > 1200:
+                        for old in sorted(current)[:-1000]:
+                            current.pop(old, None)
+        # The active bar at the point of recovery cannot be trusted for volume:
+        # its missing interval must not be guessed. New bars become valid after
+        # the cumulative-volume baseline is established by the first live tick.
+        with _LOCK:
+            if not _state.get("connected") or _recovery_cancel.is_set():
+                return
+            for symbol, quote in _quotes.items():
+                received = quote.get("received_at", 0)
+                traded_at = quote.get("last_trade_timestamp")
+                traded_day = (datetime.fromtimestamp(traded_at, timezone.utc).astimezone(_IST).date()
+                              if traded_at else None)
+                if 0 <= time.time() - received <= 15 and traded_day == today:
+                    _last_day_volume[symbol] = int(quote.get("volume") or 0)
+                    _last_volume_date[symbol] = today.isoformat()
+            for (symbol, minutes), rows in _candles.items():
+                for stamp, bar in rows.items():
+                    local_day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date()
+                    if local_day == today and stamp + minutes * 60 > now_epoch:
+                        bar["volume_baseline_valid"] = False
+            _state.update(status="CONNECTED", connected=True, recovery_required=False,
+                          reconnect_gap_detected=False, last_error=None,
+                          history_backfill_completed_at=datetime.now(timezone.utc).isoformat())
+    except Exception as exc:
+        if not _recovery_cancel.is_set():
+            with _LOCK:
+                still_connected = bool(_state.get("connected"))
+                _state.update(status="DEGRADED" if still_connected else "DISCONNECTED",
+                              recovery_required=True, last_error=type(exc).__name__)
+            _logger.warning("FYERS candle backfill did not complete (%s).", type(exc).__name__)
+    finally:
+        _recovery_lock.release()
+
+
+def _on_message(message):
+    try:
+        handle_message(message)
+    except Exception:
+        _logger.error("FYERS Data Socket message normalization failed.")
+
+
+def _on_error(message):
+    # Never log provider payloads; they may contain sensitive connection details.
+    _logger.warning("FYERS Data Socket reported an error (%s).", type(message).__name__)
+    with _LOCK:
+        _state.update(status="DEGRADED", connected=False, recovery_required=True,
+                      reconnect_gap_detected=True, last_error=type(message).__name__)
+
+
+def _on_close(message):
+    with _LOCK:
+        _state.update(status="DISCONNECTED", connected=False, reconnect_gap_detected=True, recovery_required=True)
+    _logger.warning("FYERS Data Socket closed.")
+
+
+def start_fyers_data_socket():
+    """Start one SDK-managed socket thread after OAuth has supplied a token."""
+    global _socket, _thread
+    with _LOCK:
+        if _thread and _thread.is_alive():
+            return snapshot()
+    from services.fyers_connection import get_fyers_socket_access_token
+    token = get_fyers_socket_access_token()
+    if not token:
+        with _LOCK:
+            _state.update(status="WAITING_FOR_FYERS_AUTH", connected=False)
+        return snapshot()
+    try:
+        from fyers_apiv3.FyersWebsocket import data_ws
+
+        def on_connect():
+            with _LOCK:
+                _state.update(status="BOOTSTRAPPING", connected=True, recovery_required=True,
+                              last_error=None)
+            socket.subscribe(symbols=list(_SYMBOLS), data_type="SymbolUpdate")
+            threading.Thread(target=_recover_history_after_connect,
+                name="TradingPartnerFyersHistoryBackfill", daemon=True).start()
+            socket.keep_running()
+
+        socket = data_ws.FyersDataSocket(
+            access_token=token, log_path="", litemode=False,
+            write_to_file=False, reconnect=True, reconnect_retry=10,
+            on_connect=on_connect, on_close=_on_close,
+            on_error=_on_error, on_message=_on_message,
+        )
+        def run():
+            try:
+                socket.connect()
+            except Exception as exc:
+                with _LOCK:
+                    _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
+                _logger.error("FYERS Data Socket connection failed (%s).", type(exc).__name__)
+        worker = threading.Thread(target=run, name="TradingPartnerFyersDataSocket", daemon=True)
+        _recovery_cancel.clear()
+        with _LOCK:
+            _socket = socket
+            _thread = worker
+            _state.update(status="CONNECTING", connected=False, started_at=datetime.now(timezone.utc).isoformat())
+        worker.start()
+    except Exception as exc:
+        with _LOCK:
+            _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
+        _logger.error("FYERS Data Socket initialization failed (%s).", type(exc).__name__)
+    return snapshot()
+
+
+def stop_fyers_data_socket():
+    global _socket, _thread
+    _recovery_cancel.set()
+    with _LOCK:
+        socket, worker = _socket, _thread
+        _socket = None
+        _thread = None
+        _quotes.clear()
+        _candles.clear()
+        _last_day_volume.clear()
+        _last_volume_date.clear()
+        _last_trade_timestamp.clear()
+        _state.update(status="STOPPED", connected=False, symbols_seen=0,
+                      reconnect_gap_detected=False, recovery_required=False)
+    if socket is not None:
+        try:
+            socket.close_connection()
+        except Exception:
+            _logger.warning("FYERS Data Socket close request failed.")
+    if worker and worker.is_alive():
+        worker.join(timeout=3)
