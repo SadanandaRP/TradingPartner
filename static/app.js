@@ -148,7 +148,7 @@ async function refreshAll(){
 $('refresh-button').addEventListener('click',refreshAll);
 $('fyers-connect').addEventListener('click',()=>{});
 const freezeButton=$('freeze-button');
-async function initial(){navigate('overview');await refreshAll();setInterval(()=>{if(!document.hidden)refreshAll()},30000)}
+async function initial(){navigate('overview');await refreshAll();setInterval(()=>{if(!document.hidden)refreshAll()},60000)}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAll()});
 initial();
 })();
