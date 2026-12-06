@@ -397,13 +397,20 @@ def stop_fyers_data_socket():
         socket, worker = _socket, _thread
         _socket = None
         _thread = None
-        _quotes.clear()
-        _candles.clear()
-        _last_day_volume.clear()
-        _last_volume_date.clear()
-        _last_trade_timestamp.clear()
-        _state.update(status="STOPPED", connected=False, symbols_seen=0,
-                      reconnect_gap_detected=False, recovery_required=False)
+        if acquired:
+            _quotes.clear()
+            _candles.clear()
+            _last_day_volume.clear()
+            _last_volume_date.clear()
+            _last_trade_timestamp.clear()
+            _state.update(status="STOPPED", connected=False, symbols_seen=0,
+                          reconnect_gap_detected=False, recovery_required=False)
+        else:
+            # Best-effort scalar status only; leave shared collections for the
+            # callback holding the lock rather than mutating them concurrently.
+            _state["status"] = "STOPPED"
+            _state["connected"] = False
+            _state["recovery_required"] = False
     finally:
         if acquired:
             _LOCK.release()
