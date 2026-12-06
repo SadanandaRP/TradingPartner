@@ -110,3 +110,19 @@ def test_guardian_requests_verified_depth_only_when_exit_condition_triggers(tmp_
     actions = guardian.manage_strategy_positions({"NSE:AAA-EQ": quote})
     assert calls == [(position["position_id"], "AUTO_STOP")]
     assert actions[0]["action"] == "CLOSED"
+
+
+def test_guardian_worker_lifecycle_is_visible_and_stoppable():
+    from services import paper_guardian_worker as worker
+
+    before = worker.snapshot()
+    assert before["live_orders_enabled"] is False
+    started = worker.start_guardian_worker()
+    assert started["thread_alive"] is True
+    running = worker.snapshot()
+    assert running["status"] in {"RUNNING", "STOPPED"}
+    assert "last_heartbeat_at" in running
+    stopped = worker.stop_guardian_worker()
+    assert stopped["thread_alive"] is False
+    assert stopped["status"] == "STOPPED"
+    assert stopped["live_orders_enabled"] is False
