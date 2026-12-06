@@ -29,11 +29,12 @@ async function api(path,options={}){
  try{
   const r=await fetch('/api'+path,{headers:{'Content-Type':'application/json'},...fetchOptions,signal:controller.signal,cache:'no-store'});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok){const detail=d.detail;const message=typeof detail==='string'?detail:Array.isArray(detail)?detail.map(x=>x.msg||x.message||'Request validation failed').join('; '):'Request failed ('+r.status+')';throw Error(message||'Request failed ('+r.status+')')}
+  if(!r.ok){throw Error('SERVICE_HTTP_'+r.status)}
   return d;
  }catch(e){
-  if(e.name==='AbortError')throw Error('Request timed out after '+Math.round(timeoutMs/1000)+' seconds');
-  throw e;
+  if(e.name==='AbortError')throw Error('REQUEST_TIMEOUT');
+  if(e instanceof TypeError)throw Error('SERVICE_UNREACHABLE');
+  throw Error('SERVICE_UNAVAILABLE');
  }finally{clearTimeout(timer)}
 }
 function toast(message){const el=$('#toast');el.textContent=message;el.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.style.display='none',3500)}
@@ -175,18 +176,19 @@ function renderAnalytics(d){
  const excluded=d.excluded_trades||[];
  $('#excluded-trades-body').innerHTML=excluded.length?excluded.slice().reverse().map(t=>'<tr><td>'+esc(t.position_id)+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.trade_class||'MANUAL / LEGACY')+'</td><td>'+esc(t.closed_at||'—')+'</td><td><span class="'+(t.outcome==='WIN'?'positive':t.outcome==='LOSS'?'negative':'')+'">'+esc(t.outcome)+'</span></td><td class="'+(t.net_pnl>=0?'positive':'negative')+'">'+money(t.net_pnl)+'</td><td>'+esc(t.exit_reason)+'</td></tr>').join(''):'<tr><td colspan="8">No excluded closed trades. All closed ledger records remain available in the audit export.</td></tr>';
 }
-async function loadAnalytics(){try{renderAnalytics(await api('/analytics'))}catch(e){$('#analytics-notice').textContent='Analytics unavailable: '+e.message}}
+async function loadAnalytics(){try{renderAnalytics(await api('/analytics'))}catch(e){$('#analytics-notice').textContent='Analytics are temporarily unavailable. Please refresh shortly.'}}
 
 
 function renderHealth(h){
- const labels={status:'Application status',worker_status:'Background workers'};
- const rows=[];
- for(const [key,value] of Object.entries(h||{})){
-  if(['clock_sync_status','risk_model_status','release_status'].includes(key)||value===null||value===undefined||typeof value==='object')continue;
-  const label=labels[key]||key.replaceAll('_',' ').replace(/\\b\\w/g,c=>c.toUpperCase());
-  rows.push('<div class="health-item"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>');
- }
- $('#health-detail').innerHTML=rows.join('')||'<p class="muted">Worker health details are not available.</p>';
+ const fields=[
+  ['status','Application'],
+  ['worker_status','Background workers']
+ ];
+ const rows=fields.filter(([key])=>h&&h[key]!==undefined&&h[key]!==null).map(([key,label])=>{
+  const value=humanizeStatus(h[key]);
+  return '<div class="health-item"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>';
+ });
+ $('#health-detail').innerHTML=rows.join('')||'<p class="muted">Service checks are available in the status cards above.</p>';
 }
 async function loadExperiments(){const xs=await api('/experiments');$('#experiments').innerHTML=xs.map(x=>'<div class="experiment"><b>'+esc(x.experiment_id)+'</b> · '+esc(x.status)+'<br>'+esc(x.hypothesis)+'</div>').join('')||'<p class="muted">No research proposals registered.</p>'}
 async function loadGates(){const r=await api('/release-gates');$('#gates').innerHTML=r.gates.map(g=>'<div class="gate"><span>'+esc(String(g.gate).padStart(2,'0'))+' · '+esc(g.name)+'</span><b>'+esc(g.status)+'</b></div>').join('')}
@@ -266,18 +268,18 @@ async function load(dashboardData=null){
   await Promise.all([loadGates(),loadAnalytics()]);
   updateTerminalState('ready','Dashboard data received · FYERS values remain subject to freshness checks');
  }catch(e){
-  updateTerminalState('error','Dashboard refresh failed · '+(e.message||'Request failed'));
-  const message='Dashboard refresh failed: '+esc(e.message||'Request failed');
+  updateTerminalState('error','Dashboard data is temporarily unavailable');
+  const message='Dashboard data is temporarily unavailable. Please refresh shortly.';
   const host=$('#quotes');
   if(host&&!dashboardSnapshotCache)host.innerHTML='<tr data-market-row="true"><td colspan="7">'+message+'</td></tr>';
   const riskHost=$('#risk-posture');if(riskHost&&!dashboardSnapshotCache)riskHost.innerHTML='<p class="muted">'+message+'</p>';
   $('#gold-alerts').innerHTML='<div class="dashboard-alert warning"><b>WARNING</b><span>Core dashboard data could not be loaded</span><small>'+message+'</small></div>';
-  toast('Dashboard refresh failed: '+(e.message||'Request failed'));
+  toast('Dashboard data unavailable. Please try refreshing.');
  }
 }
 
 // Strategy experiments were removed from the dashboard; do not bind handlers to absent elements.
-$('#kill').onclick=async()=>{if(confirm('Freeze new entries? This action is recorded in the local audit journal.'))try{await api('/kill-switch',{method:'POST'});toast('Entry freeze enabled. Reset is intentionally unavailable.')}catch(e){toast(e.message)}};
+$('#kill').onclick=async()=>{if(confirm('Freeze new entries? This action is recorded in the local audit journal.'))try{await api('/kill-switch',{method:'POST'});toast('Entry freeze enabled. Reset is intentionally unavailable.')}catch(e){toast('Action could not be completed. Please check service status.')}};
 async function loadFyers(){
  try{
   const response=await fetch('/api/fyers/status',{cache:'no-store'});
@@ -287,7 +289,7 @@ async function loadFyers(){
   const botFyers=document.querySelector('#bot-fyers-state');if(botFyers){botFyers.textContent=label;botFyers.className=s.connected?'positive':'negative';}
   $('#fyers-status').textContent=label+(s.token_expires_at?' · expires '+new Date(s.token_expires_at).toLocaleString():'');
   $('#fyers-status').className=s.connected?'positive':'negative';
-  const detail=[s.next_action,s.last_error].filter(Boolean).join(' · ');
+  const detail='Connection status and read-only feed health';
   const host=$('#fyers-status');
   if(host)host.title=detail||'FYERS connection status';
   const guidance=$('#fyers-guidance');
@@ -298,7 +300,7 @@ async function loadFyers(){
   const feedSymbols=Object.entries(socket.symbol_health||{}),equityRows=feedSymbols.filter(([symbol])=>!symbol.endsWith('-INDEX')),indexRows=feedSymbols.filter(([symbol])=>symbol.endsWith('-INDEX'));
   const equityExpected=equityRows.length||Math.max(0,expected-2),equityFresh=equityRows.filter(([,item])=>item.quote_fresh).length,indexFresh=indexRows.filter(([,item])=>item.quote_fresh).length;
   const socketSummary='Data Socket '+equityFresh+'/'+equityExpected+' equities · '+indexFresh+'/'+(indexRows.length||2)+' indices fresh · local candles 1m/5m/15m '+(socket.local_1m_candle_symbols??0)+'/'+(socket.local_5m_candle_symbols??0)+'/'+(socket.local_15m_candle_symbols??0)+recovery;
-  if(guidance)guidance.textContent=s.connected?'Authenticated in this server process. '+socketSummary:(s.next_action||'Use Connect FYERS to authorize read-only access.')+(s.last_error?' · '+s.last_error:'');
+  if(guidance)guidance.textContent=s.connected?'Authenticated in this server process. '+socketSummary:(s.connected?'Read-only market data connection is active.':'Use Connect FYERS to authorize read-only market data access.');
   const healthHost=$('#fyers-stream-health');
   if(healthHost){
     const rows=Object.entries(socket.symbol_health||{}).map(([symbol,item])=>{
@@ -311,7 +313,7 @@ async function loadFyers(){
    }
    return !!s.connected;
  }catch(e){
-  $('#fyers-status').textContent='STATUS UNAVAILABLE · '+e.message;
+  $('#fyers-status').textContent='STATUS UNAVAILABLE';
   $('#fyers-status').className='negative';
   return false;
  }
@@ -340,7 +342,7 @@ function renderGoldSnapshot(g,d,gatesData){
  }
  const topFyers=$('#top-fyers'),topClock=$('#top-clock');
  if(topFyers){topFyers.textContent='FYERS · '+humanizeStatus(cards[0][1]);topFyers.className='top-status-pill '+(cards[0][1]==='HEALTHY'?'safe':cards[0][1]==='DISCONNECTED'?'danger':'warning');topFyers.title='Raw data status: '+cards[0][1]+' · '+cards[0][2]}
- if(topClock){topClock.textContent='CLOCK · '+humanizeStatus(h.clock_sync_status||'NOT VERIFIED')+(h.clock_health?.max_absolute_offset_ms==null?'':' · LOCAL OFFSET '+Number(h.clock_health.max_absolute_offset_ms).toFixed(1)+' ms');topClock.className='top-status-pill '+(h.clock_sync_status==='VALID'?'safe':'warning');topClock.title='Raw clock status: '+(h.clock_sync_status||'NOT VERIFIED')+' · '+cards[1][2]}
+ if(topClock){topClock.textContent='CLOCK · '+humanizeStatus(h.clock_sync_status||'NOT VERIFIED')+(h.clock_health?.max_absolute_offset_ms==null?'':' · LOCAL OFFSET '+Number(h.clock_health.max_absolute_offset_ms).toFixed(1)+' ms');topClock.className='top-status-pill '+(h.clock_sync_status==='VALID'?'safe':'warning');topClock.title='Clock synchronization health'}
  const metrics=[
   ['Open stop risk',money(risk.active_stop_risk)],
   ['Losing trades today',risk.losing_trades_today??'UNKNOWN']
@@ -365,7 +367,7 @@ async function loadGoldDashboard(){
   const [g,d,gd]=await Promise.all([api('/dashboard/gold'),fetchDashboardSnapshot(),api('/release-gates')]);
   renderGoldSnapshot(g,d,gd);
  }catch(e){
-  const message='Dashboard data unavailable: '+esc(e.message||'Request failed');
+  const message='Dashboard data is temporarily unavailable. Please refresh shortly.';
   $('#gold-status').innerHTML='<div class="gold-status-card"><span>Dashboard services</span><b class="bad">UNAVAILABLE</b><small>'+message+'</small></div>';
   $('#risk-posture').innerHTML='<p class="muted">'+message+'</p>';
   $('#gold-alerts').innerHTML='<div class="dashboard-alert warning"><b>WARNING</b><span>Dashboard snapshot could not be loaded</span><small>'+message+'</small></div>';
@@ -400,7 +402,7 @@ async function loadAutomaticResearchStatus(){
  if(researchStatusInFlight)return;
  researchStatusInFlight=true;
  try{renderAutomaticResearch(await api('/strategy/scan/research/status'))}
- catch(e){$('#opportunity-summary').textContent='Automatic scanner status unavailable: '+e.message}
+ catch(e){$('#opportunity-summary').textContent='Scanner status temporarily unavailable'}
  finally{researchStatusInFlight=false}
 }
 
@@ -440,7 +442,7 @@ if(fyersCallback==='connected'){
  loadFyers().then(async connected=>{
   if(connected){
    try{const snapshot=await fetchDashboardSnapshot({force:true});await load(snapshot);toast('FYERS connected. Read-only quote pipeline refreshed.');}
-   catch(e){toast('FYERS login succeeded, but quote verification failed: '+e.message);}
+   catch(e){toast('FYERS connected, but quote verification is temporarily unavailable.');}
   }else toast('FYERS callback returned, but the server reports no active connection. Check connection status.');
  });
  window.history.replaceState({},document.title,window.location.pathname+window.location.hash);
@@ -461,7 +463,7 @@ async function refreshMarketWatch(){
  }catch(e){
   const host=$('#quotes');
   if(host){
-   const message='Market refresh delayed: '+e.message;
+   const message='Market refresh delayed. Please try again shortly.';
    const oldError=host.querySelector('tr[data-refresh-error]');
    if(oldError)oldError.querySelector('td').textContent=message;
    else host.insertAdjacentHTML('beforeend','<tr data-refresh-error="true"><td colspan="7">'+esc(message)+'</td></tr>');
