@@ -513,6 +513,26 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
     rows = quotes or []
     valid = sum(1 for row in rows if row.get("quote_valid"))
     entry_eligible = sum(1 for row in rows if row.get("entry_eligible"))
+    # Separate a returned LTP snapshot from full trade-grade quote/depth validation.
+    def positive_price(value):
+        try:
+            number = float(value)
+            return math.isfinite(number) and number > 0
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    quote_snapshot_rows = sum(1 for row in rows if positive_price(row.get("ltp")))
+    quotes_api_two_sided = sum(
+        1 for row in rows
+        if positive_price(row.get("bid")) and positive_price(row.get("ask"))
+        and float(row.get("ask")) >= float(row.get("bid"))
+    )
+    depth_valid = sum(1 for row in rows if row.get("depth_valid"))
+    depth_fresh = sum(1 for row in rows if row.get("depth_fresh"))
+    depth_status_counts = {
+        status: sum(1 for row in rows if str(row.get("depth_status", "")).upper() == status)
+        for status in ("NOT_CHECKED", "UNAVAILABLE", "STALE", "VALID")
+    }
     per_symbol = [{
         "symbol": row.get("symbol"), "fyers_symbol": row.get("fyers_symbol"),
         "status": "VALID" if row.get("quote_valid") else "INVALID",
@@ -542,6 +562,13 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
         "symbols_expected": len(expected), "symbols_received": len(rows),
         "missing_symbols": list(dict.fromkeys(missing)),
         "valid_two_sided_quotes": valid,
+        "quote_snapshot_rows_with_ltp": quote_snapshot_rows,
+        "quotes_api_two_sided_rows": quotes_api_two_sided,
+        "depth_valid_symbols": depth_valid,
+        "depth_fresh_symbols": depth_fresh,
+        "depth_pending_symbols": depth_status_counts["NOT_CHECKED"],
+        "depth_unavailable_symbols": depth_status_counts["UNAVAILABLE"],
+        "depth_stale_symbols": depth_status_counts["STALE"],
         "entry_eligible_symbols": entry_eligible,
         "invalid_or_stale_symbols": len(rows) - valid,
         "max_quote_age_seconds": MAX_QUOTE_AGE_SECONDS,
