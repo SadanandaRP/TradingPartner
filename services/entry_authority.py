@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from core.database import connect
 from monitoring.data_quality import assess_quality
 from recovery.kill_switch import entries_blocked
+import os
+from pathlib import Path
 
 BLOCKING_RISK={"CALIBRATION_FAILURE","STALE","REQUIRES_REVIEW","DEGRADED"}
 BLOCKING_HEALTH={"DEGRADED","SUSPENDED","REVIEW_REQUIRED"}
@@ -44,6 +46,14 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         instrument_valid=instrument_valid,candles_complete=candles_complete,candles_required=candles_required)
     with connect() as db:
         frozen=entries_blocked(db)
+        # Signed evidence is checked on every final authorization attempt.
+        # It is necessary but not sufficient: the portfolio FHS engine and
+        # independent release path are not yet connected.
+        from risk.calibration_registry import get_active_evidence
+        evidence_root = Path(os.getenv("RISK_CALIBRATION_EVIDENCE_ROOT", "data/risk_evidence"))
+        calibration_evidence = get_active_evidence(
+            db, evidence_root=evidence_root if evidence_root.is_dir() else None
+        )
     # Recheck the exchange calendar and entry window at the final authorization
     # point: a scan can finish after its original entry window has closed.
     from services.market_session import market_session_status
@@ -80,10 +90,16 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         "strategy_health":{"status":strategy_health,"passed":(entry_kind=="MANUAL" and health_entries_allowed) or (strategy_health=="HEALTHY" and health_entries_allowed),
             "reason":None if strategy_health=="HEALTHY" and health_entries_allowed else
                 (health_decision or {}).get("reason","NO_VERIFIED_HEALTH_AUTHORIZATION")},
+        "calibration_evidence":{"status":calibration_evidence.get("status", "INSUFFICIENT_DATA"),
+            "passed":calibration_evidence.get("valid") is True,
+            "evidence_id":calibration_evidence.get("evidence_id"),
+            "evidence_hash":calibration_evidence.get("evidence_hash"),
+            "reviewer_id":calibration_evidence.get("reviewer_id"),
+            "reason":calibration_evidence.get("reason")},
         "risk_model":{"status":verified_risk_status,
             "caller_reported_status":risk_model_status,
             "passed":False,"exposure_increase_allowed":False,
-            "reason":risk_status_reason},
+            "reason":risk_status_reason + ";PORTFOLIO_RISK_ENGINE_NOT_CONNECTED_TO_APPROVED_CALIBRATION"},
         "exchange_session":{"status":session.get("status"),"session_date":session.get("session_date"),"passed":session_ok,
             "reason":None if session_ok else session.get("reason","ENTRY_WINDOW_OR_CALENDAR_NOT_VALID")},
         "clock_sync":{"status":clock.get("status"),"passed":clock_ok,
