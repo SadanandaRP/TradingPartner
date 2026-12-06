@@ -118,7 +118,8 @@ def fyers_status():
                 "Open Connect FYERS and authorize the app" if credentials_configured and sdk_installed
                 else "Add FYERS_APP_ID and FYERS_APP_SECRET to local .env" if not credentials_configured
                 else "Install requirements.txt in the active virtual environment"
-            ) if not connected else "Refresh read-only quotes to verify market-data access",
+            ) if not connected else "FYERS read-only market data connected",
+            "data_socket": __import__("services.fyers_data_socket", fromlist=["snapshot"]).snapshot(),
         }
 
 
@@ -205,6 +206,12 @@ def fyers_callback(
             _token_expires_at = _next_token_expiry(issued_at_ist)
             _token_expiry_monotonic = time.monotonic() + (_token_expires_at - issued_at_ist).total_seconds()
             _last_error = None
+        # Optional read-only streaming channel; OAuth must remain successful if it is unavailable.
+        try:
+            from services.fyers_data_socket import start_fyers_data_socket
+            start_fyers_data_socket()
+        except Exception:
+            pass
         return RedirectResponse(url="/dashboard?fyers=connected", status_code=303)
     except Exception as exc:
         with _lock:
@@ -249,3 +256,13 @@ def get_fyers_client():
     _expire_token_if_needed()
     with _lock:
         return _fyers_client
+
+ 
+def get_fyers_socket_access_token() -> str | None:
+    """Return the SDK-required app-id:token pair internally; never expose it via HTTP."""
+    _expire_token_if_needed()
+    with _lock:
+        if not _access_token or not _fyers_client:
+            return None
+        app_id = os.getenv("FYERS_APP_ID", "").strip()
+        return f"{app_id}:{_access_token}" if app_id else None
