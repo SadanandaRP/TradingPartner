@@ -15,7 +15,6 @@
     <a href="#markets"><span>◫</span> Markets & scanner</a>
     <a href="#portfolio"><span>◈</span> Portfolio</a>
     <a href="#analytics"><span>▥</span> Strategy analytics</a>
-    <a href="#execution"><span>⇄</span> Paper execution</a>
     <a href="#live-monitor"><span>⌁</span> Open trade monitor</a>
     <a href="#research"><span>⌘</span> Research lab</a>
   </nav>
@@ -59,7 +58,7 @@
     <div id="gold-events" class="gold-events"><p class="muted">Loading recent activity…</p></div>
   </div>
   <div class="dashboard-block opportunity-card">
-    <div class="section-heading compact-heading"><div><div class="eyebrow">RESEARCH ONLY</div><h2>Opportunity scanner</h2><p class="muted">Shows only validated FYERS strategy opportunities from the latest scan. Rejected symbols remain in the audit journal. Research only; no orders or positions are created.</p></div><span class="status-chip">AUTOMATIC · RESEARCH ONLY</span></div>
+    <div class="section-heading compact-heading"><div><div class="eyebrow">AUTOMATIC PAPER EXECUTION</div><h2>Opportunity scanner</h2><p class="muted">Automatically scans FYERS data and creates simulated paper positions only when every independent entry, risk, market-data and safety gate passes. Rejections are recorded. No broker orders are sent.</p></div><span class="status-chip">AUTOMATIC · PAPER ONLY</span></div>
     <div id="opportunity-summary" class="analytics-notice">Scan not run. Results require an eligible NSE session and valid FYERS data.</div>
     <div class="table-wrap"><table><thead><tr><th>SYMBOL</th><th>STATUS</th><th>SIDE</th><th>SCORE</th><th>REASON / EVIDENCE</th></tr></thead><tbody id="opportunity-rows"><tr><td colspan="5">No scan results yet.</td></tr></tbody></table></div>
   </div>
@@ -98,12 +97,6 @@
 <h3>Excluded closed trades · audit visibility</h3><p class="muted">These trades remain in the paper ledger and audit exports but are excluded from strategy attribution metrics.</p><div class="table-wrap analytics-trades"><table><thead><tr><th>POSITION</th><th>SYMBOL</th><th>DIRECTION</th><th>CLASSIFICATION</th><th>CLOSED AT</th><th>RESULT</th><th>NET P&amp;L</th><th>EXIT REASON</th></tr></thead><tbody id="excluded-trades-body"><tr><td colspan="8">Waiting for audit records…</td></tr></tbody></table></div>
 <p class="chart-footnote">Attribution is available only for strategy entries that persisted module scores. Existing legacy/manual trades may not have module evidence. Correlation is descriptive, not proof that a module caused a win or loss. Sample sizes are shown to prevent over-interpreting small datasets.</p>
 </section>
-<section id="execution" class="section panel">
-<div class="section-heading"><div><div class="eyebrow">SIMULATED EXECUTION</div><h2>Paper trading blotter</h2></div><span class="status-chip">MAX 2 OPEN SLOTS</span></div>
-<div class="trade-form"><label>Instrument<select id="symbol"></select></label><label>Direction<select id="side"><option value="LONG">BUY / LONG</option><option value="SHORT">SELL / SHORT</option></select></label><label>Quantity<input id="qty" type="number" min="1" max="1000" value="1"></label><label>Stop loss<input id="stop" type="number" step=".05" placeholder="Stop price"></label><label>Target<input id="target" type="number" step=".05" placeholder="Target price"></label><button id="enter">Record paper trade</button></div>
-<p class="muted">Complete paper ledger: open, closed, manual, strategy, legacy and test/demo records. Exclusion from strategy metrics never hides a ledger row.</p><div class="table-wrap"><table><thead><tr><th>POSITION ID</th><th>SYMBOL</th><th>SIDE</th><th>QTY</th><th>ENTRY</th><th>STOP</th><th>TARGET</th><th>STATUS</th><th>CLOSED AT</th><th>ACTION</th></tr></thead><tbody id="positions-body"><tr><td colspan="10">No positions loaded.</td></tr></tbody></table></div>
-</section>
-
 <section id="live-monitor" class="section panel">
 <div class="section-heading"><div><div class="eyebrow">OPEN POSITION INTELLIGENCE</div><h2>Open trades · Live monitor</h2><p class="muted">Auto-refreshes every 30 seconds · Local chart history resets when this page is reloaded.</p></div><div class="monitor-actions"><span id="monitor-source" class="status-chip amber">FYERS · READ-ONLY</span><span id="monitor-updated" class="subtle">Waiting for first update</span></div></div>
 <div id="trade-monitor-summary" class="monitor-summary"><div><span>Open trades</span><b>0</b></div><div><span>Unrealized net P&amp;L</span><b>₹0.00</b></div><div><span>Estimated exit costs</span><b>—</b></div><div><span>Feed</span><b>FYERS</b></div></div>
