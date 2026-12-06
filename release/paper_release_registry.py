@@ -122,10 +122,10 @@ def _validate_artifacts(evidence: dict, evidence_root: str | Path) -> list[dict]
         if not isinstance(item, dict):
             raise ValueError("artifact entries must be objects")
         name, relative, expected = item.get("name"), item.get("relative_path"), item.get("sha256")
+        if not isinstance(name, str) or not name.strip() or not isinstance(relative, str) or not relative:
+            raise ValueError("artifact name and relative_path are required")
         if name in by_name:
             raise ValueError("duplicate release artifact name")
-        if not isinstance(name, str) or not isinstance(relative, str) or not relative:
-            raise ValueError("artifact name and relative_path are required")
         if Path(relative).is_absolute():
             raise ValueError("release artifact path must be relative")
         path = (root / relative).resolve(strict=True)
@@ -225,6 +225,11 @@ def revoke_release(conn, *, release_id: str, reviewer_id: str, revoked_at: str,
         raise KeyError(release_id)
     if conn.execute("SELECT 1 FROM paper_release_revocations WHERE release_id=?", (release_id,)).fetchone():
         raise ValueError("paper-release revocation is immutable")
+    release_row = conn.execute("SELECT submitted_by FROM paper_release_evidence WHERE release_id=?", (release_id,)).fetchone()
+    if release_row is None:
+        raise KeyError(release_id)
+    if not reviewer_id or reviewer_id.strip() == release_row["submitted_by"]:
+        raise ValueError("independent paper-release reviewer must differ from submitter")
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("revocation reason is required")
     _utc(revoked_at, "revoked_at")
