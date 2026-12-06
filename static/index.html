@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="TradingPartner paper-trading dashboard for read-only FYERS market data, portfolio monitoring, risk controls and audit evidence."><meta name="theme-color" content="#080d14">
 <title>TradingPartner | Paper Trading</title>
-<link rel="stylesheet" href="/static/styles.css?v=20261206-clean-dashboard-2">
+<link rel="stylesheet" href="/static/styles.css?v=20261206-priority-layout-1">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to dashboard</a>
@@ -13,21 +13,21 @@
   <div class="nav-label">WORKSPACE</div>
   <nav aria-label="Workspace">
     <a class="active" href="#overview"><span>▦</span> Dashboard</a>
-    <a href="#markets"><span>◫</span> Markets & scanner</a>
-    <a href="#portfolio"><span>◈</span> Portfolio</a>
-    <a href="#analytics"><span>▥</span> Strategy analytics</a>
-    <a href="#live-monitor"><span>⌁</span> Open trade monitor</a>
+    <a href="#markets"><span>◫</span> Market watch</a>
+    <a href="#portfolio"><span>◈</span> Capacity & controls</a>
+    <a href="#analytics"><span>▥</span> Performance</a>
+    <a href="#live-monitor"><span>⌁</span> Live positions</a>
     </nav>
   <div class="nav-label">GOVERNANCE</div>
   <nav aria-label="Governance">
-    <a href="#operations"><span>◉</span> Operations & health</a>
+    <a href="#operations"><span>◉</span> System health</a>
     <a href="#release"><span>▤</span> Release controls</a>
     <a href="#audit"><span>⇩</span> Audit & reports</a>
   </nav>
   <div class="sidebar-foot"><span class="avatar">OP</span><span>Local operator<small>Restricted session</small></span></div>
 </aside>
 <main id="main-content">
-<header class="topbar"><div><div class="eyebrow">YOUR TRADING WORKSPACE</div><h1>Dashboard</h1><p>A clear view of performance, positions and market conditions.</p></div><div class="top-actions"><span class="clock-label">NSE · INDIA</span><button id="kill" class="danger" type="button" aria-label="Freeze new paper-trading entries">Freeze new entries</button></div></header>
+<header class="topbar"><div><div class="eyebrow">YOUR TRADING WORKSPACE</div><h1>Dashboard</h1><p>Live paper positions, market opportunities and account safety at a glance.</p></div><div class="top-actions"><span class="clock-label">NSE · INDIA</span><button id="kill" class="danger" type="button" aria-label="Freeze new paper-trading entries">Freeze new entries</button></div></header>
 <div class="environment-banner"><div><b>Paper trading environment</b><p>This workspace uses FYERS market data for simulated trades. No orders are sent to the exchange.</p></div><span class="status-chip">SIMULATION ONLY</span></div>
 
 <section id="overview" class="section dashboard-home">
@@ -42,18 +42,17 @@
     <div class="section-heading compact-heading"><div><div class="eyebrow">SERVICE STATUS</div><h2>Connection overview</h2></div><span class="subtle">Auto-updates every 30 seconds</span></div>
     <div id="gold-status" class="gold-status-grid" aria-live="polite"><div class="gold-status-card"><span>FYERS data</span><b>Loading…</b></div><div class="gold-status-card"><span>Clock</span><b>Loading…</b></div><div class="gold-status-card"><span>Journal</span><b>Loading…</b></div><div class="gold-status-card"><span>Entry control</span><b>Loading…</b></div></div>
   </div>
-  <div class="dashboard-main-grid">
+  <div class="dashboard-main-grid priority-grid">
     <article class="dashboard-card"><div class="analytics-card-head"><b>Risk overview</b><span>Current paper account limits</span></div><div id="risk-posture" class="risk-posture"></div></article>
+    <article class="dashboard-card attention-card"><div class="analytics-card-head"><b>Needs attention</b><span>Important account and service notices</span></div><div id="gold-alerts" class="dashboard-alerts" aria-live="polite"><p class="muted">Checking system state…</p></div></article>
   </div>
-  <div class="dashboard-block">
-    <div class="analytics-card-head"><b>Needs attention</b><span>Important account and service notices</span></div>
-    <div id="gold-alerts" class="dashboard-alerts" aria-live="polite"><p class="muted">Checking system state…</p></div>
-  </div>
-  <div class="dashboard-block opportunity-card">
-    <div class="section-heading compact-heading"><div><div class="eyebrow">MARKET OPPORTUNITIES</div><h2>Scanner activity</h2><p class="muted">Potential paper-trade setups identified from FYERS market data. Every entry remains subject to risk and safety checks.</p></div><span class="status-chip">PAPER ONLY</span></div>
-    <div id="opportunity-summary" class="analytics-notice">Scan not run. Results require an eligible NSE session and valid FYERS data.</div>
-    <div class="table-wrap"><table><thead><tr><th>SYMBOL</th><th>STATUS</th><th>SIDE</th><th>SCORE</th><th>REASON / EVIDENCE</th></tr></thead><tbody id="opportunity-rows"><tr><td colspan="5">No scan results yet.</td></tr></tbody></table></div>
-  </div>
+
+</section>
+
+<section id="live-monitor" class="section panel">
+<div class="section-heading"><div><div class="eyebrow">POSITIONS</div><h2>Open position monitor</h2><p class="muted">1-minute FYERS candlesticks · chart refresh 5s / P&L refresh 30s · feed cache resets when the app restarts.</p></div><div class="monitor-actions"><span id="monitor-source" class="status-chip amber">FYERS · READ-ONLY</span><span id="monitor-updated" class="subtle">Waiting for first update</span></div></div>
+<div id="trade-monitor-summary" class="monitor-summary"><div><span>Open trades</span><b>0</b></div><div><span>Unrealized net P&amp;L</span><b>₹0.00</b></div><div><span>Estimated exit costs</span><b>—</b></div><div><span>Feed</span><b>FYERS</b></div></div>
+<div id="trade-charts" class="trade-chart-grid"><div class="empty-monitor">No open paper trades. Record a paper trade to see its price chart here.</div></div>
 </section>
 
 <section id="markets" class="section panel">
@@ -61,6 +60,16 @@
 <div class="market-summary"><div><span>Market regime</span><b id="regime">Loading…</b><small id="regime-reason">Waiting for regime service</small></div><div><span>Quote source</span><b>FYERS</b><small>Read-only market data</small></div><div><span>Data quality</span><b id="market-quality" class="negative">CHECKING</b><small>Live quote validation</small></div></div>
 <div class="table-wrap"><table><thead><tr><th>INSTRUMENT</th><th>LTP</th><th>BID</th><th>ASK</th><th>SPREAD %</th><th>RESEARCH SCORE</th><th>QUOTE QUALITY / ENTRY</th></tr></thead><tbody id="quotes"><tr><td colspan="7">Loading market watch…</td></tr></tbody></table></div>
 </section>
+
+<div class="dashboard-block opportunity-card">
+  <div class="section-heading compact-heading"><div><div class="eyebrow">MARKET OPPORTUNITIES</div><h2>Scanner activity</h2><p class="muted">Potential paper-trade setups identified from FYERS market data. Every entry remains subject to risk and safety checks.</p></div><span class="status-chip">PAPER ONLY</span></div>
+  <div id="opportunity-summary" class="analytics-notice">Scan not run. Results require an eligible NSE session and valid FYERS data.</div>
+  <div class="table-wrap"><table><thead><tr><th>SYMBOL</th><th>STATUS</th><th>SIDE</th><th>SCORE</th><th>REASON / EVIDENCE</th></tr></thead><tbody id="opportunity-rows"><tr><td colspan="5">No scan results yet.</td></tr></tbody></table></div>
+</div>
+
+
+
+
 
 <section id="portfolio" class="section two-col">
 <article class="panel"><div class="section-heading"><div><div class="eyebrow">PORTFOLIO</div><h2>Position capacity</h2></div><span class="status-chip">PAPER</span></div>
@@ -89,11 +98,7 @@
 <h3>Excluded closed trades · audit visibility</h3><p class="muted">These trades remain in the paper ledger and audit exports but are excluded from strategy attribution metrics.</p><div class="table-wrap analytics-trades"><table><thead><tr><th>POSITION</th><th>SYMBOL</th><th>DIRECTION</th><th>CLASSIFICATION</th><th>CLOSED AT</th><th>RESULT</th><th>NET P&amp;L</th><th>EXIT REASON</th></tr></thead><tbody id="excluded-trades-body"><tr><td colspan="8">Waiting for audit records…</td></tr></tbody></table></div>
 <p class="chart-footnote">Attribution is available only for strategy entries that persisted module scores. Existing legacy/manual trades may not have module evidence. Correlation is descriptive, not proof that a module caused a win or loss. Sample sizes are shown to prevent over-interpreting small datasets.</p>
 </section>
-<section id="live-monitor" class="section panel">
-<div class="section-heading"><div><div class="eyebrow">POSITIONS</div><h2>Open position monitor</h2><p class="muted">1-minute FYERS candlesticks · chart refresh 5s / P&L refresh 30s · feed cache resets when the app restarts.</p></div><div class="monitor-actions"><span id="monitor-source" class="status-chip amber">FYERS · READ-ONLY</span><span id="monitor-updated" class="subtle">Waiting for first update</span></div></div>
-<div id="trade-monitor-summary" class="monitor-summary"><div><span>Open trades</span><b>0</b></div><div><span>Unrealized net P&amp;L</span><b>₹0.00</b></div><div><span>Estimated exit costs</span><b>—</b></div><div><span>Feed</span><b>FYERS</b></div></div>
-<div id="trade-charts" class="trade-chart-grid"><div class="empty-monitor">No open paper trades. Record a paper trade to see its price chart here.</div></div>
-</section>
+
 
 <section id="operations" class="section two-col">
 <article class="panel"><div class="section-heading"><div><div class="eyebrow">SYSTEM</div><h2>Service health</h2></div><span class="status-chip">LOCAL INSTANCE</span></div><div id="health-detail" class="health-grid">Checking services…</div></article>
