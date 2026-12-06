@@ -1,6 +1,7 @@
 const $=s=>document.querySelector(s);
-const tradeSeries=new Map();
-const MAX_CHART_POINTS=60;
+let tradeMonitorPositions=[];
+let tradeMonitorSource='FYERS';
+let tradeMonitorUnavailable=[];
 // Share one dashboard request across initial load and overlapping refresh routines.
 let dashboardSnapshotCache=null;
 let dashboardSnapshotFetchedAt=0;
@@ -88,11 +89,25 @@ function renderTradeMonitor(items,source='FYERS',unavailable=[]){
 async function loadTradeMonitor(){
  try{
   const r=await api('/paper/monitor');
-  const active=new Set((r.positions||[]).map(p=>p.position_id));
-  for(const id of tradeSeries.keys())if(!active.has(id))tradeSeries.delete(id);
-  renderTradeMonitor(r.positions||[],r.source||'FYERS',r.unavailable_positions||[]);
-  if((r.unavailable_positions||[]).length)$('#trade-charts').insertAdjacentHTML('afterbegin','<div class="empty-monitor">Some open positions have no valid FYERS quote: '+esc(r.unavailable_positions.map(x=>x.symbol+' ('+x.reason+')').join('; '))+'</div>');
+  tradeMonitorPositions=r.positions||[];
+  tradeMonitorSource=r.source||'FYERS';
+  tradeMonitorUnavailable=r.unavailable_positions||[];
+  renderTradeMonitor(tradeMonitorPositions,tradeMonitorSource,tradeMonitorUnavailable);
+  if(tradeMonitorUnavailable.length)$('#trade-charts').insertAdjacentHTML('afterbegin','<div class="empty-monitor">Some open positions have no valid FYERS quote: '+esc(tradeMonitorUnavailable.map(x=>x.symbol+' ('+x.reason+')').join('; '))+'</div>');
  }catch(e){$('#trade-charts').innerHTML='<div class="empty-monitor">Trade monitor unavailable: '+esc(e.message)+'</div>'}
+}
+async function loadTradeCandles(){
+ try{
+  const r=await api('/paper/candles');
+  const byId=r.positions||{};
+  tradeMonitorPositions=tradeMonitorPositions.map(p=>{
+   const candle=byId[p.position_id];
+   return candle?{...p,chart_candles:candle.candles||[],chart_status:candle.status||'WAITING',chart_last_tick_age_seconds:candle.last_tick_age_seconds}:p;
+  });
+  if(tradeMonitorPositions.length)renderTradeMonitor(tradeMonitorPositions,tradeMonitorSource,tradeMonitorUnavailable);
+ }catch(e){
+  // A transient chart-cache read must not affect paper positions or entry logic.
+ }
 }
 
 
@@ -323,7 +338,7 @@ async function loadAutomaticResearchStatus(){
  finally{researchStatusInFlight=false}
 }
 
-load();loadGoldDashboard();loadFyers();loadTradeMonitor();loadAnalytics();loadAutomaticResearchStatus();
+load();loadGoldDashboard();loadFyers();loadTradeMonitor();loadTradeCandles();loadAnalytics();loadAutomaticResearchStatus();
 const fyersCallback=new URLSearchParams(window.location.search).get('fyers');
 if(fyersCallback==='connected'){
  loadFyers().then(async connected=>{
@@ -335,7 +350,7 @@ if(fyersCallback==='connected'){
  window.history.replaceState({},document.title,window.location.pathname+window.location.hash);
 }
 setInterval(loadFyers,10000);
-setInterval(loadTradeMonitor,30000);setInterval(loadGoldDashboard,30000);setInterval(loadAnalytics,60000);setInterval(loadAutomaticResearchStatus,15000);
+setInterval(loadTradeMonitor,30000);setInterval(loadTradeCandles,5000);setInterval(loadGoldDashboard,30000);setInterval(loadAnalytics,60000);setInterval(loadAutomaticResearchStatus,15000);
 // Refresh the read-only market snapshot and one rotating L2 sample every 60 seconds.
 // This reduces FYERS daily API consumption; explicit trade checks remain independent.
 let marketWatchRefreshInFlight=false;
