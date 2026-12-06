@@ -25,6 +25,8 @@ _candles: dict[tuple[str, int], dict[int, dict]] = {}
 _last_day_volume: dict[str, int] = {}
 _last_volume_date: dict[str, str] = {}
 _last_trade_timestamp: dict[str, int] = {}
+_recovery_cancel = threading.Event()
+_recovery_lock = threading.Lock()
 _state = {
     "status": "STOPPED", "connected": False, "started_at": None,
     "last_message_at": None, "last_error": None, "messages_received": 0,
@@ -200,13 +202,19 @@ def snapshot():
 
 def _recover_history_after_connect():
     """Backfill candle history once after connect/reconnect before trusting local bars."""
-    from services.fyers_history import fetch_history
-    today = datetime.now(_IST).date()
-    now_epoch = time.time()
+    if not _recovery_lock.acquire(blocking=False):
+        return
     try:
+        from services.fyers_history import fetch_history
+        today = datetime.now(_IST).date()
+        now_epoch = time.time()
         for symbol in _SYMBOLS:
+            if _recovery_cancel.is_set():
+                return
             resolutions = ("5",) if symbol == "NSE:INDIAVIX-INDEX" else ("5", "15")
             for resolution in resolutions:
+                if _recovery_cancel.is_set():
+                    return
                 rows = fetch_history(symbol, resolution, 20 if resolution == "5" else 30, use_cache=False)
                 minutes = int(resolution)
                 interval = minutes * 60
@@ -252,10 +260,13 @@ def _recover_history_after_connect():
                           reconnect_gap_detected=False, last_error=None,
                           history_backfill_completed_at=datetime.now(timezone.utc).isoformat())
     except Exception as exc:
-        with _LOCK:
-            _state.update(status="DEGRADED", connected=True, recovery_required=True,
-                          last_error=type(exc).__name__)
-        _logger.warning("FYERS candle backfill did not complete (%s).", type(exc).__name__)
+        if not _recovery_cancel.is_set():
+            with _LOCK:
+                _state.update(status="DEGRADED", connected=True, recovery_required=True,
+                              last_error=type(exc).__name__)
+            _logger.warning("FYERS candle backfill did not complete (%s).", type(exc).__name__)
+    finally:
+        _recovery_lock.release()
 
 
 def _on_message(message):
@@ -316,6 +327,7 @@ def start_fyers_data_socket():
                     _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
                 _logger.error("FYERS Data Socket connection failed (%s).", type(exc).__name__)
         worker = threading.Thread(target=run, name="TradingPartnerFyersDataSocket", daemon=True)
+        _recovery_cancel.clear()
         with _LOCK:
             _socket = socket
             _thread = worker
@@ -330,6 +342,7 @@ def start_fyers_data_socket():
 
 def stop_fyers_data_socket():
     global _socket, _thread
+    _recovery_cancel.set()
     with _LOCK:
         socket, worker = _socket, _thread
         _socket = None
