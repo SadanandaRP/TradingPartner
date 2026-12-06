@@ -174,6 +174,18 @@ def _run_scan():
         _set(quota_paused_date=now.date().isoformat(), last_reason="FYERS daily API quota exhausted; automatic scans paused for the rest of this NSE date.")
         _save_budget(now.date().isoformat(), int(snapshot().get("scans_today", 0)), time.time(), True)
         _logger.error("Automatic paper scanner paused for the day after FYERS quota exhaustion.")
+    try:
+        from monitoring.paper_session_evidence import record_scan_cycle
+        record_scan_cycle(now.date().isoformat(), {
+            "scan_cycle_id": cycle_id,
+            "feed_audit": feed_audit,
+            "scan_cadence_audit": cadence_audit,
+            "signal_count": len(signals),
+            "paper_entries_opened": len(opened),
+            "paper_entries_rejected": len(rejected),
+        })
+    except Exception:
+        _logger.exception("Daily paper-session evidence aggregation failed.")
     _logger.info("Automatic paper cycle completed cycle=%s status=%s signals=%s opened=%s rejected=%s audit=%s duration_s=%.3f", cycle_id, status, len(signals), len(opened), len(rejected), audit_status, duration)
 
 def _run():
@@ -203,6 +215,17 @@ def _run():
             from services.session_guard import session_policy, is_nse_trading_day
             from services.exchange_calendar import load_nse_holidays
             calendar = load_nse_holidays()
+            # Finalize the day's evidence automatically after the regular NSE
+            # close. This records an explicit insufficient-evidence result if
+            # the app was offline or no valid scan cycles were collected.
+            if (calendar.get("available")
+                    and is_nse_trading_day(now.date(), calendar.get("holidays", []))
+                    and (now.hour, now.minute) >= (15, 35)):
+                from monitoring.paper_session_evidence import finalize_paper_session
+                finalize_paper_session(
+                    date_key,
+                    exchange_session_verified=bool(calendar.get("available")),
+                )
             eligible = (
                 calendar.get("available")
                 and is_nse_trading_day(now.date(), calendar.get("holidays", []))
