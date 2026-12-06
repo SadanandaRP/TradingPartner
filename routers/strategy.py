@@ -96,6 +96,13 @@ def _validated_scan_symbols(symbols: str) -> list[str]:
     return requested
 
 
+@router.get("/scan/research/status")
+def automatic_research_status():
+    """Read scheduler state without making any FYERS requests."""
+    from services.research_scanner_worker import snapshot
+    return snapshot()
+
+
 @router.get("/scan")
 def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     requested=_validated_scan_symbols(symbols)
