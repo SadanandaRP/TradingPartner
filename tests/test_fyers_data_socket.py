@@ -77,3 +77,17 @@ def test_scanner_uses_fresh_socket_quotes_without_rest_depth_calls(monkeypatch):
     assert rows[0]["depth_valid"] is False
     assert rows[0]["entry_eligible"] is False
     assert "DEPTH_REQUIRED_FOR_ENTRY" in rows[0]["entry_rejection_reasons"]
+
+
+def test_rest_rate_limit_applies_retry_after_backoff(monkeypatch):
+    import pytest
+    from services import market_data as md
+
+    monkeypatch.setattr(md.time, "time", lambda: 1000.0)
+    with md._REST_COOLDOWN_LOCK:
+        md._REST_COOLDOWN_UNTIL = 0.0
+    md.record_fyers_rate_limit({"code": 429, "message": "Too Many Requests", "retry_after": 25})
+    with pytest.raises(md.MarketDataUnavailable, match="paused"):
+        md.assert_fyers_rest_available()
+    with md._REST_COOLDOWN_LOCK:
+        md._REST_COOLDOWN_UNTIL = 0.0
