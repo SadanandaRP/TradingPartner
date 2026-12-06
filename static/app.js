@@ -36,6 +36,27 @@ document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click'
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
 document.querySelectorAll('[data-action="refresh"]').forEach(el=>el.addEventListener('click',refreshAll));
 function updateLocalClock(){const now=new Date();const timeText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(now);const dateText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'2-digit',month:'short',year:'numeric'}).format(now);set('local-clock-time',timeText+' IST');set('local-clock-date',dateText+' · INDIA');}
+
+let clockSyncBusy=false,clockOffsetSamples=[];
+async function syncClockOffset(){
+ if(clockSyncBusy||document.hidden)return;clockSyncBusy=true;
+ const badge=$('clock-sync-value');
+ try{
+  const clientStart=Date.now();
+  const response=await fetch('/api/clock-sync',{cache:'no-store',headers:{'Accept':'application/json'}});
+  const clientEnd=Date.now();
+  if(!response.ok)throw new Error('Clock sync unavailable');
+  const payload=await response.json(),serverTime=Number(payload?.server_time_ms);
+  if(!Number.isFinite(serverTime))throw new Error('Invalid server clock');
+  const offset=Math.round(serverTime-((clientStart+clientEnd)/2));
+  clockOffsetSamples.push(offset);if(clockOffsetSamples.length>5)clockOffsetSamples.shift();
+  const sorted=[...clockOffsetSamples].sort((a,b)=>a-b),stable=sorted[Math.floor(sorted.length/2)];
+  badge.textContent=(stable>0?'+':'')+stable+' ms';
+  badge.dataset.state='synced';badge.title='Estimated server clock offset; updated every second. Positive means server clock is ahead.';
+ }catch(e){badge.textContent='UNSYNCED';badge.dataset.state='error';badge.title='Unable to measure server clock offset';clockOffsetSamples=[]}
+ finally{clockSyncBusy=false}
+}
+
 function showError(label){toast(label+' data is temporarily unavailable.');}
 function renderDashboard(d){
  state.dashboard=d||{};state.quotes=Array.isArray(d?.quotes)?d.quotes:[];
@@ -188,7 +209,7 @@ async function refreshAll(){
 $('refresh-button').addEventListener('click',refreshAll);
 const freezeButton=$('freeze-button');
 async function initial(){
- updateLocalClock();setInterval(updateLocalClock,1000);
+ updateLocalClock();setInterval(updateLocalClock,1000);syncClockOffset();setInterval(syncClockOffset,1000);
  navigate('overview');
  await refreshAll();
  // Start the browser-based OAuth flow only when credentials and SDK are ready
