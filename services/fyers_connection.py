@@ -205,7 +205,7 @@ def fyers_callback(
             _token_expires_at = _next_token_expiry(issued_at_ist)
             _token_expiry_monotonic = time.monotonic() + (_token_expires_at - issued_at_ist).total_seconds()
             _last_error = None
-        return RedirectResponse(url="/?fyers=connected", status_code=303)
+        return RedirectResponse(url="/dashboard?fyers=connected", status_code=303)
     except Exception as exc:
         with _lock:
             _access_token = None
