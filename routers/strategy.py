@@ -439,7 +439,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 "source":"FYERS","mode":"PAPER"})
             rejected.append({"symbol":symbol,"reason":reason})
         if sum(1 for p in positions() if p['status']=='OPEN')>=2:break
-    return {"status":"PAPER_RUN_COMPLETE","opened":opened,"rejected":rejected,
+    return {"status":"PAPER_RUN_COMPLETE","scan":result,"opened":opened,"rejected":rejected,
         "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
         "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
         "note":"Manual scan trigger only. Cash-funded paper sizing; no leverage or broker order routing."}
