@@ -52,35 +52,46 @@ function renderTradeMonitor(items,source='FYERS',unavailable=[]){
  $('#monitor-updated').textContent='Updated '+new Date().toLocaleTimeString('en-IN');
  if(!items.length){host.innerHTML='<div class="empty-monitor">No open paper positions. Validated opportunities will be simulated automatically when all entry gates pass.</div>';return}
  host.innerHTML=items.map(p=>{
-  const points=tradeSeries.get(p.position_id)||[];
-  const vals=[Number(p.entry_price),Number(p.stop_loss),Number(p.target_price),...points.map(x=>x.price)];
-  const min=Math.min(...vals),max=Math.max(...vals),range=Math.max(max-min,Number(p.entry_price)*0.002,0.05);
-  const lo=min-range*.12,hi=max+range*.12;
-  const x=i=>points.length<2?50:40+i/(points.length-1)*560;
-  const y=v=>12+(hi-v)/(hi-lo)*126;
-  const poly=points.map((pt,i)=>x(i)+','+y(pt.price)).join(' ');
-  const line=(v,cls,label)=>'<line x1="40" x2="600" y1="'+y(v)+'" y2="'+y(v)+'" class="'+cls+'"/><text x="596" y="'+(y(v)-4)+'" text-anchor="end" class="chart-label">'+label+' '+fmt(v)+'</text>';
+  const candles=(p.chart_candles||[]).filter(k=>[k.open,k.high,k.low,k.close].every(v=>Number.isFinite(Number(v))&&Number(v)>0)).slice(-90);
+  const levels=[Number(p.entry_price),Number(p.stop_loss),Number(p.target_price)].filter(Number.isFinite);
+  const values=candles.flatMap(k=>[Number(k.high),Number(k.low)]).concat(levels);
+  const min=values.length?Math.min(...values):Number(p.entry_price)||1;
+  const max=values.length?Math.max(...values):min+1;
+  const range=Math.max(max-min,Math.abs(min)*0.001,0.05);
+  const lo=min-range*.1,hi=max+range*.1;
+  const left=42,right=596,top=15,bottom=180;
+  const x=i=>candles.length<=1?(left+right)/2:left+i/(candles.length-1)*(right-left);
+  const y=v=>top+(hi-v)/(hi-lo)*(bottom-top);
+  const step=candles.length>1?(right-left)/(candles.length-1):12;
+  const bodyWidth=Math.max(3,Math.min(9,step*.62));
+  const candleSvg=candles.map((k,i)=>{
+   const cx=x(i),yo=y(Number(k.open)),yc=y(Number(k.close)),yh=y(Number(k.high)),yl=y(Number(k.low));
+   const up=Number(k.close)>=Number(k.open),bodyY=Math.min(yo,yc),bodyH=Math.max(1.5,Math.abs(yc-yo));
+   const time=new Date(Number(k.timestamp)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',hour12:false});
+   return '<g class="'+(up?'candle-up':'candle-down')+'"><title>'+time+' · O '+fmt(k.open)+' H '+fmt(k.high)+' L '+fmt(k.low)+' C '+fmt(k.close)+' · Vol '+Math.round(Number(k.volume||0))+'</title><line x1="'+cx+'" x2="'+cx+'" y1="'+yh+'" y2="'+yl+'" class="candle-wick"/><rect x="'+(cx-bodyWidth/2)+'" y="'+bodyY+'" width="'+bodyWidth+'" height="'+bodyH+'" rx="0.7" class="candle-body"/></g>';
+  }).join('');
+  const line=(v,cls,label)=>Number.isFinite(v)?'<line x1="'+left+'" x2="'+right+'" y1="'+y(v)+'" y2="'+y(v)+'" class="'+cls+'"/><text x="'+(right-3)+'" y="'+(y(v)-3)+'" text-anchor="end" class="chart-label">'+label+' '+fmt(v)+'</text>':'';
+  const firstTime=candles.length?new Date(Number(candles[0].timestamp)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',hour12:false}):'';
+  const lastTime=candles.length?new Date(Number(candles[candles.length-1].timestamp)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',hour12:false}):'';
+  const chartStatus=p.chart_status||'WAITING';
+  const statusClass=chartStatus==='LIVE'?'good':chartStatus==='STALE'?'warn':'';
+  const markAvailable=p.current_price!==null&&p.current_price!==undefined;
   const progress=Number(p.target_progress_pct||0);
   return '<article class="trade-chart-card"><div class="trade-card-head"><div><b>'+esc(p.symbol)+' · '+esc(p.side)+'</b><small>'+esc(p.position_id)+'</small></div><span class="status-chip amber">OPEN · PAPER</span></div>'+
-   '<div class="trade-live-values"><div><span>Current mark</span><b>'+money(p.current_price)+'</b></div><div><span>Unrealized net PnL*</span><b class="'+(p.unrealized_net_pnl>=0?'positive':'negative')+'">'+money(p.unrealized_net_pnl)+'</b></div><div><span>Gross P&L</span><b>'+money(p.unrealized_gross_pnl)+'</b></div></div>'+
-   '<div class="chart-wrap"><svg viewBox="0 0 620 150" role="img" aria-label="Price chart for '+esc(p.symbol)+'"><line x1="40" x2="600" y1="138" y2="138" class="chart-axis"/>'+line(Number(p.entry_price),'entry-line','ENTRY')+line(Number(p.stop_loss),'stop-line','STOP')+line(Number(p.target_price),'target-line','TARGET')+(points.length>1?'<polyline points="'+poly+'" class="price-line"/>':'<text x="320" y="75" text-anchor="middle" class="chart-empty">Collecting price samples…</text>')+(points.length?'<circle cx="'+x(points.length-1)+'" cy="'+y(points[points.length-1].price)+'" r="4" class="price-dot"/>':'')+'</svg></div>'+
+   '<div class="trade-live-values"><div><span>Current mark</span><b>'+ (markAvailable?money(p.current_price):'—')+'</b></div><div><span>Unrealized net PnL*</span><b class="'+(Number(p.unrealized_net_pnl)>=0?'positive':'negative')+'">'+(p.unrealized_net_pnl==null?'—':money(p.unrealized_net_pnl))+'</b></div><div><span>Gross P&L</span><b>'+(p.unrealized_gross_pnl==null?'—':money(p.unrealized_gross_pnl))+'</b></div></div>'+
+   '<div class="candle-toolbar"><b>1-minute candlesticks</b><span class="'+statusClass+'">'+esc(chartStatus)+' · FYERS WEBSOCKET</span><small>'+(p.chart_last_tick_age_seconds==null?'tick age unavailable':fmt(p.chart_last_tick_age_seconds)+'s since last trade')+'</small></div>'+
+   '<div class="chart-wrap candle-chart"><svg viewBox="0 0 620 210" role="img" aria-label="One-minute FYERS candlestick chart for '+esc(p.symbol)+'"><line x1="'+left+'" x2="'+right+'" y1="'+bottom+'" y2="'+bottom+'" class="chart-axis"/>'+line(Number(p.entry_price),'entry-line','ENTRY')+line(Number(p.stop_loss),'stop-line','STOP')+line(Number(p.target_price),'target-line','TARGET')+(candles.length?candleSvg:'<text x="320" y="100" text-anchor="middle" class="chart-empty">Waiting for genuine FYERS WebSocket ticks. No synthetic candles are shown.</text>')+'</svg><div class="candle-time-axis"><span>'+firstTime+'</span><span>'+lastTime+'</span></div></div>'+
    '<div class="target-progress"><div><span>Target progress (risk-distance basis)</span><b>'+fmt(progress)+'%</b></div><div class="meter"><span style="width:'+Math.max(0,Math.min(100,progress))+'%"></span></div></div>'+
-   '<div class="trade-metrics"><div><span>Entry</span><b>'+fmt(p.entry_price)+'</b></div><div><span>Stop loss</span><b>'+fmt(p.stop_loss)+'</b></div><div><span>Target</span><b>'+fmt(p.target_price)+'</b></div><div><span>Est. exit costs*</span><b>'+money(p.estimated_exit_costs)+'</b></div><div><span>Distance to stop</span><b>'+fmt(p.distance_to_stop_pct)+'%</b></div><div><span>Distance to target</span><b>'+fmt(p.distance_to_target_pct)+'%</b></div><div><span>Time open</span><b>'+esc(p.time_open||'—')+'</b></div><div><span>Quote source</span><b>FYERS</b></div></div><p class="chart-footnote">*Illustrative paper P&L and estimated costs. Mark uses '+(p.side==='LONG'?'bid':'ask')+' as the assumed exit side. No broker execution or live order is involved.</p></article>';
+   '<div class="trade-metrics"><div><span>Entry</span><b>'+fmt(p.entry_price)+'</b></div><div><span>Stop loss</span><b>'+fmt(p.stop_loss)+'</b></div><div><span>Target</span><b>'+fmt(p.target_price)+'</b></div><div><span>Est. exit costs*</span><b>'+(p.estimated_exit_costs==null?'—':money(p.estimated_exit_costs))+'</b></div><div><span>Distance to stop</span><b>'+(p.distance_to_stop_pct==null?'—':fmt(p.distance_to_stop_pct)+'%')+'</b></div><div><span>Distance to target</span><b>'+(p.distance_to_target_pct==null?'—':fmt(p.distance_to_target_pct)+'%')+'</b></div><div><span>Time open</span><b>'+esc(p.time_open||'—')+'</b></div><div><span>Chart source</span><b>FYERS socket</b></div></div><p class="chart-footnote">*Illustrative paper P&L and estimated costs. Candles are built from FYERS exchange-time ticks; a missing/stale feed is shown as such. No broker execution or live order is involved.</p></article>';
  }).join('');
 }
 async function loadTradeMonitor(){
  try{
   const r=await api('/paper/monitor');
-  (r.positions||[]).forEach(p=>{
-   const points=tradeSeries.get(p.position_id)||[];
-   points.push({time:Date.now(),price:Number(p.current_price)});
-   if(points.length>MAX_CHART_POINTS)points.splice(0,points.length-MAX_CHART_POINTS);
-   tradeSeries.set(p.position_id,points);
-  });
   const active=new Set((r.positions||[]).map(p=>p.position_id));
   for(const id of tradeSeries.keys())if(!active.has(id))tradeSeries.delete(id);
   renderTradeMonitor(r.positions||[],r.source||'FYERS',r.unavailable_positions||[]);
-  if((r.unavailable_positions||[]).length)$('#trade-charts').insertAdjacentHTML('afterbegin','<div class="empty-monitor">Some open positions cannot be priced from FYERS: '+esc(r.unavailable_positions.map(x=>x.symbol+' ('+x.reason+')').join('; '))+'</div>');
+  if((r.unavailable_positions||[]).length)$('#trade-charts').insertAdjacentHTML('afterbegin','<div class="empty-monitor">Some open positions have no valid FYERS quote: '+esc(r.unavailable_positions.map(x=>x.symbol+' ('+x.reason+')').join('; '))+'</div>');
  }catch(e){$('#trade-charts').innerHTML='<div class="empty-monitor">Trade monitor unavailable: '+esc(e.message)+'</div>'}
 }
 
