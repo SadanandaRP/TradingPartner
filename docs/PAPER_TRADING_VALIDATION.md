@@ -47,19 +47,30 @@ The registry rechecks signatures, expiry and dataset hashes at authorization
 time. Revocation also requires a trusted reviewer Ed25519 signature and is
 append-only.
 
-A verified signature is necessary but not sufficient. The portfolio FHS risk
-engine and independent release path are not yet connected to this evidence
-contract. Therefore the authority still forces risk-model status to
-`INSUFFICIENT_DATA`, denies exposure increases, and blocks all new paper
-entries. Do not manually edit the registry, inject a `VALID` status, or weaken
-the final gate. The registry is an evidence-control foundation, not a claim
-that the model has been calibrated or approved for trading.
+The registry package must now include computed FHS tail metrics (VaR/ES)
+and chronological holdout diagnostics. The FHS validator calculates tail
+metrics from standardized residuals and volatility forecasts, and runs a
+Kupiec unconditional-coverage test on aligned holdout returns. The portfolio
+risk bridge compares those computed VaR/ES values with the existing frozen
+Phase-1 limits. These computations are research diagnostics only: even a
+passing risk assessment remains `REQUIRES_REVIEW`, cannot increase exposure,
+and does not approve entries.
+
+The final entry authority consumes the signed evidence and portfolio-risk
+assessment, but the separate independent release-approval gate is still not
+connected. The risk-model gate therefore remains non-passing and blocks all
+new paper entries. Do not manually edit the registry, inject a `VALID` status,
+or weaken the final gate. No strategy or risk thresholds have been changed.
 
 The automatic scanner can continue collecting FYERS research signals and
-recording per-symbol rejection reasons while this gate is closed. A scan or a
-valid signal is not the same as an authorized paper entry. The dashboard must
-show zero entries when the risk authority rejects them; never manufacture
-paper fills to make the application appear operational.
+recording per-symbol rejection reasons while this gate is closed. Each cycle
+also records WebSocket quote/candle coverage, scanner cadence gaps and the
+local FYERS REST request budget. The dashboard exposes fresh quote coverage,
+feed degradation and missed scan cycles. These are observational diagnostics:
+a scan, a valid signal, or a healthy feed is not the same as an authorized
+paper entry. Feed health audit is not a guarantee that every possible market
+opportunity was detected. Never manufacture paper fills to make the
+application appear operational.
 
 ## Required paper-trading record
 
