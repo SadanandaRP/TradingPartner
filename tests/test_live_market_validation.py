@@ -298,16 +298,18 @@ def test_auto_scanner_invokes_governed_paper_strategy_for_full_watchlist(monkeyp
         return execution_result
 
     monkeypatch.setattr("routers.strategy.run_paper_strategy", fake_run)
+    audit_events = []
+    monkeypatch.setattr("core.journal.append_event", lambda event, payload: audit_events.append((event, payload)))
     monkeypatch.setattr(
         "routers.strategy._persist_research_scan_decisions",
-        lambda result: {"persisted_decisions": len(result.get("signals", []))},
+        lambda result: (_ for _ in ()).throw(AssertionError("paper cycle must not write duplicate research-only decisions")),
     )
     worker._run_scan()
     state = worker.snapshot()
 
     assert captured["symbols"] == ",".join(market_data.WATCHLIST.keys())
     assert state["mode"] == "AUTOMATIC_PAPER_ONLY"
-    assert state["last_status"] == "RESEARCH_ONLY"
+    assert state["last_status"] == "PAPER_ENTRIES_OPENED"
     assert state["last_universe_requested"] == 26
     assert state["last_universe_ranked"] == 7
     assert state["last_paper_entries_opened"] == 1
@@ -315,5 +317,14 @@ def test_auto_scanner_invokes_governed_paper_strategy_for_full_watchlist(monkeyp
     assert state["last_paper_rejection_reasons"] == [
         {"symbol": "INFY", "reason": "DEPTH_REQUIRED"}
     ]
+    assert state["last_scan_cycle_id"]
+    assert state["last_scan_duration_seconds"] >= 0
+    assert state["last_scan_signal_count"] == 1
+    assert state["last_scan_audit_status"] == "VALID"
+    assert state["last_audit_persisted"] == 2
+    assert len(audit_events) == 1
+    assert audit_events[0][0] == "AUTOMATIC_PAPER_SCAN_SUMMARY"
+    assert audit_events[0][1]["mode"] == "AUTOMATIC_PAPER_ONLY"
+    assert audit_events[0][1]["paper_entries_opened"] == 1
     assert state["entry_authorized"] is False
     assert state["live_orders_enabled"] is False
