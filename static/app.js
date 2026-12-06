@@ -416,9 +416,14 @@ function initWorkspaceTabs(){
   target.scrollIntoView({behavior:'smooth',block:'start'});
   history.replaceState(null,'',link.getAttribute('href'));
  }));
- if(sections.length){
-  const initial=sections.find(x=>x.target.id==='live-monitor')||sections[0];
-  activate(initial.link);
+ const initial=sections.find(x=>x.target.id==='live-monitor')||sections[0];
+ if(initial)activate(initial.link);
+ if('IntersectionObserver' in window){
+  const observer=new IntersectionObserver(entries=>{
+   const visible=entries.filter(entry=>entry.isIntersecting).sort((a,b)=>b.intersectionRatio-a.intersectionRatio)[0];
+   if(visible){const match=sections.find(item=>item.target===visible.target);if(match)activate(match.link);}
+  },{rootMargin:'-18% 0px -68% 0px',threshold:[0,.1,.25,.5]});
+  sections.forEach(item=>observer.observe(item.target));
  }
 }
 initWorkspaceTabs();
