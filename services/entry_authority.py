@@ -149,6 +149,6 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
     return {"authorized":not failures,"status":("OWNER_APPROVED_EXPERIMENTAL_PAPER" if owner_experimental_paper else "AUTHORIZED_PHASE_1_PAPER") if not failures else "BLOCKED",
         "gates":gates,"failed_gates":failures,"clock_health":clock,
         "risk_cap_pct":"0.10" if not failures and owner_experimental_paper else ("0.50" if not failures else "0"),
-        "max_positions":1 if not failures and owner_experimental_paper else (2 if not failures else 0),
+        "max_positions":4 if not failures and owner_experimental_paper else (2 if not failures else 0),
         "mode":"OWNER_APPROVED_EXPERIMENTAL_PAPER" if owner_experimental_paper and not failures else "GOVERNED_PAPER",
         "live_orders_enabled":False,"broker_data_access":"FYERS_READ_ONLY","entry_kind":entry_kind}
