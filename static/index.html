@@ -17,8 +17,7 @@
     <a href="#portfolio"><span>◈</span> Portfolio</a>
     <a href="#analytics"><span>▥</span> Strategy analytics</a>
     <a href="#live-monitor"><span>⌁</span> Open trade monitor</a>
-    <a href="#research"><span>⌘</span> Research lab</a>
-  </nav>
+    </nav>
   <div class="nav-label">GOVERNANCE</div>
   <nav aria-label="Governance">
     <a href="#operations"><span>◉</span> Operations & health</a>
@@ -105,8 +104,6 @@
 <article class="panel"><div class="section-heading"><div><div class="eyebrow">SYSTEM</div><h2>Service health</h2></div><span class="status-chip">LOCAL INSTANCE</span></div><div id="health-detail" class="health-grid">Checking services…</div></article>
 <article class="panel"><div class="section-heading"><div><div class="eyebrow">RECORDS</div><h2>Activity record integrity</h2></div></div><div class="integrity"><strong id="journal">CHECKING</strong><span id="journal-count">Hash-chain verification pending</span></div><p class="muted">Append-only local journal integrity check. This is not an independent external audit.</p><hr><div class="control-row"><span>FYERS connection</span><b id="fyers-status">Checking…</b></div><small id="fyers-guidance" class="muted">Checking local credentials and read-only connection state…</small><div class="stream-health"><div class="stream-health-title">Market feed quality</div><div id="fyers-stream-health" class="fyers-symbol-list"><p class="muted">Waiting for market-feed checks…</p></div></div><div class="button-row"><a class="button secondary" href="/api/fyers/login">Connect FYERS</a><span class="subtle">Read-only status auto-updates</span></div><div id="fyers-quote-summary" class="fyers-quote-summary"><span>Market quote details</span><b>Shown in Market Watch</b></div></article>
 </section>
-
-<section id="research" class="section panel"><div class="section-heading"><div><div class="eyebrow">RESEARCH</div><h2>Strategy experiments</h2></div><span class="status-chip">PROPOSALS ONLY</span></div><form id="experiment-form" class="research-form"><label class="wide">Hypothesis<textarea id="hypothesis" required placeholder="Describe the testable market hypothesis…"></textarea></label><label>Development period<input id="period" value="2024-01-01 to 2024-12-31"></label><label>Experiment count<input id="count" type="number" min="1" value="1"></label><button>Register proposal</button></form><div id="experiments" class="experiment-list"></div></section>
 
 <section id="release" class="section panel"><div class="section-heading"><div><div class="eyebrow">GOVERNANCE</div><h2>Release requirements</h2></div><span class="status-chip red">NOT APPROVED</span></div><p class="muted">A gate can pass only with independently verifiable evidence. Code presence or a passing unit test does not establish production readiness.</p><div id="gates" class="gate-grid"></div></section>
 <section id="audit" class="section panel"><div class="section-heading"><div><div class="eyebrow">REPORTS</div><h2>Download reports</h2></div></div><div class="button-row"><a class="button" href="/api/reports/trades.csv">Export trade ledger CSV</a><a class="button secondary" href="/api/reports/audit.json">Export governance &amp; journal JSON</a></div><p class="muted">Local paper-ledger exports. Estimated costs are illustrative, not contract-note charges.</p></section>
