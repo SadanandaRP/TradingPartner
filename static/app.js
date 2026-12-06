@@ -213,7 +213,7 @@ async function loadFyers(){
   return false;
  }
 }
-$('#fyers-refresh').onclick=async()=>{try{if(!await loadFyers())throw Error('Connect FYERS first.');const d=await fetchDashboardSnapshot({force:true});$('#fyers-quotes').textContent=JSON.stringify({source:d.data_quality?.source,request_received_at:d.data_quality?.checked_at,items:d.quotes,data_quality:d.data_quality},null,2);await load(d);toast('FYERS quote refresh completed for '+(d.data_quality?.symbols_received??0)+' requested symbols.')}catch(e){toast(e.message)}};
+
 
 function statusTone(value){const s=String(value??'').toUpperCase();if(['VALID','OK','CONNECTED','HEALTHY','ON','PASS','PAPER_SIMULATOR_ONLY'].includes(s))return 'good';if(['INVALID','ERROR','FAILED','OFFLINE'].includes(s))return 'bad';return 'warn'}
 function renderEquityCurve(rows){
