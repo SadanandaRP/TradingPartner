@@ -237,7 +237,6 @@ async function load(dashboardData=null){
   $('#risk-posture').innerHTML='<p class="muted">'+message+'</p>';
   $('#equity-curve').innerHTML='<p class="muted">'+message+'</p>';
   $('#gold-alerts').innerHTML='<div class="dashboard-alert warning"><b>WARNING</b><span>Core dashboard data could not be loaded</span><small>'+message+'</small></div>';
-  $('#gold-events').innerHTML='<p class="muted">'+message+'</p>';
   toast('Dashboard refresh failed: '+(e.message||'Request failed'));
  }
 }
@@ -315,8 +314,6 @@ function renderGoldSnapshot(g,d,gatesData){
  ];
  $('#risk-posture').innerHTML=metrics.map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b>'+esc(x[1])+'</b></div>').join('')+
   '<p class="chart-footnote">Risk values are paper-ledger estimates. Missing values are not treated as zero.</p>';
- const ev=(g.recent_events||[]).slice().reverse();
- $('#gold-events').innerHTML=ev.length?ev.slice(0,8).map(e=>'<div class="gold-event"><i></i><div><b>'+esc(e.event_type||'EVENT')+'</b><small>'+esc(e.created_at||'Timestamp unavailable')+(e.symbol?' · '+esc(e.symbol):'')+(e.position_id?' · '+esc(e.position_id):'')+'</small>'+(e.reason?'<p>'+esc(e.reason)+'</p>':'')+'</div></div>').join(''):'<div class="equity-empty">No journal events recorded yet.</div>';
  const alerts=[];
  if(dq.status!=='OK')alerts.push(['WARNING','FYERS market data is not healthy',dq.reason||'Quotes are missing, stale or invalid.']);
  if(h.clock_sync_status!=='VALID')alerts.push(['CRITICAL','Clock verification is not valid','Time-sensitive entry checks should remain fail-closed.']);
