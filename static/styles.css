@@ -89,3 +89,6 @@
 .dashboard-home .analytics-card-head span{color:#8293a8;font-size:8px}
 @media(max-width:1050px){.dashboard-main-grid{grid-template-columns:1fr}.gold-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.dashboard-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-alerts{grid-template-columns:1fr}.dashboard-stats{grid-template-columns:repeat(3,1fr)}}
+
+/* Live FYERS OHLC candlestick monitor */
+.candle-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 6px;color:#9aabc0;font-size:8px}.candle-toolbar b{color:#e2ebf5;font:600 9px var(--mono)}.candle-toolbar span{font:600 8px var(--mono)}.candle-toolbar small{margin-left:auto;color:#8496aa;font:8px var(--mono)}.candle-chart{padding:4px 5px 3px}.candle-chart svg{min-height:170px}.candle-wick{stroke-width:1.2}.candle-body{stroke-width:.8}.candle-up .candle-wick,.candle-up .candle-body{stroke:#45c69a}.candle-up .candle-body{fill:#45c69a}.candle-down .candle-wick,.candle-down .candle-body{stroke:#ed7882}.candle-down .candle-body{fill:#ed7882}.candle-time-axis{display:flex;justify-content:space-between;padding:0 4px 3px;color:#7f91a7;font:8px var(--mono)}
