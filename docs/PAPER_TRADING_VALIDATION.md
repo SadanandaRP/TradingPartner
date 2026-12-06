@@ -86,6 +86,34 @@ paper entry. Feed health audit is not a guarantee that every possible market
 opportunity was detected. Never manufacture paper fills to make the
 application appear operational.
 
+## Independent paper-release approval
+
+Calibration approval is not itself permission to start automatic paper entries.
+The final authority also requires a separately registered and independently
+signed paper-release package in `release/paper_release_registry.py`. Its
+artifact manifest must include all six categories:
+
+- source and configuration identity;
+- the exact active calibration evidence ID and hash;
+- full-session FYERS market-data continuity evidence;
+- paper execution, fill and statutory-cost reconciliation;
+- guardian stop, restart and recovery evidence;
+- paper-trade performance evidence.
+
+Each artifact is stored under `PAPER_RELEASE_EVIDENCE_ROOT` and verified by
+SHA-256 on every final authorization. An independent reviewer signs the
+canonical release hash using an Ed25519 key configured in
+`PAPER_RELEASE_REVIEWER_PUBLIC_KEYS_JSON`. The reviewer must differ from the
+submitter. Approvals are expiry-bound; revocations are signed and re-verified.
+The paper-release gate never enables live orders. Do not create placeholder
+artifacts or self-approve a package.
+
+The readiness report distinguishes offline CI success from operational
+readiness. It records `operational_readiness: NOT_VERIFIED` until the signed
+calibration, independent paper-release, real FYERS session and end-to-end
+paper-fill evidence have all been verified. An offline green test run is not
+a claim that these runtime checks occurred.
+
 ## Required paper-trading record
 
 For every candidate/trade, retain:
