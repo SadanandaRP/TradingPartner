@@ -62,7 +62,7 @@ def _update_candles(symbol: str, price: float, volume_total: int, stamp: int, la
     local = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST)
     if local.weekday() >= 5 or not (local.hour > 9 or (local.hour == 9 and local.minute >= 15)):
         return
-    if local.hour > 15 or (local.hour == 15 and local.minute > 30):
+    if local.hour > 15 or (local.hour == 15 and local.minute >= 30):
         return
     session_date = local.date().isoformat()
     with _LOCK:
