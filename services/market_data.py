@@ -79,6 +79,48 @@ def _wait_for_depth_rate_slot() -> None:
 class MarketDataUnavailable(RuntimeError):
     pass
 
+_REST_COOLDOWN_LOCK = threading.Lock()
+_REST_COOLDOWN_UNTIL = 0.0
+
+
+def record_fyers_rate_limit(response) -> None:
+    """Apply provider-directed backoff without retrying a rate-limited request."""
+    global _REST_COOLDOWN_UNTIL
+    if not isinstance(response, dict):
+        return
+    code = response.get("code")
+    message = str(response.get("message") or response.get("msg") or response.get("error") or "")
+    text = message.lower()
+    now = time.time()
+    if code == -360 or "requests/day" in text or "daily api quota" in text:
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        ist = ZoneInfo("Asia/Kolkata")
+        next_day = (datetime.now(ist).date() + timedelta(days=1))
+        until = datetime.combine(next_day, datetime.min.time(), tzinfo=ist).timestamp()
+    elif code in (-429, 429) or "429" in text or "rate limit" in text or "too many requests" in text:
+        retry_after = response.get("retry_after") or response.get("Retry-After")
+        try:
+            delay = max(1.0, min(300.0, float(retry_after)))
+        except (TypeError, ValueError, OverflowError):
+            delay = 60.0
+        until = now + delay
+    else:
+        return
+    with _REST_COOLDOWN_LOCK:
+        _REST_COOLDOWN_UNTIL = max(_REST_COOLDOWN_UNTIL, until)
+
+
+def assert_fyers_rest_available() -> None:
+    with _REST_COOLDOWN_LOCK:
+        remaining = _REST_COOLDOWN_UNTIL - time.time()
+    if remaining > 0:
+        raise MarketDataUnavailable(
+            "FYERS REST requests are paused by the local rate-limit guard "
+            f"for another {int(remaining) + 1} seconds."
+        )
+
+
 def canonical_symbol(symbol: str) -> str:
     import re
     value = str(symbol or "").strip().upper()
@@ -196,6 +238,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
         return []
     if len(requested) > 50:
         raise ValueError("A maximum of 50 symbols can be requested by the FYERS Standard Quotes API.")
+    assert_fyers_rest_available()
     request_started_at = datetime.now(timezone.utc).timestamp()
     request_started_monotonic = time.monotonic()
     try:
@@ -208,6 +251,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     if not isinstance(response, dict):
         raise MarketDataUnavailable("FYERS quote response was not a JSON object.")
     if response.get("s") != "ok":
+        record_fyers_rate_limit(response)
         # Provider diagnostics are useful here, but never include request headers or tokens.
         code = response.get("code")
         message = response.get("message") or response.get("msg") or response.get("error") or "No provider message"
@@ -293,6 +337,7 @@ def _fetch_live_depth_uncached(symbol: str) -> dict:
     if client is None:
         raise MarketDataUnavailable("FYERS is disconnected; market depth is unavailable.")
     requested=canonical_symbol(symbol)
+    assert_fyers_rest_available()
     _wait_for_depth_rate_slot()
     started=time.monotonic()
     received_at=datetime.now(timezone.utc).timestamp()
@@ -304,6 +349,7 @@ def _fetch_live_depth_uncached(symbol: str) -> dict:
     if not isinstance(response,dict):
         raise MarketDataUnavailable("FYERS depth response was not a JSON object.")
     if response.get("s")!="ok":
+        record_fyers_rate_limit(response)
         code=response.get("code")
         message=response.get("message") or response.get("msg") or "No provider message"
         raise MarketDataUnavailable(
@@ -398,7 +444,7 @@ def fetch_live_depth(symbol: str) -> dict:
         cached = _DEPTH_CACHE.get(requested)
         if cached is not None:
             cached_at, value, error = cached
-            ttl = (_DEPTH_RATE_LIMIT_COOLDOWN_SECONDS if error and "code=-360" in error
+            ttl = (_DEPTH_RATE_LIMIT_COOLDOWN_SECONDS if error and ("code=-360" in error or "code=-429" in error or "429" in error.lower())
                    else _DEPTH_ERROR_CACHE_TTL_SECONDS if error
                    else _DEPTH_CACHE_TTL_SECONDS)
             if now - cached_at < ttl:
