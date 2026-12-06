@@ -158,6 +158,8 @@ def handle_message(message):
 
 def quote_snapshot(symbol: str, *, max_age_seconds: float = 15.0):
     with _LOCK:
+        if not _state.get("connected") or _state.get("recovery_required"):
+            return None
         row = _quotes.get(symbol)
         if not row:
             return None
