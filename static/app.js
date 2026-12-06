@@ -66,7 +66,7 @@ function renderTradeMonitor(items,source='FYERS',unavailable=[]){
  const host=$('#trade-charts'),summary=$('#trade-monitor-summary');
  const totalNet=items.reduce((s,p)=>s+Number(p.unrealized_net_pnl||0),0);
  const totalCosts=items.reduce((s,p)=>s+Number(p.estimated_exit_costs||0),0);
- summary.innerHTML='<div><span>Open trades</span><b>'+items.length+'</b></div><div><span>Unrealized net P&amp;L</span><b class="'+(totalNet>=0?'positive':'negative')+'">'+money(totalNet)+'</b></div><div><span>Estimated exit costs</span><b>'+money(totalCosts)+'</b></div><div><span>Feed</span><b>'+esc(source)+'</b></div>';
+ summary.innerHTML='<div><span>Unrealized net P&amp;L</span><b class="'+(totalNet>=0?'positive':'negative')+'">'+money(totalNet)+'</b></div><div><span>Estimated exit costs</span><b>'+money(totalCosts)+'</b></div>';
  $('#monitor-source').textContent=source==='FYERS'?'FYERS · READ-ONLY':source+' · NO LIVE FEED';
  $('#monitor-updated').textContent='Updated '+new Date().toLocaleTimeString('en-IN');
  if(!items.length){host.innerHTML='<div class="empty-monitor">No open positions. Validated opportunities are simulated automatically when all entry gates pass.</div>';return}
