@@ -98,9 +98,14 @@ def _validated_scan_symbols(symbols: str) -> list[str]:
 
 @router.get("/scan/research/status")
 def automatic_research_status():
-    """Read scheduler state without making any FYERS requests."""
+    """Read scheduler and current-session evidence without FYERS requests."""
     from services.research_scanner_worker import snapshot
-    return snapshot()
+    from monitoring.paper_session_evidence import get_paper_session_evidence
+    current = snapshot()
+    current["paper_session_evidence"] = get_paper_session_evidence(datetime.now(IST).date().isoformat())
+    current["entry_authorized"] = False
+    current["live_orders_enabled"] = False
+    return current
 
 
 @router.get("/scan")
