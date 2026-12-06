@@ -78,6 +78,36 @@ function renderHealthOverview(h){
  const entries=Object.entries(h||{}).filter(([k,v])=>typeof v!=='object'&&v!==null).slice(0,4);
  $('overview-health').innerHTML=entries.map(([k,v])=>'<div class="health-item"><span>'+esc(k.replaceAll('_',' '))+'</span><span class="health-state '+statusClass(v)+'"><i></i>'+esc(v)+'</span></div>').join('')||'<div class="health-item"><span>Application</span><span class="health-state warn"><i></i>Checking</span></div>';
 }
+function candleChartSvg(candles,position){
+ const bars=(Array.isArray(candles)?candles:[]).filter(b=>[b.open,b.high,b.low,b.close].every(v=>Number.isFinite(Number(v))&&Number(v)>0)).slice(-100);
+ if(!bars.length)return '<div class="trade-chart-empty">Waiting for genuine FYERS WebSocket ticks. No synthetic candles are shown.</div>';
+ const W=1000,H=280,L=18,R=88,T=14,B=28,plotW=W-L-R,plotH=H-T-B;
+ const levels=[['ENTRY',num(position.entry_price),'#9bb8d2'],['STOP',num(position.stop_loss),'#cb8d94'],['TARGET',num(position.target_price),'#80b99f']];
+ let lo=Math.min(...bars.map(b=>Number(b.low))),hi=Math.max(...bars.map(b=>Number(b.high)));
+ const vals=levels.map(x=>x[1]).filter(v=>v!==null&&v>0&&v>=lo-(hi-lo)*.25&&v<=hi+(hi-lo)*.25);
+ if(vals.length){lo=Math.min(lo,...vals);hi=Math.max(hi,...vals)}
+ const pad=Math.max((hi-lo)*.08,hi*.0005);lo-=pad;hi+=pad;
+ const y=v=>T+(hi-v)/(hi-lo)*plotH,step=plotW/bars.length,cw=Math.max(3,Math.min(11,step*.58));
+ let svg='<svg class="trade-candle-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="One minute FYERS candlestick chart for '+esc(position.symbol)+'">';
+ for(let i=0;i<4;i++){const yy=T+i*plotH/3,price=hi-i*(hi-lo)/3;svg+='<line x1="'+L+'" y1="'+yy.toFixed(1)+'" x2="'+(W-R+4)+'" y2="'+yy.toFixed(1)+'" class="chart-grid-line"/><text x="'+(W-R+9)+'" y="'+(yy+4).toFixed(1)+'" class="chart-axis-label">'+price.toFixed(2)+'</text>'}
+ for(let i=0;i<bars.length;i++){const b=bars[i],x=L+i*step+step/2,up=Number(b.close)>=Number(b.open),color=up?'#75bda5':'#d28d96',top=y(Math.max(Number(b.open),Number(b.close))),bottom=y(Math.min(Number(b.open),Number(b.close))),height=Math.max(2,bottom-top);svg+='<line x1="'+x.toFixed(1)+'" y1="'+y(Number(b.high)).toFixed(1)+'" x2="'+x.toFixed(1)+'" y2="'+y(Number(b.low)).toFixed(1)+'" stroke="'+color+'" stroke-width="1.6"/><rect x="'+(x-cw/2).toFixed(1)+'" y="'+top.toFixed(1)+'" width="'+cw.toFixed(1)+'" height="'+height.toFixed(1)+'" rx="1" fill="'+color+'"/>'}
+ for(const [label,value,color] of levels){if(value!==null&&value>=lo&&value<=hi){const yy=y(value);svg+='<line x1="'+L+'" y1="'+yy.toFixed(1)+'" x2="'+(W-R+3)+'" y2="'+yy.toFixed(1)+'" stroke="'+color+'" stroke-width="1.4" stroke-dasharray="7 5"/><text x="'+(W-R+9)+'" y="'+(yy-5).toFixed(1)+'" fill="'+color+'" class="chart-level-label">'+label+'</text>'}}
+ const last=bars[bars.length-1],lastX=L+(bars.length-.5)*step;
+ svg+='<circle cx="'+lastX.toFixed(1)+'" cy="'+y(Number(last.close)).toFixed(1)+'" r="3" fill="#b6cbdc"/><text x="'+L+'" y="'+(H-7)+'" class="chart-axis-label">'+time(bars[0].timestamp)+'</text><text x="'+(W-R-4)+'" y="'+(H-7)+'" text-anchor="end" class="chart-axis-label">'+time(last.timestamp)+'</text></svg>';
+ return svg;
+}
+async function refreshCandleCharts(){
+ if(state.page!=='positions'||document.hidden)return;
+ try{
+  const data=await api('/api/paper/candles',{},8000),rows=data?.positions||{};
+  document.querySelectorAll('.trade-chart-wrap[data-chart-id]').forEach(w=>{
+   const row=rows[w.dataset.chartId];if(!row)return;
+   const plot=w.querySelector('.trade-chart-plot'),status=w.querySelector('.trade-chart-status');
+   if(plot)plot.innerHTML=candleChartSvg(row.candles,w._position||{symbol:'',entry_price:null,stop_loss:null,target_price:null});
+   if(status){status.textContent=row.status||'WAITING';status.className='trade-chart-status '+String(row.status||'WAITING').toLowerCase()}
+  });
+ }catch(e){document.querySelectorAll('.trade-chart-status').forEach(x=>{x.textContent='FEED UNAVAILABLE';x.className='trade-chart-status stale'})}
+}
 function renderMonitor(m,gold){
  state.monitor=m||{};const positions=Array.isArray(m?.positions)?m.positions:[];
  const unreal=positions.reduce((s,p)=>s+(num(p.unrealized_net_pnl)||0),0);
