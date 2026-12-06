@@ -122,6 +122,26 @@ def assert_fyers_rest_available() -> None:
         )
 
 
+def fyers_rest_budget_snapshot() -> dict:
+    now_mono = time.monotonic()
+    with _DEPTH_RATE_LOCK:
+        while _DEPTH_REQUEST_TIMES and now_mono - _DEPTH_REQUEST_TIMES[0] >= _DEPTH_WINDOW_SECONDS:
+            _DEPTH_REQUEST_TIMES.popleft()
+        recent_second = sum(1 for stamp in _DEPTH_REQUEST_TIMES if now_mono - stamp < 1.0)
+        recent_minute = len(_DEPTH_REQUEST_TIMES)
+    with _REST_COOLDOWN_LOCK:
+        cooldown_seconds = max(0, int(_REST_COOLDOWN_UNTIL - time.time()))
+    return {
+        "requests_last_minute": recent_minute,
+        "requests_last_second": recent_second,
+        "max_requests_per_minute": _DEPTH_MAX_PER_MINUTE,
+        "max_requests_per_second": _DEPTH_MAX_PER_SECOND,
+        "daily_budget_target": 4500,
+        "cooldown_seconds": cooldown_seconds,
+        "status": "PAUSED" if cooldown_seconds else "WITHIN_LOCAL_BUDGET",
+    }
+
+
 def canonical_symbol(symbol: str) -> str:
     import re
     value = str(symbol or "").strip().upper()
