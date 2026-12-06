@@ -55,7 +55,7 @@ def test_market_impact_no_depth_and_valid_estimate():
     with pytest.raises(ValueError, match="Invalid impact"):
         estimate_market_impact(order_qty=1, visible_depth=100,
             spread_bps="-1", volatility_bps="4")
-    with pytest.raises(ValueError, match="Python floats|decimal strings"):
+    with pytest.raises(ValueError, match="not floats"):
         D(1.25)
 
 
