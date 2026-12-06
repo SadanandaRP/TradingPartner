@@ -315,3 +315,24 @@ td{color:#b8c4ce}
 @media(prefers-reduced-motion:reduce){
  .page-heading h1,.section-top h2,.scanner-heading-copy h2{transition:none}
 }
+
+/* Live FYERS one-minute candlestick panels */
+.trade-chart-wrap{margin:16px 0 13px;padding:13px 14px 10px;border:1px solid #40515f;border-radius:8px;background:#1d2a35;min-width:0}
+.trade-chart-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.trade-chart-head b{display:block;color:#b7c9d8;font:700 9px Manrope,sans-serif;letter-spacing:.13em}
+.trade-chart-head small{display:block;margin-top:4px;color:#8295a5;font:8px var(--mono);letter-spacing:.06em}
+.trade-chart-status{padding:4px 8px;border-radius:4px;background:#343a36;color:#c7ae83;font:8px var(--mono);letter-spacing:.08em}
+.trade-chart-status.live{background:#203a34;color:#8fc8ad}
+.trade-chart-status.stale{background:#3b3030;color:#d49a9a}
+.trade-chart-plot{width:100%;min-height:180px;overflow:hidden}
+.trade-candle-svg{display:block;width:100%;height:auto;min-height:170px;max-height:270px;overflow:visible}
+.chart-grid-line{stroke:#3b4b57;stroke-width:1;opacity:.7}
+.chart-axis-label{fill:#8294a2;font:10px 'DM Mono',monospace}
+.chart-level-label{font:9px 'DM Mono',monospace;font-weight:600}
+.trade-chart-empty{display:grid;place-items:center;min-height:180px;padding:20px;text-align:center;color:#98a8b5;font-size:10px;background:repeating-linear-gradient(0deg,transparent 0 44px,#34434e 45px,#34434e 46px)}
+.trade-chart-legend{display:flex;align-items:center;gap:15px;flex-wrap:wrap;margin-top:6px;color:#91a0ad;font-size:8px}
+.trade-chart-legend span{display:inline-flex;align-items:center;gap:5px}
+.trade-chart-legend i{width:12px;height:2px;display:inline-block;background:#9bb8d2}
+.trade-chart-legend i.stop{background:#cb8d94}.trade-chart-legend i.target{background:#80b99f}
+.trade-chart-legend .chart-note{margin-left:auto;color:#7e909e;font-family:var(--mono)}
+@media(max-width:620px){.trade-chart-wrap{padding:10px 8px}.trade-chart-legend{gap:9px}.trade-chart-legend .chart-note{margin-left:0;width:100%}}
