@@ -49,7 +49,7 @@ function renderTradeMonitor(items,source='FYERS',unavailable=[]){
  const host=$('#trade-charts'),summary=$('#trade-monitor-summary');
  const totalNet=items.reduce((s,p)=>s+Number(p.unrealized_net_pnl||0),0);
  const totalCosts=items.reduce((s,p)=>s+Number(p.estimated_exit_costs||0),0);
- summary.innerHTML='<div><span>Open trades</span><b>'+items.length+'</b></div><div><span>Unrealized net PnL</span><b class="'+(totalNet>=0?'positive':'negative')+'">'+money(totalNet)+'</b></div><div><span>Estimated exit costs</span><b>'+money(totalCosts)+'</b></div><div><span>Feed</span><b>'+esc(source)+'</b></div>';
+ summary.innerHTML='<div><span>Open trades</span><b>'+items.length+'</b></div><div><span>Unrealized net P&amp;L</span><b class="'+(totalNet>=0?'positive':'negative')+'">'+money(totalNet)+'</b></div><div><span>Estimated exit costs</span><b>'+money(totalCosts)+'</b></div><div><span>Feed</span><b>'+esc(source)+'</b></div>';
  $('#monitor-source').textContent=source==='FYERS'?'FYERS · READ-ONLY':source+' · NO LIVE FEED';
  $('#monitor-updated').textContent='Updated '+new Date().toLocaleTimeString('en-IN');
  if(!items.length){host.innerHTML='<div class="empty-monitor">No open paper positions. Validated opportunities will be simulated automatically when all entry gates pass.</div>';return}
@@ -222,20 +222,27 @@ async function load(dashboardData=null){
   renderPerformance(d.performance);
   renderPositions(d.positions||[]);
   renderHealth(d.health);
-  $('#journal').textContent=d.journal.valid?'VALID':'INVALID';
-  $('#journal').className=d.journal.valid?'positive':'negative';
-  $('#journal-count').textContent=(d.journal.checked??0)+' events checked';
-  $('#regime').textContent=d.regime.regime;
-  $('#regime-reason').textContent=d.regime.reason||'Rule-based state from the current regime service.';
+  const journal=d.journal||{};
+  $('#journal').textContent=journal.valid===true?'VALID':journal.valid===false?'INVALID':'UNAVAILABLE';
+  $('#journal').className=journal.valid===true?'positive':'negative';
+  $('#journal-count').textContent=journal.checked==null?'Verification details unavailable':journal.checked+' events checked';
+  const regime=d.regime||{};
+  $('#regime').textContent=regime.regime||'UNKNOWN';
+  $('#regime-reason').textContent=regime.reason||'Market regime is not currently available.';
   await Promise.all([loadGates(),loadAnalytics()]);
  }catch(e){
+  const message='Dashboard refresh failed: '+esc(e.message||'Request failed');
   const host=$('#quotes');
-  if(host&&!host.querySelector('tr[data-market-row]'))host.innerHTML='<tr data-market-row="true"><td colspan="7">Market Watch refresh failed: '+esc(e.message)+'</td></tr>';
-  toast('Dashboard refresh failed: '+e.message);
+  if(host)host.innerHTML='<tr data-market-row="true"><td colspan="7">'+message+'</td></tr>';
+  $('#risk-posture').innerHTML='<p class="muted">'+message+'</p>';
+  $('#equity-curve').innerHTML='<p class="muted">'+message+'</p>';
+  $('#gold-alerts').innerHTML='<div class="dashboard-alert warning"><b>WARNING</b><span>Core dashboard data could not be loaded</span><small>'+message+'</small></div>';
+  $('#gold-events').innerHTML='<p class="muted">'+message+'</p>';
+  toast('Dashboard refresh failed: '+(e.message||'Request failed'));
  }
 }
 
-$('#experiment-form').onsubmit=async e=>{e.preventDefault();try{const r=await api('/experiments',{method:'POST',body:JSON.stringify({hypothesis:$('#hypothesis').value,parameters:{proposal:true,min_signal_score:75,max_positions:2},development_period:$('#period').value,experiment_count:Number($('#count').value)})});toast('Research proposal registered: '+r.experiment_id);$('#hypothesis').value='';await loadExperiments()}catch(err){toast(err.message)}};
+// Strategy experiments were removed from the dashboard; do not bind handlers to absent elements.
 $('#kill').onclick=async()=>{if(confirm('Freeze new paper entries? This action is recorded in the local audit journal.'))try{await api('/kill-switch',{method:'POST'});toast('Paper entry kill switch enabled. Reset is intentionally unavailable.')}catch(e){toast(e.message)}};
 async function loadFyers(){
  try{
@@ -325,7 +332,12 @@ async function loadGoldDashboard(){
   const [g,d,gd]=await Promise.all([api('/dashboard/gold'),fetchDashboardSnapshot(),api('/release-gates')]);
   renderGoldSnapshot(g,d,gd);
  }catch(e){
-  $('#gold-status').innerHTML='<div class="gold-status-card"><span>Dashboard snapshot</span><b class="bad">UNAVAILABLE</b><small>'+esc(e.message)+'</small></div>';
+  const message='Dashboard data unavailable: '+esc(e.message||'Request failed');
+  $('#gold-status').innerHTML='<div class="gold-status-card"><span>Dashboard services</span><b class="bad">UNAVAILABLE</b><small>'+message+'</small></div>';
+  $('#risk-posture').innerHTML='<p class="muted">'+message+'</p>';
+  $('#equity-curve').innerHTML='<p class="muted">'+message+'</p>';
+  $('#gold-alerts').innerHTML='<div class="dashboard-alert warning"><b>WARNING</b><span>Dashboard snapshot could not be loaded</span><small>'+message+'</small></div>';
+  $('#gold-events').innerHTML='<p class="muted">'+message+'</p>';
  }
 }
 
