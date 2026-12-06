@@ -77,17 +77,48 @@ def _settings() -> tuple[str, str, str]:
 
 @router.get("/status")
 def fyers_status():
+    """Expose safe connection diagnostics; never return credentials or tokens."""
     _expire_token_if_needed()
+    app_id = os.getenv("FYERS_APP_ID", "").strip()
+    app_secret = os.getenv("FYERS_APP_SECRET", "").strip()
+    credentials_configured = bool(app_id and app_secret)
+    try:
+        from fyers_apiv3 import fyersModel  # noqa: F401
+        sdk_installed = True
+    except Exception:
+        sdk_installed = False
     with _lock:
+        connected = bool(_access_token and _fyers_client)
+        if connected:
+            state = "CONNECTED"
+        elif not credentials_configured:
+            state = "CONFIGURATION_REQUIRED"
+        elif not sdk_installed:
+            state = "SDK_MISSING"
+        elif _last_error and "expired" in _last_error.lower():
+            state = "TOKEN_EXPIRED"
+        elif _last_error:
+            state = "ERROR"
+        else:
+            state = "NOT_CONNECTED"
         return {
-            "connected": bool(_access_token and _fyers_client),
+            "connected": connected,
+            "connection_state": state,
             "provider": "FYERS",
             "data_access": "READ_ONLY",
             "live_orders_enabled": False,
             "token_storage": "PROCESS_MEMORY_ONLY",
+            "credentials_configured": credentials_configured,
+            "sdk_installed": sdk_installed,
+            "redirect_uri_configured": bool(os.getenv("FYERS_REDIRECT_URI", "").strip()),
             "connected_at": _connected_at,
             "token_expires_at": _token_expires_at.isoformat() if _token_expires_at else None,
             "last_error": _last_error,
+            "next_action": (
+                "Open Connect FYERS and authorize the app" if credentials_configured and sdk_installed
+                else "Add FYERS_APP_ID and FYERS_APP_SECRET to local .env" if not credentials_configured
+                else "Install requirements.txt in the active virtual environment"
+            ) if not connected else "Refresh read-only quotes to verify market-data access",
         }
 
 
