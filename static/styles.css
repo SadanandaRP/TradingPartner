@@ -225,3 +225,98 @@ footer{padding:22px 0 8px;color:#71859c;border-color:#1c2b3d}
  .scanner-actions{width:100%}
  .scanner-actions .button{flex:1;justify-content:center}
 }
+
+
+/* OBSIDIAN JADE — refreshed TradingPartner visual theme */
+:root{
+ color-scheme:dark;
+ --bg:#0a100f;--sidebar:#0d1715;--panel:#131f1c;--panel2:#182722;--panel3:#20332c;
+ --line:#2b4038;--line2:#20342d;--text:#edf5ef;--muted:#9aada2;--faint:#71877b;
+ --blue:#75cdb0;--cyan:#82d9c8;--green:#58d6a7;--red:#f07e83;--amber:#e5bd77;
+}
+body{
+ background:radial-gradient(ellipse at 72% -20%,rgba(45,130,101,.20),transparent 43%),linear-gradient(125deg,#0a100f,#0d1714 58%,#0a1210);
+ color:var(--text);
+}
+.sidebar{background:linear-gradient(180deg,#101d19 0%,#0b1412 100%);border-color:#263a32}
+.brand-mark{background:linear-gradient(145deg,#246b53,#173b31);border-color:#438b70;box-shadow:0 7px 24px rgba(0,0,0,.3)}
+.brand-mark i{background:#b7f0d7}
+.brand b span{color:#78d9b5}
+.brand small,.nav-label{color:#789287}
+.environment{background:#132c23;border-color:#32664f;color:#9be6c5}
+.environment i,.mode-dot,.pulse-dot,.live-label i{background:#58d6a7;box-shadow:0 0 10px #58d6a777}
+.sidebar nav a{color:#a4b7ad}
+.sidebar nav a:hover{background:#1a3028;color:#effaf3}
+.sidebar nav a.active{background:linear-gradient(90deg,#214a3a,#18352b);color:#effaf3;box-shadow:inset 2px 0 #69d7ad}
+.nav-icon{color:#8fc5aa}
+.sidebar-mode,.operator{background:#14231e;border-color:#2b4037}
+.avatar{background:#214636;border-color:#39765a;color:#d4f6e4}
+.topbar{border-color:#253a32}
+.eyebrow{color:#83b49b}
+.topbar h1{color:#f0f7f1}
+.market-tag,.top-status-pill{background:#15231e;border-color:#30473b;color:#b7c9be}
+.market-tag i{background:var(--green)}
+.top-status-pill.safe{color:#9ce8c6;border-color:#32684f;background:#142b21}
+.danger{background:#321f21;border-color:#78454a;color:#ffc0bf}
+.session-bar{border-color:#263a32}
+.refresh-button{background:#172821;border-color:#355447;color:#c3d9cb}
+.card,.section-card,.chart-workspace,.bot-config-panel,.analytics-card{
+ background:linear-gradient(155deg,rgba(22,37,31,.99),rgba(15,27,23,.99));
+ border-color:#2c4338;box-shadow:0 10px 28px rgba(0,0,0,.2);
+}
+.kpi{background:linear-gradient(150deg,#1a3027,#13221d);border-color:#304b3d}
+.kpi:after{background:linear-gradient(90deg,rgba(88,214,167,.8),transparent)}
+.kpi-balance{background:linear-gradient(145deg,#1c4938,#173326);border-color:#3d7659}
+.kpi-symbol{background:#1d3a2d;border-color:#35634b}
+.overview-grid .health-card,.overview-grid .risk-card,.overview-grid .alerts-card{background:#14231e;border-color:#2c4338}
+.gold-status-card,.monitor-summary>div,.market-summary>div,.scanner-action-status,
+.scanner-metrics span,.analytics-notice,.analytics-kpis>div,.health-grid>div,
+.gate-grid>div,.fyers-quote-summary,.integrity,.dashboard-alerts p{
+ background:#192b23;border-color:#30483b;
+}
+.gold-status-card span,.monitor-summary span,.market-summary span,.market-summary small,
+.analytics-kpis span{color:#a0b5a7}
+.chart-workspace{background:linear-gradient(155deg,#172820,#111d19);border-color:#30483b}
+.bot-config-panel{background:linear-gradient(155deg,#193329,#14241e);border-color:#39624c}
+.config-identity{background:#1d382b;border-color:#3b634b}
+.config-icon{background:linear-gradient(145deg,#32845f,#1c503b);border-color:#5a9b76}
+.config-field{border-color:#2c4338}
+.config-note{background:#14231d;border-color:#30483b;color:#a6b9ac}
+.config-section-label{color:#8cc9a7}
+.table-wrap{background:#111d19;border-color:#30463a}
+thead{background:#1a2d24}
+th{color:#94b8a1;border-color:#344b3e}
+td{color:#d0ded4;border-color:#263b30}
+tbody tr:hover td{background:rgba(88,214,167,.07)}
+.scanner-action-status{color:#b7cbbd}
+.scanner-metrics span{color:#a3b8aa}
+.scanner-metrics b{color:#e9f5ec}
+.meter{background:#294137}
+.meter span{background:linear-gradient(90deg,#3a9b70,#71dfb2)}
+.button{background:#287454;border-color:#3b9b70;color:#f1fff7}
+.button:hover{background:#328b65;border-color:#65c997}
+.button.secondary{background:#1b3027;border-color:#3a5848;color:#cce0d3}
+.button.secondary:hover{background:#244334;border-color:#548267}
+.close-paper-position{background:#321f22!important;border-color:#78454a!important;color:#ffb9b9!important}
+.status-chip{background:#20382c;border-color:#42694f;color:#bce8ca}
+.positive{color:#67dda9!important}
+.negative{color:#f18488!important}
+.entry-line{stroke:#75cdb0}
+.stop-line{stroke:#f07e83}
+.target-line{stroke:#e5bd77}
+.candle-up .candle-body,.candle-up .candle-wick{fill:#58d6a7;stroke:#58d6a7}
+.candle-down .candle-body,.candle-down .candle-wick{fill:#f07e83;stroke:#f07e83}
+.chart-axis{stroke:#496256}
+.chart-label{fill:#a5b9ac}
+.chart-empty,.empty-monitor{color:#9eb4a6}
+.trade-chart-card{background:#14231e;border-color:#30483b}
+.trade-card-head{border-color:#2b4136}
+.trade-live-values>div,.trade-metrics>div{background:#192b23;border-color:#30483b}
+.candle-toolbar{border-color:#2b4136;color:#a9beb0}
+.candle-time-axis,.chart-footnote{color:#8da397}
+footer{color:#82988b;border-color:#263a32}
+#toast{background:#1b3027;border-color:#47745a}
+button:focus-visible,a:focus-visible{outline-color:#79dfb6}
+@media(max-width:820px){
+ .sidebar{background:#0e1915;border-color:#2b4038}
+}
