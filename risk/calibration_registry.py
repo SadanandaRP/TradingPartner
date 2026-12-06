@@ -132,9 +132,11 @@ def _validate_manifest(evidence: dict, evidence_root: str | Path) -> list[dict]:
         if rel in seen:
             raise ValueError("duplicate dataset manifest path")
         seen.add(rel)
-        candidate = (root / rel).resolve(strict=True)
-        if root not in candidate.parents or not candidate.is_file():
-            raise ValueError("dataset file is outside evidence root or is not a file")
+        candidate = (root / rel).resolve(strict=False)
+        if root not in candidate.parents:
+            raise ValueError("dataset file is outside evidence root")
+        if not candidate.is_file():
+            raise ValueError("dataset file does not exist or is not a regular file")
         digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
         if digest != expected:
             raise ValueError(f"dataset hash mismatch: {rel}")
