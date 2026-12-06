@@ -468,3 +468,118 @@ button:hover,.button:hover{transform:translateY(-1px)}
  .analytics-grid,.analytics-lower-grid{grid-template-columns:1fr}
  .topbar h1{font-size:20px}
 }
+
+
+/* TradingPartner · Cryptohopper-inspired bot workspace */
+:root{
+ --bg:#080d14;--sidebar:#0a111b;--panel:#101a26;--panel2:#121f2d;
+ --line:#243447;--line2:#1b2a3a;--text:#eaf1f8;--muted:#8d9bad;
+ --blue:#4f9cff;--cyan:#4cc7d5;--green:#35c991;--red:#f16f79;
+ --amber:#e9b45f;
+}
+body{
+ background:
+  radial-gradient(ellipse at 58% -18%,rgba(39,111,175,.16),transparent 38%),
+  #080d14;
+}
+.sidebar{
+ width:232px;background:#0a111b;border-right:1px solid #1b2a39;
+ padding:23px 14px 16px;
+}
+.brand{padding-bottom:25px}
+.brand-mark{background:linear-gradient(145deg,#163b60,#102338);border-color:#28547b}
+.environment{background:#101e2b;border:1px solid #20364a;border-radius:7px}
+.sidebar nav a{border:1px solid transparent;border-radius:7px;margin:3px 0;padding:10px 11px}
+.sidebar nav a.active{
+ background:linear-gradient(90deg,rgba(54,137,218,.19),rgba(54,137,218,.06));
+ border-color:#244563;color:#dceeff;box-shadow:inset 2px 0 #4f9cff;
+}
+.sidebar nav a:hover{background:#111e2c;border-color:#20354a}
+#main-content{
+ margin-left:232px;max-width:1760px;padding:0 clamp(20px,2.2vw,38px) 42px;
+ gap:16px;
+}
+.topbar{min-height:78px;border-bottom:1px solid #1b2a39}
+.topbar h1{font-size:24px;font-weight:700;letter-spacing:-.045em}
+.top-actions{gap:7px}
+.top-status-pill,.market-tag{border-radius:6px;background:#111d2a;border-color:#26394c}
+.top-status-pill.safe{background:rgba(35,158,111,.11);border-color:rgba(53,201,145,.27);color:#6ce0b0}
+#kill{border-radius:6px}
+.session-bar{border-bottom:1px solid #1b2a39}
+.section-heading h2{font-size:18px;font-weight:700;letter-spacing:-.035em}
+.eyebrow{color:#6f91b3;font-weight:700;letter-spacing:.16em}
+.card,.section-card,.chart-workspace,.bot-config-panel,.analytics-card{
+ background:linear-gradient(160deg,#101a26,#0d1621);
+ border:1px solid #223346;border-radius:10px;
+ box-shadow:0 8px 28px rgba(0,0,0,.17);
+}
+.kpi-grid{gap:11px}
+.kpi{
+ background:linear-gradient(145deg,#111e2b,#0f1924);
+ border:1px solid #223448;border-radius:9px;
+}
+.kpi-balance{
+ background:linear-gradient(145deg,#142b40,#102033);
+ border-color:#2b5275;
+}
+.kpi strong{font-family:'IBM Plex Mono',monospace;font-size:26px;letter-spacing:-.045em}
+.kpi-top span{color:#9aabba}
+.kpi-symbol{background:#1a2a3b;border-radius:7px}
+.health-card,.risk-card,.alerts-card{background:#101a26}
+.gold-status-card,.monitor-summary>div,.market-summary>div{
+ background:#121f2d;border:1px solid #1d3042;border-radius:7px;
+}
+.trading-workspace{
+ grid-template-columns:minmax(0,1.75fr) minmax(300px,.78fr);
+ gap:13px;align-items:stretch;
+}
+.chart-workspace{padding:19px;min-height:390px}
+.bot-config-panel{
+ padding:18px;background:
+ linear-gradient(155deg,rgba(31,75,111,.18),transparent 38%),#101a26;
+ border-color:#29445d;
+}
+.config-identity{
+ margin:3px 0 9px;padding:14px 12px;background:#142333;
+ border:1px solid #263d53;border-radius:8px;
+}
+.config-icon{
+ background:linear-gradient(145deg,#2869a2,#173b5b);
+ border:1px solid #3e7fb4;border-radius:9px;
+}
+.config-field{border-bottom:1px solid #1b2b3b;padding:12px 2px}
+.config-field:last-of-type{border-bottom:0}
+.config-field span{color:#91a3b7}
+.config-field b{font-family:'IBM Plex Mono',monospace;font-size:10px}
+.config-divider{border-color:#26394c}
+.config-section-label{color:#7293b4;letter-spacing:.14em}
+.config-note{padding:10px 11px;background:#0c1520;border:1px solid #1d3042;border-radius:7px}
+.config-link{width:100%;justify-content:center;border-radius:7px}
+#markets .market-summary{grid-template-columns:repeat(3,minmax(0,1fr))}
+.table-wrap{border:1px solid #1e3042;border-radius:8px;background:#0c141e}
+table{border-collapse:separate;border-spacing:0}
+thead{background:#111e2b}
+th{color:#7892ad;letter-spacing:.1em;border-bottom:1px solid #24374a}
+td{border-bottom:1px solid #192939}
+tbody tr:hover{background:rgba(48,112,165,.08)}
+.status-chip{border-radius:5px}
+.scanner-metrics span{background:#121f2d;border:1px solid #21364a;border-radius:7px}
+.portfolio-grid>.card,#operations>.card{background:#101a26}
+.analytics-card{background:#111c29}
+#release,#audit{background:#101a26}
+footer{color:#6e8094;border-color:#1b2b3b}
+button,.button{border-radius:7px}
+@media(max-width:1150px){
+ #main-content{padding-left:18px;padding-right:18px}
+ .trading-workspace{grid-template-columns:minmax(0,1.35fr) minmax(270px,.85fr)}
+}
+@media(max-width:900px){
+ #main-content{margin-left:0!important}
+ .trading-workspace,.portfolio-grid{grid-template-columns:1fr}
+ .sidebar{width:auto}
+}
+@media(max-width:560px){
+ #main-content{padding-left:10px;padding-right:10px}
+ .topbar h1{font-size:20px}
+ #markets .market-summary{grid-template-columns:1fr 1fr}
+}
