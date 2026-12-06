@@ -292,7 +292,7 @@ function renderGoldSnapshot(g,d,gatesData){
  const h=d.health||{},dq=d.data_quality||{},j=d.journal||{},risk=g.risk||{};
  const cards=[
   ['FYERS data',dq.source==='FYERS'&&dq.status==='OK'?'HEALTHY':dq.source==='DISCONNECTED'?'DISCONNECTED':'DEGRADED',(dq.valid_two_sided_quotes??0)+' / '+(dq.symbols_expected??0)+' valid quotes'],
-  ['Clock',h.clock_sync_status==='VALID'?'VALID · '+Number(h.clock_health?.max_absolute_offset_ms??0).toFixed(1)+' ms':(h.clock_sync_status||'NOT VERIFIED'),h.clock_health?.inter_source_skew_ms==null?'Dual-source NTP verification · 50 ms limit':'Max offset · '+Number(h.clock_health.max_absolute_offset_ms??0).toFixed(1)+' ms · source skew '+Number(h.clock_health.inter_source_skew_ms).toFixed(1)+' ms'],
+  ['Clock',h.clock_sync_status==='VALID'?'VALID · '+(h.clock_health?.max_absolute_offset_ms==null?'—':Number(h.clock_health.max_absolute_offset_ms).toFixed(1)+' ms'):(h.clock_sync_status||'NOT VERIFIED'),h.clock_health?.inter_source_skew_ms==null?'Dual-source NTP verification · 50 ms limit':'Source skew · '+Number(h.clock_health.inter_source_skew_ms).toFixed(1)+' ms'],
   ['Journal',j.valid?'VALID':'INVALID',(j.checked??0)+' events checked'],
   ['Entry control',g.kill_switch==='ON'?'FROZEN':'DISABLED','Paper-only · live orders hard-disabled']
  ];
