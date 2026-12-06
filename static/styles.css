@@ -362,3 +362,109 @@ footer{padding:20px 0;color:#60758d;font-size:8px;letter-spacing:.12em}
 .feed-health-summary span{font-size:12px;line-height:1.5;color:var(--muted,#94a3b8)}
 .feed-health-summary .good{color:var(--positive,#34d399)}
 .feed-health-summary .warn{color:var(--warning,#fbbf24)}
+
+
+/* QUANTFLOW WORKSTATION — structural visual pass */
+:root{
+ --bg:#080d15;--panel:#0e1724;--panel2:#121f2e;--line:#1e3044;
+ --text:#e8f0fa;--muted:#91a2b7;--blue:#78aef5;--cyan:#56c6d5;
+ --green:#45d6a2;--red:#ef7883;--amber:#e8b86f;
+}
+body{background:#080d15}
+.sidebar{width:224px;padding:25px 15px 18px;background:#0a111c;border-color:#1b2b3d}
+#main-content{margin-left:224px;max-width:none;padding:0 clamp(20px,2.5vw,42px) 42px;display:flex;flex-direction:column;gap:18px}
+#main-content>.topbar{order:0;min-height:82px}
+#main-content>.session-bar{order:1;margin:0;padding:12px 0;border-bottom:1px solid #1b2b3d}
+#main-content>#overview{order:2;margin:0}
+#main-content>#live-monitor{order:3;margin:0}
+#main-content>#markets{order:4;margin:0}
+#main-content>.opportunity-card{order:5;margin:0}
+#main-content>#portfolio{order:6;margin:0}
+#main-content>#analytics{order:7;margin:0}
+#main-content>#operations{order:8;margin:0}
+#main-content>#release{order:9;margin:0}
+#main-content>#audit{order:10;margin:0}
+#main-content>footer{order:11}
+.topbar{border-color:#1d2d40}
+.topbar h1{font-size:25px;letter-spacing:-.045em}
+.top-actions{gap:8px}
+.top-status-pill,.market-tag{border-radius:6px;padding:7px 10px;font-size:9px}
+.session-left{gap:12px}
+.section{margin-bottom:0}
+.section-heading{margin-bottom:16px}
+.section-heading h2{font-size:18px;letter-spacing:-.04em}
+.eyebrow{font-size:9px;letter-spacing:.16em}
+.card,.section-card,.chart-workspace,.bot-config-panel,.analytics-card{
+ background:#0e1724;border:1px solid #1e3044;border-radius:11px;box-shadow:0 10px 32px rgba(0,0,0,.16)
+}
+#overview .section-heading{margin-bottom:14px}
+.kpi-grid{grid-template-columns:1.35fr repeat(3,minmax(0,1fr));gap:12px;margin-bottom:12px}
+.kpi{min-height:132px;padding:17px 18px;border-radius:10px;background:#0e1927;border-color:#1e3044}
+.kpi-balance{background:linear-gradient(135deg,#122b43,#102033);border-color:#294b6b}
+.kpi-top span{font-size:10px}
+.kpi strong{font-size:27px;margin:11px 0 6px}
+.kpi small{font-size:9px}
+.overview-grid{grid-template-columns:1.1fr .9fr 1fr;gap:12px}
+.health-card,.risk-card,.alerts-card{padding:16px;min-height:154px}
+.card-heading{margin-bottom:13px}
+.gold-status-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.gold-status-card{padding:10px 11px;border-radius:7px;background:#111e2d}
+.gold-status-card span{font-size:9px}.gold-status-card b{font-size:10px}
+.trading-workspace{grid-template-columns:minmax(0,1.8fr) minmax(285px,.8fr);gap:12px;align-items:stretch}
+.chart-workspace{padding:18px;min-height:370px}
+.bot-config-panel{position:static;padding:17px}
+.monitor-summary{gap:8px;margin:16px 0 14px}
+.monitor-summary>div{padding:11px 12px;border-radius:7px;background:#111e2d}
+.monitor-summary span{font-size:9px}.monitor-summary b{font-size:12px}
+.chart-timeframes{padding-bottom:12px}
+#live-monitor .empty-monitor{min-height:205px;display:grid;place-content:center;text-align:center;border:1px solid #21364d;border-radius:8px;background:radial-gradient(ellipse at 50% 0%,rgba(45,91,132,.2),transparent 65%),#0b1521;font-size:12px}
+.config-identity{padding:14px 0}
+.config-field{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0}
+.config-field span{font-size:10px}.config-field b{font-size:10px;text-align:right}
+.config-note{font-size:9px;line-height:1.65}
+#markets .market-summary{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.market-summary>div{padding:12px;border-radius:8px;background:#111e2d}
+.market-summary span,.market-summary small{font-size:9px}
+.market-summary b{font-size:11px}
+.table-wrap{border-radius:8px}
+th{padding:12px 13px;font-size:8px}
+td{padding:12px 13px;font-size:10px}
+.scanner-metrics{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.scanner-metrics span{padding:9px 12px;border-radius:7px;font-size:9px}
+.scanner-metrics b{font-size:10px}
+.portfolio-grid{grid-template-columns:1fr 1fr;gap:12px}
+.portfolio-grid>.card{padding:17px}
+.control-row{padding:11px 0}
+.analytics-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.analytics-lower-grid{gap:12px}
+.analytics-card{padding:15px}
+.analytics-card-head b{font-size:11px}
+#operations{grid-template-columns:1fr 1fr;gap:12px}
+#operations>.card{padding:17px}
+#release,#audit{padding:18px}
+footer{border-top:1px solid #1b2b3d;margin-top:2px}
+button,.button{transition:background .18s,border-color .18s,transform .18s}
+button:hover,.button:hover{transform:translateY(-1px)}
+@media(max-width:1150px){
+ #main-content{padding-left:20px;padding-right:20px}
+ .overview-grid{grid-template-columns:1fr 1fr}
+ .alerts-card{grid-column:1/-1}
+ #markets .market-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:900px){
+ #main-content{margin-left:0!important;padding:0 14px 24px;gap:13px}
+ .sidebar{width:auto}
+ .overview-grid,#operations{grid-template-columns:1fr}
+ .alerts-card{grid-column:auto}
+ .trading-workspace,.portfolio-grid{grid-template-columns:1fr}
+ .analytics-grid{grid-template-columns:1fr 1fr}
+}
+@media(max-width:560px){
+ #main-content{padding:0 10px 20px}
+ .kpi-grid{grid-template-columns:1fr 1fr}
+ .kpi{min-height:110px;padding:12px}
+ .kpi strong{font-size:20px}
+ #markets .market-summary{grid-template-columns:1fr 1fr}
+ .analytics-grid,.analytics-lower-grid{grid-template-columns:1fr}
+ .topbar h1{font-size:20px}
+}
