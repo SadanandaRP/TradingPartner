@@ -33,7 +33,7 @@ def _decimal(value, field):
 
 
 def fhs_tail_metrics(standardized_residuals, *, forecast_volatility_pct,
-                     confidence="0.99", minimum_observations=1600):
+                     confidence="0.99", es_confidence="0.975", minimum_observations=1600):
     """Calculate one-period FHS VaR/ES in percentage points.
 
     Residuals and volatility forecast must use the same return scale. The
@@ -42,8 +42,10 @@ def fhs_tail_metrics(standardized_residuals, *, forecast_volatility_pct,
     residuals = [_decimal(value, "standardized_residual") for value in standardized_residuals]
     sigma = _decimal(forecast_volatility_pct, "forecast_volatility_pct")
     conf = _decimal(confidence, "confidence")
-    if sigma <= 0 or not Decimal("0.90") <= conf < Decimal("1"):
-        raise ValueError("volatility must be positive and confidence must be in [0.90, 1)")
+    es_conf = _decimal(es_confidence, "es_confidence")
+    if (sigma <= 0 or not Decimal("0.90") <= conf < Decimal("1")
+            or not Decimal("0.90") <= es_conf < Decimal("1") or es_conf > conf):
+        raise ValueError("volatility must be positive and 0.90 <= ES confidence <= VaR confidence < 1")
     if len(residuals) < minimum_observations:
         return {
             "status": RiskModelStatus.INSUFFICIENT_DATA.value,
@@ -51,15 +53,18 @@ def fhs_tail_metrics(standardized_residuals, *, forecast_volatility_pct,
             "new_entries_allowed": False,
         }
     losses = sorted(-value * sigma for value in residuals)
-    tail_count = max(1, int(math.ceil((Decimal(1) - conf) * len(losses))))
     var_index = max(0, int(math.ceil(conf * len(losses))) - 1)
+    es_index = max(0, int(math.ceil(es_conf * len(losses))) - 1)
     var_pct = losses[var_index]
-    tail = [loss for loss in losses if loss >= var_pct]
+    es_threshold = losses[es_index]
+    tail = losses[es_index:]
+    tail_count = len(tail)
     es_pct = sum(tail, Decimal(0)) / Decimal(len(tail))
     return {
         "status": "RESEARCH_ONLY",
         "observations": len(residuals),
         "confidence": format(conf, "f"),
+        "es_confidence": format(es_conf, "f"),
         "forecast_volatility_pct": format(sigma, "f"),
         "var_pct": format(max(Decimal(0), var_pct), "f"),
         "es_pct": format(max(Decimal(0), es_pct), "f"),
