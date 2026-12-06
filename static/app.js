@@ -257,15 +257,16 @@ async function loadFyers(){
   if(guidance)guidance.textContent=s.connected?'Authenticated in this server process. '+socketSummary:(s.next_action||'Use Connect FYERS to authorize read-only access.')+(s.last_error?' · '+s.last_error:'');
   const healthHost=$('#fyers-stream-health');
   if(healthHost){
-   const rows=Object.entries(socket.symbol_health||{}).map(([symbol,item])=>{
-    const frames=item.candles||{},five=frames['5m']||{},fifteen=frames['15m']||{};
-    const quote=item.quote_fresh?'FRESH':'STALE/MISSING';
-    const trade=item.last_trade_fresh?'fresh':'stale/missing';
-    return symbol+' | quote '+quote+' ('+(item.quote_age_seconds==null?'—':item.quote_age_seconds+'s')+') | trade '+trade+' | 5m '+(five.completed_candles??0)+' complete, baseline '+(five.latest_volume_baseline_valid?'valid':'unknown')+' | 15m '+(fifteen.completed_candles??0)+' complete, baseline '+(fifteen.latest_volume_baseline_valid?'valid':'unknown');
-   });
-   healthHost.textContent=rows.length?rows.join('\n'):'No per-symbol stream observations yet.';
-  }
-  return !!s.connected;
+    const rows=Object.entries(socket.symbol_health||{}).map(([symbol,item])=>{
+     const frames=item.candles||{},five=frames['5m']||{},fifteen=frames['15m']||{};
+     const quote=item.quote_fresh?'Fresh quote':'Quote stale';
+     const trade=item.last_trade_fresh?'Trade time fresh':'Trade time stale';
+     const tone=item.quote_fresh&&item.last_trade_fresh?'good':'warn';
+     return '<div class="fyers-symbol-row"><b>'+esc(symbol)+'</b><span class="'+tone+'">'+quote+'</span><small>'+esc(trade)+' · 5m '+(five.completed_candles??0)+' candles · 15m '+(fifteen.completed_candles??0)+' candles</small></div>';
+    });
+    healthHost.innerHTML=rows.length?rows.join(''):'<p class="muted">No live symbol observations yet.</p>';
+   }
+   return !!s.connected;
  }catch(e){
   $('#fyers-status').textContent='STATUS UNAVAILABLE · '+e.message;
   $('#fyers-status').className='negative';
