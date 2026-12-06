@@ -27,6 +27,25 @@ def current_5m_bar_observation(symbol, *, now=None):
     bar_local=epoch_datetime(bar_start).astimezone(IST)
     if bar_local.date()!=local.date() or not (time(9,15)<=bar_local.time().replace(tzinfo=None)<time(15,30)):
         raise MarketDataUnavailable("Current 5m interval is outside the NSE regular session.")
+    # Prefer the active local 5m candle when its cumulative-volume baseline
+    # is known and the socket has no unresolved reconnect gap. Otherwise retain
+    # the existing broker-history observation as the recovery path.
+    try:
+        from services.fyers_data_socket import snapshot as socket_snapshot, candle_snapshot
+        feed=socket_snapshot()
+        if feed.get("connected") and not feed.get("recovery_required"):
+            local_bars=candle_snapshot(canonical_symbol(symbol),5,completed_only=False)
+            local_active=[x for x in local_bars if x["timestamp"]==bar_start]
+            if len(local_active)==1:
+                bar=local_active[0]
+                if bar.get("volume_baseline_valid") and bar.get("ticks",0)>0:
+                    volume=Decimal(str(bar["volume"]))
+                    if volume>0:
+                        return {"symbol":canonical_symbol(symbol),"bar_start":bar_start,
+                            "bar_end":bar_start+300,"observed_at_utc":moment.astimezone(timezone.utc).isoformat(),
+                            "volume":format(volume,"f"),"source":"FYERS_DATA_SOCKET_ACTIVE_5M_BAR"}
+    except (ImportError,ValueError,TypeError,KeyError,InvalidOperation):
+        pass
     rows=fetch_history(symbol,"5",1,use_cache=False)
     active=[x for x in rows if normalize_epoch_seconds(x["timestamp"])==bar_start]
     if len(active)!=1:
