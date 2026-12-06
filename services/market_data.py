@@ -201,9 +201,26 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     try:
         response = client.quotes({"symbols": ",".join(requested)})
     except Exception as exc:
-        raise MarketDataUnavailable("FYERS quote request failed. Check token validity and Market Data permission.") from exc
-    if not isinstance(response, dict) or response.get("s") != "ok":
-        raise MarketDataUnavailable("FYERS did not return a successful quote response.")
+        # Surface only the exception class; SDK exception text can contain request details.
+        raise MarketDataUnavailable(
+            f"FYERS quote request raised {type(exc).__name__}. Check token validity and Market Data permission."
+        ) from exc
+    if not isinstance(response, dict):
+        raise MarketDataUnavailable("FYERS quote response was not a JSON object.")
+    if response.get("s") != "ok":
+        # Provider diagnostics are useful here, but never include request headers or tokens.
+        code = response.get("code")
+        message = response.get("message") or response.get("msg") or response.get("error") or "No provider message"
+        safe_message = " ".join(str(message).split())[:200]
+        raise MarketDataUnavailable(
+            f"FYERS Quotes API rejected the request: status={response.get('s')!r}, "
+            f"code={code!r}, message={safe_message}"
+        )
+    data = response.get("d")
+    if not isinstance(data, list):
+        raise MarketDataUnavailable(
+            f"FYERS Quotes API returned an invalid data collection (d_type={type(data).__name__})."
+        )
     received_at = datetime.now(timezone.utc).timestamp()
     request_latency_seconds = max(0.0, time.monotonic() - request_started_monotonic)
     by_symbol = {}
