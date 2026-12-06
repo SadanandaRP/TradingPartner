@@ -17,6 +17,7 @@
   <nav aria-label="Workspace">
     <a class="active" href="#overview"><span class="nav-icon">▦</span> Overview</a>
     <a href="#markets"><span class="nav-icon">⌁</span> Market watch</a>
+    <a href="#scanner"><span class="nav-icon">⌗</span> Strategy scanner</a>
     <a href="#live-monitor"><span class="nav-icon">▤</span> Positions & charts</a>
     <a href="#portfolio"><span class="nav-icon">◈</span> Risk & capacity</a>
     <a href="#analytics"><span class="nav-icon">▥</span> Quant analytics</a>
@@ -63,7 +64,7 @@
 <section id="live-monitor" class="section trading-workspace">
  <article class="card chart-workspace"><div class="section-heading"><div><div class="eyebrow">MARKET &amp; EXECUTION</div><h2>Open positions</h2><p class="muted">FYERS candles · simulated positions · exchange data only</p></div><div class="monitor-actions"><span id="monitor-source" class="status-chip amber">FYERS · READ-ONLY</span><span id="monitor-updated" class="subtle">Waiting for update</span></div></div>
  <div id="trade-monitor-summary" class="monitor-summary"><div><span>Open trades</span><b>0</b></div><div><span>Unrealized net P&amp;L</span><b>₹0.00</b></div><div><span>Estimated exit costs</span><b>—</b></div><div><span>Feed</span><b>FYERS</b></div></div>
- <div class="chart-timeframes" aria-label="Chart intervals"><span class="timeframe active">1m</span><span class="timeframe">5m</span><span class="timeframe">15m</span><span class="timeframe">1h</span><span class="timeframe">1D</span><span class="chart-feed-label">LIVE DATA · NO SYNTHETIC CANDLES</span></div>
+ <div class="chart-timeframes" aria-label="Chart interval"><span class="timeframe active" aria-current="true">1m</span><span class="chart-feed-label">1-MINUTE FYERS SOCKET DATA · NO SYNTHETIC CANDLES</span></div>
  <div id="trade-charts" class="trade-chart-grid"><div class="empty-monitor">No open positions. Live candle charts appear when positions are active.</div></div></article>
  <aside class="card bot-config-panel"><div class="section-heading"><div><div class="eyebrow">AUTOMATION CONTROL</div><h2>Bot control centre</h2></div><span class="status-chip amber">READ ONLY</span></div>
  <div class="config-identity"><span class="config-icon">Q</span><div><b>NSE paper trading bot</b><small>Automated strategy · simulated execution</small></div></div>
@@ -77,7 +78,7 @@
  <div class="config-field"><span>Live order routing</span><b class="negative">DISABLED</b></div>
  <div class="config-field"><span>Experimental capacity</span><b>4 paper positions max</b></div>
  <p class="config-note">Strategy parameters are not editable here because no verified configuration-save endpoint is exposed in this dashboard. Risk gates remain authoritative.</p>
- <a class="button secondary config-link" href="#opportunity-summary">View scanner decisions</a>
+ <a class="button secondary config-link" href="#scanner">View scanner decisions</a>
  </aside>
 </section>
 
@@ -90,8 +91,9 @@
  <div class="table-wrap"><table><thead><tr><th>INSTRUMENT</th><th>LAST PRICE</th><th>BID</th><th>ASK</th><th>SPREAD</th><th>DATA STATUS</th></tr></thead><tbody id="quotes"><tr><td colspan="6">Waiting for the first market snapshot…</td></tr></tbody></table></div>
 </section>
 
-<section class="section card section-card opportunity-card">
- <div class="section-heading"><div><div class="eyebrow">AUTOMATED STRATEGIES</div><h2>Strategy scanner</h2><p class="muted">Candidate signals from market data. Every entry remains subject to safety and risk gates.</p></div><span class="status-chip">SIMULATED</span></div>
+<section id="scanner" class="section card section-card opportunity-card">
+ <div class="section-heading"><div><div class="eyebrow">AUTOMATED STRATEGIES</div><h2>Strategy scanner</h2><p class="muted">Candidate signals from market data. Every entry remains subject to safety and risk gates.</p></div><div class="scanner-actions"><button id="run-research-scan" class="button secondary" type="button">Run research scan</button><button id="run-paper-strategy" class="button" type="button">Run paper strategy</button></div></div>
+ <div id="scanner-action-status" class="scanner-action-status" role="status" aria-live="polite">Manual scans are on-demand. Paper strategy runs require a separate confirmation and all independent entry gates.</div>
  <div id="opportunity-summary" class="scanner-metrics" aria-live="polite"><span>Scanner <b>Waiting</b></span><span>Cycle <b>0.00s</b></span><span>Universe <b>0/0</b></span><span>Signals <b>0</b></span><span>Entry Auth <b>NO</b></span></div>
  <div class="table-wrap"><table><thead><tr><th>SYMBOL</th><th>STATUS</th><th>SIDE</th><th>SCORE</th><th>REASON / EVIDENCE</th></tr></thead><tbody id="opportunity-rows"><tr><td colspan="5">No scan results yet.</td></tr></tbody></table></div>
 </section>
