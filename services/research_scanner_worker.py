@@ -1,4 +1,4 @@
-"""Quota-aware automatic research scanner. Never opens paper positions or sends orders."""
+"""Quota-aware automatic paper scanner. Creates simulated positions only after all entry gates pass."""
 from __future__ import annotations
 
 import logging
@@ -17,13 +17,16 @@ _state = {
     "last_universe_ranked": 0,
     "last_universe_requested": 0,
     "last_audit_persisted": 0,
+    "last_paper_entries_opened": 0,
+    "last_paper_entries_rejected": 0,
+    "last_paper_rejection_reasons": [],
     "enabled": True,
-    "mode": "RESEARCH_ONLY",
+    "mode": "AUTOMATIC_PAPER_ONLY",
     "interval_seconds": 900,
     "last_scan_at": None,
     "next_scan_at": None,
     "last_status": "WAITING_FOR_MARKET_SESSION",
-    "last_reason": "Automatic scans run every 15 minutes during eligible NSE sessions.",
+    "last_reason": "Automatic paper scans run every 15 minutes during eligible NSE sessions; failed entry gates block simulated fills.",
     "last_signals": [],
     "scans_today": 0,
     "scan_date": None,
@@ -65,41 +68,31 @@ def _set(**values):
 
 
 def _run_scan():
-    from routers.strategy import scan, _persist_research_scan_decisions
+    from routers.strategy import run_paper_strategy, _persist_research_scan_decisions
     from services.market_data import WATCHLIST
-
-    result = scan(",".join(WATCHLIST.keys()))
-    audit = _persist_research_scan_decisions(result)
+    execution = run_paper_strategy(",".join(WATCHLIST.keys()))
+    result = execution.get("scan") or {}
+    audit = _persist_research_scan_decisions(result) if result else {"persisted_decisions": 0}
     now = datetime.now(_ist)
-    status = result.get("status", "UNKNOWN")
+    status = result.get("status", execution.get("status", "UNKNOWN"))
     reason = result.get("reason") or result.get("detail")
-    signals = [
-        row for row in (result.get("signals") or [])
-        if row.get("status") == "SIGNAL"
-    ]
-    _set(
-        last_scan_at=now.isoformat(),
-        last_status=status,
-        last_reason=reason,
-        last_signals=signals,
-        last_audit_persisted=audit.get("persisted_decisions", 0),
+    signals = [row for row in (result.get("signals") or []) if row.get("status") == "SIGNAL"]
+    rejected = execution.get("rejected") or []
+    _set(last_scan_at=now.isoformat(), last_status=status, last_reason=reason,
+        last_signals=signals, last_audit_persisted=audit.get("persisted_decisions", 0),
         last_market_regime=(result.get("market_regime") or {}).get("regime"),
         last_universe_ranked=result.get("universe_ranked", 0),
         last_universe_requested=result.get("universe_requested", 0),
-        entry_authorized=False,
-        live_orders_enabled=False,
-    )
+        last_paper_entries_opened=len(execution.get("opened") or []),
+        last_paper_entries_rejected=len(rejected),
+        last_paper_rejection_reasons=[{"symbol": row.get("symbol"), "reason": row.get("reason")} for row in rejected[:10]],
+        entry_authorized=False, live_orders_enabled=False)
     detail = str(reason or result.get("detail") or "")
     if "5,000 requests/day" in detail or "5000 requests/day" in detail or "limit of 5,000" in detail or "Standard plan limit" in detail:
-        _set(quota_paused_date=now.date().isoformat(),
-             last_reason="FYERS daily API quota exhausted; automatic scans paused for the rest of this NSE date.")
+        _set(quota_paused_date=now.date().isoformat(), last_reason="FYERS daily API quota exhausted; automatic scans paused for the rest of this NSE date.")
         _save_budget(now.date().isoformat(), int(snapshot().get("scans_today", 0)), time.time(), True)
-        _logger.error("Automatic research scanner paused for the day after FYERS quota exhaustion.")
-    _logger.info(
-        "Automatic research scan completed status=%s signals=%s audited=%s",
-        status, len(signals), audit.get("persisted_decisions", 0),
-    )
-
+        _logger.error("Automatic paper scanner paused for the day after FYERS quota exhaustion.")
+    _logger.info("Automatic paper cycle completed status=%s signals=%s opened=%s rejected=%s audited=%s", status, len(signals), len(execution.get("opened") or []), len(rejected), audit.get("persisted_decisions", 0))
 
 def _run():
     try:
