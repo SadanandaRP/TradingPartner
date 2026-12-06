@@ -39,9 +39,6 @@
     <article class="kpi"><div class="kpi-top"><span>Open positions</span><span class="kpi-icon">◈</span></div><strong id="open-trades">0</strong><small>Current paper positions</small></article>
     <article class="kpi"><div class="kpi-top"><span>Closed trades</span><span class="kpi-icon">✓</span></div><strong id="closed-trades">0</strong><small>Completed paper positions</small></article>
   </div>
-  <div class="stats-strip dashboard-stats">
-    <div><span>Win rate</span><b id="paper-winrate">0.00%</b></div><div><span>Wins / losses</span><b id="win-loss">0 / 0</b></div><div><span>Breakeven</span><b id="breakeven">0</b></div><div><span>Gross profit</span><b id="paper-profit">₹0.00</b></div><div><span>Gross loss</span><b id="paper-loss">₹0.00</b></div>
-  </div>
   <div class="dashboard-block">
     <div class="section-heading compact-heading"><div><div class="eyebrow">SERVICE STATUS</div><h2>Connection overview</h2></div><span class="subtle">Auto-updates every 30 seconds</span></div>
     <div id="gold-status" class="gold-status-grid" aria-live="polite"><div class="gold-status-card"><span>FYERS data</span><b>Loading…</b></div><div class="gold-status-card"><span>Clock</span><b>Loading…</b></div><div class="gold-status-card"><span>Journal</span><b>Loading…</b></div><div class="gold-status-card"><span>Entry control</span><b>Loading…</b></div></div>
@@ -72,8 +69,8 @@
 </section>
 
 <section id="portfolio" class="section two-col">
-<article class="panel"><div class="section-heading"><div><div class="eyebrow">PORTFOLIO</div><h2>Positions and exposure</h2></div><span class="status-chip">PAPER</span></div>
-<div class="portfolio-number"><strong id="portfolio-open">0</strong><span>Open paper positions</span></div><div class="meter"><span id="slot-meter"></span></div><div class="split-line"><span>Experimental paper capacity</span><b id="slot-text">0 / 4 slots</b></div><div class="info-list"><div><span>Account balance</span><b id="portfolio-balance">₹5,000.00</b></div><div><span>Unrealized P&amp;L</span><b><a href="#live-monitor">Open live monitor</a></b></div><div><span>Broker reconciliation</span><b class="negative">Not available</b></div></div>
+<article class="panel"><div class="section-heading"><div><div class="eyebrow">PORTFOLIO</div><h2>Position capacity</h2></div><span class="status-chip">PAPER</span></div>
+<div class="capacity-heading"><span>Available experimental capacity</span><b id="slot-text">0 / 4 positions</b></div><div class="meter"><span id="slot-meter"></span></div><p class="muted capacity-note">Capacity is a limit, not an instruction to open trades. Every entry remains subject to signal quality and risk checks.</p>
 </article>
 <article class="panel"><div class="section-heading"><div><div class="eyebrow">ACCOUNT SAFEGUARDS</div><h2>Trading controls</h2></div><span class="status-chip red">RESEARCH ONLY</span></div><div class="control-row"><span>Strategy entry gate</span><b class="amber-text">FAIL-CLOSED</b></div><div class="control-row"><span>Live order routing</span><b class="negative">DISABLED</b></div><div class="control-row"><span>Historical risk model</span><b class="amber-text">INSUFFICIENT DATA</b></div><div class="control-row"><span>Portfolio FHS / bootstrap</span><b class="amber-text">NOT EVIDENCED</b></div><div class="control-row"><span>Release approval</span><b class="negative">NOT APPROVED</b></div></article>
 </section>
