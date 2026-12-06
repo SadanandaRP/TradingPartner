@@ -129,6 +129,57 @@ def test_candle_snapshot_rejects_unsupported_resolution():
         stream.candle_snapshot("NSE:RELIANCE-EQ", 3)
 
 
+def test_websocket_quote_depth_composite_satisfies_final_fyers_snapshot_contract():
+    now = datetime.now(IST).timestamp()
+    symbol = "NSE:RELIANCE-EQ"
+    streamed_quote = {
+        "symbol": "RELIANCE",
+        "fyers_symbol": symbol,
+        "bid": 100,
+        "ask": 100.01,
+        "ltp": 100.005,
+        "volume": 1000,
+        "timestamp": now,
+        "snapshot_received_at": now,
+        "source": "FYERS_DATA_SOCKET",
+    }
+    depth = {
+        "fyers_symbol": symbol,
+        "bid": "100",
+        "ask": "100.01",
+        "ltp": "100.005",
+        "volume": 1000,
+        "last_trade_timestamp": now,
+        "last_trade_fresh": True,
+        "snapshot_received_at": now,
+        "depth_valid": True,
+        "bid_depth_qty": 500,
+        "ask_depth_qty": 500,
+        "bid_top_qty": 200,
+        "ask_top_qty": 200,
+        "bid_levels": [{"price": "100", "volume": 200}],
+        "ask_levels": [{"price": "100.01", "volume": 200}],
+    }
+
+    attached = market_data.attach_market_depth(streamed_quote, depth)
+
+    assert attached["source"] == "FYERS"
+    assert attached["quote_source"] == "FYERS_DATA_SOCKET"
+    assert attached["depth_source"] == "FYERS_DEPTH"
+    assert attached["response_received_at"] == now
+    final_check = market_data.validate_quote(
+        bid=attached["bid"],
+        ask=attached["ask"],
+        ltp=attached["ltp"],
+        volume=attached["volume"],
+        timestamp=attached["timestamp"],
+        received_at=attached["response_received_at"],
+        now=now,
+        max_age_seconds=15,
+    )
+    assert final_check["entry_eligible"] is True
+
+
 def test_quote_quality_separates_monitoring_from_entry_spread_gate():
     now = datetime(2026, 12, 7, 10, 0, tzinfo=IST).timestamp()
     result = market_data.validate_quote(
