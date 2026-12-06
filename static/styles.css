@@ -354,3 +354,11 @@ footer{padding:20px 0;color:#60758d;font-size:8px;letter-spacing:.12em}
 @media(max-width:1150px){#main-content{padding-left:17px;padding-right:17px}.trading-workspace{grid-template-columns:minmax(0,1fr) 250px}}
 @media(max-width:900px){.sidebar{position:relative;width:auto;height:auto;inset:auto;padding:10px 12px;border-right:0;border-bottom:1px solid #203247}.brand{padding:0 5px 10px}.environment{margin:0 0 8px}.sidebar .nav-label,.sidebar-bottom{display:none}.sidebar nav{display:flex;overflow-x:auto;margin:0;gap:4px}.sidebar nav a{white-space:nowrap;padding:8px 9px}.sidebar nav a .nav-icon{display:none}#main-content{margin-left:0!important;padding:0 14px 22px}.topbar{display:block;padding:13px 0}.top-actions{justify-content:flex-start;margin-top:10px;flex-wrap:wrap}.trading-workspace{grid-template-columns:1fr}.bot-config-panel{position:static}.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){#main-content{padding:0 10px 20px}.chart-workspace,.bot-config-panel,.section-card{padding:12px}.monitor-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.chart-feed-label{display:none}.kpi strong{font-size:19px}.section-heading h2{font-size:14px}}
+
+
+/* Concise market-feed health summary */
+.feed-health-summary{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border:1px solid var(--line,rgba(148,163,184,.16));border-radius:12px;background:rgba(148,163,184,.045)}
+.feed-health-summary b{font-size:13px;letter-spacing:.02em}
+.feed-health-summary span{font-size:12px;line-height:1.5;color:var(--muted,#94a3b8)}
+.feed-health-summary .good{color:var(--positive,#34d399)}
+.feed-health-summary .warn{color:var(--warning,#fbbf24)}
