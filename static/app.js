@@ -296,7 +296,7 @@ function renderGoldSnapshot(g,d,gatesData){
  const equityHost=$('#equity-sparkline');
  if(equityHost){
   const closed=(g.closed_positions||[]).filter(p=>Number.isFinite(Number(p.net_pnl))).slice().sort((x,y)=>String(x.closed_at||'').localeCompare(String(y.closed_at||'')));
-  const points=[5000];let equity=5000;closed.forEach(p=>{equity+=Number(p.net_pnl);points.push(equity)});
+  const points=[5000];let equity=5000;closed.forEach(p=>{equity+=Number(p.net_pnl);points.push(equity)});if(points.length===1)points.push(5000);
   const min=Math.min(...points),max=Math.max(...points),span=Math.max(max-min,1),w=240,h=38;
   const coords=points.map((v,i)=>(i/(Math.max(points.length-1,1))*w).toFixed(1)+','+(h-5-(v-min)/span*(h-10)).toFixed(1)).join(' ');
   equityHost.innerHTML='<svg viewBox="0 0 240 38" role="img" aria-label="Paper equity from '+points.length+' ledger observations"><polyline points="'+coords+'" fill="none" stroke="#65b8ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>'+closed.length+' closed ledger trades</span>';
