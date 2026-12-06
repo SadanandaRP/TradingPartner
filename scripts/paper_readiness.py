@@ -58,7 +58,7 @@ def environment_checks(root: Path) -> list[dict]:
         config_detail = f"Configuration validation failed: {type(exc).__name__}: {exc}"
 
     required = [
-        "tests", "services/paper_broker.py", "services/market_data.py",
+        "tests", "risk/calibration_registry.py", "tests/test_calibration_registry.py", "services/paper_broker.py", "services/market_data.py",
         "services/market_session.py", "services/clock_health.py",
         "core/journal.py", "docs/PAPER_TRADING_VALIDATION.md",
     ]
