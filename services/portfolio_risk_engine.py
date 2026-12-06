@@ -38,3 +38,49 @@ def consecutive_loss_multiplier(consecutive_losses, atr_percentile):
     mult=Decimal(".50") if consecutive_losses>=2 else Decimal("1.00")
     if atr>80:mult*=Decimal(".75")
     return {"multiplier":format(mult,"f"),"halt":False,"reason":None}
+
+
+def evaluate_fhs_risk_evidence(*, tail_metrics, holdout_diagnostics, phase="PHASE_1_VALIDATION"):
+    """Compare computed FHS outputs to frozen phase limits without authorizing trades.
+
+    Both diagnostics must be produced from real, aligned, independently reviewed
+    data. This function is a risk-engine bridge only; release governance remains
+    a separate control and this result never enables entries.
+    """
+    if phase not in PHASES:
+        raise ValueError("unknown phase")
+    if not isinstance(tail_metrics, dict) or not isinstance(holdout_diagnostics, dict):
+        raise ValueError("FHS metrics and holdout diagnostics are required")
+    if tail_metrics.get("status") != "RESEARCH_ONLY":
+        return {"status": "INSUFFICIENT_DATA", "passed": False,
+                "new_entries_allowed": False, "reason": "FHS_TAIL_METRICS_NOT_AVAILABLE"}
+    if holdout_diagnostics.get("status") not in {"REQUIRES_REVIEW"}:
+        return {"status": "CALIBRATION_FAILURE", "passed": False,
+                "new_entries_allowed": False, "reason": "HOLDOUT_DIAGNOSTICS_NOT_REVIEWABLE"}
+    try:
+        var_pct = Decimal(str(tail_metrics["var_pct"]))
+        es_pct = Decimal(str(tail_metrics["es_pct"]))
+        var_limit = PHASES[phase]["var99_pct"]
+        es_limit = PHASES[phase]["es975_pct"]
+    except (KeyError, ValueError, TypeError, ArithmeticError) as exc:
+        raise ValueError("invalid FHS risk metrics") from exc
+    if not var_pct.is_finite() or not es_pct.is_finite() or var_pct < 0 or es_pct < 0:
+        raise ValueError("FHS risk metrics must be finite and non-negative")
+    var_pass = var_pct <= var_limit
+    es_pass = es_pct <= es_limit
+    holdout_pass = holdout_diagnostics.get("kupiec_95pct_pass") is True
+    passed = var_pass and es_pass and holdout_pass
+    return {
+        "status": "REQUIRES_REVIEW" if passed else "CALIBRATION_FAILURE",
+        "passed": passed,
+        "phase": phase,
+        "var99_pct": str(var_pct),
+        "var99_limit_pct": str(var_limit),
+        "es975_pct": str(es_pct),
+        "es975_limit_pct": str(es_limit),
+        "var_pass": var_pass,
+        "es_pass": es_pass,
+        "holdout_unconditional_coverage_pass": holdout_pass,
+        "new_entries_allowed": False,
+        "reason": "INDEPENDENT_RELEASE_REVIEW_REQUIRED" if passed else "FHS_RISK_LIMIT_OR_HOLDOUT_CHECK_FAILED",
+    }
