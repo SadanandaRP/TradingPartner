@@ -195,3 +195,41 @@ def test_mixed_stream_coverage_rest_recovers_only_missing_symbol(monkeypatch):
     assert rows[0]["source"] == "FYERS_DATA_SOCKET"
     assert rows[1]["fyers_symbol"] == "NSE:INFY-EQ"
     assert rows[1]["depth_valid"] is False
+
+
+def test_socket_shutdown_is_bounded_when_fyers_sdk_close_blocks(monkeypatch):
+    import threading
+    import time
+
+    close_started = threading.Event()
+    release_close = threading.Event()
+    worker_release = threading.Event()
+
+    class BlockingSocket:
+        def close_connection(self):
+            close_started.set()
+            release_close.wait(timeout=5)
+
+    worker = threading.Thread(
+        target=worker_release.wait,
+        kwargs={"timeout": 5},
+        name="test-fyers-worker",
+        daemon=True,
+    )
+    worker.start()
+    with stream._LOCK:
+        stream._socket = BlockingSocket()
+        stream._thread = worker
+
+    started = time.monotonic()
+    stream.stop_fyers_data_socket()
+    elapsed = time.monotonic() - started
+
+    assert close_started.wait(timeout=0.2)
+    assert elapsed < 2.5
+    assert stream.snapshot()["status"] == "STOPPED"
+
+    # Release test doubles promptly; production shutdown never waits on these.
+    release_close.set()
+    worker_release.set()
+    worker.join(timeout=0.5)
