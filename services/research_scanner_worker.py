@@ -180,7 +180,7 @@ def _run():
             elif time.monotonic() - last_scan_monotonic >= _INTERVAL:
                 if _stop.is_set():
                     break
-                _set(last_status="SCANNING", last_reason="Fetching and validating FYERS market data and applying paper-entry gates.")
+                _set(last_status="SCANNING", next_scan_at=None, last_reason="Fetching and validating FYERS market data and applying paper-entry gates.")
                 try:
                     _run_scan()
                 finally:
