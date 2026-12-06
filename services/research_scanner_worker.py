@@ -41,6 +41,7 @@ _state = {
 }
 _INTERVAL = 300
 _MAX_SCANS_PER_SESSION = 75
+_last_scan_completed_epoch = None
 _BUDGET_KEYS = ("automatic_research_scan_date", "automatic_research_scans_today", "automatic_research_last_scan_epoch", "automatic_research_quota_paused")
 
 
@@ -73,13 +74,34 @@ def _set(**values):
 
 
 def _run_scan():
+    global _last_scan_completed_epoch
     from routers.strategy import run_paper_strategy
-    from services.market_data import WATCHLIST
+    from services.market_data import WATCHLIST, fyers_rest_budget_snapshot
     from core.journal import append_event
+    from monitoring.market_data_audit import audit_scan_cadence, audit_socket_feed
     cycle_id = uuid.uuid4().hex
+    cycle_started_epoch = time.time()
+    cadence_audit = audit_scan_cadence(
+        previous_completed_epoch=_last_scan_completed_epoch,
+        current_started_epoch=cycle_started_epoch,
+        interval_seconds=_INTERVAL,
+    )
     started = time.monotonic()
     execution = run_paper_strategy(",".join(WATCHLIST.keys()))
     result = execution.get("scan") or {}
+    try:
+        from services.fyers_data_socket import snapshot as socket_snapshot
+        feed_snapshot = socket_snapshot()
+    except Exception:
+        feed_snapshot = {}
+    expected_feed_symbols = list(WATCHLIST.values()) + [
+        "NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"
+    ]
+    feed_audit = audit_socket_feed(
+        feed_snapshot, expected_symbols=expected_feed_symbols,
+        now_epoch=time.time(),
+    )
+    rest_budget = fyers_rest_budget_snapshot()
     all_decisions = list(result.get("signals") or [])
     signals = [row for row in all_decisions if row.get("status") == "SIGNAL"]
     opened = list(execution.get("opened") or [])
@@ -103,6 +125,9 @@ def _run_scan():
             "mode": "AUTOMATIC_PAPER_ONLY",
             "paper_entry_authority": "PER_SYMBOL_FINAL_GATES",
             "live_orders_enabled": False,
+            "feed_audit": feed_audit,
+            "scan_cadence_audit": cadence_audit,
+            "fyers_rest_budget": rest_budget,
         })
     except Exception:
         audit_status = "FAILED"
@@ -118,9 +143,16 @@ def _run_scan():
         status = "PAPER_ENTRIES_BLOCKED"
         reason = reason or rejected[0].get("reason")
     duration = round(max(0.0, time.monotonic() - started), 3)
+    _last_scan_completed_epoch = time.time()
     _set(last_scan_at=now.isoformat(), last_scan_cycle_id=cycle_id,
         last_scan_duration_seconds=duration, last_scan_signal_count=len(signals),
-        last_scan_audit_status=audit_status, last_status=status, last_reason=reason,
+        last_scan_audit_status=audit_status,
+        last_market_data_audit_status=feed_audit.get("status", "DEGRADED"),
+        last_market_data_audit=feed_audit,
+        last_scan_cadence_audit=cadence_audit,
+        last_fyers_rest_budget=rest_budget,
+        last_missed_scan_cycles=cadence_audit.get("missed_cycles", 0),
+        last_status=status, last_reason=reason,
         last_signals=signals, last_audit_persisted=len(all_decisions) + 1 if audit_status == "VALID" else 0,
         last_market_regime=(result.get("market_regime") or {}).get("regime"),
         last_universe_ranked=result.get("universe_ranked", 0),
