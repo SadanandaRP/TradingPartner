@@ -11,7 +11,7 @@ from core.time_utils import normalize_epoch_seconds,epoch_ist_date
 
 _CACHE={}
 _CACHE_LOCK=threading.RLock()
-_CACHE_TTL={"5":45,"15":90,"D":1800}
+_CACHE_TTL={"5":28800,"15":28800,"D":28800}
 
 def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None,
                   *, use_cache: bool=True):
@@ -76,3 +76,54 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     with _CACHE_LOCK:
         _CACHE[key]=(time.monotonic(),candles)
     return [dict(x) for x in candles]
+
+
+def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None):
+    """Return session history with validated local stream bars preferred for today.
+
+    Historical REST candles remain the bootstrap and recovery source. Current
+    session bars are replaced only when the socket is connected, has no
+    unresolved reconnect gap, and the latest local candle has a trustworthy
+    volume baseline. No missing candles are synthesized.
+    """
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    from services.fyers_data_socket import snapshot as socket_snapshot, candle_snapshot
+
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    local_date = moment.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    cached_history = fetch_history(symbol, resolution, days, use_cache=True)
+    historical = [row for row in cached_history if epoch_ist_date(row["timestamp"]) < local_date]
+    state = socket_snapshot()
+    if not state.get("connected") or state.get("recovery_required"):
+        return cached_history
+    minutes = int(resolution)
+    if minutes not in (5, 15):
+        return cached_history
+    local_bars = candle_snapshot(canonical_symbol(symbol), minutes, completed_only=True)
+    session_bars = [
+        row for row in local_bars
+        if epoch_ist_date(row["timestamp"]) == local_date
+        and row.get("complete")
+        and row.get("volume_baseline_valid")
+        and row.get("ticks", 0) > 0
+    ]
+    if not session_bars:
+        return cached_history
+    latest = session_bars[-1]
+    bar_end = latest["timestamp"] + minutes * 60
+    age = moment.timestamp() - bar_end
+    max_age = 60 if minutes == 5 else 120
+    if age < 0 or age > max_age:
+        return cached_history
+    normalized = [
+        {"timestamp": row["timestamp"], "open": str(row["open"]),
+         "high": str(row["high"]), "low": str(row["low"]),
+         "close": str(row["close"]), "volume": str(row["volume"])}
+        for row in session_bars
+    ]
+    merged = historical + normalized
+    merged.sort(key=lambda row: row["timestamp"])
+    return merged
