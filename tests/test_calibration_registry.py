@@ -34,6 +34,24 @@ def registry(tmp_path, monkeypatch):
     }))
     now = datetime.now(timezone.utc)
     stamp = now.isoformat()
+    residuals = [str((i - 800) / 1000) for i in range(1600)]
+    report = {
+        "schema_version": 1,
+        "model_id": "portfolio-fhs",
+        "model_version": "1.0.0",
+        "strategy_version": "baseline",
+        "configuration_hash": "a" * 64,
+        "source_commit": "b" * 40,
+        "dataset_license_id": "LICENSE-TEST-001",
+        "forecast_volatility_pct": "1.0",
+        "standardized_residuals": residuals,
+        "holdout": {
+            "realized_returns_pct": ["0.1"] * 198 + ["-1.0"] * 2,
+            "forecast_volatility_pct": ["1.0"] * 200,
+        },
+    }
+    report_path = root / "validation-report.json"
+    report_path.write_text(json.dumps(report, sort_keys=True), encoding="utf-8")
     evidence = {
         "schema_version": 1,
         "model_id": "portfolio-fhs",
@@ -56,15 +74,11 @@ def registry(tmp_path, monkeypatch):
             "relative_path": "returns.csv",
             "sha256": hashlib.sha256(data.read_bytes()).hexdigest(),
         }],
-        "validation_report_hash": "c" * 64,
+        "validation_report_path": "validation-report.json",
+        "validation_report_hash": hashlib.sha256(report_path.read_bytes()).hexdigest(),
         "holdout_period": "2024-01-01/2024-12-31",
-        "fhs_metrics": {"status": "RESEARCH_ONLY", "observations": 1600,
-                        "confidence": "0.99", "es_confidence": "0.975",
-                        "var_pct": "0.8", "es_pct": "1.0"},
-        "holdout_diagnostics": {"status": "REQUIRES_REVIEW",
-                                "training_observations": 1600,
-                                "holdout_observations": 200,
-                                "kupiec_95pct_pass": True},
+        "fhs_metrics": {},
+        "holdout_diagnostics": {},
     }
     submitted = register_evidence(conn, evidence=evidence, submitted_by="calibration-author",
                                   evidence_root=root)
@@ -76,7 +90,7 @@ def registry(tmp_path, monkeypatch):
     signature = base64.b64encode(private.sign(message)).decode("ascii")
     yield {
         "conn": conn, "root": root, "data": data, "private": private,
-        "evidence": evidence, "submitted": submitted,
+        "evidence": evidence, "report_path": report_path, "submitted": submitted,
         "approval_at": approval_at, "approval_expiry": approval_expiry,
         "signature": signature,
     }
@@ -195,3 +209,33 @@ def test_revocation_requires_trusted_reviewer_signature(registry):
             revoked_by="unknown-reviewer", reason="revoke", revoked_at=revoked_at,
             signature_b64="invalid",
         )
+
+
+def test_validation_report_hash_and_raw_data_are_verified(registry):
+    approve(registry)
+    active = get_active_evidence(registry["conn"], evidence_root=registry["root"])
+    assert active["valid"] is True
+    assert active["aligned_sessions"] == 1600
+    registry["report_path"].write_text('{"tampered":true}', encoding="utf-8")
+    invalid = get_active_evidence(registry["conn"], evidence_root=registry["root"])
+    assert invalid["valid"] is False
+    assert "INVALID" in invalid["reason"]
+
+
+def test_revocation_signature_is_reverified_on_every_read(registry):
+    approve(registry)
+    revoke(registry)
+    registry["conn"].execute(
+        "UPDATE risk_calibration_revocations SET signature_b64='tampered' WHERE evidence_id=?",
+        (registry["submitted"]["evidence_id"],),
+    )
+    result = get_active_evidence(registry["conn"], evidence_root=registry["root"])
+    assert result["valid"] is False
+    assert "INVALID" in result["reason"]
+
+
+def test_duplicate_revocation_is_rejected(registry):
+    approve(registry)
+    revoke(registry)
+    with pytest.raises(ValueError, match="already exists"):
+        revoke(registry)
