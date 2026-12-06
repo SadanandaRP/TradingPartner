@@ -141,18 +141,18 @@ def fyers_data_socket_status():
 @router.get("/data-socket/candles")
 def fyers_data_socket_candles(
     symbol: str = Query(default="RELIANCE", min_length=1, max_length=40),
-    resolution: int = Query(default=5, ge=1, le=5),
+    resolution: int = Query(default=5, ge=1, le=15),
     limit: int = Query(default=20, ge=1, le=200),
 ):
     """Inspect recent locally aggregated candles; these are not entry authorization."""
-    if resolution not in (1, 5):
-        raise HTTPException(status_code=400, detail="resolution must be 1 or 5 minutes.")
+    if resolution not in (1, 5, 15):
+        raise HTTPException(status_code=400, detail="resolution must be 1, 5 or 15 minutes.")
     from services.market_data import WATCHLIST, canonical_symbol
     from services.fyers_data_socket import candle_snapshot
     try:
         fyers_symbol = canonical_symbol(symbol)
-        if fyers_symbol not in WATCHLIST.values():
-            raise ValueError("symbol is not in the configured watchlist")
+        if fyers_symbol not in (*WATCHLIST.values(), "NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"):
+            raise ValueError("symbol is not in the configured stream universe")
         candles = candle_snapshot(fyers_symbol, resolution, completed_only=True)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid NSE watchlist symbol.") from exc
