@@ -151,7 +151,8 @@ def validate_evidence(evidence: dict, *, evidence_root: str | Path) -> dict:
     required = ("model_id", "model_version", "strategy_version", "configuration_hash",
                 "source_commit", "dataset_license_id", "aligned_sessions",
                 "walk_forward_folds", "diagnostics", "calibrated_at", "expires_at",
-                "dataset_manifest", "validation_report_hash", "holdout_period")
+                "dataset_manifest", "validation_report_hash", "holdout_period",
+                "fhs_metrics", "holdout_diagnostics")
     missing = [key for key in required if evidence.get(key) is None]
     if missing:
         raise ValueError("missing evidence fields: " + ", ".join(missing))
@@ -186,8 +187,16 @@ def validate_evidence(evidence: dict, *, evidence_root: str | Path) -> dict:
     if calibrated > now or expires <= calibrated or expires <= now:
         raise ValueError("calibration timestamps are invalid or evidence has expired")
     checked_manifest = _validate_manifest(evidence, evidence_root)
+    from services.portfolio_risk_engine import evaluate_fhs_risk_evidence
+    risk_assessment = evaluate_fhs_risk_evidence(
+        tail_metrics=evidence["fhs_metrics"],
+        holdout_diagnostics=evidence["holdout_diagnostics"],
+    )
+    if risk_assessment.get("passed") is not True:
+        raise ValueError("FHS metrics do not pass frozen Phase-1 risk limits and holdout coverage")
     normalized = dict(evidence)
     normalized["dataset_manifest"] = checked_manifest
+    normalized["portfolio_risk_assessment"] = risk_assessment
     return {"evidence": normalized, "evidence_hash": canonical_hash(normalized)}
 
 
@@ -302,4 +311,5 @@ def get_active_evidence(conn, *, evidence_root: str | Path | None = None,
             "evidence_hash": row["evidence_hash"], "reviewer_id": row["reviewer_id"],
             "expires_at": row["expires_at"], "model_id": evidence["model_id"],
             "model_version": evidence["model_version"], "aligned_sessions": evidence["aligned_sessions"],
+            "portfolio_risk_assessment": evidence.get("portfolio_risk_assessment"),
             "exposure_increase_allowed": False}
