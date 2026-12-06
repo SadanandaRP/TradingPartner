@@ -50,7 +50,7 @@ def fhs_tail_metrics(standardized_residuals, *, forecast_volatility_pct,
             "observations": len(residuals), "var_pct": None, "es_pct": None,
             "new_entries_allowed": False,
         }
-    losses = sorted((-value * sigma for value in residuals), reverse=True)
+    losses = sorted(-value * sigma for value in residuals)
     tail_count = max(1, int(math.ceil((Decimal(1) - conf) * len(losses))))
     var_index = max(0, int(math.ceil(conf * len(losses))) - 1)
     var_pct = losses[var_index]
