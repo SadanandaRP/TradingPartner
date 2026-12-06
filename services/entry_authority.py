@@ -20,17 +20,17 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                           instrument_valid:bool=False,
                           candles_complete:bool=False,
                           now:datetime|None=None,
-                          entry_kind:str="STRATEGY",candles_required:bool=True) -> dict:
+                          entry_kind:str="STRATEGY",candles_required:bool=True,owner_experimental_paper:bool=False) -> dict:
     """Return explicit, auditable gate decisions for a proposed paper entry."""
     if entry_kind not in {"STRATEGY","MANUAL"}:raise ValueError("entry_kind must be STRATEGY or MANUAL")
     health_decision=None
-    if entry_kind=="STRATEGY" and strategy_health is None:
+    if entry_kind=="STRATEGY" and strategy_health is None and not owner_experimental_paper:
         from monitoring.runtime import current_strategy_health
         health_decision=current_strategy_health()
         strategy_health=health_decision["strategy_health"]
     # A status label alone is not authorization: the detector must explicitly
     # allow entries after meeting its minimum sample and telemetry requirements.
-    health_entries_allowed=(entry_kind=="MANUAL" or bool(health_decision and health_decision.get("entries_allowed")))
+    health_entries_allowed=(owner_experimental_paper or entry_kind=="MANUAL" or bool(health_decision and health_decision.get("entries_allowed")))
     if entry_kind=="MANUAL":strategy_health="MANUAL_OPERATOR_ENTRY"
     from services.market_data import canonical_symbol
     quote_symbol=quote.get("symbol")
@@ -49,18 +49,24 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         # Signed evidence is checked on every final authorization attempt.
         # It is necessary but not sufficient: the portfolio FHS engine and
         # independent release path are not yet connected.
-        from risk.calibration_registry import get_active_evidence
-        evidence_root = Path(os.getenv("RISK_CALIBRATION_EVIDENCE_ROOT", "data/risk_evidence"))
-        calibration_evidence = get_active_evidence(
-            db, evidence_root=evidence_root if evidence_root.is_dir() else None
-        )
-        from release.paper_release_registry import get_active_paper_release
-        paper_release_root = Path(os.getenv("PAPER_RELEASE_EVIDENCE_ROOT", "data/paper_release_evidence"))
-        paper_release = get_active_paper_release(
-            db,
-            evidence_root=paper_release_root if paper_release_root.is_dir() else None,
-            calibration_evidence=calibration_evidence,
-        )
+        if owner_experimental_paper:
+            calibration_evidence = {"valid": False, "status": "BYPASSED_BY_OWNER_EXPERIMENTAL_MODE",
+                "reason": "Personal-use experiment; not a calibrated production release."}
+            paper_release = {"valid": False, "status": "BYPASSED_BY_OWNER_EXPERIMENTAL_MODE",
+                "reason": "Personal-use experiment; not a production release."}
+        else:
+            from risk.calibration_registry import get_active_evidence
+            evidence_root = Path(os.getenv("RISK_CALIBRATION_EVIDENCE_ROOT", "data/risk_evidence"))
+            calibration_evidence = get_active_evidence(
+                db, evidence_root=evidence_root if evidence_root.is_dir() else None
+            )
+            from release.paper_release_registry import get_active_paper_release
+            paper_release_root = Path(os.getenv("PAPER_RELEASE_EVIDENCE_ROOT", "data/paper_release_evidence"))
+            paper_release = get_active_paper_release(
+                db,
+                evidence_root=paper_release_root if paper_release_root.is_dir() else None,
+                calibration_evidence=calibration_evidence,
+            )
     # Recheck the exchange calendar and entry window at the final authorization
     # point: a scan can finish after its original entry window has closed.
     from services.market_session import market_session_status
@@ -91,7 +97,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         and portfolio_risk_assessment.get("new_entries_allowed") is False
     )
     paper_release_passed = paper_release.get("valid") is True
-    risk_model_passed = portfolio_risk_passed and paper_release_passed
+    risk_model_passed = owner_experimental_paper or (portfolio_risk_passed and paper_release_passed)
     verified_risk_status = "VALID" if risk_model_passed else (
         "REQUIRES_REVIEW" if portfolio_risk_passed else "INSUFFICIENT_DATA"
     )
@@ -112,17 +118,17 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
             "reason":None if strategy_health=="HEALTHY" and health_entries_allowed else
                 (health_decision or {}).get("reason","NO_VERIFIED_HEALTH_AUTHORIZATION")},
         "calibration_evidence":{"status":calibration_evidence.get("status", "INSUFFICIENT_DATA"),
-            "passed":calibration_evidence.get("valid") is True,
+            "passed":owner_experimental_paper or calibration_evidence.get("valid") is True,
             "evidence_id":calibration_evidence.get("evidence_id"),
             "evidence_hash":calibration_evidence.get("evidence_hash"),
             "reviewer_id":calibration_evidence.get("reviewer_id"),
             "reason":calibration_evidence.get("reason")},
         "portfolio_risk_engine":{"status":portfolio_risk_assessment.get("status", "INSUFFICIENT_DATA"),
-            "passed":portfolio_risk_passed,
+            "passed":owner_experimental_paper or portfolio_risk_passed,
             "assessment":portfolio_risk_assessment or None,
             "reason":None if portfolio_risk_passed else "FHS_METRICS_OR_SIGNED_EVIDENCE_NOT_AVAILABLE"},
         "paper_release_approval":{"status":paper_release.get("status", "NOT_APPROVED"),
-            "passed":paper_release_passed,
+            "passed":owner_experimental_paper or paper_release_passed,
             "release_id":paper_release.get("release_id"),
             "reviewer_id":paper_release.get("reviewer_id"),
             "reason":paper_release.get("reason")},
@@ -137,10 +143,12 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         "journal_integrity":{"status":"VALID" if journal_ok else "INVALID","passed":journal_ok,
             "reason":None if journal_ok else journal.get("reason","JOURNAL_CHAIN_INVALID")},
         "operating_phase":{"status":phase,"passed":phase=="PHASE_1_VALIDATION"},
+        "owner_experimental_mode":{"status":"ENABLED" if owner_experimental_paper else "DISABLED","passed":owner_experimental_paper,"reason":"Owner-authorized personal paper experiment; not a production-readiness approval." if owner_experimental_paper else "OWNER_EXPERIMENTAL_MODE_NOT_REQUESTED"},
     }
     failures=[name for name,gate in gates.items() if not gate["passed"]]
     return {"authorized":not failures,"status":"AUTHORIZED_PHASE_1_PAPER" if not failures else "BLOCKED",
         "gates":gates,"failed_gates":failures,"clock_health":clock,
-        "risk_cap_pct":"0.50" if not failures else "0",
-        "max_positions":2 if not failures else 0,
+        "risk_cap_pct":"0.10" if not failures and owner_experimental_paper else ("0.50" if not failures else "0"),
+        "max_positions":1 if not failures and owner_experimental_paper else (2 if not failures else 0),
+        "mode":"OWNER_APPROVED_EXPERIMENTAL_PAPER" if owner_experimental_paper and not failures else "GOVERNED_PAPER",
         "live_orders_enabled":False,"broker_data_access":"FYERS_READ_ONLY","entry_kind":entry_kind}
