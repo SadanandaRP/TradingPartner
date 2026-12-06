@@ -298,6 +298,23 @@ def test_auto_scanner_invokes_governed_paper_strategy_for_full_watchlist(monkeyp
         return execution_result
 
     monkeypatch.setattr("routers.strategy.run_paper_strategy", fake_run)
+    from services import fyers_data_socket
+    expected_feed = list(market_data.WATCHLIST.values()) + [
+        "NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"
+    ]
+    symbol_health = {}
+    for symbol in expected_feed:
+        frames = {
+            "5m": {"completed_candles": 20, "latest_completed_age_seconds": 30},
+        }
+        if not symbol.endswith("INDIAVIX-INDEX"):
+            frames["15m"] = {"completed_candles": 8, "latest_completed_age_seconds": 300}
+        symbol_health[symbol] = {
+            "quote_fresh": True, "quote_age_seconds": 1, "candles": frames,
+        }
+    monkeypatch.setattr(fyers_data_socket, "snapshot", lambda: {
+        "connected": True, "recovery_required": False, "symbol_health": symbol_health,
+    })
     audit_events = []
     monkeypatch.setattr("core.journal.append_event", lambda event, payload: audit_events.append((event, payload)))
     monkeypatch.setattr(
@@ -321,6 +338,10 @@ def test_auto_scanner_invokes_governed_paper_strategy_for_full_watchlist(monkeyp
     assert state["last_scan_duration_seconds"] >= 0
     assert state["last_scan_signal_count"] == 1
     assert state["last_scan_audit_status"] == "VALID"
+    assert state["last_market_data_audit_status"] == "VALID"
+    assert state["last_market_data_audit"]["fresh_quotes"] == 28
+    assert state["last_scan_cadence_audit"]["status"] in {"BASELINE", "ON_SCHEDULE", "MISSED_CYCLES"}
+    assert state["last_fyers_rest_budget"]["status"] in {"WITHIN_LOCAL_BUDGET", "PAUSED"}
     assert state["last_audit_persisted"] == 2
     assert len(audit_events) == 1
     assert audit_events[0][0] == "AUTOMATIC_PAPER_SCAN_SUMMARY"
