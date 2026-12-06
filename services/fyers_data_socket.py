@@ -1,0 +1,256 @@
+"""Single-instance FYERS SymbolUpdate socket and validated local candle cache.
+
+This feed is read-only. It never authorizes an entry; final paper entries still
+require the existing REST depth, risk, session, instrument and release gates.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections import deque
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+from services.market_data import WATCHLIST, MarketDataUnavailable
+
+_logger = logging.getLogger("tradingpartner.fyers_socket")
+_IST = ZoneInfo("Asia/Kolkata")
+_INDEX_SYMBOLS = ("NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX")
+_SYMBOLS = tuple(WATCHLIST.values()) + _INDEX_SYMBOLS
+_LOCK = threading.RLock()
+_socket = None
+_thread = None
+_quotes: dict[str, dict] = {}
+_candles: dict[tuple[str, int], dict[int, dict]] = {}
+_state = {
+    "status": "STOPPED", "connected": False, "started_at": None,
+    "last_message_at": None, "last_error": None, "messages_received": 0,
+    "symbols_expected": len(_SYMBOLS), "symbols_seen": 0,
+    "data_type": "SymbolUpdate", "live_orders_enabled": False,
+    "entry_authorized": False, "reconnect_gap_detected": False,
+}
+
+
+def _number(value):
+    try:
+        number = float(value)
+        if number > 0 and number < float("inf"):
+            return number
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def _epoch(value):
+    try:
+        number = int(float(value))
+        if number > 10_000_000_000:
+            number //= 1000
+        return number if number > 0 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _update_candles(symbol: str, price: float, volume_total: int, stamp: int):
+    """Build 1m/5m OHLCV from exchange-time ticks; never synthesize missing bars."""
+    local = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST)
+    if local.weekday() >= 5 or not (local.hour > 9 or (local.hour == 9 and local.minute >= 15)):
+        return
+    if local.hour > 15 or (local.hour == 15 and local.minute > 30):
+        return
+    for minutes in (1, 5):
+        interval = minutes * 60
+        start = stamp - (stamp % interval)
+        key = (symbol, minutes)
+        current = _candles.setdefault(key, {})
+        bar = current.get(start)
+        if bar is None:
+            previous = current[max(current)] if current else None
+            contiguous = previous is None or start == previous["timestamp"] + interval
+            bar = {
+                "timestamp": start, "open": price, "high": price, "low": price,
+                "close": price, "volume": 0, "ticks": 0,
+                "complete": False, "contiguous_from_previous": contiguous,
+            }
+            current[start] = bar
+        bar["high"] = max(bar["high"], price)
+        bar["low"] = min(bar["low"], price)
+        bar["close"] = price
+        bar["ticks"] += 1
+        # The FYERS field is cumulative day volume. Count only positive deltas.
+        previous_total = bar.get("_last_cumulative_volume")
+        if previous_total is not None and volume_total >= previous_total:
+            bar["volume"] += volume_total - previous_total
+        bar["_last_cumulative_volume"] = volume_total
+        # A candle is complete only after its exchange-time interval has ended.
+        if stamp >= start + interval:
+            bar["complete"] = True
+        if len(current) > 1200:
+            for old in sorted(current)[:-1000]:
+                current.pop(old, None)
+
+
+def handle_message(message):
+    """Normalize documented FYERS SymbolUpdate fields without logging payloads."""
+    if not isinstance(message, dict) or message.get("type") not in {"sf", "if"}:
+        return False
+    symbol = message.get("symbol")
+    if not isinstance(symbol, str) or symbol not in _SYMBOLS:
+        return False
+    ltp = _number(message.get("ltp"))
+    traded_at = _epoch(message.get("last_traded_time"))
+    if ltp is None or traded_at is None:
+        return False
+    received_at = time.time()
+    volume = message.get("vol_traded_today", 0)
+    try:
+        volume = max(0, int(volume))
+    except (TypeError, ValueError, OverflowError):
+        volume = 0
+    bid = _number(message.get("bid_price"))
+    ask = _number(message.get("ask_price"))
+    snapshot = {
+        "symbol": symbol, "ltp": ltp, "bid": bid, "ask": ask,
+        "volume": volume, "last_trade_timestamp": traded_at,
+        "received_at": received_at, "exchange_feed_time": _epoch(message.get("exch_feed_time")),
+        "open": _number(message.get("open_price")),
+        "high": _number(message.get("high_price")),
+        "low": _number(message.get("low_price")),
+        "previous_close": _number(message.get("prev_close_price")),
+        "change": message.get("ch"), "change_pct": message.get("chp"),
+        "source": "FYERS_DATA_SOCKET",
+    }
+    with _LOCK:
+        _quotes[symbol] = snapshot
+        if symbol in WATCHLIST.values():
+            _update_candles(symbol, ltp, volume, traded_at)
+        _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()
+        _state["messages_received"] += 1
+        _state["symbols_seen"] = len(_quotes)
+    return True
+
+
+def quote_snapshot(symbol: str, *, max_age_seconds: float = 15.0):
+    with _LOCK:
+        row = _quotes.get(symbol)
+        if not row:
+            return None
+        result = dict(row)
+    age = time.time() - result["received_at"]
+    if age < 0 or age > max_age_seconds:
+        return None
+    return result
+
+
+def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = True):
+    if minutes not in (1, 5):
+        raise ValueError("Only local 1-minute and 5-minute candles are supported.")
+    with _LOCK:
+        rows = [dict(row) for row in _candles.get((symbol, minutes), {}).values()]
+    rows.sort(key=lambda row: row["timestamp"])
+    if completed_only:
+        now = int(time.time())
+        rows = [row for row in rows if row["timestamp"] + minutes * 60 <= now]
+    for row in rows:
+        row.pop("_last_cumulative_volume", None)
+    return rows
+
+
+def snapshot():
+    with _LOCK:
+        return {
+            **_state,
+            "symbols_seen": len(_quotes),
+            "fresh_symbols": sum(
+                1 for row in _quotes.values()
+                if 0 <= time.time() - row["received_at"] <= 15
+            ),
+            "local_1m_candle_symbols": sum(1 for key in _candles if key[1] == 1),
+            "local_5m_candle_symbols": sum(1 for key in _candles if key[1] == 5),
+            "rest_fallback_enabled": True,
+            "note": "Socket ticks are market observations only. Candle gaps and reconnects require REST recovery; entries remain governed by existing gates.",
+        }
+
+
+def _on_message(message):
+    try:
+        handle_message(message)
+    except Exception:
+        _logger.exception("FYERS Data Socket message normalization failed")
+
+
+def _on_error(message):
+    # Never log provider payloads; they may contain sensitive connection details.
+    _logger.warning("FYERS Data Socket reported an error (%s).", type(message).__name__)
+    with _LOCK:
+        _state.update(status="DEGRADED", last_error=type(message).__name__)
+
+
+def _on_close(message):
+    with _LOCK:
+        _state.update(status="DISCONNECTED", connected=False, reconnect_gap_detected=True)
+    _logger.warning("FYERS Data Socket closed.")
+
+
+def start_fyers_data_socket():
+    """Start one SDK-managed socket thread after OAuth has supplied a token."""
+    global _socket, _thread
+    with _LOCK:
+        if _thread and _thread.is_alive():
+            return snapshot()
+    from services.fyers_connection import get_fyers_socket_access_token
+    token = get_fyers_socket_access_token()
+    if not token:
+        with _LOCK:
+            _state.update(status="WAITING_FOR_FYERS_AUTH", connected=False)
+        return snapshot()
+    try:
+        from fyers_apiv3.FyersWebsocket import data_ws
+
+        def on_connect():
+            with _LOCK:
+                _state.update(status="CONNECTED", connected=True, last_error=None)
+            _socket.subscribe(symbols=list(_SYMBOLS), data_type="SymbolUpdate")
+            _socket.keep_running()
+
+        socket = data_ws.FyersDataSocket(
+            access_token=token, log_path="", litemode=False,
+            write_to_file=False, reconnect=True, reconnect_retry=10,
+            on_connect=on_connect, on_close=_on_close,
+            on_error=_on_error, on_message=_on_message,
+        )
+        def run():
+            try:
+                socket.connect()
+            except Exception as exc:
+                with _LOCK:
+                    _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
+                _logger.exception("FYERS Data Socket connection failed.")
+        worker = threading.Thread(target=run, name="TradingPartnerFyersDataSocket", daemon=True)
+        with _LOCK:
+            _socket = socket
+            _thread = worker
+            _state.update(status="CONNECTING", connected=False, started_at=datetime.now(timezone.utc).isoformat())
+        worker.start()
+    except Exception as exc:
+        with _LOCK:
+            _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
+        _logger.exception("FYERS Data Socket initialization failed.")
+    return snapshot()
+
+
+def stop_fyers_data_socket():
+    global _socket, _thread
+    with _LOCK:
+        socket, worker = _socket, _thread
+        _socket = None
+        _thread = None
+        _state.update(status="STOPPED", connected=False)
+    if socket is not None:
+        try:
+            socket.close_connection()
+        except Exception:
+            _logger.warning("FYERS Data Socket close request failed.")
+    if worker and worker.is_alive():
+        worker.join(timeout=3)
