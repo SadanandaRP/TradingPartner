@@ -167,3 +167,31 @@ def test_stale_socket_quote_uses_rest_recovery(monkeypatch):
     import pytest
     with pytest.raises(AssertionError, match="REST recovery"):
         market_data.fetch_live_quotes_with_depth(["RELIANCE"])
+
+
+def test_mixed_stream_coverage_rest_recovers_only_missing_symbol(monkeypatch):
+    now = int(time.time())
+    def quote_snapshot(symbol, max_age_seconds=15.0):
+        if symbol == "NSE:INFY-EQ":
+            return None
+        return {
+            "symbol": symbol, "ltp": 100.0, "bid": 99.98, "ask": 100.02,
+            "volume": 10000, "last_trade_timestamp": now,
+            "received_at": time.time(), "source": "FYERS_DATA_SOCKET",
+        }
+    calls = []
+    monkeypatch.setattr(stream, "quote_snapshot", quote_snapshot)
+    monkeypatch.setattr(market_data, "fetch_live_quotes", lambda symbols=None: (
+        calls.append(list(symbols or [])) or [{
+            "symbol": "INFY", "fyers_symbol": "NSE:INFY-EQ",
+            "entry_rejection_reasons": [], "quality_reasons": [],
+        }]
+    ))
+    monkeypatch.setattr(market_data, "fetch_live_depth", lambda symbol: (_ for _ in ()).throw(
+        market_data.MarketDataUnavailable("mock depth unavailable")
+    ))
+    rows = market_data.fetch_live_quotes_with_depth(["RELIANCE", "INFY"])
+    assert calls == [["NSE:INFY-EQ"]]
+    assert rows[0]["source"] == "FYERS_DATA_SOCKET"
+    assert rows[1]["fyers_symbol"] == "NSE:INFY-EQ"
+    assert rows[1]["depth_valid"] is False
