@@ -47,3 +47,117 @@ td{padding:12px;font-size:10px}
 @keyframes page-enter{from{opacity:.55;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media(max-width:900px){.nav-item{min-height:44px}.nav-item:hover{transform:none}}
 @media(prefers-reduced-motion:reduce){.page-view{animation:none}}
+
+
+/* Soft-contrast slate theme: easier on the eyes while retaining the dark terminal layout */
+:root{
+  color-scheme:dark;
+  --bg:#151e28;
+  --sidebar:#192430;
+  --surface:#202c38;
+  --surface2:#263441;
+  --surface3:#2d3c49;
+  --border:#3a4a58;
+  --border-soft:#303e4b;
+  --text:#d2dbe4;
+  --muted:#a2afbc;
+  --faint:#8292a1;
+  --blue:#9ab9d6;
+  --teal:#83c4b5;
+  --green:#83c7a8;
+  --red:#d9959b;
+  --amber:#d3b887;
+  background:var(--bg);
+  color:var(--text);
+}
+html,body{background-color:#151e28;color:#d2dbe4}
+body{background:radial-gradient(ellipse at 74% -20%,#40566a24,transparent 40%),#151e28}
+.sidebar{background:linear-gradient(180deg,#1b2733,#18232e);border-right-color:#354553}
+.brand-symbol{background:linear-gradient(145deg,#36536b,#263b4e);border-color:#536d83;box-shadow:0 7px 18px #080e1460}
+.brand-symbol i{background:#c0d3e3}
+.brand b span{color:#a6c2dc}
+.brand small,.nav-caption,.breadcrumb{color:#91a0ae}
+.environment{background:#20332e;border-color:#3d6255;color:#a9d3c2}
+.env-tag{color:#8dbba8}
+.nav-item{color:#b0bdc9}
+.nav-item:hover{background:#293946;border-color:#3a4c5b;color:#e0e7ed}
+.nav-item.active{background:linear-gradient(100deg,#2a4357,#253744);border-color:#455d70;color:#e2e9ef;box-shadow:inset 2px 0 #9ab9d6,0 4px 14px #0b111866}
+.nav-icon,.nav-item.active .nav-icon{color:#abc1d4}
+.sidebar-status{background:#202d39;border-color:#3a4a58}
+.status-line b,.profile-row b{color:#d1dbe4}
+.sidebar-status small,.profile-row small{color:#9aa9b7}
+.profile-avatar{background:#304456;border-color:#4b6479;color:#dce6ee}
+.main-area{color:#d2dbe4}
+.topbar{border-bottom-color:#303f4c}
+.breadcrumb span{color:#607384}
+.breadcrumb b{color:#bdc9d3}
+.page-heading h1,.section-top h2{color:#dbe3ea}
+.page-heading p,.section-description{color:#a0adba}
+.market-clock{background:#222f3b;border-color:#3b4d5d}
+.market-clock b{color:#c5d0d9}
+.market-clock small,.last-updated{color:#9aa9b7}
+.clock-indicator{background:#d3b887}
+.button-primary{background:#496b88;border-color:#6686a0;color:#f0f4f7}
+.button-primary:hover{background:#557a98}
+.button-outline,.icon-button{background:#293946;border-color:#465a6b;color:#c7d4df}
+.button-outline:hover,.icon-button:hover{background:#334653;border-color:#5a7082}
+.button-danger{background:#493139;border-color:#74505a;color:#e5b1b5}
+.notice-strip{background:#222f3b;border-color:#3b4c5b;color:#b1bdc8}
+.notice-strip>span:nth-child(2){color:#c4d0da}
+.notice-lock{color:#a5c2dc}
+.notice-divider{background:#455664}
+.range-pill,.mini-badge{background:#293946;border-color:#435665;color:#c0cbd5}
+.badge-green{background:#243a33;border-color:#426454;color:#a9d4c1}
+.metric-card{background:linear-gradient(145deg,#263541,#202c37 78%);border-color:#3b4b59}
+.metric-primary{background:linear-gradient(135deg,#30495d,#293b4b 70%,#202d38);border-color:#526b7f}
+.metric-label{color:#b3bfca}
+.metric-icon{background:#30414f;border-color:#4a5e6e;color:#bfd0df}
+.metric-value{color:#dce4eb}
+.metric-foot{color:#a0adba}
+.metric-foot-right{color:#96a7b6}
+.metric-glow{background:#a3c1dc12}
+.panel{background:linear-gradient(145deg,#222f3b,#1f2b36);border-color:#3a4a58;box-shadow:0 7px 20px #090f1640}
+.panel-header h3,.scanner-action-panel h3{color:#d7e0e7}
+.text-action{color:#a9c5df}
+.text-action:hover{color:#d0e0ed}
+th{background:#2a3946;border-bottom-color:#40515f;color:#a8b5c1}
+td{border-bottom-color:#34434f;color:#c0cbd4}
+td:first-child,.table-symbol{color:#d5dee6}
+tbody tr:hover td{background:#2a3945}
+.empty-cell,.empty-state{color:#a0adba!important}
+.panel-foot,.compact-symbol small,.regime-copy,.detail-row,.health-item,.position-card-foot small{color:#a0adba}
+.regime-value{color:#d6e0e8}
+.regime-divider{background:#3a4a57}
+.detail-row b,.health-state,.position-numbers b{color:#cbd5de}
+.compact-position{border-bottom-color:#354450}
+.compact-symbol b{color:#d5dee6}
+.compact-price{color:#c4cfd8}
+.health-item{border-bottom-color:#354450}
+.health-state i{background:#83c7a8}
+.health-state.warn i{background:#d3b887}
+.health-state.bad i{background:#d9959b}
+.depth-pill{background:#2c3b48;border-color:#4a5c6b;color:#bdcbd6}
+.depth-pill.good{background:#263b34;border-color:#456858;color:#a9d4c1}
+.depth-pill.bad{background:#403039;border-color:#70515a;color:#e0b0b5}
+.position-card{background:#25333f;border-color:#40515f}
+.position-card-head b{color:#d8e1e8}
+.side-pill{background:#304454;color:#b0cce2}
+.side-pill.short{background:#443239;color:#e0b0b5}
+.position-numbers span{color:#a0adba}
+.position-card-foot{border-top-color:#3b4b58}
+.small-danger{background:#443139;border-color:#72515a;color:#e0b0b5}
+.small-danger:hover{background:#523a42}
+.donut:after{background:#222e39}
+.donut-center b{color:#dce4eb}
+.donut-center small,.legend-item{color:#a2afbb}
+.guardrail-grid>div{background:#293743;border-color:#40515e}
+.guardrail-grid b{color:#d3dde5}
+.guardrail-grid span{color:#a0adba}
+.app-footer{color:#8797a5}
+.app-footer b{color:#a9c1d5}
+.toast{background:#2b3d4b;border-color:#536b7e;color:#e0e7ed;box-shadow:0 10px 28px #090f1666}
+.modal-backdrop{background:#0b1219bb}
+.confirm-dialog{background:#263440;border-color:#4b5e6e}
+.confirm-dialog h3{color:#dbe3e9}
+.confirm-dialog p{color:#b0bdc8}
+@media(prefers-reduced-motion:reduce){.metric-card,.nav-item,.button{transition:none}}
