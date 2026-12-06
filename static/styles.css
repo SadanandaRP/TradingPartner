@@ -336,3 +336,17 @@ td{color:#b8c4ce}
 .trade-chart-legend i.stop{background:#cb8d94}.trade-chart-legend i.target{background:#80b99f}
 .trade-chart-legend .chart-note{margin-left:auto;color:#7e909e;font-family:var(--mono)}
 @media(max-width:620px){.trade-chart-wrap{padding:10px 8px}.trade-chart-legend{gap:9px}.trade-chart-legend .chart-note{margin-left:0;width:100%}}
+
+/* Header connection + live IST clock */
+.sidebar-bottom .sidebar-status{display:none}
+.connection-status{display:flex;align-items:center;gap:10px;min-width:164px;padding:8px 11px;border:1px solid #3b4d5d;background:#222f3b;border-radius:7px}
+.connection-status .status-dot{width:7px;height:7px}
+.connection-status b{display:block;color:#cbd6df;font:600 9px var(--mono);letter-spacing:.055em;white-space:nowrap}
+.connection-status small{display:block;margin-top:3px;color:#9aa9b7;font-size:8px;white-space:nowrap}
+.local-clock{display:flex;align-items:center;gap:9px;padding:7px 11px;border:1px solid #3b4d5d;background:#222f3b;border-radius:7px;min-width:126px}
+.local-clock-icon{font-size:19px;color:#a9c4dc;line-height:1}
+.local-clock b{display:block;color:#d3dde5;font:600 10px var(--mono);letter-spacing:.025em;white-space:nowrap}
+.local-clock small{display:block;margin-top:3px;color:#9aa9b7;font-size:8px;white-space:nowrap}
+#fyers-connect[hidden]{display:none}
+@media(max-width:1250px){.top-actions{flex-wrap:wrap}.connection-status{min-width:150px}}
+@media(max-width:620px){.connection-status,.local-clock{order:initial;min-width:0}.connection-status{flex:1}.local-clock{flex:1}}
