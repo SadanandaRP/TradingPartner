@@ -103,7 +103,8 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             if legacy and str(legacy["value"]).upper() not in {"OFF","0","FALSE",""}:
                 raise ValueError("ENTRY_BLOCKED_BY_LEGACY_KILL_SWITCH")
             if db.execute("SELECT COUNT(*) n FROM positions WHERE status='OPEN'").fetchone()["n"]>=max_open_positions:
-                raise ValueError(f"max {max_open_positions} open slots")
+                limit_label="one" if max_open_positions==1 else "two"
+                raise ValueError(f"max {limit_label} open slots")
             if db.execute("SELECT 1 FROM positions WHERE status='OPEN' AND symbol=?",(symbol,)).fetchone():
                 raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")
             if session_key:
