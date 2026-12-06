@@ -1,0 +1,68 @@
+from monitoring.market_data_audit import audit_scan_cadence, audit_socket_feed
+
+
+def _symbol_health(age=2, age5=60, age15=300):
+    return {
+        "quote_fresh": True,
+        "quote_age_seconds": age,
+        "candles": {
+            "5m": {"completed_candles": 10, "latest_completed_age_seconds": age5},
+            "15m": {"completed_candles": 5, "latest_completed_age_seconds": age15},
+        },
+    }
+
+
+def test_socket_feed_audit_requires_fresh_quotes_and_completed_candles():
+    expected = ["NSE:RELIANCE-EQ", "NSE:INDIAVIX-INDEX"]
+    snapshot = {
+        "connected": True,
+        "recovery_required": False,
+        "symbol_health": {
+            "NSE:RELIANCE-EQ": _symbol_health(),
+            "NSE:INDIAVIX-INDEX": {
+                "quote_fresh": True, "quote_age_seconds": 1,
+                "candles": {"5m": {"completed_candles": 2, "latest_completed_age_seconds": 30}},
+            },
+        },
+    }
+    result = audit_socket_feed(snapshot, expected_symbols=expected, now_epoch=1000)
+    assert result["status"] == "VALID"
+    assert result["fresh_quotes"] == 2
+    assert result["entry_authorized"] is False
+
+
+def test_socket_feed_audit_reports_each_missing_or_stale_symbol():
+    expected = ["NSE:RELIANCE-EQ", "NSE:TCS-EQ"]
+    snapshot = {
+        "connected": False,
+        "recovery_required": True,
+        "symbol_health": {"NSE:RELIANCE-EQ": _symbol_health(age=30, age5=900, age15=1600)},
+    }
+    result = audit_socket_feed(snapshot, expected_symbols=expected, now_epoch=1000)
+    assert result["status"] == "DEGRADED"
+    assert result["stale_or_missing_quotes"] == expected
+    assert result["symbols_missing_5m"] == expected
+    assert result["symbols_missing_15m"] == expected
+    assert result["entry_authorized"] is False
+
+
+def test_socket_feed_audit_rejects_non_finite_and_negative_ages():
+    snapshot = {"symbol_health": {"NSE:RELIANCE-EQ": _symbol_health(age=float("nan"), age5=-1)}}
+    result = audit_socket_feed(snapshot, expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000)
+    assert result["status"] == "DEGRADED"
+    assert result["stale_or_missing_quotes"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_missing_5m"] == ["NSE:RELIANCE-EQ"]
+
+
+def test_scan_cadence_counts_missed_intervals_without_authorizing_entries():
+    result = audit_scan_cadence(previous_completed_epoch=1000, current_started_epoch=1960)
+    assert result["status"] == "MISSED_CYCLES"
+    assert result["missed_cycles"] == 3
+    assert result["entry_authorized"] is False
+
+
+def test_scan_cadence_handles_baseline_and_invalid_clock():
+    baseline = audit_scan_cadence(previous_completed_epoch=None, current_started_epoch=1000)
+    invalid = audit_scan_cadence(previous_completed_epoch=1001, current_started_epoch=1000)
+    assert baseline["status"] == "BASELINE"
+    assert invalid["status"] == "INVALID_CLOCK"
