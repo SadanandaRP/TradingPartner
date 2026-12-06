@@ -135,8 +135,9 @@ async function refreshAll(){
   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),api('/api/strategy/scan/research/status')
  ]);
  const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
- if(val(0))renderDashboard(val(0));else showError('Dashboard');
+ // Resolve the shared account snapshot before rendering dependent overview metrics.
  if(val(1))state.gold=val(1);
+ if(val(0))renderDashboard(val(0));else showError('Dashboard');
  if(val(2))renderMonitor(val(2),state.gold);
  if(val(3))renderAnalytics(val(3));
  if(val(4)||val(5)||val(6))renderSystem(val(4),val(5),val(6));
@@ -146,7 +147,6 @@ async function refreshAll(){
  state.busy=false;$('refresh-button').classList.remove('spinning');
 }
 $('refresh-button').addEventListener('click',refreshAll);
-$('fyers-connect').addEventListener('click',()=>{});
 const freezeButton=$('freeze-button');
 async function initial(){navigate('overview');await refreshAll();setInterval(()=>{if(!document.hidden)refreshAll()},60000)}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAll()});
