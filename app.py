@@ -35,6 +35,8 @@ def start_paper_guardian():
     from services.paper_guardian_worker import start_guardian_worker
 
     start_guardian_worker()
+    from services.research_scanner_worker import start_research_scanner
+    start_research_scanner()
 
 
 @app.on_event("shutdown")
@@ -42,6 +44,8 @@ def stop_paper_guardian():
     from services.paper_guardian_worker import stop_guardian_worker
 
     stop_guardian_worker()
+    from services.research_scanner_worker import stop_research_scanner
+    stop_research_scanner()
 
 
 app.include_router(router, prefix="/api")
