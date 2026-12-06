@@ -217,6 +217,7 @@ def _query_ntp_best(host: str):
     """
     valid_samples = []
     sample_errors = []
+    first_error = None
 
     for sample_index in range(NTP_SAMPLES_PER_SOURCE):
         try:
@@ -225,14 +226,15 @@ def _query_ntp_best(host: str):
             uncertainty = _measurement_uncertainty(values[1], values[2], values[3])
             valid_samples.append((uncertainty, sample_index, measurement, values))
         except Exception as exc:
+            if first_error is None:
+                first_error = exc
             sample_errors.append(f"{type(exc).__name__}: {str(exc)[:120]}")
 
     if not valid_samples:
-        # Preserve the real provider error type for status diagnostics.
-        raise OSError(
-            f"All {NTP_SAMPLES_PER_SOURCE} NTP probes failed for {host}: "
-            + (sample_errors[0] if sample_errors else "no valid measurements")
-        )
+        # Preserve the original failure class for actionable diagnostics.
+        if first_error is not None:
+            raise first_error
+        raise ValueError(f"No valid NTP measurements returned by {host}")
 
     uncertainty, selected_index, selected_measurement, values = min(
         valid_samples, key=lambda item: (item[0], item[1])
