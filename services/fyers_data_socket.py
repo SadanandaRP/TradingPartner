@@ -195,6 +195,63 @@ def snapshot():
         }
 
 
+def _recover_history_after_connect():
+    """Backfill candle history once after connect/reconnect before trusting local bars."""
+    from services.fyers_history import fetch_history
+    today = datetime.now(_IST).date()
+    now_epoch = time.time()
+    try:
+        for symbol in _SYMBOLS:
+            resolutions = ("5",) if symbol == "NSE:INDIAVIX-INDEX" else ("5", "15")
+            for resolution in resolutions:
+                rows = fetch_history(symbol, resolution, 20 if resolution == "5" else 30, use_cache=False)
+                minutes = int(resolution)
+                interval = minutes * 60
+                key = (symbol, minutes)
+                with _LOCK:
+                    current = _candles.setdefault(key, {})
+                    for row in rows:
+                        stamp = int(row["timestamp"])
+                        if stamp in current and current[stamp].get("ticks", 0) > 0:
+                            continue
+                        complete = stamp + interval <= now_epoch
+                        local_day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date()
+                        current[stamp] = {
+                            "timestamp": stamp, "open": float(row["open"]),
+                            "high": float(row["high"]), "low": float(row["low"]),
+                            "close": float(row["close"]), "volume": float(row["volume"]),
+                            "ticks": 0, "complete": complete,
+                            "contiguous_from_previous": True,
+                            "volume_baseline_valid": complete,
+                            "volume_source": "FYERS_HISTORY_BACKFILL",
+                        }
+                    if len(current) > 1200:
+                        for old in sorted(current)[:-1000]:
+                            current.pop(old, None)
+        # The active bar at the point of recovery cannot be trusted for volume:
+        # its missing interval must not be guessed. New bars become valid after
+        # the cumulative-volume baseline is established by the first live tick.
+        with _LOCK:
+            for symbol, quote in _quotes.items():
+                received = quote.get("received_at", 0)
+                if 0 <= time.time() - received <= 15:
+                    _last_day_volume[symbol] = int(quote.get("volume") or 0)
+                    _last_volume_date[symbol] = today.isoformat()
+            for (symbol, minutes), rows in _candles.items():
+                for stamp, bar in rows.items():
+                    local_day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date()
+                    if local_day == today and stamp + minutes * 60 > now_epoch:
+                        bar["volume_baseline_valid"] = False
+            _state.update(status="CONNECTED", connected=True, recovery_required=False,
+                          reconnect_gap_detected=False, last_error=None,
+                          history_backfill_completed_at=datetime.now(timezone.utc).isoformat())
+    except Exception as exc:
+        with _LOCK:
+            _state.update(status="DEGRADED", connected=True, recovery_required=True,
+                          last_error=type(exc).__name__)
+        _logger.warning("FYERS candle backfill did not complete (%s).", type(exc).__name__)
+
+
 def _on_message(message):
     try:
         handle_message(message)
@@ -232,8 +289,11 @@ def start_fyers_data_socket():
 
         def on_connect():
             with _LOCK:
-                _state.update(status="CONNECTED", connected=True, last_error=None)
+                _state.update(status="BOOTSTRAPPING", connected=True, recovery_required=True,
+                              last_error=None)
             socket.subscribe(symbols=list(_SYMBOLS), data_type="SymbolUpdate")
+            threading.Thread(target=_recover_history_after_connect,
+                name="TradingPartnerFyersHistoryBackfill", daemon=True).start()
             socket.keep_running()
 
         socket = data_ws.FyersDataSocket(
