@@ -100,10 +100,17 @@ async function loadTradeCandles(){
  try{
   const r=await api('/paper/candles');
   const byId=r.positions||{};
-  tradeMonitorPositions=tradeMonitorPositions.map(p=>{
-   const candle=byId[p.position_id];
-   return candle?{...p,chart_candles:candle.candles||[],chart_status:candle.status||'WAITING',chart_last_tick_age_seconds:candle.last_tick_age_seconds}:p;
+  const current=new Map(tradeMonitorPositions.map(p=>[p.position_id,p]));
+  Object.entries(byId).forEach(([id,candle])=>{
+   if(!current.has(id)&&candle.position)current.set(id,{
+    ...candle.position,current_price:null,quote_source:'WAITING',
+    unrealized_gross_pnl:null,estimated_exit_costs:null,unrealized_net_pnl:null,
+    target_progress_pct:0,distance_to_stop_pct:null,distance_to_target_pct:null,time_open:'—'
+   });
+   const p=current.get(id);
+   if(p)current.set(id,{...p,chart_candles:candle.candles||[],chart_status:candle.status||'WAITING',chart_last_tick_age_seconds:candle.last_tick_age_seconds});
   });
+  tradeMonitorPositions=[...current.values()].filter(p=>byId[p.position_id]);
   if(tradeMonitorPositions.length)renderTradeMonitor(tradeMonitorPositions,tradeMonitorSource,tradeMonitorUnavailable);
  }catch(e){
   // A transient chart-cache read must not affect paper positions or entry logic.
