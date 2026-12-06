@@ -29,13 +29,30 @@ not prove a profitable strategy or successful live-market operation.
 
 ## Current entry-authorization boundary
 
-The central entry authority currently forces the verified risk-model state to
-`INSUFFICIENT_DATA`. It does not trust a caller-supplied `VALID` label.
-Consequently, new strategy-managed paper entries remain blocked until a
-calibrated FHS model or independently reviewed Phase-1 fallback is connected
-to a trusted evidence registry and the authority is explicitly tested against
-that evidence. This is an intentional fail-closed control, not a defect to
-work around by changing a status string or weakening the gate.
+The central entry authority checks the signed calibration evidence registry
+on every final authorization attempt. Evidence registration requires a
+licensed dataset manifest, SHA-256 file hashes, model/strategy/config/code
+identity, at least 1,600 aligned sessions, at least five walk-forward folds,
+and explicit passing diagnostic attestations. Registration alone remains
+`PENDING_INDEPENDENT_REVIEW`.
+
+Approval requires an Ed25519 signature over the canonical evidence hash,
+reviewer identity, approval timestamp and expiry. The reviewer public key must
+be explicitly configured in `RISK_EVIDENCE_REVIEWER_PUBLIC_KEYS_JSON`, a JSON
+object mapping reviewer IDs to base64-encoded 32-byte Ed25519 public keys.
+Keep reviewer private keys offline; never put private keys in the repository,
+application environment, or logs. Set `RISK_CALIBRATION_EVIDENCE_ROOT` to the
+directory containing the licensed dataset files referenced by the manifest.
+The registry rechecks signatures, expiry and dataset hashes at authorization
+time. Revocation is append-only.
+
+A verified signature is necessary but not sufficient. The portfolio FHS risk
+engine and independent release path are not yet connected to this evidence
+contract. Therefore the authority still forces risk-model status to
+`INSUFFICIENT_DATA`, denies exposure increases, and blocks all new paper
+entries. Do not manually edit the registry, inject a `VALID` status, or weaken
+the final gate. The registry is an evidence-control foundation, not a claim
+that the model has been calibrated or approved for trading.
 
 The automatic scanner can continue collecting FYERS research signals and
 recording per-symbol rejection reasons while this gate is closed. A scan or a
