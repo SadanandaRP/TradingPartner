@@ -59,12 +59,19 @@ def main():
         webbrowser.open(target)
         process.wait()
     except KeyboardInterrupt:
-        process.terminate()
-        process.wait(timeout=5)
+        # Ctrl+C is delivered to console child processes as well. Let Uvicorn
+        # handle it and run FastAPI shutdown hooks instead of killing it.
+        try:
+            process.wait(timeout=12)
+        except subprocess.TimeoutExpired:
+            print("Graceful shutdown timed out; forcing server termination.")
+            process.kill()
+            process.wait(timeout=3)
     except Exception:
         if process.poll() is None:
-            process.terminate()
-            process.wait(timeout=5)
+            # Startup failures are exceptional; do not leave a child server behind.
+            process.kill()
+            process.wait(timeout=3)
         raise
 
 
