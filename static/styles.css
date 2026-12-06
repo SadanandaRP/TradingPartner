@@ -277,3 +277,41 @@ td{color:#b8c4ce}
  .scanner-execution-action{grid-column:1/-1;align-items:stretch;padding-top:12px;border-top:1px solid #40515a}
  .scanner-execution-action .button{width:100%;justify-content:center}
 }
+
+
+/* Refined heading palette: cool blue, muted teal and soft lavender accents */
+:root{
+ --heading-blue:#a9c4dc;
+ --heading-teal:#91c2b8;
+ --heading-violet:#b5b4d0;
+ --heading-soft:#c4d0da;
+}
+.page-heading h1{
+ color:var(--heading-blue);
+ text-shadow:0 1px 12px #8fb6d00b;
+}
+.section-top h2,.scanner-heading-copy h2{
+ color:var(--heading-blue);
+}
+.section-kicker{
+ color:var(--heading-teal);
+}
+.panel-header h3,.scanner-results-header h3,.scanner-execution-copy h3{
+ color:var(--heading-soft);
+}
+.scanner-heading-copy h2{
+ background:linear-gradient(100deg,#b2c9dd 0%,#9fc9c2 72%,#aebbd0 100%);
+ -webkit-background-clip:text;
+ background-clip:text;
+ -webkit-text-fill-color:transparent;
+}
+.panel-header .section-kicker,.scanner-results-header .section-kicker{
+ color:#91bdb5;
+}
+.section-top h2::selection,.page-heading h1::selection,.panel-header h3::selection{
+ background:#526b7a;
+ color:#e0e8ed;
+}
+@media(prefers-reduced-motion:reduce){
+ .page-heading h1,.section-top h2,.scanner-heading-copy h2{transition:none}
+}
