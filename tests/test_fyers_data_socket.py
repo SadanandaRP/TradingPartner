@@ -126,6 +126,10 @@ def test_index_symbols_are_aggregated_too(monkeypatch):
     assert stream.handle_message(message) is True
     assert len(stream.candle_snapshot("NSE:NIFTY50-INDEX", 5, completed_only=False)) == 1
     assert len(stream.candle_snapshot("NSE:NIFTY50-INDEX", 15, completed_only=False)) == 1
+    health = stream.snapshot()["symbol_health"]["NSE:NIFTY50-INDEX"]
+    assert health["quote_seen"] is True
+    assert "5m" in health["candles"]
+    assert "15m" in health["candles"]
 
 
 def test_strategy_history_uses_validated_local_session_bars(monkeypatch):
