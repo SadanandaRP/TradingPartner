@@ -375,3 +375,12 @@ td{color:#b8c4ce}
 @keyframes trade-surprise-in{0%{opacity:0;transform:translateY(12px) scale(.92)}70%{opacity:1;transform:translateY(-2px) scale(1.015)}100%{opacity:1;transform:translateY(0) scale(1)}}
 @keyframes trade-surprise-shine{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
 @media(prefers-reduced-motion:reduce){.toast.trade-started,.toast.trade-started::before{animation:none}}
+
+/* Live server clock-offset indicator */
+.clock-sync{display:flex;align-items:center;gap:8px;min-width:96px;padding:7px 10px;border:1px solid #3b4d5d;background:#222f3b;border-radius:7px}
+.clock-sync-mark{width:22px;height:22px;display:grid;place-items:center;border-radius:6px;background:#304456;color:#c5d8e8;font:600 12px var(--mono)}
+.clock-sync b{display:block;color:#a9d8c4;font:600 11px var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.clock-sync b[data-state="pending"]{color:#d3b887}
+.clock-sync b[data-state="error"]{color:#d9959b}
+.clock-sync small{display:block;margin-top:2px;color:#9aa9b7;font:8px var(--mono);letter-spacing:.08em;white-space:nowrap}
+@media(max-width:620px){.clock-sync{order:2;min-width:88px}}
