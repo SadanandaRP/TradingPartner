@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="TradingPartner paper-trading dashboard for read-only FYERS market data, portfolio monitoring, risk controls and audit evidence."><meta name="theme-color" content="#080d14">
 <title>TradingPartner | Paper Trading</title>
-<link rel="stylesheet" href="/static/styles.css?v=20261206-enterprise-priority-2">
+<link rel="stylesheet" href="/static/styles.css?v=20261206-workspaces-1">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to dashboard</a>
@@ -28,6 +28,7 @@
 </aside>
 <main id="main-content">
 <header class="topbar enterprise-topbar"><div class="topbar-title"><div class="eyebrow">TRADINGPARTNER · PAPER DESK</div><h1>Dashboard</h1></div><div class="top-statusbar" aria-label="Live trading environment status"><span class="top-status-pill neutral">NSE · INDIA</span><span class="top-status-pill safe">SIMULATION ONLY</span><span class="top-status-pill" id="top-fyers" title="FYERS read-only market data status">FYERS · CHECKING</span><span class="top-status-pill" id="top-clock" title="Clock synchronization verification">CLOCK · CHECKING</span><button id="kill" class="danger" type="button" aria-label="Freeze new paper-trading entries">Freeze new entries</button></div></header>
+<nav class="workspace-tabs" aria-label="Dashboard workspaces" role="tablist"><button type="button" class="workspace-tab active" data-tab="live" role="tab" aria-selected="true">Live Desk</button><button type="button" class="workspace-tab" data-tab="analytics" role="tab" aria-selected="false">Quant Analytics</button><button type="button" class="workspace-tab" data-tab="ops" role="tab" aria-selected="false">System &amp; Ops</button></nav>
 
 <section id="overview" class="section dashboard-home">
   <div class="section-heading"><div><div class="eyebrow">PERFORMANCE</div><h2>Account summary</h2></div><span class="subtle">INR · Starting capital ₹5,000</span></div>
@@ -38,7 +39,7 @@
     <article class="kpi"><div class="kpi-top"><span>Closed trades</span><span class="kpi-icon">✓</span></div><strong id="closed-trades">0</strong><small>Completed paper positions</small></article>
   </div>
   <div class="dashboard-block">
-    <div class="section-heading compact-heading"><div><div class="eyebrow">SERVICE STATUS</div><h2>Connection overview</h2></div></div>
+    <div class="section-heading compact-heading"><div><div class="eyebrow">SERVICE STATUS</div><h2>Safeguards &amp; Health</h2></div></div>
     <div id="gold-status" class="gold-status-grid" aria-live="polite"><div class="gold-status-card"><span>FYERS data</span><b>Loading…</b></div><div class="gold-status-card"><span>Clock</span><b>Loading…</b></div><div class="gold-status-card"><span>Journal</span><b>Loading…</b></div><div class="gold-status-card"><span>Entry control</span><b>Loading…</b></div></div>
   </div>
   <div class="dashboard-main-grid priority-grid">
@@ -62,7 +63,7 @@
 
 <div class="dashboard-block opportunity-card">
   <div class="section-heading compact-heading"><div><div class="eyebrow">MARKET OPPORTUNITIES</div><h2>Scanner activity</h2><p class="muted">Potential paper-trade setups identified from FYERS market data. Every entry remains subject to risk and safety checks.</p></div><span class="status-chip">PAPER ONLY</span></div>
-  <div id="opportunity-summary" class="analytics-notice">Scan not run. Results require an eligible NSE session and valid FYERS data.</div>
+  <div id="opportunity-summary" class="scanner-metrics" aria-live="polite"><span>Scanner <b>Waiting</b></span><span>Cycle <b>0.00s</b></span><span>Universe <b>0/0</b></span><span>Signals <b>0</b></span><span>Entry Auth <b>NO</b></span></div>
   <div class="table-wrap"><table><thead><tr><th>SYMBOL</th><th>STATUS</th><th>SIDE</th><th>SCORE</th><th>REASON / EVIDENCE</th></tr></thead><tbody id="opportunity-rows"><tr><td colspan="5">No scan results yet.</td></tr></tbody></table></div>
 </div>
 
@@ -72,7 +73,7 @@
 
 <section id="portfolio" class="section two-col">
 <article class="panel"><div class="section-heading"><div><div class="eyebrow">PORTFOLIO</div><h2>Position capacity</h2></div><span class="status-chip">PAPER</span></div>
-<div class="capacity-heading"><span>Available experimental capacity</span><b id="slot-text">0 / 4 positions</b></div><div class="meter"><span id="slot-meter"></span></div><p class="muted capacity-note">Capacity is a limit, not an instruction to open trades. Every entry remains subject to signal quality and risk checks.</p>
+<div class="capacity-heading"><span>Available experimental capacity</span><b id="slot-text">0 / 4 slots used</b></div><div class="meter"><span id="slot-meter"></span></div><p class="muted capacity-note">Capacity is a limit, not an instruction to open trades. Every entry remains subject to signal quality and risk checks.</p>
 </article>
 <article class="panel"><div class="section-heading"><div><div class="eyebrow">ACCOUNT SAFEGUARDS</div><h2>Trading controls</h2></div><span class="status-chip red">RESEARCH ONLY</span></div><div class="control-row"><span>Strategy entry gate</span><b class="amber-text">FAIL-CLOSED</b></div><div class="control-row"><span>Live order routing</span><b class="negative">DISABLED</b></div><div class="control-row"><span>Historical risk model</span><b class="amber-text">INSUFFICIENT DATA</b></div><div class="control-row"><span>Portfolio FHS / bootstrap</span><b class="amber-text">NOT EVIDENCED</b></div><div class="control-row"><span>Release approval</span><b class="negative">NOT APPROVED</b></div></article>
 </section>
@@ -81,7 +82,8 @@
 <div class="section-heading"><div><div class="eyebrow">PERFORMANCE INSIGHTS</div><h2>Strategy performance</h2><p class="muted">Review closed paper-trade outcomes and the signals associated with them.</p></div><span class="subtle">Auto-updates every 60 seconds</span></div>
 <div id="analytics-notice" class="analytics-notice">Loading trade attribution…</div>
 <div id="analytics-kpis" class="analytics-kpis"></div>
-<div class="analytics-grid">
+<div class="analytics-empty-state" id="analytics-empty-state" hidden>No closed strategy trades yet. Strategy charts, module attribution, direction and symbol analysis will appear after the first eligible strategy trade closes.</div>
+<div class="analytics-grid" id="analytics-detail-grid">
 <article class="analytics-card"><div class="analytics-card-head"><b>Outcome distribution</b><span>Closed trades</span></div><div id="outcome-chart" class="chart-panel"></div></article>
 <article class="analytics-card"><div class="analytics-card-head"><b>Module score comparison</b><span>Winners vs losers</span></div><div id="module-chart" class="chart-panel"></div></article>
 <article class="analytics-card"><div class="analytics-card-head"><b>Performance by module</b><span>Win rate and sample size</span></div><div id="module-table" class="analytics-table"></div></article>
