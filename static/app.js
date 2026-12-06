@@ -34,6 +34,7 @@ function navigate(page){if(!pages[page])return;state.page=page;document.querySel
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
 document.querySelectorAll('[data-action="refresh"]').forEach(el=>el.addEventListener('click',refreshAll));
+function updateLocalClock(){const now=new Date();const timeText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(now);const dateText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'2-digit',month:'short',year:'numeric'}).format(now);set('local-clock-time',timeText+' IST');set('local-clock-date',dateText+' · INDIA');}
 function showError(label){toast(label+' data is temporarily unavailable.');}
 function renderDashboard(d){
  state.dashboard=d||{};state.quotes=Array.isArray(d?.quotes)?d.quotes:[];
@@ -139,7 +140,7 @@ function renderSystem(h,f,s){
  $('fyers-details').innerHTML=fyersRows.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');
  const items=[['Research scanner',workerScanner.status,workerScanner.worker_alive],['Paper guardian',guardian.status,guardian.worker_alive],['FYERS socket',workers.fyers_read_only_socket?.status,workers.fyers_read_only_socket?.connected]];
  $('worker-details').innerHTML=items.map(([name,status,alive])=>'<div class="health-item"><span>'+name+'</span><span class="health-state '+(alive||status==='HEALTHY'?'':statusClass(status))+'"><i></i>'+esc(status||'UNKNOWN')+'</span></div>').join('');
- const dot=$('sidebar-dot');dot.className='status-dot '+(f?.connected?'':'warn');set('sidebar-connection',f?.connected?'FYERS connected':'FYERS not connected');set('sidebar-connection-sub',f?.connected?'Read-only market data active':first(f,['next_action'],'Connect to receive market data'));
+ const dot=$('sidebar-dot');dot.className='status-dot '+(f?.connected?'':'warn');set('sidebar-connection',f?.connected?'FYERS CONNECTED':'FYERS NOT CONNECTED');set('sidebar-connection-sub',f?.connected?'READ-ONLY FEED ACTIVE':first(f,['next_action'],'Connect to receive market data'));const connect=$('fyers-connect');if(connect)connect.hidden=!!f?.connected;
 }
 function renderScanner(s){
  state.scanner=s||{};set('scanner-status',first(s,['last_status','status'],'UNKNOWN'));set('scanner-last',time(first(s,['last_scan_at','last_heartbeat_at'])));set('scanner-candidates',first(s,['last_candidate_count','candidate_count'],'—'));
