@@ -291,8 +291,9 @@ def _recover_history_after_connect():
     except Exception as exc:
         if not _recovery_cancel.is_set():
             with _LOCK:
-                _state.update(status="DEGRADED", connected=True, recovery_required=True,
-                              last_error=type(exc).__name__)
+                still_connected = bool(_state.get("connected"))
+                _state.update(status="DEGRADED" if still_connected else "DISCONNECTED",
+                              recovery_required=True, last_error=type(exc).__name__)
             _logger.warning("FYERS candle backfill did not complete (%s).", type(exc).__name__)
     finally:
         _recovery_lock.release()
