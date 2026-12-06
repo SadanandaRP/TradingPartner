@@ -173,3 +173,25 @@ market-data continuity, full-session stability, broker-side permissions,
 exchange fill quality, or profitability. Those require a supervised read-only
 market session and auditable paper-trading records. A PASS is not release
 approval and never authorizes live trading.
+
+## Automatic daily session evidence
+
+While the local application is running, each completed five-minute scanner
+cycle is aggregated into a date-scoped SQLite evidence record. The record
+tracks total cycles, valid/degraded feed cycles, missed scan intervals,
+signals, opened/rejected paper entries, and latest feed coverage. After 15:35
+IST on a verified NSE trading day, the scanner worker finalizes that day's
+record exactly once and appends a hash-chained
+`PAPER_SESSION_EVIDENCE_FINALIZED` journal event.
+
+The current record is exposed through the existing read-only
+`GET /api/strategy/scan/research/status` endpoint as
+`paper_session_evidence`. No FYERS credentials or raw authentication
+responses are included. If the application was offline or collected no cycles,
+the record is finalized as `INSUFFICIENT_SESSION_EVIDENCE`, never as a pass.
+Collected evidence is marked `COLLECTED_REQUIRES_REVIEW`; it does not grant
+entry authority or satisfy the independent signed paper-release gate.
+
+The runtime evidence collector depends on the local TradingPartner process
+remaining available during the NSE session. It does not run from GitHub Actions
+and cannot reconstruct a session the local application missed.
