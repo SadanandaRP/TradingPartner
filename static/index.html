@@ -75,11 +75,26 @@
   <div class="section-top"><div><div class="section-kicker">NSE / FYERS</div><h2>Market watch</h2><p class="section-description">Validated market quotes. Unverified prices are never treated as executable.</p></div><button class="button button-outline" data-action="refresh">Refresh quotes ↻</button></div>
   <div class="panel"><div class="panel-header"><div><div class="section-kicker">WATCHLIST</div><h3>Tracked instruments</h3></div><span class="mini-badge" id="market-count">— instruments</span></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>LAST PRICE</th><th>CHANGE</th><th>BID</th><th>ASK</th><th>SPREAD</th><th>DEPTH CHECK</th></tr></thead><tbody id="market-table"><tr><td colspan="7" class="empty-cell">Waiting for market data…</td></tr></tbody></table></div><div class="panel-foot"><span id="market-data-note">FYERS read-only market data</span><span class="panel-foot-spacer"></span><span id="market-data-quality">Quality —</span></div></div>
  </section>
- <section class="page-view" id="page-scanner">
-  <div class="section-top"><div><div class="section-kicker">RESEARCH &amp; SIGNALS</div><h2>Strategy scanner</h2><p class="section-description">Research proposals are separate from entry authorization.</p></div><button class="button button-primary" id="run-scan">Run research scan <span>↗</span></button></div>
-  <div class="metric-grid scanner-metrics"><article class="metric-card"><div class="metric-label">Scanner status</div><div class="metric-value metric-value-small" id="scanner-status">—</div><div class="metric-foot">Automated research worker</div></article><article class="metric-card"><div class="metric-label">Last scan</div><div class="metric-value metric-value-small" id="scanner-last">—</div><div class="metric-foot">Latest recorded cycle</div></article><article class="metric-card"><div class="metric-label">Research candidates</div><div class="metric-value metric-value-small" id="scanner-candidates">—</div><div class="metric-foot">Not entry approvals</div></article><article class="metric-card"><div class="metric-label">Entry authorization</div><div class="metric-value metric-value-small">Not granted</div><div class="metric-foot">Independent risk controls apply</div></article></div>
-  <div class="panel"><div class="panel-header"><div><div class="section-kicker">SCAN OUTPUT</div><h3>Research decisions</h3></div><span class="mini-badge" id="scan-result-badge">Awaiting scan</span></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>BIAS</th><th>STATUS</th><th>SCORE</th><th>REASON</th></tr></thead><tbody id="scan-table"><tr><td colspan="5" class="empty-cell">Run a research scan to inspect candidate decisions.</td></tr></tbody></table></div></div>
-  <div class="panel scanner-action-panel"><div><div class="section-kicker">PAPER EXECUTION</div><h3>Governed strategy run</h3><p>Runs the scanner and submits proposals to the existing independent paper-entry risk authority. No live broker orders are possible.</p></div><button class="button button-primary" id="run-paper">Run paper strategy <span>→</span></button></div>
+ <section class="page-view scanner-page" id="page-scanner">
+  <div class="scanner-heading">
+   <div class="scanner-heading-copy"><div class="section-kicker">RESEARCH &amp; SIGNALS <span class="scanner-live-mark"></span></div><h2>Strategy scanner</h2><p class="section-description">Evaluate market setups, review research decisions and keep execution behind independent risk controls.</p></div>
+   <button class="button button-primary scanner-run-button" id="run-scan"><span class="scanner-button-icon">⌕</span>Run research scan <span>↗</span></button>
+  </div>
+  <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>Research engine</b><small>Automated market analysis</small></div></div><div class="scanner-status-items">
+   <article class="scanner-stat"><span>ENGINE STATUS</span><b id="scanner-status">—</b></article>
+   <article class="scanner-stat"><span>LAST SCAN</span><b id="scanner-last">—</b></article>
+   <article class="scanner-stat"><span>CANDIDATES</span><b id="scanner-candidates">—</b></article>
+   <article class="scanner-stat scanner-stat-guard"><span>ENTRY AUTHORIZATION</span><b>Independent approval</b><small>Not granted by research</small></article>
+  </div></div>
+  <article class="panel scanner-results-panel">
+   <div class="panel-header scanner-results-header"><div><div class="section-kicker">SCAN OUTPUT</div><h3>Research decisions</h3><p class="scanner-panel-copy">Signals returned by the research engine. A candidate is not an approved trade.</p></div><span class="mini-badge" id="scan-result-badge">Awaiting scan</span></div>
+   <div class="table-scroll"><table class="wide-table scanner-table"><thead><tr><th>INSTRUMENT</th><th>DIRECTION</th><th>DECISION</th><th>QUALITY SCORE</th><th>RESEARCH RATIONALE</th></tr></thead><tbody id="scan-table"><tr><td colspan="5" class="empty-cell">Run a research scan to inspect candidate decisions.</td></tr></tbody></table></div>
+   <div class="scanner-table-foot"><span>Research only</span><span>All entries require separate risk approval</span></div>
+  </article>
+  <article class="scanner-execution-panel">
+   <div class="scanner-execution-mark">✓</div><div class="scanner-execution-copy"><div class="section-kicker">CONTROLLED PAPER EXECUTION</div><h3>Governed strategy run</h3><p>Runs a fresh scan and sends proposals through the existing FYERS data, session, portfolio and risk checks. Only approved paper positions can be opened.</p></div>
+   <div class="scanner-execution-action"><span>SIMULATED ORDERS ONLY</span><button class="button button-primary" id="run-paper">Run paper strategy <span>→</span></button></div>
+  </article>
  </section>
  <section class="page-view" id="page-positions">
   <div class="section-top"><div><div class="section-kicker">PORTFOLIO MANAGEMENT</div><h2>Positions</h2><p class="section-description">Open paper positions with validated marks and live-feed chart status.</p></div><span class="range-pill" id="position-count">0 OPEN</span></div>
