@@ -22,7 +22,7 @@ async function fetchDashboardSnapshot({force=false}={}){
  }
 }
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function api(path,options={}){const r=await fetch('/api'+path,{headers:{'Content-Type':'application/json'},...options});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail||d));return d}
+async function api(path,options={}){const r=await fetch('/api'+path,{headers:{'Content-Type':'application/json'},...options});const d=await r.json().catch(()=>({}));if(!r.ok){const detail=d.detail;const message=typeof detail==='string'?detail:Array.isArray(detail)?detail.map(x=>x.msg||x.message||'Request validation failed').join('; '):'Request failed ('+r.status+')';throw Error(message||'Request failed ('+r.status+')')}return d}
 function toast(message){const el=$('#toast');el.textContent=message;el.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.style.display='none',3500)}
 function fmt(n){return Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function money(n){return '₹'+fmt(n)}
@@ -159,7 +159,20 @@ function renderAnalytics(d){
 async function loadAnalytics(){try{renderAnalytics(await api('/analytics'))}catch(e){$('#analytics-notice').textContent='Analytics unavailable: '+e.message}}
 
 
-function renderHealth(h){$('#health-detail').innerHTML=Object.entries(h||{}).map(([k,v])=>'<div class="health-item"><span>'+esc(k.replaceAll('_',' '))+'</span><b>'+esc(typeof v==='object'?JSON.stringify(v):v)+'</b></div>').join('')||'<p class="muted">No health data returned.</p>'}
+function renderHealth(h){
+ const labels={status:'Application status',clock_sync_status:'Clock synchronization',risk_model_status:'Risk model',release_status:'Release status',worker_status:'Background workers'};
+ const rows=[];
+ for(const [key,value] of Object.entries(h||{})){
+  if(value===null||value===undefined||typeof value==='object')continue;
+  const label=labels[key]||key.replaceAll('_',' ').replace(/\\b\\w/g,c=>c.toUpperCase());
+  rows.push('<div class="health-item"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>');
+ }
+ const clock=h?.clock_health;
+ if(clock&&typeof clock==='object'&&Number.isFinite(Number(clock.max_absolute_offset_ms))){
+  rows.push('<div class="health-item"><span>Clock offset</span><b>'+Number(clock.max_absolute_offset_ms).toFixed(1)+' ms</b></div>');
+ }
+ $('#health-detail').innerHTML=rows.join('')||'<p class="muted">Health details are not available.</p>';
+}
 async function loadExperiments(){const xs=await api('/experiments');$('#experiments').innerHTML=xs.map(x=>'<div class="experiment"><b>'+esc(x.experiment_id)+'</b> · '+esc(x.status)+'<br>'+esc(x.hypothesis)+'</div>').join('')||'<p class="muted">No research proposals registered.</p>'}
 async function loadGates(){const r=await api('/release-gates');$('#gates').innerHTML=r.gates.map(g=>'<div class="gate"><span>'+esc(String(g.gate).padStart(2,'0'))+' · '+esc(g.name)+'</span><b>'+esc(g.status)+'</b></div>').join('')}
 function renderMarketWatch(d){
@@ -205,7 +218,7 @@ async function load(dashboardData=null){
   // Render Market Watch before secondary dashboard panels so a non-critical
   // analytics/health widget cannot prevent the quote table from appearing.
   renderMarketWatch(d);
-  $('#fyers-quotes').textContent=JSON.stringify({source:d.data_quality?.source,request_received_at:d.data_quality?.checked_at,items:d.quotes,data_quality:d.data_quality},null,2);
+  const quoteSummary=$('#fyers-quote-summary');if(quoteSummary){const q=d.data_quality||{};quoteSummary.innerHTML='<span>Market data</span><b>'+esc(q.status||'CHECKING')+'</b><small>'+esc((q.valid_two_sided_quotes??0)+' of '+(q.symbols_expected??0)+' quotes validated')+'</small>';}
   renderPerformance(d.performance);
   renderPositions(d.positions||[]);
   renderHealth(d.health);
