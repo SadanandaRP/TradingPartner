@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=live-candles-2">
+<link rel="stylesheet" href="/static/styles.css?v=header-status-clock-1">
 </head>
 <body>
 <div class="app-shell">
@@ -28,7 +28,7 @@
   <button class="nav-item" data-page="audit"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8M8 8h8M8 12h5M6 3h12a2 2 0 0 1 2 2v14H4V5a2 2 0 0 1 2-2Z"/><path d="m8 16 2 2 5-5"/></svg></span>Audit Journal</button>
  </nav>
  <div class="sidebar-bottom">
-  <div class="sidebar-status"><div class="status-line"><span class="status-dot" id="sidebar-dot"></span><b id="sidebar-connection">Checking connection</b></div><small id="sidebar-connection-sub">Read-only market data</small></div>
+  
   <div class="profile-row"><div class="profile-avatar">TP</div><div><b>Local Operator</b><small>Paper workspace</small></div><span class="profile-more">•••</span></div>
  </div>
 </aside>
@@ -37,6 +37,8 @@
   <div class="page-heading"><div class="breadcrumb">TRADING DESK <span>/</span> <b id="breadcrumb-current">OVERVIEW</b></div><h1 id="page-title">Portfolio overview</h1><p id="page-subtitle">Your trading activity and market conditions at a glance.</p></div>
   <div class="top-actions">
    <div class="market-clock"><span class="clock-indicator"></span><div><b id="session-label">NSE SESSION</b><small id="session-state">Checking market status</small></div></div>
+   <div class="local-clock"><span class="local-clock-icon">◷</span><div><b id="local-clock-time">--:--:-- IST</b><small id="local-clock-date">Loading date</small></div></div>
+   <div class="connection-status" aria-live="polite"><span class="status-dot" id="sidebar-dot"></span><div><b id="sidebar-connection">Checking FYERS</b><small id="sidebar-connection-sub">Read-only market data</small></div></div>
    <a class="button button-outline" id="fyers-connect" href="/api/fyers/login">Connect FYERS <span>↗</span></a>
    <button class="icon-button" id="refresh-button" title="Refresh data" aria-label="Refresh data">↻</button>
    <button class="button button-danger" id="freeze-button">Freeze entries</button>
@@ -124,6 +126,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=live-candles-2" defer></script>
+<script src="/static/app.js?v=header-status-clock-1" defer></script>
 </body>
 </html>
