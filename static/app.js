@@ -317,7 +317,6 @@ async function loadGoldDashboard(){
   const message='Dashboard data unavailable: '+esc(e.message||'Request failed');
   $('#gold-status').innerHTML='<div class="gold-status-card"><span>Dashboard services</span><b class="bad">UNAVAILABLE</b><small>'+message+'</small></div>';
   $('#risk-posture').innerHTML='<p class="muted">'+message+'</p>';
-  $('#equity-curve').innerHTML='<p class="muted">'+message+'</p>';
   $('#gold-alerts').innerHTML='<div class="dashboard-alert warning"><b>WARNING</b><span>Dashboard snapshot could not be loaded</span><small>'+message+'</small></div>';
  }
 }
