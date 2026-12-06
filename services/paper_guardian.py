@@ -56,8 +56,11 @@ def executable_net_peak_r(side,entry,mark,one_r,quantity,*,fee_rate="0.0005",fix
 def _close_with_verified_depth(position,quote,reason):
     from services.market_data import attach_market_depth,fetch_live_depth
     symbol=position["symbol"]
-    depth=fetch_live_depth(symbol)
-    snapshot=attach_market_depth(quote,depth)
+    if quote.get("depth_valid") is True and quote.get("depth_source") == "FYERS_DEPTH":
+        snapshot = quote
+    else:
+        depth=fetch_live_depth(symbol)
+        snapshot=attach_market_depth(quote,depth)
     if not snapshot.get("depth_valid"):
         raise ValueError("EXIT_MATCHED_FYERS_DEPTH_UNAVAILABLE")
     top=snapshot.get("bid_top_qty") if position["side"]=="LONG" else snapshot.get("ask_top_qty")
@@ -79,15 +82,21 @@ def manage_strategy_positions(quotes_by_symbol):
                 "reason":"FYERS_QUOTE_MISSING"})
             continue
         try:
-            from services.market_data import attach_market_depth,fetch_live_depth
-            q=attach_market_depth(q,fetch_live_depth(p["symbol"]))
-        except (ValueError,KeyError,RuntimeError) as exc:
+            from services.market_data import validate_quote, canonical_symbol
+            if q.get("fyers_symbol") != canonical_symbol(p["symbol"]):
+                raise ValueError("POSITION_QUOTE_SYMBOL_MISMATCH")
+            check=validate_quote(
+                bid=q.get("bid"), ask=q.get("ask"), ltp=q.get("ltp"),
+                volume=q.get("volume"), timestamp=q.get("last_trade_timestamp", q.get("timestamp")),
+                received_at=q.get("response_received_at", q.get("received_at")),
+                max_age_seconds=15,
+            )
+            if not check.get("quote_valid"):
+                raise ValueError("POSITION_QUOTE_STALE_OR_INVALID")
+            q={**q,"quote_valid":True,"last_trade_age_seconds":check.get("last_trade_age_seconds")}
+        except (ValueError,KeyError,TypeError) as exc:
             actions.append({"position_id":p["position_id"],"action":"EXIT_DATA_UNAVAILABLE",
-                "reason":"FYERS_DEPTH_UNAVAILABLE","detail":str(exc)[:160]})
-            continue
-        if not q.get("quote_valid") or not q.get("depth_valid"):
-            actions.append({"position_id":p["position_id"],"action":"EXIT_DATA_UNAVAILABLE",
-                "reason":"FRESH_FYERS_QUOTE_AND_DEPTH_REQUIRED"})
+                "reason":"FRESH_FYERS_SOCKET_OR_DEPTH_QUOTE_REQUIRED","detail":str(exc)[:160]})
             continue
         side=p["side"];mark=Decimal(str(q["bid"] if side=="LONG" else q["ask"]))
         entry=Decimal(p["entry_price"]);initial=Decimal(p["initial_stop_loss"] or p["stop_loss"])
@@ -125,7 +134,7 @@ def manage_strategy_positions(quotes_by_symbol):
                 "reason":"CLOCK_SYNC_UNVERIFIED" if not clock_ok else "OPENED_AT_TIMESTAMP_INVALID"})
         if stop_hit or target_hit or tightened_stop_hit or (time_exit_allowed and (eod_freeze or prior_session)):
             reason="AUTO_STOP" if stop_hit or tightened_stop_hit else "AUTO_TARGET" if target_hit else "RECOVERY_PRIOR_SESSION" if prior_session else "EOD_SQUARE_OFF"
-            result=close_position(p["position_id"],str(q["bid"]),str(q["ask"]),reason,quote_snapshot=q)
+            result=_close_with_verified_depth(p,q,reason)
             actions.append({"position_id":p["position_id"],"action":"CLOSED","reason":reason,"result":result})
             continue
         if improves:
