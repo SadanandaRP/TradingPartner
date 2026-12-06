@@ -58,6 +58,8 @@ def registry(tmp_path, monkeypatch):
         }],
         "validation_report_hash": "c" * 64,
         "holdout_period": "2024-01-01/2024-12-31",
+        "fhs_metrics": {"status": "RESEARCH_ONLY", "var_pct": "0.8", "es_pct": "1.0"},
+        "holdout_diagnostics": {"status": "REQUIRES_REVIEW", "kupiec_95pct_pass": True},
     }
     submitted = register_evidence(conn, evidence=evidence, submitted_by="calibration-author",
                                   evidence_root=root)
@@ -97,6 +99,8 @@ def test_signed_independent_approval_is_verified_but_does_not_authorize_entries(
     active = get_active_evidence(registry["conn"], evidence_root=registry["root"])
     assert active["valid"] is True
     assert active["status"] == "VALID"
+    assert active["portfolio_risk_assessment"]["passed"] is True
+    assert active["portfolio_risk_assessment"]["new_entries_allowed"] is False
     assert active["exposure_increase_allowed"] is False
 
 
