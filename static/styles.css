@@ -495,3 +495,9 @@ a{color:#83bfff}a:hover{color:#b3dcff}
 .equity-sparkline{display:flex;align-items:center;gap:10px;margin:9px 0 4px;min-height:34px}
 .equity-sparkline svg{width:100%;max-width:250px;height:38px;overflow:visible}
 .equity-sparkline span{font-size:9px;color:#8fa7c1;white-space:nowrap}
+
+.safeguards-panel #operations{margin:18px 0 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.safeguards-panel #operations>.panel{min-width:0;margin:0}
+.safeguards-panel #operations .section-heading{margin-bottom:12px}
+.safeguards-panel #operations .stream-health{margin-top:10px}
+@media(max-width:900px){.safeguards-panel #operations{grid-template-columns:1fr}}
