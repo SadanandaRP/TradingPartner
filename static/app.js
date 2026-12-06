@@ -216,7 +216,7 @@ async function loadFyers(){
     const trade=item.last_trade_fresh?'fresh':'stale/missing';
     return symbol+' | quote '+quote+' ('+(item.quote_age_seconds==null?'—':item.quote_age_seconds+'s')+') | trade '+trade+' | 5m '+(five.completed_candles??0)+' complete, baseline '+(five.latest_volume_baseline_valid?'valid':'unknown')+' | 15m '+(fifteen.completed_candles??0)+' complete, baseline '+(fifteen.latest_volume_baseline_valid?'valid':'unknown');
    });
-   healthHost.textContent=rows.length?rows.join('\\n'):'No per-symbol stream observations yet.';
+   healthHost.textContent=rows.length?rows.join('\n'):'No per-symbol stream observations yet.';
   }
   return !!s.connected;
  }catch(e){
