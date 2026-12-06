@@ -77,9 +77,19 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
     # A status string supplied by a caller is not calibration evidence. Until
     # the licensed 1,600-session FHS / independently reviewed Phase-1 fallback
     # evidence is wired to a trusted registry, risk remains INSUFFICIENT_DATA.
-    verified_risk_status="INSUFFICIENT_DATA"
-    risk_status_reason=("RISK_MODEL_STATUS_NOT_BACKED_BY_VERIFIED_CALIBRATION"
-        if risk_model_status=="VALID" else "NO_VERIFIED_FHS_OR_PHASE_1_FALLBACK")
+    portfolio_risk_assessment = calibration_evidence.get("portfolio_risk_assessment") or {}
+    portfolio_risk_passed = (
+        calibration_evidence.get("valid") is True
+        and portfolio_risk_assessment.get("passed") is True
+        and portfolio_risk_assessment.get("new_entries_allowed") is False
+    )
+    verified_risk_status = "REQUIRES_REVIEW" if portfolio_risk_passed else "INSUFFICIENT_DATA"
+    risk_status_reason = (
+        "PORTFOLIO_FHS_LIMITS_PASS_BUT_RELEASE_APPROVAL_REQUIRED"
+        if portfolio_risk_passed else
+        ("RISK_MODEL_STATUS_NOT_BACKED_BY_VERIFIED_CALIBRATION"
+         if risk_model_status == "VALID" else "NO_VERIFIED_FHS_OR_PHASE_1_FALLBACK")
+    )
     gates={
         "market_data_source":{"status":"FYERS_READ_ONLY" if source_valid else "UNTRUSTED_OR_MISSING_SOURCE",
             "passed":source_valid,"reason":None if source_valid else "Entries require a quote from the authenticated FYERS read-only adapter for the same instrument."},
@@ -96,10 +106,14 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
             "evidence_hash":calibration_evidence.get("evidence_hash"),
             "reviewer_id":calibration_evidence.get("reviewer_id"),
             "reason":calibration_evidence.get("reason")},
+        "portfolio_risk_engine":{"status":portfolio_risk_assessment.get("status", "INSUFFICIENT_DATA"),
+            "passed":portfolio_risk_passed,
+            "assessment":portfolio_risk_assessment or None,
+            "reason":None if portfolio_risk_passed else "FHS_METRICS_OR_SIGNED_EVIDENCE_NOT_AVAILABLE"},
         "risk_model":{"status":verified_risk_status,
             "caller_reported_status":risk_model_status,
             "passed":False,"exposure_increase_allowed":False,
-            "reason":risk_status_reason + ";PORTFOLIO_RISK_ENGINE_NOT_CONNECTED_TO_APPROVED_CALIBRATION"},
+            "reason":risk_status_reason + ";INDEPENDENT_RELEASE_APPROVAL_NOT_CONNECTED"},
         "exchange_session":{"status":session.get("status"),"session_date":session.get("session_date"),"passed":session_ok,
             "reason":None if session_ok else session.get("reason","ENTRY_WINDOW_OR_CALENDAR_NOT_VALID")},
         "clock_sync":{"status":clock.get("status"),"passed":clock_ok,
