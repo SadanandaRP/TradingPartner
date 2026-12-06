@@ -34,7 +34,9 @@ async function api(path,options={}){
  }catch(e){
   if(e.name==='AbortError')throw Error('REQUEST_TIMEOUT');
   if(e instanceof TypeError)throw Error('SERVICE_UNREACHABLE');
-  throw Error('SERVICE_UNAVAILABLE');
+  // Preserve HTTP/API error details raised above; replacing them with a
+  // generic message hides the backend's actual validation or service reason.
+  throw e;
  }finally{clearTimeout(timer)}
 }
 function toast(message){const el=$('#toast');el.textContent=message;el.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.style.display='none',3500)}
@@ -109,7 +111,9 @@ async function loadTradeMonitor(){
   tradeMonitorSource=r.source||'FYERS';
   tradeMonitorUnavailable=r.unavailable_positions||[];
   renderTradeMonitor(tradeMonitorPositions,tradeMonitorSource,tradeMonitorUnavailable);
-  if(tradeMonitorUnavailable.length)$('#trade-charts').insertAdjacentHTML('afterbegin','<div class="empty-monitor">'+tradeMonitorUnavailable.length+' position quote(s) are unavailable or stale. Entry safeguards remain active.</div>');
+  const chartHost=$('#trade-charts');
+  chartHost?.querySelector('[data-unavailable-warning]')?.remove();
+  if(tradeMonitorUnavailable.length)chartHost?.insertAdjacentHTML('afterbegin','<div class="empty-monitor" data-unavailable-warning="true">'+tradeMonitorUnavailable.length+' position quote(s) are unavailable or stale. Entry safeguards remain active.</div>');
  }catch(e){$('#trade-charts').innerHTML='<div class="empty-monitor">Position chart is temporarily unavailable. Check connection status and refresh.</div>'}
 }
 async function loadTradeCandles(){
@@ -190,7 +194,6 @@ function renderHealth(h){
  });
  $('#health-detail').innerHTML=rows.join('')||'<p class="muted">Service checks are available in the status cards above.</p>';
 }
-async function loadExperiments(){const xs=await api('/experiments');$('#experiments').innerHTML=xs.map(x=>'<div class="experiment"><b>'+esc(x.experiment_id)+'</b> · '+esc(x.status)+'<br>'+esc(x.hypothesis)+'</div>').join('')||'<p class="muted">No research proposals registered.</p>'}
 async function loadGates(){const r=await api('/release-gates');$('#gates').innerHTML=r.gates.map(g=>'<div class="gate"><span>'+esc(String(g.gate).padStart(2,'0'))+' · '+esc(g.name)+'</span><b>'+esc(g.status)+'</b></div>').join('')}
 function updateTerminalState(state,detail){
  const host=$('#snapshot-state'),stamp=$('#snapshot-time'),session=$('#session-label');
@@ -281,6 +284,8 @@ async function loadFyers(){
   if(!response.ok)throw Error('HTTP '+response.status);
   const s=await response.json();
   const label=s.connected?'CONNECTED · READ-ONLY':(s.connection_state||'NOT CONNECTED').replaceAll('_',' ');
+  const topFyers=$('#top-fyers');
+  if(topFyers){topFyers.textContent='FYERS · '+label;topFyers.className='top-status-pill '+(s.connected?'safe':'');}
   const botFyers=document.querySelector('#bot-fyers-state');if(botFyers){botFyers.textContent=label;botFyers.className=s.connected?'positive':'negative';}
   $('#fyers-status').textContent=label+(s.token_expires_at?' · expires '+new Date(s.token_expires_at).toLocaleString():'');
   $('#fyers-status').className=s.connected?'positive':'negative';
@@ -304,8 +309,11 @@ async function loadFyers(){
    }
    return !!s.connected;
  }catch(e){
+  const topFyers=$('#top-fyers');
+  if(topFyers){topFyers.textContent='FYERS · STATUS UNAVAILABLE';topFyers.className='top-status-pill';}
   $('#fyers-status').textContent='STATUS UNAVAILABLE';
   $('#fyers-status').className='negative';
+  const guidance=$('#fyers-guidance');if(guidance)guidance.textContent='Could not retrieve FYERS status. Check the local API service and refresh.';
   return false;
  }
 }
@@ -473,6 +481,7 @@ if(refreshButton)refreshButton.addEventListener('click',async()=>{
  refreshButton.disabled=true;refreshButton.textContent='Refreshing…';
  dashboardSnapshotCache=null;dashboardSnapshotFetchedAt=0;
  try{const snapshot=await fetchDashboardSnapshot({force:true});await load(snapshot);await loadGoldDashboard();await loadFyers();await loadAutomaticResearchStatus();}
+ catch(error){updateTerminalState('error','Refresh failed · '+error.message);toast('Refresh failed: '+error.message);}
  finally{refreshButton.disabled=false;refreshButton.textContent='Refresh data'}
 });
 load();loadGoldDashboard();loadFyers();loadTradeMonitor();loadTradeCandles();loadAnalytics();loadAutomaticResearchStatus();
