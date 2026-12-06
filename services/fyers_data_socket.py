@@ -128,7 +128,7 @@ def handle_message(message):
         last_qty = 0
     with _LOCK:
         _quotes[symbol] = snapshot
-        if symbol in WATCHLIST.values():
+        if symbol in WATCHLIST.values() and 0 <= received_at - traded_at <= 15:
             _update_candles(symbol, ltp, volume, traded_at, last_qty)
         _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()
         _state["messages_received"] += 1
