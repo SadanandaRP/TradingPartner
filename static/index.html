@@ -6,7 +6,7 @@
 <meta name="description" content="TradingPartner professional paper-trading terminal">
 <meta name="theme-color" content="#0a0f18">
 <title>TradingPartner | Trading Terminal</title>
-<link rel="stylesheet" href="/static/styles.css?v=20261207-terminal-workspace-2">
+<link rel="stylesheet" href="/static/styles.css?v=20261207-quantflow-terminal-1">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to dashboard</a>
@@ -34,7 +34,7 @@
 </aside>
 <main id="main-content">
 <header class="topbar">
- <div><div class="eyebrow">MARKET OPERATIONS <span>/</span> INDIA</div><h1>Trading overview</h1></div>
+ <div class="top-brand"><div class="eyebrow">QUANTFLOW <span>/</span> NSE INDIA</div><h1>Trading workstation</h1><nav class="terminal-nav" aria-label="Main navigation"><a class="active" href="#overview">Dashboard</a><a href="#markets">Markets</a><a href="#opportunity-summary">Strategies</a><a href="#analytics">Backtest</a><a href="#operations">Settings</a></nav></div>
  <div class="top-actions">
   <span class="market-tag">NSE <i></i> INDIA</span>
   <span class="top-status-pill safe">PAPER EXECUTION ONLY</span>
@@ -65,10 +65,25 @@
  </div>
 </section>
 
-<section id="live-monitor" class="section card section-card">
- <div class="section-heading"><div><div class="eyebrow">EXECUTION MONITOR</div><h2>Open positions</h2><p class="muted">Live FYERS 1-minute candles · paper P&amp;L monitoring</p></div><div class="monitor-actions"><span id="monitor-source" class="status-chip amber">FYERS · READ-ONLY</span><span id="monitor-updated" class="subtle">Waiting for update</span></div></div>
+<section id="live-monitor" class="section trading-workspace">
+ <article class="card chart-workspace"><div class="section-heading"><div><div class="eyebrow">LIVE MARKET &amp; EXECUTION</div><h2>Position chart</h2><p class="muted">FYERS candles · simulated positions · exchange data only</p></div><div class="monitor-actions"><span id="monitor-source" class="status-chip amber">FYERS · READ-ONLY</span><span id="monitor-updated" class="subtle">Waiting for update</span></div></div>
  <div id="trade-monitor-summary" class="monitor-summary"><div><span>Open trades</span><b>0</b></div><div><span>Unrealized net P&amp;L</span><b>₹0.00</b></div><div><span>Estimated exit costs</span><b>—</b></div><div><span>Feed</span><b>FYERS</b></div></div>
- <div id="trade-charts" class="trade-chart-grid"><div class="empty-monitor">No open positions. Live candle charts appear when positions are active.</div></div>
+ <div class="chart-timeframes" aria-label="Chart intervals"><span class="timeframe active">1m</span><span class="timeframe">5m</span><span class="timeframe">15m</span><span class="timeframe">1h</span><span class="timeframe">1D</span><span class="chart-feed-label">LIVE DATA · NO SYNTHETIC CANDLES</span></div>
+ <div id="trade-charts" class="trade-chart-grid"><div class="empty-monitor">No open positions. Live candle charts appear when positions are active.</div></div></article>
+ <aside class="card bot-config-panel"><div class="section-heading"><div><div class="eyebrow">STRATEGY CONTROL</div><h2>Bot configuration</h2></div><span class="status-chip amber">READ ONLY</span></div>
+ <div class="config-identity"><span class="config-icon">Q</span><div><b>NSE paper strategy engine</b><small>Configuration overview · no live routing</small></div></div>
+ <div class="config-field"><span>Execution mode</span><b class="positive">PAPER ONLY</b></div>
+ <div class="config-field"><span>Strategy state</span><b id="bot-strategy-state">Checking scanner…</b></div>
+ <div class="config-field"><span>Available paper slots</span><b id="bot-slot-state">0 / 4</b></div>
+ <div class="config-field"><span>Entry authorization</span><b class="negative">FAIL-CLOSED</b></div>
+ <div class="config-field"><span>Broker connection</span><b id="bot-fyers-state">Checking FYERS…</b></div>
+ <div class="config-divider"></div><div class="config-section-label">RISK GUARDRAILS</div>
+ <div class="config-field"><span>New entries</span><b>Freeze control above</b></div>
+ <div class="config-field"><span>Live order routing</span><b class="negative">DISABLED</b></div>
+ <div class="config-field"><span>Experimental capacity</span><b>4 paper positions max</b></div>
+ <p class="config-note">Strategy parameters are not editable here because no verified configuration-save endpoint is exposed in this dashboard. Risk gates remain authoritative.</p>
+ <a class="button secondary config-link" href="#opportunity-summary">View scanner decisions</a>
+ </aside>
 </section>
 
 <section id="markets" class="section card section-card">
