@@ -131,7 +131,8 @@ function renderAnalytics(d){
  const empty=document.querySelector('#analytics-empty-state'),detail=document.querySelector('#analytics-detail-grid');
  if(empty)empty.hidden=n>0;if(detail)detail.hidden=n===0;
  const lower=document.querySelector('.analytics-lower-grid');if(lower)lower.hidden=n===0;
- document.querySelectorAll('#analytics .analytics-trades,#analytics h3').forEach(el=>{el.hidden=n===0});
+ const strategyTable=document.querySelector('#analytics .analytics-trades');if(strategyTable)strategyTable.hidden=n===0;
+ const analyticsHeading=document.querySelector('#analytics h3');if(analyticsHeading)analyticsHeading.hidden=n===0;
  $('#analytics-notice').textContent=n+' strategy trades · '+Number(d.excluded_trade_count||0)+' manual/test/legacy trades excluded from strategy metrics (retained in audit). Module comparisons are descriptive, not causal.';
  $('#analytics-kpis').innerHTML=[
   ['Closed trades',n],['Attributed trades',at],['Realized net P&L',money(d.realized_net_pnl)],['Expectancy / trade',money(d.expectancy_per_trade)],
@@ -164,18 +165,14 @@ async function loadAnalytics(){try{renderAnalytics(await api('/analytics'))}catc
 
 
 function renderHealth(h){
- const labels={status:'Application status',clock_sync_status:'Clock synchronization',risk_model_status:'Risk model',release_status:'Release status',worker_status:'Background workers'};
+ const labels={status:'Application status',worker_status:'Background workers'};
  const rows=[];
  for(const [key,value] of Object.entries(h||{})){
-  if(value===null||value===undefined||typeof value==='object')continue;
+  if(['clock_sync_status','risk_model_status','release_status'].includes(key)||value===null||value===undefined||typeof value==='object')continue;
   const label=labels[key]||key.replaceAll('_',' ').replace(/\\b\\w/g,c=>c.toUpperCase());
   rows.push('<div class="health-item"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>');
  }
- const clock=h?.clock_health;
- if(clock&&typeof clock==='object'&&Number.isFinite(Number(clock.max_absolute_offset_ms))){
-  rows.push('<div class="health-item"><span>Clock offset</span><b>'+Number(clock.max_absolute_offset_ms).toFixed(1)+' ms</b></div>');
- }
- $('#health-detail').innerHTML=rows.join('')||'<p class="muted">Health details are not available.</p>';
+ $('#health-detail').innerHTML=rows.join('')||'<p class="muted">Worker health details are not available.</p>';
 }
 async function loadExperiments(){const xs=await api('/experiments');$('#experiments').innerHTML=xs.map(x=>'<div class="experiment"><b>'+esc(x.experiment_id)+'</b> · '+esc(x.status)+'<br>'+esc(x.hypothesis)+'</div>').join('')||'<p class="muted">No research proposals registered.</p>'}
 async function loadGates(){const r=await api('/release-gates');$('#gates').innerHTML=r.gates.map(g=>'<div class="gate"><span>'+esc(String(g.gate).padStart(2,'0'))+' · '+esc(g.name)+'</span><b>'+esc(g.status)+'</b></div>').join('')}
@@ -262,7 +259,8 @@ async function loadFyers(){
   const expected=socket.symbols_expected??0;
   const fresh=socket.fresh_symbols??0;
   const recovery=socket.recovery_required?' · HISTORY RECOVERY REQUIRED':socket.status==='BOOTSTRAPPING'?' · HISTORY BACKFILL IN PROGRESS':'';
-  const socketSummary='Data Socket '+(socket.status||'NOT STARTED')+' · '+fresh+'/'+expected+' fresh · local candle symbols 1m/5m/15m '+(socket.local_1m_candle_symbols??0)+'/'+(socket.local_5m_candle_symbols??0)+'/'+(socket.local_15m_candle_symbols??0)+recovery;
+  const equityExpected=Math.max(0,expected-2);
+  const socketSummary='Data Socket '+(socket.status||'NOT STARTED')+' · '+fresh+'/'+expected+' fresh total ('+equityExpected+' equities + 2 indices) · local candles 1m/5m/15m '+(socket.local_1m_candle_symbols??0)+'/'+(socket.local_5m_candle_symbols??0)+'/'+(socket.local_15m_candle_symbols??0)+recovery;
   if(guidance)guidance.textContent=s.connected?'Authenticated in this server process. '+socketSummary:(s.next_action||'Use Connect FYERS to authorize read-only access.')+(s.last_error?' · '+s.last_error:'');
   const healthHost=$('#fyers-stream-health');
   if(healthHost){
@@ -295,6 +293,14 @@ function renderGoldSnapshot(g,d,gatesData){
   ['Entry control',g.kill_switch==='ON'?'FROZEN':'DISABLED','Paper-only · live orders hard-disabled']
  ];
  $('#gold-status').innerHTML=cards.map(c=>'<div class="gold-status-card"><span>'+esc(c[0])+'</span><b class="'+statusTone(c[1])+'">'+esc(humanizeStatus(c[1]))+'</b><small>'+esc(c[2])+'</small></div>').join('');
+ const equityHost=$('#equity-sparkline');
+ if(equityHost){
+  const closed=(g.closed_positions||[]).filter(p=>Number.isFinite(Number(p.net_pnl))).slice().sort((x,y)=>String(x.closed_at||'').localeCompare(String(y.closed_at||'')));
+  const points=[5000];let equity=5000;closed.forEach(p=>{equity+=Number(p.net_pnl);points.push(equity)});
+  const min=Math.min(...points),max=Math.max(...points),span=Math.max(max-min,1),w=240,h=38;
+  const coords=points.map((v,i)=>(i/(Math.max(points.length-1,1))*w).toFixed(1)+','+(h-5-(v-min)/span*(h-10)).toFixed(1)).join(' ');
+  equityHost.innerHTML='<svg viewBox="0 0 240 38" role="img" aria-label="Paper equity from '+points.length+' ledger observations"><polyline points="'+coords+'" fill="none" stroke="#65b8ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>'+closed.length+' closed ledger trades</span>';
+ }
  const topFyers=$('#top-fyers'),topClock=$('#top-clock');
  if(topFyers){topFyers.textContent='FYERS · '+humanizeStatus(cards[0][1]);topFyers.className='top-status-pill '+(cards[0][1]==='HEALTHY'?'safe':cards[0][1]==='DISCONNECTED'?'danger':'warning');topFyers.title='Raw data status: '+cards[0][1]+' · '+cards[0][2]}
  if(topClock){topClock.textContent='CLOCK · '+humanizeStatus(h.clock_sync_status||'NOT VERIFIED')+(h.clock_health?.max_absolute_offset_ms==null?'':' · '+Number(h.clock_health.max_absolute_offset_ms).toFixed(1)+' ms');topClock.className='top-status-pill '+(h.clock_sync_status==='VALID'?'safe':'warning');topClock.title='Raw clock status: '+(h.clock_sync_status||'NOT VERIFIED')+' · '+cards[1][2]}
@@ -372,6 +378,9 @@ function initWorkspaceTabs(){
   });
   const kpis=document.querySelector('#overview .dashboard-kpis'),heading=document.querySelector('#overview>.section-heading');
   if(kpis)kpis.hidden=key==='ops';if(heading)heading.hidden=key==='ops';
+  const portfolioCards=document.querySelectorAll('#portfolio>article');
+  if(portfolioCards[0])portfolioCards[0].hidden=key==='ops';
+  if(portfolioCards[1])portfolioCards[1].hidden=key==='live';
  };
  tabs.forEach(t=>t.addEventListener('click',()=>apply(t.dataset.tab)));apply('live');
 }
