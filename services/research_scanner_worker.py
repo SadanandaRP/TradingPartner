@@ -1,0 +1,131 @@
+"""Quota-aware automatic research scanner. Never opens paper positions or sends orders."""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+_logger = logging.getLogger("tradingpartner.research_scanner")
+_ist = ZoneInfo("Asia/Kolkata")
+_stop = threading.Event()
+_thread = None
+_lock = threading.Lock()
+_state = {
+    "enabled": True,
+    "mode": "RESEARCH_ONLY",
+    "interval_seconds": 900,
+    "last_scan_at": None,
+    "next_scan_at": None,
+    "last_status": "WAITING_FOR_MARKET_SESSION",
+    "last_reason": "Automatic scans run every 15 minutes during eligible NSE sessions.",
+    "last_signals": [],
+    "scans_today": 0,
+    "scan_date": None,
+    "quota_paused_date": None,
+    "entry_authorized": False,
+    "live_orders_enabled": False,
+}
+_INTERVAL = 900
+_MAX_SCANS_PER_SESSION = 24
+
+
+def snapshot() -> dict:
+    with _lock:
+        return {**_state, "last_signals": list(_state["last_signals"])}
+
+
+def _set(**values):
+    with _lock:
+        _state.update(values)
+
+
+def _run_scan():
+    from routers.strategy import scan, _persist_research_scan_decisions
+    from services.market_data import WATCHLIST
+
+    result = scan(",".join(WATCHLIST.keys()))
+    audit = _persist_research_scan_decisions(result)
+    now = datetime.now(_ist)
+    status = result.get("status", "UNKNOWN")
+    reason = result.get("reason") or result.get("detail")
+    signals = [
+        row for row in (result.get("signals") or [])
+        if row.get("status") == "SIGNAL"
+    ]
+    _set(
+        last_scan_at=now.isoformat(),
+        last_status=status,
+        last_reason=reason,
+        last_signals=signals,
+        last_audit_persisted=audit.get("persisted_decisions", 0),
+        entry_authorized=False,
+        live_orders_enabled=False,
+    )
+    detail = str(reason or result.get("detail") or "")
+    if "5,000 requests/day" in detail or "5000 requests/day" in detail or "limit of 5,000" in detail:
+        _set(quota_paused_date=now.date().isoformat(),
+             last_reason="FYERS daily API quota exhausted; automatic scans paused for the rest of this NSE date.")
+        _logger.error("Automatic research scanner paused for the day after FYERS quota exhaustion.")
+    _logger.info(
+        "Automatic research scan completed status=%s signals=%s audited=%s",
+        status, len(signals), audit.get("persisted_decisions", 0),
+    )
+
+
+def _run():
+    last_scan_monotonic = 0.0
+    while not _stop.is_set():
+        try:
+            now = datetime.now(_ist)
+            date_key = now.date().isoformat()
+            state = snapshot()
+            if state.get("scan_date") != date_key:
+                _set(scan_date=date_key, scans_today=0, quota_paused_date=None)
+                state = snapshot()
+
+            from services.session_guard import session_policy, is_nse_trading_day
+            from services.exchange_calendar import load_nse_holidays
+            calendar = load_nse_holidays()
+            eligible = (
+                calendar.get("available")
+                and is_nse_trading_day(now.date(), calendar.get("holidays", []))
+                and session_policy(now)["new_entries_allowed_by_clock"]
+            )
+            if not eligible:
+                _set(next_scan_at=None, last_status="WAITING_FOR_MARKET_SESSION")
+            elif state.get("quota_paused_date") == date_key:
+                _set(next_scan_at=None, last_status="PAUSED_FYERS_QUOTA")
+            elif int(state.get("scans_today", 0)) >= _MAX_SCANS_PER_SESSION:
+                _set(next_scan_at=None, last_status="DAILY_SCAN_LIMIT_REACHED")
+            elif time.monotonic() - last_scan_monotonic >= _INTERVAL:
+                if _stop.is_set():
+                    break
+                last_scan_monotonic = time.monotonic()
+                _set(last_status="SCANNING", last_reason="Fetching and validating FYERS research data.")
+                _run_scan()
+                _set(scans_today=int(snapshot().get("scans_today", 0)) + 1)
+            else:
+                remaining = max(1, int(_INTERVAL - (time.monotonic() - last_scan_monotonic)))
+                _set(next_scan_at=(now.timestamp() + remaining))
+        except Exception:
+            _set(last_status="ERROR", last_reason="Automatic research scan failed; see local application logs.",
+                 entry_authorized=False, live_orders_enabled=False)
+            _logger.exception("Automatic research scanner cycle failed")
+        _stop.wait(5)
+
+
+def start_research_scanner():
+    global _thread
+    if _thread and _thread.is_alive():
+        return
+    _stop.clear()
+    _thread = threading.Thread(target=_run, name="TradingPartnerResearchScanner", daemon=True)
+    _thread.start()
+
+
+def stop_research_scanner():
+    _stop.set()
+    if _thread and _thread.is_alive():
+        _thread.join(timeout=3)
