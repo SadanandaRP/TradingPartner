@@ -1,4 +1,4 @@
-"""FYERS-only 25-stock scanner and research signal API."""
+"""FYERS-only 26-equity scanner and research signal API."""
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter,HTTPException,Query
