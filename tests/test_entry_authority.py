@@ -119,6 +119,8 @@ def test_entry_authority_requires_signed_registry_and_connected_risk_engine(isol
     assert result["gates"]["calibration_evidence"]["passed"] is False
     assert result["gates"]["calibration_evidence"]["status"] == "INSUFFICIENT_DATA"
     assert result["gates"]["portfolio_risk_engine"]["passed"] is False
+    assert result["gates"]["paper_release_approval"]["passed"] is False
+    assert result["gates"]["paper_release_approval"]["status"] == "NOT_APPROVED"
     assert result["gates"]["risk_model"]["passed"] is False
     assert "calibration_evidence" in result["failed_gates"]
     assert "risk_model" in result["failed_gates"]
