@@ -301,9 +301,9 @@ if(fyersCallback==='connected'){
  window.history.replaceState({},document.title,window.location.pathname+window.location.hash);
 }
 setInterval(loadFyers,10000);
-setInterval(loadTradeMonitor,5000);setInterval(loadGoldDashboard,30000);
-// Refresh the read-only market snapshot and rotating L2 sample every 15 seconds.
-// Four depth checks per refresh remain below the FYERS Standard-plan request budget.
+setInterval(loadTradeMonitor,30000);setInterval(loadGoldDashboard,30000);
+// Refresh the read-only market snapshot and one rotating L2 sample every 60 seconds.
+// This reduces FYERS daily API consumption; explicit trade checks remain independent.
 let marketWatchRefreshInFlight=false;
 async function refreshMarketWatch(){
  if(marketWatchRefreshInFlight)return;
@@ -324,4 +324,4 @@ async function refreshMarketWatch(){
  }
  finally{marketWatchRefreshInFlight=false}
 }
-setInterval(refreshMarketWatch,15000);
+setInterval(refreshMarketWatch,60000);
