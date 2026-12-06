@@ -23,6 +23,7 @@ _socket = None
 _thread = None
 _quotes: dict[str, dict] = {}
 _candles: dict[tuple[str, int], dict[int, dict]] = {}
+_last_day_volume: dict[str, int] = {}
 _state = {
     "status": "STOPPED", "connected": False, "started_at": None,
     "last_message_at": None, "last_error": None, "messages_received": 0,
@@ -59,6 +60,10 @@ def _update_candles(symbol: str, price: float, volume_total: int, stamp: int):
         return
     if local.hour > 15 or (local.hour == 15 and local.minute > 30):
         return
+    with _LOCK:
+        previous_total = _last_day_volume.get(symbol)
+        delta_volume = max(0, volume_total - previous_total) if previous_total is not None else 0
+        _last_day_volume[symbol] = volume_total
     for minutes in (1, 5):
         interval = minutes * 60
         start = stamp - (stamp % interval)
@@ -79,10 +84,7 @@ def _update_candles(symbol: str, price: float, volume_total: int, stamp: int):
         bar["close"] = price
         bar["ticks"] += 1
         # The FYERS field is cumulative day volume. Count only positive deltas.
-        previous_total = bar.get("_last_cumulative_volume")
-        if previous_total is not None and volume_total >= previous_total:
-            bar["volume"] += volume_total - previous_total
-        bar["_last_cumulative_volume"] = volume_total
+        bar["volume"] += delta_volume
         # A candle is complete only after its exchange-time interval has ended.
         if stamp >= start + interval:
             bar["complete"] = True
@@ -152,8 +154,8 @@ def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = Tru
     if completed_only:
         now = int(time.time())
         rows = [row for row in rows if row["timestamp"] + minutes * 60 <= now]
-    for row in rows:
-        row.pop("_last_cumulative_volume", None)
+        for row in rows:
+            row["complete"] = True
     return rows
 
 
