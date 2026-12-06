@@ -69,9 +69,12 @@ def _update_candles(symbol: str, price: float, volume_total: int, stamp: int, la
         if previous_date != session_date:
             previous_total = None
             _last_volume_date[symbol] = session_date
-        delta_volume = max(0, volume_total - previous_total) if previous_total is not None and volume_total >= previous_total else max(0, last_qty)
-        if previous_total is None or volume_total >= previous_total:
-            _last_day_volume[symbol] = volume_total
+        if previous_total is not None and volume_total < previous_total:
+            # A cumulative-volume reset inside one session invalidates the
+            # baseline; restart from this observation without inventing volume.
+            previous_total = None
+        delta_volume = max(0, volume_total - previous_total) if previous_total is not None else max(0, last_qty)
+        _last_day_volume[symbol] = volume_total
     for minutes in (1, 5, 15):
         interval = minutes * 60
         start = stamp - (stamp % interval)
@@ -234,7 +237,10 @@ def _recover_history_after_connect():
         with _LOCK:
             for symbol, quote in _quotes.items():
                 received = quote.get("received_at", 0)
-                if 0 <= time.time() - received <= 15:
+                traded_at = quote.get("last_trade_timestamp")
+                traded_day = (datetime.fromtimestamp(traded_at, timezone.utc).astimezone(_IST).date()
+                              if traded_at else None)
+                if 0 <= time.time() - received <= 15 and traded_day == today:
                     _last_day_volume[symbol] = int(quote.get("volume") or 0)
                     _last_volume_date[symbol] = today.isoformat()
             for (symbol, minutes), rows in _candles.items():
