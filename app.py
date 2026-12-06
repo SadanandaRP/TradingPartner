@@ -35,11 +35,13 @@ def start_paper_guardian():
     from services.paper_guardian_worker import start_guardian_worker
 
     start_guardian_worker()
-    from services.research_scanner_worker import start_research_scanner
-    start_research_scanner()
-    # Starts only when an in-memory FYERS OAuth session already exists.
+    # Start the read-only market-data stream before the automatic scanner so
+    # its first cycle can use WebSocket data when the connection is available.
+    # The scanner retains its validated REST fallback during connection/recovery.
     from services.fyers_data_socket import start_fyers_data_socket
     start_fyers_data_socket()
+    from services.research_scanner_worker import start_research_scanner
+    start_research_scanner()
 
 
 @app.on_event("shutdown")
