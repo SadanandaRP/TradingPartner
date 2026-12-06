@@ -501,12 +501,51 @@ def attach_market_depth(quote: dict, depth: dict) -> dict:
     }
 
 def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[dict]:
-    """Return FYERS quotes enriched with independently verified fresh L2 timestamps.
+    """Prefer fresh FYERS SymbolUpdate stream snapshots for research screening.
 
-    Quotes API `tt` cannot establish last-trade freshness. A symbol is marked
-    valid only after its matching Depth API response supplies a fresh `ltt`.
-    Missing, stale, mismatched or unavailable depth remains fail-closed.
+    Streamed bid/ask and last-trade timestamps support market breadth and
+    candidate screening. This is NOT depth validation or entry authorization.
+    Final paper entries still fetch and validate a separate genuine L2 book.
+    If the stream does not cover every requested symbol with fresh data, use
+    the existing REST quote+depth path as a controlled recovery fallback.
     """
+    requested = list(dict.fromkeys(canonical_symbol(s) for s in (symbols or WATCHLIST.keys())))
+    try:
+        from services.fyers_data_socket import quote_snapshot
+        streamed = [quote_snapshot(symbol) for symbol in requested]
+        if requested and all(streamed):
+            enriched = []
+            for symbol, item in zip(requested, streamed):
+                check = validate_quote(
+                    bid=item.get("bid"), ask=item.get("ask"), ltp=item.get("ltp"),
+                    volume=item.get("volume"), timestamp=item.get("last_trade_timestamp"),
+                    received_at=item.get("received_at"),
+                )
+                reasons = list(check["entry_rejection_reasons"])
+                reasons.append("DEPTH_REQUIRED_FOR_ENTRY")
+                enriched.append({
+                    "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+                    "bid": item.get("bid"), "ask": item.get("ask"), "ltp": item.get("ltp"),
+                    "spread_pct": check["spread_pct"], "volume": item.get("volume", 0),
+                    "open": item.get("open"), "high": item.get("high"), "low": item.get("low"),
+                    "previous_close": item.get("previous_close"),
+                    "timestamp": item.get("last_trade_timestamp"),
+                    "last_trade_timestamp": item.get("last_trade_timestamp"),
+                    "last_trade_age_seconds": check["last_trade_age_seconds"],
+                    "quote_age_seconds": check["last_trade_age_seconds"],
+                    "snapshot_received_at": item.get("received_at"),
+                    "snapshot_age_seconds": check["snapshot_age_seconds"],
+                    "quote_fresh": check["quote_fresh"], "quote_valid": check["quote_valid"],
+                    "entry_eligible": False, "depth_valid": False, "depth_fresh": False,
+                    "depth_source": None, "source": "FYERS_DATA_SOCKET",
+                    "quality_reasons": check["quality_reasons"],
+                    "entry_rejection_reasons": list(dict.fromkeys(reasons)),
+                    "score": None,
+                })
+            return enriched
+    except (ImportError, RuntimeError, ValueError):
+        pass
+
     rows=fetch_live_quotes(symbols)
     enriched=[]
     for quote in rows:
