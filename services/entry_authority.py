@@ -54,6 +54,13 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         calibration_evidence = get_active_evidence(
             db, evidence_root=evidence_root if evidence_root.is_dir() else None
         )
+        from release.paper_release_registry import get_active_paper_release
+        paper_release_root = Path(os.getenv("PAPER_RELEASE_EVIDENCE_ROOT", "data/paper_release_evidence"))
+        paper_release = get_active_paper_release(
+            db,
+            evidence_root=paper_release_root if paper_release_root.is_dir() else None,
+            calibration_evidence=calibration_evidence,
+        )
     # Recheck the exchange calendar and entry window at the final authorization
     # point: a scan can finish after its original entry window has closed.
     from services.market_session import market_session_status
@@ -83,12 +90,16 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         and portfolio_risk_assessment.get("passed") is True
         and portfolio_risk_assessment.get("new_entries_allowed") is False
     )
-    verified_risk_status = "REQUIRES_REVIEW" if portfolio_risk_passed else "INSUFFICIENT_DATA"
+    paper_release_passed = paper_release.get("valid") is True
+    risk_model_passed = portfolio_risk_passed and paper_release_passed
+    verified_risk_status = "VALID" if risk_model_passed else (
+        "REQUIRES_REVIEW" if portfolio_risk_passed else "INSUFFICIENT_DATA"
+    )
     risk_status_reason = (
-        "PORTFOLIO_FHS_LIMITS_PASS_BUT_RELEASE_APPROVAL_REQUIRED"
-        if portfolio_risk_passed else
-        ("RISK_MODEL_STATUS_NOT_BACKED_BY_VERIFIED_CALIBRATION"
-         if risk_model_status == "VALID" else "NO_VERIFIED_FHS_OR_PHASE_1_FALLBACK")
+        None if risk_model_passed else
+        ("INDEPENDENT_PAPER_RELEASE_APPROVAL_REQUIRED" if portfolio_risk_passed
+         else ("RISK_MODEL_STATUS_NOT_BACKED_BY_VERIFIED_CALIBRATION"
+               if risk_model_status == "VALID" else "NO_VERIFIED_FHS_OR_PHASE_1_FALLBACK"))
     )
     gates={
         "market_data_source":{"status":"FYERS_READ_ONLY" if source_valid else "UNTRUSTED_OR_MISSING_SOURCE",
@@ -110,10 +121,15 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
             "passed":portfolio_risk_passed,
             "assessment":portfolio_risk_assessment or None,
             "reason":None if portfolio_risk_passed else "FHS_METRICS_OR_SIGNED_EVIDENCE_NOT_AVAILABLE"},
+        "paper_release_approval":{"status":paper_release.get("status", "NOT_APPROVED"),
+            "passed":paper_release_passed,
+            "release_id":paper_release.get("release_id"),
+            "reviewer_id":paper_release.get("reviewer_id"),
+            "reason":paper_release.get("reason")},
         "risk_model":{"status":verified_risk_status,
             "caller_reported_status":risk_model_status,
-            "passed":False,"exposure_increase_allowed":False,
-            "reason":risk_status_reason + ";INDEPENDENT_RELEASE_APPROVAL_NOT_CONNECTED"},
+            "passed":risk_model_passed,"exposure_increase_allowed":False,
+            "reason":risk_status_reason},
         "exchange_session":{"status":session.get("status"),"session_date":session.get("session_date"),"passed":session_ok,
             "reason":None if session_ok else session.get("reason","ENTRY_WINDOW_OR_CALENDAR_NOT_VALID")},
         "clock_sync":{"status":clock.get("status"),"passed":clock_ok,
