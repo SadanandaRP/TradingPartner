@@ -45,14 +45,46 @@ def start_paper_guardian():
 
 
 @app.on_event("shutdown")
-def stop_paper_guardian():
-    from services.paper_guardian_worker import stop_guardian_worker
+def stop_background_services():
+    """Request all background services to stop concurrently with a bounded wait."""
+    import threading
+    import logging
 
-    stop_guardian_worker()
+    logger = logging.getLogger("tradingpartner.shutdown")
+    from services.paper_guardian_worker import stop_guardian_worker
     from services.research_scanner_worker import stop_research_scanner
-    stop_research_scanner()
     from services.fyers_data_socket import stop_fyers_data_socket
-    stop_fyers_data_socket()
+
+    # Stop the socket first so reconnects and new market-data work cease while
+    # the paper workers are winding down. Each stop routine has its own bound.
+    tasks = (
+        ("fyers_socket", stop_fyers_data_socket),
+        ("paper_guardian", stop_guardian_worker),
+        ("research_scanner", stop_research_scanner),
+    )
+    threads = []
+    for name, callback in tasks:
+        thread = threading.Thread(
+            target=lambda cb=callback, label=name: _run_shutdown_task(cb, label, logger),
+            name=f"TradingPartnerStop-{name}",
+            daemon=True,
+        )
+        threads.append(thread)
+        thread.start()
+
+    deadline = __import__("time").monotonic() + 4.5
+    for thread in threads:
+        thread.join(timeout=max(0.0, deadline - __import__("time").monotonic()))
+    still_running = [thread.name for thread in threads if thread.is_alive()]
+    if still_running:
+        logger.warning("Shutdown deadline reached; stop tasks still running: %s", ", ".join(still_running))
+
+
+def _run_shutdown_task(callback, name, logger):
+    try:
+        callback()
+    except Exception:
+        logger.exception("Background service shutdown failed: %s", name)
 
 
 app.include_router(router, prefix="/api")
