@@ -257,8 +257,8 @@ def validate_evidence(evidence: dict, *, evidence_root: str | Path) -> dict:
         raise ValueError("validation report holdout coverage failed or requires further review")
     from services.portfolio_risk_engine import evaluate_fhs_risk_evidence
     risk_assessment = evaluate_fhs_risk_evidence(
-        tail_metrics=evidence["fhs_metrics"],
-        holdout_diagnostics=evidence["holdout_diagnostics"],
+        tail_metrics=fhs_metrics,
+        holdout_diagnostics=holdout,
     )
     if risk_assessment.get("passed") is not True:
         raise ValueError("FHS metrics do not pass frozen Phase-1 risk limits and holdout coverage")
