@@ -583,3 +583,18 @@ button,.button{border-radius:7px}
  .topbar h1{font-size:20px}
  #markets .market-summary{grid-template-columns:1fr 1fr}
 }
+
+
+/* Restored scanner and paper-position workflows */
+.scanner-actions,.trade-card-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.scanner-action-status{margin:-2px 0 13px;padding:10px 12px;border:1px solid #2a3c50;border-radius:7px;background:#101d2a;color:#9fb1c6;font-size:10px;line-height:1.55}
+.scanner-action-status[data-state="working"]{border-color:#355778;color:#c0d8f5}
+.scanner-action-status[data-state="good"]{border-color:#285343;color:#8ee0bd;background:#10251f}
+.scanner-action-status[data-state="warn"]{border-color:#665333;color:#e4b66d;background:#211d16}
+.scanner-action-status[data-state="error"]{border-color:#70404b;color:#ffabb1;background:#281b22}
+.scanner-actions .button,.trade-card-actions .button{cursor:pointer}
+.button:disabled{opacity:.55;cursor:wait}
+.trade-card-actions{justify-content:flex-end}
+.close-paper-position{padding:7px 9px;font-size:9px;border-color:#70404b!important;background:#2a1b23!important;color:#ffb1b7!important}
+.close-paper-position:hover{background:#43232c!important}
+@media(max-width:700px){.scanner-actions{width:100%}.scanner-actions .button{flex:1;justify-content:center}.trade-card-actions{align-items:flex-end;flex-direction:column}}
