@@ -138,6 +138,34 @@ def fyers_data_socket_status():
     return snapshot()
 
 
+@router.get("/data-socket/candles")
+def fyers_data_socket_candles(
+    symbol: str = Query(default="RELIANCE", min_length=1, max_length=40),
+    resolution: int = Query(default=5, ge=1, le=5),
+    limit: int = Query(default=20, ge=1, le=200),
+):
+    """Inspect recent locally aggregated candles; these are not entry authorization."""
+    if resolution not in (1, 5):
+        raise HTTPException(status_code=400, detail="resolution must be 1 or 5 minutes.")
+    from services.market_data import canonical_symbol
+    from services.fyers_data_socket import candle_snapshot
+    try:
+        fyers_symbol = canonical_symbol(symbol)
+        candles = candle_snapshot(fyers_symbol, resolution, completed_only=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid NSE watchlist symbol.") from exc
+    return {
+        "source": "FYERS_DATA_SOCKET_LOCAL_AGGREGATION",
+        "symbol": symbol.upper(),
+        "fyers_symbol": fyers_symbol,
+        "resolution_minutes": resolution,
+        "count": min(limit, len(candles)),
+        "candles": candles[-limit:],
+        "entry_authorized": False,
+        "live_orders_enabled": False,
+    }
+
+
 @router.get("/login")
 def fyers_login():
     global _pending_state, _pending_at, _last_error
