@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1119">
+<meta name="description" content="TradingPartner institutional paper trading terminal">
+<title>TradingPartner — Institutional Terminal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/styles.css?v=enterprise-fresh-1">
+</head>
+<body>
+<div class="app-shell">
+<aside class="sidebar">
+ <a class="brand" href="/dashboard" aria-label="TradingPartner home"><span class="brand-symbol"><i></i><i></i><i></i></span><span><b>TRADING<span>PARTNER</span></b><small>INSTITUTIONAL TERMINAL</small></span></a>
+ <div class="environment"><span class="pulse"></span><span>PAPER ENVIRONMENT</span><span class="env-tag">LOCAL</span></div>
+ <div class="nav-caption">WORKSPACE</div>
+ <nav class="side-nav" aria-label="Main navigation">
+  <button class="nav-item active" data-page="overview"><span class="nav-icon">◫</span>Overview</button>
+  <button class="nav-item" data-page="markets"><span class="nav-icon">⌁</span>Market Watch</button>
+  <button class="nav-item" data-page="scanner"><span class="nav-icon">⌕</span>Strategy Scanner</button>
+  <button class="nav-item" data-page="positions"><span class="nav-icon">▤</span>Positions</button>
+  <button class="nav-item" data-page="analytics"><span class="nav-icon">▥</span>Quant Analytics</button>
+  <div class="nav-caption nav-caption-spaced">CONTROL</div>
+  <button class="nav-item" data-page="system"><span class="nav-icon">⌘</span>System Health</button>
+  <button class="nav-item" data-page="audit"><span class="nav-icon">☷</span>Audit Journal</button>
+ </nav>
+ <div class="sidebar-bottom">
+  <div class="sidebar-status"><div class="status-line"><span class="status-dot" id="sidebar-dot"></span><b id="sidebar-connection">Checking connection</b></div><small id="sidebar-connection-sub">Read-only market data</small></div>
+  <div class="profile-row"><div class="profile-avatar">TP</div><div><b>Local Operator</b><small>Paper workspace</small></div><span class="profile-more">•••</span></div>
+ </div>
+</aside>
+<main class="main-area">
+ <header class="topbar">
+  <div class="page-heading"><div class="breadcrumb">TRADING DESK <span>/</span> <b id="breadcrumb-current">OVERVIEW</b></div><h1 id="page-title">Portfolio overview</h1><p id="page-subtitle">Your trading activity and market conditions at a glance.</p></div>
+  <div class="top-actions">
+   <div class="market-clock"><span class="clock-indicator"></span><div><b id="session-label">NSE SESSION</b><small id="session-state">Checking market status</small></div></div>
+   <a class="button button-outline" id="fyers-connect" href="/api/fyers/login">Connect FYERS <span>↗</span></a>
+   <button class="icon-button" id="refresh-button" title="Refresh data" aria-label="Refresh data">↻</button>
+   <button class="button button-danger" id="freeze-button">Freeze entries</button>
+  </div>
+ </header>
+ <div class="notice-strip"><span class="notice-lock">◆</span><span>SIMULATED EXECUTION</span><span class="notice-divider"></span><span>Broker order routing is disabled. Market data is read-only.</span><span class="notice-spacer"></span><span class="last-updated" id="last-updated">Awaiting data</span></div>
+ <section class="page-view active" id="page-overview">
+  <div class="section-top"><div><div class="section-kicker">ACCOUNT PERFORMANCE</div><h2>Portfolio snapshot</h2></div><div class="range-pill">PAPER LEDGER <span class="tiny-dot"></span></div></div>
+  <div class="metric-grid">
+   <article class="metric-card metric-primary"><div class="metric-label">Net liquidation value <span class="metric-icon">◈</span></div><div class="metric-value" id="metric-balance">—</div><div class="metric-foot"><span id="metric-capital">Starting capital —</span><span class="metric-foot-right">INR</span></div><div class="metric-glow"></div></article>
+   <article class="metric-card"><div class="metric-label">Realized net P&amp;L <span class="metric-icon positive">↗</span></div><div class="metric-value" id="metric-pnl">—</div><div class="metric-foot"><span id="metric-pnl-note">Closed paper trades</span></div></article>
+   <article class="metric-card"><div class="metric-label">Open positions <span class="metric-icon">▤</span></div><div class="metric-value" id="metric-open">—</div><div class="metric-foot"><span id="metric-capacity">Capacity —</span></div></article>
+   <article class="metric-card"><div class="metric-label">Strategy win rate <span class="metric-icon">◎</span></div><div class="metric-value" id="metric-winrate">—</div><div class="metric-foot"><span id="metric-trades">Based on attributed trades</span></div></article>
+  </div>
+  <div class="content-grid overview-main-grid">
+   <article class="panel market-panel">
+    <div class="panel-header"><div><div class="section-kicker">LIVE MARKET DATA</div><h3>Market watch</h3></div><button class="text-action" data-goto="markets">View all <span>→</span></button></div>
+    <div class="table-scroll"><table><thead><tr><th>INSTRUMENT</th><th>LTP</th><th>CHANGE</th><th>MARKET DATA</th></tr></thead><tbody id="overview-quotes"><tr><td colspan="4" class="empty-cell">Waiting for market data…</td></tr></tbody></table></div>
+    <div class="panel-foot"><span class="source-dot"></span><span id="quote-source">Source: FYERS read-only feed</span><span class="panel-foot-spacer"></span><span id="quote-quality">Quote quality —</span></div>
+   </article>
+   <article class="panel regime-panel">
+    <div class="panel-header"><div><div class="section-kicker">MARKET CONTEXT</div><h3>Market regime</h3></div><span class="mini-badge" id="regime-badge">—</span></div>
+    <div class="regime-value" id="regime-value">Awaiting signal</div><p class="regime-copy" id="regime-copy">Market context will appear when the data service responds.</p>
+    <div class="regime-divider"></div>
+    <div class="detail-row"><span>New entries</span><b id="regime-entry">—</b></div>
+    <div class="detail-row"><span>Exchange session</span><b id="regime-session">—</b></div>
+    <div class="detail-row"><span>Data source</span><b>FYERS</b></div>
+   </article>
+  </div>
+  <div class="content-grid overview-lower-grid">
+   <article class="panel positions-panel"><div class="panel-header"><div><div class="section-kicker">PORTFOLIO</div><h3>Open positions</h3></div><button class="text-action" data-goto="positions">All positions →</button></div><div id="overview-positions" class="compact-list"><div class="empty-state">No position data yet.</div></div></article>
+   <article class="panel system-panel"><div class="panel-header"><div><div class="section-kicker">OPERATIONS</div><h3>System status</h3></div><button class="text-action" data-goto="system">Details →</button></div><div id="overview-health" class="health-list"><div class="empty-state">Checking services…</div></div></article>
+  </div>
+ </section>
+ <section class="page-view" id="page-markets">
+  <div class="section-top"><div><div class="section-kicker">NSE / FYERS</div><h2>Market watch</h2><p class="section-description">Validated market quotes. Unverified prices are never treated as executable.</p></div><button class="button button-outline" data-action="refresh">Refresh quotes ↻</button></div>
+  <div class="panel"><div class="panel-header"><div><div class="section-kicker">WATCHLIST</div><h3>Tracked instruments</h3></div><span class="mini-badge" id="market-count">— instruments</span></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>LAST PRICE</th><th>CHANGE</th><th>BID</th><th>ASK</th><th>SPREAD</th><th>DEPTH CHECK</th></tr></thead><tbody id="market-table"><tr><td colspan="7" class="empty-cell">Waiting for market data…</td></tr></tbody></table></div><div class="panel-foot"><span id="market-data-note">FYERS read-only market data</span><span class="panel-foot-spacer"></span><span id="market-data-quality">Quality —</span></div></div>
+ </section>
+ <section class="page-view" id="page-scanner">
+  <div class="section-top"><div><div class="section-kicker">RESEARCH &amp; SIGNALS</div><h2>Strategy scanner</h2><p class="section-description">Research proposals are separate from entry authorization.</p></div><button class="button button-primary" id="run-scan">Run research scan <span>↗</span></button></div>
+  <div class="metric-grid scanner-metrics"><article class="metric-card"><div class="metric-label">Scanner status</div><div class="metric-value metric-value-small" id="scanner-status">—</div><div class="metric-foot">Automated research worker</div></article><article class="metric-card"><div class="metric-label">Last scan</div><div class="metric-value metric-value-small" id="scanner-last">—</div><div class="metric-foot">Latest recorded cycle</div></article><article class="metric-card"><div class="metric-label">Research candidates</div><div class="metric-value metric-value-small" id="scanner-candidates">—</div><div class="metric-foot">Not entry approvals</div></article><article class="metric-card"><div class="metric-label">Entry authorization</div><div class="metric-value metric-value-small">Not granted</div><div class="metric-foot">Independent risk controls apply</div></article></div>
+  <div class="panel"><div class="panel-header"><div><div class="section-kicker">SCAN OUTPUT</div><h3>Research decisions</h3></div><span class="mini-badge" id="scan-result-badge">Awaiting scan</span></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>BIAS</th><th>STATUS</th><th>SCORE</th><th>REASON</th></tr></thead><tbody id="scan-table"><tr><td colspan="5" class="empty-cell">Run a research scan to inspect candidate decisions.</td></tr></tbody></table></div></div>
+  <div class="panel scanner-action-panel"><div><div class="section-kicker">PAPER EXECUTION</div><h3>Governed strategy run</h3><p>Runs the scanner and submits proposals to the existing independent paper-entry risk authority. No live broker orders are possible.</p></div><button class="button button-primary" id="run-paper">Run paper strategy <span>→</span></button></div>
+ </section>
+ <section class="page-view" id="page-positions">
+  <div class="section-top"><div><div class="section-kicker">PORTFOLIO MANAGEMENT</div><h2>Positions</h2><p class="section-description">Open paper positions with validated marks and live-feed chart status.</p></div><span class="range-pill" id="position-count">0 OPEN</span></div>
+  <div class="metric-grid position-summary"><article class="metric-card"><div class="metric-label">Open positions</div><div class="metric-value" id="position-open-count">—</div></article><article class="metric-card"><div class="metric-label">Unrealized net P&amp;L</div><div class="metric-value" id="position-unrealized">—</div></article><article class="metric-card"><div class="metric-label">Estimated exit costs</div><div class="metric-value" id="position-costs">—</div></article><article class="metric-card"><div class="metric-label">Chart feed</div><div class="metric-value metric-value-small" id="position-feed">—</div></article></div>
+  <div id="position-cards" class="position-grid"><div class="panel empty-state">No open positions.</div></div>
+  <div class="panel"><div class="panel-header"><div><div class="section-kicker">TRADE HISTORY</div><h3>Closed positions</h3></div></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>SIDE</th><th>QUANTITY</th><th>ENTRY</th><th>EXIT</th><th>NET P&amp;L</th><th>CLOSED</th></tr></thead><tbody id="closed-table"><tr><td colspan="7" class="empty-cell">No closed position records.</td></tr></tbody></table></div></div>
+ </section>
+ <section class="page-view" id="page-analytics">
+  <div class="section-top"><div><div class="section-kicker">PERFORMANCE INTELLIGENCE</div><h2>Quant analytics</h2><p class="section-description">Strategy metrics include only trades with persisted strategy attribution.</p></div><span class="range-pill">REALIZED RESULTS</span></div>
+  <div class="metric-grid"><article class="metric-card"><div class="metric-label">Attributed trades</div><div class="metric-value" id="analytics-trades">—</div></article><article class="metric-card"><div class="metric-label">Realized net P&amp;L</div><div class="metric-value" id="analytics-pnl">—</div></article><article class="metric-card"><div class="metric-label">Profit factor</div><div class="metric-value" id="analytics-pf">—</div></article><article class="metric-card"><div class="metric-label">Expectancy / trade</div><div class="metric-value" id="analytics-expectancy">—</div></article></div>
+  <div class="content-grid analytics-grid"><article class="panel"><div class="panel-header"><div><div class="section-kicker">OUTCOME DISTRIBUTION</div><h3>Trade outcomes</h3></div></div><div class="outcome-visual" id="outcome-visual"><div class="empty-state">No attributed outcomes yet.</div></div><div id="outcome-legend" class="legend-list"></div></article><article class="panel"><div class="panel-header"><div><div class="section-kicker">MODULE ATTRIBUTION</div><h3>Strategy modules</h3></div></div><div class="table-scroll"><table><thead><tr><th>MODULE</th><th>SAMPLES</th><th>WIN RATE</th><th>AVG SCORE</th></tr></thead><tbody id="module-table"><tr><td colspan="4" class="empty-cell">No module data.</td></tr></tbody></table></div></article></div>
+  <div class="panel"><div class="panel-header"><div><div class="section-kicker">REALIZED PERFORMANCE</div><h3>Strategy trade history</h3></div></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>DIRECTION</th><th>RESULT</th><th>NET P&amp;L</th><th>EXIT REASON</th><th>TRADE TYPE</th></tr></thead><tbody id="analytics-trades-table"><tr><td colspan="6" class="empty-cell">No attributed strategy trades.</td></tr></tbody></table></div></div>
+ </section>
+ <section class="page-view" id="page-system">
+  <div class="section-top"><div><div class="section-kicker">PLATFORM OPERATIONS</div><h2>System health</h2><p class="section-description">Service availability and safe connection diagnostics.</p></div><button class="button button-outline" data-action="refresh">Refresh status ↻</button></div>
+  <div class="metric-grid"><article class="metric-card"><div class="metric-label">Application</div><div class="metric-value metric-value-small" id="system-app">—</div><div class="metric-foot">Local process health</div></article><article class="metric-card"><div class="metric-label">FYERS connection</div><div class="metric-value metric-value-small" id="system-fyers">—</div><div class="metric-foot">Read-only data access</div></article><article class="metric-card"><div class="metric-label">Research worker</div><div class="metric-value metric-value-small" id="system-scanner">—</div><div class="metric-foot">Background scanner</div></article><article class="metric-card"><div class="metric-label">Paper guardian</div><div class="metric-value metric-value-small" id="system-guardian">—</div><div class="metric-foot">Position monitoring</div></article></div>
+  <div class="content-grid"><article class="panel"><div class="panel-header"><div><div class="section-kicker">BROKER CONNECTIVITY</div><h3>FYERS data connection</h3></div><span class="mini-badge" id="fyers-state">—</span></div><div id="fyers-details" class="detail-list"></div><a class="button button-primary" href="/api/fyers/login" id="system-connect">Connect FYERS <span>↗</span></a></article><article class="panel"><div class="panel-header"><div><div class="section-kicker">BACKGROUND SERVICES</div><h3>Worker health</h3></div></div><div id="worker-details" class="health-list"></div></article></div>
+  <div class="panel"><div class="panel-header"><div><div class="section-kicker">RISK GOVERNANCE</div><h3>Paper account guardrails</h3></div><span class="mini-badge badge-green">ACTIVE CONTROLS</span></div><div class="guardrail-grid"><div><b>Paper execution</b><span>Only simulated positions are supported.</span></div><div><b>Live broker orders</b><span>Disabled in the application.</span></div><div><b>Entry authorization</b><span>Independent risk and data checks are required.</span></div><div><b>Kill switch</b><span>Account freeze control is available to the operator.</span></div></div></div>
+ </section>
+ <section class="page-view" id="page-audit">
+  <div class="section-top"><div><div class="section-kicker">TRACEABILITY</div><h2>Audit journal</h2><p class="section-description">Recent local journal events and integrity verification.</p></div><div class="audit-actions"><a class="button button-outline" href="/api/reports/trades.csv">Export trades ↓</a><a class="button button-outline" href="/api/reports/audit.json">Export audit ↓</a></div></div>
+  <div class="metric-grid"><article class="metric-card"><div class="metric-label">Journal integrity</div><div class="metric-value metric-value-small" id="journal-status">—</div></article><article class="metric-card"><div class="metric-label">Journal events</div><div class="metric-value" id="journal-events">—</div></article><article class="metric-card"><div class="metric-label">Configuration hash</div><div class="metric-value metric-value-small hash-value" id="config-hash">—</div></article><article class="metric-card"><div class="metric-label">History coverage</div><div class="metric-value metric-value-small" id="journal-coverage">—</div></article></div>
+  <div class="panel"><div class="panel-header"><div><div class="section-kicker">EVENT STREAM</div><h3>Recent journal activity</h3></div></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>TIME</th><th>EVENT</th><th>SYMBOL</th><th>REFERENCE</th><th>DETAIL</th></tr></thead><tbody id="audit-table"><tr><td colspan="5" class="empty-cell">Waiting for journal records…</td></tr></tbody></table></div></div>
+ </section>
+ <footer class="app-footer"><span>TRADINGPARTNER <b>INSTITUTIONAL</b></span><span>LOCAL PAPER ENVIRONMENT <i>•</i> READ-ONLY MARKET DATA</span></footer>
+</main>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
+<script src="/static/app.js?v=enterprise-fresh-1" defer></script>
+</body>
+</html>
