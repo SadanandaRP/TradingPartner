@@ -422,7 +422,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             risk=assess_new_entry(qty,str(entry),str(stop),current_positions,
                 equity=str(equity),target_price=str(target),side=side,symbol=symbol,sector=SECTOR_MAP.get(symbol),
                 liquidity_positions=liquidity_book,observed_spread_bps=observed_spread_bps,
-                correlation_matrix=correlation_matrix)
+                correlation_matrix=correlation_matrix,max_open_positions=4)
             if not risk["approved"]:raise ValueError(",".join(risk["reasons"]))
             # Final central authority runs after quote, active-bar, sizing,
             # concentration, correlation and liquidity checks have been computed.
@@ -434,7 +434,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 raise ValueError("EXPERIMENTAL_PAPER_MODE_NOT_CONFIRMED")
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key,tick_size=str(tick_size),
-                quote_snapshot=q,require_market_session=True,max_open_positions=1,
+                quote_snapshot=q,require_market_session=True,max_open_positions=4,
                 entry_metadata={"score":signal["score"],"module_scores":signal.get("module_scores",{}),
                     "indicators":signal.get("indicators",{}),"risk_checks":signal.get("risk_checks",{}),
                     "runway_r":signal.get("runway_r")})
@@ -445,7 +445,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 "reason":reason,"score":signal.get("score"),"module_scores":signal.get("module_scores",{}),
                 "source":"FYERS","mode":"PAPER"})
             rejected.append({"symbol":symbol,"reason":reason})
-        if sum(1 for p in positions() if p['status']=='OPEN')>=1:break
+        if sum(1 for p in positions() if p['status']=='OPEN')>=4:break
     return {"status":"PAPER_RUN_COMPLETE","scan":result,"opened":opened,"rejected":rejected,
         "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
         "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
