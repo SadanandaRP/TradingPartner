@@ -105,11 +105,16 @@ def healthz():
     guardian = guardian_snapshot()
     scanner = scanner_snapshot()
     socket = socket_snapshot()
+    from services.worker_health import evaluate_worker_health
+    worker_health = evaluate_worker_health(
+        guardian, scanner, now_epoch=__import__("time").time()
+    )
     return {
-        "status": "ok",
+        "status": worker_health["status"],
         "mode": settings.app_env,
         "paper_only": True,
         "live_orders_enabled": False,
+        "worker_health": worker_health,
         "workers": {
             "paper_guardian": guardian,
             "research_scanner": {
