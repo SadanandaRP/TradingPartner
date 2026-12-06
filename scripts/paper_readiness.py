@@ -179,7 +179,8 @@ def main() -> int:
             "live_fyers_market_session": "NOT_RUN_BY_OFFLINE_CI",
             "full_nse_session_soak": "NOT_RUN_BY_OFFLINE_CI",
             "end_to_end_fyers_paper_fill": "NOT_RUN_BY_OFFLINE_CI",
-            "unattended_restart_and_recovery": "NOT_RUN_BY_OFFLINE_CI",\n            "daily_session_evidence_collection": "NOT_RUN_BY_OFFLINE_CI",
+            "unattended_restart_and_recovery": "NOT_RUN_BY_OFFLINE_CI",
+            "daily_session_evidence_collection": "NOT_RUN_BY_OFFLINE_CI",
         },
     }
     write_reports(report, output_dir)
