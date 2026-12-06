@@ -14,7 +14,7 @@ py -3.11 -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
-uvicorn app:app --host 127.0.0.1 --port 8501
+python .\\launch_pc_app.py
 ```
 Open http://127.0.0.1:8501. Run tests with `pytest -q`.
 
@@ -39,10 +39,11 @@ The Overview workspace includes a gold-standard executive snapshot with:
 - Paper risk budget estimates: active stop risk, configured global stop-risk allowance, daily loss allowance and remaining budget. These are local-ledger estimates, not broker margin or live account risk.
 - FYERS quote-quality and clock-health status, journal hash-chain verification, entry freeze status and release-gate evidence.
 - Recent persisted journal events for signal/entry/rejection/exit traceability.
-- A manually triggered FYERS-only opportunity radar. It calls the research scanner and never opens a position or places an order.
+- A manually triggered FYERS-only research radar, separate from the automatic paper scanner.
+- An automatic five-minute paper-scanner worker that sends each signal through the independent paper-entry authority and records per-symbol outcomes. It creates local simulated positions only when every final gate passes; it never places broker orders.
 - Automatic refresh of the executive operational snapshot every 30 seconds; trade monitor refresh remains 30 seconds.
 
-The equity curve is reconstructed from closed paper positions and is not a broker statement. The opportunity radar is research-only and may report blocked/observe-only when market session, calendar, instrument master, data freshness or scanner prerequisites are not satisfied. No demo-data fallback is used.
+The equity curve is reconstructed from closed paper positions and is not a broker statement. The manual opportunity radar is research-only. The automatic paper scanner can report blocked/observe-only or reject every proposed entry when session, calendar, instrument, data-quality, health, risk-model or other final authority gates are not satisfied. No demo-data fallback is used.
 
 ## Included application features
 FastAPI dashboard, FYERS-only 26-equity research scanner, seven-state regime classifier and two-bar hysteresis, impulse/pullback/trigger research signals, risk-gated cash-funded paper entries, protective paper-position guardian, SQLite WAL with synchronous=FULL, SHA-256 event chain, experiment registry, backtest replay, walk-forward and portfolio stress research utilities, health and 22-gate visibility, CSV/JSON exports, optional FYERS OAuth, read-only Data Socket streaming, local candle aggregation and REST quote/history/depth fallback.
@@ -56,7 +57,7 @@ FastAPI dashboard, FYERS-only 26-equity research scanner, seven-state regime cla
 - `release/`: evidence-package completeness validator; completeness never authorizes live trading.
 - New unit tests cover these isolated primitives.
 
-These are **foundational, not end-to-end integrated production features**. Several outputs deliberately return research-only/degraded/insufficient states. They are not connected to the order-entry path as complete hard gates and do not constitute broker reconciliation, calibrated FHS, a real L2 exchange simulator, signed immutable release approval, WhatsApp delivery or production disaster recovery.
+These components are at different integration stages. Strategy-managed paper entries are routed through the central entry authority and a final paper-broker safety check, including FYERS source/depth, data quality, session, clock, journal and kill-switch checks. The risk-model authority deliberately remains INSUFFICIENT_DATA and blocks all new strategy-managed paper entries until calibrated FHS or independently reviewed Phase-1 fallback evidence is connected to a trusted registry. Other research/governance primitives must not be mistaken for broker reconciliation, calibrated FHS, a real L2 exchange simulator, signed immutable release approval, WhatsApp delivery or production disaster recovery.
 
 ## Not production complete
 Encrypted durable token custody; licensed NSE data entitlement verification; production ExecutionGateway and OS fencing; watchdog takeover and broker reconciliation; true L2 queue-position/partial-fill calibration; calibrated execution-quality distributions; full validated FHS model with 1,600+ licensed aligned sessions and independent review; fully integrated portfolio liquidity and concentration approvals; verified FY 2026-27 statutory charges; WhatsApp delivery; immutable signed evidence and independent approval; complete 22-gate evidence; full-session FYERS Data Socket reliability validation; staged live rollout. The UI marks these as unavailable or NOT_EVIDENCED. A gate list is not a passed gate.
