@@ -216,8 +216,8 @@ def start_fyers_data_socket():
         def on_connect():
             with _LOCK:
                 _state.update(status="CONNECTED", connected=True, last_error=None)
-            _socket.subscribe(symbols=list(_SYMBOLS), data_type="SymbolUpdate")
-            _socket.keep_running()
+            socket.subscribe(symbols=list(_SYMBOLS), data_type="SymbolUpdate")
+            socket.keep_running()
 
         socket = data_ws.FyersDataSocket(
             access_token=token, log_path="", litemode=False,
