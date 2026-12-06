@@ -22,11 +22,11 @@ _state = {
     "last_paper_rejection_reasons": [],
     "enabled": True,
     "mode": "AUTOMATIC_PAPER_ONLY",
-    "interval_seconds": 900,
+    "interval_seconds": 300,
     "last_scan_at": None,
     "next_scan_at": None,
     "last_status": "WAITING_FOR_MARKET_SESSION",
-    "last_reason": "Automatic paper scans run every 15 minutes during eligible NSE sessions; failed entry gates block simulated fills.",
+    "last_reason": "Automatic paper scans run every 5 minutes during eligible NSE sessions; failed entry gates block simulated fills.",
     "last_signals": [],
     "scans_today": 0,
     "scan_date": None,
@@ -34,8 +34,8 @@ _state = {
     "entry_authorized": False,
     "live_orders_enabled": False,
 }
-_INTERVAL = 900
-_MAX_SCANS_PER_SESSION = 24
+_INTERVAL = 300
+_MAX_SCANS_PER_SESSION = 75
 _BUDGET_KEYS = ("automatic_research_scan_date", "automatic_research_scans_today", "automatic_research_last_scan_epoch", "automatic_research_quota_paused")
 
 
