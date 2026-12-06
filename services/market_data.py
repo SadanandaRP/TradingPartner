@@ -571,72 +571,74 @@ def attach_market_depth(quote: dict, depth: dict) -> dict:
     }
 
 def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[dict]:
-    """Prefer fresh FYERS SymbolUpdate stream snapshots for research screening.
+    """Prefer fresh stream quotes and recover only missing/invalid symbols by REST.
 
-    Streamed bid/ask and last-trade timestamps support market breadth and
-    candidate screening. This is NOT depth validation or entry authorization.
-    Final paper entries still fetch and validate a separate genuine L2 book.
-    If the stream does not cover every requested symbol with fresh data, use
-    the existing REST quote+depth path as a controlled recovery fallback.
+    Streamed observations support research screening, not entry authorization.
+    A final paper entry still requires genuine FYERS L2 depth validation.
     """
     requested = list(dict.fromkeys(canonical_symbol(s) for s in (symbols or WATCHLIST.keys())))
+    stream_rows = {}
     try:
         from services.fyers_data_socket import quote_snapshot
-        streamed = [quote_snapshot(symbol) for symbol in requested]
-        if requested and all(streamed):
-            enriched = []
-            for symbol, item in zip(requested, streamed):
-                check = validate_quote(
-                    bid=item.get("bid"), ask=item.get("ask"), ltp=item.get("ltp"),
-                    volume=item.get("volume"), timestamp=item.get("last_trade_timestamp"),
-                    received_at=item.get("received_at"),
-                )
-                reasons = list(check["entry_rejection_reasons"])
-                reasons.append("DEPTH_REQUIRED_FOR_ENTRY")
-                enriched.append({
-                    "symbol": display_symbol(symbol), "fyers_symbol": symbol,
-                    "bid": item.get("bid"), "ask": item.get("ask"), "ltp": item.get("ltp"),
-                    "spread_pct": check["spread_pct"], "volume": item.get("volume", 0),
-                    "open": item.get("open"), "high": item.get("high"), "low": item.get("low"),
-                    "previous_close": item.get("previous_close"),
-                    "timestamp": item.get("last_trade_timestamp"),
-                    "last_trade_timestamp": item.get("last_trade_timestamp"),
-                    "last_trade_age_seconds": check["last_trade_age_seconds"],
-                    "quote_age_seconds": check["last_trade_age_seconds"],
-                    "snapshot_received_at": item.get("received_at"),
-                    "snapshot_age_seconds": check["snapshot_age_seconds"],
-                    "quote_fresh": check["quote_fresh"], "quote_valid": check["quote_valid"],
-                    "entry_eligible": False, "depth_valid": False, "depth_fresh": False,
-                    "depth_source": None, "source": "FYERS_DATA_SOCKET",
-                    "quality_reasons": check["quality_reasons"],
-                    "entry_rejection_reasons": list(dict.fromkeys(reasons)),
-                    "score": None,
-                })
-            if all(row.get("quote_valid") for row in enriched):
-                return enriched
-            # A connected socket can still carry stale last-trade timestamps.
-            # Fall through to the existing REST recovery path rather than
-            # treating merely received messages as fresh market observations.
+        for symbol in requested:
+            item = quote_snapshot(symbol)
+            if not item:
+                continue
+            check = validate_quote(
+                bid=item.get("bid"), ask=item.get("ask"), ltp=item.get("ltp"),
+                volume=item.get("volume"), timestamp=item.get("last_trade_timestamp"),
+                received_at=item.get("received_at"),
+            )
+            if not check["quote_valid"]:
+                continue
+            reasons = list(check["entry_rejection_reasons"])
+            reasons.append("DEPTH_REQUIRED_FOR_ENTRY")
+            stream_rows[symbol] = {
+                "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+                "bid": item.get("bid"), "ask": item.get("ask"), "ltp": item.get("ltp"),
+                "spread_pct": check["spread_pct"], "volume": item.get("volume", 0),
+                "open": item.get("open"), "high": item.get("high"), "low": item.get("low"),
+                "previous_close": item.get("previous_close"),
+                "timestamp": item.get("last_trade_timestamp"),
+                "last_trade_timestamp": item.get("last_trade_timestamp"),
+                "last_trade_age_seconds": check["last_trade_age_seconds"],
+                "quote_age_seconds": check["last_trade_age_seconds"],
+                "snapshot_received_at": item.get("received_at"),
+                "snapshot_age_seconds": check["snapshot_age_seconds"],
+                "quote_fresh": check["quote_fresh"], "quote_valid": True,
+                "entry_eligible": False, "depth_valid": False, "depth_fresh": False,
+                "depth_source": None, "source": "FYERS_DATA_SOCKET",
+                "quality_reasons": check["quality_reasons"],
+                "entry_rejection_reasons": list(dict.fromkeys(reasons)),
+                "score": None,
+            }
     except (ImportError, RuntimeError, ValueError):
-        pass
+        stream_rows = {}
 
-    rows=fetch_live_quotes(symbols)
-    enriched=[]
-    for quote in rows:
-        # Always query genuine depth, including when Quotes API fields are missing.
-        try:
-            depth=fetch_live_depth(quote["fyers_symbol"])
-            enriched.append(attach_market_depth(quote,depth))
-        except (MarketDataUnavailable,ValueError) as exc:
-            reasons=list(quote.get("entry_rejection_reasons",[]))
-            reasons.append("FYERS_DEPTH_VALIDATION_FAILED")
-            enriched.append({**quote,"quote_valid":False,"quote_fresh":False,
-                "entry_eligible":False,"depth_valid":False,"depth_source":None,
-                "depth_error":str(exc),
-                "quality_reasons":list(dict.fromkeys(list(quote.get("quality_reasons",[]))+["FYERS_DEPTH_VALIDATION_FAILED"])),
-                "entry_rejection_reasons":list(dict.fromkeys(reasons))})
-    return enriched
-
+    # Avoid spending REST quota on symbols that already have a fresh,
+    # structurally valid stream observation.
+    fallback_symbols = [symbol for symbol in requested if symbol not in stream_rows]
+    recovered_rows = {}
+    if fallback_symbols:
+        rows = fetch_live_quotes(fallback_symbols)
+        for quote in rows:
+            symbol = quote["fyers_symbol"]
+            try:
+                depth = fetch_live_depth(symbol)
+                recovered_rows[symbol] = attach_market_depth(quote, depth)
+            except (MarketDataUnavailable, ValueError) as exc:
+                reasons = list(quote.get("entry_rejection_reasons", []))
+                reasons.append("FYERS_DEPTH_VALIDATION_FAILED")
+                recovered_rows[symbol] = {
+                    **quote, "quote_valid": False, "quote_fresh": False,
+                    "entry_eligible": False, "depth_valid": False, "depth_source": None,
+                    "depth_error": str(exc),
+                    "quality_reasons": list(dict.fromkeys(
+                        list(quote.get("quality_reasons", [])) + ["FYERS_DEPTH_VALIDATION_FAILED"]
+                    )),
+                    "entry_rejection_reasons": list(dict.fromkeys(reasons)),
+                }
+    return [stream_rows.get(symbol) or recovered_rows[symbol] for symbol in requested]
 
 def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterable[str] | None = None) -> dict:
     expected = list(dict.fromkeys(canonical_symbol(s) for s in (expected_symbols or WATCHLIST.keys())))
