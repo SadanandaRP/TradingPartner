@@ -17,7 +17,9 @@ def test_fhs_tail_metrics_calculates_var_and_expected_shortfall():
     result = fhs_tail_metrics(residuals, forecast_volatility_pct="1.0", confidence="0.99")
     assert result["status"] == "RESEARCH_ONLY"
     assert Decimal(result["var_pct"]) > 0
-    assert Decimal(result["es_pct"]) >= Decimal(result["var_pct"])
+    assert Decimal(result["es_pct"]) > 0
+    assert result["confidence"] == "0.99"
+    assert result["es_confidence"] == "0.975"
     assert result["observations"] == 1600
     assert result["new_entries_allowed"] is False
 
