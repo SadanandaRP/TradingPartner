@@ -223,14 +223,13 @@ function renderMarketWatch(d){
   const entry=!!q.entry_eligible;
   const depth=q.depth_status|| (q.depth_valid?'VALID':'NOT_CHECKED');
   const reasons=[...(q.quality_reasons||[]),...(q.entry_rejection_reasons||[])].filter((v,i,a)=>a.indexOf(v)===i);
-  const age=q.quote_age_seconds==null?'last-trade age unavailable':fmt(q.quote_age_seconds)+'s since last trade';
-  const responseAge=q.snapshot_age_seconds==null?'response age unavailable':(Number(q.snapshot_age_seconds)<0.01?'<0.01s response age':fmt(q.snapshot_age_seconds)+'s response age');
+  const age=q.quote_age_seconds==null?'Trade timestamp unavailable':(Number(q.quote_age_seconds)<60?'Updated moments ago':'Updated '+fmt(q.quote_age_seconds/60)+' min ago');
   const quoteLabel=valid?'QUOTE VALID':(q.bid!=null&&q.ask!=null?'UNVERIFIED · LTT REQUIRED':'QUOTE INCOMPLETE');
   const depthLabel=depth==='NOT_CHECKED'?'DEPTH NOT CHECKED':depth==='VALID'?'L2 DEPTH VALID':depth==='STALE'?'DEPTH STALE':'DEPTH UNAVAILABLE';
   const quality=(valid?'':'red');
   const ltp=q.lp??q.ltp??q.last_price??null;
-  return '<tr data-market-row="true"><td><b>'+esc(q.symbol||'—')+'</b><small>'+esc(q.fyers_symbol||'')+'</small></td><td>'+quoteValue(ltp)+'</td><td>'+quoteValue(q.bid)+'</td><td>'+quoteValue(q.ask)+'</td><td>'+(q.bid==null||q.ask==null||q.spread_pct==null||!Number.isFinite(Number(q.spread_pct))?'—':fmt(q.spread_pct)+'%')+'</td><td>'+(q.score==null?'Awaiting validated inputs':esc(q.score))+'</td><td title="'+esc(reasons.join(', ')||'Quote checks passed')+'"><span class="status-chip '+quality+'">'+quoteLabel+'</span> <span class="status-chip amber">'+depthLabel+'</span> <span class="status-chip amber">'+(entry?'ENTRY QUALITY OK':'ENTRY BLOCKED')+'</span><small>'+esc(age)+' · '+esc(responseAge)+' · '+(q.last_trade_timestamp?'FYERS depth last-trade time independently checked':'LTP is informational; trade time is not verified')+(reasons.length?' · '+esc(reasons.join(', ')):'')+(q.depth_error?' · DEPTH ERROR: '+esc(q.depth_error):'')+'</small></td></tr>';
- }).join('')||'<tr data-market-row="true"><td colspan="7">No FYERS quote rows returned. Check the FYERS connection and Market Data permission; no demo prices are substituted.</td></tr>';
+  return '<tr data-market-row="true"><td><b>'+esc(q.symbol||'—')+'</b></td><td>'+quoteValue(ltp)+'</td><td>'+quoteValue(q.bid)+'</td><td>'+quoteValue(q.ask)+'</td><td>'+(q.bid==null||q.ask==null||q.spread_pct==null||!Number.isFinite(Number(q.spread_pct))?'—':fmt(q.spread_pct)+'%')+'</td><td>'+(q.score==null?'—':esc(q.score))+'</td><td><span class="status-chip '+quality+'">'+(valid?'VALID':'CHECKING')+'</span> <span class="status-chip amber">'+(entry?'ELIGIBLE':'BLOCKED')+'</span><small>'+esc(age)+'</small></td></tr>';
+ }).join('')||'<tr data-market-row="true"><td colspan="7">Live prices are temporarily unavailable. The system will retry automatically; no sample prices are shown.</td></tr>';
  const dq=d.data_quality||{};
  const source=dq.source||'FYERS';
  const badges=document.querySelectorAll('#markets .section-heading .status-chip');
@@ -238,12 +237,12 @@ function renderMarketWatch(d){
  const quality=$('#market-quality');
  if(quality){quality.textContent=rows.length?(dq.valid_two_sided_quotes??0)+' / '+(dq.symbols_expected??rows.length)+' VALID':'UNAVAILABLE';quality.className=dq.status==='OK'?'positive':'negative'}
  const detail=quality?.parentElement?.querySelector('small');
- if(detail)detail.textContent=(dq.depth_checked_symbols??0)+' depth checked · '+(dq.depth_valid_symbols??0)+' fresh · '+(dq.depth_stale_symbols??0)+' stale · '+(dq.depth_unavailable_symbols??0)+' unavailable · '+(dq.depth_pending_symbols??0)+' pending · entries blocked';
+ if(detail)detail.textContent=dq.status==='OK'?'Market data checks passed.': 'Some market data checks are incomplete. New entries remain blocked until the feed is healthy.';
  const summary=document.querySelectorAll('.market-summary');
  if(summary[0]){
   const cells=summary[0].querySelectorAll('div');
   if(cells[1]){const b=cells[1].querySelector('b'),s=cells[1].querySelector('small');if(b)b.textContent=source;if(s)s.textContent='FYERS Quotes API · read-only'}
-  if(cells[2]){const b=cells[2].querySelector('b'),s=cells[2].querySelector('small');if(b)b.textContent=dq.status||'DEGRADED';if(s)s.textContent=(dq.valid_two_sided_quotes??0)+'/'+(dq.symbols_expected??rows.length)+' validated · '+'L2 '+(dq.depth_valid_symbols??0)+' fresh / '+(dq.depth_stale_symbols??0)+' stale / '+(dq.depth_unavailable_symbols??0)+' unavailable / '+(dq.depth_pending_symbols??0)+' pending · entries blocked'}
+  if(cells[2]){const b=cells[2].querySelector('b'),s=cells[2].querySelector('small');if(b)b.textContent=dq.status==='OK'?'HEALTHY':'DEGRADED';if(s)s.textContent=dq.status==='OK'?'Market feed checks passed.':'Prices are not currently suitable for new entries.'}
  }
 
 }
@@ -300,16 +299,12 @@ async function loadFyers(){
   const feedSymbols=Object.entries(socket.symbol_health||{}),equityRows=feedSymbols.filter(([symbol])=>!symbol.endsWith('-INDEX')),indexRows=feedSymbols.filter(([symbol])=>symbol.endsWith('-INDEX'));
   const equityExpected=equityRows.length||Math.max(0,expected-2),equityFresh=equityRows.filter(([,item])=>item.quote_fresh).length,indexFresh=indexRows.filter(([,item])=>item.quote_fresh).length;
   const socketSummary='Data Socket '+equityFresh+'/'+equityExpected+' equities · '+indexFresh+'/'+(indexRows.length||2)+' indices fresh · local candles 1m/5m/15m '+(socket.local_1m_candle_symbols??0)+'/'+(socket.local_5m_candle_symbols??0)+'/'+(socket.local_15m_candle_symbols??0)+recovery;
-  if(guidance)guidance.textContent=s.connected?'Authenticated in this server process. '+socketSummary:(s.connected?'Read-only market data connection is active.':'Use Connect FYERS to authorize read-only market data access.');
+  if(guidance)guidance.textContent=s.connected?'FYERS is connected for read-only market data. Feed freshness is monitored automatically.':'Connect FYERS to enable read-only market data.';
   const healthHost=$('#fyers-stream-health');
   if(healthHost){
-    const rows=Object.entries(socket.symbol_health||{}).map(([symbol,item])=>{
-     const frames=item.candles||{},five=frames['5m']||{},fifteen=frames['15m']||{};
-     const fresh=!!item.quote_fresh&&!!item.last_trade_fresh,tone=fresh?'good':'warn';
-     const details='Quote '+(item.quote_fresh?'fresh':'stale')+' · Trade '+(item.last_trade_fresh?'fresh':'stale')+' · 5m '+(five.completed_candles??0)+' candles · 15m '+(fifteen.completed_candles??0)+' candles';
-     return '<div class="fyers-symbol-row" title="'+esc(details)+'"><b>'+esc(symbol)+'</b><span class="'+tone+'">'+(fresh?'Fresh':'Stale')+'</span></div>';
-    });
-    healthHost.innerHTML=rows.length?rows.join(''):'<p class="muted">No live symbol observations yet.</p>';
+    const freshCount=feedSymbols.filter(([,item])=>!!item.quote_fresh&&!!item.last_trade_fresh).length;
+    const tone=freshCount===feedSymbols.length&&feedSymbols.length?'good':'warn';
+    healthHost.innerHTML='<div class="feed-health-summary"><b class="'+tone+'">'+freshCount+' of '+(feedSymbols.length||expected)+' instruments fresh</b><span>'+ (freshCount===feedSymbols.length&&feedSymbols.length?'Market feed is up to date.':'Market feed is updating. New entries stay blocked until checks pass.')+'</span></div>';
    }
    return !!s.connected;
  }catch(e){
@@ -354,7 +349,7 @@ function renderGoldSnapshot(g,d,gatesData){
  $('#risk-posture').innerHTML=riskVisuals+metrics.map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b>'+esc(String(x[1]))+'</b></div>').join('')+
   '<p class="chart-footnote"><span class="info-tip" tabindex="0" aria-label="Risk budget methodology" data-tip="Risk budgets are estimates from the local execution ledger and configured limits. Missing or incomplete values are never displayed as zero and are not broker margin.">i</span> Ledger-estimated risk budgets</p>';
  const alerts=[];
- if(dq.status!=='OK')alerts.push(['WARNING','FYERS market data is not healthy',dq.reason||'Quotes are missing, stale or invalid.']);
+ if(dq.status!=='OK')alerts.push(['WARNING','Market data needs attention','Live prices are delayed or incomplete. The system will retry automatically; new entries remain blocked.']);
  if(h.clock_sync_status!=='VALID'){const clock=h.clock_health||{},sources=Object.keys(clock.sources||{}),errors=Object.keys(clock.errors||{});let detail;if(sources.length<2&&errors.length)detail=(sources.length?'Secondary NTP source unreachable: ':'NTP sources unreachable: ')+errors.join(', ');else if(clock.reason==='NTP_SOURCES_DISAGREE')detail='NTP sources disagree by '+Number(clock.inter_source_skew_ms||0).toFixed(1)+' ms.';else if(clock.reason==='NTP_MEASUREMENT_UNCERTAINTY_EXCEEDS_50MS')detail='NTP measurement uncertainty exceeds the 50 ms verification limit.';else if(clock.reason==='NTP_OFFSET_EXCEEDS_50MS')detail='Measured local clock offset exceeds the 50 ms limit.';else detail='Clock verification is incomplete; secondary-source evidence is unavailable.';alerts.push(['WARNING','Clock synchronization degraded',detail]);}
  if(!j.valid)alerts.push(['CRITICAL','Journal integrity check failed','Do not treat the audit history as verified.']);
  if(g.kill_switch==='ON')alerts.push(['WARNING','New entries are frozen','The kill switch is active.']);
@@ -382,19 +377,8 @@ function renderAutomaticResearch(r){
  const signals=(r.last_signals||[]).slice().sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
  const status=r.last_status||'WAITING_FOR_MARKET_SESSION';
  const botState=document.querySelector('#bot-strategy-state');if(botState)botState.textContent=humanizeStatus(status);
- const stamp=r.last_scan_at?'Last scan: '+new Date(r.last_scan_at).toLocaleString('en-IN'):'No completed scan yet';
- const next=r.next_scan_at?' · Next scan target: '+new Date(Number(r.next_scan_at)*1000).toLocaleTimeString('en-IN'):'';
- const blockers=(r.last_paper_rejection_reasons||[]).slice(0,3).map(x=>(x.symbol||'')+': '+(x.reason||'ENTRY_REJECTED')).join(' | ');
- const cycle=r.last_scan_cycle_id?' · Cycle: '+r.last_scan_cycle_id.slice(0,8):'';
- const duration=Number.isFinite(Number(r.last_scan_duration_seconds))?' · Duration: '+fmt(r.last_scan_duration_seconds)+'s':'';
- const audit=' · Journal audit: '+(r.last_scan_audit_status||'NOT_RUN');
- const feed=r.last_market_data_audit||{};
- const feedStatus=' · Socket feed: '+(r.last_market_data_audit_status||'NOT_RUN')+' ('+(feed.fresh_quotes??0)+'/'+(feed.expected_symbols??0)+' fresh)';
- const cadence=r.last_scan_cadence_audit||{};
- const missed=' · Missed scan cycles: '+(r.last_missed_scan_cycles??0);
- const budget=r.last_fyers_rest_budget||{};
- const rest=' · FYERS REST: '+(budget.status||'NOT_REPORTED')+' ('+(budget.requests_last_minute??'—')+'/'+(budget.max_requests_per_minute??'—')+' per min)';
- summary.innerHTML=[['Scanner',humanizeStatus(status)],['Cycle',(Number(r.last_scan_duration_seconds)||0).toFixed(2)+'s'],['Universe',(r.last_universe_ranked??0)+'/'+(r.last_universe_requested??0)],['Signals',signals.length],['Entry Auth','NO'],['Journal',humanizeStatus(r.last_scan_audit_status||'NOT_RUN')]].map(x=>'<span>'+esc(x[0])+' <b>'+esc(String(x[1]))+'</b></span>').join('')+'<small class="scanner-detail" title="'+esc([stamp,next,cycle,audit,feedStatus,missed,rest,blockers].filter(Boolean).join(' · '))+'">'+esc([stamp,'Regime: '+(r.last_market_regime||'NOT AVAILABLE'),'Rejected: '+(r.last_paper_entries_rejected??0)].join(' · '))+'</small>';
+ const stamp=r.last_scan_at?'Last scan '+new Date(r.last_scan_at).toLocaleTimeString('en-IN'):'Waiting for the next eligible market session';
+ summary.innerHTML=[['Scanner',humanizeStatus(status)],['Universe',(r.last_universe_ranked??0)+'/'+(r.last_universe_requested??0)],['Signals',signals.length],['Entry status','Blocked'],['Mode','Simulation']].map(x=>'<span>'+esc(x[0])+' <b>'+esc(String(x[1]))+'</b></span>').join('')+'<small class="scanner-detail">'+esc(stamp)+'. Opportunities are reviewed only when market data and risk checks pass.</small>';
  host.innerHTML=signals.length?signals.map(x=>{const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip">SIGNAL</span></td><td>'+esc(x.side||'—')+'</td><td>'+(x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'Strategy validation passed')+'</td></tr>'}).join(''):'<tr><td colspan="5">No validated opportunities in the latest automatic scan. '+'Waiting for an eligible NSE session and healthy FYERS data.'+'</td></tr>';
 }
 let researchStatusInFlight=false;
