@@ -148,7 +148,24 @@ async function refreshAll(){
 }
 $('refresh-button').addEventListener('click',refreshAll);
 const freezeButton=$('freeze-button');
-async function initial(){navigate('overview');await refreshAll();setInterval(()=>{if(!document.hidden)refreshAll()},60000)}
+async function initial(){
+ navigate('overview');
+ await refreshAll();
+ // Start the browser-based OAuth flow only when credentials and SDK are ready
+ // and there is no valid in-memory FYERS session. User approval remains required.
+ const fyers=state.fyers||{};
+ const needsAuthorization=!fyers.connected
+  && fyers.credentials_configured===true
+  && fyers.sdk_installed===true
+  && ['NOT_CONNECTED','TOKEN_EXPIRED'].includes(String(fyers.connection_state||'').toUpperCase());
+ if(needsAuthorization){
+  set('sidebar-connection','Opening FYERS authorization');
+  set('sidebar-connection-sub','Complete the secure FYERS sign-in in your browser');
+  window.location.assign('/api/fyers/login');
+  return;
+ }
+ setInterval(()=>{if(!document.hidden)refreshAll()},60000);
+}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAll()});
 initial();
 })();
