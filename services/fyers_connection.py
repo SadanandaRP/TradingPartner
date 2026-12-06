@@ -259,8 +259,9 @@ def fyers_quotes(
     ):
         raise HTTPException(status_code=400, detail="Provide 1–25 NSE symbols, comma-separated.")
     try:
-        from services.market_data import assert_fyers_rest_available, record_fyers_rate_limit
+        from services.market_data import assert_fyers_rest_available, record_fyers_rate_limit, _wait_for_depth_rate_slot
         assert_fyers_rest_available()
+        _wait_for_depth_rate_slot()
         result = client.quotes({"symbols": ",".join(requested)})
         if not isinstance(result, dict) or result.get("s") != "ok":
             record_fyers_rate_limit(result)
