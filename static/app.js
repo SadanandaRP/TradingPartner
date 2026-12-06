@@ -320,7 +320,7 @@ function renderGoldSnapshot(g,d,gatesData){
  if(h.clock_sync_status!=='VALID'){const clock=h.clock_health||{},sources=Object.keys(clock.sources||{}),errors=Object.keys(clock.errors||{});let detail;if(sources.length<2&&errors.length)detail=(sources.length?'Secondary NTP source unreachable: ':'NTP sources unreachable: ')+errors.join(', ');else if(clock.reason==='NTP_SOURCES_DISAGREE')detail='NTP sources disagree by '+Number(clock.inter_source_skew_ms||0).toFixed(1)+' ms.';else if(clock.reason==='NTP_MEASUREMENT_UNCERTAINTY_EXCEEDS_50MS')detail='NTP measurement uncertainty exceeds the 50 ms verification limit.';else if(clock.reason==='NTP_OFFSET_EXCEEDS_50MS')detail='Measured local clock offset exceeds the 50 ms limit.';else detail='Clock verification is incomplete; secondary-source evidence is unavailable.';alerts.push(['WARNING','Clock synchronization degraded',detail]);}
  if(!j.valid)alerts.push(['CRITICAL','Journal integrity check failed','Do not treat the audit history as verified.']);
  if(g.kill_switch==='ON')alerts.push(['WARNING','New paper entries are frozen','The kill switch is active.']);
- if(risk.risk_data_status==='INSUFFICIENT_DATA')alerts.push(['WARNING','Risk data is incomplete',(risk.risk_data_issues||[]).join(', ')||'Some risk inputs are unavailable.']);
+
  if(gatesData?.status!=='APPROVED')alerts.push(['INFO','Release is not approved','The application remains restricted to research and paper trading.']);
  $('#gold-alerts').innerHTML=alerts.length?alerts.map(a=>'<div class="dashboard-alert '+a[0].toLowerCase()+'"><b>'+esc(a[0])+'</b><span>'+esc(a[1])+'</span><small>'+esc(a[2])+'</small></div>').join(''):'<div class="dashboard-clear">No current attention items from the available checks.</div>';
 }
