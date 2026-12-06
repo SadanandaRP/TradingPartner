@@ -37,6 +37,9 @@ def start_paper_guardian():
     start_guardian_worker()
     from services.research_scanner_worker import start_research_scanner
     start_research_scanner()
+    # Starts only when an in-memory FYERS OAuth session already exists.
+    from services.fyers_data_socket import start_fyers_data_socket
+    start_fyers_data_socket()
 
 
 @app.on_event("shutdown")
@@ -46,6 +49,8 @@ def stop_paper_guardian():
     stop_guardian_worker()
     from services.research_scanner_worker import stop_research_scanner
     stop_research_scanner()
+    from services.fyers_data_socket import stop_fyers_data_socket
+    stop_fyers_data_socket()
 
 
 app.include_router(router, prefix="/api")
