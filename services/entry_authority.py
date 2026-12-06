@@ -114,7 +114,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
             "passed":depth_valid,"reason":None if depth_valid else "Conservative paper fills require observed bid/ask depth; top-of-book alone is insufficient."},
         "data_quality":{"status":quality["status"],"passed":quality["status"]=="VALID","reasons":quality.get("reasons",[])},
         "kill_switch":{"status":"BLOCKED" if frozen else "CLEAR","passed":not frozen},
-        "strategy_health":{"status":strategy_health,"passed":(entry_kind=="MANUAL" and health_entries_allowed) or (strategy_health=="HEALTHY" and health_entries_allowed),
+        "strategy_health":{"status":"OWNER_EXPERIMENTAL" if owner_experimental_paper else strategy_health,"passed":owner_experimental_paper or (entry_kind=="MANUAL" and health_entries_allowed) or (strategy_health=="HEALTHY" and health_entries_allowed),
             "reason":None if strategy_health=="HEALTHY" and health_entries_allowed else
                 (health_decision or {}).get("reason","NO_VERIFIED_HEALTH_AUTHORIZATION")},
         "calibration_evidence":{"status":calibration_evidence.get("status", "INSUFFICIENT_DATA"),
