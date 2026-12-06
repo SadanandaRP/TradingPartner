@@ -1,15 +1,13 @@
-"""Local daemon for strategy-managed PAPER position protection and opt-in paper entries."""
-import os
+"""Local daemon for strategy-managed PAPER position protection; scanner owns automatic entries."""
 import threading
 import time
 import logging
 from services.paper_broker import positions
-from services.market_data import fetch_live_quotes,MarketDataUnavailable
+from services.market_data import MarketDataUnavailable
 from services.paper_guardian import manage_strategy_positions
 
 _stop=threading.Event()
 _thread=None
-_last_scan=0.0
 _last_clock_warning=0.0
 _last_data_warning=0.0
 _last_unexpected_warning=0.0
@@ -60,7 +58,7 @@ def _build_position_quote_map(active):
     return mapping
 
 def _run():
-    global _last_scan,_last_clock_warning,_last_data_warning,_last_unexpected_warning
+    global _last_clock_warning,_last_data_warning,_last_unexpected_warning
     while not _stop.is_set():
         try:
             active=[p for p in positions() if p["status"]=="OPEN" and p.get("strategy_managed")]
@@ -72,8 +70,8 @@ def _run():
                     _last_clock_warning=time.monotonic()
                     _logger.error("Guardian time-based exits unavailable for %s position(s): %s",
                         len(time_issues),",".join(sorted({x.get("reason","UNKNOWN") for x in time_issues})))
-            # Automatic paper entries are deliberately disabled. Paper positions
-            # can only be opened through the explicit manual paper-trade workflow.
+            # Automatic entries are evaluated by the five-minute research scanner;
+            # this worker exclusively protects already-open strategy positions.
         except (MarketDataUnavailable,ValueError):
             # Expected data/session failures are visible but rate-limited.
             if time.monotonic()-_last_data_warning>=60:
