@@ -184,6 +184,7 @@ async function refreshAll(){
 $('refresh-button').addEventListener('click',refreshAll);
 const freezeButton=$('freeze-button');
 async function initial(){
+ updateLocalClock();setInterval(updateLocalClock,1000);
  navigate('overview');
  await refreshAll();
  // Start the browser-based OAuth flow only when credentials and SDK are ready
