@@ -189,22 +189,40 @@ function renderScanResult(r){
  $('scan-table').innerHTML=signals.map(s=>'<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc(s.reason||s.message||'—')+'</td></tr>').join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No research candidates returned.')+'</td></tr>';
 }
 async function refreshAll(){
- if(state.busy)return;state.busy=true;$('refresh-button').classList.add('spinning');
- const tasks=await Promise.allSettled([
-  api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
-  api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),api('/api/strategy/scan/research/status')
- ]);
- const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
- // Resolve the shared account snapshot before rendering dependent overview metrics.
- if(val(1))state.gold=val(1);
- if(val(0))renderDashboard(val(0));else showError('Dashboard');
- if(val(2))renderMonitor(val(2),state.gold);
- if(val(3))renderAnalytics(val(3));
- if(val(4)||val(5)||val(6))renderSystem(val(4),val(5),val(6));
- if(state.gold||val(0))renderAudit(state.gold,val(0));
- if(val(6))renderScanner(val(6));
- set('last-updated','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
- state.busy=false;$('refresh-button').classList.remove('spinning');
+ if(state.busy)return;
+ state.busy=true;
+ const refreshButton=$('refresh-button');
+ if(refreshButton){refreshButton.classList.add('spinning');refreshButton.disabled=true;refreshButton.setAttribute('aria-busy','true');}
+ try{
+  const tasks=await Promise.allSettled([
+   api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
+   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),api('/api/strategy/scan/research/status')
+  ]);
+  const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
+  const successCount=tasks.filter(t=>t.status==='fulfilled').length;
+  // Resolve the shared account snapshot before rendering dependent overview metrics.
+  if(val(1))state.gold=val(1);
+  if(val(0))renderDashboard(val(0));else showError('Dashboard');
+  if(val(2))renderMonitor(val(2),state.gold);
+  if(val(3))renderAnalytics(val(3));
+  if(val(4)||val(5)||val(6))renderSystem(val(4),val(5),val(6));
+  if(state.gold||val(0))renderAudit(state.gold,val(0));
+  if(val(6))renderScanner(val(6));
+  if(successCount){
+   set('last-updated','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
+   if(successCount<tasks.length)toast('Refresh partially completed. Some services did not respond.');
+  }else{
+   set('last-updated','REFRESH FAILED · CHECK SERVER');
+   toast('Refresh failed. Check that the TradingPartner server is running.');
+  }
+ }catch(error){
+  console.error('Dashboard refresh failed:',error);
+  set('last-updated','REFRESH FAILED · CHECK CONSOLE');
+  toast('Dashboard refresh failed: '+(error?.message||'Unknown error'));
+ }finally{
+  state.busy=false;
+  if(refreshButton){refreshButton.classList.remove('spinning');refreshButton.disabled=false;refreshButton.removeAttribute('aria-busy');}
+ }
 }
 $('refresh-button').addEventListener('click',refreshAll);
 const freezeButton=$('freeze-button');
