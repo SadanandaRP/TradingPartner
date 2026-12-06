@@ -193,7 +193,24 @@ async function load(dashboardData=null){
 $('#enter').onclick=async()=>{try{const r=await api('/paper/positions',{method:'POST',body:JSON.stringify({symbol:$('#symbol').value,side:$('#side').value,quantity:Number($('#qty').value),stop_loss:$('#stop').value,target_price:$('#target').value})});toast('Paper fill recorded at '+money(r.entry_price));await load()}catch(e){toast(e.message)}};
 $('#experiment-form').onsubmit=async e=>{e.preventDefault();try{const r=await api('/experiments',{method:'POST',body:JSON.stringify({hypothesis:$('#hypothesis').value,parameters:{proposal:true,min_signal_score:75,max_positions:2},development_period:$('#period').value,experiment_count:Number($('#count').value)})});toast('Research proposal registered: '+r.experiment_id);$('#hypothesis').value='';await loadExperiments()}catch(err){toast(err.message)}};
 $('#kill').onclick=async()=>{if(confirm('Freeze new paper entries? This action is recorded in the local audit journal.'))try{await api('/kill-switch',{method:'POST'});toast('Paper entry kill switch enabled. Reset is intentionally unavailable.')}catch(e){toast(e.message)}};
-async function loadFyers(){try{const s=await fetch('/api/fyers/status').then(r=>r.json());$('#fyers-status').textContent=s.connected?'CONNECTED · READ-ONLY':'NOT CONNECTED';$('#fyers-status').className=s.connected?'positive':'negative';if(s.last_error)$('#fyers-status').textContent+=' · '+s.last_error;return s.connected}catch(e){$('#fyers-status').textContent='STATUS UNAVAILABLE';$('#fyers-status').className='negative';return false}}
+async function loadFyers(){
+ try{
+  const response=await fetch('/api/fyers/status',{cache:'no-store'});
+  if(!response.ok)throw Error('HTTP '+response.status);
+  const s=await response.json();
+  const label=s.connected?'CONNECTED · READ-ONLY':(s.connection_state||'NOT CONNECTED').replaceAll('_',' ');
+  $('#fyers-status').textContent=label+(s.token_expires_at?' · expires '+new Date(s.token_expires_at).toLocaleString():'');
+  $('#fyers-status').className=s.connected?'positive':'negative';
+  const detail=[s.next_action,s.last_error].filter(Boolean).join(' · ');
+  const host=$('#fyers-status');
+  if(host)host.title=detail||'FYERS connection status';
+  return !!s.connected;
+ }catch(e){
+  $('#fyers-status').textContent='STATUS UNAVAILABLE · '+e.message;
+  $('#fyers-status').className='negative';
+  return false;
+ }
+}
 $('#fyers-refresh').onclick=async()=>{try{if(!await loadFyers())throw Error('Connect FYERS first.');const d=await fetchDashboardSnapshot({force:true});$('#fyers-quotes').textContent=JSON.stringify({source:d.data_quality?.source,request_received_at:d.data_quality?.checked_at,items:d.quotes,data_quality:d.data_quality},null,2);await load(d);toast('FYERS quote refresh completed for '+(d.data_quality?.symbols_received??0)+' requested symbols.')}catch(e){toast(e.message)}};
 
 function statusTone(value){const s=String(value??'').toUpperCase();if(['VALID','OK','CONNECTED','HEALTHY','ON','PASS','PAPER_SIMULATOR_ONLY'].includes(s))return 'good';if(['INVALID','ERROR','FAILED','OFFLINE'].includes(s))return 'bad';return 'warn'}
@@ -270,7 +287,19 @@ async function runOpportunityScan(){
 }
 $('#opportunity-scan').onclick=runOpportunityScan;
 
-load();loadGoldDashboard();loadFyers();loadTradeMonitor();setInterval(loadTradeMonitor,5000);setInterval(loadGoldDashboard,30000);
+load();loadGoldDashboard();loadFyers();loadTradeMonitor();
+const fyersCallback=new URLSearchParams(window.location.search).get('fyers');
+if(fyersCallback==='connected'){
+ loadFyers().then(async connected=>{
+  if(connected){
+   try{const snapshot=await fetchDashboardSnapshot({force:true});await load(snapshot);toast('FYERS connected. Read-only quote pipeline refreshed.');}
+   catch(e){toast('FYERS login succeeded, but quote verification failed: '+e.message);}
+  }else toast('FYERS callback returned, but the server reports no active connection. Check connection status.');
+ });
+ window.history.replaceState({},document.title,window.location.pathname+window.location.hash);
+}
+setInterval(loadFyers,10000);
+setInterval(loadTradeMonitor,5000);setInterval(loadGoldDashboard,30000);
 // Refresh the read-only market snapshot and rotating L2 sample every 15 seconds.
 // Four depth checks per refresh remain below the FYERS Standard-plan request budget.
 let marketWatchRefreshInFlight=false;
