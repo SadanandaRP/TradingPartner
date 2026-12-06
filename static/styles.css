@@ -585,46 +585,88 @@ footer{font-family:inherit!important;color:#9aa4b1!important}
 @media(max-width:700px){main{padding:14px!important}.topbar,.enterprise-topbar{align-items:flex-start!important;flex-direction:column!important}.top-statusbar{justify-content:flex-start!important}.workspace-tabs{width:100%!important}.workspace-tab{min-width:0!important;flex:1!important;padding:8px 5px!important;font-size:10px!important}.fyers-symbol-list{grid-template-columns:repeat(2,minmax(0,1fr))!important}.scanner-metrics{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
 
 
-/* Enterprise finish: restore functional navigation and use a restrained neutral palette */
-:root{--bg:#f5f7fa;--side:#fff;--line:#e3e8ef;--line2:#edf0f4;--muted:#68778a;--text:#1d2939;--blue:#315f91;--green:#167a57;--amber:#9a681b;--red:#b54752}
-html,body{background:#f5f7fa!important;color:#1d2939!important}
-body{font-size:13px!important}
-aside{display:flex!important;position:fixed!important;inset:0 auto 0 0!important;width:236px!important;padding:22px 15px 16px!important;background:#fff!important;border-right:1px solid #e3e8ef!important;box-shadow:2px 0 12px #182b4208!important;z-index:40!important}
-.brand{padding:4px 9px 22px!important;color:#1e2d40!important}
-.brand-mark{background:#244e78!important;color:#fff!important;box-shadow:none!important;border-radius:8px!important}
-.brand b{font-size:15px!important;font-weight:700!important}
-.brand small{color:#8a96a6!important;font-size:9px!important;letter-spacing:.1em!important}
-.environment{background:#f3f6fa!important;border:1px solid #e4e9f0!important;color:#596a7e!important;border-radius:7px!important;font:650 9px inherit!important;letter-spacing:.03em!important}
-.environment i{background:#6486a8!important;box-shadow:none!important}
-.nav-label{color:#929dad!important;font:700 9px inherit!important;letter-spacing:.1em!important}
-aside nav{display:grid!important;gap:4px!important}
-aside nav a{padding:10px 11px!important;border:1px solid transparent!important;border-radius:7px!important;color:#526176!important;font-size:12px!important;font-weight:550!important}
-aside nav a span{color:#8492a3!important}
-aside nav a:hover{background:#f5f7fa!important;color:#243b55!important}
-aside nav a.active{background:#edf3f9!important;border-color:#dce7f2!important;color:#244f7a!important;box-shadow:inset 3px 0 #356b9f!important}
-aside nav a.active span{color:#356b9f!important}
-.sidebar-foot{border-color:#edf0f4!important;color:#34445a!important}
-.avatar{background:#edf3f9!important;color:#315f91!important}
-.sidebar-foot small{color:#8793a2!important}
+/* Premium trading terminal palette — restore the original deep navy identity with disciplined contrast */
+:root{
+ color-scheme:dark;
+ --bg:#081321;--side:#0b1726;--surface:#101f31;--surface2:#0d1a2a;--surface3:#172b40;
+ --line:#263b52;--line2:#1b2e43;--muted:#9aacc0;--faint:#71859b;--text:#e8f0f8;
+ --blue:#69aef0;--green:#43c99a;--red:#e87582;--amber:#e2b264;
+ font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
+}
+html,body{background:#081321!important;color:#e8f0f8!important;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif!important}
+body{background:radial-gradient(ellipse at 78% -20%,#183653 0,transparent 38%),linear-gradient(145deg,#081321 0%,#0a1727 60%,#081321 100%)!important;font-size:13px!important;line-height:1.45}
+*{font-family:inherit}
+aside{display:flex!important;position:fixed!important;inset:0 auto 0 0!important;width:236px!important;padding:22px 15px 16px!important;background:linear-gradient(180deg,#0d1b2d 0%,#0a1625 100%)!important;border-right:1px solid #263b52!important;box-shadow:8px 0 28px #0003!important;z-index:40!important}
+.brand{padding:4px 9px 22px!important;color:#f0f5fb!important}
+.brand-mark{background:linear-gradient(145deg,#327bb7,#1c466d)!important;color:#fff!important;box-shadow:0 7px 18px #1268b833!important;border-radius:9px!important}
+.brand b{font-size:15px!important;font-weight:700!important;letter-spacing:-.02em}
+.brand small{color:#8da5bf!important;font-size:9px!important;letter-spacing:.1em!important}
+.environment{background:#102a2a!important;border:1px solid #28584f!important;color:#8bd9bd!important;border-radius:7px!important;font-size:9px!important;font-weight:700!important}
+.environment i{background:#43c99a!important;box-shadow:0 0 9px #43c99a66!important}
+.nav-label{color:#7189a3!important;font-size:9px!important;font-weight:750!important;letter-spacing:.12em!important}
+aside nav{display:grid!important;gap:5px!important}
+aside nav a{padding:10px 11px!important;border:1px solid transparent!important;border-radius:8px!important;color:#aabbd0!important;font-size:12px!important;font-weight:550!important;transition:background .15s ease,border-color .15s ease,color .15s ease}
+aside nav a span{color:#7891aa!important}
+aside nav a:hover{background:#142941!important;color:#f0f6fc!important;border-color:#29435e!important}
+aside nav a.active{background:linear-gradient(90deg,#173b5b,#122b43)!important;border-color:#2d5274!important;color:#f3f8fd!important;box-shadow:inset 3px 0 #65b2ef!important}
+aside nav a.active span{color:#8dc8f8!important}
+.sidebar-foot{border-color:#263b52!important;color:#dbe7f3!important}
+.avatar{background:#193958!important;color:#a6d3f7!important}
+.sidebar-foot small{color:#8298b0!important}
 main{max-width:none!important;width:calc(100% - 236px)!important;margin:0 0 0 236px!important;padding:26px clamp(22px,3vw,46px) 38px!important}
-.topbar,.enterprise-topbar{background:transparent!important;border:0!important;border-bottom:1px solid #e3e8ef!important;border-radius:0!important;box-shadow:none!important;padding:0 0 16px!important;margin:0 0 18px!important}
-.topbar h1,.enterprise-topbar .topbar-title h1{color:#172b42!important;font-size:25px!important;font-weight:700!important}
-.eyebrow{color:#7b8797!important;font-family:inherit!important;font-size:9px!important;letter-spacing:.09em!important}
-.top-status-pill{background:#fff!important;border:1px solid #e1e7ee!important;color:#526176!important;border-radius:6px!important}
-.top-status-pill.safe{background:#eef7f2!important;border-color:#d5eade!important;color:#287451!important}
-.top-status-pill.warning{background:#fff7e9!important;border-color:#f1dfbd!important;color:#8b5d16!important}
-.top-status-pill.danger{background:#fff1f1!important;border-color:#efd5d7!important;color:#aa3e49!important}
-.workspace-tabs{background:#edf1f6!important;border-color:#e2e7ee!important;border-radius:8px!important}
-.workspace-tab{color:#637187!important}
-.workspace-tab.active{color:#244f7a!important;background:#fff!important;border-color:#dce5ee!important;box-shadow:0 1px 2px #1d355010!important}
-.kpi,.panel,.dashboard-card,.dashboard-block,.analytics-card{background:#fff!important;border:1px solid #e3e8ef!important;border-radius:9px!important;box-shadow:0 1px 3px #1d355008!important}
-.kpi.primary{background:#fff!important;border-color:#d8e2ed!important}
-.kpi strong{color:#1d2d42!important}
-.section-heading h2{color:#26384d!important}
-.status-chip{background:#f3f6f9!important;border-color:#e2e7ed!important;color:#52657a!important}
-button:not(.danger),.button{background:#315f91!important;border-color:#315f91!important;color:#fff!important}
-button.secondary,.button.secondary{background:#fff!important;border-color:#d7e0e9!important;color:#315f91!important}
-.danger{background:#fff3f2!important;border-color:#eed2d3!important;color:#a43f49!important}
-footer{color:#9aa4b1!important}
+.topbar,.enterprise-topbar{position:relative!important;top:auto!important;background:rgba(8,19,33,.78)!important;border:0!important;border-bottom:1px solid #263b52!important;border-radius:0!important;box-shadow:none!important;backdrop-filter:blur(12px)!important;padding:0 0 16px!important;margin:0 0 18px!important}
+.topbar h1,.enterprise-topbar .topbar-title h1{color:#f2f6fb!important;font-size:25px!important;font-weight:720!important;letter-spacing:-.04em!important}
+.eyebrow{color:#83a9cc!important;font-size:9px!important;font-weight:750!important;letter-spacing:.12em!important}
+.top-status-pill{background:#12243a!important;border:1px solid #304861!important;color:#b9cce0!important;border-radius:7px!important}
+.top-status-pill.safe{background:#102b29!important;border-color:#286653!important;color:#78d9b5!important}
+.top-status-pill.warning{background:#302719!important;border-color:#70562e!important;color:#edc77e!important}
+.top-status-pill.danger{background:#321e29!important;border-color:#70424d!important;color:#f39aa4!important}
+.workspace-tabs{background:#0d1b2b!important;border-color:#293e55!important;border-radius:9px!important}
+.workspace-tab{color:#9aadc2!important}
+.workspace-tab:hover{background:#142a41!important;color:#e9f2fb!important}
+.workspace-tab.active{color:#f0f7ff!important;background:#183653!important;border:1px solid #315b7e!important;box-shadow:inset 0 -2px #69b5f0!important}
+.kpi,.panel,.dashboard-card,.dashboard-block,.analytics-card{background:linear-gradient(145deg,#112238,#0e1c2e)!important;border:1px solid #263e58!important;border-radius:11px!important;box-shadow:0 8px 22px #0002!important}
+.kpi{padding:17px 19px!important}
+.kpi:after{display:block!important;height:2px!important;opacity:.48!important}
+.kpi.primary{background:linear-gradient(145deg,#163653,#11263d)!important;border-color:#315574!important}
+.kpi-top,.kpi small{color:#9db1c7!important;font-size:10px!important}
+.kpi strong{color:#f2f7fc!important;font-size:26px!important;font-weight:730!important;letter-spacing:-.035em!important;font-variant-numeric:tabular-nums!important}
+.kpi-icon{background:#1b3854!important;color:#91c9f5!important}
+.section-heading h2{color:#eaf2fa!important;font-size:17px!important;font-weight:680!important;letter-spacing:-.025em!important}
+.section-heading p,.muted{color:#91a5bb!important;font-size:11px!important}
+.subtle{color:#8197af!important}
+.gold-status-card,.risk-visual,.dashboard-alert,.market-summary>div,.monitor-summary>div,.analytics-kpi,.trade-chart-card,.health-item,.health-card,.integrity{background:#0d1b2c!important;border:1px solid #293f58!important;border-radius:9px!important;box-shadow:none!important}
+.gold-status-card span,.risk-line span,.market-summary span,.monitor-summary span{color:#91a7bf!important}
+.gold-status-card b,.risk-line b,.market-summary b,.monitor-summary b{color:#e6eff8!important;font-weight:650!important;font-variant-numeric:tabular-nums!important}
+.analytics-card-head b{color:#e5eef8!important}
+.analytics-card-head span{color:#8ea4bc!important}
+.risk-track{background:#263a50!important}
+.risk-track span.safe{background:linear-gradient(90deg,#218d6b,#43c99a)!important}
+.risk-track span.warning{background:linear-gradient(90deg,#a87934,#e2b264)!important}
+.risk-track span.danger{background:linear-gradient(90deg,#b64c5d,#e87582)!important}
+.scanner-metrics{background:#0c1a2a!important;border-color:#293f57!important}
+.scanner-metrics>span{background:#12243a!important;border-color:#2a425c!important;color:#91a8c0!important}
+.scanner-metrics b{color:#e7f0f9!important}
+.scanner-metrics small{color:#8198b1!important}
+.table-wrap{background:#0c1a2a!important;border-color:#293f57!important}
+thead,th{background:#13263b!important}
+th{color:#91a9c2!important;border-color:#2a4058!important}
+td{color:#d0deeb!important;border-color:#20364d!important}
+tbody tr:hover{background:#142940!important}
+.status-chip{background:#142941!important;border-color:#2d4965!important;color:#b2cbe2!important}
+button:not(.danger),.button{background:linear-gradient(135deg,#2c76b3,#245583)!important;border-color:#3979ad!important;color:#fff!important;font-weight:650!important;border-radius:7px!important;box-shadow:none!important}
+button:not(.danger):hover,.button:hover{background:linear-gradient(135deg,#3889c8,#2b6598)!important}
+button.secondary,.button.secondary{background:#142941!important;border-color:#31516e!important;color:#c0d9f0!important}
+.danger{background:#351f2a!important;border-color:#754552!important;color:#f3a0a8!important}
+.fyers-symbol-row{background:#102137!important;border-color:#2a4058!important}
+.fyers-symbol-row b{color:#e3edf7!important}
+.analytics-empty-state{background:#0d1d30!important;border-color:#38536e!important;color:#a9bdd1!important}
+.info-tip{color:#9bcdf4!important;border-color:#52718e!important;background:#142a41!important}
+.info-tip:after{background:#1a3048!important;color:#eef5fb!important;border-color:#49647f!important}
+.equity-sparkline span{color:#8fa7c0!important}
+footer{color:#71869d!important;border-color:#263b52!important}
+#overview .section-heading p,.opportunity-card .section-heading p,#live-monitor .section-heading p,#analytics .section-heading p{display:none!important}
+.capacity-note,.chart-footnote,.analytics-disclaimer{display:none!important}
+.workspace-tab:focus-visible,button:focus-visible{outline:2px solid #75baf0!important;outline-offset:2px!important}
 @media(max-width:900px){aside{position:relative!important;width:100%!important;min-height:0!important;padding:12px 14px!important}aside .environment,aside .nav-label,aside .sidebar-foot{display:none!important}aside .brand{padding:0 8px 8px!important}aside nav{display:flex!important;overflow-x:auto!important;margin:4px 0!important}aside nav a{flex:0 0 auto!important;white-space:nowrap!important}main{width:100%!important;margin:0!important;padding:18px!important}}
 @media(max-width:600px){main{padding:14px!important}}
