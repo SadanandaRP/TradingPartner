@@ -1,17 +1,41 @@
 """Local daemon for strategy-managed PAPER position protection; scanner owns automatic entries."""
+import logging
 import threading
 import time
-import logging
+
 from services.paper_broker import positions
 from services.market_data import MarketDataUnavailable
 from services.paper_guardian import manage_strategy_positions
 
-_stop=threading.Event()
-_thread=None
-_last_clock_warning=0.0
-_last_data_warning=0.0
-_last_unexpected_warning=0.0
-_logger=logging.getLogger("tradingpartner.guardian")
+_stop = threading.Event()
+_thread = None
+_lifecycle_lock = threading.RLock()
+_state_lock = threading.RLock()
+_state = {
+    "status": "STOPPED", "started_at": None, "last_heartbeat_at": None,
+    "last_cycle_at": None, "cycles_completed": 0, "last_error": None,
+    "thread_alive": False, "live_orders_enabled": False,
+}
+_last_clock_warning = 0.0
+_last_data_warning = 0.0
+_last_unexpected_warning = 0.0
+_logger = logging.getLogger("tradingpartner.guardian")
+
+
+def snapshot():
+    """Return safe worker diagnostics; never expose credentials or market payloads."""
+    with _state_lock:
+        result = dict(_state)
+    result["thread_alive"] = bool(_thread and _thread.is_alive())
+    if not result["thread_alive"] and result["status"] == "RUNNING":
+        result["status"] = "STOPPED"
+    return result
+
+
+def _update(**values):
+    with _state_lock:
+        _state.update(values)
+
 
 def _build_position_quote_map(active):
     """Use the read-only FYERS socket for routine monitoring; REST/depth is fallback only."""
@@ -57,40 +81,57 @@ def _build_position_quote_map(active):
             mapping[position["symbol"]] = attach_market_depth(quote, depth)
     return mapping
 
+
 def _run():
-    global _last_clock_warning,_last_data_warning,_last_unexpected_warning
+    global _last_clock_warning, _last_data_warning, _last_unexpected_warning
+    _update(status="RUNNING", started_at=time.time(), last_error=None)
     while not _stop.is_set():
+        _update(last_heartbeat_at=time.time())
         try:
-            active=[p for p in positions() if p["status"]=="OPEN" and p.get("strategy_managed")]
+            active = [p for p in positions() if p["status"] == "OPEN" and p.get("strategy_managed")]
             if active:
-                mapping=_build_position_quote_map(active)
-                actions=manage_strategy_positions(mapping)
-                time_issues=[x for x in actions if x.get("action")=="TIME_BASED_EXIT_UNAVAILABLE"]
-                if time_issues and time.monotonic()-_last_clock_warning>=60:
-                    _last_clock_warning=time.monotonic()
+                mapping = _build_position_quote_map(active)
+                actions = manage_strategy_positions(mapping)
+                time_issues = [x for x in actions if x.get("action") == "TIME_BASED_EXIT_UNAVAILABLE"]
+                if time_issues and time.monotonic() - _last_clock_warning >= 60:
+                    _last_clock_warning = time.monotonic()
                     _logger.error("Guardian time-based exits unavailable for %s position(s): %s",
-                        len(time_issues),",".join(sorted({x.get("reason","UNKNOWN") for x in time_issues})))
-            # Automatic entries are evaluated by the five-minute research scanner;
-            # this worker exclusively protects already-open strategy positions.
-        except (MarketDataUnavailable,ValueError):
-            # Expected data/session failures are visible but rate-limited.
-            if time.monotonic()-_last_data_warning>=60:
-                _last_data_warning=time.monotonic()
-                _logger.warning("Guardian cycle skipped: market data unavailable or invalid")
-        except Exception:
-            # Retain tracebacks without flooding logs during a persistent fault.
-            if time.monotonic()-_last_unexpected_warning>=60:
-                _last_unexpected_warning=time.monotonic()
+                        len(time_issues), ",".join(sorted({x.get("reason", "UNKNOWN") for x in time_issues})))
+            with _state_lock:
+                completed = _state["cycles_completed"] + 1
+            _update(last_cycle_at=time.time(), cycles_completed=completed,
+                    last_error=None, status="RUNNING")
+        except (MarketDataUnavailable, ValueError) as exc:
+            _update(last_error=type(exc).__name__, last_cycle_at=time.time())
+            if time.monotonic() - _last_data_warning >= 60:
+                _last_data_warning = time.monotonic()
+                _logger.warning("Guardian cycle skipped: market data unavailable or invalid (%s)", type(exc).__name__)
+        except Exception as exc:
+            _update(last_error=type(exc).__name__, last_cycle_at=time.time())
+            if time.monotonic() - _last_unexpected_warning >= 60:
+                _last_unexpected_warning = time.monotonic()
                 _logger.exception("Unexpected guardian worker failure")
         _stop.wait(5)
+    _update(status="STOPPED", last_heartbeat_at=time.time())
+
 
 def start_guardian_worker():
     global _thread
-    if _thread and _thread.is_alive():return
-    _stop.clear()
-    _thread=threading.Thread(target=_run,name="TradingPartnerPaperGuardian",daemon=True)
-    _thread.start()
+    with _lifecycle_lock:
+        if _thread and _thread.is_alive():
+            return snapshot()
+        _stop.clear()
+        _thread = threading.Thread(target=_run, name="TradingPartnerPaperGuardian", daemon=True)
+        _thread.start()
+        return snapshot()
+
 
 def stop_guardian_worker():
     _stop.set()
-    if _thread and _thread.is_alive():_thread.join(timeout=2)
+    with _lifecycle_lock:
+        thread = _thread
+    if thread and thread.is_alive():
+        thread.join(timeout=3)
+    alive = bool(thread and thread.is_alive())
+    _update(status="STOPPING" if alive else "STOPPED", thread_alive=alive)
+    return snapshot()
