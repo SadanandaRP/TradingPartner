@@ -543,6 +543,12 @@ def attach_market_depth(quote: dict, depth: dict) -> dict:
     quote_valid = bool(check["quote_valid"] and response_fresh)
     return {
         **quote,
+        # The composite snapshot is FYERS-sourced only after matching, valid
+        # FYERS depth has been attached. Preserve the quote-feed provenance
+        # separately so the final paper broker gate can verify both sources.
+        "source": "FYERS",
+        "quote_source": quote.get("source") or "FYERS",
+        "response_received_at": quote_received,
         "bid": float(depth_bid), "ask": float(depth_ask),
         "ltp": float(ltp) if ltp is not None else None, "volume": volume,
         "timestamp": depth.get("last_trade_timestamp"),
