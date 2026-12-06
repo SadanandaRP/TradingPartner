@@ -127,6 +127,14 @@ def dashboard():
     return FileResponse(DASHBOARD_FILE, media_type="text/html")
 
 
+@app.get("/api/clock-sync")
+def clock_sync():
+    """Return the server wall-clock timestamp for browser clock-offset measurement."""
+    import time
+
+    return {"server_time_ms": time.time_ns() / 1_000_000}
+
+
 @app.get("/healthz")
 def healthz():
     """Expose process and worker health without returning secrets or broker payloads."""
