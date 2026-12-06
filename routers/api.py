@@ -233,6 +233,10 @@ def paper_candle_monitor():
    candles=[]
   health=(state.get("symbol_health") or {}).get(symbol or "",{})
   rows[p["position_id"]]={
+   "position":{key:p.get(key) for key in (
+    "position_id","symbol","side","quantity","entry_price","stop_loss",
+    "initial_stop_loss","target_price","status","opened_at"
+   )},
    "candles":[{
     "timestamp":int(bar["timestamp"]),
     "open":float(bar["open"]),"high":float(bar["high"]),
