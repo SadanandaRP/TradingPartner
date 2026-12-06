@@ -204,6 +204,8 @@ async function loadFyers(){
   const detail=[s.next_action,s.last_error].filter(Boolean).join(' · ');
   const host=$('#fyers-status');
   if(host)host.title=detail||'FYERS connection status';
+  const guidance=$('#fyers-guidance');
+  if(guidance)guidance.textContent=s.connected?'Authenticated in this server process. Refresh quotes to verify live market-data access.':(s.next_action||'Use Connect FYERS to authorize read-only access.')+(s.last_error?' · '+s.last_error:'');
   return !!s.connected;
  }catch(e){
   $('#fyers-status').textContent='STATUS UNAVAILABLE · '+e.message;
