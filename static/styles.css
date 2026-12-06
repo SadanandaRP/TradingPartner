@@ -150,3 +150,156 @@ footer{padding:18px 0 8px;border-top:1px solid var(--line2);color:#71839a;font-s
 @media(prefers-reduced-motion:reduce){
  *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+
+
+/* TradingPartner enterprise workspace visual system */
+:root{
+ color-scheme:light;
+ --bg:#f4f6fa;--side:#ffffff;--surface:#ffffff;--surface2:#f8fafc;--surface3:#eef3f8;
+ --line:#e2e8f0;--line2:#edf1f5;--muted:#68778b;--faint:#8a97a8;--text:#172334;
+ --blue:#315f96;--green:#17845d;--red:#c14f58;--amber:#a56b19;
+ --mono:'Cascadia Code',Consolas,ui-monospace,monospace;
+ font-family:Inter,'Segoe UI',system-ui,-apple-system,sans-serif;
+ background:var(--bg);color:var(--text)
+}
+html{background:var(--bg)}
+body{background:#f4f6fa;color:#172334;font-size:14px;line-height:1.55}
+aside{background:#fff;border-right:1px solid #e4e9f0;box-shadow:4px 0 18px #20344b08}
+.brand{padding:5px 10px 25px;color:#172334}
+.brand-mark{border:0;border-radius:10px;background:#183b63;color:#fff;box-shadow:0 5px 12px #183b6324}
+.brand b{font-size:16px;letter-spacing:-.04em}
+.brand small{font:600 9px Inter,'Segoe UI',sans-serif;letter-spacing:.12em;color:#8a97a8}
+.environment{background:#eef7f2;border:1px solid #d7ebdf;color:#28734f;border-radius:7px;font:600 10px Inter,'Segoe UI',sans-serif;letter-spacing:.03em}
+.environment i{box-shadow:none}
+.nav-label{color:#94a0ae;font:700 10px Inter,'Segoe UI',sans-serif;letter-spacing:.09em}
+nav a{color:#536276;border-radius:7px;font-size:13px;font-weight:550;padding:11px 12px}
+nav a span{color:#8190a3;font-size:16px}
+nav a:hover{background:#f4f7fb;color:#20334b}
+nav a.active{background:#edf3fa;border-color:#e2ebf5;color:#1e4d7b;box-shadow:inset 3px 0 #4779ad}
+nav a.active span{color:#4779ad}
+.sidebar-foot{color:#34445a;border-color:#edf1f5;font-size:11px}
+.avatar{background:#edf3fa;color:#315f96;border-radius:8px}
+.sidebar-foot small{color:#8a97a8}
+main{max-width:1760px;padding:34px 42px 30px}
+.topbar{margin-bottom:24px}
+.eyebrow{color:#74849a;font:700 10px Inter,'Segoe UI',sans-serif;letter-spacing:.09em}
+.topbar h1{font-size:30px;letter-spacing:-.045em;color:#152235;margin:5px 0}
+.topbar p{font-size:13px;color:#738197}
+.clock-label{color:#66758a;font:600 11px Inter,'Segoe UI',sans-serif;letter-spacing:.04em}
+.environment-banner{background:#edf4fb;border:1px solid #dce8f5;border-left:4px solid #4779ad;border-radius:9px;padding:16px 19px;margin-bottom:30px}
+.environment-banner b{color:#244e78;font-size:13px}
+.environment-banner p{color:#5d7188;font-size:12px}
+.status-chip{padding:6px 10px;border:1px solid #dce5ef;border-radius:999px;background:#f3f7fb;color:#47627f;font:700 9px Inter,'Segoe UI',sans-serif;letter-spacing:.045em}
+.status-chip.amber{background:#fff8e9;border-color:#f0dfbb;color:#94641d}
+.status-chip.red{background:#fff1f1;border-color:#f1d7d9;color:#a84750}
+.section{margin-bottom:26px;scroll-margin-top:24px}
+.section-heading{margin-bottom:17px}
+.section-heading h2{font-size:19px;color:#1b2a3d;letter-spacing:-.025em;font-weight:700}
+.section-heading p,.muted{font-size:12px;color:#718096;line-height:1.6}
+.subtle{font-size:11px;color:#7c899a}
+.kpi-grid{gap:15px}
+.kpi,.panel,.dashboard-card,.dashboard-block,.analytics-card{background:#fff;border:1px solid #e5eaf0;border-radius:11px;box-shadow:0 3px 12px #24364b08}
+.kpi{padding:19px 20px}
+.kpi.primary{background:#fff;border-color:#dce5ef;box-shadow:0 4px 14px #24364b0b}
+.kpi-top{font-size:12px;color:#69788c}
+.kpi-icon{border:0;background:#edf3fa;color:#315f96;border-radius:8px}
+.kpi strong{font:700 27px Inter,'Segoe UI',sans-serif;letter-spacing:-.04em;color:#17283d;margin:16px 0 6px}
+.kpi small{font-size:11px;color:#8491a2}
+.stats-strip{margin-top:14px;padding:15px 5px;background:#fff;border:1px solid #e5eaf0;border-radius:10px}
+.stats-strip div{padding:0 18px;border-color:#edf1f5}
+.stats-strip span{font-size:11px;color:#7a8798}
+.stats-strip b{font:650 15px Inter,'Segoe UI',sans-serif;color:#26374c}
+.dashboard-block{padding:18px 20px;margin-top:16px}
+.dashboard-main-grid{gap:16px}
+.dashboard-card{padding:19px 20px}
+.analytics-card-head{font-size:13px;color:#26374c}
+.analytics-card-head b{font-size:14px;font-weight:700;color:#25364b}
+.analytics-card-head span{font-size:11px;color:#8793a2}
+.gold-status-grid{gap:12px;margin:15px 0 2px}
+.gold-status-card{background:#f8fafc;border:1px solid #e8edf3;border-radius:9px;padding:14px 15px}
+.gold-status-card span{font-size:11px;color:#738196}
+.gold-status-card b{font:700 12px Inter,'Segoe UI',sans-serif;letter-spacing:0;color:#26374c}
+.gold-status-card small{font-size:10px;color:#8491a2}
+.risk-line{padding:12px 0;border-color:#edf1f5}
+.risk-line span{font-size:12px;color:#6e7c90}
+.risk-line b{font:650 12px Inter,'Segoe UI',sans-serif;color:#26374c}
+.dashboard-alert{border-radius:8px;padding:12px 14px}
+.dashboard-alert b{font:700 10px Inter,'Segoe UI',sans-serif;letter-spacing:.04em}
+.dashboard-alert span{font-size:12px;font-weight:650}
+.dashboard-alert small{font-size:11px}
+.dashboard-clear,.equity-empty,.empty-monitor{color:#78879a;font-size:12px}
+.market-summary{gap:12px}
+.market-summary>div{background:#f8fafc;border:1px solid #e8edf3;border-radius:9px;padding:14px}
+.market-summary span,.market-summary small{font-size:11px;color:#78869a}
+.market-summary b{font:650 14px Inter,'Segoe UI',sans-serif;color:#26374c}
+.panel{padding:21px 22px}
+.two-col{gap:16px}
+.portfolio-number strong{font:700 34px Inter,'Segoe UI',sans-serif;color:#1b2d43}
+.portfolio-number span{font-size:12px;color:#738196}
+.meter{background:#e9eef4;height:7px}
+.meter span{background:#4a82b8}
+.split-line{font-size:11px;color:#78869a}
+.split-line b{font:650 11px Inter,'Segoe UI',sans-serif;color:#34465c}
+.info-list>div,.control-row{padding:12px 0;border-color:#edf1f5;font-size:12px}
+.info-list span,.control-row span{color:#748196}
+.info-list b,.control-row b{font:650 11px Inter,'Segoe UI',sans-serif;color:#33445a}
+.table-wrap{border:1px solid #e6ebf1;border-radius:9px;background:#fff}
+table{white-space:nowrap}
+thead{background:#f6f8fb}
+th{padding:12px 14px;border-color:#e8edf3;color:#7a8798;font:700 10px Inter,'Segoe UI',sans-serif;letter-spacing:.055em}
+td{padding:13px 14px;border-color:#edf1f5;color:#34445a;font:500 11px Inter,'Segoe UI',sans-serif}
+tbody tr:hover{background:#f8fafc}
+.analytics-notice{background:#f4f8fc;border:1px solid #e2ebf5;border-radius:8px;color:#60758d;font-size:11px;padding:12px 14px}
+.analytics-card{padding:17px}
+.analytics-grid,.analytics-lower-grid{gap:15px}
+.analytics-kpi{background:#fff;border:1px solid #e6ebf1;border-radius:9px}
+.analytics-kpi strong{font-family:Inter,'Segoe UI',sans-serif}
+.analytics-kpi span{font-family:Inter,'Segoe UI',sans-serif}
+.chart-panel{background:#fff}
+.chart-footnote{font-size:10px;color:#8591a0;line-height:1.55}
+h3{font-size:14px;color:#2c3d52;letter-spacing:-.01em}
+.monitor-summary>div{background:#f8fafc;border:1px solid #e7edf3;border-radius:9px;padding:13px}
+.monitor-summary span{font-size:11px;color:#7b899a}
+.monitor-summary b{font:650 14px Inter,'Segoe UI',sans-serif;color:#25364b}
+.trade-chart-card{background:#fff;border:1px solid #e5eaf0;border-radius:10px;box-shadow:0 3px 12px #24364b08}
+.candle-toolbar{font-size:10px;color:#748196}
+.candle-toolbar b{font:650 11px Inter,'Segoe UI',sans-serif;color:#293b51}
+.candle-toolbar span{font:650 10px Inter,'Segoe UI',sans-serif}
+.candle-toolbar small{font:10px Inter,'Segoe UI',sans-serif}
+.candle-time-axis{font:10px Inter,'Segoe UI',sans-serif;color:#8290a0}
+.health-card,.health-item,.integrity{background:#f8fafc;border:1px solid #e7edf3;border-radius:9px}
+.data-output,pre{background:#f6f8fb;color:#45566d;border:1px solid #e5eaf0;border-radius:8px;font-size:10px}
+.stream-health{border-color:#e7edf3;color:#56677d}
+.stream-health summary{font-size:11px}
+.research-form label{font-size:11px;color:#68788c}
+.research-form input,.research-form textarea,.trade-form input,.trade-form select{background:#fff;color:#25364b;border:1px solid #dbe3ec;border-radius:7px;font:12px Inter,'Segoe UI',sans-serif;padding:10px 12px}
+button,.button{border-radius:7px;font:650 12px Inter,'Segoe UI',sans-serif;box-shadow:none}
+button:not(.danger),.button{background:#315f96;border:1px solid #315f96;color:#fff}
+button:not(.danger):hover,.button:hover{background:#244e7d}
+button.secondary,.button.secondary{background:#fff;color:#355b84;border:1px solid #d7e1ec}
+.danger{background:#fff4f3;border:1px solid #f0d8d6;color:#a44848;border-radius:7px;font:650 11px Inter,'Segoe UI',sans-serif;padding:9px 13px}
+.danger:hover{background:#ffe9e7}
+#toast{border-radius:8px;box-shadow:0 8px 30px #182b4030}
+footer{border-color:#e5eaf0;color:#8793a2;font-size:10px}
+a{color:#315f96}
+a:hover{color:#244e7d}
+:focus-visible{outline:3px solid #7ca6d1;outline-offset:2px}
+@media(max-width:1250px){main{padding:26px 24px}}
+@media(max-width:900px){
+ aside{background:#fff;box-shadow:0 4px 16px #20344b0c}
+ aside nav a.active{box-shadow:inset 0 -2px #4779ad}
+ main{padding:22px}
+}
+@media(max-width:600px){
+ main{padding:15px}
+ .topbar h1{font-size:25px}
+ .environment-banner{padding:14px}
+ .kpi{padding:13px}
+ .kpi strong{font-size:19px}
+ .stats-strip{padding:12px 2px}
+ .stats-strip div{padding:0 9px}
+ .stats-strip b{font-size:12px}
+ .section-heading h2{font-size:16px}
+ .panel,.dashboard-block,.dashboard-card{padding:14px}
+ .dashboard-kpis .kpi strong{font-size:17px}
+}
