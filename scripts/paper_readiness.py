@@ -61,7 +61,8 @@ def environment_checks(root: Path) -> list[dict]:
         "tests", "risk/calibration_registry.py", "risk/fhs_validation.py",
         "services/portfolio_risk_engine.py", "monitoring/market_data_audit.py",
         "tests/test_calibration_registry.py", "tests/test_fhs_risk_engine_bridge.py",
-        "tests/test_market_data_audit.py", "services/paper_broker.py", "services/market_data.py",
+        "tests/test_market_data_audit.py", "release/paper_release_registry.py",
+        "tests/test_paper_release_registry.py", "services/paper_broker.py", "services/market_data.py",
         "services/market_session.py", "services/clock_health.py",
         "core/journal.py", "docs/PAPER_TRADING_VALIDATION.md",
     ]
@@ -118,6 +119,7 @@ def write_reports(report: dict, output_dir: Path) -> None:
         f"- Errors: {t['errors']}", f"- Skipped: {t['skipped']}", "",
         "## Scope and safety", "",
         "This run executes repository tests and local configuration checks only.",
+        "Operational readiness remains NOT_VERIFIED until signed calibration, independent paper-release approval, live FYERS session evidence and end-to-end paper fills are verified.",
         "It does not authenticate with FYERS, query live market data, create paper trades, or place broker orders.",
         "A PASS is not evidence of profitability, full-session stability, broker authorization, or approval for unattended operation.",
         "Strategy parameters are not modified by this runner.", "",
@@ -169,6 +171,15 @@ def main() -> int:
         "checks": checks, "pytest": counts, "pytest_exit_code": pytest_exit,
         "live_orders_enabled": False, "fyers_contacted": False,
         "paper_trades_created": False, "strategy_configuration_changed": False,
+        "operational_readiness": "NOT_VERIFIED",
+        "operational_gates": {
+            "signed_calibration_evidence": "NOT_VERIFIED",
+            "independent_paper_release": "NOT_APPROVED",
+            "live_fyers_market_session": "NOT_RUN_BY_OFFLINE_CI",
+            "full_nse_session_soak": "NOT_RUN_BY_OFFLINE_CI",
+            "end_to_end_fyers_paper_fill": "NOT_RUN_BY_OFFLINE_CI",
+            "unattended_restart_and_recovery": "NOT_RUN_BY_OFFLINE_CI",
+        },
     }
     write_reports(report, output_dir)
     print(f"\nPAPER READINESS AUTOMATION: {report['status']}")
