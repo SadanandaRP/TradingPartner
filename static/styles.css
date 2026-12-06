@@ -426,3 +426,18 @@ a{color:#83bfff}a:hover{color:#b3dcff}
 #gold-status .gold-status-card:nth-child(2)>b{font-size:14px;letter-spacing:.02em}
 #gold-status .gold-status-card:nth-child(2)>small{font-variant-numeric:tabular-nums;font-size:11px}
 .data-output{display:none!important}
+
+
+/* Priority-first dashboard hierarchy */
+.priority-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:stretch}
+.priority-grid>.dashboard-card{min-width:0}
+.attention-card .dashboard-alerts{display:grid;gap:9px}
+#live-monitor{scroll-margin-top:18px}
+#live-monitor .trade-chart-grid{margin-top:16px}
+#markets .market-summary{margin-bottom:14px}
+#markets .table-wrap{margin-top:14px}
+#overview .dashboard-kpis{margin-bottom:18px}
+#overview>.dashboard-block{margin-top:16px}
+#overview .dashboard-main-grid{margin:16px 0}
+#portfolio{scroll-margin-top:18px}
+@media(max-width:1050px){.priority-grid{grid-template-columns:1fr}}
