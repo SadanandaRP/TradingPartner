@@ -384,3 +384,25 @@ td{color:#b8c4ce}
 .clock-sync b[data-state="error"]{color:#d9959b}
 .clock-sync small{display:block;margin-top:2px;color:#9aa9b7;font:8px var(--mono);letter-spacing:.08em;white-space:nowrap}
 @media(max-width:620px){.clock-sync{order:2;min-width:88px}}
+
+
+/* Positions empty state: chart canvas without fabricated market data */
+.position-empty-panel{grid-column:1/-1;min-width:0;padding:20px 22px 15px}
+.position-empty-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.position-empty-head h3{margin:5px 0 4px;color:#cbd5dd;font:700 15px Manrope,sans-serif}
+.position-empty-head p{margin:0;color:#91a0ad;font-size:9px}
+.position-empty-badge{padding:6px 9px;border:1px solid #536170;border-radius:5px;background:#293743;color:#b7c6d2;font:8px var(--mono);letter-spacing:.1em;white-space:nowrap}
+.position-empty-chart{position:relative;margin-top:15px;min-height:270px;overflow:hidden;border:1px solid #354653;border-radius:8px;background:radial-gradient(ellipse at 50% 48%,#30435455,transparent 56%),linear-gradient(180deg,#1c2934,#1b2732)}
+.position-empty-chart svg{display:block;width:100%;height:auto;min-height:220px}
+.empty-chart-grid path{fill:none;stroke:#526271;stroke-width:1;opacity:.27;stroke-dasharray:2 7}
+.empty-chart-crosshair{fill:none;stroke:#91aec8;stroke-width:1;opacity:.2;stroke-dasharray:4 7}
+.empty-chart-ring{fill:#263744;fill-opacity:.9;stroke:#7894aa;stroke-opacity:.55;stroke-width:1.2}
+.empty-chart-plus{fill:none;stroke:#b2c9dc;stroke-width:1.5;stroke-linecap:round;opacity:.9}
+.empty-chart-axis{fill:#788b9b;font:10px "DM Mono",monospace}
+.position-empty-message{position:absolute;top:48%;left:50%;width:min(420px,82%);transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:7px;text-align:center;pointer-events:none}
+.position-empty-message b{color:#c7d5df;font:650 13px Manrope,sans-serif;letter-spacing:.01em}
+.position-empty-message span{max-width:390px;color:#91a1ae;font-size:9px;line-height:1.6}
+.position-empty-foot{display:flex;justify-content:space-between;gap:12px;margin-top:11px;color:#8294a2;font:8px var(--mono);letter-spacing:.07em}
+.position-empty-foot span:first-child{display:flex;align-items:center;gap:7px}
+.position-empty-foot i{width:6px;height:6px;border-radius:50%;background:#c7ae83;box-shadow:0 0 0 3px #c7ae8318}
+@media(max-width:620px){.position-empty-panel{padding:15px 12px}.position-empty-chart{min-height:220px}.position-empty-chart svg{min-height:190px}.position-empty-message b{font-size:11px}.position-empty-message span{font-size:8px}.position-empty-foot{font-size:7px;flex-direction:column;gap:6px}}
