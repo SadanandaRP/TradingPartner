@@ -41,12 +41,13 @@ MAX_QUOTE_AGE_SECONDS = 15
 MAX_FUTURE_CLOCK_SKEW_SECONDS = 0.0
 MAX_ENTRY_SPREAD_PCT = 0.08
 
-# FYERS Standard Data API: 5 requests/second and 50 requests/minute.
+# Conservative shared FYERS Standard REST budget: 4 requests/second and 12/minute.
+# 12/minute leaves headroom below the 5,000/day Standard-plan ceiling.
 _DEPTH_RATE_LOCK = threading.Lock()
 _DEPTH_REQUEST_TIMES = deque()
 _DEPTH_MIN_INTERVAL_SECONDS = 0.205
 _DEPTH_WINDOW_SECONDS = 60.0
-_DEPTH_MAX_PER_MINUTE = 48
+_DEPTH_MAX_PER_MINUTE = 12
 _DEPTH_MAX_PER_SECOND = 4
 _DEPTH_CACHE = {}
 _DEPTH_CACHE_LOCK = threading.Lock()
@@ -55,7 +56,7 @@ _DEPTH_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 _DEPTH_ERROR_CACHE_TTL_SECONDS = 5.0
 
 def _wait_for_depth_rate_slot() -> None:
-    """Serialize depth calls under conservative Standard-plan limits."""
+    """Serialize all market-data REST calls under a conservative shared budget."""
     while True:
         with _DEPTH_RATE_LOCK:
             now = time.monotonic()
@@ -239,6 +240,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     if len(requested) > 50:
         raise ValueError("A maximum of 50 symbols can be requested by the FYERS Standard Quotes API.")
     assert_fyers_rest_available()
+    _wait_for_depth_rate_slot()
     request_started_at = datetime.now(timezone.utc).timestamp()
     request_started_monotonic = time.monotonic()
     try:
