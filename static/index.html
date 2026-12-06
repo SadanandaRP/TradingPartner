@@ -6,7 +6,7 @@
 <meta name="description" content="TradingPartner professional paper-trading terminal">
 <meta name="theme-color" content="#0a0f18">
 <title>TradingPartner | Trading Terminal</title>
-<link rel="stylesheet" href="/static/styles.css?v=20261207-clean-icons-3">
+<link rel="stylesheet" href="/static/styles.css?v=20261207-compact-data-1">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to dashboard</a>
@@ -28,7 +28,6 @@
     <a href="#audit"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v3h16v-3"/></svg></span> Reports &amp; audit</a>
   </nav>
   <div class="sidebar-bottom">
-    <div class="sidebar-mode"><span class="mode-dot"></span><div><b>SIMULATION MODE</b><small>Live orders disabled</small></div></div>
     <div class="operator"><span class="avatar">TP</span><span><b>Local operator</b><small>Personal workspace</small></span></div>
   </div>
 </aside>
@@ -37,7 +36,7 @@
  <div class="top-brand"><div class="eyebrow">TRADINGPARTNER <span>/</span> NSE INDIA</div><h1>Automated trading desk</h1></div>
  <div class="top-actions">
   <span class="market-tag">NSE <i></i> INDIA</span>
-  <span class="top-status-pill safe">PAPER EXECUTION ONLY</span>
+  
   <span class="top-status-pill" id="top-fyers">FYERS · CHECKING</span>
   <span class="top-status-pill" id="top-clock">CLOCK · CHECKING</span>
   <button id="kill" class="danger" type="button">Freeze entries</button>
@@ -67,17 +66,8 @@
  <div id="trade-charts" class="trade-chart-grid"><div class="empty-monitor">No open positions. Live candle charts appear when positions are active.</div></div></article>
  <aside class="card bot-config-panel"><div class="section-heading"><div><div class="eyebrow">AUTOMATION CONTROL</div><h2>Bot control centre</h2></div><span class="status-chip amber">READ ONLY</span></div>
  <div class="config-identity"><span class="config-icon">Q</span><div><b>NSE paper trading bot</b><small>Automated strategy · simulated execution</small></div></div>
- <div class="config-field"><span>Execution mode</span><b class="positive">PAPER ONLY</b></div>
- <div class="config-field"><span>Strategy state</span><b id="bot-strategy-state">Checking scanner…</b></div>
- <div class="config-field"><span>Available paper slots</span><b id="bot-slot-state">0 / 4</b></div>
- <div class="config-field"><span>Entry authorization</span><b class="negative">FAIL-CLOSED</b></div>
- <div class="config-field"><span>Broker connection</span><b id="bot-fyers-state">Checking FYERS…</b></div>
- <div class="config-divider"></div><div class="config-section-label">RISK GUARDRAILS</div>
- <div class="config-field"><span>New entries</span><b>Freeze control above</b></div>
- <div class="config-field"><span>Live order routing</span><b class="negative">DISABLED</b></div>
- <div class="config-field"><span>Experimental capacity</span><b>4 paper positions max</b></div>
- <p class="config-note">Risk checks remain active. Live orders are disabled.</p>
- <a class="button secondary config-link" href="#scanner">View scanner decisions</a>
+  <div class="config-field"><span>Strategy state</span><b id="bot-strategy-state">Checking scanner…</b></div>
+     <a class="button secondary config-link" href="#scanner">View scanner decisions</a>
  </aside>
 </section>
 
@@ -85,8 +75,8 @@
 
 
 <section id="markets" class="section card section-card">
- <div class="section-heading"><div><div class="eyebrow">MARKET DATA</div><h2>Market watch</h2></div><span class="status-chip amber">FYERS · READ-ONLY</span></div>
- <div class="market-summary"><div><span>Market regime</span><b id="regime">Checking…</b><small id="regime-reason">Waiting for regime service</small></div><div><span>Quote source</span><b>FYERS</b><small>Read-only market data</small></div><div><span>Data quality</span><b id="market-quality" class="negative">CHECKING</b><small>Live quote validation</small></div></div>
+ <div class="section-heading"><div><div class="eyebrow">MARKET DATA</div><h2>Market watch</h2></div></div>
+ <div class="market-summary"><div><span>Market regime</span><b id="regime">Checking…</b><small id="regime-reason">Waiting for regime service</small></div><div><span>Data quality</span><b id="market-quality" class="negative">CHECKING</b><small>Live quote validation</small></div></div>
  <div class="table-wrap"><table><thead><tr><th>INSTRUMENT</th><th>LAST PRICE</th><th>BID</th><th>ASK</th><th>SPREAD</th><th>DATA STATUS</th></tr></thead><tbody id="quotes"><tr><td colspan="6">Waiting for the first market snapshot…</td></tr></tbody></table></div>
 </section>
 
@@ -99,7 +89,6 @@
 
 <section id="portfolio" class="section portfolio-grid">
  <article class="card section-card"><div class="section-heading"><div><div class="eyebrow">CAPITAL ALLOCATION</div><h2>Position capacity</h2></div><span class="status-chip">SIMULATED</span></div><div class="capacity-heading"><span>Available experimental capacity</span><b id="slot-text">0 / 4 slots used</b></div><div class="meter"><span id="slot-meter"></span></div><p class="muted capacity-note">Capacity is a limit, not an instruction to open trades. All entries remain gated.</p></article>
- <article class="card section-card"><div class="section-heading"><div><div class="eyebrow">SAFETY FRAMEWORK</div><h2>Trading controls</h2></div><span class="status-chip red">RESEARCH ONLY</span></div><div class="control-row"><span>Strategy entry gate</span><b class="amber-text">FAIL-CLOSED</b></div><div class="control-row"><span>Live order routing</span><b class="negative">DISABLED</b></div><div class="control-row"><span>Historical risk model</span><b class="amber-text">INSUFFICIENT DATA</b></div><div class="control-row"><span>Portfolio FHS / bootstrap</span><b class="amber-text">NOT EVIDENCED</b></div><div class="control-row"><span>Release approval</span><b class="negative">NOT APPROVED</b></div></article>
 </section>
 
 <section id="analytics" class="section card section-card">
@@ -128,5 +117,5 @@
 <footer>TRADINGPARTNER <span>·</span> Market data by FYERS <span>·</span> Simulated execution only</footer>
 </main>
 <div id="toast" role="status"></div>
-<script src="/static/app.js?v=20261207-clean-icons-3"></script><script src="/static/market-session.js"></script>
+<script src="/static/app.js?v=20261207-compact-data-1"></script><script src="/static/market-session.js"></script>
 </body></html>
