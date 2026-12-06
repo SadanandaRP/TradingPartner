@@ -58,8 +58,13 @@ def registry(tmp_path, monkeypatch):
         }],
         "validation_report_hash": "c" * 64,
         "holdout_period": "2024-01-01/2024-12-31",
-        "fhs_metrics": {"status": "RESEARCH_ONLY", "var_pct": "0.8", "es_pct": "1.0"},
-        "holdout_diagnostics": {"status": "REQUIRES_REVIEW", "kupiec_95pct_pass": True},
+        "fhs_metrics": {"status": "RESEARCH_ONLY", "observations": 1600,
+                        "confidence": "0.99", "es_confidence": "0.975",
+                        "var_pct": "0.8", "es_pct": "1.0"},
+        "holdout_diagnostics": {"status": "REQUIRES_REVIEW",
+                                "training_observations": 1600,
+                                "holdout_observations": 200,
+                                "kupiec_95pct_pass": True},
     }
     submitted = register_evidence(conn, evidence=evidence, submitted_by="calibration-author",
                                   evidence_root=root)
