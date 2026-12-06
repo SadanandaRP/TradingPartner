@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="TradingPartner trading workspace for FYERS market data, portfolio monitoring, risk controls and operational oversight."><meta name="theme-color" content="#080d14">
 <title>TradingPartner | Institutional Paper Trading Terminal</title>
-<link rel="stylesheet" href="/static/styles.css?v=20261207-desk-4">
+<link rel="stylesheet" href="/static/styles.css?v=20261207-pro-5">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to dashboard</a>
 <aside class="sidebar" aria-label="Primary navigation">
-  <a class="brand" href="#overview"><span class="brand-mark">T</span><span><b>TradingPartner</b><small>TRADING WORKSPACE</small></span></a>
-  <div class="environment"><i></i><span>RESTRICTED EXECUTION</span></div>
+  <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span><b>TradingPartner</b><small>INSTITUTIONAL DESK</small></span></a>
+  <div class="environment"><i></i><span>PAPER TRADING MODE</span></div>
   <div class="nav-label">WORKSPACE</div>
   <nav aria-label="Workspace">
     <a class="active" href="#overview"><span>▦</span> Dashboard</a>
@@ -27,7 +27,7 @@
   <div class="sidebar-foot"><span class="avatar">OP</span><span>Local operator<small>Personal trading workspace</small></span></div>
 </aside>
 <main id="main-content">
-<header class="topbar enterprise-topbar"><div class="topbar-title"><div class="eyebrow">TRADINGPARTNER / INSTITUTIONAL WORKSPACE</div><h1>Trading desk</h1></div><div class="top-statusbar" aria-label="Live trading environment status"><span class="top-status-pill neutral">NSE · INDIA</span><span class="top-status-pill safe">PAPER EXECUTION ONLY</span><span class="top-status-pill" id="top-fyers" title="FYERS read-only market data status">FYERS · CHECKING</span><span class="top-status-pill" id="top-clock" title="Clock synchronization verification">CLOCK · CHECKING</span><button id="kill" class="danger" type="button" aria-label="Freeze new entries">Freeze new entries</button></div></header>
+<header class="topbar enterprise-topbar"><div class="topbar-title"><div class="eyebrow">TRADINGPARTNER <span class="header-separator">/</span> PROFESSIONAL WORKSPACE</div><h1>Trading Desk</h1></div><div class="top-statusbar" aria-label="Live trading environment status"><span class="top-status-pill neutral">NSE · INDIA</span><span class="top-status-pill safe">PAPER EXECUTION ONLY</span><span class="top-status-pill" id="top-fyers" title="FYERS read-only market data status">FYERS · CHECKING</span><span class="top-status-pill" id="top-clock" title="Clock synchronization verification">CLOCK · CHECKING</span><button id="kill" class="danger" type="button" aria-label="Freeze new entries">Freeze new entries</button></div></header>
 <nav class="workspace-tabs" aria-label="Dashboard workspaces" role="tablist"><button type="button" class="workspace-tab active" data-tab="live" role="tab" aria-selected="true">Live Desk</button><button type="button" class="workspace-tab" data-tab="analytics" role="tab" aria-selected="false">Quant Analytics</button><button type="button" class="workspace-tab" data-tab="ops" role="tab" aria-selected="false">System &amp; Ops</button></nav>
 <div class="terminal-strip" aria-live="polite"><span class="terminal-live-dot"></span><b id="session-label">SESSION · CHECKING</b><span id="snapshot-state">Connecting to local services…</span><span id="snapshot-time">—</span><button type="button" class="refresh-button" id="refresh-dashboard">Refresh data</button></div>
 
