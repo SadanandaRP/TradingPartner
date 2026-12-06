@@ -316,7 +316,7 @@ function renderGoldSnapshot(g,d,gatesData){
   '<p class="chart-footnote"><span class="info-tip" tabindex="0" aria-label="Risk budget methodology" data-tip="Risk budgets are estimates from the local paper ledger and configured limits. Missing or incomplete values are never displayed as zero and are not broker margin.">i</span> Ledger-estimated risk budgets</p>';
  const alerts=[];
  if(dq.status!=='OK')alerts.push(['WARNING','FYERS market data is not healthy',dq.reason||'Quotes are missing, stale or invalid.']);
- if(h.clock_sync_status!=='VALID'){const secondary=h.clock_health?.secondary_source_status||h.clock_health?.ntp_secondary_status;const detail=/unreach|fail|error|timeout/i.test(String(secondary||''))?'Secondary NTP source unreachable':'Clock verification is degraded; inspect independent NTP source health.';alerts.push(['WARNING','Clock synchronization degraded',detail]);}
+ if(h.clock_sync_status!=='VALID'){const clock=h.clock_health||{},sources=Object.keys(clock.sources||{}),errors=Object.keys(clock.errors||{});let detail;if(sources.length<2&&errors.length)detail=(sources.length?'Secondary NTP source unreachable: ':'NTP sources unreachable: ')+errors.join(', ');else if(clock.reason==='NTP_SOURCES_DISAGREE')detail='NTP sources disagree by '+Number(clock.inter_source_skew_ms||0).toFixed(1)+' ms.';else if(clock.reason==='NTP_MEASUREMENT_UNCERTAINTY_EXCEEDS_50MS')detail='NTP measurement uncertainty exceeds the 50 ms verification limit.';else if(clock.reason==='NTP_OFFSET_EXCEEDS_50MS')detail='Measured local clock offset exceeds the 50 ms limit.';else detail='Clock verification is incomplete; secondary-source evidence is unavailable.';alerts.push(['WARNING','Clock synchronization degraded',detail]);}
  if(!j.valid)alerts.push(['CRITICAL','Journal integrity check failed','Do not treat the audit history as verified.']);
  if(g.kill_switch==='ON')alerts.push(['WARNING','New paper entries are frozen','The kill switch is active.']);
  if(risk.risk_data_status==='INSUFFICIENT_DATA')alerts.push(['WARNING','Risk data is incomplete',(risk.risk_data_issues||[]).join(', ')||'Some risk inputs are unavailable.']);
@@ -367,6 +367,9 @@ async function loadAutomaticResearchStatus(){
 }
 
 function initWorkspaceTabs(){
+ const overview=document.querySelector('#overview'),safeguards=overview?.querySelector('.dashboard-block');
+ const riskGrid=overview?.querySelector('.dashboard-main-grid'),operations=document.querySelector('#operations');
+ if(safeguards){safeguards.classList.add('safeguards-panel');if(riskGrid)safeguards.appendChild(riskGrid);if(operations)safeguards.appendChild(operations);}
  const tabs=[...document.querySelectorAll('.workspace-tab')];
  const groups={live:['#overview','#live-monitor','#markets','.opportunity-card','#portfolio'],analytics:['#analytics'],ops:['#overview','#portfolio','#operations','#release','#audit','footer']};
  const apply=key=>{
@@ -378,6 +381,7 @@ function initWorkspaceTabs(){
   });
   const kpis=document.querySelector('#overview .dashboard-kpis'),heading=document.querySelector('#overview>.section-heading');
   if(kpis)kpis.hidden=key==='ops';if(heading)heading.hidden=key==='ops';
+  const opsDetails=document.querySelector('#overview #operations');if(opsDetails)opsDetails.hidden=key!=='ops';
   const portfolioCards=document.querySelectorAll('#portfolio>article');
   if(portfolioCards[0])portfolioCards[0].hidden=key==='ops';
   if(portfolioCards[1])portfolioCards[1].hidden=key==='live';
