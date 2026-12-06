@@ -3,7 +3,7 @@ from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
-from services.fyers_history import fetch_history
+from services.fyers_history import fetch_history, fetch_strategy_history
 from services.strategy_engine import evaluate_setup
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth
 from services.session_guard import session_policy,is_nse_trading_day
@@ -126,13 +126,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"OBSERVE_ONLY","reason":policy["activity"],"source":"FYERS","signals":[]}
     expected_previous_session=previous_nse_session(local.date(),calendar["holidays"])
     try:
-        index5=_completed(fetch_history("NSE:NIFTY50-INDEX","5",20),5,now)
-        index15=_completed(fetch_history("NSE:NIFTY50-INDEX","15",30),15,now)
+        index5=_completed(fetch_strategy_history("NSE:NIFTY50-INDEX","5",20,now=now),5,now)
+        index15=_completed(fetch_strategy_history("NSE:NIFTY50-INDEX","15",30,now=now),15,now)
         if not _bar_feed_fresh(index5,5,now,60) or not _bar_feed_fresh(index15,15,now,120):
             raise ValueError("NIFTY historical candle feed is stale.")
         # Index quotes have no executable order book. Use the latest fully
         # completed FYERS 5-minute India VIX candle as the freshness-checked input.
-        vix5=_completed(fetch_history("NSE:INDIAVIX-INDEX","5",20),5,now)
+        vix5=_completed(fetch_strategy_history("NSE:INDIAVIX-INDEX","5",20,now=now),5,now)
         if not _bar_feed_fresh(vix5,5,now,60):
             raise ValueError("Fresh completed India VIX 5-minute candle unavailable.")
         vix_value=float(vix5[-1]["close"])
@@ -190,7 +190,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         try:
             quote=quote_map.get(symbol)
             if not quote or not quote.get("quote_valid"):continue
-            m5=_completed(fetch_history(symbol,"5",20),5,now)
+            m5=_completed(fetch_strategy_history(symbol,"5",20,now=now),5,now)
             if not _bar_feed_fresh(m5,5,now,60):continue
             tod_rvol=time_of_day_relative_volume(m5,lookback=20)
             if tod_rvol is None:continue
@@ -226,7 +226,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         symbol=row["symbol"];ctx=inputs[symbol]
         try:
             m5=ctx["m5"]
-            m15=_completed(fetch_history(symbol,"15",30),15,now)
+            m15=_completed(fetch_strategy_history(symbol,"15",30,now=now),15,now)
             today=[x for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date()==local.date()]
             completed_days=sorted({epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat() for x in m5
                 if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()})
