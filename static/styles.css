@@ -670,3 +670,119 @@ footer{color:#71869d!important;border-color:#263b52!important}
 .workspace-tab:focus-visible,button:focus-visible{outline:2px solid #75baf0!important;outline-offset:2px!important}
 @media(max-width:900px){aside{position:relative!important;width:100%!important;min-height:0!important;padding:12px 14px!important}aside .environment,aside .nav-label,aside .sidebar-foot{display:none!important}aside .brand{padding:0 8px 8px!important}aside nav{display:flex!important;overflow-x:auto!important;margin:4px 0!important}aside nav a{flex:0 0 auto!important;white-space:nowrap!important}main{width:100%!important;margin:0!important;padding:18px!important}}
 @media(max-width:600px){main{padding:14px!important}}
+
+
+/* TradingPartner — enterprise terminal refinement */
+:root{
+  --bg:#081321;--side:#0b1726;--surface:#101f31;--surface2:#0d1a2a;--surface3:#172b40;
+  --line:#263b52;--line2:#1b2e43;--muted:#9aacc0;--faint:#71859b;--text:#e8f0f8;
+  --blue:#69aef0;--green:#43c99a;--red:#e87582;--amber:#e2b264;
+}
+body{font-size:12px!important;line-height:1.42!important}
+aside{width:224px!important;padding:22px 14px 15px!important;background:#0a1726!important;border-right:1px solid #263b52!important;box-shadow:8px 0 26px #0002!important}
+main{width:calc(100% - 224px)!important;margin-left:224px!important;padding:24px clamp(20px,2.5vw,40px) 34px!important}
+.brand{padding-bottom:20px!important}
+.brand-mark{width:34px!important;height:34px!important;border-radius:9px!important}
+.brand b{font-size:14px!important}
+.environment{padding:9px 10px!important;margin-bottom:22px!important;border-radius:7px!important}
+.nav-label{margin-top:7px!important;padding-bottom:8px!important;font-size:8px!important;letter-spacing:.15em!important}
+aside nav{gap:4px!important;margin-bottom:13px!important}
+aside nav a{min-height:37px!important;padding:9px 10px!important;border-radius:7px!important;font-size:11px!important}
+aside nav a span{font-size:13px!important}
+aside nav a.active{box-shadow:inset 3px 0 #69aef0!important}
+.sidebar-foot{padding-top:13px!important}
+.topbar.enterprise-topbar{padding:0 0 14px!important;margin-bottom:15px!important}
+.topbar h1,.enterprise-topbar .topbar-title h1{font-size:23px!important;letter-spacing:-.035em!important}
+.top-statusbar{gap:7px!important;flex-wrap:wrap!important;justify-content:flex-end!important}
+.top-status-pill{padding:6px 9px!important;border-radius:6px!important;font-size:8px!important}
+.workspace-tabs{display:flex!important;gap:4px!important;width:max-content!important;max-width:100%!important;padding:4px!important;margin:0 0 20px!important;background:#0d1b2b!important;border:1px solid #293e55!important;border-radius:9px!important}
+.workspace-tab{min-width:116px!important;padding:9px 15px!important;border-radius:6px!important;font-size:11px!important;font-weight:650!important}
+.workspace-tab.active{background:#183653!important;border-color:#315b7e!important;box-shadow:inset 0 -2px #69b5f0!important}
+.section{margin-bottom:16px!important}
+.section-heading{margin-bottom:12px!important}
+.section-heading h2{font-size:16px!important;letter-spacing:-.02em!important}
+.eyebrow{font-size:8px!important;letter-spacing:.14em!important}
+.kpi-grid{gap:11px!important}
+.kpi,.panel,.dashboard-card,.dashboard-block,.analytics-card{border-radius:10px!important;border-color:#263e58!important;box-shadow:0 7px 20px #0002!important}
+.kpi{padding:15px 17px!important;min-height:112px!important}
+.kpi-top{font-size:10px!important}
+.kpi strong{font-size:24px!important;letter-spacing:-.035em!important}
+.kpi small{font-size:9px!important}
+.kpi-icon{width:27px!important;height:27px!important;border-radius:7px!important}
+.dashboard-block{padding:15px!important}
+.gold-status-grid{gap:9px!important}
+.gold-status-card{padding:12px 13px!important;min-height:76px!important;border-radius:8px!important}
+.gold-status-card span{font-size:9px!important}
+.gold-status-card b{font-size:12px!important}
+.gold-status-card small{font-size:9px!important;line-height:1.35!important}
+.dashboard-main-grid{gap:11px!important}
+.dashboard-card{padding:15px!important}
+.analytics-card-head{margin-bottom:10px!important}
+.analytics-card-head b{font-size:12px!important}
+.analytics-card-head span{font-size:9px!important}
+.risk-visual{padding:10px 11px!important;margin-bottom:9px!important}
+.risk-visual-head b,.risk-visual-head strong{font-size:10px!important}
+.risk-visual-foot{font-size:9px!important}
+.risk-line{padding:7px 0!important;font-size:10px!important}
+.dashboard-alert{padding:10px 11px!important;margin-bottom:7px!important}
+.dashboard-alert b{font-size:8px!important}
+.dashboard-alert span{font-size:10px!important}
+.dashboard-alert small{font-size:9px!important;line-height:1.35!important}
+.panel{padding:15px!important}
+.market-summary{gap:9px!important;margin-bottom:12px!important}
+.market-summary>div,.monitor-summary>div{padding:11px 12px!important;border-radius:8px!important}
+.market-summary span,.monitor-summary span{font-size:9px!important}
+.market-summary b,.monitor-summary b{font-size:12px!important}
+.market-summary small{font-size:9px!important}
+.table-wrap{border-radius:8px!important}
+table{font-size:10px!important}
+th{padding:9px 10px!important;font-size:8px!important;letter-spacing:.07em!important}
+td{padding:9px 10px!important;font-size:10px!important;line-height:1.35!important}
+.opportunity-card{padding:15px!important}
+.opportunity-card .section-heading p,
+#live-monitor .section-heading p,
+#analytics .section-heading p,
+.capacity-note,.chart-footnote,.analytics-disclaimer{display:none!important}
+.scanner-metrics{gap:7px!important;padding:9px!important;margin-bottom:10px!important;border-radius:8px!important}
+.scanner-metrics>span{padding:7px 9px!important;font-size:9px!important;border-radius:6px!important}
+.scanner-metrics b{font-size:10px!important}
+.scanner-detail{display:none!important}
+#portfolio{gap:11px!important}
+#portfolio .panel{padding:15px!important}
+.capacity-heading{font-size:10px!important}
+.control-row{padding:8px 0!important;font-size:10px!important}
+#analytics .analytics-grid{gap:10px!important}
+#analytics .analytics-card{padding:13px!important}
+#analytics h3{font-size:12px!important}
+#analytics .muted{font-size:10px!important}
+#operations .panel{padding:15px!important}
+.health-grid{gap:8px!important}
+.health-grid>div{padding:10px!important;border-radius:8px!important}
+.button-row{gap:8px!important}
+.button,.button-row .button{min-height:34px!important;padding:8px 12px!important;font-size:10px!important}
+button{font-size:10px!important}
+footer{padding-top:14px!important;font-size:9px!important}
+#overview>.section-heading .subtle{font-size:9px!important}
+#equity-sparkline{opacity:.82!important}
+a:focus-visible,button:focus-visible,[tabindex]:focus-visible{outline:2px solid #78baf0!important;outline-offset:2px!important}
+@media(max-width:1050px){
+  aside{width:205px!important}
+  main{width:calc(100% - 205px)!important;margin-left:205px!important;padding:20px!important}
+  .top-statusbar{justify-content:flex-start!important}
+}
+@media(max-width:850px){
+  aside{position:relative!important;inset:auto!important;width:100%!important;padding:12px 14px!important}
+  aside .environment,aside .nav-label,aside .sidebar-foot{display:none!important}
+  aside .brand{padding:0 8px 8px!important}
+  aside nav{display:flex!important;overflow-x:auto!important;margin:4px 0!important}
+  aside nav a{flex:0 0 auto!important;white-space:nowrap!important}
+  main{width:100%!important;margin:0!important;padding:16px!important}
+  .topbar.enterprise-topbar{align-items:flex-start!important;flex-direction:column!important}
+  .top-statusbar{justify-content:flex-start!important}
+}
+@media(max-width:600px){
+  .workspace-tabs{width:100%!important}
+  .workspace-tab{min-width:0!important;flex:1!important;padding:9px 7px!important}
+  .kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  main{padding:12px!important}
+}
