@@ -244,6 +244,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     try:
         response = client.quotes({"symbols": ",".join(requested)})
     except Exception as exc:
+        record_fyers_rate_limit({"message": str(exc)})
         # Surface only the exception class; SDK exception text can contain request details.
         raise MarketDataUnavailable(
             f"FYERS quote request failed ({type(exc).__name__}). Check token validity and Market Data permission."
@@ -344,6 +345,7 @@ def _fetch_live_depth_uncached(symbol: str) -> dict:
     try:
         response=client.depth(data={"symbol":requested,"ohlcv_flag":"1"})
     except Exception as exc:
+        record_fyers_rate_limit({"message": str(exc)})
         raise MarketDataUnavailable("FYERS market-depth request failed.") from exc
     received_at=datetime.now(timezone.utc).timestamp()
     if not isinstance(response,dict):
