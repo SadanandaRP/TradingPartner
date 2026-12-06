@@ -355,3 +355,23 @@ td{color:#b8c4ce}
 .toast.trade-started{display:flex;flex-direction:column;gap:5px;min-width:290px;padding:14px 18px;border:1px solid #4f927b;background:#203b38;color:#e0f0e9;box-shadow:0 12px 34px #08120f88}
 .toast.trade-started .toast-kicker{font:700 10px var(--mono);letter-spacing:.12em;color:#91d5b8}
 .toast.trade-started .toast-details{font-size:12px;color:#d4e4dc}
+
+
+/* Surprise-style paper trade notification: direction intentionally hidden */
+.toast.trade-started{
+ position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;
+ min-width:310px;padding:18px 24px 15px;overflow:hidden;text-align:center;
+ border:1px solid #6bb99d;border-radius:13px;
+ background:radial-gradient(ellipse at 50% -25%,#397565 0%,#203e3a 48%,#1c3033 100%);
+ color:#effff8;box-shadow:0 16px 48px #071611b8,0 0 0 1px #9be0c51a,inset 0 1px #d5fff022;
+ animation:trade-surprise-in .42s cubic-bezier(.2,.9,.25,1.25) both;
+}
+.toast.trade-started::before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,transparent 20%,#d8fff01a 48%,transparent 72%);transform:translateX(-100%);animation:trade-surprise-shine 1.15s .2s ease-out both}
+.trade-sparkle{color:#b8f1d5;font-size:14px;letter-spacing:7px;line-height:1.2;text-shadow:0 0 15px #9cf0c6}
+.toast.trade-started .toast-kicker{font:700 9px var(--mono);letter-spacing:.15em;color:#a8e7c9}
+.toast.trade-started .toast-symbol{font:800 25px Manrope,sans-serif;letter-spacing:-.035em;color:#f1fff8;text-shadow:0 2px 18px #9ee7c344}
+.toast.trade-started .toast-details{font-size:11px;color:#d1e9dd}
+.trade-surprise-foot{margin-top:3px;color:#91b8a8;font:7px var(--mono);letter-spacing:.16em}
+@keyframes trade-surprise-in{0%{opacity:0;transform:translateY(12px) scale(.92)}70%{opacity:1;transform:translateY(-2px) scale(1.015)}100%{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes trade-surprise-shine{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
+@media(prefers-reduced-motion:reduce){.toast.trade-started,.toast.trade-started::before{animation:none}}
