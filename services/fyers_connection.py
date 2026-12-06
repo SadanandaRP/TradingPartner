@@ -127,6 +127,7 @@ def fyers_status():
                 else "Install requirements.txt in the active virtual environment"
             ) if not connected else "FYERS read-only market data connected",
             "data_socket": __import__("services.fyers_data_socket", fromlist=["snapshot"]).snapshot(),
+            "rest_budget": __import__("services.market_data", fromlist=["fyers_rest_budget_snapshot"]).fyers_rest_budget_snapshot(),
         }
 
 
