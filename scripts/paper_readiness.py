@@ -66,6 +66,7 @@ def environment_checks(root: Path) -> list[dict]:
         "services/market_session.py", "services/clock_health.py",
         "core/journal.py", "monitoring/paper_session_evidence.py",
         "tests/test_paper_session_evidence.py", "docs/PAPER_TRADING_VALIDATION.md",
+        "scripts/prepare_paper_release_package.py", "docs/PAPER_RELEASE_PACKAGE_TEMPLATE.md",
     ]
     missing = [item for item in required if not (root / item).exists()]
     live_flag = os.environ.get("LIVE_ORDER_PLACEMENT_ENABLED", "false").lower()
