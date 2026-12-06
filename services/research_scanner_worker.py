@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -127,7 +128,7 @@ def _run_scan():
         last_paper_entries_rejected=len(rejected),
         last_paper_rejection_reasons=[{"symbol": row.get("symbol"), "reason": row.get("reason")} for row in rejected[:10]],
         entry_authorized=False, live_orders_enabled=False)
-    detail = str(reason or result.get("detail") or "")
+    detail = str(reason or result.get("detail") or execution.get("reason") or "")
     normalized_detail = detail.lower()
     if ("5,000 requests/day" in normalized_detail or "5000 requests/day" in normalized_detail
             or "limit of 5,000" in normalized_detail or "standard plan limit" in normalized_detail
@@ -135,7 +136,7 @@ def _run_scan():
         _set(quota_paused_date=now.date().isoformat(), last_reason="FYERS daily API quota exhausted; automatic scans paused for the rest of this NSE date.")
         _save_budget(now.date().isoformat(), int(snapshot().get("scans_today", 0)), time.time(), True)
         _logger.error("Automatic paper scanner paused for the day after FYERS quota exhaustion.")
-    _logger.info("Automatic paper cycle completed status=%s signals=%s opened=%s rejected=%s audited=%s", status, len(signals), len(execution.get("opened") or []), len(rejected), audit.get("persisted_decisions", 0))
+    _logger.info("Automatic paper cycle completed cycle=%s status=%s signals=%s opened=%s rejected=%s audit=%s duration_s=%.3f", cycle_id, status, len(signals), len(opened), len(rejected), audit_status, duration)
 
 def _run():
     try:
