@@ -13,6 +13,7 @@ _ist = ZoneInfo("Asia/Kolkata")
 _stop = threading.Event()
 _thread = None
 _lock = threading.Lock()
+_lifecycle_lock = threading.RLock()
 _state = {
     "last_market_regime": None,
     "last_universe_ranked": 0,
@@ -43,6 +44,8 @@ _state = {
     "quota_paused_date": None,
     "entry_authorized": False,
     "live_orders_enabled": False,
+    "worker_started_at": None,
+    "last_heartbeat_at": None,
 }
 _INTERVAL = 300
 _MAX_SCANS_PER_SESSION = 75
@@ -70,7 +73,9 @@ def _save_budget(day, count, last_epoch, quota_paused=False):
 
 def snapshot() -> dict:
     with _lock:
-        return {**_state, "last_signals": list(_state["last_signals"])}
+        result = {**_state, "last_signals": list(_state["last_signals"])}
+    result["worker_alive"] = bool(_thread and _thread.is_alive())
+    return result
 
 
 def _set(**values):
@@ -202,6 +207,7 @@ def _run():
         _set(last_status="ERROR", last_reason="Daily scan budget could not be restored from local database.")
         return
     while not _stop.is_set():
+        _set(last_heartbeat_at=datetime.now(timezone.utc).isoformat())
         try:
             now = datetime.now(_ist)
             date_key = now.date().isoformat()
@@ -262,14 +268,20 @@ def _run():
 
 def start_research_scanner():
     global _thread
-    if _thread and _thread.is_alive():
-        return
-    _stop.clear()
-    _thread = threading.Thread(target=_run, name="TradingPartnerResearchScanner", daemon=True)
-    _thread.start()
+    with _lifecycle_lock:
+        if _thread and _thread.is_alive():
+            return snapshot()
+        _stop.clear()
+        _set(worker_started_at=datetime.now(timezone.utc).isoformat())
+        _thread = threading.Thread(target=_run, name="TradingPartnerResearchScanner", daemon=True)
+        _thread.start()
+        return snapshot()
 
 
 def stop_research_scanner():
     _stop.set()
-    if _thread and _thread.is_alive():
-        _thread.join(timeout=3)
+    with _lifecycle_lock:
+        thread = _thread
+    if thread and thread.is_alive():
+        thread.join(timeout=3)
+    return snapshot()
