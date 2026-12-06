@@ -109,3 +109,16 @@ def test_depth_quantities_without_fyers_depth_provenance_do_not_pass(isolated_db
     quote=valid_quote();quote.pop("depth_source")
     result=authorize_paper_entry(quote=quote)
     assert "execution_depth" in result["failed_gates"]
+
+
+def test_entry_authority_requires_signed_registry_and_connected_risk_engine(isolated_db):
+    result = authorize_paper_entry(
+        quote=valid_quote(), entry_kind="MANUAL", candles_required=False,
+        instrument_valid=True,
+    )
+    assert result["gates"]["calibration_evidence"]["passed"] is False
+    assert result["gates"]["calibration_evidence"]["status"] == "INSUFFICIENT_DATA"
+    assert result["gates"]["risk_model"]["passed"] is False
+    assert "calibration_evidence" in result["failed_gates"]
+    assert "risk_model" in result["failed_gates"]
+    assert result["live_orders_enabled"] is False
