@@ -20,6 +20,8 @@ def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
         stream._last_volume_date.clear()
         stream._last_trade_timestamp.clear()
         stream._state["messages_received"] = 0
+        stream._state["connected"] = True
+        stream._state["recovery_required"] = False
 
     first = {
         "type": "sf", "symbol": "NSE:RELIANCE-EQ", "ltp": 100.0,
