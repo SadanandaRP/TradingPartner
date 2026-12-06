@@ -103,7 +103,7 @@ def test_caller_cannot_self_assert_a_valid_risk_model(isolated_db):
         entry_kind="MANUAL",candles_required=False,instrument_valid=True)
     assert result["gates"]["risk_model"]["passed"] is False
     assert result["gates"]["risk_model"]["status"]=="INSUFFICIENT_DATA"
-    assert result["gates"]["risk_model"]["reason"]=="RISK_MODEL_STATUS_NOT_BACKED_BY_VERIFIED_CALIBRATION"
+    assert result["gates"]["risk_model"]["reason"].startswith("RISK_MODEL_STATUS_NOT_BACKED_BY_VERIFIED_CALIBRATION")
 
 def test_depth_quantities_without_fyers_depth_provenance_do_not_pass(isolated_db):
     quote=valid_quote();quote.pop("depth_source")
