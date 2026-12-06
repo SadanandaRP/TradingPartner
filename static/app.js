@@ -202,7 +202,22 @@ async function loadFyers(){
   const host=$('#fyers-status');
   if(host)host.title=detail||'FYERS connection status';
   const guidance=$('#fyers-guidance');
-  if(guidance)guidance.textContent=s.connected?'Authenticated in this server process. Refresh quotes to verify live market-data access.':(s.next_action||'Use Connect FYERS to authorize read-only access.')+(s.last_error?' · '+s.last_error:'');
+  const socket=s.data_socket||{};
+  const expected=socket.symbols_expected??0;
+  const fresh=socket.fresh_symbols??0;
+  const recovery=socket.recovery_required?' · HISTORY RECOVERY REQUIRED':socket.status==='BOOTSTRAPPING'?' · HISTORY BACKFILL IN PROGRESS':'';
+  const socketSummary='Data Socket '+(socket.status||'NOT STARTED')+' · '+fresh+'/'+expected+' fresh · local candle symbols 1m/5m/15m '+(socket.local_1m_candle_symbols??0)+'/'+(socket.local_5m_candle_symbols??0)+'/'+(socket.local_15m_candle_symbols??0)+recovery;
+  if(guidance)guidance.textContent=s.connected?'Authenticated in this server process. '+socketSummary:(s.next_action||'Use Connect FYERS to authorize read-only access.')+(s.last_error?' · '+s.last_error:'');
+  const healthHost=$('#fyers-stream-health');
+  if(healthHost){
+   const rows=Object.entries(socket.symbol_health||{}).map(([symbol,item])=>{
+    const frames=item.candles||{},five=frames['5m']||{},fifteen=frames['15m']||{};
+    const quote=item.quote_fresh?'FRESH':'STALE/MISSING';
+    const trade=item.last_trade_fresh?'fresh':'stale/missing';
+    return symbol+' | quote '+quote+' ('+(item.quote_age_seconds==null?'—':item.quote_age_seconds+'s')+') | trade '+trade+' | 5m '+(five.completed_candles??0)+' complete, baseline '+(five.latest_volume_baseline_valid?'valid':'unknown')+' | 15m '+(fifteen.completed_candles??0)+' complete, baseline '+(fifteen.latest_volume_baseline_valid?'valid':'unknown');
+   });
+   healthHost.textContent=rows.length?rows.join('\\n'):'No per-symbol stream observations yet.';
+  }
   return !!s.connected;
  }catch(e){
   $('#fyers-status').textContent='STATUS UNAVAILABLE · '+e.message;
