@@ -20,6 +20,10 @@ _state = {
     "last_paper_entries_opened": 0,
     "last_paper_entries_rejected": 0,
     "last_paper_rejection_reasons": [],
+    "last_scan_cycle_id": None,
+    "last_scan_duration_seconds": None,
+    "last_scan_signal_count": 0,
+    "last_scan_audit_status": "NOT_RUN",
     "enabled": True,
     "mode": "AUTOMATIC_PAPER_ONLY",
     "interval_seconds": 300,
@@ -68,18 +72,54 @@ def _set(**values):
 
 
 def _run_scan():
-    from routers.strategy import run_paper_strategy, _persist_research_scan_decisions
+    from routers.strategy import run_paper_strategy
     from services.market_data import WATCHLIST
+    from core.journal import append_event
+    cycle_id = uuid.uuid4().hex
+    started = time.monotonic()
     execution = run_paper_strategy(",".join(WATCHLIST.keys()))
     result = execution.get("scan") or {}
-    audit = _persist_research_scan_decisions(result) if result else {"persisted_decisions": 0}
+    signals = list(result.get("signals") or [])
+    opened = list(execution.get("opened") or [])
+    rejected = list(execution.get("rejected") or [])
+    # Per-symbol outcomes are already journaled by run_paper_strategy and
+    # open_position. Add one truthful cycle summary; do not duplicate those
+    # events as RESEARCH_ONLY decisions.
+    audit_status = "VALID"
+    try:
+        append_event("AUTOMATIC_PAPER_SCAN_SUMMARY", {
+            "scan_cycle_id": cycle_id,
+            "scan_status": result.get("status", execution.get("status", "UNKNOWN")),
+            "signal_count": len(signals),
+            "paper_entries_opened": len(opened),
+            "paper_entries_rejected": len(rejected),
+            "opened_symbols": [row.get("symbol") for row in opened if row.get("symbol")],
+            "rejected_symbols": [row.get("symbol") for row in rejected if row.get("symbol")],
+            "universe_requested": result.get("universe_requested", 0),
+            "universe_ranked": result.get("universe_ranked", 0),
+            "source": "FYERS",
+            "mode": "AUTOMATIC_PAPER_ONLY",
+            "paper_entry_authority": "PER_SYMBOL_FINAL_GATES",
+            "live_orders_enabled": False,
+        })
+    except Exception:
+        audit_status = "FAILED"
+        _logger.exception("Automatic paper scan summary could not be journaled.")
     now = datetime.now(_ist)
     status = result.get("status", execution.get("status", "UNKNOWN"))
     reason = result.get("reason") or result.get("detail")
     signals = [row for row in (result.get("signals") or []) if row.get("status") == "SIGNAL"]
     rejected = execution.get("rejected") or []
-    _set(last_scan_at=now.isoformat(), last_status=status, last_reason=reason,
-        last_signals=signals, last_audit_persisted=audit.get("persisted_decisions", 0),
+    if opened:
+        status = "PAPER_ENTRIES_OPENED"
+    elif rejected:
+        status = "PAPER_ENTRIES_BLOCKED"
+        reason = reason or rejected[0].get("reason")
+    duration = round(max(0.0, time.monotonic() - started), 3)
+    _set(last_scan_at=now.isoformat(), last_scan_cycle_id=cycle_id,
+        last_scan_duration_seconds=duration, last_scan_signal_count=len(signals),
+        last_scan_audit_status=audit_status, last_status=status, last_reason=reason,
+        last_signals=signals, last_audit_persisted=len(result.get("signals") or []) + 1 if audit_status == "VALID" else 0,
         last_market_regime=(result.get("market_regime") or {}).get("regime"),
         last_universe_ranked=result.get("universe_ranked", 0),
         last_universe_requested=result.get("universe_requested", 0),
@@ -88,7 +128,10 @@ def _run_scan():
         last_paper_rejection_reasons=[{"symbol": row.get("symbol"), "reason": row.get("reason")} for row in rejected[:10]],
         entry_authorized=False, live_orders_enabled=False)
     detail = str(reason or result.get("detail") or "")
-    if "5,000 requests/day" in detail or "5000 requests/day" in detail or "limit of 5,000" in detail or "Standard plan limit" in detail:
+    normalized_detail = detail.lower()
+    if ("5,000 requests/day" in normalized_detail or "5000 requests/day" in normalized_detail
+            or "limit of 5,000" in normalized_detail or "standard plan limit" in normalized_detail
+            or "code=-360" in normalized_detail or "code: -360" in normalized_detail):
         _set(quota_paused_date=now.date().isoformat(), last_reason="FYERS daily API quota exhausted; automatic scans paused for the rest of this NSE date.")
         _save_budget(now.date().isoformat(), int(snapshot().get("scans_today", 0)), time.time(), True)
         _logger.error("Automatic paper scanner paused for the day after FYERS quota exhaustion.")
@@ -124,7 +167,7 @@ def _run():
             eligible = (
                 calendar.get("available")
                 and is_nse_trading_day(now.date(), calendar.get("holidays", []))
-                and session_policy(now.astimezone(timezone.utc))["new_entries_allowed_by_clock"]
+                and session_policy(now)["new_entries_allowed_by_clock"]
             )
             if not eligible:
                 _set(next_scan_at=None, last_status="WAITING_FOR_MARKET_SESSION")
@@ -135,9 +178,13 @@ def _run():
             elif time.monotonic() - last_scan_monotonic >= _INTERVAL:
                 if _stop.is_set():
                     break
-                last_scan_monotonic = time.monotonic()
-                _set(last_status="SCANNING", last_reason="Fetching and validating FYERS research data.")
-                _run_scan()
+                _set(last_status="SCANNING", last_reason="Fetching and validating FYERS market data and applying paper-entry gates.")
+                try:
+                    _run_scan()
+                finally:
+                    # Wait five minutes after completion; a slow scan must not
+                    # trigger an immediate second cycle on return.
+                    last_scan_monotonic = time.monotonic()
                 new_count = int(snapshot().get("scans_today", 0)) + 1
                 _set(scans_today=new_count)
                 _save_budget(date_key, new_count, time.time(), snapshot().get("quota_paused_date") == date_key)
