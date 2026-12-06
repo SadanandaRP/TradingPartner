@@ -217,19 +217,15 @@ function renderMarketWatch(d){
  // Keep the live header and row schema in sync even when a browser has cached
  // an older static HTML document.
  const header=host.closest('table')?.querySelector('thead tr');
- if(header)header.innerHTML='<th>INSTRUMENT</th><th>LTP</th><th>BID</th><th>ASK</th><th>SPREAD %</th><th>RESEARCH SCORE</th><th>QUOTE QUALITY / ENTRY</th>';
+ if(header)header.innerHTML='<th>INSTRUMENT</th><th>LAST PRICE</th><th>BID</th><th>ASK</th><th>SPREAD</th><th>DATA STATUS</th>';
  host.innerHTML=rows.map(q=>{
   const valid=!!q.quote_valid;
   const entry=!!q.entry_eligible;
-  const depth=q.depth_status|| (q.depth_valid?'VALID':'NOT_CHECKED');
-  const reasons=[...(q.quality_reasons||[]),...(q.entry_rejection_reasons||[])].filter((v,i,a)=>a.indexOf(v)===i);
-  const age=q.quote_age_seconds==null?'Trade timestamp unavailable':(Number(q.quote_age_seconds)<60?'Updated moments ago':'Updated '+fmt(q.quote_age_seconds/60)+' min ago');
-  const quoteLabel=valid?'QUOTE VALID':(q.bid!=null&&q.ask!=null?'UNVERIFIED · LTT REQUIRED':'QUOTE INCOMPLETE');
-  const depthLabel=depth==='NOT_CHECKED'?'DEPTH NOT CHECKED':depth==='VALID'?'L2 DEPTH VALID':depth==='STALE'?'DEPTH STALE':'DEPTH UNAVAILABLE';
-  const quality=(valid?'':'red');
   const ltp=q.lp??q.ltp??q.last_price??null;
-  return '<tr data-market-row="true"><td><b>'+esc(q.symbol||'—')+'</b></td><td>'+quoteValue(ltp)+'</td><td>'+quoteValue(q.bid)+'</td><td>'+quoteValue(q.ask)+'</td><td>'+(q.bid==null||q.ask==null||q.spread_pct==null||!Number.isFinite(Number(q.spread_pct))?'—':fmt(q.spread_pct)+'%')+'</td><td>'+(q.score==null?'—':esc(q.score))+'</td><td><span class="status-chip '+quality+'">'+(valid?'VALID':'CHECKING')+'</span> <span class="status-chip amber">'+(entry?'ELIGIBLE':'BLOCKED')+'</span><small>'+esc(age)+'</small></td></tr>';
- }).join('')||'<tr data-market-row="true"><td colspan="7">Live prices are temporarily unavailable. The system will retry automatically; no sample prices are shown.</td></tr>';
+  const state=valid&&entry?'<span class="status-chip good">VERIFIED</span>':'<span class="status-chip amber">UNVERIFIED</span>';
+  const spread=q.bid==null||q.ask==null||q.spread_pct==null||!Number.isFinite(Number(q.spread_pct))?'—':fmt(q.spread_pct)+'%';
+  return '<tr data-market-row="true"><td><b>'+esc(q.symbol||'—')+'</b></td><td>'+quoteValue(ltp)+'</td><td>'+quoteValue(q.bid)+'</td><td>'+quoteValue(q.ask)+'</td><td>'+spread+'</td><td>'+state+(entry?'':'<small>Not eligible for entries</small>')+'</td></tr>';
+ }).join('')||'<tr data-market-row="true"><td colspan="6">Live prices are temporarily unavailable. The system will retry automatically; no sample prices are shown.</td></tr>';
  const dq=d.data_quality||{};
  const source=dq.source||'FYERS';
  const badges=document.querySelectorAll('#markets .section-heading .status-chip');
@@ -263,7 +259,7 @@ async function load(dashboardData=null){
   $('#journal-count').textContent=journal.checked==null?'Verification details unavailable':journal.checked+' events checked';
   const regime=d.regime||{};
   $('#regime').textContent=regime.regime||'UNKNOWN';
-  $('#regime-reason').textContent=regime.reason||'Market regime is not currently available.';
+  $('#regime-reason').textContent=humanizeStatus(regime.reason||'Market context unavailable');
   await Promise.all([loadGates(),loadAnalytics()]);
   updateTerminalState('ready','Dashboard data received · FYERS values remain subject to freshness checks');
  }catch(e){
