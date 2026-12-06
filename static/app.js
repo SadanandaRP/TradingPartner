@@ -42,7 +42,7 @@ function renderPositions(ps){
  const open=(ps||[]).filter(p=>p.status==='OPEN').length;
  const maxSlots=4; // Owner-approved experimental paper capacity.
  const slotText=$('#slot-text'),slotMeter=$('#slot-meter');
- if(slotText)slotText.textContent=open+' / '+maxSlots+' positions';
+ if(slotText)slotText.textContent=open+' / '+maxSlots+' slots used';
  if(slotMeter)slotMeter.style.width=Math.min(100,open/maxSlots*100)+'%';
 }
 function renderTradeMonitor(items,source='FYERS',unavailable=[]){
@@ -128,6 +128,10 @@ function barRows(rows,labelKey,valueKey,formatFn){
 }
 function renderAnalytics(d){
  const o=d.outcomes||{},n=Number(d.trade_count||0),at=Number(d.attributed_trade_count||0);
+ const empty=document.querySelector('#analytics-empty-state'),detail=document.querySelector('#analytics-detail-grid');
+ if(empty)empty.hidden=n>0;if(detail)detail.hidden=n===0;
+ const lower=document.querySelector('.analytics-lower-grid');if(lower)lower.hidden=n===0;
+ document.querySelectorAll('#analytics .analytics-trades,#analytics h3').forEach(el=>{el.hidden=n===0});
  $('#analytics-notice').textContent=n+' strategy trades · '+Number(d.excluded_trade_count||0)+' manual/test/legacy trades excluded from strategy metrics (retained in audit). Module comparisons are descriptive, not causal.';
  $('#analytics-kpis').innerHTML=[
   ['Closed trades',n],['Attributed trades',at],['Realized net P&L',money(d.realized_net_pnl)],['Expectancy / trade',money(d.expectancy_per_trade)],
@@ -264,10 +268,9 @@ async function loadFyers(){
   if(healthHost){
     const rows=Object.entries(socket.symbol_health||{}).map(([symbol,item])=>{
      const frames=item.candles||{},five=frames['5m']||{},fifteen=frames['15m']||{};
-     const quote=item.quote_fresh?'Fresh quote':'Quote stale';
-     const trade=item.last_trade_fresh?'Trade time fresh':'Trade time stale';
-     const tone=item.quote_fresh&&item.last_trade_fresh?'good':'warn';
-     return '<div class="fyers-symbol-row"><b>'+esc(symbol)+'</b><span class="'+tone+'">'+quote+'</span><small>'+esc(trade)+' · 5m '+(five.completed_candles??0)+' candles · 15m '+(fifteen.completed_candles??0)+' candles</small></div>';
+     const fresh=!!item.quote_fresh&&!!item.last_trade_fresh,tone=fresh?'good':'warn';
+     const details='Quote '+(item.quote_fresh?'fresh':'stale')+' · Trade '+(item.last_trade_fresh?'fresh':'stale')+' · 5m '+(five.completed_candles??0)+' candles · 15m '+(fifteen.completed_candles??0)+' candles';
+     return '<div class="fyers-symbol-row" title="'+esc(details)+'"><b>'+esc(symbol)+'</b><span class="'+tone+'">'+(fresh?'Fresh':'Stale')+'</span></div>';
     });
     healthHost.innerHTML=rows.length?rows.join(''):'<p class="muted">No live symbol observations yet.</p>';
    }
@@ -281,13 +284,13 @@ async function loadFyers(){
 
 
 function humanizeStatus(value){const raw=String(value??'').trim();if(!raw)return 'Not reported';const known={INSUFFICIENT_DATA:'Insufficient Data',NOT_APPROVED:'Not Approved',MARKET_CONTEXT_UNAVAILABLE:'Context Unavailable',NOT_EVIDENCED:'Not Evidenced',FAIL_CLOSED:'Fail-Closed',FAIL_CLOSED_MODE:'Fail-Closed',ESTIMATED_FROM_PAPER_LEDGER:'Estimated from Paper Ledger',PAPER_SIMULATOR_ONLY:'Paper Simulator Only'};return known[raw.toUpperCase()]||raw.toLowerCase().split('_').map(w=>w? w[0].toUpperCase()+w.slice(1):w).join(' ')}
-function riskBar(label,used,limit,remaining){const u=Number(used),l=Number(limit),r=Number(remaining);if(!Number.isFinite(u)||!Number.isFinite(l)||l<=0||!Number.isFinite(r))return '<div class="risk-visual unavailable"><div><b>'+esc(label)+'</b><span>Unavailable · source data incomplete</span></div></div>';const pct=Math.max(0,Math.min(100,u/l*100)),tone=pct>=85?'danger':pct>=65?'warning':'safe';return '<div class="risk-visual"><div class="risk-visual-head"><b>'+esc(label)+'</b><strong>'+money(r)+' remaining</strong></div><div class="risk-track" role="img" aria-label="'+esc(label)+' '+fmt(pct)+' percent used"><span class="'+tone+'" style="width:'+pct.toFixed(1)+'%"></span></div><div class="risk-visual-foot"><span>'+money(u)+' used</span><span>'+money(l)+' limit · '+fmt(pct)+'%</span></div></div>'}
+function riskBar(label,used,limit,remaining){const u=Number(used),l=Number(limit),r=Number(remaining);if(!Number.isFinite(u)||!Number.isFinite(l)||l<=0||!Number.isFinite(r))return '<div class="risk-visual unavailable"><div><b>'+esc(label)+'</b><span>Unavailable · source data incomplete</span></div></div>';const pct=Math.max(0,Math.min(100,u/l*100)),tone=pct>=80?'danger':pct>=50?'warning':'safe';return '<div class="risk-visual"><div class="risk-visual-head"><b>'+esc(label)+'</b><strong>'+money(r)+' remaining</strong></div><div class="risk-track" role="img" aria-label="'+esc(label)+' '+fmt(pct)+' percent used"><span class="'+tone+'" style="width:'+pct.toFixed(1)+'%"></span></div><div class="risk-visual-foot"><span>'+money(u)+' used</span><span>'+money(l)+' limit · '+fmt(pct)+'%</span></div></div>'}
 function statusTone(value){const s=String(value??'').toUpperCase();if(['VALID','OK','CONNECTED','HEALTHY','ON','PASS','PAPER_SIMULATOR_ONLY'].includes(s))return 'good';if(['INVALID','ERROR','FAILED','OFFLINE'].includes(s))return 'bad';return 'warn'}
 function renderGoldSnapshot(g,d,gatesData){
  const h=d.health||{},dq=d.data_quality||{},j=d.journal||{},risk=g.risk||{};
  const cards=[
   ['FYERS data',dq.source==='FYERS'&&dq.status==='OK'?'HEALTHY':dq.source==='DISCONNECTED'?'DISCONNECTED':'DEGRADED',(dq.valid_two_sided_quotes??0)+' / '+(dq.symbols_expected??0)+' valid quotes'],
-  ['Clock',h.clock_sync_status==='VALID'?'VALID · '+(h.clock_health?.max_absolute_offset_ms==null?'—':Number(h.clock_health.max_absolute_offset_ms).toFixed(1)+' ms'):(h.clock_sync_status||'NOT VERIFIED'),h.clock_health?.inter_source_skew_ms==null?'Dual-source NTP verification · 50 ms limit':'Source skew · '+Number(h.clock_health.inter_source_skew_ms).toFixed(1)+' ms'],
+  ['Clock',h.clock_sync_status==='VALID'?'VALID':(h.clock_sync_status||'NOT VERIFIED'),'Local drift '+(h.clock_health?.max_absolute_offset_ms==null?'—':Number(h.clock_health.max_absolute_offset_ms).toFixed(1)+' ms')+' · NTP skew '+(h.clock_health?.inter_source_skew_ms==null?'—':Number(h.clock_health.inter_source_skew_ms).toFixed(1)+' ms')],
   ['Journal',j.valid?'VALID':'INVALID',(j.checked??0)+' events checked'],
   ['Entry control',g.kill_switch==='ON'?'FROZEN':'DISABLED','Paper-only · live orders hard-disabled']
  ];
@@ -297,19 +300,17 @@ function renderGoldSnapshot(g,d,gatesData){
  if(topClock){topClock.textContent='CLOCK · '+humanizeStatus(h.clock_sync_status||'NOT VERIFIED')+(h.clock_health?.max_absolute_offset_ms==null?'':' · '+Number(h.clock_health.max_absolute_offset_ms).toFixed(1)+' ms');topClock.className='top-status-pill '+(h.clock_sync_status==='VALID'?'safe':'warning');topClock.title='Raw clock status: '+(h.clock_sync_status||'NOT VERIFIED')+' · '+cards[1][2]}
  const metrics=[
   ['Open stop risk',money(risk.active_stop_risk)],
-  ['Losing trades today',risk.losing_trades_today??'UNKNOWN'],
-  ['Risk model',humanizeStatus(h.risk_model_status||'NOT REPORTED')],
-  ['Release gate',humanizeStatus(gatesData?.status||h.release_status||'NOT REPORTED')]
+  ['Losing trades today',risk.losing_trades_today??'UNKNOWN']
  ];
  const trustedRisk=risk.risk_data_status!=='INSUFFICIENT_DATA';
  const riskVisuals=trustedRisk
   ?riskBar('Global risk budget',risk.active_stop_risk,risk.global_active_risk_limit,risk.global_risk_remaining)+riskBar('Daily loss budget',Math.max(0,-Number(risk.daily_realized_pnl)),risk.daily_loss_limit,risk.daily_loss_remaining)
   :'<div class="risk-data-warning">Risk utilization visuals unavailable: '+esc((risk.risk_data_issues||[]).join(', ')||'ledger risk evidence is incomplete')+'</div>';
  $('#risk-posture').innerHTML=riskVisuals+metrics.map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b>'+esc(String(x[1]))+'</b></div>').join('')+
-  '<p class="chart-footnote">Risk budgets are estimates from the local paper ledger and configured limits. Missing or incomplete values are never displayed as zero and are not broker margin.</p>';
+  '<p class="chart-footnote"><span class="info-tip" tabindex="0" aria-label="Risk budget methodology" data-tip="Risk budgets are estimates from the local paper ledger and configured limits. Missing or incomplete values are never displayed as zero and are not broker margin.">i</span> Ledger-estimated risk budgets</p>';
  const alerts=[];
  if(dq.status!=='OK')alerts.push(['WARNING','FYERS market data is not healthy',dq.reason||'Quotes are missing, stale or invalid.']);
- if(h.clock_sync_status!=='VALID')alerts.push(['CRITICAL','Clock verification is not valid','Time-sensitive entry checks should remain fail-closed.']);
+ if(h.clock_sync_status!=='VALID'){const secondary=h.clock_health?.secondary_source_status||h.clock_health?.ntp_secondary_status;const detail=/unreach|fail|error|timeout/i.test(String(secondary||''))?'Secondary NTP source unreachable':'Clock verification is degraded; inspect independent NTP source health.';alerts.push(['WARNING','Clock synchronization degraded',detail]);}
  if(!j.valid)alerts.push(['CRITICAL','Journal integrity check failed','Do not treat the audit history as verified.']);
  if(g.kill_switch==='ON')alerts.push(['WARNING','New paper entries are frozen','The kill switch is active.']);
  if(risk.risk_data_status==='INSUFFICIENT_DATA')alerts.push(['WARNING','Risk data is incomplete',(risk.risk_data_issues||[]).join(', ')||'Some risk inputs are unavailable.']);
@@ -347,7 +348,7 @@ function renderAutomaticResearch(r){
  const missed=' · Missed scan cycles: '+(r.last_missed_scan_cycles??0);
  const budget=r.last_fyers_rest_budget||{};
  const rest=' · FYERS REST: '+(budget.status||'NOT_REPORTED')+' ('+(budget.requests_last_minute??'—')+'/'+(budget.max_requests_per_minute??'—')+' per min)';
- summary.textContent='Automatic scanner: '+status+' · '+stamp+next+cycle+duration+audit+feedStatus+missed+rest+' · Regime: '+(r.last_market_regime||'NOT AVAILABLE')+' · Strategy signals: '+signals.length+' · Universe: '+(r.last_universe_ranked??0)+' / '+(r.last_universe_requested??0)+' · Audited decisions: '+(r.last_audit_persisted??0)+' · Auto paper entries opened: '+(r.last_paper_entries_opened??0)+' · Rejected: '+(r.last_paper_entries_rejected??0)+' · Entry authorized: NO'+(blockers?' · Blockers: '+blockers:'');
+ summary.innerHTML=[['Scanner',humanizeStatus(status)],['Cycle',(Number(r.last_scan_duration_seconds)||0).toFixed(2)+'s'],['Universe',(r.last_universe_ranked??0)+'/'+(r.last_universe_requested??0)],['Signals',signals.length],['Entry Auth','NO'],['Journal',humanizeStatus(r.last_scan_audit_status||'NOT_RUN')]].map(x=>'<span>'+esc(x[0])+' <b>'+esc(String(x[1]))+'</b></span>').join('')+'<small class="scanner-detail" title="'+esc([stamp,next,cycle,audit,feedStatus,missed,rest,blockers].filter(Boolean).join(' · '))+'">'+esc([stamp,'Regime: '+(r.last_market_regime||'NOT AVAILABLE'),'Rejected: '+(r.last_paper_entries_rejected??0)].join(' · '))+'</small>';
  host.innerHTML=signals.length?signals.map(x=>{const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip">SIGNAL</span></td><td>'+esc(x.side||'—')+'</td><td>'+(x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'Strategy validation passed')+'</td></tr>'}).join(''):'<tr><td colspan="5">No validated opportunities in the latest automatic scan. '+esc(r.last_reason||'Waiting for an eligible NSE session and healthy FYERS data.')+'</td></tr>';
 }
 let researchStatusInFlight=false;
@@ -359,6 +360,22 @@ async function loadAutomaticResearchStatus(){
  finally{researchStatusInFlight=false}
 }
 
+function initWorkspaceTabs(){
+ const tabs=[...document.querySelectorAll('.workspace-tab')];
+ const groups={live:['#overview','#live-monitor','#markets','.opportunity-card','#portfolio'],analytics:['#analytics'],ops:['#overview','#portfolio','#operations','#release','#audit','footer']};
+ const apply=key=>{
+  document.body.dataset.workspace=key;
+  tabs.forEach(t=>{const active=t.dataset.tab===key;t.classList.toggle('active',active);t.setAttribute('aria-selected',String(active));});
+  document.querySelectorAll('main>.section,main>.dashboard-block,main>footer').forEach(el=>{
+   const id=el.id?'#'+el.id:el.classList.contains('opportunity-card')?'.opportunity-card':el.tagName==='FOOTER'?'footer':null;
+   if(id)el.hidden=!(groups[key]||[]).includes(id);
+  });
+  const kpis=document.querySelector('#overview .dashboard-kpis'),heading=document.querySelector('#overview>.section-heading');
+  if(kpis)kpis.hidden=key==='ops';if(heading)heading.hidden=key==='ops';
+ };
+ tabs.forEach(t=>t.addEventListener('click',()=>apply(t.dataset.tab)));apply('live');
+}
+initWorkspaceTabs();
 load();loadGoldDashboard();loadFyers();loadTradeMonitor();loadTradeCandles();loadAnalytics();loadAutomaticResearchStatus();
 const fyersCallback=new URLSearchParams(window.location.search).get('fyers');
 if(fyersCallback==='connected'){
