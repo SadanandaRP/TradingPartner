@@ -353,7 +353,7 @@ function renderGoldSnapshot(g,d){
   '<p class="chart-footnote"><span class="info-tip" tabindex="0" aria-label="Risk budget methodology" data-tip="Risk budgets are estimates from the local execution ledger and configured limits. Missing or incomplete values are never displayed as zero and are not broker margin.">i</span> Ledger-estimated risk budgets</p>';
  const alerts=[];
  if(dq.status!=='OK')alerts.push(['WARNING','Market data delayed','New entries paused until quotes recover.']);
- if(h.clock_sync_status!=='VALID'){const clock=h.clock_health||{},sources=Object.keys(clock.sources||{}),errors=Object.keys(clock.errors||{});let detail;if(sources.length<2&&errors.length)detail=(sources.length?'Secondary NTP source unreachable: ':'NTP sources unreachable: ')+errors.join(', ');else if(clock.reason==='NTP_SOURCES_DISAGREE')detail='NTP sources disagree by '+Number(clock.inter_source_skew_ms||0).toFixed(1)+' ms.';else if(clock.reason==='NTP_MEASUREMENT_UNCERTAINTY_EXCEEDS_50MS')detail='NTP measurement uncertainty exceeds the 50 ms verification limit.';else if(clock.reason==='NTP_OFFSET_EXCEEDS_50MS')detail='Measured local clock offset exceeds the 50 ms limit.';else detail='Clock verification is incomplete; secondary-source evidence is unavailable.';alerts.push(['WARNING','Clock check needed','Entry checks remain restricted until clock sync is verified.']);}
+ if(h.clock_sync_status!=='VALID')alerts.push(['WARNING','Clock check needed','Entry checks remain restricted until clock sync is verified.']);
  if(!j.valid)alerts.push(['CRITICAL','Journal check failed','Audit integrity could not be verified.']);
  if(g.kill_switch==='ON')alerts.push(['WARNING','Entries frozen','The entry freeze is active.']);
 
