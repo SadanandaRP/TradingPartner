@@ -233,3 +233,38 @@ def test_socket_shutdown_is_bounded_when_fyers_sdk_close_blocks(monkeypatch):
     release_close.set()
     worker_release.set()
     worker.join(timeout=0.5)
+
+
+def test_socket_shutdown_does_not_wait_for_data_lock(monkeypatch):
+    import threading
+    import time
+
+    lock_held = threading.Event()
+    release_lock = threading.Event()
+
+    def hold_data_lock():
+        with stream._LOCK:
+            lock_held.set()
+            release_lock.wait(timeout=3)
+
+    holder = threading.Thread(target=hold_data_lock, daemon=True)
+    holder.start()
+    assert lock_held.wait(timeout=0.5)
+
+    class BlockingSocket:
+        def close_connection(self):
+            time.sleep(2)
+
+    # Assign references without acquiring the deliberately-held data lock.
+    stream._socket = BlockingSocket()
+    stream._thread = None
+    started = time.monotonic()
+    result = stream.stop_fyers_data_socket()
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 0.25
+    assert result["status"] == "STOPPED"
+    assert stream._state["status"] == "STOPPED"
+
+    release_lock.set()
+    holder.join(timeout=0.5)
