@@ -209,3 +209,36 @@ def test_quote_batch_depth_enrichment_verifies_freshness_without_using_tt(monkey
     assert rows[0]["quote_valid"] is True
     assert rows[0]["entry_eligible"] is True
     assert rows[0]["last_trade_timestamp"]==now
+
+
+def test_quality_report_separates_ltp_snapshot_from_depth_validation():
+    rows = [
+        {
+            "symbol": "RELIANCE", "fyers_symbol": "NSE:RELIANCE-EQ",
+            "ltp": 100.0, "bid": None, "ask": 100.0,
+            "quote_valid": False, "entry_eligible": False,
+            "depth_valid": False, "depth_fresh": False,
+            "depth_status": "UNAVAILABLE",
+            "quality_reasons": ["MISSING_OR_ZERO_BID"],
+            "entry_rejection_reasons": ["MISSING_OR_ZERO_BID"],
+        },
+        {
+            "symbol": "HDFCBANK", "fyers_symbol": "NSE:HDFCBANK-EQ",
+            "ltp": 200.0, "bid": 199.9, "ask": 200.0,
+            "quote_valid": False, "entry_eligible": False,
+            "depth_valid": False, "depth_fresh": False,
+            "depth_status": "NOT_CHECKED",
+            "quality_reasons": ["MISSING_LAST_TRADE_TIMESTAMP"],
+            "entry_rejection_reasons": ["FYERS_DEPTH_NOT_CHECKED_ON_DASHBOARD"],
+        },
+    ]
+    report = market_data.quality_report(rows, expected_symbols=["RELIANCE", "HDFCBANK"])
+    assert report["quote_snapshot_rows_with_ltp"] == 2
+    assert report["quotes_api_two_sided_rows"] == 1
+    assert report["depth_valid_symbols"] == 0
+    assert report["depth_fresh_symbols"] == 0
+    assert report["depth_pending_symbols"] == 1
+    assert report["depth_unavailable_symbols"] == 1
+    assert report["valid_two_sided_quotes"] == 0
+    assert report["entry_eligible_symbols"] == 0
+    assert report["status"] == "DEGRADED"
