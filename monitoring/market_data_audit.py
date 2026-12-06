@@ -53,7 +53,8 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                     or fifteen.get("completed_candles", 0) < 1):
                 missing_15m.append(symbol)
     fresh_count = len(expected) - len(stale_quotes)
-    healthy = not stale_quotes and not missing_5m and not missing_15m
+    healthy = (snapshot.get("connected") is True and snapshot.get("recovery_required") is not True
+               and not stale_quotes and not missing_5m and not missing_15m)
     return {
         "status": "VALID" if healthy else "DEGRADED",
         "connected": snapshot.get("connected") is True,
