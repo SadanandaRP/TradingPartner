@@ -146,3 +146,18 @@ def test_strategy_history_uses_validated_local_session_bars(monkeypatch):
     assert [row["timestamp"] for row in rows] == [previous, current]
     assert rows[-1]["close"] == "102"
     assert rows[-1]["volume"] == "250"
+
+
+def test_stale_socket_quote_uses_rest_recovery(monkeypatch):
+    now = int(time.time())
+    monkeypatch.setattr(stream, "quote_snapshot", lambda symbol, max_age_seconds=15.0: {
+        "symbol": symbol, "ltp": 100.0, "bid": 99.98, "ask": 100.02,
+        "volume": 10000, "last_trade_timestamp": now - 120,
+        "received_at": time.time(), "source": "FYERS_DATA_SOCKET",
+    })
+    monkeypatch.setattr(market_data, "fetch_live_quotes", lambda symbols=None: (_ for _ in ()).throw(
+        AssertionError("stale stream must use REST recovery")
+    ))
+    import pytest
+    with pytest.raises(AssertionError, match="REST recovery"):
+        market_data.fetch_live_quotes_with_depth(["RELIANCE"])
