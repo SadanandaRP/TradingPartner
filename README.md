@@ -14,7 +14,7 @@ py -3.11 -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
-python .\\launch_pc_app.py
+python .\launch_pc_app.py
 ```
 Open http://127.0.0.1:8501. Run tests with `pytest -q`.
 
