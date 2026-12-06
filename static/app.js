@@ -227,7 +227,7 @@ async function load(dashboardData=null){
   $('#journal-count').textContent=(d.journal.checked??0)+' events checked';
   $('#regime').textContent=d.regime.regime;
   $('#regime-reason').textContent=d.regime.reason||'Rule-based state from the current regime service.';
-  await Promise.all([loadExperiments(),loadGates(),loadAnalytics()]);
+  await Promise.all([loadGates(),loadAnalytics()]);
  }catch(e){
   const host=$('#quotes');
   if(host&&!host.querySelector('tr[data-market-row]'))host.innerHTML='<tr data-market-row="true"><td colspan="7">Market Watch refresh failed: '+esc(e.message)+'</td></tr>';
