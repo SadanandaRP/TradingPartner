@@ -22,7 +22,20 @@ async function fetchDashboardSnapshot({force=false}={}){
  }
 }
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function api(path,options={}){const r=await fetch('/api'+path,{headers:{'Content-Type':'application/json'},...options});const d=await r.json().catch(()=>({}));if(!r.ok){const detail=d.detail;const message=typeof detail==='string'?detail:Array.isArray(detail)?detail.map(x=>x.msg||x.message||'Request validation failed').join('; '):'Request failed ('+r.status+')';throw Error(message||'Request failed ('+r.status+')')}return d}
+async function api(path,options={}){
+ const {timeoutMs=15000,...fetchOptions}=options;
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),timeoutMs);
+ try{
+  const r=await fetch('/api'+path,{headers:{'Content-Type':'application/json'},...fetchOptions,signal:controller.signal,cache:'no-store'});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){const detail=d.detail;const message=typeof detail==='string'?detail:Array.isArray(detail)?detail.map(x=>x.msg||x.message||'Request validation failed').join('; '):'Request failed ('+r.status+')';throw Error(message||'Request failed ('+r.status+')')}
+  return d;
+ }catch(e){
+  if(e.name==='AbortError')throw Error('Request timed out after '+Math.round(timeoutMs/1000)+' seconds');
+  throw e;
+ }finally{clearTimeout(timer)}
+}
 function toast(message){const el=$('#toast');el.textContent=message;el.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.style.display='none',3500)}
 function fmt(n){return Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function money(n){return '₹'+fmt(n)}
@@ -176,6 +189,24 @@ function renderHealth(h){
 }
 async function loadExperiments(){const xs=await api('/experiments');$('#experiments').innerHTML=xs.map(x=>'<div class="experiment"><b>'+esc(x.experiment_id)+'</b> · '+esc(x.status)+'<br>'+esc(x.hypothesis)+'</div>').join('')||'<p class="muted">No research proposals registered.</p>'}
 async function loadGates(){const r=await api('/release-gates');$('#gates').innerHTML=r.gates.map(g=>'<div class="gate"><span>'+esc(String(g.gate).padStart(2,'0'))+' · '+esc(g.name)+'</span><b>'+esc(g.status)+'</b></div>').join('')}
+function updateTerminalState(state,detail){
+ const host=$('#snapshot-state'),stamp=$('#snapshot-time'),session=$('#session-label');
+ if(host){host.textContent=detail||state;host.dataset.state=state.toLowerCase().replaceAll(' ','-');}
+ if(stamp)stamp.textContent='UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+ if(session){
+  const parts=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date());
+  const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));
+  const mins=Number(p.hour)*60+Number(p.minute),open=!['Sat','Sun'].includes(p.weekday)&&mins>=555&&mins<930;
+  session.textContent=open?'NSE SESSION · OPEN':'NSE SESSION · CLOSED';
+  session.dataset.state=open?'open':'closed';
+ }
+}
+function setPanelMessage(selector,message,tone='neutral'){
+ const el=$(selector);if(!el)return;
+ el.dataset.state=tone;
+ if(selector==='#quotes')el.innerHTML='<tr data-market-row="true"><td colspan="7">'+esc(message)+'</td></tr>';
+ else el.innerHTML='<div class="terminal-empty '+tone+'">'+esc(message)+'</div>';
+}
 function renderMarketWatch(d){
  const rows=Array.isArray(d?.quotes)?d.quotes:[];
  const host=$('#quotes');
@@ -214,6 +245,7 @@ function renderMarketWatch(d){
 
 }
 async function load(dashboardData=null){
+ updateTerminalState('loading','Refreshing market and account data…');
  try{
   const d=dashboardData||await fetchDashboardSnapshot({force:true});
   // Render Market Watch before secondary dashboard panels so a non-critical
@@ -231,11 +263,13 @@ async function load(dashboardData=null){
   $('#regime').textContent=regime.regime||'UNKNOWN';
   $('#regime-reason').textContent=regime.reason||'Market regime is not currently available.';
   await Promise.all([loadGates(),loadAnalytics()]);
+  updateTerminalState('ready','Dashboard data received · FYERS values remain subject to freshness checks');
  }catch(e){
+  updateTerminalState('error','Dashboard refresh failed · '+(e.message||'Request failed'));
   const message='Dashboard refresh failed: '+esc(e.message||'Request failed');
   const host=$('#quotes');
-  if(host)host.innerHTML='<tr data-market-row="true"><td colspan="7">'+message+'</td></tr>';
-  $('#risk-posture').innerHTML='<p class="muted">'+message+'</p>';
+  if(host&&!dashboardSnapshotCache)host.innerHTML='<tr data-market-row="true"><td colspan="7">'+message+'</td></tr>';
+  const riskHost=$('#risk-posture');if(riskHost&&!dashboardSnapshotCache)riskHost.innerHTML='<p class="muted">'+message+'</p>';
   $('#gold-alerts').innerHTML='<div class="dashboard-alert warning"><b>WARNING</b><span>Core dashboard data could not be loaded</span><small>'+message+'</small></div>';
   toast('Dashboard refresh failed: '+(e.message||'Request failed'));
  }
@@ -403,6 +437,13 @@ function initWorkspaceTabs(){
  sidebarLinks[0]?.classList.add('active');
 }
 initWorkspaceTabs();
+const refreshButton=$('#refresh-dashboard');
+if(refreshButton)refreshButton.addEventListener('click',async()=>{
+ refreshButton.disabled=true;refreshButton.textContent='Refreshing…';
+ dashboardSnapshotCache=null;dashboardSnapshotFetchedAt=0;
+ try{const snapshot=await fetchDashboardSnapshot({force:true});await load(snapshot);await loadGoldDashboard();await loadFyers();await loadAutomaticResearchStatus();}
+ finally{refreshButton.disabled=false;refreshButton.textContent='Refresh data'}
+});
 load();loadGoldDashboard();loadFyers();loadTradeMonitor();loadTradeCandles();loadAnalytics();loadAutomaticResearchStatus();
 const fyersCallback=new URLSearchParams(window.location.search).get('fyers');
 if(fyersCallback==='connected'){
