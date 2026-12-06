@@ -198,7 +198,8 @@ async function initial(){
   window.location.assign('/api/fyers/login');
   return;
  }
- setInterval(()=>{if(!document.hidden)refreshAll()},60000);\n setInterval(()=>{if(!document.hidden&&state.page==='positions')refreshCandleCharts()},5000);
+ setInterval(()=>{if(!document.hidden)refreshAll()},60000);
+ setInterval(()=>{if(!document.hidden&&state.page==='positions')refreshCandleCharts()},5000);
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAll()});
 initial();
