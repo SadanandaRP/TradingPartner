@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from risk.calibration_registry import (
     approval_message, approve_evidence, get_active_evidence, register_evidence,
-    revoke_evidence,
+    revocation_message, revoke_evidence,
 )
 
 
@@ -128,10 +128,20 @@ def test_tampered_dataset_fails_active_evidence_check(registry):
     assert result["status"] == "REQUIRES_REVIEW"
 
 
+def revoke(case, reason="validation issue"):
+    evidence_id = case["submitted"]["evidence_id"]
+    revoked_at = datetime.now(timezone.utc).isoformat()
+    message = revocation_message(evidence_id=evidence_id, reviewer_id="independent-reviewer",
+                                 revoked_at=revoked_at, reason=reason)
+    signature = base64.b64encode(case["private"].sign(message)).decode("ascii")
+    return revoke_evidence(case["conn"], evidence_id=evidence_id,
+                           revoked_by="independent-reviewer", reason=reason,
+                           revoked_at=revoked_at, signature_b64=signature)
+
+
 def test_revoked_evidence_is_never_active(registry):
     approve(registry)
-    revoke_evidence(registry["conn"], evidence_id=registry["submitted"]["evidence_id"],
-                    revoked_by="security-admin", reason="validation issue")
+    revoke(registry)
     result = get_active_evidence(registry["conn"], evidence_root=registry["root"])
     assert result["valid"] is False
     assert result["reason"] == "NO_APPROVED_CALIBRATION_EVIDENCE"
@@ -162,7 +172,17 @@ def test_evidence_cannot_be_approved_twice_or_after_revocation(registry):
     approve(registry)
     with pytest.raises(ValueError, match="immutable"):
         approve(registry)
-    revoke_evidence(registry["conn"], evidence_id=registry["submitted"]["evidence_id"],
-                    revoked_by="security-admin", reason="revoke")
+    revoke(registry, reason="revoke")
     # Existing approval remains in the append-only log, but revocation wins.
     assert get_active_evidence(registry["conn"], evidence_root=registry["root"])["valid"] is False
+
+
+def test_revocation_requires_trusted_reviewer_signature(registry):
+    revoked_at = datetime.now(timezone.utc).isoformat()
+    with pytest.raises(ValueError, match="REVIEWER_PUBLIC_KEY_NOT_CONFIGURED"):
+        registry["conn"].execute("SELECT 1")
+        revoke_evidence(
+            registry["conn"], evidence_id=registry["submitted"]["evidence_id"],
+            revoked_by="unknown-reviewer", reason="revoke", revoked_at=revoked_at,
+            signature_b64="invalid",
+        )
