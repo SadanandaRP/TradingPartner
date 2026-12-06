@@ -11,7 +11,8 @@ IST = ZoneInfo("Asia/Kolkata")
 
 def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
     stamp = int(datetime(2026, 12, 4, 9, 15, 10, tzinfo=IST).timestamp())
-    monkeypatch.setattr(stream.time, "time", lambda: stamp + 1)
+    fake_now = [stamp + 1]
+    monkeypatch.setattr(stream.time, "time", lambda: fake_now[0])
     with stream._LOCK:
         stream._quotes.clear()
         stream._candles.clear()
@@ -26,6 +27,7 @@ def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
         "high_price": 100.0, "low_price": 98.5, "prev_close_price": 98.0,
     }
     assert stream.handle_message(first) is True
+    fake_now[0] = stamp + 66
     second = {**first, "ltp": 100.2, "last_traded_time": stamp + 65, "vol_traded_today": 1200}
     assert stream.handle_message(second) is True
 
