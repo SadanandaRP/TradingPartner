@@ -445,7 +445,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 "reason":reason,"score":signal.get("score"),"module_scores":signal.get("module_scores",{}),
                 "source":"FYERS","mode":"PAPER"})
             rejected.append({"symbol":symbol,"reason":reason})
-        if sum(1 for p in positions() if p['status']=='OPEN')>=2:break
+        if sum(1 for p in positions() if p['status']=='OPEN')>=1:break
     return {"status":"PAPER_RUN_COMPLETE","scan":result,"opened":opened,"rejected":rejected,
         "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
         "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
