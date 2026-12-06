@@ -110,7 +110,7 @@ async function loadTradeMonitor(){
   tradeMonitorUnavailable=r.unavailable_positions||[];
   renderTradeMonitor(tradeMonitorPositions,tradeMonitorSource,tradeMonitorUnavailable);
   if(tradeMonitorUnavailable.length)$('#trade-charts').insertAdjacentHTML('afterbegin','<div class="empty-monitor">Some open positions have no valid FYERS quote: '+esc(tradeMonitorUnavailable.map(x=>x.symbol+' ('+x.reason+')').join('; '))+'</div>');
- }catch(e){$('#trade-charts').innerHTML='<div class="empty-monitor">Trade monitor unavailable: '+esc(e.message)+'</div>'}
+ }catch(e){$('#trade-charts').innerHTML='<div class="empty-monitor">Position chart is temporarily unavailable. Check connection status and refresh.</div>'}
 }
 async function loadTradeCandles(){
  try{
