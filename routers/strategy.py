@@ -434,7 +434,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 raise ValueError("EXPERIMENTAL_PAPER_MODE_NOT_CONFIRMED")
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key,tick_size=str(tick_size),
-                quote_snapshot=q,require_market_session=True,
+                quote_snapshot=q,require_market_session=True,max_open_positions=1,
                 entry_metadata={"score":signal["score"],"module_scores":signal.get("module_scores",{}),
                     "indicators":signal.get("indicators",{}),"risk_checks":signal.get("risk_checks",{}),
                     "runway_r":signal.get("runway_r")})
