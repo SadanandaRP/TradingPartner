@@ -215,6 +215,41 @@ def paper_trade_monitor():
           'connected':stream_connected,'recovery_required':bool(stream_state.get("recovery_required")),
           'live_orders_enabled':False}}
  
+@router.get('/paper/candles')
+def paper_candle_monitor():
+ """Return cached FYERS WebSocket candles without making any REST requests."""
+ from services.fyers_data_socket import candle_snapshot, snapshot as socket_snapshot
+ state=socket_snapshot()
+ connected=bool(state.get("connected") and not state.get("recovery_required"))
+ rows={}
+ for p in positions():
+  if p.get("status")!="OPEN":
+   continue
+  try:
+   symbol=canonical_symbol(p["symbol"])
+   candles=candle_snapshot(symbol,1,completed_only=False)[-120:]
+  except (KeyError,TypeError,ValueError):
+   symbol=None
+   candles=[]
+  health=(state.get("symbol_health") or {}).get(symbol or "",{})
+  rows[p["position_id"]]={
+   "candles":[{
+    "timestamp":int(bar["timestamp"]),
+    "open":float(bar["open"]),"high":float(bar["high"]),
+    "low":float(bar["low"]),"close":float(bar["close"]),
+    "volume":float(bar.get("volume") or 0),
+    "complete":bool(bar.get("complete")),
+    "volume_baseline_valid":bool(bar.get("volume_baseline_valid")),
+   } for bar in candles],
+   "status":"LIVE" if connected and health.get("quote_fresh") else
+            "STALE" if candles else
+            "RECOVERING" if state.get("recovery_required") else "WAITING",
+   "last_tick_age_seconds":health.get("last_trade_age_seconds"),
+  }
+ return {"source":"FYERS_WEBSOCKET","interval":"1m","data_access":"LOCAL_SOCKET_CACHE",
+         "connected":connected,"live_orders_enabled":False,"positions":rows}
+
+
 @router.get('/analytics')
 def strategy_analytics():
     """Explain realized outcomes using persisted strategy-entry and exit journal events."""
