@@ -17,6 +17,8 @@ def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
         stream._quotes.clear()
         stream._candles.clear()
         stream._last_day_volume.clear()
+        stream._last_volume_date.clear()
+        stream._last_trade_timestamp.clear()
         stream._state["messages_received"] = 0
 
     first = {
@@ -41,6 +43,17 @@ def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
     assert bars[0]["high"] == 100.2
     assert bars[0]["close"] == 100.2
     assert bars[0]["volume"] == 200
+
+    fifteen = stream.candle_snapshot("NSE:RELIANCE-EQ", 15, completed_only=False)
+    assert len(fifteen) == 1
+    assert fifteen[0]["open"] == 100.0
+    assert fifteen[0]["close"] == 100.2
+    assert fifteen[0]["volume"] == 200
+
+    # Delayed exchange updates must not roll the latest quote or candles back.
+    stale = {**second, "ltp": 99.0, "last_traded_time": stamp + 30, "vol_traded_today": 1100}
+    assert stream.handle_message(stale) is False
+    assert stream.quote_snapshot("NSE:RELIANCE-EQ")["ltp"] == 100.2
 
 
 def test_unknown_or_malformed_socket_messages_are_ignored():
@@ -93,3 +106,21 @@ def test_rest_rate_limit_applies_retry_after_backoff(monkeypatch):
         md.assert_fyers_rest_available()
     with md._REST_COOLDOWN_LOCK:
         md._REST_COOLDOWN_UNTIL = 0.0
+
+
+def test_index_symbols_are_aggregated_too(monkeypatch):
+    stamp = int(datetime(2026, 12, 4, 9, 15, 10, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 1)
+    with stream._LOCK:
+        stream._quotes.clear()
+        stream._candles.clear()
+        stream._last_day_volume.clear()
+        stream._last_volume_date.clear()
+        stream._last_trade_timestamp.clear()
+    message = {
+        "type": "if", "symbol": "NSE:NIFTY50-INDEX", "ltp": 26000,
+        "last_traded_time": stamp, "vol_traded_today": 100,
+    }
+    assert stream.handle_message(message) is True
+    assert len(stream.candle_snapshot("NSE:NIFTY50-INDEX", 5, completed_only=False)) == 1
+    assert len(stream.candle_snapshot("NSE:NIFTY50-INDEX", 15, completed_only=False)) == 1
