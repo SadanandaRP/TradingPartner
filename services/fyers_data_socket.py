@@ -311,10 +311,13 @@ def _on_message(message):
 
 def _on_error(message):
     # Never log provider payloads; they may contain sensitive connection details.
+    if _stopping.is_set():
+        return
     _logger.warning("FYERS Data Socket reported an error (%s).", type(message).__name__)
     with _LOCK:
-        _state.update(status="DEGRADED", connected=False, recovery_required=True,
-                      reconnect_gap_detected=True, last_error=type(message).__name__)
+        if not _stopping.is_set():
+            _state.update(status="DEGRADED", connected=False, recovery_required=True,
+                          reconnect_gap_detected=True, last_error=type(message).__name__)
 
 
 def _on_close(message):
@@ -342,7 +345,18 @@ def start_fyers_data_socket():
         from fyers_apiv3.FyersWebsocket import data_ws
 
         def on_connect():
+            if _stopping.is_set():
+                # A connect callback can race with shutdown. Re-issue close
+                # after the SDK reports the connection is actually established.
+                threading.Thread(
+                    target=socket.close_connection,
+                    name="TradingPartnerFyersLateSocketCloser",
+                    daemon=True,
+                ).start()
+                return
             with _LOCK:
+                if _stopping.is_set():
+                    return
                 _state.update(status="BOOTSTRAPPING", connected=True, recovery_required=True,
                               last_error=None)
             socket.subscribe(symbols=list(_SYMBOLS), data_type="SymbolUpdate")
