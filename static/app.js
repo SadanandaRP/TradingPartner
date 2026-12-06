@@ -41,9 +41,9 @@ function isTestDemoPosition(p){return /^(TEST|DEMO)[-_]/i.test(String(p.symbol||
 function renderPositions(ps){
  const open=(ps||[]).filter(p=>p.status==='OPEN').length;
  const maxSlots=4; // Owner-approved experimental paper capacity.
- $('#portfolio-open').textContent=open;
- $('#slot-text').textContent=open+' / '+maxSlots+' slots';
- $('#slot-meter').style.width=Math.min(100,open/maxSlots*100)+'%';
+ const slotText=$('#slot-text'),slotMeter=$('#slot-meter');
+ if(slotText)slotText.textContent=open+' / '+maxSlots+' positions';
+ if(slotMeter)slotMeter.style.width=Math.min(100,open/maxSlots*100)+'%';
 }
 function renderTradeMonitor(items,source='FYERS',unavailable=[]){
  const host=$('#trade-charts'),summary=$('#trade-monitor-summary');
@@ -279,7 +279,7 @@ function renderGoldSnapshot(g,d,gatesData){
  const h=d.health||{},dq=d.data_quality||{},j=d.journal||{},risk=g.risk||{};
  const cards=[
   ['FYERS data',dq.source==='FYERS'&&dq.status==='OK'?'HEALTHY':dq.source==='DISCONNECTED'?'DISCONNECTED':'DEGRADED',(dq.valid_two_sided_quotes??0)+' / '+(dq.symbols_expected??0)+' valid quotes'],
-  ['Clock',h.clock_sync_status||'NOT VERIFIED','Time synchronization'],
+  ['Clock',h.clock_sync_status==='VALID'?'VALID · '+Number(h.clock_health?.max_absolute_offset_ms??0).toFixed(1)+' ms':(h.clock_sync_status||'NOT VERIFIED'),h.clock_health?.inter_source_skew_ms==null?'Dual-source NTP verification · 50 ms limit':'Max offset · '+Number(h.clock_health.max_absolute_offset_ms??0).toFixed(1)+' ms · source skew '+Number(h.clock_health.inter_source_skew_ms).toFixed(1)+' ms'],
   ['Journal',j.valid?'VALID':'INVALID',(j.checked??0)+' events checked'],
   ['Entry control',g.kill_switch==='ON'?'FROZEN':'DISABLED','Paper-only · live orders hard-disabled']
  ];
