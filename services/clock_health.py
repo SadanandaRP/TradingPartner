@@ -16,11 +16,9 @@ import threading
 import time
 
 NTP_EPOCH_DELTA = 2208988800
-# Selected from repeated live-network measurements: Windows and Meta/Facebook
-# were the only two independent operators consistently below the strict 50 ms
-# measurement-uncertainty limit on the deployment network. Facebook documents
-# leap smearing; retain the strict offset/skew/uncertainty checks below.
-NTP_SERVERS = ("time.windows.com", "time.facebook.com")
+# Use independent NTP operators. Both providers must pass the same strict
+# offset, inter-source skew and measurement-uncertainty checks below.
+NTP_SERVERS = ("time.windows.com", "time.google.com")
 MAX_OFFSET_SECONDS = 0.050
 MAX_INTER_SOURCE_SKEW_SECONDS = 0.050
 MAX_ROUND_TRIP_SECONDS = 1.0
