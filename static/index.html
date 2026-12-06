@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="TradingPartner paper-trading dashboard for read-only FYERS market data, portfolio monitoring, risk controls and audit evidence."><meta name="theme-color" content="#080d14">
 <title>TradingPartner | Paper Trading</title>
-<link rel="stylesheet" href="/static/styles.css?v=20261206-priority-layout-1">
+<link rel="stylesheet" href="/static/styles.css?v=20261206-enterprise-priority-2">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to dashboard</a>
@@ -27,11 +27,10 @@
   <div class="sidebar-foot"><span class="avatar">OP</span><span>Local operator<small>Restricted session</small></span></div>
 </aside>
 <main id="main-content">
-<header class="topbar"><div><div class="eyebrow">YOUR TRADING WORKSPACE</div><h1>Dashboard</h1><p>Live paper positions, market opportunities and account safety at a glance.</p></div><div class="top-actions"><span class="clock-label">NSE · INDIA</span><button id="kill" class="danger" type="button" aria-label="Freeze new paper-trading entries">Freeze new entries</button></div></header>
-<div class="environment-banner"><div><b>Paper trading environment</b><p>This workspace uses FYERS market data for simulated trades. No orders are sent to the exchange.</p></div><span class="status-chip">SIMULATION ONLY</span></div>
+<header class="topbar enterprise-topbar"><div class="topbar-title"><div class="eyebrow">TRADINGPARTNER · PAPER DESK</div><h1>Dashboard</h1></div><div class="top-statusbar" aria-label="Live trading environment status"><span class="top-status-pill neutral">NSE · INDIA</span><span class="top-status-pill safe">SIMULATION ONLY</span><span class="top-status-pill" id="top-fyers" title="FYERS read-only market data status">FYERS · CHECKING</span><span class="top-status-pill" id="top-clock" title="Clock synchronization verification">CLOCK · CHECKING</span><button id="kill" class="danger" type="button" aria-label="Freeze new paper-trading entries">Freeze new entries</button></div></header>
 
 <section id="overview" class="section dashboard-home">
-  <div class="section-heading"><div><div class="eyebrow">PERFORMANCE</div><h2>Account summary</h2><p class="muted">Your paper account at a glance.</p></div><span class="subtle">INR · Starting capital ₹5,000</span></div>
+  <div class="section-heading"><div><div class="eyebrow">PERFORMANCE</div><h2>Account summary</h2></div><span class="subtle">INR · Starting capital ₹5,000</span></div>
   <div class="kpi-grid dashboard-kpis">
     <article class="kpi primary"><div class="kpi-top"><span>Paper balance</span><span class="kpi-icon">₹</span></div><strong id="paper-balance">₹5,000.00</strong><small>Starting capital + realized net P&amp;L</small></article>
     <article class="kpi"><div class="kpi-top"><span>Realized net P&amp;L</span><span class="kpi-icon">↗</span></div><strong id="paper-net">₹0.00</strong><small>Closed trades, after recorded costs</small></article>
@@ -39,7 +38,7 @@
     <article class="kpi"><div class="kpi-top"><span>Closed trades</span><span class="kpi-icon">✓</span></div><strong id="closed-trades">0</strong><small>Completed paper positions</small></article>
   </div>
   <div class="dashboard-block">
-    <div class="section-heading compact-heading"><div><div class="eyebrow">SERVICE STATUS</div><h2>Connection overview</h2></div><span class="subtle">Auto-updates every 30 seconds</span></div>
+    <div class="section-heading compact-heading"><div><div class="eyebrow">SERVICE STATUS</div><h2>Connection overview</h2></div></div>
     <div id="gold-status" class="gold-status-grid" aria-live="polite"><div class="gold-status-card"><span>FYERS data</span><b>Loading…</b></div><div class="gold-status-card"><span>Clock</span><b>Loading…</b></div><div class="gold-status-card"><span>Journal</span><b>Loading…</b></div><div class="gold-status-card"><span>Entry control</span><b>Loading…</b></div></div>
   </div>
   <div class="dashboard-main-grid priority-grid">
