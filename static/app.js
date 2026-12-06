@@ -276,13 +276,14 @@ async function runOpportunityScan(){
  btn.disabled=true;btn.textContent='Scanning FYERS…';summary.textContent='Requesting current FYERS quotes and completed historical candles. No order or paper position will be created.';
  try{
   const r=await api('/strategy/scan/research',{method:'POST'});
-  const signals=r.signals||[];
+  const signals=(r.signals||[]).filter(x=>x.status==='SIGNAL')
+   .sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
   const regime=r.market_regime?.regime||'NOT AVAILABLE';
-  summary.textContent='Status: '+(r.status||'UNKNOWN')+' · Regime: '+regime+' · Ranked universe: '+(r.universe_ranked??0)+' / '+(r.universe_requested??0)+' · Persisted decisions: '+(r.audit_persistence?.persisted_decisions??0)+' · Entry authorized: NO · '+(r.reason||r.warning||'Research-only scanner output.');
+  summary.textContent='Scan: '+(r.status||'UNKNOWN')+' · Regime: '+regime+' · Valid opportunities: '+signals.length+' · Universe evaluated: '+(r.universe_ranked??0)+' / '+(r.universe_requested??0)+' · All decisions audited: '+(r.audit_persistence?.persisted_decisions??0)+' · Entry authorized: NO';
   host.innerHTML=signals.length?signals.map(x=>{
    const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');
-   return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip '+(x.status==='SIGNAL'?'':'amber')+'">'+esc(x.status||'—')+'</span></td><td>'+esc(x.side||'—')+'</td><td>'+ (x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'No additional explanation recorded')+'</td></tr>';
-  }).join(''):'<tr><td colspan="5">No candidate signals returned. Scanner status: '+esc(r.status||'UNKNOWN')+(r.reason?' · '+esc(r.reason):'')+'</td></tr>';
+   return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip">'+esc(x.status)+'</span></td><td>'+esc(x.side||'—')+'</td><td>'+ (x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'Strategy validation passed')+'</td></tr>';
+  }).join(''):'<tr><td colspan="5">No validated opportunities in the latest scan. '+esc(r.reason||'Rejected and blocked symbols remain available in the audit journal.')+'</td></tr>';
   await loadAnalytics();
  }catch(e){summary.textContent='Scan unavailable: '+e.message;host.innerHTML='<tr><td colspan="5">No scan results. Check FYERS connection, market session and scanner prerequisites.</td></tr>'}
  finally{btn.disabled=false;btn.textContent='Run FYERS scan'}
