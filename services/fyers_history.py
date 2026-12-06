@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import threading,time
 from services.fyers_connection import get_fyers_client
 from services.market_data import (MarketDataUnavailable, canonical_symbol,
-    assert_fyers_rest_available, record_fyers_rate_limit)
+    assert_fyers_rest_available, record_fyers_rate_limit, _wait_for_depth_rate_slot)
 from core.time_utils import normalize_epoch_seconds,epoch_ist_date
 
 _CACHE={}
@@ -34,6 +34,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     payload={"symbol":canonical_symbol(symbol),"resolution":resolution,"date_format":"1",
       "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
     assert_fyers_rest_available()
+    _wait_for_depth_rate_slot()
     try:response=client.history(payload)
     except Exception as exc:
         record_fyers_rate_limit({"message": str(exc)})
