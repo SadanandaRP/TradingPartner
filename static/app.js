@@ -405,39 +405,21 @@ async function loadAutomaticResearchStatus(){
 }
 
 function initWorkspaceTabs(){
- const overview=document.querySelector('#overview'),safeguards=overview?.querySelector('.dashboard-block');
- const riskGrid=overview?.querySelector('.dashboard-main-grid'),operations=document.querySelector('#operations');
- if(safeguards){safeguards.classList.add('safeguards-panel');if(riskGrid)safeguards.appendChild(riskGrid);if(operations)safeguards.appendChild(operations);}
- const tabs=[...document.querySelectorAll('.workspace-tab')];
- const sidebarLinks=[...document.querySelectorAll('.sidebar nav a')];
- const groups={live:['#overview','#live-monitor','#markets','.opportunity-card','#portfolio'],analytics:['#analytics'],ops:['#overview','#portfolio','#operations','#release','#audit','footer']};
- const apply=key=>{
-  document.body.dataset.workspace=key;
-  tabs.forEach(t=>{const active=t.dataset.tab===key;t.classList.toggle('active',active);t.setAttribute('aria-selected',String(active));});
-  document.querySelectorAll('main>.section,main>.dashboard-block,main>footer').forEach(el=>{
-   const id=el.id?'#'+el.id:el.classList.contains('opportunity-card')?'.opportunity-card':el.tagName==='FOOTER'?'footer':null;
-   if(id)el.hidden=!(groups[key]||[]).includes(id);
-  });
-  const kpis=document.querySelector('#overview .dashboard-kpis'),heading=document.querySelector('#overview>.section-heading');
-  if(kpis)kpis.hidden=key==='ops';if(heading)heading.hidden=key==='ops';
-  const opsDetails=document.querySelector('#overview #operations');if(opsDetails)opsDetails.hidden=key!=='ops';
-  const portfolioCards=document.querySelectorAll('#portfolio>article');
-  if(portfolioCards[0])portfolioCards[0].hidden=key==='ops';
-  if(portfolioCards[1])portfolioCards[1].hidden=key==='live';
- };
- const sectionWorkspace={overview:'live',markets:'live',portfolio:'live','live-monitor':'live',analytics:'analytics',operations:'ops',release:'ops',audit:'ops'};
- tabs.forEach(t=>t.addEventListener('click',()=>apply(t.dataset.tab)));
- sidebarLinks.forEach(link=>link.addEventListener('click',event=>{
-  const targetId=(link.getAttribute('href')||'').slice(1);
-  if(!targetId)return;
-  const key=sectionWorkspace[targetId]||'live';
-  apply(key);
-  const target=document.getElementById(targetId);
-  if(target){event.preventDefault();requestAnimationFrame(()=>target.scrollIntoView({behavior:'smooth',block:'start'}));}
-  sidebarLinks.forEach(item=>item.classList.toggle('active',item===link));
+ const links=[...document.querySelectorAll('.sidebar nav a')];
+ const sections=links.map(link=>({link,target:document.querySelector(link.getAttribute('href'))})).filter(x=>x.target);
+ const activate=link=>links.forEach(item=>item.classList.toggle('active',item===link));
+ links.forEach(link=>link.addEventListener('click',event=>{
+  const target=document.querySelector(link.getAttribute('href'));
+  if(!target)return;
+  event.preventDefault();
+  activate(link);
+  target.scrollIntoView({behavior:'smooth',block:'start'});
+  history.replaceState(null,'',link.getAttribute('href'));
  }));
- apply('live');
- sidebarLinks[0]?.classList.add('active');
+ if(sections.length){
+  const initial=sections.find(x=>x.target.id==='live-monitor')||sections[0];
+  activate(initial.link);
+ }
 }
 initWorkspaceTabs();
 const refreshButton=$('#refresh-dashboard');
