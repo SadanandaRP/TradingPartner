@@ -27,3 +27,20 @@ def test_dashboard_kill_switch_rolls_back_if_journal_append_fails(tmp_path,monke
         row=db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
         assert row is None or row["value"]!="ON"
         assert db.execute("SELECT COUNT(*) FROM journal WHERE event_type='OPERATOR_KILL_SWITCH'").fetchone()[0]==0
+
+
+def test_healthz_exposes_safe_worker_diagnostics_without_tokens():
+    import app as application
+
+    result = application.healthz()
+    assert result["paper_only"] is True
+    assert result["live_orders_enabled"] is False
+    assert set(result["workers"]) == {
+        "paper_guardian", "research_scanner", "fyers_read_only_socket"
+    }
+    assert result["workers"]["paper_guardian"]["live_orders_enabled"] is False
+    assert result["workers"]["research_scanner"]["live_orders_enabled"] is False
+    assert result["workers"]["fyers_read_only_socket"]["live_orders_enabled"] is False
+    serialized = str(result).lower()
+    assert "access_token" not in serialized
+    assert "app_secret" not in serialized
