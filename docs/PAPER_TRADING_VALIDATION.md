@@ -27,6 +27,22 @@ not prove a profitable strategy or successful live-market operation.
 | 5. Fills and costs | Directional bid/ask fill logic and cost-sensitive peak-R calculation | Reconcile each simulated fill against executable side of quote, quantity/depth, tick size, spread, slippage and current statutory charges. Do not treat configured cost estimates as verified exchange charges. |
 | 6. Paper results | Net-P&L accounting and exclusion of TEST/DEMO rows | Persist every signal, rejection, fill, modification and exit. Produce daily/monthly reports from closed strategy-managed trades only, with costs and drawdown. |
 
+## Current entry-authorization boundary
+
+The central entry authority currently forces the verified risk-model state to
+`INSUFFICIENT_DATA`. It does not trust a caller-supplied `VALID` label.
+Consequently, new strategy-managed paper entries remain blocked until a
+calibrated FHS model or independently reviewed Phase-1 fallback is connected
+to a trusted evidence registry and the authority is explicitly tested against
+that evidence. This is an intentional fail-closed control, not a defect to
+work around by changing a status string or weakening the gate.
+
+The automatic scanner can continue collecting FYERS research signals and
+recording per-symbol rejection reasons while this gate is closed. A scan or a
+valid signal is not the same as an authorized paper entry. The dashboard must
+show zero entries when the risk authority rejects them; never manufacture
+paper fills to make the application appear operational.
+
 ## Required paper-trading record
 
 For every candidate/trade, retain:
