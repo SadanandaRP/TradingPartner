@@ -194,7 +194,6 @@ function renderHealth(h){
  });
  $('#health-detail').innerHTML=rows.join('')||'<p class="muted">Service checks are available in the status cards above.</p>';
 }
-async function loadGates(){const r=await api('/release-gates');$('#gates').innerHTML=r.gates.map(g=>'<div class="gate"><span>'+esc(String(g.gate).padStart(2,'0'))+' · '+esc(g.name)+'</span><b>'+esc(g.status)+'</b></div>').join('')}
 function updateTerminalState(state,detail){
  const host=$('#snapshot-state'),stamp=$('#snapshot-time'),session=$('#session-label');
  if(host){host.textContent=detail||state;host.dataset.state=state.toLowerCase().replaceAll(' ','-');}
@@ -263,15 +262,15 @@ async function load(dashboardData=null){
   const regime=d.regime||{};
   $('#regime').textContent=regime.regime||'UNKNOWN';
   $('#regime-reason').textContent=humanizeStatus(regime.reason||'Market context unavailable');
-  await Promise.all([loadGates(),loadAnalytics()]);
+  await loadAnalytics();
   updateTerminalState('ready','Dashboard data received · FYERS values remain subject to freshness checks');
  }catch(e){
   updateTerminalState('error','Dashboard data is temporarily unavailable');
   const message='Dashboard data is temporarily unavailable. Please refresh shortly.';
   const host=$('#quotes');
-  if(host&&!dashboardSnapshotCache)host.innerHTML='<tr data-market-row="true"><td colspan="7">'+message+'</td></tr>';
+  if(host&&!dashboardSnapshotCache)host.innerHTML='<tr data-market-row="true"><td colspan="7">Market data temporarily unavailable</td></tr>';
   const riskHost=$('#risk-posture');if(riskHost&&!dashboardSnapshotCache)riskHost.innerHTML='<p class="muted">'+message+'</p>';
-  $('#gold-alerts').innerHTML='<div class="dashboard-alert warning"><b>WARNING</b><span>Core dashboard data could not be loaded</span><small>'+message+'</small></div>';
+  $('#gold-alerts').innerHTML='<div class="dashboard-alert warning"><b>UNAVAILABLE</b><span>Dashboard data could not be loaded</span></div>';
   toast('Dashboard data unavailable. Please try refreshing.');
  }
 }
@@ -322,7 +321,7 @@ async function loadFyers(){
 function humanizeStatus(value){const raw=String(value??'').trim();if(!raw)return 'Not reported';const known={INSUFFICIENT_DATA:'Insufficient Data',NOT_APPROVED:'Not Approved',MARKET_CONTEXT_UNAVAILABLE:'Context Unavailable',NOT_EVIDENCED:'Not Evidenced',FAIL_CLOSED:'Fail-Closed',FAIL_CLOSED_MODE:'Fail-Closed',ESTIMATED_FROM_PAPER_LEDGER:'Estimated from Ledger',PAPER_SIMULATOR_ONLY:'Simulation Only'};return known[raw.toUpperCase()]||raw.toLowerCase().split('_').map(w=>w? w[0].toUpperCase()+w.slice(1):w).join(' ')}
 function riskBar(label,used,limit,remaining){const u=Number(used),l=Number(limit),r=Number(remaining);if(!Number.isFinite(u)||!Number.isFinite(l)||l<=0||!Number.isFinite(r))return '<div class="risk-visual unavailable"><div><b>'+esc(label)+'</b><span>Unavailable · source data incomplete</span></div></div>';const pct=Math.max(0,Math.min(100,u/l*100)),tone=pct>=80?'danger':pct>=50?'warning':'safe';return '<div class="risk-visual"><div class="risk-visual-head"><b>'+esc(label)+'</b><strong>'+money(r)+' remaining</strong></div><div class="risk-track" role="img" aria-label="'+esc(label)+' '+fmt(pct)+' percent used"><span class="'+tone+'" style="width:'+pct.toFixed(1)+'%"></span></div><div class="risk-visual-foot"><span>'+money(u)+' used</span><span>'+money(l)+' limit · '+fmt(pct)+'%</span></div></div>'}
 function statusTone(value){const s=String(value??'').toUpperCase();if(['VALID','OK','CONNECTED','HEALTHY','ON','PASS','PAPER_SIMULATOR_ONLY'].includes(s))return 'good';if(['INVALID','ERROR','FAILED','OFFLINE'].includes(s))return 'bad';return 'warn'}
-function renderGoldSnapshot(g,d,gatesData){
+function renderGoldSnapshot(g,d){
  const h=d.health||{},dq=d.data_quality||{},j=d.journal||{},risk=g.risk||{};
  const cards=[
   ['FYERS data',dq.source==='FYERS'&&dq.status==='OK'?'HEALTHY':dq.source==='DISCONNECTED'?'DISCONNECTED':'DEGRADED',(dq.valid_two_sided_quotes??0)+' / '+(dq.symbols_expected??0)+' valid quotes'],
@@ -349,27 +348,26 @@ function renderGoldSnapshot(g,d,gatesData){
  const trustedRisk=risk.risk_data_status!=='INSUFFICIENT_DATA';
  const riskVisuals=trustedRisk
   ?riskBar('Global risk budget',risk.active_stop_risk,risk.global_active_risk_limit,risk.global_risk_remaining)+riskBar('Daily loss budget',Math.max(0,-Number(risk.daily_realized_pnl)),risk.daily_loss_limit,risk.daily_loss_remaining)
-  :'<div class="risk-data-warning">Risk utilization visuals unavailable: '+esc((risk.risk_data_issues||[]).join(', ')||'ledger risk evidence is incomplete')+'</div>';
+  :'<div class="risk-data-warning">Risk metrics unavailable · insufficient ledger data</div>';
  $('#risk-posture').innerHTML=riskVisuals+metrics.map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b>'+esc(String(x[1]))+'</b></div>').join('')+
   '<p class="chart-footnote"><span class="info-tip" tabindex="0" aria-label="Risk budget methodology" data-tip="Risk budgets are estimates from the local execution ledger and configured limits. Missing or incomplete values are never displayed as zero and are not broker margin.">i</span> Ledger-estimated risk budgets</p>';
  const alerts=[];
- if(dq.status!=='OK')alerts.push(['WARNING','Market data needs attention','Live prices are delayed or incomplete. The system will retry automatically; new entries remain blocked.']);
- if(h.clock_sync_status!=='VALID'){const clock=h.clock_health||{},sources=Object.keys(clock.sources||{}),errors=Object.keys(clock.errors||{});let detail;if(sources.length<2&&errors.length)detail=(sources.length?'Secondary NTP source unreachable: ':'NTP sources unreachable: ')+errors.join(', ');else if(clock.reason==='NTP_SOURCES_DISAGREE')detail='NTP sources disagree by '+Number(clock.inter_source_skew_ms||0).toFixed(1)+' ms.';else if(clock.reason==='NTP_MEASUREMENT_UNCERTAINTY_EXCEEDS_50MS')detail='NTP measurement uncertainty exceeds the 50 ms verification limit.';else if(clock.reason==='NTP_OFFSET_EXCEEDS_50MS')detail='Measured local clock offset exceeds the 50 ms limit.';else detail='Clock verification is incomplete; secondary-source evidence is unavailable.';alerts.push(['WARNING','Clock synchronization degraded',detail]);}
- if(!j.valid)alerts.push(['CRITICAL','Journal integrity check failed','Do not treat the audit history as verified.']);
- if(g.kill_switch==='ON')alerts.push(['WARNING','New entries are frozen','The kill switch is active.']);
+ if(dq.status!=='OK')alerts.push(['WARNING','Market data delayed','New entries paused until quotes recover.']);
+ if(h.clock_sync_status!=='VALID'){const clock=h.clock_health||{},sources=Object.keys(clock.sources||{}),errors=Object.keys(clock.errors||{});let detail;if(sources.length<2&&errors.length)detail=(sources.length?'Secondary NTP source unreachable: ':'NTP sources unreachable: ')+errors.join(', ');else if(clock.reason==='NTP_SOURCES_DISAGREE')detail='NTP sources disagree by '+Number(clock.inter_source_skew_ms||0).toFixed(1)+' ms.';else if(clock.reason==='NTP_MEASUREMENT_UNCERTAINTY_EXCEEDS_50MS')detail='NTP measurement uncertainty exceeds the 50 ms verification limit.';else if(clock.reason==='NTP_OFFSET_EXCEEDS_50MS')detail='Measured local clock offset exceeds the 50 ms limit.';else detail='Clock verification is incomplete; secondary-source evidence is unavailable.';alerts.push(['WARNING','Clock check needed','Entry checks remain restricted until clock sync is verified.']);}
+ if(!j.valid)alerts.push(['CRITICAL','Journal check failed','Audit integrity could not be verified.']);
+ if(g.kill_switch==='ON')alerts.push(['WARNING','Entries frozen','The entry freeze is active.']);
 
- if(gatesData?.status!=='APPROVED')alerts.push(['INFO','Release is not approved','The application remains in restricted simulation mode.']);
  $('#gold-alerts').innerHTML=alerts.length?alerts.map(a=>'<div class="dashboard-alert '+a[0].toLowerCase()+'"><b>'+esc(a[0])+'</b><span>'+esc(a[1])+'</span><small>'+esc(a[2])+'</small></div>').join(''):'<div class="dashboard-clear">No current attention items from the available checks.</div>';
 }
 async function loadGoldDashboard(){
  try{
-  const [g,d,gd]=await Promise.all([api('/dashboard/gold'),fetchDashboardSnapshot(),api('/release-gates')]);
-  renderGoldSnapshot(g,d,gd);
+  const [g,d]=await Promise.all([api('/dashboard/gold'),fetchDashboardSnapshot()]);
+  renderGoldSnapshot(g,d);
  }catch(e){
   const message='Dashboard data is temporarily unavailable. Please refresh shortly.';
   $('#gold-status').innerHTML='<div class="gold-status-card"><span>Dashboard services</span><b class="bad">UNAVAILABLE</b><small>'+message+'</small></div>';
   $('#risk-posture').innerHTML='<p class="muted">'+message+'</p>';
-  $('#gold-alerts').innerHTML='<div class="dashboard-alert warning"><b>WARNING</b><span>Dashboard snapshot could not be loaded</span><small>'+message+'</small></div>';
+  $('#gold-alerts').innerHTML='<div class="dashboard-alert warning"><b>UNAVAILABLE</b><span>Dashboard data could not be loaded</span></div>';
  }
 }
 
