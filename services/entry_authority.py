@@ -98,14 +98,14 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
     )
     paper_release_passed = paper_release.get("valid") is True
     risk_model_passed = owner_experimental_paper or (portfolio_risk_passed and paper_release_passed)
-    verified_risk_status = "VALID" if risk_model_passed else (
+    verified_risk_status = "OWNER_APPROVED_EXPERIMENTAL_NOT_CALIBRATED" if owner_experimental_paper else ("VALID" if risk_model_passed else (
         "REQUIRES_REVIEW" if portfolio_risk_passed else "INSUFFICIENT_DATA"
-    )
+    ))
     risk_status_reason = (
-        None if risk_model_passed else
+        "OWNER_APPROVED_EXPERIMENTAL_NOT_CALIBRATED" if owner_experimental_paper else (None if risk_model_passed else
         ("INDEPENDENT_PAPER_RELEASE_APPROVAL_REQUIRED" if portfolio_risk_passed
          else ("RISK_MODEL_STATUS_NOT_BACKED_BY_VERIFIED_CALIBRATION"
-               if risk_model_status == "VALID" else "NO_VERIFIED_FHS_OR_PHASE_1_FALLBACK"))
+               if risk_model_status == "VALID" else "NO_VERIFIED_FHS_OR_PHASE_1_FALLBACK")))
     )
     gates={
         "market_data_source":{"status":"FYERS_READ_ONLY" if source_valid else "UNTRUSTED_OR_MISSING_SOURCE",
@@ -146,7 +146,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         "owner_experimental_mode":{"status":"ENABLED" if owner_experimental_paper else "DISABLED","passed":owner_experimental_paper,"reason":"Owner-authorized personal paper experiment; not a production-readiness approval." if owner_experimental_paper else "OWNER_EXPERIMENTAL_MODE_NOT_REQUESTED"},
     }
     failures=[name for name,gate in gates.items() if not gate["passed"]]
-    return {"authorized":not failures,"status":"AUTHORIZED_PHASE_1_PAPER" if not failures else "BLOCKED",
+    return {"authorized":not failures,"status":("OWNER_APPROVED_EXPERIMENTAL_PAPER" if owner_experimental_paper else "AUTHORIZED_PHASE_1_PAPER") if not failures else "BLOCKED",
         "gates":gates,"failed_gates":failures,"clock_health":clock,
         "risk_cap_pct":"0.10" if not failures and owner_experimental_paper else ("0.50" if not failures else "0"),
         "max_positions":1 if not failures and owner_experimental_paper else (2 if not failures else 0),
