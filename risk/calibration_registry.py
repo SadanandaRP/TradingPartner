@@ -61,9 +61,15 @@ def initialize(conn) -> None:
     CREATE TABLE IF NOT EXISTS risk_calibration_revocations (
       revocation_id TEXT PRIMARY KEY, evidence_id TEXT NOT NULL,
       revoked_by TEXT NOT NULL, revoked_at TEXT NOT NULL, reason TEXT NOT NULL,
+      signature_b64 TEXT, public_key_fingerprint TEXT,
       FOREIGN KEY(evidence_id) REFERENCES risk_calibration_evidence(evidence_id)
     );
     """)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(risk_calibration_revocations)")}
+    if "signature_b64" not in columns:
+        conn.execute("ALTER TABLE risk_calibration_revocations ADD COLUMN signature_b64 TEXT")
+    if "public_key_fingerprint" not in columns:
+        conn.execute("ALTER TABLE risk_calibration_revocations ADD COLUMN public_key_fingerprint TEXT")
 
 
 def _reviewer_keys() -> dict[str, bytes]:
@@ -145,13 +151,68 @@ def _validate_manifest(evidence: dict, evidence_root: str | Path) -> list[dict]:
     return checked
 
 
+
+
+def _validate_report_artifact(evidence: dict, evidence_root: str | Path) -> dict:
+    """Hash and recompute FHS outputs from the immutable validation report.
+
+    A caller-supplied PASS flag or precomputed VaR number is never treated as
+    proof. The report must carry the actual standardized residual and holdout
+    arrays so the application can reproduce the registered tail metrics.
+    """
+    root = Path(evidence_root).resolve(strict=True)
+    relative = evidence.get("validation_report_path")
+    if not isinstance(relative, str) or not relative or Path(relative).is_absolute():
+        raise ValueError("validation_report_path must be a relative path")
+    report_path = (root / relative).resolve(strict=True)
+    if root not in report_path.parents or not report_path.is_file():
+        raise ValueError("validation report must be a regular file inside evidence root")
+    raw = report_path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != evidence.get("validation_report_hash"):
+        raise ValueError("validation report hash mismatch")
+    try:
+        report = json.loads(raw.decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("validation report is not valid UTF-8 JSON") from exc
+    if not isinstance(report, dict) or report.get("schema_version") != 1:
+        raise ValueError("unsupported validation report schema")
+    bindings = {
+        "model_id": "model_id", "model_version": "model_version",
+        "strategy_version": "strategy_version", "configuration_hash": "configuration_hash",
+        "source_commit": "source_commit", "dataset_license_id": "dataset_license_id",
+    }
+    if any(report.get(field) != evidence.get(field) for field in bindings):
+        raise ValueError("validation report identity does not match evidence package")
+    residuals = report.get("standardized_residuals")
+    holdout = report.get("holdout")
+    if not isinstance(residuals, list) or not isinstance(holdout, dict):
+        raise ValueError("validation report must contain residuals and holdout arrays")
+    from risk.fhs_validation import fhs_tail_metrics, validate_fhs_holdout
+    metrics = fhs_tail_metrics(
+        residuals,
+        forecast_volatility_pct=report.get("forecast_volatility_pct"),
+        confidence="0.99", es_confidence="0.975",
+        minimum_observations=MIN_ALIGNED_SESSIONS,
+    )
+    diagnostics = validate_fhs_holdout(
+        residuals,
+        realized_returns_pct=holdout.get("realized_returns_pct", []),
+        forecast_volatility_pct=holdout.get("forecast_volatility_pct", []),
+        confidence="0.99",
+        minimum_training_observations=MIN_ALIGNED_SESSIONS,
+        minimum_holdout_observations=100,
+    )
+    return {"fhs_metrics": metrics, "holdout_diagnostics": diagnostics}
+
+
 def validate_evidence(evidence: dict, *, evidence_root: str | Path) -> dict:
     if not isinstance(evidence, dict) or evidence.get("schema_version") != SCHEMA_VERSION:
         raise ValueError("unsupported or missing evidence schema_version")
     required = ("model_id", "model_version", "strategy_version", "configuration_hash",
                 "source_commit", "dataset_license_id", "aligned_sessions",
                 "walk_forward_folds", "diagnostics", "calibrated_at", "expires_at",
-                "dataset_manifest", "validation_report_hash", "holdout_period",
+                "dataset_manifest", "validation_report_path", "validation_report_hash", "holdout_period",
                 "fhs_metrics", "holdout_diagnostics")
     missing = [key for key in required if evidence.get(key) is None]
     if missing:
@@ -186,26 +247,14 @@ def validate_evidence(evidence: dict, *, evidence_root: str | Path) -> dict:
     now = datetime.now(timezone.utc)
     if calibrated > now or expires <= calibrated or expires <= now:
         raise ValueError("calibration timestamps are invalid or evidence has expired")
-    fhs_metrics = evidence["fhs_metrics"]
-    holdout = evidence["holdout_diagnostics"]
-    if not isinstance(fhs_metrics, dict) or fhs_metrics.get("status") != "RESEARCH_ONLY":
-        raise ValueError("fhs_metrics must contain computed research-only FHS outputs")
-    if (isinstance(fhs_metrics.get("observations"), bool)
-            or not isinstance(fhs_metrics.get("observations"), int)
-            or fhs_metrics["observations"] < MIN_ALIGNED_SESSIONS
-            or fhs_metrics.get("confidence") != "0.99"
-            or fhs_metrics.get("es_confidence") != "0.975"):
-        raise ValueError("FHS outputs must use at least 1600 observations, VaR99 and ES97.5")
-    if not isinstance(holdout, dict) or holdout.get("status") != "REQUIRES_REVIEW":
-        raise ValueError("holdout diagnostics must be computed and marked REQUIRES_REVIEW")
-    training_count = holdout.get("training_observations")
-    holdout_count = holdout.get("holdout_observations")
-    if (isinstance(training_count, bool) or not isinstance(training_count, int)
-            or training_count < MIN_ALIGNED_SESSIONS
-            or isinstance(holdout_count, bool) or not isinstance(holdout_count, int)
-            or holdout_count < 100 or holdout.get("kupiec_95pct_pass") is not True):
-        raise ValueError("holdout must contain >=1600 training, >=100 holdout observations and passing Kupiec coverage")
     checked_manifest = _validate_manifest(evidence, evidence_root)
+    recomputed = _validate_report_artifact(evidence, evidence_root)
+    fhs_metrics = recomputed["fhs_metrics"]
+    holdout = recomputed["holdout_diagnostics"]
+    if fhs_metrics.get("status") != "RESEARCH_ONLY":
+        raise ValueError("validation report does not contain sufficient FHS training observations")
+    if holdout.get("status") != "REQUIRES_REVIEW" or holdout.get("kupiec_95pct_pass") is not True:
+        raise ValueError("validation report holdout coverage failed or requires further review")
     from services.portfolio_risk_engine import evaluate_fhs_risk_evidence
     risk_assessment = evaluate_fhs_risk_evidence(
         tail_metrics=evidence["fhs_metrics"],
@@ -215,6 +264,8 @@ def validate_evidence(evidence: dict, *, evidence_root: str | Path) -> dict:
         raise ValueError("FHS metrics do not pass frozen Phase-1 risk limits and holdout coverage")
     normalized = dict(evidence)
     normalized["dataset_manifest"] = checked_manifest
+    normalized["fhs_metrics"] = fhs_metrics
+    normalized["holdout_diagnostics"] = holdout
     normalized["portfolio_risk_assessment"] = risk_assessment
     return {"evidence": normalized, "evidence_hash": canonical_hash(normalized)}
 
@@ -279,6 +330,8 @@ def revoke_evidence(conn, *, evidence_id: str, revoked_by: str, reason: str,
     initialize(conn)
     if not revoked_by or not reason or not reason.strip():
         raise ValueError("revoked_by and a non-empty reason are required")
+    if conn.execute("SELECT 1 FROM risk_calibration_revocations WHERE evidence_id=?", (evidence_id,)).fetchone():
+        raise ValueError("evidence revocation is immutable and already exists")
     if conn.execute("SELECT 1 FROM risk_calibration_evidence WHERE evidence_id=?", (evidence_id,)).fetchone() is None:
         raise KeyError(evidence_id)
     _utc(revoked_at, "revoked_at")
@@ -287,8 +340,11 @@ def revoke_evidence(conn, *, evidence_id: str, revoked_by: str, reason: str,
     valid, fingerprint = _verify_signature(revoked_by, message, signature_b64)
     if not valid:
         raise ValueError(f"revocation rejected: {fingerprint}")
-    conn.execute("INSERT INTO risk_calibration_revocations VALUES(?,?,?,?,?)",
-                 (str(uuid.uuid4()), evidence_id, revoked_by, revoked_at, reason.strip()))
+    conn.execute("""INSERT INTO risk_calibration_revocations
+        (revocation_id,evidence_id,revoked_by,revoked_at,reason,signature_b64,public_key_fingerprint)
+        VALUES(?,?,?,?,?,?,?)""",
+        (str(uuid.uuid4()), evidence_id, revoked_by, revoked_at, reason.strip(),
+         signature_b64, fingerprint))
     return {"evidence_id": evidence_id, "status": "REVOKED",
             "reviewer_key_fingerprint": fingerprint, "new_entries_allowed": False}
 
@@ -301,13 +357,30 @@ def get_active_evidence(conn, *, evidence_root: str | Path | None = None,
              a.public_key_fingerprint
       FROM risk_calibration_evidence e
       JOIN risk_calibration_approvals a ON a.evidence_id=e.evidence_id
-      WHERE NOT EXISTS (SELECT 1 FROM risk_calibration_revocations r WHERE r.evidence_id=e.evidence_id)
       ORDER BY a.approved_at DESC LIMIT 1
     """).fetchone()
     if row is None:
         return {"status": "INSUFFICIENT_DATA", "valid": False, "reason": "NO_APPROVED_CALIBRATION_EVIDENCE"}
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     try:
+        revocations = conn.execute(
+            "SELECT revoked_by,revoked_at,reason,signature_b64,public_key_fingerprint "
+            "FROM risk_calibration_revocations WHERE evidence_id=? ORDER BY revoked_at",
+            (row["evidence_id"],),
+        ).fetchall()
+        for revocation in revocations:
+            _utc(revocation["revoked_at"], "revocation.revoked_at")
+            rev_message = revocation_message(
+                evidence_id=row["evidence_id"], reviewer_id=revocation["revoked_by"],
+                revoked_at=revocation["revoked_at"], reason=revocation["reason"],
+            )
+            rev_valid, rev_fingerprint = _verify_signature(
+                revocation["revoked_by"], rev_message, revocation["signature_b64"] or ""
+            )
+            if not rev_valid or rev_fingerprint != revocation["public_key_fingerprint"]:
+                raise ValueError("revocation signature or trusted key invalid")
+        if revocations:
+            return {"status": "REVOKED", "valid": False, "reason": "CALIBRATION_EVIDENCE_REVOKED"}
         evidence = json.loads(row["evidence_json"])
         if row["schema_version"] != SCHEMA_VERSION or canonical_hash(evidence) != row["evidence_hash"]:
             raise ValueError("stored evidence hash mismatch")
@@ -323,6 +396,10 @@ def get_active_evidence(conn, *, evidence_root: str | Path | None = None,
         if not evidence_root:
             raise ValueError("evidence root is not configured")
         _validate_manifest(evidence, evidence_root)
+        recomputed = _validate_report_artifact(evidence, evidence_root)
+        if (canonical_json(recomputed["fhs_metrics"]) != canonical_json(evidence.get("fhs_metrics"))
+                or canonical_json(recomputed["holdout_diagnostics"]) != canonical_json(evidence.get("holdout_diagnostics"))):
+            raise ValueError("stored FHS outputs do not match recomputed validation report")
     except Exception as exc:
         return {"status": "REQUIRES_REVIEW", "valid": False,
                 "reason": f"CALIBRATION_EVIDENCE_INVALID:{type(exc).__name__}"}
