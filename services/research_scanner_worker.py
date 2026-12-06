@@ -147,7 +147,7 @@ def _run():
                 _run_scan()
                 new_count = int(snapshot().get("scans_today", 0)) + 1
                 _set(scans_today=new_count)
-                _save_budget(date_key, new_count, time.time())
+                _save_budget(date_key, new_count, time.time(), snapshot().get("quota_paused_date") == date_key)
             else:
                 remaining = max(1, int(_INTERVAL - (time.monotonic() - last_scan_monotonic)))
                 _set(next_scan_at=(now.timestamp() + remaining))
