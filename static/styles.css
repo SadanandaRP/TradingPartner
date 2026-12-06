@@ -617,3 +617,117 @@ footer{color:#8292a4}
 .negative,.negative-text{color:#c34d58!important}
 .status-good{color:#16845d}.status-bad{color:#c34d58}.status-warn{color:#a66b16}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+
+
+/* TradingPartner Enterprise Dark Edition — 2026.12 */
+:root{
+ color-scheme:dark;
+ --bg:#080d14;--sidebar:#0b121c;--panel:#101a26;--panel2:#142131;--panel3:#192a3d;
+ --line:#29394b;--line2:#1c2a39;--text:#e8eef6;--muted:#91a0b2;--faint:#697b90;
+ --blue:#78aef0;--cyan:#62c4d0;--green:#53c99b;--red:#e87982;--amber:#d9ad68;
+ --mono:'IBM Plex Mono',Consolas,monospace;
+ font-family:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+ background:var(--bg);color:var(--text);
+}
+html{background:var(--bg);scroll-padding-top:24px}
+body{
+ background:linear-gradient(180deg,#0b121c 0,#080d14 340px);
+ color:var(--text);font-family:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+ font-size:13px;line-height:1.55;letter-spacing:0;
+}
+.sidebar{
+ background:#0a121d;border-right:1px solid #243346;box-shadow:8px 0 28px #0003;
+}
+.brand-mark{background:linear-gradient(145deg,#25496d,#172a40);border-color:#426181;box-shadow:0 5px 18px #0004}
+.brand b{font-family:'Manrope',sans-serif;font-weight:800;letter-spacing:.045em}
+.brand b span{color:#8db8e8}
+.brand small,.nav-label,.eyebrow{font-family:var(--mono);letter-spacing:.13em}
+.environment{background:#10251f;border-color:#285342;color:#8bd9b7}
+.sidebar nav a{color:#a4b2c2;border:1px solid transparent;transition:background .16s,border-color .16s,color .16s}
+.sidebar nav a:hover{background:#152436;border-color:#2a3d52;color:#f0f5fb}
+.sidebar nav a.active{background:linear-gradient(90deg,#1b3550,#142437);border-color:#2c4965;color:#f1f6fc;box-shadow:inset 2px 0 #83b5ed}
+.nav-icon{color:#91abc8}
+.sidebar-mode,.operator{border-color:#26374a}
+.sidebar-mode{background:#111d2b}
+.avatar{background:#1c344c;border-color:#385875;color:#d7e8fa}
+#main-content{max-width:1980px}
+.topbar{border-color:#263548}
+.topbar h1,.section-heading h2,.card-heading h3,.analytics-card-head b{
+ font-family:'Manrope','Inter',sans-serif;color:#edf3fa;letter-spacing:-.035em
+}
+.topbar h1{font-size:24px;font-weight:750}
+.eyebrow{color:#8da5bf}
+.market-tag,.top-status-pill,.status-chip{
+ background:#121f2d;border-color:#304257;color:#b4c3d3
+}
+.top-status-pill.safe{background:#10251f;border-color:#285342;color:#8bd9b7}
+.danger{background:#321e27;border-color:#70414b;color:#f0a4aa}
+.danger:hover{background:#45232d}
+.session-bar{border-color:#202f40}
+.refresh-button{background:#17283a;border-color:#344c66;color:#c5d8ec}
+.refresh-button:hover{background:#20364d}
+.section-heading h2{font-size:18px;font-weight:750}
+.kpi,.card,.section-card,.analytics-card{
+ background:#101a26;border:1px solid #29394b;box-shadow:0 8px 24px rgba(0,0,0,.16)
+}
+.kpi{border-radius:10px}
+.kpi-balance{background:linear-gradient(145deg,#172b40,#111e2c 78%);border-color:#38516b}
+.kpi strong{font-family:'Manrope','Inter',sans-serif;color:#f0f4f9;font-weight:750}
+.kpi-top{color:#b0bdcc}
+.kpi small,.subtle,.muted{color:#91a0b2}
+.kpi-symbol{background:#1a2a3b;border-color:#34485e;color:#b8cce2}
+.kpi-symbol.positive{color:var(--green)}
+.overview-grid{gap:13px}
+.health-card,.risk-card,.alerts-card{background:#111c29}
+.gold-status-card,.monitor-summary>div,.market-summary>div,.analytics-kpis>div,
+.health-grid>div,.gate-grid>div,.scanner-metrics span,.analytics-notice,
+.analytics-empty-state,.analytics-card,.integrity,.fyers-quote-summary{
+ background:#142130;border-color:#2b3d51;color:#b0bece
+}
+.gold-status-card span,.market-summary span,.market-summary small,
+.monitor-summary span,.analytics-kpis span{color:#91a2b5}
+.gold-status-card b,.market-summary b,.monitor-summary b,
+.analytics-kpis b,.risk-posture b,.risk-row b,.control-row b{color:#e2eaf3}
+.risk-posture>div,.risk-row,.control-row{border-color:#29394b;color:#a5b3c3}
+.dashboard-alerts p{background:#142130;border-color:#2b3d51;color:#b8c5d3}
+.dashboard-alerts .positive{background:#10251f;border-color:#285342;color:#8bd9b7}
+.dashboard-alerts .negative{background:#2b1b23;border-color:#69404a;color:#f0a0a7}
+.status-chip{background:#152334;border-color:#34485e}
+.status-chip.amber,.amber-text{color:#e3bd7e}
+.status-chip.red{background:#2b1b23;border-color:#69404a;color:#f0a0a7}
+.monitor-summary>div{background:#131f2d}
+.empty-monitor,.analytics-empty-state{background:#111d2a;border-color:#34485c;color:#9aaabd}
+.chart-timeframes{border-color:#2b3d51}
+.timeframe{background:#203b56;color:#c4ddf7}
+.chart-feed-label{color:#8194aa}
+.table-wrap{background:#0e1823;border-color:#2b3b4d}
+table{background:#0e1823}
+th{background:#162536;color:#91a5bb;border-color:#2b3b4d}
+td{color:#c0cbd8;border-color:#202f40}
+td:first-child{color:#e3ebf4}
+tbody tr:hover,tbody tr:hover td{background:#172637}
+.scanner-metrics span{color:#a5b5c6}
+.scanner-metrics b{color:#e2eaf3}
+.meter{background:#0b131d;border-color:#2c3d50}
+.meter span{background:linear-gradient(90deg,#5b91c8,#62c4d0)}
+.analytics-card-head span,.chart-panel,.analytics-table,.explain-list,.decision-list{color:#a1b0c1}
+.analytics-kpis b{font-family:'Manrope','Inter',sans-serif}
+.integrity strong{color:#62d1a5}
+.integrity span,.fyers-symbol-list{color:#a1b0c1}
+.stream-health-title{color:#c3ceda}
+.fyers-quote-summary{background:#142130;color:#9eafc1}
+.fyers-quote-summary b{color:#d9e4ef}
+.button{background:#315f89;border-color:#4779a5;color:#f4f8fc;box-shadow:none}
+.button:hover{background:#3a6e9d}
+.button.secondary{background:#17283a;border-color:#344b63;color:#c2d5e8}
+.button.secondary:hover{background:#20364c}
+hr,footer{border-color:#29394b}
+footer{color:#71849a}
+#toast{background:#1a2d41;border-color:#45617e;color:#edf4fb;box-shadow:0 12px 32px #0008}
+.info-tip{border-color:#4b6682;color:#a9c9ed}
+.positive,.positive-text,.status-good{color:#53c99b!important}
+.negative,.negative-text,.status-bad{color:#e87982!important}
+.status-warn{color:#d9ad68}
+button:focus-visible,a:focus-visible{outline:2px solid #8dbcf0;outline-offset:3px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
