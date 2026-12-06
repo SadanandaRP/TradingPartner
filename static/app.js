@@ -291,7 +291,10 @@ function renderAutomaticResearch(r){
  const stamp=r.last_scan_at?'Last scan: '+new Date(r.last_scan_at).toLocaleString('en-IN'):'No completed scan yet';
  const next=r.next_scan_at?' · Next scan target: '+new Date(Number(r.next_scan_at)*1000).toLocaleTimeString('en-IN'):'';
  const blockers=(r.last_paper_rejection_reasons||[]).slice(0,3).map(x=>(x.symbol||'')+': '+(x.reason||'ENTRY_REJECTED')).join(' | ');
- summary.textContent='Automatic scanner: '+status+' · '+stamp+next+' · Regime: '+(r.last_market_regime||'NOT AVAILABLE')+' · Valid opportunities: '+signals.length+' · Universe: '+(r.last_universe_ranked??0)+' / '+(r.last_universe_requested??0)+' · Audited decisions: '+(r.last_audit_persisted??0)+' · Auto paper entries opened: '+(r.last_paper_entries_opened??0)+' · Rejected: '+(r.last_paper_entries_rejected??0)+' · Entry authorized: NO'+(blockers?' · Blockers: '+blockers:'');
+ const cycle=r.last_scan_cycle_id?' · Cycle: '+r.last_scan_cycle_id.slice(0,8):'';
+ const duration=Number.isFinite(Number(r.last_scan_duration_seconds))?' · Duration: '+fmt(r.last_scan_duration_seconds)+'s':'';
+ const audit=' · Audit: '+(r.last_scan_audit_status||'NOT_RUN');
+ summary.textContent='Automatic scanner: '+status+' · '+stamp+next+cycle+duration+audit+' · Regime: '+(r.last_market_regime||'NOT AVAILABLE')+' · Valid opportunities: '+signals.length+' · Universe: '+(r.last_universe_ranked??0)+' / '+(r.last_universe_requested??0)+' · Audited decisions: '+(r.last_audit_persisted??0)+' · Auto paper entries opened: '+(r.last_paper_entries_opened??0)+' · Rejected: '+(r.last_paper_entries_rejected??0)+' · Entry authorized: NO'+(blockers?' · Blockers: '+blockers:'');
  host.innerHTML=signals.length?signals.map(x=>{const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip">SIGNAL</span></td><td>'+esc(x.side||'—')+'</td><td>'+(x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'Strategy validation passed')+'</td></tr>'}).join(''):'<tr><td colspan="5">No validated opportunities in the latest automatic scan. '+esc(r.last_reason||'Waiting for an eligible NSE session and healthy FYERS data.')+'</td></tr>';
 }
 let researchStatusInFlight=false;
