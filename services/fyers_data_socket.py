@@ -251,7 +251,10 @@ def stop_fyers_data_socket():
         socket, worker = _socket, _thread
         _socket = None
         _thread = None
-        _state.update(status="STOPPED", connected=False)
+        _quotes.clear()
+        _candles.clear()
+        _last_day_volume.clear()
+        _state.update(status="STOPPED", connected=False, symbols_seen=0)
     if socket is not None:
         try:
             socket.close_connection()
