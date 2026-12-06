@@ -163,7 +163,7 @@ def test_insufficient_sample_and_failed_diagnostic_are_rejected(registry):
 def test_manifest_rejects_path_traversal(registry):
     evidence = dict(registry["evidence"])
     evidence["dataset_manifest"] = [{"relative_path": "../outside.csv", "sha256": "0" * 64}]
-    with pytest.raises(ValueError, match="relative"):
+    with pytest.raises(ValueError, match="outside evidence root"):
         register_evidence(registry["conn"], evidence=evidence, submitted_by="author",
                           evidence_root=registry["root"])
 
