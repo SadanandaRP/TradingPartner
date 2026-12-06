@@ -111,7 +111,7 @@ async function loadTradeCandles(){
    if(p)current.set(id,{...p,chart_candles:candle.candles||[],chart_status:candle.status||'WAITING',chart_last_tick_age_seconds:candle.last_tick_age_seconds});
   });
   tradeMonitorPositions=[...current.values()].filter(p=>byId[p.position_id]);
-  if(tradeMonitorPositions.length)renderTradeMonitor(tradeMonitorPositions,tradeMonitorSource,tradeMonitorUnavailable);
+  renderTradeMonitor(tradeMonitorPositions,tradeMonitorSource,tradeMonitorUnavailable);
  }catch(e){
   // A transient chart-cache read must not affect paper positions or entry logic.
  }
