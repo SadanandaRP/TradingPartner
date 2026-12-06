@@ -130,7 +130,7 @@ def test_strategy_history_uses_validated_local_session_bars(monkeypatch):
     from datetime import timedelta
     from services import fyers_history as history
 
-    now = datetime(2026, 12, 4, 9, 40, tzinfo=IST)
+    now = datetime(2026, 12, 4, 9, 36, tzinfo=IST)
     previous = int((now - timedelta(days=1)).timestamp())
     current = int(datetime(2026, 12, 4, 9, 30, tzinfo=IST).timestamp())
     monkeypatch.setattr(history, "fetch_history", lambda *a, **k: [
