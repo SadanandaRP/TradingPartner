@@ -33,24 +33,25 @@ _state = {
 }
 _INTERVAL = 900
 _MAX_SCANS_PER_SESSION = 24
-_BUDGET_KEYS = ("automatic_research_scan_date", "automatic_research_scans_today", "automatic_research_last_scan_epoch")
+_BUDGET_KEYS = ("automatic_research_scan_date", "automatic_research_scans_today", "automatic_research_last_scan_epoch", "automatic_research_quota_paused")
 
 
 def _load_budget():
     from core.database import connect
     with connect() as db:
         rows = {r["key"]: r["value"] for r in db.execute(
-            "SELECT key, value FROM app_state WHERE key IN (?, ?, ?)", _BUDGET_KEYS
+            "SELECT key, value FROM app_state WHERE key IN (?, ?, ?, ?)", _BUDGET_KEYS
         ).fetchall()}
     return rows
 
 
-def _save_budget(day, count, last_epoch):
+def _save_budget(day, count, last_epoch, quota_paused=False):
     from core.database import connect
     with connect() as db:
         db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)", (_BUDGET_KEYS[0], str(day)))
         db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)", (_BUDGET_KEYS[1], str(count)))
         db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)", (_BUDGET_KEYS[2], str(last_epoch)))
+        db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)", (_BUDGET_KEYS[3], "1" if quota_paused else "0"))
 
 
 def snapshot() -> dict:
@@ -92,6 +93,7 @@ def _run_scan():
     if "5,000 requests/day" in detail or "5000 requests/day" in detail or "limit of 5,000" in detail or "Standard plan limit" in detail:
         _set(quota_paused_date=now.date().isoformat(),
              last_reason="FYERS daily API quota exhausted; automatic scans paused for the rest of this NSE date.")
+        _save_budget(now.date().isoformat(), int(snapshot().get("scans_today", 0)), time.time(), True)
         _logger.error("Automatic research scanner paused for the day after FYERS quota exhaustion.")
     _logger.info(
         "Automatic research scan completed status=%s signals=%s audited=%s",
@@ -105,7 +107,8 @@ def _run():
         today = datetime.now(_ist).date().isoformat()
         count = int(persisted.get(_BUDGET_KEYS[1], "0")) if persisted.get(_BUDGET_KEYS[0]) == today else 0
         last_epoch = float(persisted.get(_BUDGET_KEYS[2], "0")) if persisted.get(_BUDGET_KEYS[0]) == today else 0.0
-        _set(scan_date=today, scans_today=count)
+        quota_paused = persisted.get(_BUDGET_KEYS[3], "0") == "1" if persisted.get(_BUDGET_KEYS[0]) == today else False
+        _set(scan_date=today, scans_today=count, quota_paused_date=today if quota_paused else None)
         last_scan_monotonic = time.monotonic() - max(0.0, time.time() - last_epoch) if last_epoch else 0.0
     except Exception:
         _logger.exception("Could not restore automatic scanner daily budget; failing closed for this process.")
