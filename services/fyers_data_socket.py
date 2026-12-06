@@ -8,11 +8,10 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections import deque
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from services.market_data import WATCHLIST, MarketDataUnavailable
+from services.market_data import WATCHLIST
 
 _logger = logging.getLogger("tradingpartner.fyers_socket")
 _IST = ZoneInfo("Asia/Kolkata")
@@ -53,7 +52,7 @@ def _epoch(value):
         return None
 
 
-def _update_candles(symbol: str, price: float, volume_total: int, stamp: int):
+def _update_candles(symbol: str, price: float, volume_total: int, stamp: int, last_qty: int = 0):
     """Build 1m/5m OHLCV from exchange-time ticks; never synthesize missing bars."""
     local = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST)
     if local.weekday() >= 5 or not (local.hour > 9 or (local.hour == 9 and local.minute >= 15)):
@@ -62,7 +61,7 @@ def _update_candles(symbol: str, price: float, volume_total: int, stamp: int):
         return
     with _LOCK:
         previous_total = _last_day_volume.get(symbol)
-        delta_volume = max(0, volume_total - previous_total) if previous_total is not None else 0
+        delta_volume = max(0, volume_total - previous_total) if previous_total is not None else max(0, last_qty)
         _last_day_volume[symbol] = volume_total
     for minutes in (1, 5):
         interval = minutes * 60
@@ -123,10 +122,14 @@ def handle_message(message):
         "change": message.get("ch"), "change_pct": message.get("chp"),
         "source": "FYERS_DATA_SOCKET",
     }
+    try:
+        last_qty = max(0, int(message.get("last_traded_qty") or 0))
+    except (TypeError, ValueError, OverflowError):
+        last_qty = 0
     with _LOCK:
         _quotes[symbol] = snapshot
         if symbol in WATCHLIST.values():
-            _update_candles(symbol, ltp, volume, traded_at)
+            _update_candles(symbol, ltp, volume, traded_at, last_qty)
         _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()
         _state["messages_received"] += 1
         _state["symbols_seen"] = len(_quotes)
@@ -179,7 +182,7 @@ def _on_message(message):
     try:
         handle_message(message)
     except Exception:
-        _logger.exception("FYERS Data Socket message normalization failed")
+        _logger.error("FYERS Data Socket message normalization failed.")
 
 
 def _on_error(message):
@@ -228,7 +231,7 @@ def start_fyers_data_socket():
             except Exception as exc:
                 with _LOCK:
                     _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
-                _logger.exception("FYERS Data Socket connection failed.")
+                _logger.error("FYERS Data Socket connection failed (%s).", type(exc).__name__)
         worker = threading.Thread(target=run, name="TradingPartnerFyersDataSocket", daemon=True)
         with _LOCK:
             _socket = socket
@@ -238,7 +241,7 @@ def start_fyers_data_socket():
     except Exception as exc:
         with _LOCK:
             _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
-        _logger.exception("FYERS Data Socket initialization failed.")
+        _logger.error("FYERS Data Socket initialization failed (%s).", type(exc).__name__)
     return snapshot()
 
 
