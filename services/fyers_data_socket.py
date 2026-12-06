@@ -26,6 +26,7 @@ _last_day_volume: dict[str, int] = {}
 _last_volume_date: dict[str, str] = {}
 _last_trade_timestamp: dict[str, int] = {}
 _recovery_cancel = threading.Event()
+_stopping = threading.Event()
 _recovery_lock = threading.Lock()
 _state = {
     "status": "STOPPED", "connected": False, "started_at": None,
@@ -110,6 +111,8 @@ def _update_candles(symbol: str, price: float, volume_total: int, stamp: int, la
 
 def handle_message(message):
     """Normalize documented FYERS SymbolUpdate fields without logging payloads."""
+    if _stopping.is_set():
+        return False
     if not isinstance(message, dict) or message.get("type") not in {"sf", "if"}:
         return False
     symbol = message.get("symbol")
@@ -316,7 +319,10 @@ def _on_error(message):
 
 def _on_close(message):
     with _LOCK:
-        _state.update(status="DISCONNECTED", connected=False, reconnect_gap_detected=True, recovery_required=True)
+        if _stopping.is_set():
+            _state.update(status="STOPPED", connected=False, recovery_required=False)
+        else:
+            _state.update(status="DISCONNECTED", connected=False, reconnect_gap_detected=True, recovery_required=True)
     _logger.warning("FYERS Data Socket closed.")
 
 
@@ -354,11 +360,13 @@ def start_fyers_data_socket():
             try:
                 socket.connect()
             except Exception as exc:
-                with _LOCK:
-                    _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
-                _logger.error("FYERS Data Socket connection failed (%s).", type(exc).__name__)
+                if not _stopping.is_set():
+                    with _LOCK:
+                        _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
+                    _logger.error("FYERS Data Socket connection failed (%s).", type(exc).__name__)
         worker = threading.Thread(target=run, name="TradingPartnerFyersDataSocket", daemon=True)
         _recovery_cancel.clear()
+        _stopping.clear()
         with _LOCK:
             _socket = socket
             _thread = worker
@@ -372,9 +380,20 @@ def start_fyers_data_socket():
 
 
 def stop_fyers_data_socket():
+    """Stop the read-only socket without waiting on SDK, callback, or worker threads.
+
+    FYERS' SDK close_connection() and its connect worker can block indefinitely
+    on Windows. Shutdown therefore only signals cancellation, detaches daemon
+    threads, and dispatches SDK close on a daemon helper. No thread join or
+    unbounded lock acquisition is allowed on the application shutdown path.
+    """
     global _socket, _thread
+    _stopping.set()
     _recovery_cancel.set()
-    with _LOCK:
+
+    # Do not let a callback holding the data lock stall FastAPI shutdown.
+    acquired = _LOCK.acquire(timeout=0.05)
+    try:
         socket, worker = _socket, _thread
         _socket = None
         _thread = None
@@ -385,31 +404,22 @@ def stop_fyers_data_socket():
         _last_trade_timestamp.clear()
         _state.update(status="STOPPED", connected=False, symbols_seen=0,
                       reconnect_gap_detected=False, recovery_required=False)
-    # FYERS SDK close_connection() may block while its internal websocket
-    # thread is unwinding (observed on Windows/Python 3.14). Never execute the
-    # SDK close call on the FastAPI lifespan/shutdown thread.
+    finally:
+        if acquired:
+            _LOCK.release()
+
     if socket is not None:
         def request_socket_close():
             try:
                 socket.close_connection()
             except Exception:
                 _logger.warning("FYERS Data Socket close request failed.")
-        closer = threading.Thread(
+        threading.Thread(
             target=request_socket_close,
             name="TradingPartnerFyersSocketCloser",
             daemon=True,
-        )
-        closer.start()
-        closer.join(timeout=1.0)
-        if closer.is_alive():
-            _logger.warning(
-                "FYERS SDK close request is still running; allowing bounded process shutdown."
-            )
-    # The adapter's connect worker is daemonized. Give it a short opportunity
-    # to observe the close, but do not let an SDK-managed socket block exit.
+        ).start()
+
     if worker and worker.is_alive():
-        worker.join(timeout=1.0)
-        if worker.is_alive():
-            _logger.warning(
-                "FYERS Data Socket worker did not stop within 1 second; it remains daemonized."
-            )
+        _logger.info("FYERS Data Socket worker detached for bounded shutdown.")
+    return {"status": "STOPPED", "worker_detached": bool(worker and worker.is_alive())}
