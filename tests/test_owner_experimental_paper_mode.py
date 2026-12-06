@@ -37,7 +37,7 @@ def test_owner_experimental_mode_bypasses_only_calibration_and_release_gates(tmp
     assert result["authorized"] is True
     assert result["mode"] == "OWNER_APPROVED_EXPERIMENTAL_PAPER"
     assert result["risk_cap_pct"] == "0.10"
-    assert result["max_positions"] == 1
+    assert result["max_positions"] == 4
     assert result["gates"]["calibration_evidence"]["status"] == "BYPASSED_BY_OWNER_EXPERIMENTAL_MODE"
     assert result["gates"]["paper_release_approval"]["status"] == "BYPASSED_BY_OWNER_EXPERIMENTAL_MODE"
     assert result["live_orders_enabled"] is False
