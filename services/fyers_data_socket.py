@@ -270,6 +270,8 @@ def _recover_history_after_connect():
         # its missing interval must not be guessed. New bars become valid after
         # the cumulative-volume baseline is established by the first live tick.
         with _LOCK:
+            if not _state.get("connected") or _recovery_cancel.is_set():
+                return
             for symbol, quote in _quotes.items():
                 received = quote.get("received_at", 0)
                 traded_at = quote.get("last_trade_timestamp")
