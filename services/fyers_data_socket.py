@@ -280,7 +280,8 @@ def _on_error(message):
     # Never log provider payloads; they may contain sensitive connection details.
     _logger.warning("FYERS Data Socket reported an error (%s).", type(message).__name__)
     with _LOCK:
-        _state.update(status="DEGRADED", last_error=type(message).__name__)
+        _state.update(status="DEGRADED", connected=False, recovery_required=True,
+                      reconnect_gap_detected=True, last_error=type(message).__name__)
 
 
 def _on_close(message):
