@@ -247,11 +247,19 @@ def fyers_quotes(
     ):
         raise HTTPException(status_code=400, detail="Provide 1–25 NSE symbols, comma-separated.")
     try:
+        from services.market_data import assert_fyers_rest_available, record_fyers_rate_limit
+        assert_fyers_rest_available()
         result = client.quotes({"symbols": ",".join(requested)})
         if not isinstance(result, dict) or result.get("s") != "ok":
+            record_fyers_rate_limit(result)
             raise RuntimeError("FYERS quotes API returned an unsuccessful response")
         return {"source": "FYERS", "data_access": "READ_ONLY", "result": result}
     except Exception as exc:
+        try:
+            from services.market_data import record_fyers_rate_limit
+            record_fyers_rate_limit({"message": str(exc)})
+        except Exception:
+            pass
         with _lock:
             global _last_error
             _last_error = type(exc).__name__
