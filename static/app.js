@@ -38,12 +38,10 @@ function renderPerformance(p){if(!p)return;
 }
 function isTestDemoPosition(p){return /^(TEST|DEMO)[-_]/i.test(String(p.symbol||''))}
 function renderPositions(ps){
- const open=ps.filter(p=>p.status==='OPEN');
- const ordered=ps.slice().sort((a,b)=>String(b.closed_at||b.opened_at||'').localeCompare(String(a.closed_at||a.opened_at||'')));
- $('#portfolio-open').textContent=open.length;$('#slot-text').textContent=open.length+' / 2 slots';$('#slot-meter').style.width=Math.min(100,open.length/2*100)+'%';
- const rows=ordered.map(p=>'<tr><td>'+esc(p.position_id)+'</td><td>'+esc(p.symbol||'—')+'</td><td>'+esc(p.side)+'</td><td>'+esc(p.quantity)+'</td><td>'+fmt(p.entry_price)+'</td><td>'+fmt(p.stop_loss)+'</td><td>'+fmt(p.target_price)+'</td><td><span class="status-chip '+(p.status==='OPEN'?'amber':'')+'">'+esc(p.status)+'</span></td><td>'+esc(p.closed_at||'—')+'</td><td>'+(p.status==='OPEN'?'<button class="close" data-id="'+esc(p.position_id)+'">Square off</button>':'—')+'</td></tr>').join('');
- $('#positions-body').innerHTML=rows||'<tr><td colspan="10">No paper positions recorded yet.</td></tr>';
- document.querySelectorAll('.close').forEach(b=>b.onclick=async()=>{try{const r=await api('/paper/positions/'+encodeURIComponent(b.dataset.id)+'/close',{method:'POST'});toast('Paper position closed. Net P&L '+money(r.net_pnl));await load()}catch(e){toast(e.message)}})
+ const open=(ps||[]).filter(p=>p.status==='OPEN').length;
+ $('#portfolio-open').textContent=open;
+ $('#slot-text').textContent=open+' / 2 slots';
+ $('#slot-meter').style.width=Math.min(100,open/2*100)+'%';
 }
 function renderTradeMonitor(items,source='FYERS',unavailable=[]){
  const host=$('#trade-charts'),summary=$('#trade-monitor-summary');
@@ -52,7 +50,7 @@ function renderTradeMonitor(items,source='FYERS',unavailable=[]){
  summary.innerHTML='<div><span>Open trades</span><b>'+items.length+'</b></div><div><span>Unrealized net PnL</span><b class="'+(totalNet>=0?'positive':'negative')+'">'+money(totalNet)+'</b></div><div><span>Estimated exit costs</span><b>'+money(totalCosts)+'</b></div><div><span>Feed</span><b>'+esc(source)+'</b></div>';
  $('#monitor-source').textContent=source==='FYERS'?'FYERS · READ-ONLY':source+' · NO LIVE FEED';
  $('#monitor-updated').textContent='Updated '+new Date().toLocaleTimeString('en-IN');
- if(!items.length){host.innerHTML='<div class="empty-monitor">No open paper trades. Record a paper trade to see its price chart here.</div>';return}
+ if(!items.length){host.innerHTML='<div class="empty-monitor">No open paper positions. Validated opportunities will be simulated automatically when all entry gates pass.</div>';return}
  host.innerHTML=items.map(p=>{
   const points=tradeSeries.get(p.position_id)||[];
   const vals=[Number(p.entry_price),Number(p.stop_loss),Number(p.target_price),...points.map(x=>x.price)];
@@ -122,7 +120,7 @@ function renderAnalytics(d){
  $('#scan-decisions').innerHTML=decisions.length?decisions.slice(-20).reverse().map(x=>'<div class="decision-row"><b>'+esc(x.symbol||'—')+'</b><span>'+esc(x.status||'—')+(x.score?' · '+fmt(x.score)+' pts':'')+'</span><small>'+esc(x.reason||'NO_REASON_RECORDED')+(Object.keys(x.module_scores||{}).length?' · Module evidence: '+Object.entries(x.module_scores).map(([k,v])=>k+' '+fmt(v)).join(', '):'')+'</small></div>').join(''):'<p class="muted">No persisted scanner decisions yet. Run a manual strategy scan to populate this section.</p>';
  $('#analytics-trades-body').innerHTML=trades.length?trades.slice().reverse().map(t=>'<tr><td>'+esc(t.position_id)+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td><span class="'+(t.outcome==='WIN'?'positive':t.outcome==='LOSS'?'negative':'')+'">'+esc(t.outcome)+'</span></td><td class="'+(t.net_pnl>=0?'positive':'negative')+'">'+money(t.net_pnl)+'</td><td>'+esc(t.exit_reason)+'</td><td>'+(t.score===null?'—':fmt(t.score))+'</td><td>'+Object.keys(t.module_scores||{}).length+' modules</td></tr>').join(''):'<tr><td colspan="8">No strategy-attributed closed trades recorded yet.</td></tr>';
  const excluded=d.excluded_trades||[];
- $('#excluded-trades-body').innerHTML=excluded.length?excluded.slice().reverse().map(t=>'<tr><td>'+esc(t.position_id)+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.trade_class||'MANUAL / LEGACY')+'</td><td>'+esc(t.closed_at||'—')+'</td><td><span class="'+(t.outcome==='WIN'?'positive':t.outcome==='LOSS'?'negative':'')+'">'+esc(t.outcome)+'</span></td><td class="'+(t.net_pnl>=0?'positive':'negative')+'">'+money(t.net_pnl)+'</td><td>'+esc(t.exit_reason)+'</td></tr>').join(''):'<tr><td colspan="8">No excluded closed trades. All closed ledger records, including excluded records, are also listed in the Paper trading blotter.</td></tr>';
+ $('#excluded-trades-body').innerHTML=excluded.length?excluded.slice().reverse().map(t=>'<tr><td>'+esc(t.position_id)+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.trade_class||'MANUAL / LEGACY')+'</td><td>'+esc(t.closed_at||'—')+'</td><td><span class="'+(t.outcome==='WIN'?'positive':t.outcome==='LOSS'?'negative':'')+'">'+esc(t.outcome)+'</span></td><td class="'+(t.net_pnl>=0?'positive':'negative')+'">'+money(t.net_pnl)+'</td><td>'+esc(t.exit_reason)+'</td></tr>').join(''):'<tr><td colspan="8">No excluded closed trades. All closed ledger records remain available in the audit export.</td></tr>';
 }
 async function loadAnalytics(){try{renderAnalytics(await api('/analytics'))}catch(e){$('#analytics-notice').textContent='Analytics unavailable: '+e.message}}
 
@@ -165,8 +163,7 @@ function renderMarketWatch(d){
   if(cells[1]){const b=cells[1].querySelector('b'),s=cells[1].querySelector('small');if(b)b.textContent=source;if(s)s.textContent='FYERS Quotes API · read-only'}
   if(cells[2]){const b=cells[2].querySelector('b'),s=cells[2].querySelector('small');if(b)b.textContent=dq.status||'DEGRADED';if(s)s.textContent=(dq.valid_two_sided_quotes??0)+'/'+(dq.symbols_expected??rows.length)+' validated · '+'L2 '+(dq.depth_valid_symbols??0)+' fresh / '+(dq.depth_stale_symbols??0)+' stale / '+(dq.depth_unavailable_symbols??0)+' unavailable / '+(dq.depth_pending_symbols??0)+' pending · entries blocked'}
  }
- const symbol=$('#symbol');
- if(symbol)symbol.innerHTML=rows.map(q=>'<option value="'+esc(q.symbol)+'">'+esc(q.symbol)+'</option>').join('');
+
 }
 async function load(dashboardData=null){
  try{
@@ -190,7 +187,7 @@ async function load(dashboardData=null){
   toast('Dashboard refresh failed: '+e.message);
  }
 }
-$('#enter').onclick=async()=>{try{const r=await api('/paper/positions',{method:'POST',body:JSON.stringify({symbol:$('#symbol').value,side:$('#side').value,quantity:Number($('#qty').value),stop_loss:$('#stop').value,target_price:$('#target').value})});toast('Paper fill recorded at '+money(r.entry_price));await load()}catch(e){toast(e.message)}};
+
 $('#experiment-form').onsubmit=async e=>{e.preventDefault();try{const r=await api('/experiments',{method:'POST',body:JSON.stringify({hypothesis:$('#hypothesis').value,parameters:{proposal:true,min_signal_score:75,max_positions:2},development_period:$('#period').value,experiment_count:Number($('#count').value)})});toast('Research proposal registered: '+r.experiment_id);$('#hypothesis').value='';await loadExperiments()}catch(err){toast(err.message)}};
 $('#kill').onclick=async()=>{if(confirm('Freeze new paper entries? This action is recorded in the local audit journal.'))try{await api('/kill-switch',{method:'POST'});toast('Paper entry kill switch enabled. Reset is intentionally unavailable.')}catch(e){toast(e.message)}};
 async function loadFyers(){
@@ -278,7 +275,7 @@ function renderAutomaticResearch(r){
  const status=r.last_status||'WAITING_FOR_MARKET_SESSION';
  const stamp=r.last_scan_at?'Last scan: '+new Date(r.last_scan_at).toLocaleString('en-IN'):'No completed scan yet';
  const next=r.next_scan_at?' · Next scan target: '+new Date(Number(r.next_scan_at)*1000).toLocaleTimeString('en-IN'):'';
- summary.textContent='Automatic scanner: '+status+' · '+stamp+next+' · Regime: '+(r.last_market_regime||'NOT AVAILABLE')+' · Valid opportunities: '+signals.length+' · Universe: '+(r.last_universe_ranked??0)+' / '+(r.last_universe_requested??0)+' · Audited decisions: '+(r.last_audit_persisted??0)+' · Paper entries: MANUAL · Entry authorized: NO';
+ summary.textContent='Automatic scanner: '+status+' · '+stamp+next+' · Regime: '+(r.last_market_regime||'NOT AVAILABLE')+' · Valid opportunities: '+signals.length+' · Universe: '+(r.last_universe_ranked??0)+' / '+(r.last_universe_requested??0)+' · Audited decisions: '+(r.last_audit_persisted??0)+' · Auto paper entries opened: '+(r.last_paper_entries_opened??0)+' · Rejected: '+(r.last_paper_entries_rejected??0)+' · Entry authorized: NO';
  host.innerHTML=signals.length?signals.map(x=>{const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip">SIGNAL</span></td><td>'+esc(x.side||'—')+'</td><td>'+(x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'Strategy validation passed')+'</td></tr>'}).join(''):'<tr><td colspan="5">No validated opportunities in the latest automatic scan. '+esc(r.last_reason||'Waiting for an eligible NSE session and healthy FYERS data.')+'</td></tr>';
 }
 let researchStatusInFlight=false;
