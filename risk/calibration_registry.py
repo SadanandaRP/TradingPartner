@@ -186,6 +186,25 @@ def validate_evidence(evidence: dict, *, evidence_root: str | Path) -> dict:
     now = datetime.now(timezone.utc)
     if calibrated > now or expires <= calibrated or expires <= now:
         raise ValueError("calibration timestamps are invalid or evidence has expired")
+    fhs_metrics = evidence["fhs_metrics"]
+    holdout = evidence["holdout_diagnostics"]
+    if not isinstance(fhs_metrics, dict) or fhs_metrics.get("status") != "RESEARCH_ONLY":
+        raise ValueError("fhs_metrics must contain computed research-only FHS outputs")
+    if (isinstance(fhs_metrics.get("observations"), bool)
+            or not isinstance(fhs_metrics.get("observations"), int)
+            or fhs_metrics["observations"] < MIN_ALIGNED_SESSIONS
+            or fhs_metrics.get("confidence") != "0.99"
+            or fhs_metrics.get("es_confidence") != "0.975"):
+        raise ValueError("FHS outputs must use at least 1600 observations, VaR99 and ES97.5")
+    if not isinstance(holdout, dict) or holdout.get("status") != "REQUIRES_REVIEW":
+        raise ValueError("holdout diagnostics must be computed and marked REQUIRES_REVIEW")
+    training_count = holdout.get("training_observations")
+    holdout_count = holdout.get("holdout_observations")
+    if (isinstance(training_count, bool) or not isinstance(training_count, int)
+            or training_count < MIN_ALIGNED_SESSIONS
+            or isinstance(holdout_count, bool) or not isinstance(holdout_count, int)
+            or holdout_count < 100 or holdout.get("kupiec_95pct_pass") is not True):
+        raise ValueError("holdout must contain >=1600 training, >=100 holdout observations and passing Kupiec coverage")
     checked_manifest = _validate_manifest(evidence, evidence_root)
     from services.portfolio_risk_engine import evaluate_fhs_risk_evidence
     risk_assessment = evaluate_fhs_risk_evidence(
