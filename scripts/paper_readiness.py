@@ -146,7 +146,7 @@ def main() -> int:
             sys.executable, "-m", "pytest", "-q", f"--junitxml={junit_path}",
             "--cov=.", "--cov-branch", "--cov-report=term-missing",
             f"--cov-report=xml:{output_dir / 'coverage.xml'}",
-            "--cov-omit=tests/*,scripts/*,*/.venv/*,*/venv/*",
+            "--cov-config=.coveragerc",
         ]
         print("Running full TradingPartner test suite...")
         pytest_exit = subprocess.run(command, cwd=root, check=False).returncode
