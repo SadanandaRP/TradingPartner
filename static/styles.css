@@ -350,3 +350,8 @@ td{color:#b8c4ce}
 #fyers-connect[hidden]{display:none}
 @media(max-width:1250px){.top-actions{flex-wrap:wrap}.connection-status{min-width:150px}}
 @media(max-width:620px){.connection-status,.local-clock{order:initial;min-width:0}.connection-status{flex:1}.local-clock{flex:1}}
+
+/* Confirmed paper-trade start notification */
+.toast.trade-started{display:flex;flex-direction:column;gap:5px;min-width:290px;padding:14px 18px;border:1px solid #4f927b;background:#203b38;color:#e0f0e9;box-shadow:0 12px 34px #08120f88}
+.toast.trade-started .toast-kicker{font:700 10px var(--mono);letter-spacing:.12em;color:#91d5b8}
+.toast.trade-started .toast-details{font-size:12px;color:#d4e4dc}
