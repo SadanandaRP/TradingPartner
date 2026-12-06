@@ -40,6 +40,7 @@ def test_guardian_uses_rest_and_depth_only_when_socket_quote_unavailable(monkeyp
 
 def test_routine_guardian_monitoring_does_not_request_l2_depth(tmp_path, monkeypatch):
     from types import SimpleNamespace
+    from datetime import datetime as RealDateTime, timezone
     import time
     import core.database as database
     from core.database import initialize_database
@@ -53,6 +54,12 @@ def test_routine_guardian_monitoring_does_not_request_l2_depth(tmp_path, monkeyp
         strategy_managed=True,
     )
     now = time.time()
+    class DaytimeDateTime(RealDateTime):
+        @classmethod
+        def now(cls, tz=None):
+            base = RealDateTime.now(timezone.utc).replace(hour=4, minute=0, second=0, microsecond=0)
+            return base if tz is None else base.astimezone(tz)
+    monkeypatch.setattr(guardian, "datetime", DaytimeDateTime)
     monkeypatch.setattr(guardian, "get_clock_health", lambda: {"status": "VALID"})
     monkeypatch.setattr(guardian, "target_stop_r", lambda *args, **kwargs: None)
     monkeypatch.setattr(guardian, "_close_with_verified_depth",
