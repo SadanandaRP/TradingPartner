@@ -20,13 +20,15 @@ def _positive_decimal(value, name):
 
 def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,session_key=None,
                   tick_size=None,entry_metadata=None,quote_snapshot=None,
-                  require_market_session=False):
+                  require_market_session=False,max_open_positions=2):
     """Create a paper fill only after a final, serialized safety check.
 
     This is deliberately not a broker gateway: it never submits an exchange order.
     """
     if not settings.paper_only or settings.live_orders_enabled:
         raise RuntimeError("Paper broker refuses operation outside PAPER_ONLY mode")
+    if not isinstance(max_open_positions,int) or isinstance(max_open_positions,bool) or not 1<=max_open_positions<=2:
+        raise ValueError("max_open_positions must be 1 or 2")
     if side not in {"LONG","SHORT"}:raise ValueError("Invalid side")
     if not isinstance(qty,int) or isinstance(qty,bool) or qty<1 or qty>1000:
         raise ValueError("Quantity must be 1..1000")
@@ -100,8 +102,8 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             legacy=db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
             if legacy and str(legacy["value"]).upper() not in {"OFF","0","FALSE",""}:
                 raise ValueError("ENTRY_BLOCKED_BY_LEGACY_KILL_SWITCH")
-            if db.execute("SELECT COUNT(*) n FROM positions WHERE status='OPEN'").fetchone()["n"]>=1:
-                raise ValueError("Owner experimental paper mode maximum one open position")
+            if db.execute("SELECT COUNT(*) n FROM positions WHERE status='OPEN'").fetchone()["n"]>=max_open_positions:
+                raise ValueError(f"max {max_open_positions} open slots")
             if db.execute("SELECT 1 FROM positions WHERE status='OPEN' AND symbol=?",(symbol,)).fetchone():
                 raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")
             if session_key:
