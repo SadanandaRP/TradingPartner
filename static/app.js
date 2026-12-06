@@ -280,6 +280,8 @@ async function loadFyers(){
 }
 
 
+function humanizeStatus(value){const raw=String(value??'').trim();if(!raw)return 'Not reported';const known={INSUFFICIENT_DATA:'Insufficient Data',NOT_APPROVED:'Not Approved',MARKET_CONTEXT_UNAVAILABLE:'Context Unavailable',NOT_EVIDENCED:'Not Evidenced',FAIL_CLOSED:'Fail-Closed',FAIL_CLOSED_MODE:'Fail-Closed',ESTIMATED_FROM_PAPER_LEDGER:'Estimated from Paper Ledger',PAPER_SIMULATOR_ONLY:'Paper Simulator Only'};return known[raw.toUpperCase()]||raw.toLowerCase().split('_').map(w=>w? w[0].toUpperCase()+w.slice(1):w).join(' ')}
+function riskBar(label,used,limit,remaining){const u=Number(used),l=Number(limit),r=Number(remaining);if(!Number.isFinite(u)||!Number.isFinite(l)||l<=0||!Number.isFinite(r))return '<div class="risk-visual unavailable"><div><b>'+esc(label)+'</b><span>Unavailable · source data incomplete</span></div></div>';const pct=Math.max(0,Math.min(100,u/l*100)),tone=pct>=85?'danger':pct>=65?'warning':'safe';return '<div class="risk-visual"><div class="risk-visual-head"><b>'+esc(label)+'</b><strong>'+money(r)+' remaining</strong></div><div class="risk-track" role="img" aria-label="'+esc(label)+' '+fmt(pct)+' percent used"><span class="'+tone+'" style="width:'+pct.toFixed(1)+'%"></span></div><div class="risk-visual-foot"><span>'+money(u)+' used</span><span>'+money(l)+' limit · '+fmt(pct)+'%</span></div></div>'}
 function statusTone(value){const s=String(value??'').toUpperCase();if(['VALID','OK','CONNECTED','HEALTHY','ON','PASS','PAPER_SIMULATOR_ONLY'].includes(s))return 'good';if(['INVALID','ERROR','FAILED','OFFLINE'].includes(s))return 'bad';return 'warn'}
 function renderGoldSnapshot(g,d,gatesData){
  const h=d.health||{},dq=d.data_quality||{},j=d.journal||{},risk=g.risk||{};
@@ -289,17 +291,22 @@ function renderGoldSnapshot(g,d,gatesData){
   ['Journal',j.valid?'VALID':'INVALID',(j.checked??0)+' events checked'],
   ['Entry control',g.kill_switch==='ON'?'FROZEN':'DISABLED','Paper-only · live orders hard-disabled']
  ];
- $('#gold-status').innerHTML=cards.map(c=>'<div class="gold-status-card"><span>'+esc(c[0])+'</span><b class="'+statusTone(c[1])+'">'+esc(c[1])+'</b><small>'+esc(c[2])+'</small></div>').join('');
+ $('#gold-status').innerHTML=cards.map(c=>'<div class="gold-status-card"><span>'+esc(c[0])+'</span><b class="'+statusTone(c[1])+'">'+esc(humanizeStatus(c[1]))+'</b><small>'+esc(c[2])+'</small></div>').join('');
+ const topFyers=$('#top-fyers'),topClock=$('#top-clock');
+ if(topFyers){topFyers.textContent='FYERS · '+humanizeStatus(cards[0][1]);topFyers.className='top-status-pill '+(cards[0][1]==='HEALTHY'?'safe':cards[0][1]==='DISCONNECTED'?'danger':'warning');topFyers.title='Raw data status: '+cards[0][1]+' · '+cards[0][2]}
+ if(topClock){topClock.textContent='CLOCK · '+humanizeStatus(h.clock_sync_status||'NOT VERIFIED')+(h.clock_health?.max_absolute_offset_ms==null?'':' · '+Number(h.clock_health.max_absolute_offset_ms).toFixed(1)+' ms');topClock.className='top-status-pill '+(h.clock_sync_status==='VALID'?'safe':'warning');topClock.title='Raw clock status: '+(h.clock_sync_status||'NOT VERIFIED')+' · '+cards[1][2]}
  const metrics=[
   ['Open stop risk',money(risk.active_stop_risk)],
-  ['Global risk remaining',money(risk.global_risk_remaining)],
-  ['Daily loss remaining',money(risk.daily_loss_remaining)],
   ['Losing trades today',risk.losing_trades_today??'UNKNOWN'],
-  ['Risk model',h.risk_model_status||'NOT REPORTED'],
-  ['Release gate',gatesData?.status||h.release_status||'NOT REPORTED']
+  ['Risk model',humanizeStatus(h.risk_model_status||'NOT REPORTED')],
+  ['Release gate',humanizeStatus(gatesData?.status||h.release_status||'NOT REPORTED')]
  ];
- $('#risk-posture').innerHTML=metrics.map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b>'+esc(x[1])+'</b></div>').join('')+
-  '<p class="chart-footnote">Risk values are paper-ledger estimates. Missing values are not treated as zero.</p>';
+ const trustedRisk=risk.risk_data_status!=='INSUFFICIENT_DATA';
+ const riskVisuals=trustedRisk
+  ?riskBar('Global risk budget',risk.active_stop_risk,risk.global_active_risk_limit,risk.global_risk_remaining)+riskBar('Daily loss budget',Math.max(0,-Number(risk.daily_realized_pnl)),risk.daily_loss_limit,risk.daily_loss_remaining)
+  :'<div class="risk-data-warning">Risk utilization visuals unavailable: '+esc((risk.risk_data_issues||[]).join(', ')||'ledger risk evidence is incomplete')+'</div>';
+ $('#risk-posture').innerHTML=riskVisuals+metrics.map(x=>'<div class="risk-line"><span>'+esc(x[0])+'</span><b>'+esc(String(x[1]))+'</b></div>').join('')+
+  '<p class="chart-footnote">Risk budgets are estimates from the local paper ledger and configured limits. Missing or incomplete values are never displayed as zero and are not broker margin.</p>';
  const alerts=[];
  if(dq.status!=='OK')alerts.push(['WARNING','FYERS market data is not healthy',dq.reason||'Quotes are missing, stale or invalid.']);
  if(h.clock_sync_status!=='VALID')alerts.push(['CRITICAL','Clock verification is not valid','Time-sensitive entry checks should remain fail-closed.']);
