@@ -6,7 +6,7 @@
 <meta name="description" content="TradingPartner professional paper-trading terminal">
 <meta name="theme-color" content="#0a0f18">
 <title>TradingPartner | Trading Terminal</title>
-<link rel="stylesheet" href="/static/styles.css?v=20261207-workstation-layout-1">
+<link rel="stylesheet" href="/static/styles.css?v=20261207-verified-market-compact-1">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to dashboard</a>
@@ -45,6 +45,21 @@
 </header>
 <div class="session-bar"><div class="session-left"><span class="pulse-dot"></span><b id="session-label">SESSION · CHECKING</b><span id="snapshot-state">Connecting to local services…</span></div><div class="session-right"><span id="snapshot-time">—</span><button id="refresh-dashboard" class="refresh-button" type="button">↻ Refresh</button></div></div>
 
+<section id="overview" class="section overview-section">
+ <div class="section-heading"><div><div class="eyebrow">ACCOUNT PERFORMANCE</div><h2>Portfolio snapshot</h2></div><span class="subtle">INR <span class="sep">/</span> Starting capital ₹5,000</span></div>
+ <div class="kpi-grid">
+  <article class="kpi kpi-balance"><div class="kpi-top"><span>Net liquidation value</span><span class="kpi-symbol">₹</span></div><strong id="paper-balance">₹5,000.00</strong><div id="equity-sparkline" class="equity-sparkline" role="img" aria-label="Account equity history"></div><small>Starting capital + realized net P&amp;L</small></article>
+  <article class="kpi"><div class="kpi-top"><span>Realized net P&amp;L</span><span class="kpi-symbol positive">↗</span></div><strong id="paper-net">₹0.00</strong><small>Closed positions after costs</small></article>
+  <article class="kpi"><div class="kpi-top"><span>Open positions</span><span class="kpi-symbol blue">◈</span></div><strong id="open-trades">0</strong><small>Active paper positions</small></article>
+  <article class="kpi"><div class="kpi-top"><span>Closed trades</span><span class="kpi-symbol">✓</span></div><strong id="closed-trades">0</strong><small>Completed positions</small></article>
+ </div>
+ <div class="overview-grid">
+  <article class="card health-card"><div class="card-heading"><div><div class="eyebrow">CONTROL PLANE</div><h3>System status</h3></div><span class="live-label"><i></i> LIVE CHECKS</span></div><div id="gold-status" class="gold-status-grid" aria-live="polite"><div class="gold-status-card"><span>FYERS data</span><b>Checking…</b></div><div class="gold-status-card"><span>Clock</span><b>Checking…</b></div><div class="gold-status-card"><span>Journal</span><b>Checking…</b></div><div class="gold-status-card"><span>Entry control</span><b>Checking…</b></div></div></article>
+  <article class="card risk-card"><div class="card-heading"><div><div class="eyebrow">RISK MANAGEMENT</div><h3>Risk posture</h3></div><span class="card-mark">01</span></div><div id="risk-posture" class="risk-posture"></div></article>
+  <article class="card alerts-card"><div class="card-heading"><div><div class="eyebrow">ACTION CENTRE</div><h3>Needs attention</h3></div><span class="card-mark">02</span></div><div id="gold-alerts" class="dashboard-alerts" aria-live="polite"><p class="muted">Checking system state…</p></div></article>
+ </div>
+</section>
+
 <section id="live-monitor" class="section trading-workspace">
  <article class="card chart-workspace"><div class="section-heading"><div><div class="eyebrow">LIVE MARKET &amp; EXECUTION</div><h2>Position chart</h2><p class="muted">FYERS candles · simulated positions · exchange data only</p></div><div class="monitor-actions"><span id="monitor-source" class="status-chip amber">FYERS · READ-ONLY</span><span id="monitor-updated" class="subtle">Waiting for update</span></div></div>
  <div id="trade-monitor-summary" class="monitor-summary"><div><span>Open trades</span><b>0</b></div><div><span>Unrealized net P&amp;L</span><b>₹0.00</b></div><div><span>Estimated exit costs</span><b>—</b></div><div><span>Feed</span><b>FYERS</b></div></div>
@@ -67,20 +82,7 @@
 </section>
 
 
-<section id="overview" class="section overview-section">
- <div class="section-heading"><div><div class="eyebrow">ACCOUNT PERFORMANCE</div><h2>Portfolio snapshot</h2></div><span class="subtle">INR <span class="sep">/</span> Starting capital ₹5,000</span></div>
- <div class="kpi-grid">
-  <article class="kpi kpi-balance"><div class="kpi-top"><span>Net liquidation value</span><span class="kpi-symbol">₹</span></div><strong id="paper-balance">₹5,000.00</strong><div id="equity-sparkline" class="equity-sparkline" role="img" aria-label="Account equity history"></div><small>Starting capital + realized net P&amp;L</small></article>
-  <article class="kpi"><div class="kpi-top"><span>Realized net P&amp;L</span><span class="kpi-symbol positive">↗</span></div><strong id="paper-net">₹0.00</strong><small>Closed positions after costs</small></article>
-  <article class="kpi"><div class="kpi-top"><span>Open positions</span><span class="kpi-symbol blue">◈</span></div><strong id="open-trades">0</strong><small>Active paper positions</small></article>
-  <article class="kpi"><div class="kpi-top"><span>Closed trades</span><span class="kpi-symbol">✓</span></div><strong id="closed-trades">0</strong><small>Completed positions</small></article>
- </div>
- <div class="overview-grid">
-  <article class="card health-card"><div class="card-heading"><div><div class="eyebrow">CONTROL PLANE</div><h3>System status</h3></div><span class="live-label"><i></i> LIVE CHECKS</span></div><div id="gold-status" class="gold-status-grid" aria-live="polite"><div class="gold-status-card"><span>FYERS data</span><b>Checking…</b></div><div class="gold-status-card"><span>Clock</span><b>Checking…</b></div><div class="gold-status-card"><span>Journal</span><b>Checking…</b></div><div class="gold-status-card"><span>Entry control</span><b>Checking…</b></div></div></article>
-  <article class="card risk-card"><div class="card-heading"><div><div class="eyebrow">RISK MANAGEMENT</div><h3>Risk posture</h3></div><span class="card-mark">01</span></div><div id="risk-posture" class="risk-posture"></div></article>
-  <article class="card alerts-card"><div class="card-heading"><div><div class="eyebrow">ACTION CENTRE</div><h3>Needs attention</h3></div><span class="card-mark">02</span></div><div id="gold-alerts" class="dashboard-alerts" aria-live="polite"><p class="muted">Checking system state…</p></div></article>
- </div>
-</section>
+
 
 <section id="markets" class="section card section-card">
  <div class="section-heading"><div><div class="eyebrow">MARKET DATA</div><h2>Market watch</h2></div><span class="status-chip amber">FYERS · READ-ONLY</span></div>
