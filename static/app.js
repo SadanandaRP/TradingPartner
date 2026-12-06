@@ -293,8 +293,14 @@ function renderAutomaticResearch(r){
  const blockers=(r.last_paper_rejection_reasons||[]).slice(0,3).map(x=>(x.symbol||'')+': '+(x.reason||'ENTRY_REJECTED')).join(' | ');
  const cycle=r.last_scan_cycle_id?' · Cycle: '+r.last_scan_cycle_id.slice(0,8):'';
  const duration=Number.isFinite(Number(r.last_scan_duration_seconds))?' · Duration: '+fmt(r.last_scan_duration_seconds)+'s':'';
- const audit=' · Audit: '+(r.last_scan_audit_status||'NOT_RUN');
- summary.textContent='Automatic scanner: '+status+' · '+stamp+next+cycle+duration+audit+' · Regime: '+(r.last_market_regime||'NOT AVAILABLE')+' · Strategy signals: '+signals.length+' · Universe: '+(r.last_universe_ranked??0)+' / '+(r.last_universe_requested??0)+' · Audited decisions: '+(r.last_audit_persisted??0)+' · Auto paper entries opened: '+(r.last_paper_entries_opened??0)+' · Rejected: '+(r.last_paper_entries_rejected??0)+' · Entry authorized: NO'+(blockers?' · Blockers: '+blockers:'');
+ const audit=' · Journal audit: '+(r.last_scan_audit_status||'NOT_RUN');
+ const feed=r.last_market_data_audit||{};
+ const feedStatus=' · Socket feed: '+(r.last_market_data_audit_status||'NOT_RUN')+' ('+(feed.fresh_quotes??0)+'/'+(feed.expected_symbols??0)+' fresh)';
+ const cadence=r.last_scan_cadence_audit||{};
+ const missed=' · Missed scan cycles: '+(r.last_missed_scan_cycles??0);
+ const budget=r.last_fyers_rest_budget||{};
+ const rest=' · FYERS REST: '+(budget.status||'NOT_REPORTED')+' ('+(budget.requests_last_minute??'—')+'/'+(budget.max_requests_per_minute??'—')+' per min)';
+ summary.textContent='Automatic scanner: '+status+' · '+stamp+next+cycle+duration+audit+feedStatus+missed+rest+' · Regime: '+(r.last_market_regime||'NOT AVAILABLE')+' · Strategy signals: '+signals.length+' · Universe: '+(r.last_universe_ranked??0)+' / '+(r.last_universe_requested??0)+' · Audited decisions: '+(r.last_audit_persisted??0)+' · Auto paper entries opened: '+(r.last_paper_entries_opened??0)+' · Rejected: '+(r.last_paper_entries_rejected??0)+' · Entry authorized: NO'+(blockers?' · Blockers: '+blockers:'');
  host.innerHTML=signals.length?signals.map(x=>{const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip">SIGNAL</span></td><td>'+esc(x.side||'—')+'</td><td>'+(x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc(x.reason||evidence||'Strategy validation passed')+'</td></tr>'}).join(''):'<tr><td colspan="5">No validated opportunities in the latest automatic scan. '+esc(r.last_reason||'Waiting for an eligible NSE session and healthy FYERS data.')+'</td></tr>';
 }
 let researchStatusInFlight=false;
