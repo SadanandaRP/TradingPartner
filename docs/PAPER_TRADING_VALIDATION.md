@@ -44,7 +44,8 @@ Keep reviewer private keys offline; never put private keys in the repository,
 application environment, or logs. Set `RISK_CALIBRATION_EVIDENCE_ROOT` to the
 directory containing the licensed dataset files referenced by the manifest.
 The registry rechecks signatures, expiry and dataset hashes at authorization
-time. Revocation is append-only.
+time. Revocation also requires a trusted reviewer Ed25519 signature and is
+append-only.
 
 A verified signature is necessary but not sufficient. The portfolio FHS risk
 engine and independent release path are not yet connected to this evidence
