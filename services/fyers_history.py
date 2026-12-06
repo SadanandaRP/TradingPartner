@@ -35,7 +35,9 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
       "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
     assert_fyers_rest_available()
     try:response=client.history(payload)
-    except Exception as exc:raise MarketDataUnavailable("FYERS historical candle request failed.") from exc
+    except Exception as exc:
+        record_fyers_rate_limit({"message": str(exc)})
+        raise MarketDataUnavailable("FYERS historical candle request failed.") from exc
     if not isinstance(response,dict) or response.get("s")!="ok":
         record_fyers_rate_limit(response)
         raise MarketDataUnavailable("FYERS returned no successful historical candle response.")
