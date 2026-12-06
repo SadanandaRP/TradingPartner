@@ -97,9 +97,35 @@ def dashboard():
 
 @app.get("/healthz")
 def healthz():
+    """Expose process and worker health without returning secrets or broker payloads."""
+    from services.paper_guardian_worker import snapshot as guardian_snapshot
+    from services.research_scanner_worker import snapshot as scanner_snapshot
+    from services.fyers_data_socket import snapshot as socket_snapshot
+
+    guardian = guardian_snapshot()
+    scanner = scanner_snapshot()
+    socket = socket_snapshot()
     return {
         "status": "ok",
         "mode": settings.app_env,
         "paper_only": True,
         "live_orders_enabled": False,
+        "workers": {
+            "paper_guardian": guardian,
+            "research_scanner": {
+                "status": scanner.get("last_status"),
+                "last_scan_at": scanner.get("last_scan_at"),
+                "last_scan_cycle_id": scanner.get("last_scan_cycle_id"),
+                "last_scan_audit_status": scanner.get("last_scan_audit_status"),
+                "last_market_data_audit_status": scanner.get("last_market_data_audit_status"),
+                "live_orders_enabled": False,
+            },
+            "fyers_read_only_socket": {
+                "status": socket.get("status"),
+                "connected": bool(socket.get("connected")),
+                "last_message_at": socket.get("last_message_at"),
+                "recovery_required": bool(socket.get("recovery_required")),
+                "live_orders_enabled": False,
+            },
+        },
     }
