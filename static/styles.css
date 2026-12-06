@@ -219,3 +219,61 @@ td{color:#b8c4ce}
  .panel{padding:14px}
  .metric-card{min-height:108px}
 }
+
+
+/* Strategy scanner: disciplined research workspace */
+.scanner-page .scanner-heading{display:flex;align-items:center;justify-content:space-between;gap:24px;margin:27px 0 20px;padding:0 1px}
+.scanner-heading-copy h2{margin:6px 0 5px;font:750 23px Manrope,sans-serif;letter-spacing:-.035em;color:#cbd4dc}
+.scanner-heading-copy .section-description{max-width:650px;font-size:11px;line-height:1.65}
+.scanner-live-mark{display:inline-block;width:6px;height:6px;margin-left:7px;border-radius:50%;background:#88b9a3;vertical-align:1px}
+.scanner-run-button{min-height:42px;padding:0 17px;gap:10px}
+.scanner-button-icon{font-size:17px;line-height:1}
+.scanner-statusbar{display:grid;grid-template-columns:190px minmax(0,1fr);align-items:stretch;margin-bottom:17px;border:1px solid #3a4b58;border-radius:10px;background:#222f3a;overflow:hidden}
+.scanner-status-intro{display:flex;align-items:center;gap:12px;padding:18px;border-right:1px solid #3a4b58;background:#263541}
+.scanner-status-indicator{width:9px;height:9px;flex:none;border-radius:50%;background:#c7ae83;box-shadow:0 0 0 4px #c7ae8318}
+.scanner-status-intro b{display:block;color:#cbd5dd;font-size:11px;font-weight:650}
+.scanner-status-intro small{display:block;margin-top:4px;color:#98a6b1;font-size:9px}
+.scanner-status-items{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:center}
+.scanner-stat{min-width:0;padding:15px 17px;border-right:1px solid #354550}
+.scanner-stat:last-child{border-right:0}
+.scanner-stat>span,.scanner-execution-action>span{display:block;color:#8f9eaa;font:500 8px var(--mono);letter-spacing:.1em}
+.scanner-stat>b{display:block;margin-top:8px;color:#c7d1d9;font:600 12px Manrope,sans-serif;overflow-wrap:anywhere}
+.scanner-stat small{display:block;margin-top:4px;color:#93a1ad;font-size:9px}
+.scanner-stat-guard b{font-size:10px}
+.scanner-results-panel{margin-bottom:17px;padding:20px 21px}
+.scanner-results-header{align-items:flex-start;margin-bottom:17px}
+.scanner-results-header h3{margin-top:5px;font-size:15px}
+.scanner-panel-copy{margin:6px 0 0;color:#97a5b0;font-size:10px;line-height:1.5}
+.scanner-table{min-width:720px}
+.scanner-table th{padding:12px 13px;font-size:8px}
+.scanner-table td{padding:13px;font-size:10px}
+.scanner-table-foot{display:flex;justify-content:space-between;gap:12px;margin-top:13px;padding-top:11px;border-top:1px solid #35434e;color:#96a4af;font-size:9px}
+.scanner-execution-panel{display:grid;grid-template-columns:42px minmax(0,1fr) auto;align-items:center;gap:17px;padding:20px 22px;border:1px solid #405362;border-radius:10px;background:linear-gradient(105deg,#293b48,#25333e 68%,#222f39)}
+.scanner-execution-mark{width:38px;height:38px;display:grid;place-items:center;border:1px solid #506a70;border-radius:9px;background:#304641;color:#a6c7b8;font-size:18px}
+.scanner-execution-copy h3{margin:5px 0 4px;color:#cbd5dd;font:700 14px Manrope,sans-serif}
+.scanner-execution-copy p{max-width:760px;margin:0;color:#9eabb5;font-size:10px;line-height:1.65}
+.scanner-execution-action{display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+.scanner-execution-action>span{font-size:7px;letter-spacing:.12em}
+.scanner-execution-action .button{min-height:39px;padding:0 15px}
+.scanner-page .button:disabled{opacity:.65;cursor:wait;transform:none;box-shadow:none}
+@media(max-width:1100px){
+ .scanner-statusbar{grid-template-columns:1fr}
+ .scanner-status-intro{border-right:0;border-bottom:1px solid #3a4b58;padding:13px 16px}
+ .scanner-status-items{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .scanner-stat:nth-child(2){border-right:0}
+ .scanner-stat:nth-child(-n+2){border-bottom:1px solid #354550}
+}
+@media(max-width:650px){
+ .scanner-page .scanner-heading{align-items:flex-start;flex-direction:column;gap:14px;margin-top:20px}
+ .scanner-heading-copy h2{font-size:20px}
+ .scanner-run-button{width:100%}
+ .scanner-status-items{grid-template-columns:1fr 1fr}
+ .scanner-stat{padding:12px}
+ .scanner-stat>b{font-size:10px}
+ .scanner-results-panel{padding:14px}
+ .scanner-table-foot{flex-direction:column;gap:4px}
+ .scanner-execution-panel{grid-template-columns:36px minmax(0,1fr);gap:12px;padding:16px}
+ .scanner-execution-mark{width:34px;height:34px}
+ .scanner-execution-action{grid-column:1/-1;align-items:stretch;padding-top:12px;border-top:1px solid #40515a}
+ .scanner-execution-action .button{width:100%;justify-content:center}
+}
