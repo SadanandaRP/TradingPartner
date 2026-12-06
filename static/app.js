@@ -29,7 +29,7 @@ async function api(path,options={}){
  try{
   const r=await fetch('/api'+path,{headers:{'Content-Type':'application/json'},...fetchOptions,signal:controller.signal,cache:'no-store'});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok){throw Error('SERVICE_HTTP_'+r.status)}
+  if(!r.ok){const detail=d.detail;const message=typeof detail==='string'?detail:(detail&&typeof detail==='object'?(detail.message||JSON.stringify(detail)):d.message);throw Error(message||('SERVICE_HTTP_'+r.status))}
   return d;
  }catch(e){
   if(e.name==='AbortError')throw Error('REQUEST_TIMEOUT');
@@ -94,7 +94,7 @@ function renderTradeMonitor(items,source='FYERS',unavailable=[]){
   const statusClass=chartStatus==='LIVE'?'good':chartStatus==='STALE'?'warn':'';
   const markAvailable=p.current_price!==null&&p.current_price!==undefined;
   const progress=Number(p.target_progress_pct||0);
-  return '<article class="trade-chart-card"><div class="trade-card-head"><div><b>'+esc(p.symbol)+' · '+esc(p.side)+'</b><small>'+esc(p.position_id)+'</small></div><span class="status-chip amber">OPEN · SIMULATED</span></div>'+
+  return '<article class="trade-chart-card"><div class="trade-card-head"><div><b>'+esc(p.symbol)+' · '+esc(p.side)+'</b><small>'+esc(p.position_id)+'</small></div><div class="trade-card-actions"><span class="status-chip amber">OPEN · SIMULATED</span><button class="button secondary close-paper-position" type="button" data-close-position="'+esc(p.position_id)+'">Close paper position</button></div></div>'+
    '<div class="trade-live-values"><div><span>Current mark</span><b>'+ (markAvailable?money(p.current_price):'—')+'</b></div><div><span>Unrealized net PnL*</span><b class="'+(Number(p.unrealized_net_pnl)>=0?'positive':'negative')+'">'+(p.unrealized_net_pnl==null?'—':money(p.unrealized_net_pnl))+'</b></div><div><span>Gross P&L</span><b>'+(p.unrealized_gross_pnl==null?'—':money(p.unrealized_gross_pnl))+'</b></div></div>'+
    '<div class="candle-toolbar"><b>1-minute candlesticks</b><span class="'+statusClass+'">'+esc(chartStatus)+' · FYERS WEBSOCKET</span><small>'+(p.chart_last_tick_age_seconds==null?'tick age unavailable':fmt(p.chart_last_tick_age_seconds)+'s since last trade')+'</small></div>'+
    '<div class="chart-wrap candle-chart"><svg viewBox="0 0 620 210" role="img" aria-label="One-minute FYERS candlestick chart for '+esc(p.symbol)+'"><line x1="'+left+'" x2="'+right+'" y1="'+bottom+'" y2="'+bottom+'" class="chart-axis"/>'+line(Number(p.entry_price),'entry-line','ENTRY')+line(Number(p.stop_loss),'stop-line','STOP')+line(Number(p.target_price),'target-line','TARGET')+(candles.length?candleSvg:'<text x="320" y="100" text-anchor="middle" class="chart-empty">Waiting for genuine FYERS WebSocket ticks. No synthetic candles are shown.</text>')+'</svg><div class="candle-time-axis"><span>'+firstTime+'</span><span>'+lastTime+'</span></div></div>'+
@@ -370,10 +370,10 @@ async function loadGoldDashboard(){
 function renderAutomaticResearch(r){
  const host=$('#opportunity-rows'),summary=$('#opportunity-summary');
  if(!host||!summary)return;
- const signals=(r.last_signals||[]).slice().sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
- const status=r.last_status||'WAITING_FOR_MARKET_SESSION';
+ const signals=(r.last_signals||r.signals||[]).slice().sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
+ const status=r.last_status||r.status||'WAITING_FOR_MARKET_SESSION';
  const botState=document.querySelector('#bot-strategy-state');if(botState)botState.textContent=humanizeStatus(status);
- const stamp=r.last_scan_at?'Last scan '+new Date(r.last_scan_at).toLocaleTimeString('en-IN'):'Waiting for the next eligible market session';
+ const scannedAt=r.last_scan_at||r.scanned_at;const stamp=scannedAt?'Last scan '+new Date(scannedAt).toLocaleTimeString('en-IN'):'Waiting for the next eligible market session';
  summary.innerHTML=[['Scanner',humanizeStatus(status)],['Universe',(r.last_universe_ranked??0)+'/'+(r.last_universe_requested??0)],['Signals',signals.length],['Entry status','Blocked'],['Mode','Simulation']].map(x=>'<span>'+esc(x[0])+' <b>'+esc(String(x[1]))+'</b></span>').join('')+'<small class="scanner-detail">'+esc(stamp)+'. Opportunities are reviewed only when market data and risk checks pass.</small>';
  host.innerHTML=signals.length?signals.map(x=>{const evidence=Object.entries(x.module_scores||{}).map(([k,v])=>k+': '+fmt(v)).join(' · ');return '<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td><span class="status-chip">SIGNAL</span></td><td>'+esc(x.side||'—')+'</td><td>'+(x.score===undefined?'—':fmt(x.score))+'</td><td>'+esc('Research candidate · execution remains subject to risk and market-data checks')+'</td></tr>'}).join(''):'<tr><td colspan="5">No validated opportunities in the latest automatic scan. '+'Waiting for an eligible NSE session and healthy FYERS data.'+'</td></tr>';
 }
@@ -385,6 +385,65 @@ async function loadAutomaticResearchStatus(){
  catch(e){$('#opportunity-summary').textContent='Scanner status temporarily unavailable'}
  finally{researchStatusInFlight=false}
 }
+
+function setScannerActionStatus(message,tone='neutral'){
+ const el=$('#scanner-action-status');if(!el)return;
+ el.textContent=message;el.dataset.state=tone;
+}
+function setScannerButtonsBusy(busy,activeId){
+ ['#run-research-scan','#run-paper-strategy'].forEach(selector=>{
+  const button=$(selector);if(!button)return;
+  button.disabled=busy;
+  button.dataset.originalLabel ||= button.textContent;
+  button.textContent=busy&&selector===activeId?'Running…':button.dataset.originalLabel;
+ });
+}
+async function runResearchScan(){
+ setScannerButtonsBusy(true,'#run-research-scan');
+ setScannerActionStatus('Running the FYERS research scan. This may take some time while the exchange data and strategy gates are checked.','working');
+ try{
+  const result=await api('/strategy/scan/research',{method:'POST',timeoutMs:120000});
+  renderAutomaticResearch(result);
+  const count=(result.signals||[]).length;
+  const status=result.status||'COMPLETED';
+  setScannerActionStatus('Research scan: '+humanizeStatus(status)+' · '+count+' candidate signal(s). Entry authorization is not granted by a research scan. '+(result.reason||''),status==='RESEARCH_ONLY'?'good':'warn');
+  await loadAnalytics();
+ }catch(error){setScannerActionStatus('Research scan could not complete: '+error.message,'error');}
+ finally{setScannerButtonsBusy(false);}
+}
+async function runPaperStrategy(){
+ if(!confirm('Run the governed strategy scanner and attempt risk-approved PAPER entries? This does not place broker orders.'))return;
+ setScannerButtonsBusy(true,'#run-paper-strategy');
+ setScannerActionStatus('Running the strategy and independent paper-entry checks. No live broker orders can be sent.','working');
+ try{
+  const result=await api('/strategy/paper-run',{method:'POST',timeoutMs:120000});
+  if(result.scan)renderAutomaticResearch(result.scan);
+  const opened=(result.opened||[]).length,rejected=(result.rejected||[]).length;
+  const reason=result.reason||result.scan?.reason||result.status||'Completed';
+  setScannerActionStatus('Paper strategy: '+humanizeStatus(result.status||'COMPLETED')+' · '+opened+' paper position(s) opened · '+rejected+' rejected. '+humanizeStatus(reason)+'. Live orders: disabled.',opened?'good':'warn');
+  await Promise.all([loadTradeMonitor(),loadDashboardAfterTradeAction(),loadAnalytics(),loadAutomaticResearchStatus()]);
+ }catch(error){setScannerActionStatus('Paper strategy run blocked or unavailable: '+error.message,'error');}
+ finally{setScannerButtonsBusy(false);}
+}
+async function loadDashboardAfterTradeAction(){
+ dashboardSnapshotCache=null;dashboardSnapshotFetchedAt=0;
+ try{const snapshot=await fetchDashboardSnapshot({force:true});await load(snapshot);await loadGoldDashboard();}
+ catch(error){toast('Paper ledger changed, but dashboard refresh is delayed.');}
+}
+document.addEventListener('click',async event=>{
+ const closeButton=event.target.closest('[data-close-position]');
+ if(!closeButton)return;
+ const positionId=closeButton.dataset.closePosition;
+ if(!positionId||!confirm('Close this PAPER position using a fresh validated FYERS quote? No broker order will be placed.'))return;
+ closeButton.disabled=true;closeButton.textContent='Closing…';
+ try{
+  await api('/paper/positions/'+encodeURIComponent(positionId)+'/close',{method:'POST',timeoutMs:30000});
+  toast('Paper position closed and recorded in the local ledger.');
+  await Promise.all([loadTradeMonitor(),loadDashboardAfterTradeAction(),loadAnalytics()]);
+ }catch(error){toast('Paper close blocked: '+error.message);closeButton.disabled=false;closeButton.textContent='Close paper position';}
+});
+$('#run-research-scan')?.addEventListener('click',runResearchScan);
+$('#run-paper-strategy')?.addEventListener('click',runPaperStrategy);
 
 function initWorkspaceTabs(){
  const links=[...document.querySelectorAll('.sidebar nav a')];
