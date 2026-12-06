@@ -55,8 +55,15 @@ _DEPTH_CACHE_TTL_SECONDS = 35.0
 _DEPTH_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 _DEPTH_ERROR_CACHE_TTL_SECONDS = 5.0
 
-def _wait_for_depth_rate_slot() -> None:
-    """Serialize all market-data REST calls under a conservative shared budget."""
+def _wait_for_depth_rate_slot(*, max_wait_seconds: float = 1.5) -> None:
+    """Acquire a shared FYERS REST slot without stalling request handlers.
+
+    The previous implementation could sleep for the full 60-second quota
+    window. The dashboard browser aborts after 15 seconds, leaving the server
+    thread blocked and making every refresh appear broken. Wait briefly for
+    normal spacing, then fail closed with a clear rate-budget diagnostic.
+    """
+    deadline = time.monotonic() + max(0.0, float(max_wait_seconds))
     while True:
         with _DEPTH_RATE_LOCK:
             now = time.monotonic()
@@ -70,12 +77,16 @@ def _wait_for_depth_rate_slot() -> None:
                 wait_for = max(wait_for, _DEPTH_WINDOW_SECONDS - (now - _DEPTH_REQUEST_TIMES[0]) + 0.01)
             if _DEPTH_REQUEST_TIMES:
                 wait_for = max(wait_for, _DEPTH_MIN_INTERVAL_SECONDS - (now - _DEPTH_REQUEST_TIMES[-1]))
-            # Avoid an infinite retry when floating-point rounding leaves a
-            # sub-microsecond positive remainder that cannot advance monotonic().
             if wait_for <= 1e-6:
                 _DEPTH_REQUEST_TIMES.append(now)
                 return
-        time.sleep(wait_for)
+            remaining = deadline - now
+            if remaining <= 0 or wait_for > remaining:
+                raise MarketDataUnavailable(
+                    "FYERS REST request skipped: the local request budget is occupied. "
+                    "The dashboard will retry on its next refresh; entry checks remain blocked."
+                )
+        time.sleep(min(wait_for, remaining))
 
 class MarketDataUnavailable(RuntimeError):
     pass
