@@ -123,6 +123,13 @@ def fyers_status():
         }
 
 
+@router.get("/data-socket/status")
+def fyers_data_socket_status():
+    """Safe diagnostics for the read-only streaming market-data connection."""
+    from services.fyers_data_socket import snapshot
+    return snapshot()
+
+
 @router.get("/login")
 def fyers_login():
     global _pending_state, _pending_at, _last_error
