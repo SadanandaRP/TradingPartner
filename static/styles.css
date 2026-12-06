@@ -103,3 +103,46 @@ body[data-workspace="ops"] #analytics{display:none}
 @media(max-width:1200px){.topbar{align-items:flex-start;padding:16px 0}.top-brand{flex-wrap:wrap;gap:10px}.terminal-nav{margin-left:0}.top-actions{flex-wrap:wrap}.trading-workspace{grid-template-columns:minmax(0,1.5fr) minmax(270px,.9fr)}}
 @media(max-width:900px){.trading-workspace{grid-template-columns:1fr}.bot-config-panel{order:2}.chart-workspace{order:1}.topbar{display:block}.top-brand{display:block}.top-brand h1{margin-bottom:12px}.terminal-nav{overflow:auto}.top-actions{justify-content:flex-start;margin-top:12px}}
 @media(max-width:560px){#main-content{padding:0 11px 24px}.terminal-nav a{padding:8px 9px;font-size:10px}.chart-workspace,.bot-config-panel{padding:13px}.chart-feed-label{display:none}.chart-timeframes{overflow:auto}}
+
+
+/* Sidebar-first institutional terminal refinement */
+.sidebar{display:flex!important;position:fixed;inset:0 auto 0 0;width:246px;padding:25px 15px 16px;background:#0b1420;border-right:1px solid #26384b;box-shadow:12px 0 34px #02060b55}
+#main-content{margin-left:246px!important;max-width:none;padding:0 28px 38px}
+.topbar{min-height:78px;display:flex;align-items:center;gap:14px}
+.topbar h1{font-size:20px}
+.top-brand>.eyebrow{display:block}
+.top-actions{gap:7px}
+.session-bar{padding:10px 0 15px}
+.workspace-switcher,.terminal-nav{display:none!important}
+html{scroll-padding-top:22px}
+.trading-workspace{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:14px;align-items:start;margin:0 0 18px}
+.chart-workspace,.bot-config-panel{padding:16px 17px;background:#101b29;border:1px solid #2a3e53;border-radius:7px;box-shadow:0 10px 30px #0002}
+.chart-workspace{min-height:410px}
+.chart-workspace .section-heading{align-items:flex-start}
+.chart-workspace .section-heading h2{font-size:18px}
+.bot-config-panel{position:sticky;top:14px}
+.chart-timeframes{display:flex;align-items:center;gap:5px;margin:5px 0 13px;padding-bottom:10px;border-bottom:1px solid #26394e}
+.timeframe{padding:6px 10px;border:1px solid transparent;border-radius:4px;color:#91a5bc;font:600 10px var(--mono)}
+.timeframe.active{background:#1c3854;border-color:#3b5e80;color:#e6f2ff}
+.chart-feed-label{margin-left:auto;color:#6f879f;font:500 8px var(--mono);letter-spacing:.08em}
+.config-identity{padding:13px 0 16px}
+.config-field{padding:11px 0}
+.config-field span{font-size:10px}
+.config-field b{font-size:9px}
+.config-note{font-size:9px}
+#live-monitor .trade-chart-grid{margin-top:10px}
+#live-monitor .empty-monitor{min-height:245px;display:grid;place-items:center;background:linear-gradient(180deg,#101c2b,#0d1723);border:1px dashed #31475e;border-radius:5px}
+#overview{margin-top:0}
+.kpi-grid{grid-template-columns:1.35fr repeat(3,minmax(0,1fr));gap:9px}
+.kpi{min-height:118px;padding:14px 15px;border-radius:6px;box-shadow:none}
+.card{border-radius:6px;box-shadow:none}
+.health-card,.risk-card,.alerts-card{border-radius:6px}
+.section-card{border-radius:6px}
+#markets,#analytics,#operations,#release,#audit,.opportunity-card{scroll-margin-top:18px}
+.sidebar nav a{border-radius:5px;padding:10px 11px}
+.sidebar .nav-label{margin-top:14px}
+.sidebar .environment{margin-bottom:20px}
+.sidebar-bottom{padding-top:12px}
+@media(max-width:1150px){#main-content{padding-left:20px;padding-right:20px}.trading-workspace{grid-template-columns:minmax(0,1fr) 285px}.topbar{align-items:flex-start;padding:14px 0}.top-actions{max-width:600px}}
+@media(max-width:900px){.sidebar{position:relative;width:auto;height:auto;inset:auto;padding:12px 14px;border-right:0;border-bottom:1px solid #26384b}.brand{padding:2px 6px 12px}.environment{margin:0 0 9px;padding:8px}.sidebar .nav-label,.sidebar-bottom{display:none}.sidebar nav{display:flex;overflow:auto;margin:0;gap:5px}.sidebar nav a{white-space:nowrap;padding:9px 10px}.sidebar nav a .nav-icon{display:none}#main-content{margin-left:0!important;padding:0 15px 24px}.topbar{display:block;padding:15px 0}.top-actions{justify-content:flex-start;margin-top:12px}.trading-workspace{grid-template-columns:1fr}.bot-config-panel{position:static;order:2}.chart-workspace{order:1}}
+@media(max-width:560px){#main-content{padding:0 11px 22px}.chart-workspace,.bot-config-panel{padding:13px}.chart-feed-label{display:none}.chart-timeframes{overflow:auto}.topbar h1{font-size:18px}.session-bar{align-items:flex-start}}
