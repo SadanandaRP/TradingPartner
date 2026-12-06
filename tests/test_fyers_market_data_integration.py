@@ -88,3 +88,27 @@ def test_depth_failure_keeps_quote_blocked_for_new_entry(monkeypatch):
     assert snapshot["depth_valid"] is False
     assert snapshot["entry_eligible"] is False
     assert "FYERS_DEPTH_VALIDATION_FAILED" in snapshot["entry_rejection_reasons"]
+
+
+def test_quotes_api_rejection_reports_safe_provider_diagnostics(monkeypatch):
+    class RejectedQuotes:
+        def quotes(self, payload):
+            return {
+                "s": "error",
+                "code": -16,
+                "message": "Market data permission denied",
+            }
+
+    monkeypatch.setattr(market_data, "get_fyers_client", lambda: RejectedQuotes())
+
+    try:
+        market_data.fetch_live_quotes(["RELIANCE"])
+    except market_data.MarketDataUnavailable as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("Expected FYERS quote rejection to fail closed")
+
+    assert "status='error'" in message
+    assert "code=-16" in message
+    assert "Market data permission denied" in message
+    assert "access_token" not in message.lower()
