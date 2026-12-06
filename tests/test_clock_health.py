@@ -59,7 +59,7 @@ def test_wall_clock_step_invalidates_cached_ntp_result(monkeypatch):
     monkeypatch.setattr(clock_health.time, "time", lambda: 1001.1)
     result = clock_health.get_clock_health()
     assert result["status"] == "VALID"
-    assert len(calls) == 2
+    assert len(calls) == 2 * clock_health.NTP_SAMPLES_PER_SOURCE
 
 
 def test_one_configured_provider_timeout_fails_closed(monkeypatch):
@@ -234,3 +234,36 @@ def test_ntp_probe_rejects_wall_clock_step_during_exchange(monkeypatch):
 
     with pytest.raises(ValueError, match="wall clock changed"):
         clock_health._query_ntp("time.windows.com")
+
+
+def test_ntp_clock_filter_selects_lowest_uncertainty_sample_per_source(monkeypatch):
+    samples = {
+        "time.windows.com": iter((0.120, 0.040, 0.020, 0.080, 0.060)),
+        "time.facebook.com": iter((0.100, 0.030, 0.018, 0.070, 0.050)),
+    }
+
+    def query(host):
+        return _measurement(0.001, delay=next(samples[host]))
+
+    monkeypatch.setattr(clock_health, "_query_ntp", query)
+    result = clock_health.get_clock_health(force=True)
+
+    assert result["status"] == "VALID"
+    assert result["sources"]["time.windows.com"]["round_trip_ms"] == 20.0
+    assert result["sources"]["time.facebook.com"]["round_trip_ms"] == 18.0
+    assert result["sources"]["time.windows.com"]["uncertainty_ms"] == 10.0
+    assert result["sources"]["time.facebook.com"]["uncertainty_ms"] == 9.0
+
+
+def test_ntp_clock_filter_does_not_hide_persistently_high_uncertainty(monkeypatch):
+    monkeypatch.setattr(
+        clock_health,
+        "_query_ntp",
+        lambda host: _measurement(0.001, delay=0.120),
+    )
+    result = clock_health.get_clock_health(force=True)
+
+    assert result["status"] == "DEGRADED"
+    assert result["reason"] == "NTP_MEASUREMENT_UNCERTAINTY_EXCEEDS_50MS"
+    assert result["max_measurement_uncertainty_ms"] == 60.0
+
