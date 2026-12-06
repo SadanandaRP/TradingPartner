@@ -43,6 +43,12 @@ def main():
             "127.0.0.1",
             "--port",
             "8501",
+            # Do not let idle dashboard/API connections hold Ctrl+C shutdown
+            # open indefinitely. Active requests get at most five seconds.
+            "--timeout-graceful-shutdown",
+            "5",
+            "--timeout-keep-alive",
+            "2",
         ],
         cwd=ROOT,
     )
