@@ -114,6 +114,9 @@ def healthz():
             "paper_guardian": guardian,
             "research_scanner": {
                 "status": scanner.get("last_status"),
+                "worker_alive": bool(scanner.get("worker_alive")),
+                "worker_started_at": scanner.get("worker_started_at"),
+                "last_heartbeat_at": scanner.get("last_heartbeat_at"),
                 "last_scan_at": scanner.get("last_scan_at"),
                 "last_scan_cycle_id": scanner.get("last_scan_cycle_id"),
                 "last_scan_audit_status": scanner.get("last_scan_audit_status"),
