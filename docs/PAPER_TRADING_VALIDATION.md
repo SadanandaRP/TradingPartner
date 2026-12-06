@@ -36,6 +36,14 @@ identity, at least 1,600 aligned sessions, at least five walk-forward folds,
 and explicit passing diagnostic attestations. Registration alone remains
 `PENDING_INDEPENDENT_REVIEW`.
 
+The evidence package must include a JSON validation report whose SHA-256 is
+recorded in the package. The report binds model, strategy, configuration,
+source commit and dataset licence identity, and contains the standardized
+residual series, volatility forecast and chronological holdout returns and
+forecasts. The registry recomputes VaR 99%, ES 97.5% and Kupiec holdout
+coverage from those raw arrays; caller-supplied metric values are not trusted.
+The report hash and recomputed outputs are checked again when evidence is read.
+
 Approval requires an Ed25519 signature over the canonical evidence hash,
 reviewer identity, approval timestamp and expiry. The reviewer public key must
 be explicitly configured in `RISK_EVIDENCE_REVIEWER_PUBLIC_KEYS_JSON`, a JSON
@@ -43,9 +51,10 @@ object mapping reviewer IDs to base64-encoded 32-byte Ed25519 public keys.
 Keep reviewer private keys offline; never put private keys in the repository,
 application environment, or logs. Set `RISK_CALIBRATION_EVIDENCE_ROOT` to the
 directory containing the licensed dataset files referenced by the manifest.
-The registry rechecks signatures, expiry and dataset hashes at authorization
-time. Revocation also requires a trusted reviewer Ed25519 signature and is
-append-only.
+The registry rechecks approval signatures, expiry, dataset hashes, report
+hashes and recomputed metrics at authorization time. Revocation is immutable,
+stores its Ed25519 signature and trusted-key fingerprint, and re-verifies that
+signature on every evidence read. Duplicate revocations are rejected.
 
 The registry package must now include computed FHS tail metrics (VaR/ES)
 and chronological holdout diagnostics. The FHS validator calculates tail
@@ -57,10 +66,15 @@ passing risk assessment remains `REQUIRES_REVIEW`, cannot increase exposure,
 and does not approve entries.
 
 The final entry authority consumes the signed evidence and portfolio-risk
-assessment, but the separate independent release-approval gate is still not
-connected. The risk-model gate therefore remains non-passing and blocks all
-new paper entries. Do not manually edit the registry, inject a `VALID` status,
+assessment. The separate independent paper-release approval remains a distinct
+control; without its trusted signed evidence, the risk-model gate remains
+non-passing and blocks all new paper entries. Do not manually edit the registry, inject a `VALID` status,
 or weaken the final gate. No strategy or risk thresholds have been changed.
+
+The position guardian now monitors fresh FYERS WebSocket ticks during routine
+cycles and requests REST quotes/depth only when the socket is unavailable or
+an exit needs verified executable depth. This reduces routine REST usage while
+preserving fail-closed exit validation.
 
 The automatic scanner can continue collecting FYERS research signals and
 recording per-symbol rejection reasons while this gate is closed. Each cycle
