@@ -1,0 +1,14 @@
+[run]
+branch = True
+source = .
+omit =
+    tests/*
+    scripts/*
+    */.venv/*
+    */venv/*
+    */site-packages/*
+    */__pycache__/*
+
+[report]
+show_missing = True
+skip_covered = False
