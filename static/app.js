@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id);
-const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,quotes:[],scanResult:null,busy:false};
+const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,quotes:[],scanResult:null,busy:false,monitorSeen:false,openPositionIds:new Set()};
 const pages={
  overview:['Portfolio overview','Your trading activity and market conditions at a glance.'],
  markets:['Market watch','Live market prices and quote-quality information.'],
@@ -22,6 +22,7 @@ const set=(id,v)=>{const el=$(id);if(el)el.textContent=v};
 const cls=v=>Number(v)>0?'positive':Number(v)<0?'negative':'neutral';
 const sign=v=>Number(v)>0?'+':'';
 const toast=(message)=>{const el=$('toast');el.textContent=message;el.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.remove('show'),3200)};
+ function tradeStartedAlert(title,details){const el=$('toast');el.innerHTML='<span class="toast-kicker">'+esc(title)+'</span><span class="toast-details">'+esc(details)+'</span>';el.classList.add('show','trade-started');clearTimeout(toast.timer);toast.timer=setTimeout(()=>{el.classList.remove('show','trade-started');el.textContent=''},6500);}
 async function api(path,options={},timeout=20000){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
  try{const res=await fetch(path,{...options,signal:controller.signal,headers:{'Accept':'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...(options.headers||{})}});
@@ -111,6 +112,9 @@ async function refreshCandleCharts(){
 }
 function renderMonitor(m,gold){
  state.monitor=m||{};const positions=Array.isArray(m?.positions)?m.positions:[];
+ const currentIds=new Set(positions.map(p=>String(p.position_id||'')).filter(Boolean));
+ if(state.monitorSeen){const started=positions.filter(p=>p.position_id&&!state.openPositionIds.has(String(p.position_id)));if(started.length){const p=started[0];const extra=started.length>1?' + '+(started.length-1)+' more':'';tradeStartedAlert('TRADE STARTED',p.symbol+' · '+p.side+' · '+p.quantity+' units'+extra);}}
+ state.openPositionIds=currentIds;state.monitorSeen=true;
  const unreal=positions.reduce((s,p)=>s+(num(p.unrealized_net_pnl)||0),0);
  const costs=positions.reduce((s,p)=>s+(num(p.estimated_exit_costs)||0),0);
  set('position-count',positions.length+' OPEN');set('position-open-count',positions.length);set('position-unrealized',money(unreal));$('position-unrealized').className='metric-value '+cls(unreal);set('position-costs',money(costs));set('position-feed',m?.chart_feed?.connected?'CONNECTED':'WAITING');
@@ -140,7 +144,7 @@ function renderSystem(h,f,s){
  $('fyers-details').innerHTML=fyersRows.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');
  const items=[['Research scanner',workerScanner.status,workerScanner.worker_alive],['Paper guardian',guardian.status,guardian.worker_alive],['FYERS socket',workers.fyers_read_only_socket?.status,workers.fyers_read_only_socket?.connected]];
  $('worker-details').innerHTML=items.map(([name,status,alive])=>'<div class="health-item"><span>'+name+'</span><span class="health-state '+(alive||status==='HEALTHY'?'':statusClass(status))+'"><i></i>'+esc(status||'UNKNOWN')+'</span></div>').join('');
- const dot=$('sidebar-dot');dot.className='status-dot '+(f?.connected?'':'warn');set('sidebar-connection',f?.connected?'FYERS CONNECTED':'FYERS NOT CONNECTED');set('sidebar-connection-sub',f?.connected?'READ-ONLY FEED ACTIVE':first(f,['next_action'],'Connect to receive market data'));const connect=$('fyers-connect');if(connect)connect.hidden=!!f?.connected;
+ const dot=$('sidebar-dot');dot.className='status-dot '+(f?.connected?'':'warn');set('sidebar-connection',f?.connected?'FYERS CONNECTED':'FYERS NOT CONNECTED');set('sidebar-connection-sub',f?.connected?'READ-ONLY FEED ACTIVE':first(f,['next_action'],'Connect to receive market data'));
 }
 function renderScanner(s){
  state.scanner=s||{};set('scanner-status',first(s,['last_status','status'],'UNKNOWN'));set('scanner-last',time(first(s,['last_scan_at','last_heartbeat_at'])));set('scanner-candidates',first(s,['last_candidate_count','candidate_count'],'—'));
