@@ -60,7 +60,7 @@ def active_position_stop_risk(positions):
 
 def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None,
                      symbol=None,sector=None,liquidity_positions=None,observed_spread_bps=None,
-                     correlation_matrix=None):
+                     correlation_matrix=None,max_open_positions=2):
     if equity is not None:eq=_decimal(equity,"equity")
     else:
         try:eq=_decimal(paper_performance()["balance"],"equity")
@@ -68,7 +68,9 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
     e,sl,q=_decimal(entry,"entry"),_decimal(stop,"stop"),_decimal(qty,"quantity")
     reasons=[]
     if eq<=0 or e<=0 or sl<=0 or q<=0:reasons.append("INVALID_EQUITY_OR_ORDER")
-    if sum(p.get("status")=="OPEN" for p in positions)>=2:reasons.append("MAX_SLOTS")
+    if not isinstance(max_open_positions,int) or isinstance(max_open_positions,bool) or not 1<=max_open_positions<=4:
+        raise ValueError("max_open_positions must be between 1 and 4")
+    if sum(p.get("status")=="OPEN" for p in positions)>=max_open_positions:reasons.append("MAX_SLOTS")
     concentration=None
     if symbol and side in {"LONG","SHORT"} and eq>0 and q>0 and e>0:
         from risk.concentration_guard import assess_concentration
