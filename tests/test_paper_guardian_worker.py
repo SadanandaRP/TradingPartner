@@ -73,3 +73,40 @@ def test_routine_guardian_monitoring_does_not_request_l2_depth(tmp_path, monkeyp
     actions = guardian.manage_strategy_positions({"NSE:AAA-EQ": quote})
     assert actions == []
     assert position["status"] == "OPEN"
+
+
+def test_guardian_requests_verified_depth_only_when_exit_condition_triggers(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from datetime import datetime as RealDateTime, timezone
+    import time
+    import core.database as database
+    from core.database import initialize_database
+    import services.paper_guardian as guardian
+    from services.paper_broker import open_position
+
+    monkeypatch.setattr(database, "settings", SimpleNamespace(database_path=str(tmp_path / "guardian-exit.db")))
+    initialize_database()
+    position = open_position(
+        "NSE:AAA-EQ", "LONG", 1, "100.00", "100.05", "98.50", "104.00",
+        strategy_managed=True,
+    )
+    class DaytimeDateTime(RealDateTime):
+        @classmethod
+        def now(cls, tz=None):
+            base = RealDateTime.now(timezone.utc).replace(hour=4, minute=0, second=0, microsecond=0)
+            return base if tz is None else base.astimezone(tz)
+    monkeypatch.setattr(guardian, "datetime", DaytimeDateTime)
+    monkeypatch.setattr(guardian, "get_clock_health", lambda: {"status": "VALID"})
+    calls = []
+    monkeypatch.setattr(guardian, "_close_with_verified_depth",
+                        lambda p, q, reason: calls.append((p["position_id"], reason)) or {"status": "CLOSED"})
+    now = time.time()
+    quote = {
+        "symbol": "AAA", "fyers_symbol": "NSE:AAA-EQ", "source": "FYERS_DATA_SOCKET",
+        "bid": 98.00, "ask": 98.05, "ltp": 98.02, "volume": 10000,
+        "timestamp": int(now), "last_trade_timestamp": int(now),
+        "response_received_at": now, "received_at": now,
+    }
+    actions = guardian.manage_strategy_positions({"NSE:AAA-EQ": quote})
+    assert calls == [(position["position_id"], "AUTO_STOP")]
+    assert actions[0]["action"] == "CLOSED"
