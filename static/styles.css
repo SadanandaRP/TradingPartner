@@ -900,3 +900,55 @@ footer{border-color:var(--stroke)!important;color:#7189a2!important;font-size:9p
 @media(max-width:1050px){main{padding:18px!important}.fyers-symbol-list{grid-template-columns:repeat(3,minmax(0,1fr))!important}}
 @media(max-width:850px){aside{position:relative!important;inset:auto!important;width:100%!important;padding:12px 14px!important}aside .environment,aside .nav-label,aside .sidebar-foot{display:none!important}aside .brand{padding:0 8px 8px!important}aside nav{display:flex!important;overflow-x:auto!important;margin:4px 0!important}aside nav a{flex:0 0 auto!important;white-space:nowrap!important}main{width:100%!important;margin:0!important;padding:16px!important}.topbar.enterprise-topbar{align-items:flex-start!important;flex-direction:column!important}.top-statusbar{justify-content:flex-start!important}}
 @media(max-width:600px){main{padding:12px!important}.workspace-tabs{width:100%!important}.workspace-tab{min-width:0!important;flex:1!important;padding:9px 6px!important}.terminal-strip{flex-wrap:wrap;gap:7px}.terminal-strip [id=snapshot-state]{flex-basis:100%;order:3}.fyers-symbol-list{grid-template-columns:repeat(2,minmax(0,1fr))!important}.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+
+
+/* TradingPartner — professional desk finish */
+:root{--desk-bg:#07111d;--desk-panel:#0d1b2a;--desk-panel-hi:#11243a;--desk-line:#223b52;--desk-blue:#6bb8f1;--desk-text:#eaf2f9;--desk-muted:#8fa5ba}
+html{scroll-padding-top:18px}
+body{letter-spacing:.005em}
+aside.sidebar{position:fixed!important;inset:0 auto 0 0!important;height:100vh!important;overflow-y:auto!important;z-index:20!important}
+main{max-width:1900px!important;min-height:100vh}
+.sidebar nav a{position:relative;display:flex!important;align-items:center;gap:11px!important;min-height:40px!important;font-weight:560!important}
+.sidebar nav a span{width:18px;display:inline-flex;justify-content:center;color:#83a9c8}
+.sidebar nav a.active{background:#142f49!important;border-color:#315b7b!important;color:#f4f8fc!important}
+.sidebar nav a.active:after{content:"";position:absolute;right:10px;width:5px;height:5px;border-radius:50%;background:#69b8f1;box-shadow:0 0 9px #69b8f188}
+.sidebar nav a:focus-visible{outline:2px solid var(--desk-blue);outline-offset:2px}
+.topbar.enterprise-topbar{position:relative;align-items:center;gap:18px}
+.topbar-title{min-width:190px}
+.top-statusbar{align-items:center}
+#kill{min-height:32px;padding:7px 11px!important;font-size:9px!important;font-weight:700!important;letter-spacing:.02em}
+.terminal-strip{position:relative;box-shadow:0 5px 18px #0002}
+.section{scroll-margin-top:18px}
+.section-heading{align-items:center}
+.section-heading h2{line-height:1.2}
+.dashboard-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+.kpi{position:relative;overflow:hidden}
+.kpi:after{content:"";position:absolute;inset:0 auto 0 0;width:2px;background:#294a67;opacity:.8}
+.kpi.primary:after{background:#65b6f2}
+.kpi strong{font-variant-numeric:tabular-nums}
+.gold-status-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.gold-status-card{transition:border-color .16s ease,background .16s ease}
+.gold-status-card:hover,.dashboard-card:hover,.analytics-card:hover{border-color:#355775!important}
+.dashboard-main-grid{grid-template-columns:minmax(0,1.15fr) minmax(300px,.85fr)}
+#markets .market-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+#markets .table-wrap,#analytics .table-wrap{overflow:auto;overscroll-behavior-x:contain}
+#markets table{min-width:820px}
+#markets th:first-child,#markets td:first-child{position:sticky;left:0;z-index:1;background:#0d1b2a}
+#markets th:first-child{z-index:2;background:#13283e}
+#markets tbody tr:hover td:first-child{background:#142b41}
+#live-monitor .trade-chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.trade-chart-card{min-width:0}
+#portfolio{align-items:stretch}
+#portfolio .panel{min-width:0}
+#operations{align-items:stretch}
+#operations .panel{min-width:0}
+.workspace-tabs{position:relative}
+.workspace-tab{transition:background .16s ease,border-color .16s ease,color .16s ease}
+.workspace-tab:not(.active):hover{background:#12283d!important;color:#d9e8f5!important}
+button:disabled{cursor:wait;opacity:.58}
+.empty-monitor,.analytics-empty-state,.terminal-empty{line-height:1.55}
+#toast{z-index:50;box-shadow:0 10px 28px #0005}
+@media(min-width:1500px){main{padding-left:42px!important;padding-right:42px!important}.dashboard-kpis{gap:14px!important}.kpi{min-height:124px!important}.section{margin-bottom:19px!important}}
+@media(max-width:1100px){.dashboard-main-grid{grid-template-columns:1fr}.gold-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:850px){aside.sidebar{position:relative!important;inset:auto!important;height:auto!important;overflow:visible!important}.sidebar nav a.active:after{display:none}#live-monitor .trade-chart-grid{grid-template-columns:1fr}}
+@media(max-width:560px){.gold-status-grid,#markets .market-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.top-statusbar{width:100%}.top-status-pill{font-size:8px!important}.section-heading{align-items:flex-start}.monitor-actions{display:flex;flex-wrap:wrap;gap:6px}}
