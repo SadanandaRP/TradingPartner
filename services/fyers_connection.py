@@ -42,6 +42,7 @@ def _expire_token_if_needed(now: datetime | None = None, *, monotonic_now: float
     global _access_token, _fyers_client, _connected_at, _token_expires_at, _token_expiry_monotonic, _last_error
     current = datetime.now(IST) if now is None else require_aware(now, field="now").astimezone(IST)
     elapsed_clock = time.monotonic() if monotonic_now is None else float(monotonic_now)
+    expired = False
     with _lock:
         wall_expired = _token_expires_at is not None and current >= _token_expires_at
         monotonic_expired = _token_expiry_monotonic is not None and elapsed_clock >= _token_expiry_monotonic
@@ -52,8 +53,14 @@ def _expire_token_if_needed(now: datetime | None = None, *, monotonic_now: float
             _token_expires_at = None
             _token_expiry_monotonic = None
             _last_error = "FYERS access token expired; reconnect required."
-            return True
-    return False
+            expired = True
+    if expired:
+        try:
+            from services.fyers_data_socket import stop_fyers_data_socket
+            stop_fyers_data_socket()
+        except Exception:
+            pass
+    return expired
 
 def _settings() -> tuple[str, str, str]:
     app_id = os.getenv("FYERS_APP_ID", "").strip()
@@ -205,6 +212,11 @@ def fyers_callback(
         profile = client.get_profile()
         if not isinstance(profile, dict) or profile.get("s") != "ok":
             raise RuntimeError("FYERS profile verification failed")
+        try:
+            from services.fyers_data_socket import stop_fyers_data_socket
+            stop_fyers_data_socket()
+        except Exception:
+            pass
         with _lock:
             _access_token = token
             _fyers_client = client
