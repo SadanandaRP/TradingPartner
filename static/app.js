@@ -40,9 +40,10 @@ function renderPerformance(p){if(!p)return;
 function isTestDemoPosition(p){return /^(TEST|DEMO)[-_]/i.test(String(p.symbol||''))}
 function renderPositions(ps){
  const open=(ps||[]).filter(p=>p.status==='OPEN').length;
+ const maxSlots=4; // Owner-approved experimental paper capacity.
  $('#portfolio-open').textContent=open;
- $('#slot-text').textContent=open+' / 2 slots';
- $('#slot-meter').style.width=Math.min(100,open/2*100)+'%';
+ $('#slot-text').textContent=open+' / '+maxSlots+' slots';
+ $('#slot-meter').style.width=Math.min(100,open/maxSlots*100)+'%';
 }
 function renderTradeMonitor(items,source='FYERS',unavailable=[]){
  const host=$('#trade-charts'),summary=$('#trade-monitor-summary');
