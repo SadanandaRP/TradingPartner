@@ -66,3 +66,12 @@ def test_scan_cadence_handles_baseline_and_invalid_clock():
     invalid = audit_scan_cadence(previous_completed_epoch=1001, current_started_epoch=1000)
     assert baseline["status"] == "BASELINE"
     assert invalid["status"] == "INVALID_CLOCK"
+
+
+def test_complete_cached_feed_is_still_degraded_when_socket_is_disconnected():
+    result = audit_socket_feed(
+        {"connected": False, "recovery_required": True,
+         "symbol_health": {"NSE:RELIANCE-EQ": _symbol_health()}},
+        expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
+    )
+    assert result["status"] == "DEGRADED"
