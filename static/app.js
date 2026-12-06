@@ -56,6 +56,7 @@ function renderPositions(ps){
  const maxSlots=4; // Owner-approved experimental paper capacity.
  const slotText=$('#slot-text'),slotMeter=$('#slot-meter');
  if(slotText)slotText.textContent=open+' / '+maxSlots+' slots used';
+ const botSlots=document.querySelector('#bot-slot-state');if(botSlots)botSlots.textContent=open+' / '+maxSlots;
  if(slotMeter)slotMeter.style.width=Math.min(100,open/maxSlots*100)+'%';
 }
 function renderTradeMonitor(items,source='FYERS',unavailable=[]){
@@ -283,6 +284,7 @@ async function loadFyers(){
   if(!response.ok)throw Error('HTTP '+response.status);
   const s=await response.json();
   const label=s.connected?'CONNECTED · READ-ONLY':(s.connection_state||'NOT CONNECTED').replaceAll('_',' ');
+  const botFyers=document.querySelector('#bot-fyers-state');if(botFyers){botFyers.textContent=label;botFyers.className=s.connected?'positive':'negative';}
   $('#fyers-status').textContent=label+(s.token_expires_at?' · expires '+new Date(s.token_expires_at).toLocaleString():'');
   $('#fyers-status').className=s.connected?'positive':'negative';
   const detail=[s.next_action,s.last_error].filter(Boolean).join(' · ');
@@ -377,6 +379,7 @@ function renderAutomaticResearch(r){
  if(!host||!summary)return;
  const signals=(r.last_signals||[]).slice().sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
  const status=r.last_status||'WAITING_FOR_MARKET_SESSION';
+ const botState=document.querySelector('#bot-strategy-state');if(botState)botState.textContent=humanizeStatus(status);
  const stamp=r.last_scan_at?'Last scan: '+new Date(r.last_scan_at).toLocaleString('en-IN'):'No completed scan yet';
  const next=r.next_scan_at?' · Next scan target: '+new Date(Number(r.next_scan_at)*1000).toLocaleTimeString('en-IN'):'';
  const blockers=(r.last_paper_rejection_reasons||[]).slice(0,3).map(x=>(x.symbol||'')+': '+(x.reason||'ENTRY_REJECTED')).join(' | ');
