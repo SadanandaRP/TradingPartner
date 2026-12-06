@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 _logger = logging.getLogger("tradingpartner.research_scanner")
@@ -13,6 +13,10 @@ _stop = threading.Event()
 _thread = None
 _lock = threading.Lock()
 _state = {
+    "last_market_regime": None,
+    "last_universe_ranked": 0,
+    "last_universe_requested": 0,
+    "last_audit_persisted": 0,
     "enabled": True,
     "mode": "RESEARCH_ONLY",
     "interval_seconds": 900,
@@ -60,11 +64,14 @@ def _run_scan():
         last_reason=reason,
         last_signals=signals,
         last_audit_persisted=audit.get("persisted_decisions", 0),
+        last_market_regime=(result.get("market_regime") or {}).get("regime"),
+        last_universe_ranked=result.get("universe_ranked", 0),
+        last_universe_requested=result.get("universe_requested", 0),
         entry_authorized=False,
         live_orders_enabled=False,
     )
     detail = str(reason or result.get("detail") or "")
-    if "5,000 requests/day" in detail or "5000 requests/day" in detail or "limit of 5,000" in detail:
+    if "5,000 requests/day" in detail or "5000 requests/day" in detail or "limit of 5,000" in detail or "Standard plan limit" in detail:
         _set(quota_paused_date=now.date().isoformat(),
              last_reason="FYERS daily API quota exhausted; automatic scans paused for the rest of this NSE date.")
         _logger.error("Automatic research scanner paused for the day after FYERS quota exhaustion.")
@@ -91,7 +98,7 @@ def _run():
             eligible = (
                 calendar.get("available")
                 and is_nse_trading_day(now.date(), calendar.get("holidays", []))
-                and session_policy(now)["new_entries_allowed_by_clock"]
+                and session_policy(now.astimezone(timezone.utc))["new_entries_allowed_by_clock"]
             )
             if not eligible:
                 _set(next_scan_at=None, last_status="WAITING_FOR_MARKET_SESSION")
