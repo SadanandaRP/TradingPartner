@@ -320,3 +320,167 @@ button:focus-visible,a:focus-visible{outline-color:#79dfb6}
 @media(max-width:820px){
  .sidebar{background:#0e1915;border-color:#2b4038}
 }
+
+
+/* TERMINAL POLISH — hierarchy, depth, spacing and interaction */
+html{scroll-padding-top:24px}
+body{
+ background:
+  radial-gradient(ellipse 55% 34% at 78% 0%,rgba(47,155,111,.13),transparent 70%),
+  radial-gradient(ellipse 38% 30% at 35% 48%,rgba(38,105,79,.07),transparent 75%),
+  #0a100f;
+ letter-spacing:.005em;
+}
+.sidebar{
+ box-shadow:14px 0 38px rgba(0,0,0,.16);
+ padding:26px 17px 18px;
+}
+.brand{padding-bottom:30px}
+.brand-mark{
+ width:42px;height:42px;border-radius:13px;
+ box-shadow:0 0 0 5px rgba(84,190,139,.06),0 10px 28px rgba(0,0,0,.28);
+}
+.sidebar nav{gap:6px;margin-bottom:22px}
+.sidebar nav a{
+ min-height:42px;border:1px solid transparent;
+ transition:background .18s ease,border-color .18s ease,transform .18s ease;
+}
+.sidebar nav a:hover{border-color:#315443;transform:translateX(2px)}
+.sidebar nav a.active{
+ border:1px solid rgba(102,207,158,.22);
+ background:linear-gradient(100deg,rgba(47,119,83,.34),rgba(25,54,40,.72));
+ box-shadow:inset 2px 0 #72e0ae,0 6px 18px rgba(0,0,0,.12);
+}
+.nav-icon{font-size:16px}
+#main-content{padding-top:0;max-width:2100px}
+.topbar{
+ min-height:100px;
+ position:relative;
+}
+.topbar:after{
+ content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;
+ background:linear-gradient(90deg,rgba(91,201,146,.42),rgba(44,68,55,.55),transparent);
+}
+.topbar h1{font-size:27px;letter-spacing:-.055em}
+.top-actions{gap:9px}
+.market-tag,.top-status-pill{
+ min-height:34px;border-radius:7px;padding:8px 11px;
+ box-shadow:inset 0 1px rgba(255,255,255,.025);
+}
+.session-bar{
+ margin:12px 0 24px;padding:11px 14px;
+ border:1px solid #263d32;border-radius:9px;
+ background:linear-gradient(100deg,rgba(24,47,36,.9),rgba(16,29,23,.78));
+ box-shadow:0 8px 24px rgba(0,0,0,.12);
+}
+.section{margin-bottom:23px}
+.section-heading{margin-bottom:16px}
+.section-heading h2{font-size:19px;letter-spacing:-.035em}
+.eyebrow{font-size:9px;letter-spacing:.17em}
+.kpi-grid{gap:13px}
+.kpi{
+ min-height:158px;padding:19px 20px;
+ position:relative;overflow:hidden;
+ border-radius:12px;
+ box-shadow:0 12px 28px rgba(0,0,0,.16),inset 0 1px rgba(255,255,255,.035);
+ transition:transform .2s ease,border-color .2s ease,box-shadow .2s ease;
+}
+.kpi:hover{transform:translateY(-3px);border-color:#4d8064;box-shadow:0 18px 34px rgba(0,0,0,.22)}
+.kpi:before{
+ content:"";position:absolute;right:-35px;top:-48px;width:145px;height:145px;
+ border-radius:50%;border:1px solid rgba(125,225,174,.10);
+ box-shadow:0 0 0 18px rgba(125,225,174,.025),0 0 0 38px rgba(125,225,174,.018);
+ pointer-events:none;
+}
+.kpi strong{font-size:29px;letter-spacing:-.055em;font-variant-numeric:tabular-nums}
+.kpi-top>span:first-child{font-size:11px;color:#b2c4b8}
+.kpi small{font-size:10px;color:#8fa497}
+.kpi-symbol{width:32px;height:32px;border-radius:9px;display:grid;place-items:center}
+.kpi-balance{box-shadow:0 14px 32px rgba(15,71,46,.18),inset 0 1px rgba(255,255,255,.06)}
+.overview-grid{gap:13px;margin-top:14px}
+.overview-grid>.card{
+ border-radius:11px;padding:18px;
+ box-shadow:0 10px 25px rgba(0,0,0,.13),inset 0 1px rgba(255,255,255,.025);
+}
+.card-heading h3{font-size:14px;letter-spacing:-.02em}
+.gold-status-grid{gap:9px}
+.gold-status-card{min-height:68px;padding:12px;border-radius:8px}
+.gold-status-card b{font-size:12px}
+.risk-posture,.dashboard-alerts{font-size:11px;line-height:1.65}
+.trading-workspace{gap:14px;align-items:start}
+.chart-workspace,.bot-config-panel{
+ border-radius:12px;padding:20px;
+ box-shadow:0 14px 32px rgba(0,0,0,.17),inset 0 1px rgba(255,255,255,.035);
+}
+.chart-workspace>.section-heading{align-items:center}
+.chart-workspace .section-heading h2{font-size:20px}
+.monitor-summary{gap:9px;margin:16px 0}
+.monitor-summary>div{padding:12px 13px;border-radius:8px}
+.monitor-summary b{font-size:14px;font-variant-numeric:tabular-nums}
+.chart-timeframes{padding:9px 0 12px;border-bottom:1px solid #2a4035}
+.timeframe{border-radius:6px;padding:6px 11px;background:#244735;color:#c8f2d9}
+.chart-feed-label{font-size:8px;letter-spacing:.11em;color:#829b8c}
+.trade-chart-grid{gap:12px}
+.trade-chart-card{border-radius:10px;overflow:hidden;box-shadow:0 8px 20px rgba(0,0,0,.12)}
+.trade-card-head{padding:12px 14px}
+.bot-config-panel{position:relative;overflow:hidden}
+.bot-config-panel:before{
+ content:"";position:absolute;inset:0 0 auto;height:2px;
+ background:linear-gradient(90deg,#58d6a7,#8ce2bf 45%,transparent);
+}
+.config-identity{padding:14px;border-radius:9px;margin:14px 0}
+.config-icon{width:38px;height:38px;border-radius:10px}
+.config-field{padding:12px 2px;font-size:10px}
+.config-field b{font-size:10px}
+.config-note{border-radius:8px;line-height:1.65}
+.section-card,.opportunity-card{border-radius:12px;padding:20px;box-shadow:0 12px 30px rgba(0,0,0,.15),inset 0 1px rgba(255,255,255,.025)}
+.table-wrap{border-radius:9px}
+table{min-width:660px}
+th{padding:13px 14px;font-size:8px}
+td{padding:13px 14px;font-size:10px}
+tbody tr{transition:background .15s ease}
+tbody tr:hover td{background:rgba(88,214,167,.075)}
+.scanner-actions .button{min-height:38px;padding:9px 14px}
+.scanner-action-status{border-radius:8px;padding:12px 14px}
+.scanner-metrics{gap:9px}
+.scanner-metrics span{border-radius:7px;padding:10px 12px}
+.portfolio-grid,.operations-grid{gap:13px}
+.portfolio-grid>.card,.operations-grid>.card{border-radius:11px}
+.analytics-grid,.analytics-lower-grid{gap:13px}
+.analytics-card{border-radius:9px;padding:16px}
+.analytics-card-head b{font-size:12px}
+.analytics-kpis>div{border-radius:9px}
+.health-grid>div,.gate-grid>div{border-radius:8px}
+.button,.button.secondary,.danger,.refresh-button{
+ border-radius:7px;font-weight:700;letter-spacing:.01em;
+ transition:transform .16s ease,background .16s ease,border-color .16s ease,box-shadow .16s ease;
+}
+.button:hover,.button.secondary:hover,.refresh-button:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(0,0,0,.18)}
+.danger{background:linear-gradient(135deg,#4a292b,#321f21);border-color:#875055}
+.danger:hover{background:#5a3033;border-color:#b5676c}
+.status-chip{border-radius:6px}
+#release,#audit{margin-bottom:18px}
+footer{padding:25px 0 14px;font-size:10px;letter-spacing:.04em}
+#toast{border-radius:9px;box-shadow:0 12px 30px rgba(0,0,0,.3)}
+:focus-visible{outline-offset:3px}
+@media(min-width:1500px){
+ #main-content{padding-left:42px;padding-right:42px}
+ .kpi-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .overview-grid{grid-template-columns:1.25fr 1fr 1fr}
+ .trading-workspace{grid-template-columns:minmax(0,1.75fr) minmax(310px,.72fr)}
+}
+@media(max-width:1100px){
+ .topbar h1{font-size:23px}
+ .kpi strong{font-size:25px}
+}
+@media(max-width:820px){
+ .sidebar{box-shadow:0 10px 25px rgba(0,0,0,.18)}
+ .topbar{padding-top:17px}
+ .topbar h1{font-size:22px}
+ .session-bar{margin:10px 0 18px}
+ .kpi{min-height:138px}
+ .section-card,.opportunity-card,.chart-workspace,.bot-config-panel{padding:15px}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}
+}
