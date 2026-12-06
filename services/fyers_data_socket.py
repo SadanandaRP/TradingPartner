@@ -385,10 +385,31 @@ def stop_fyers_data_socket():
         _last_trade_timestamp.clear()
         _state.update(status="STOPPED", connected=False, symbols_seen=0,
                       reconnect_gap_detected=False, recovery_required=False)
+    # FYERS SDK close_connection() may block while its internal websocket
+    # thread is unwinding (observed on Windows/Python 3.14). Never execute the
+    # SDK close call on the FastAPI lifespan/shutdown thread.
     if socket is not None:
-        try:
-            socket.close_connection()
-        except Exception:
-            _logger.warning("FYERS Data Socket close request failed.")
+        def request_socket_close():
+            try:
+                socket.close_connection()
+            except Exception:
+                _logger.warning("FYERS Data Socket close request failed.")
+        closer = threading.Thread(
+            target=request_socket_close,
+            name="TradingPartnerFyersSocketCloser",
+            daemon=True,
+        )
+        closer.start()
+        closer.join(timeout=1.0)
+        if closer.is_alive():
+            _logger.warning(
+                "FYERS SDK close request is still running; allowing bounded process shutdown."
+            )
+    # The adapter's connect worker is daemonized. Give it a short opportunity
+    # to observe the close, but do not let an SDK-managed socket block exit.
     if worker and worker.is_alive():
-        worker.join(timeout=3)
+        worker.join(timeout=1.0)
+        if worker.is_alive():
+            _logger.warning(
+                "FYERS Data Socket worker did not stop within 1 second; it remains daemonized."
+            )
