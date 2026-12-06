@@ -186,19 +186,44 @@ def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = Tru
 
 def snapshot():
     with _LOCK:
+        now = time.time()
+        symbol_health = {}
+        for symbol in _SYMBOLS:
+            quote = _quotes.get(symbol)
+            received_age = (now - quote["received_at"]) if quote else None
+            trade_age = (now - quote["last_trade_timestamp"]) if quote else None
+            frames = {}
+            for minutes in (1, 5, 15):
+                bars = sorted(_candles.get((symbol, minutes), {}).values(),
+                              key=lambda row: row["timestamp"])
+                completed = [bar for bar in bars if bar["timestamp"] + minutes * 60 <= now]
+                latest = completed[-1] if completed else None
+                frames[f"{minutes}m"] = {
+                    "candles": len(bars),
+                    "completed_candles": len(completed),
+                    "latest_completed_timestamp": latest["timestamp"] if latest else None,
+                    "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
+                    "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
+                }
+            symbol_health[symbol] = {
+                "quote_seen": bool(quote),
+                "quote_age_seconds": round(received_age, 1) if received_age is not None else None,
+                "last_trade_age_seconds": round(trade_age, 1) if trade_age is not None else None,
+                "quote_fresh": bool(received_age is not None and 0 <= received_age <= 15),
+                "last_trade_fresh": bool(trade_age is not None and 0 <= trade_age <= 15),
+                "candles": frames,
+            }
         return {
             **_state,
             "symbols_seen": len(_quotes),
-            "fresh_symbols": sum(
-                1 for row in _quotes.values()
-                if 0 <= time.time() - row["received_at"] <= 15
-            ),
+            "fresh_symbols": sum(1 for item in symbol_health.values() if item["quote_fresh"]),
+            "symbol_health": symbol_health,
             "local_1m_candle_symbols": sum(1 for key in _candles if key[1] == 1),
             "local_5m_candle_symbols": sum(1 for key in _candles if key[1] == 5),
             "local_15m_candle_symbols": sum(1 for key in _candles if key[1] == 15),
             "symbols_with_local_candles": sorted({key[0] for key in _candles}),
             "rest_fallback_enabled": True,
-            "note": "Socket ticks are market observations only. Candle gaps and reconnects require REST recovery; entries remain governed by existing gates.",
+            "note": "Per-symbol feed freshness and candle coverage are diagnostics. Gaps or invalid volume baselines never authorize entries.",
         }
 
 
