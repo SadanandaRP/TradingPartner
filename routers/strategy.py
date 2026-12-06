@@ -371,7 +371,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             rejected.append({"symbol":symbol,"reason":"ONE_ENTRY_PER_SYMBOL_PER_DAY"});continue
         try:
             q=next((x for x in fetch_live_quotes_with_depth([symbol]) if x["symbol"]==symbol),None)
-            if q:
+            if q and not q.get("depth_valid"):
                 q=attach_market_depth(q,fetch_live_depth(symbol))
             if not q or not q.get("entry_eligible"):
                 reasons=(q or {}).get("entry_rejection_reasons",[])
