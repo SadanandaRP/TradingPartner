@@ -501,3 +501,85 @@ a{color:#83bfff}a:hover{color:#b3dcff}
 .safeguards-panel #operations .section-heading{margin-bottom:12px}
 .safeguards-panel #operations .stream-health{margin-top:10px}
 @media(max-width:900px){.safeguards-panel #operations{grid-template-columns:1fr}}
+
+
+/* TradingPartner visual reset — one type system, calm light surfaces, compact hierarchy */
+:root{
+ color-scheme:light;
+ --bg:#f4f7fb;--side:#fff;--surface:#fff;--surface2:#f7f9fc;--surface3:#edf3f9;
+ --line:#e1e7ef;--line2:#e9eef4;--muted:#68778b;--faint:#8b98a9;--text:#1d2b3d;
+ --blue:#2866a5;--green:#16845e;--red:#c34d58;--amber:#a96b17;
+ font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
+}
+html,body{background:#f4f7fb!important;color:#1d2b3d!important;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif!important;font-size:13px!important}
+body{background:#f4f7fb!important;line-height:1.45}
+aside{display:none!important}
+main{max-width:1480px!important;margin:0 auto!important;padding:26px 34px 38px!important}
+*{font-family:inherit}
+button,.button,input,select,textarea{font-family:inherit!important}
+.topbar,.enterprise-topbar{position:relative!important;top:auto!important;background:transparent!important;border:0!important;border-bottom:1px solid #e1e7ef!important;border-radius:0!important;box-shadow:none!important;backdrop-filter:none!important;margin:0 0 18px!important;padding:0 0 16px!important;align-items:center}
+.topbar h1,.enterprise-topbar .topbar-title h1{font-size:25px!important;font-weight:700!important;letter-spacing:-.04em!important;color:#17283c!important}
+.eyebrow{font-family:inherit!important;font-size:10px!important;font-weight:700!important;letter-spacing:.11em!important;color:#8290a2!important}
+.top-statusbar{gap:7px!important}
+.top-status-pill{font-family:inherit!important;font-size:10px!important;font-weight:650!important;letter-spacing:0!important;border-radius:7px!important;background:#fff!important;border-color:#dce4ed!important;color:#516176!important}
+.top-status-pill.safe{background:#effaf5!important;border-color:#ccebdd!important;color:#16734f!important}
+.top-status-pill.warning{background:#fff8eb!important;border-color:#f1dfbd!important;color:#946016!important}
+.top-status-pill.danger{background:#fff1f1!important;border-color:#f0d1d4!important;color:#b33e4b!important}
+.enterprise-topbar #kill,.danger{font-family:inherit!important;font-size:11px!important;border-radius:7px!important}
+.workspace-tabs{position:relative!important;top:auto!important;z-index:2!important;display:flex!important;gap:5px!important;width:fit-content!important;max-width:100%!important;padding:4px!important;margin:0 0 22px!important;background:#e9eef5!important;border:1px solid #e0e6ee!important;border-radius:10px!important}
+.workspace-tab{min-width:145px!important;min-height:36px!important;padding:8px 14px!important;border:0!important;border-radius:7px!important;background:transparent!important;color:#65748a!important;font-size:12px!important;font-weight:650!important;box-shadow:none!important}
+.workspace-tab.active{background:#fff!important;color:#205d99!important;border:1px solid #dce5ef!important;box-shadow:0 1px 3px #1c355014!important}
+.section{margin-bottom:18px!important}
+.section-heading{margin-bottom:12px!important}
+.section-heading h2{font-family:inherit!important;font-size:17px!important;font-weight:680!important;letter-spacing:-.025em!important;color:#1c2c40!important}
+.section-heading p,.muted{font-family:inherit!important;font-size:11px!important;line-height:1.45!important;color:#7b8797!important}
+.subtle{font-family:inherit!important;font-size:10px!important;color:#7d8999!important}
+.kpi,.panel,.dashboard-card,.dashboard-block,.analytics-card{background:#fff!important;border:1px solid #e2e8f0!important;border-radius:11px!important;box-shadow:0 2px 8px #1c35500a!important}
+.kpi{padding:16px 18px!important}
+.kpi:after{display:none!important}
+.kpi.primary{background:#fff!important;border-color:#cbdced!important}
+.kpi-top,.kpi small{font-family:inherit!important;color:#748196!important;font-size:11px!important}
+.kpi strong{font-family:inherit!important;font-size:25px!important;font-weight:700!important;letter-spacing:-.035em!important;color:#17283d!important;font-variant-numeric:tabular-nums!important}
+.kpi-icon{font-family:inherit!important;background:#eef4fa!important;color:#356d9f!important;border:0!important}
+.gold-status-card,.risk-visual,.dashboard-alert,.market-summary>div,.monitor-summary>div,.analytics-kpi,.analytics-card,.trade-chart-card,.health-item,.health-card,.integrity{background:#f8fafc!important;border:1px solid #e6ebf1!important;border-radius:9px!important;box-shadow:none!important}
+.gold-status-card{padding:12px 14px!important}
+.gold-status-card span,.risk-line span,.market-summary span,.monitor-summary span{font-family:inherit!important;color:#738196!important;font-size:10px!important}
+.gold-status-card b,.risk-line b,.market-summary b,.monitor-summary b{font-family:inherit!important;color:#22344a!important;font-size:12px!important;font-weight:650!important;font-variant-numeric:tabular-nums!important}
+.dashboard-block,.dashboard-card,.panel{padding:17px 18px!important}
+.dashboard-main-grid{gap:12px!important}
+.analytics-card-head b{font-family:inherit!important;font-size:12px!important;color:#2b3c51!important}
+.analytics-card-head span{font-family:inherit!important;font-size:10px!important;color:#8390a0!important}
+.risk-track{background:#e7edf4!important;height:7px!important}
+.risk-track span.safe{background:#28a879!important}.risk-track span.warning{background:#e0a13e!important}.risk-track span.danger{background:#d85a66!important}
+.scanner-metrics{background:#f7f9fc!important;border-color:#e4eaf1!important;padding:9px!important;gap:7px!important}
+.scanner-metrics>span{background:#fff!important;border:1px solid #e6ebf1!important;border-radius:8px!important;padding:8px 10px!important;color:#7a8798!important;font-family:inherit!important;font-size:9px!important;letter-spacing:.04em!important}
+.scanner-metrics b{font-family:inherit!important;color:#24364b!important;font-size:12px!important;font-weight:650!important}
+.scanner-metrics small{font-family:inherit!important;color:#8793a2!important;font-size:10px!important}
+.table-wrap{background:#fff!important;border:1px solid #e3e9f0!important;border-radius:9px!important}
+table{font-family:inherit!important}
+thead,th{background:#f7f9fc!important}
+th{font-family:inherit!important;font-size:9px!important;font-weight:700!important;letter-spacing:.06em!important;color:#7b8797!important;border-color:#e7edf3!important}
+td{font-family:inherit!important;font-size:11px!important;font-weight:500!important;color:#34445a!important;border-color:#edf1f5!important}
+tbody tr:hover{background:#f8fafc!important}
+.status-chip{font-family:inherit!important;font-size:9px!important;letter-spacing:.02em!important;border-radius:6px!important}
+button:not(.danger),.button{font-family:inherit!important;font-size:11px!important;font-weight:650!important;border-radius:7px!important;box-shadow:none!important}
+button:not(.danger),.button{background:#2867a5!important;border-color:#2867a5!important}
+button.secondary,.button.secondary{background:#fff!important;color:#315f91!important;border-color:#d8e1eb!important}
+.health-item span,.health-item b,.integrity strong,.integrity span,.control-row span,.control-row b{font-family:inherit!important}
+.health-item b,.control-row b{font-size:11px!important;font-weight:650!important}
+.fyers-symbol-list{grid-template-columns:repeat(5,minmax(0,1fr))!important;gap:6px!important}
+.fyers-symbol-row{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:7px!important;padding:8px 9px!important;background:#fff!important;border:1px solid #e5ebf2!important;border-radius:7px!important}
+.fyers-symbol-row b{font-family:inherit!important;font-size:10px!important;font-weight:650!important;color:#34465b!important}
+.fyers-symbol-row span{font-family:inherit!important;font-size:9px!important;font-weight:650!important}
+.analytics-empty-state{background:#f7f9fc!important;border:1px dashed #d7e0ea!important;color:#68788d!important;border-radius:10px!important;font-size:12px!important}
+.info-tip{font-family:inherit!important;color:#2867a5!important;border-color:#b9cde1!important;background:#f2f7fc!important}
+.info-tip:after{background:#23364c!important;color:#fff!important;border:0!important;font-family:inherit!important}
+.equity-sparkline span{font-family:inherit!important;color:#8793a2!important}
+footer{font-family:inherit!important;color:#9aa4b1!important}
+#overview .section-heading p,.opportunity-card .section-heading p,#live-monitor .section-heading p,#analytics .section-heading p{display:none!important}
+.capacity-note,.chart-footnote,.analytics-disclaimer{display:none!important}
+#analytics-notice{font-size:10px!important;padding:8px 10px!important}
+#gold-alerts .dashboard-alert small{font-family:inherit!important;font-size:10px!important}
+.workspace-tab:focus-visible,button:focus-visible{outline:2px solid #6b9bc9!important;outline-offset:2px!important}
+@media(max-width:1050px){main{padding:20px!important}.fyers-symbol-list{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
+@media(max-width:700px){main{padding:14px!important}.topbar,.enterprise-topbar{align-items:flex-start!important;flex-direction:column!important}.top-statusbar{justify-content:flex-start!important}.workspace-tabs{width:100%!important}.workspace-tab{min-width:0!important;flex:1!important;padding:8px 5px!important;font-size:10px!important}.fyers-symbol-list{grid-template-columns:repeat(2,minmax(0,1fr))!important}.scanner-metrics{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
