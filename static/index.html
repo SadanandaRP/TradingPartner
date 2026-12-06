@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="TradingPartner paper-trading dashboard for read-only FYERS market data, portfolio monitoring, risk controls and audit evidence."><meta name="theme-color" content="#080d14">
 <title>TradingPartner | Paper Trading</title>
-<link rel="stylesheet" href="/static/styles.css?v=20261206-workspaces-4">
+<link rel="stylesheet" href="/static/styles.css?v=20261206-workspaces-5">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to dashboard</a>
@@ -79,7 +79,7 @@
 </section>
 
 <section id="analytics" class="section panel">
-<div class="section-heading"><div><div class="eyebrow">PERFORMANCE INSIGHTS</div><h2>Strategy performance</h2><p class="muted">Review closed paper-trade outcomes and the signals associated with them.</p></div><span class="subtle">Auto-updates every 60 seconds</span></div>
+<div class="section-heading"><div><div class="eyebrow">PERFORMANCE INSIGHTS</div><h2>Strategy performance <span class="info-tip" tabindex="0" aria-label="Attribution methodology" data-tip="Attribution is available only for strategy entries that persisted module scores. Legacy/manual trades may not have module evidence. Correlation is descriptive, not causal; sample sizes matter.">i</span></h2><p class="muted">Review closed paper-trade outcomes and the signals associated with them.</p></div><span class="subtle">Auto-updates every 60 seconds</span></div>
 <div id="analytics-notice" class="analytics-notice">Loading trade attribution…</div>
 <div id="analytics-kpis" class="analytics-kpis"></div>
 <div class="analytics-empty-state" id="analytics-empty-state" hidden>No closed strategy trades yet. Strategy charts, module attribution, direction and symbol analysis will appear after the first eligible strategy trade closes.</div>
@@ -97,7 +97,7 @@
 </div>
 <h3>Strategy-attributed closed trades</h3><div class="table-wrap analytics-trades"><table><thead><tr><th>POSITION</th><th>SYMBOL</th><th>DIRECTION</th><th>RESULT</th><th>NET P&amp;L</th><th>EXIT REASON</th><th>SCORE</th><th>MODULE EVIDENCE</th></tr></thead><tbody id="analytics-trades-body"><tr><td colspan="8">Waiting for analytics…</td></tr></tbody></table></div>
 <h3>Excluded closed trades · audit visibility</h3><p class="muted">These trades remain in the paper ledger and audit exports but are excluded from strategy attribution metrics.</p><div class="table-wrap analytics-trades"><table><thead><tr><th>POSITION</th><th>SYMBOL</th><th>DIRECTION</th><th>CLASSIFICATION</th><th>CLOSED AT</th><th>RESULT</th><th>NET P&amp;L</th><th>EXIT REASON</th></tr></thead><tbody id="excluded-trades-body"><tr><td colspan="8">Waiting for audit records…</td></tr></tbody></table></div>
-<p class="chart-footnote">Attribution is available only for strategy entries that persisted module scores. Existing legacy/manual trades may not have module evidence. Correlation is descriptive, not proof that a module caused a win or loss. Sample sizes are shown to prevent over-interpreting small datasets.</p>
+<p class="chart-footnote analytics-disclaimer">Attribution methodology is available from the information icon beside Strategy performance.</p>
 </section>
 
 
