@@ -203,7 +203,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     except Exception as exc:
         # Surface only the exception class; SDK exception text can contain request details.
         raise MarketDataUnavailable(
-            f"FYERS quote request raised {type(exc).__name__}. Check token validity and Market Data permission."
+            f"FYERS quote request failed ({type(exc).__name__}). Check token validity and Market Data permission."
         ) from exc
     if not isinstance(response, dict):
         raise MarketDataUnavailable("FYERS quote response was not a JSON object.")
