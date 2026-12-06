@@ -23,12 +23,15 @@ _thread = None
 _quotes: dict[str, dict] = {}
 _candles: dict[tuple[str, int], dict[int, dict]] = {}
 _last_day_volume: dict[str, int] = {}
+_last_volume_date: dict[str, str] = {}
+_last_trade_timestamp: dict[str, int] = {}
 _state = {
     "status": "STOPPED", "connected": False, "started_at": None,
     "last_message_at": None, "last_error": None, "messages_received": 0,
     "symbols_expected": len(_SYMBOLS), "symbols_seen": 0,
     "data_type": "SymbolUpdate", "live_orders_enabled": False,
     "entry_authorized": False, "reconnect_gap_detected": False,
+    "recovery_required": False, "local_resolutions": [1, 5, 15],
 }
 
 
@@ -59,11 +62,17 @@ def _update_candles(symbol: str, price: float, volume_total: int, stamp: int, la
         return
     if local.hour > 15 or (local.hour == 15 and local.minute > 30):
         return
+    session_date = local.date().isoformat()
     with _LOCK:
         previous_total = _last_day_volume.get(symbol)
-        delta_volume = max(0, volume_total - previous_total) if previous_total is not None else max(0, last_qty)
-        _last_day_volume[symbol] = volume_total
-    for minutes in (1, 5):
+        previous_date = _last_volume_date.get(symbol)
+        if previous_date != session_date:
+            previous_total = None
+            _last_volume_date[symbol] = session_date
+        delta_volume = max(0, volume_total - previous_total) if previous_total is not None and volume_total >= previous_total else max(0, last_qty)
+        if previous_total is None or volume_total >= previous_total:
+            _last_day_volume[symbol] = volume_total
+    for minutes in (1, 5, 15):
         interval = minutes * 60
         start = stamp - (stamp % interval)
         key = (symbol, minutes)
@@ -76,6 +85,8 @@ def _update_candles(symbol: str, price: float, volume_total: int, stamp: int, la
                 "timestamp": start, "open": price, "high": price, "low": price,
                 "close": price, "volume": 0, "ticks": 0,
                 "complete": False, "contiguous_from_previous": contiguous,
+                "volume_baseline_valid": previous_total is not None or last_qty > 0,
+                "volume_source": "FYERS_CUMULATIVE_DELTA" if previous_total is not None else ("FYERS_LAST_TRADE_QTY" if last_qty > 0 else "PARTIAL_BASELINE"),
             }
             current[start] = bar
         bar["high"] = max(bar["high"], price)
@@ -127,8 +138,12 @@ def handle_message(message):
     except (TypeError, ValueError, OverflowError):
         last_qty = 0
     with _LOCK:
+        previous_trade = _last_trade_timestamp.get(symbol)
+        if previous_trade is not None and traded_at < previous_trade:
+            return False
+        _last_trade_timestamp[symbol] = traded_at
         _quotes[symbol] = snapshot
-        if symbol in WATCHLIST.values() and 0 <= received_at - traded_at <= 15:
+        if 0 <= received_at - traded_at <= 15:
             _update_candles(symbol, ltp, volume, traded_at, last_qty)
         _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()
         _state["messages_received"] += 1
@@ -149,8 +164,8 @@ def quote_snapshot(symbol: str, *, max_age_seconds: float = 15.0):
 
 
 def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = True):
-    if minutes not in (1, 5):
-        raise ValueError("Only local 1-minute and 5-minute candles are supported.")
+    if minutes not in (1, 5, 15):
+        raise ValueError("Only local 1-minute, 5-minute and 15-minute candles are supported.")
     with _LOCK:
         rows = [dict(row) for row in _candles.get((symbol, minutes), {}).values()]
     rows.sort(key=lambda row: row["timestamp"])
@@ -173,6 +188,8 @@ def snapshot():
             ),
             "local_1m_candle_symbols": sum(1 for key in _candles if key[1] == 1),
             "local_5m_candle_symbols": sum(1 for key in _candles if key[1] == 5),
+            "local_15m_candle_symbols": sum(1 for key in _candles if key[1] == 15),
+            "symbols_with_local_candles": sorted({key[0] for key in _candles}),
             "rest_fallback_enabled": True,
             "note": "Socket ticks are market observations only. Candle gaps and reconnects require REST recovery; entries remain governed by existing gates.",
         }
@@ -194,7 +211,7 @@ def _on_error(message):
 
 def _on_close(message):
     with _LOCK:
-        _state.update(status="DISCONNECTED", connected=False, reconnect_gap_detected=True)
+        _state.update(status="DISCONNECTED", connected=False, reconnect_gap_detected=True, recovery_required=True)
     _logger.warning("FYERS Data Socket closed.")
 
 
@@ -254,7 +271,10 @@ def stop_fyers_data_socket():
         _quotes.clear()
         _candles.clear()
         _last_day_volume.clear()
-        _state.update(status="STOPPED", connected=False, symbols_seen=0)
+        _last_volume_date.clear()
+        _last_trade_timestamp.clear()
+        _state.update(status="STOPPED", connected=False, symbols_seen=0,
+                      reconnect_gap_detected=False, recovery_required=False)
     if socket is not None:
         try:
             socket.close_connection()
