@@ -161,3 +161,61 @@ tbody tr:hover td{background:#2a3945}
 .confirm-dialog h3{color:#dbe3e9}
 .confirm-dialog p{color:#b0bdc8}
 @media(prefers-reduced-motion:reduce){.metric-card,.nav-item,.button{transition:none}}
+
+
+/* Formal panel geometry and low-glare typography */
+:root{
+  --bg:#18232d;
+  --sidebar:#1b2732;
+  --surface:#222f3a;
+  --surface2:#293743;
+  --surface3:#303f4b;
+  --border:#3b4b57;
+  --border-soft:#33414c;
+  --text:#c5cfd8;
+  --muted:#9eabb6;
+  --faint:#82919d;
+  --blue:#91aec8;
+  --teal:#80b9ad;
+  --green:#80b99f;
+  --red:#cb8d94;
+  --amber:#c7ae83;
+}
+body{color:#c5cfd8}
+.page-heading h1,.section-top h2{color:#cbd4dc}
+.panel-header h3,.scanner-action-panel h3{color:#c6d0d8}
+.metric-value,.donut-center b{color:#cbd5dd}
+td:first-child,.table-symbol,.compact-symbol b{color:#c8d2da}
+.nav-item.active{color:#d0d9e0}
+.button-primary{color:#e0e7ec}
+.metric-grid{align-items:stretch}
+.metric-card{min-height:120px}
+.content-grid{align-items:stretch;grid-auto-rows:minmax(0,auto)}
+.content-grid>.panel{height:100%;min-width:0}
+.overview-main-grid{grid-template-columns:minmax(0,1.6fr) minmax(300px,.95fr)}
+.overview-lower-grid{grid-template-columns:minmax(0,1.25fr) minmax(300px,.95fr)}
+.overview-main-grid>.panel{min-height:300px}
+.overview-lower-grid>.panel{min-height:220px}
+.market-panel,.positions-panel,.system-panel{min-width:0}
+.panel{padding:18px 20px;border-radius:9px;box-shadow:0 5px 16px #0a111822}
+.panel-header{min-height:32px;margin-bottom:14px}
+.table-scroll{min-width:0}
+th{color:#9aa8b4}
+td{color:#b8c4ce}
+.metric-label{color:#aab6c0}
+.metric-foot,.section-description,.page-heading p{color:#9aa7b2}
+.detail-row,.health-item,.panel-foot,.empty-state,.empty-cell{color:#9ba8b3}
+.range-pill,.mini-badge{color:#b5c1ca}
+@media(max-width:1180px){
+ .overview-main-grid,.overview-lower-grid,.analytics-grid{grid-template-columns:minmax(0,1fr)}
+ .overview-main-grid>.panel,.overview-lower-grid>.panel{min-height:0}
+}
+@media(min-width:1181px) and (max-width:1450px){
+ .main-area{padding-left:24px;padding-right:24px}
+ .overview-main-grid{grid-template-columns:minmax(0,1.45fr) minmax(275px,.9fr)}
+ .overview-lower-grid{grid-template-columns:minmax(0,1.15fr) minmax(275px,.9fr)}
+}
+@media(max-width:620px){
+ .panel{padding:14px}
+ .metric-card{min-height:108px}
+}
