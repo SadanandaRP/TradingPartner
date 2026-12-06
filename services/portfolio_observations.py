@@ -72,8 +72,8 @@ def build_portfolio_liquidity_book(open_positions, candidate):
             quote=quote_map.get(symbol)
             if not quote or not quote.get("quote_valid"):
                 raise MarketDataUnavailable("A fresh FYERS quote is required for existing portfolio position "+symbol)
-            depth=fetch_live_depth(symbol)
-            merged=attach_market_depth(quote,depth)
+            merged=(quote if quote.get("depth_valid") else
+                     attach_market_depth(quote,fetch_live_depth(symbol)))
             if not merged.get("depth_valid"):
                 raise MarketDataUnavailable("Matched FYERS depth is unavailable for existing position "+symbol)
             active=current_5m_bar_observation(symbol)
