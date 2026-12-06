@@ -167,7 +167,7 @@ def test_revoked_evidence_is_never_active(registry):
     revoke(registry)
     result = get_active_evidence(registry["conn"], evidence_root=registry["root"])
     assert result["valid"] is False
-    assert result["reason"] == "NO_APPROVED_CALIBRATION_EVIDENCE"
+    assert result["reason"] == "CALIBRATION_EVIDENCE_REVOKED"
 
 
 def test_insufficient_sample_and_failed_diagnostic_are_rejected(registry):
