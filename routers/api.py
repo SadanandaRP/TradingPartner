@@ -147,13 +147,44 @@ def paper_trade_monitor():
      unavailable.append({"symbol":q.get("symbol"),"reason":"FYERS_DEPTH_UNAVAILABLE: "+str(exc)})
   except (MarketDataUnavailable,ValueError) as exc:
    unavailable=[{"position_id":p["position_id"],"symbol":p["symbol"],"reason":str(exc)} for p in opened]
+ # The chart is sourced independently from the single read-only FYERS socket.
+ # It remains visible when a separate quote/depth refresh is unavailable.
+ from services.fyers_data_socket import candle_snapshot, snapshot as socket_snapshot
+ stream_state=socket_snapshot()
+ stream_connected=bool(stream_state.get("connected") and not stream_state.get("recovery_required"))
  management_actions=[]
  opened=[p for p in positions() if p['status']=='OPEN']
  result=[]
  for p in opened:
-  q=quote_map.get(p['symbol'])
+  symbol=p['symbol']
+  try:
+   fyers_symbol=canonical_symbol(symbol)
+   candles=candle_snapshot(fyers_symbol,1,completed_only=False)[-120:]
+  except (ValueError,TypeError):
+   fyers_symbol=None
+   candles=[]
+  health=(stream_state.get("symbol_health") or {}).get(fyers_symbol or "",{})
+  chart_status=("LIVE" if stream_connected and health.get("quote_fresh") else
+                "STALE" if candles else
+                "RECOVERING" if stream_state.get("recovery_required") else "WAITING")
+  chart_payload=[{
+   "timestamp":int(bar["timestamp"]),
+   "open":float(bar["open"]),"high":float(bar["high"]),
+   "low":float(bar["low"]),"close":float(bar["close"]),
+   "volume":float(bar.get("volume") or 0),
+   "complete":bool(bar.get("complete")),
+   "volume_baseline_valid":bool(bar.get("volume_baseline_valid")),
+  } for bar in candles]
+  q=quote_map.get(symbol)
   if not q or not q.get('quote_valid'):
-   unavailable.append({"position_id":p["position_id"],"symbol":p["symbol"],"reason":"No valid two-sided FYERS quote for this open position."})
+   unavailable.append({"position_id":p["position_id"],"symbol":symbol,
+                       "reason":"No valid two-sided FYERS quote for current mark; candle feed is reported separately."})
+   result.append({**p,"current_price":None,"quote_source":"UNAVAILABLE",
+    "unrealized_gross_pnl":None,"estimated_exit_costs":None,"unrealized_net_pnl":None,
+    "target_progress_pct":0,"distance_to_stop_pct":None,"distance_to_target_pct":None,
+    "time_open":"—","chart_candles":chart_payload,"chart_interval":"1m",
+    "chart_source":"FYERS_WEBSOCKET","chart_status":chart_status,
+    "chart_last_tick_age_seconds":health.get("last_trade_age_seconds")})
    continue
   side=p['side']; qty=int(p['quantity']); entry=Decimal(str(p['entry_price']))
   mark=Decimal(str(q['bid'] if side=='LONG' else q['ask']))
@@ -167,10 +198,23 @@ def paper_trade_monitor():
   try: opened_at=parse_utc_datetime(p['opened_at']); elapsed=max(0,int((now-opened_at).total_seconds()))
   except (TypeError,ValueError): elapsed=0
   hours,rem=divmod(elapsed,3600); mins=rem//60
-  result.append({**p,'current_price':str(mark),'quote_source':'FYERS','unrealized_gross_pnl':str(gross),'estimated_exit_costs':str(costs),'unrealized_net_pnl':str(gross-costs),'target_progress_pct':round(progress,2),'distance_to_stop_pct':round(float(stop_dist),3),'distance_to_target_pct':round(float(target_dist),3),'time_open':(str(hours)+'h ' if hours else '')+str(mins)+'m'})
+  result.append({**p,'current_price':str(mark),'quote_source':'FYERS',
+   'unrealized_gross_pnl':str(gross),'estimated_exit_costs':str(costs),
+   'unrealized_net_pnl':str(gross-costs),'target_progress_pct':round(progress,2),
+   'distance_to_stop_pct':round(float(stop_dist),3),
+   'distance_to_target_pct':round(float(target_dist),3),
+   'time_open':(str(hours)+'h ' if hours else '')+str(mins)+'m',
+   'chart_candles':chart_payload,'chart_interval':'1m',
+   'chart_source':'FYERS_WEBSOCKET','chart_status':chart_status,
+   'chart_last_tick_age_seconds':health.get("last_trade_age_seconds")})
  source='FYERS' if get_fyers_client() is not None else 'DISCONNECTED'
- return {'source':source,'data_access':'READ_ONLY','refresh_interval_seconds':5,'positions':result,'unavailable_positions':unavailable,'management_actions':management_actions}
-
+ return {'source':source,'data_access':'READ_ONLY','refresh_interval_seconds':5,
+         'positions':result,'unavailable_positions':unavailable,
+         'management_actions':management_actions,
+         'chart_feed':{'source':'FYERS_WEBSOCKET','interval':'1m',
+          'connected':stream_connected,'recovery_required':bool(stream_state.get("recovery_required")),
+          'live_orders_enabled':False}}
+ 
 @router.get('/analytics')
 def strategy_analytics():
     """Explain realized outcomes using persisted strategy-entry and exit journal events."""
