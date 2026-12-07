@@ -97,7 +97,10 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None)
     cached_history = fetch_history(symbol, resolution, days, use_cache=True)
     historical = [row for row in cached_history if epoch_ist_date(row["timestamp"]) < local_date]
     state = socket_snapshot()
-    if not state.get("connected") or state.get("recovery_required"):
+    if (not state.get("connected") or state.get("recovery_required")
+            or state.get("reconnect_gap_detected")):
+        # A reconnect gap is never bridged with locally aggregated bars.
+        # Use provider history until a clean process/session baseline exists.
         return cached_history
     minutes = int(resolution)
     if minutes not in (5, 15):
