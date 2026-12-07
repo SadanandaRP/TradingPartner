@@ -68,7 +68,7 @@ def test_final_authority_rechecks_exchange_calendar_and_ist_entry_window(isolate
     monkeypatch.setattr(market_session,"load_nse_holidays",
         lambda:{"available":True,"holidays":set(),"path":"test-calendar"})
     inside=datetime(2026,12,7,10,0,tzinfo=ZoneInfo("Asia/Kolkata"))
-    outside=datetime(2026,12,7,11,45,tzinfo=ZoneInfo("Asia/Kolkata"))
+    outside=datetime(2026,12,7,14,46,tzinfo=ZoneInfo("Asia/Kolkata"))
     kwargs={"quote":valid_quote(),"strategy_health":"HEALTHY",
             "instrument_valid":True,"candles_complete":True}
     allowed=authorize_paper_entry(**kwargs,now=inside)
