@@ -154,7 +154,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     return [dict(x) for x in candles]
 
 
-def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None):
+def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5):
     """Return session history with validated local stream bars preferred for today.
 
     Historical REST candles remain the bootstrap and recovery source. Current
@@ -180,7 +180,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None)
     cached_history = fetch_history(
         symbol, resolution, days, use_cache=True,
         # Keep intraday scans bounded; daily bootstrap may wait for the shared REST slot.
-        budget_wait_seconds=1.5,
+        budget_wait_seconds=budget_wait_seconds,
         cache_ttl_seconds=45.0 if is_market_index and resolution in {"5", "15"} else None,
     )
     historical = [row for row in cached_history if epoch_ist_date(row["timestamp"]) < local_date]
