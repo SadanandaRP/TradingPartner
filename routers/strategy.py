@@ -86,27 +86,33 @@ def _daily_context(daily):
     previous=daily[-1]
     return adr_abs,adr_pct,[previous["high"],previous["low"]]
 
-def _research_quote_context(quote):
-    """Use fresh LTP for research; keep executable quote validation separate."""
-    if not isinstance(quote,dict):
-        return None,"QUOTE_SNAPSHOT_MISSING"
-    if not quote.get("breadth_valid") or not quote.get("breadth_fresh"):
-        return None,"FRESH_WEBSOCKET_LTP_UNAVAILABLE"
+def _research_quote_context(quote,candles):
+    """Use fresh LTP or a completed FYERS candle; never treat fallback as executable."""
     try:
-        price=float(quote.get("ltp") or 0)
-        opening=float(quote.get("open") or 0)
+        ready=bool(isinstance(quote,dict) and quote.get("quote_valid")
+                   and quote.get("breadth_valid") and quote.get("breadth_fresh"))
+        if ready:
+            price=float(quote.get("ltp") or 0)
+            opening=float(quote.get("open") or 0)
+        else:
+            current_day=epoch_ist_date(candles[-1]["timestamp"]) if candles else None
+            today=[row for row in (candles or []) if epoch_ist_date(row["timestamp"])==current_day]
+            if not today:
+                return None,"NO_CURRENT_SESSION_COMPLETED_CANDLE_FOR_RESEARCH"
+            price=float(today[-1]["close"])
+            opening=float(today[0]["open"])
         if price<=0 or opening<=0:
-            return None,"POSITIVE_LTP_OR_SESSION_OPEN_UNAVAILABLE"
-        raw_spread=quote.get("spread_pct")
+            return None,"POSITIVE_RESEARCH_PRICE_OR_SESSION_OPEN_UNAVAILABLE"
+        raw_spread=quote.get("spread_pct") if isinstance(quote,dict) else None
         spread=float(raw_spread) if raw_spread is not None else 0.08
         if spread<0 or spread>0.08:
             return None,"OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
-        ready=bool(quote.get("quote_valid"))
         return {"price":price,"open":opening,"spread_pct":spread if ready else 0.08,
                 "execution_quote_ready":ready,
-                "spread_basis":"OBSERVED" if ready else "CONSERVATIVE_MAX_ALLOWED"},None
+                "spread_basis":"OBSERVED" if ready else "CONSERVATIVE_MAX_ALLOWED"},
+            None
     except (TypeError,ValueError,OverflowError):
-        return None,"INVALID_LTP_OPEN_OR_SPREAD"
+        return None,"INVALID_RESEARCH_PRICE_OPEN_OR_SPREAD"
 
 
 def _research_liquidity_score(daily,spread_pct):
@@ -201,7 +207,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             raise ValueError("STALE_OR_MISSING_INDEX_DAILY_CANDLE")
     except (MarketDataUnavailable,ValueError) as exc:
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
-    daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[]
+    daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[];symbol_skip_reasons={}
     daily_history_failures=[]
     validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_replay_checked":0,"decision_replay_failed":0}
     validation_failures=[]
@@ -212,6 +218,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             daily_raw=fetch_history(symbol,"D",35,budget_wait_seconds=1.5)
             daily=[x for x in daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
             if len(daily)<21:
+                symbol_skip_reasons[symbol]="INSUFFICIENT_COMPLETED_DAILY_CANDLES"
                 daily_history_failures.append(f"{symbol}: only {len(daily)} completed daily candles; 21 required")
                 continue
             daily_validation=validate_candles(daily)
@@ -219,10 +226,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             if not daily_validation["valid"]:
                 validation_counts["daily_failed"]+=1
                 validation_failures.append({"symbol":symbol,"stage":"DAILY_CANDLES","details":daily_validation["errors"]})
+                symbol_skip_reasons[symbol]="DAILY_CANDLE_INTEGRITY_FAILED"
                 daily_history_failures.append(f"{symbol}: daily candle integrity failed")
                 continue
             latest_daily_date=epoch_ist_date(daily[-1]["timestamp"])
             if latest_daily_date!=expected_previous_session:
+                symbol_skip_reasons[symbol]="STALE_OR_MISSING_PREVIOUS_SESSION_DAILY_CANDLE"
                 daily_history_failures.append(f"{symbol}: latest daily candle {latest_daily_date}; expected {expected_previous_session}")
                 continue
             daily_by_symbol[symbol]=daily
@@ -240,8 +249,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 if live_price>previous_close:breadth_up+=1
                 elif live_price<previous_close:breadth_down+=1
             else:
+                symbol_skip_reasons[symbol]="FRESH_WEBSOCKET_LTP_BREADTH_UNAVAILABLE"
                 daily_history_failures.append(f"{symbol}: no fresh positive WebSocket LTP breadth observation")
         except (MarketDataUnavailable,ValueError,TypeError,ZeroDivisionError) as exc:
+            symbol_skip_reasons[symbol]=type(exc).__name__+": "+str(exc)[:140]
             daily_history_failures.append(f"{symbol}: {type(exc).__name__}: {str(exc)[:180]}")
             continue
     progress("MARKET_REGIME", f"Daily history loaded for {len(daily_by_symbol)}/{len(requested)} symbols; fresh breadth observations {breadth_observations}/{len(requested)}.")
@@ -283,14 +294,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         execution_blockers.extend(regime.get("classification_reasons") or ["MARKET_REGIME_FILTER"])
     if not confirmation["confirmed"]:
         execution_blockers.append("REGIME_REQUIRES_TWO_CONFIRMATIONS")
-    candidates=[];inputs={};symbol_skip_reasons={}
+    candidates=[];inputs={}
     for symbol,daily in daily_by_symbol.items():
         try:
             quote=quote_map.get(symbol)
-            research_quote,quote_issue=_research_quote_context(quote)
-            if research_quote is None:
-                symbol_skip_reasons[symbol]=quote_issue
-                continue
             m5=_completed(fetch_strategy_history(symbol,"5",20,now=now),5,now)
             validation_counts["intraday_checked"]+=1
             m5_validation=validate_candles(m5)
@@ -303,6 +310,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 validation_counts["intraday_stale"]+=1
                 validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_FRESHNESS","details":[{"reason":"COMPLETED_5M_FEED_STALE"}]})
                 symbol_skip_reasons[symbol]="COMPLETED_5M_FEED_STALE"
+                continue
+            research_quote,quote_issue=_research_quote_context(quote,m5)
+            if research_quote is None:
+                symbol_skip_reasons[symbol]=quote_issue
                 continue
             tod_rvol=time_of_day_relative_volume(m5,lookback=20)
             if tod_rvol is None:
