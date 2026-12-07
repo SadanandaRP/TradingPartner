@@ -21,6 +21,7 @@
   <button class="nav-item active" data-page="overview"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg></span>Overview</button>
   <button class="nav-item" data-page="markets"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18 8 12l4 3 8-9"/><path d="M15 6h5v5"/></svg></span>Market Watch</button>
   <button class="nav-item" data-page="scanner"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5M8 10.5h5M10.5 8v5"/></svg></span>Strategy Scanner</button>
+  <button class="nav-item" data-page="historical"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></span>Historical Validation</button>
   <button class="nav-item" data-page="missedaudit"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6m0 12h16"/><path d="m7 15 4-4 3 2 5-7"/><circle cx="19" cy="6" r="2"/></svg></span>Missed Trade Audit</button>
   <button class="nav-item" data-page="premarket"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></span>Pre-Market</button>
   <button class="nav-item" data-page="positions"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4z"/><path d="M8 9h8M8 13h5M8 16h3"/></svg></span>Positions</button>
@@ -137,6 +138,34 @@
    <div class="scanner-table-foot"><span id="premarket-reason">Uses completed FYERS daily candles only.</span><span>NO SYNTHETIC DATA · NO ENTRY AUTHORITY</span></div>
   </article>
  </section>
+ <section class="page-view" id="page-historical">
+  <div class="scanner-heading">
+   <div class="scanner-heading-copy"><div class="section-kicker">QUANT RESEARCH / OUT-OF-SAMPLE REVIEW</div><h2>Historical validation</h2><p class="section-description">Replays completed FYERS 5-minute candles through the strategy using point-in-time prefixes, then simulates costs, exits, drawdown and chronological holdout metrics. Research only.</p></div>
+   <button class="button button-primary" id="run-historical-validation">Run historical validation <span>↗</span></button>
+  </div>
+  <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>Historical research engine</b><small>FYERS completed candles · no order routing</small></div></div><div class="scanner-status-items">
+   <article class="scanner-stat"><span>JOB STATUS</span><b id="historical-status">NOT RUN</b></article>
+   <article class="scanner-stat"><span>PROGRESS</span><b id="historical-progress">0%</b></article>
+   <article class="scanner-stat"><span>SYMBOLS LOADED</span><b id="historical-symbols">0 / 26</b></article>
+   <article class="scanner-stat scanner-stat-guard"><span>EXECUTION</span><b>DISABLED</b><small>Cannot open paper positions</small></article>
+  </div></div>
+  <article class="panel scan-progress-panel"><div class="panel-header"><div><div class="section-kicker">REPLAY PIPELINE</div><h3 id="historical-stage">Waiting to start</h3><p class="scanner-panel-copy" id="historical-detail">Loads completed FYERS daily and intraday candles under the shared REST quota.</p></div><span class="range-pill" id="historical-journal">NOT PERSISTED</span></div><div class="scan-progress-track"><div class="scan-progress-fill" id="historical-progress-bar" style="width:0%"></div></div><div class="panel-foot"><span>POINT-IN-TIME PREFIX REPLAY</span><span class="panel-foot-spacer"></span><span>NO SYNTHETIC CANDLES</span></div></article>
+  <div class="metric-grid">
+   <article class="metric-card"><div class="metric-label">Generated signals</div><div class="metric-value" id="historical-signals">—</div></article>
+   <article class="metric-card"><div class="metric-label">Closed replay trades</div><div class="metric-value" id="historical-trades">—</div></article>
+   <article class="metric-card"><div class="metric-label">Net replay P&amp;L</div><div class="metric-value" id="historical-pnl">—</div></article>
+   <article class="metric-card"><div class="metric-label">Maximum drawdown</div><div class="metric-value" id="historical-drawdown">—</div></article>
+  </div>
+  <div class="content-grid">
+   <article class="panel"><div class="panel-header"><div><div class="section-kicker">TRADE PERFORMANCE</div><h3>Backtest outcomes</h3></div></div><div class="table-scroll"><table><tbody id="historical-outcomes"><tr><td class="empty-cell">Run the historical validation job to populate replay metrics.</td></tr></tbody></table></div></article>
+   <article class="panel"><div class="panel-header"><div><div class="section-kicker">MARKET CONDITIONS</div><h3>Performance by regime proxy</h3></div></div><div class="table-scroll"><table><thead><tr><th>REGIME</th><th>TRADES</th><th>WIN RATE</th><th>NET P&amp;L</th><th>PF</th></tr></thead><tbody id="historical-regimes"><tr><td colspan="5" class="empty-cell">No replay results.</td></tr></tbody></table></div></article>
+  </div>
+  <div class="content-grid">
+   <article class="panel"><div class="panel-header"><div><div class="section-kicker">PARAMETER STABILITY</div><h3>Score threshold sensitivity</h3></div></div><div class="table-scroll"><table><thead><tr><th>THRESHOLD</th><th>SIGNALS</th><th>BARS EVALUATED</th><th>BASELINE</th></tr></thead><tbody id="historical-sensitivity"><tr><td colspan="4" class="empty-cell">No sensitivity results.</td></tr></tbody></table></div></article>
+   <article class="panel"><div class="panel-header"><div><div class="section-kicker">PAPER RECONCILIATION</div><h3>Paper vs historical replay</h3></div></div><div id="historical-paper-compare" class="scanner-diagnostic">No comparison available.</div><div id="historical-walk-forward" class="scanner-diagnostic">Walk-forward results not available.</div></article>
+  </div>
+  <article class="panel"><div class="panel-header"><div><div class="section-kicker">METHODOLOGY / LIMITATIONS</div><h3>Research interpretation</h3></div><span class="range-pill">NO ENTRY AUTHORITY</span></div><ul id="historical-limitations" class="audit-list"><li>Historical validation has not been run.</li></ul><p id="historical-warning" class="scanner-panel-copy">Historical simulation is not a profitability guarantee or a release approval.</p></article>
+ </section>
  <section class="page-view" id="page-missedaudit">
   <div class="scanner-heading">
    <div class="scanner-heading-copy"><div class="section-kicker">HISTORICAL OPPORTUNITY REVIEW</div><h2>Missed trade audit</h2><p class="section-description">Replays every available completed 5-minute candle in the current NSE session to find setup patterns that may have appeared between scheduled scans. This is research-only, not proof of an executable or missed paper trade.</p></div>
@@ -190,6 +219,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=scanner-outcome-integrity-1" defer></script>
+<script src="/static/app.js?v=historical-validation-1" defer></script>
 </body>
 </html>
