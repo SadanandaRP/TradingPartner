@@ -103,8 +103,10 @@ def _run():
             "parameter_sensitivity": sensitivity,
             "paper_comparison": paper_compare,
             "walk_forward": {
-                "status": "NOT_RUN",
-                "reason": "Walk-forward requires a sufficiently large, completed trade sample. It is computed only from this replay's closed trades when at least 60 are available.",
+                "status": "INSUFFICIENT_SAMPLE",
+                "trades_available": len(backtest.get("trades", [])),
+                "minimum_required": 60,
+                "reason": "Chronological folds and an untouched holdout require at least 60 closed replay trades.",
             },
             "entry_authorized": False, "live_orders_enabled": False,
             "research_warning": (
