@@ -415,6 +415,7 @@ def _persist_research_scan_decisions(result: dict) -> dict:
             "mode":"RESEARCH_ONLY",
             "entry_authorized":False,
             "live_orders_enabled":False,
+            "scan_validation":result.get("scan_validation",{}),
         })
         return {"persisted_decisions":0,"persisted_summary":True}
     for signal in signals:
@@ -427,6 +428,7 @@ def _persist_research_scan_decisions(result: dict) -> dict:
             "module_scores":signal.get("module_scores",{}),
             "indicators":signal.get("indicators",{}),
             "setup_diagnostics":signal.get("setup_diagnostics",{}),
+            "validation":signal.get("validation",{}),
             "risk_checks":signal.get("risk_checks",{}),
             "trigger_bar_timestamp":signal.get("trigger_bar_timestamp"),
             "market_regime":(result.get("market_regime") or {}).get("regime"),
