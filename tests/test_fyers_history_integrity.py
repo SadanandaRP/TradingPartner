@@ -31,6 +31,11 @@ def test_history_collapses_identical_duplicate_bars_but_rejects_conflicts(monkey
     rows=history.fetch_history("NSE:DUPBAR-EQ","5",1,end_date=date(2026,12,4))
     assert len(rows)==1
     assert rows[0]["timestamp"]==TS
+    diagnostics=history.history_diagnostics("NSE:DUPBAR-EQ","5",1,end_date=date(2026,12,4))
+    assert diagnostics["source"]=="FYERS_REST"
+    assert diagnostics["provider_rows"]==2
+    assert diagnostics["unique_candles"]==1
+    assert diagnostics["duplicate_rows_collapsed"]==1
 
     conflicting=[TS,"100","103","99","102","1000"]
     monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([row,conflicting]))
