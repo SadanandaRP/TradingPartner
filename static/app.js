@@ -617,7 +617,10 @@ function renderHistorical(payload){
   ['Average win / loss',money(bt.average_win_net)+' / '+money(bt.average_loss_net)],
   ['Stop / target / EOD exits',String(bt.stop_exits??0)+' / '+String(bt.target_exits??0)+' / '+String(bt.eod_exits??0)],
   ['Unresolved at end',String(bt.open_at_end??0)],['Rejected signals',String((bt.rejected_signals||[]).length)],
-  ['Outcome bootstrap',String(result.outcome_validation?.status||'NOT RUN')+' · '+String(result.outcome_validation?.trades??0)+' trades']
+  ['Outcome bootstrap',String(result.outcome_validation?.status||'NOT RUN')+' · '+String(result.outcome_validation?.trades??0)+' trades'],
+  ['Bootstrap expectancy 95% CI',Array.isArray(result.outcome_validation?.bootstrap_expectancy_95pct)?result.outcome_validation.bootstrap_expectancy_95pct.join(' to ')+' R':'—'],
+  ['Historical 97.5% expected shortfall',String(result.outcome_validation?.historical_expected_shortfall_97_5_r??'—')+' R'],
+  ['Simulated 250-trade ruin probability',pct(result.outcome_validation?.simulated_250_trade_ruin_probability_pct)]
  ];outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');}
  const regimes=$('historical-regimes'),reg=result.regime_breakdown||{};
  if(regimes){const rows=Object.entries(reg);regimes.innerHTML=rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
@@ -626,8 +629,8 @@ function renderHistorical(payload){
  const compare=result.paper_comparison||{};
  set('historical-paper-compare','Closed paper trades: '+(compare.paper_closed_trades??0)+' · matched: '+(compare.matched??0)+' · unmatched: '+(compare.unmatched_paper_trades??0));
  const wf=result.walk_forward||{};
- set('historical-walk-forward','Walk-forward: '+String(wf.status||'NOT RUN').replaceAll('_',' ')+' · '+(wf.total_trades??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0));
- const limits=[...(replay.limitations||[]),result.research_warning||''];
+ set('historical-walk-forward','Walk-forward: '+String(wf.status||'NOT RUN').replaceAll('_',' ')+' · '+(wf.total_trades??wf.trades_available??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0)+(wf.locked_holdout?.expectancy_r!==undefined?' · holdout expectancy '+wf.locked_holdout.expectancy_r+' R · PF '+wf.locked_holdout.profit_factor:''));
+ const limits=[...(replay.limitations||[]),result.paper_comparison?.warning||'',result.outcome_validation?.warning||'',result.research_warning||''];
  const list=$('historical-limitations');if(list)list.innerHTML=limits.filter(Boolean).map(x=>'<li>'+esc(x)+'</li>').join('');
  const rejects=(bt.rejected_signals||[]).reduce((acc,x)=>(acc[x.reason]=(acc[x.reason]||0)+1,acc),{});
  const rejectText=Object.entries(rejects).map(([k,v])=>k.replaceAll('_',' ')+' '+v).join(' · ');
