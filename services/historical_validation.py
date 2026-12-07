@@ -10,7 +10,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from services.strategy_engine import evaluate_setup, aggregate_15m, dec
-from services.market_context import relative_strength_score
+from services.market_context import relative_strength_score, time_of_day_relative_volume
 from services.scan_validation import validate_candles
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
 
@@ -96,18 +96,43 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             current_close = dec(trigger["close"])
             day_open = dec(session[0]["open"])
             day_range = max(dec(x["high"]) for x in session) - min(dec(x["low"]) for x in session)
+            prior_close = dec(prior_daily[-1]["close"])
+            adr_pct = sum(((dec(x["high"]) - dec(x["low"])) / dec(x["close"]) * 100
+                           for x in prior_daily[-14:]), Decimal(0)) / Decimal(14)
+            avg_turnover = sum((dec(x["close"]) * dec(x["volume"])
+                                for x in prior_daily[-20:]), Decimal(0)) / Decimal(20)
+            gap_pct = abs(day_open - prior_close) / prior_close * 100 if prior_close > 0 else Decimal(100)
+            # Apply the scanner's observable daily universe filters using only
+            # prior completed daily bars and the current completed 5m prefix.
+            if not Decimal("150") <= current_close <= Decimal("3500"):
+                continue
+            if avg_turnover < Decimal("50000000"):
+                continue
+            if adr_pct < Decimal("1.5"):
+                continue
+            if gap_pct > max(Decimal("3.5"), Decimal("2") * adr_pct):
+                continue
             index_asof = _daily_before(index_daily, session_date)
-            rs = relative_strength_score(prior_daily, index_asof, 20)
-            if rs is None:
-                rs = Decimal(50)
-            # The historical spread is unknown; use the scanner's conservative
-            # maximum allowed spread rather than inventing a historical quote.
+            rs20 = relative_strength_score(prior_daily, index_asof, 20)
+            rs5 = relative_strength_score(prior_daily, index_asof, 5)
+            if rs20 is None or rs5 is None:
+                continue
+            rs = (rs20 + rs5) / Decimal(2)
+            tod_rvol = time_of_day_relative_volume(prefix, lookback=20)
+            if tod_rvol is None:
+                continue
+            # Historical bid/ask is not available; use the maximum permitted
+            # spread as a conservative score input, not as observed liquidity.
+            spread = Decimal(".08")
+            turnover_component = min(Decimal(100), avg_turnover / Decimal("50000000") * 100)
+            spread_component = max(Decimal(0), Decimal(100) - spread / Decimal(".08") * 100)
+            liquidity = turnover_component * Decimal(".70") + spread_component * Decimal(".30")
             result = evaluate_setup(
                 symbol, prefix, prefix15, tick_size=tick, obstacles=obstacles,
                 adr_abs=adr_abs, day_range=day_range, day_open=day_open,
-                relative_strength=rs, liquidity=50, spread_pct=".08",
+                relative_strength=rs, liquidity=liquidity, spread_pct=str(spread),
                 minimum_score=minimum_score, session_candles=session,
-                time_of_day_rvol=None)
+                time_of_day_rvol=tod_rvol)
             diagnostics["bars_evaluated"] += 1
             if result.get("status") != "SIGNAL":
                 continue
