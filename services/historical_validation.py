@@ -53,7 +53,7 @@ def _classify_daily_regime(index_daily):
 
 
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
-                                   index_daily, *, minimum_score=75):
+                                   index_daily, *, minimum_score=75, progress_callback=None):
     """Replay the existing setup engine at each completed 5m close, without look-ahead.
 
     Historical spread/depth, live breadth, VIX and production regime are not
@@ -65,7 +65,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "regime_proxy": _classify_daily_regime(index_daily)}
     if len(candles_by_symbol) > 26:
         raise ValueError("Historical replay is limited to 26 symbols.")
-    for symbol, raw5 in candles_by_symbol.items():
+    total_symbols = max(1, len(candles_by_symbol))
+    for symbol_index, (symbol, raw5) in enumerate(candles_by_symbol.items(), start=1):
+        if progress_callback:
+            progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": symbol,
+                "symbols_completed": symbol_index - 1, "symbols_total": total_symbols,
+                "bars_evaluated": diagnostics["bars_evaluated"],
+                "detail": f"Preparing replay for {symbol} ({symbol_index}/{total_symbols})"})
         rows = sorted(raw5, key=lambda x: normalize_epoch_seconds(x["timestamp"]))
         check = validate_candles(rows, interval_seconds=300)
         if not check["valid"]:
@@ -82,6 +88,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             diagnostics["symbols_skipped"][symbol] = "VERIFIED_TICK_SIZE_MISSING"
             continue
         diagnostics["symbols_valid"] += 1
+        symbol_bars_evaluated = 0
         for i in range(40, len(rows)):
             prefix = rows[:i + 1]
             trigger = prefix[-1]
@@ -138,6 +145,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 minimum_score=minimum_score, session_candles=session,
                 time_of_day_rvol=tod_rvol)
             diagnostics["bars_evaluated"] += 1
+            symbol_bars_evaluated += 1
+            if progress_callback and (symbol_bars_evaluated == 1 or symbol_bars_evaluated % 25 == 0):
+                progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": symbol,
+                    "symbols_completed": symbol_index - 1, "symbols_total": total_symbols,
+                    "symbol_bars_evaluated": symbol_bars_evaluated,
+                    "bars_evaluated": diagnostics["bars_evaluated"],
+                    "detail": f"Replaying {symbol} ({symbol_index}/{total_symbols}) · {symbol_bars_evaluated} evaluated bars"})
             if result.get("status") != "SIGNAL":
                 continue
             signal_ts = normalize_epoch_seconds(trigger["timestamp"])
@@ -150,6 +164,11 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "signal_reason": "POINT_IN_TIME_STRATEGY_ENGINE_REPLAY",
             })
     signals.sort(key=lambda x: (x["timestamp"], x["symbol"]))
+    if progress_callback:
+        progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": None,
+            "symbols_completed": total_symbols, "symbols_total": total_symbols,
+            "bars_evaluated": diagnostics["bars_evaluated"],
+            "detail": f"Point-in-time replay complete · {diagnostics['bars_evaluated']} evaluated bars"})
     diagnostics["signals"] = len(signals)
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
@@ -182,14 +201,24 @@ def regime_breakdown(trades):
     return result
 
 
-def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily):
+def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *, progress_callback=None):
     """Compare replay and net-of-cost trade outcomes at 70/75/80 score thresholds."""
     from services.backtest import simulate_trades
     runs = {}
-    for threshold in (70, 75, 80):
+    for threshold_index, threshold in enumerate((70, 75, 80), start=1):
+        if progress_callback:
+            progress_callback({"stage": "SENSITIVITY_AND_RECONCILIATION",
+                "threshold": threshold, "threshold_index": threshold_index,
+                "thresholds_total": 3,
+                "detail": f"Replaying score threshold {threshold} ({threshold_index}/3)"})
         replay = generate_point_in_time_signals(
             candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
-            minimum_score=threshold)
+            minimum_score=threshold,
+            progress_callback=(lambda info, idx=threshold_index, value=threshold:
+                progress_callback({**info, "threshold": value, "threshold_index": idx,
+                    "thresholds_total": 3,
+                    "detail": f"Threshold {value} · {info.get('detail', '')}"})
+                if progress_callback else None))
         backtest = simulate_trades(
             candles_by_symbol, replay["signals"], starting_equity="5000",
             risk_pct=".10", max_slots=4, max_daily_losses=3,
