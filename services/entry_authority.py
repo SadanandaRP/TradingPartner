@@ -1,7 +1,10 @@
 """Central fail-closed authority checks for PAPER entries.
 
-This policy never routes broker orders. Until FHS or a verified Phase-1 fallback
-is calibrated and evidenced, INSUFFICIENT_DATA cannot authorize a new entry.
+Automatic paper mode requires no per-trade owner approval and does not route
+broker orders. It is explicitly an uncalibrated research experiment; all
+objective market, data-quality, session, clock, journal and kill-switch gates
+remain mandatory. Non-automatic entry paths still require verified release
+and calibration evidence.
 """
 from decimal import Decimal
 from datetime import datetime, timezone
