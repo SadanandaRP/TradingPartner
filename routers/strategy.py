@@ -149,7 +149,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         # two-sided prices and freshness against matching Depth API ltt.
         quotes=fetch_live_quotes_with_depth(requested)
         quote_map={q["symbol"]:q for q in quotes}
-        index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",45)
+        index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35)
         index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
         if not index_daily or epoch_ist_date(index_daily[-1]["timestamp"])!=expected_previous_session:
             raise ValueError("STALE_OR_MISSING_INDEX_DAILY_CANDLE")
@@ -159,7 +159,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     daily_history_failures=[]
     for symbol in requested:
         try:
-            daily_raw=fetch_history(symbol,"D",45)
+            daily_raw=fetch_history(symbol,"D",35)
             daily=[x for x in daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
             if len(daily)<21:
                 daily_history_failures.append(f"{symbol}: only {len(daily)} completed daily candles; 21 required")
