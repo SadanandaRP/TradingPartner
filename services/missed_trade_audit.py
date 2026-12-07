@@ -42,7 +42,7 @@ def _daily_context(daily):
     return adr, [float(previous["high"]), float(previous["low"])]
 
 
-def replay_symbol(symbol, daily, m5, now=None):
+def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
     """Replay every completed current-session 5m close without future bars."""
     moment = now or datetime.now(timezone.utc)
     local_day = moment.astimezone(IST).date()
@@ -71,7 +71,7 @@ def replay_symbol(symbol, daily, m5, now=None):
         highs = [float(x["high"]) for x in session_prefix]
         lows = [float(x["low"]) for x in session_prefix]
         args = {
-            "tick_size": "0.05",
+            "tick_size": str(tick_size),
             "obstacles": obstacles + [max(highs), min(lows)],
             "adr_abs": str(adr_abs),
             "day_range": str(max(highs) - min(lows)),
@@ -115,12 +115,22 @@ def _run_job(job_id, symbols):
                      "completed_at": None, "symbols_total": len(symbols),
                      "symbols_done": 0, "results": [], "potential_setups": [],
                      "failures": [], "entry_authorized": False, "live_orders_enabled": False})
+    from services.scanner import load_instrument_tick_sizes
+    master = load_instrument_tick_sizes()
+    if not master.get("valid"):
+        with _LOCK:
+            _JOB["status"] = "ERROR"
+            _JOB["failures"] = [{"reason": "INSTRUMENT_MASTER_INVALID"}]
+            _JOB["completed_at"] = datetime.now(IST).isoformat()
+        return
     for index, symbol in enumerate(symbols):
         try:
+            if symbol not in master.get("tick_sizes", {}):
+                raise ValueError("INSTRUMENT_TICK_SIZE_MISSING")
             now = datetime.now(timezone.utc)
             daily = fetch_history(symbol, "D", 20, budget_wait_seconds=1.5)
             intraday = fetch_strategy_history(symbol, "5", 20, now=now)
-            result = replay_symbol(symbol, daily, intraday, now=now)
+            result = replay_symbol(symbol, daily, intraday, tick_size=master["tick_sizes"][symbol], now=now)
             with _LOCK:
                 _JOB["results"].append({k: v for k, v in result.items() if k != "potential_setups"})
                 _JOB["potential_setups"].extend(result["potential_setups"])
