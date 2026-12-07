@@ -36,5 +36,5 @@ def test_research_decisions_surfaces_missing_symbol_rows_as_explicit_skips(monke
     assert [row["symbol"] for row in result] == ["RELIANCE", "TCS"]
     assert result[0]["reason"] == "NO_VALID_5M_CANDLES"
     assert result[1]["reason"] == "NO_PER_SYMBOL_OUTCOME_RETURNED_BY_SCAN"
-    assert all(row["status"] == "SKIPPED" for row in result)
+    assert [row["status"] for row in result] == ["SKIPPED", "DIAGNOSTIC_ONLY"]
     assert all(row["entry_authorized"] is False for row in result)
