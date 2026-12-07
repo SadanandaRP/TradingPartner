@@ -139,7 +139,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         raw_candles=response.get("candles")
         if not isinstance(raw_candles,list):
             raise MarketDataUnavailable("FYERS historical response has no candle list.")
-        candles=[]
+        candles_by_timestamp={}
         interval_seconds={"5":300,"15":900,"D":None}[resolution]
         for row_index, row in enumerate(raw_candles):
             if not isinstance(row,list) or len(row)<6:
@@ -176,12 +176,22 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 raise MarketDataUnavailable(
                     f"FYERS intraday candle timestamp misaligned for {key[0]} row {row_index}: {epoch}."
                 )
-            candles.append({"timestamp":epoch,"open":str(op),"high":str(hi),"low":str(lo),"close":str(cl),"volume":str(vol)})
-        candles.sort(key=lambda x:x["timestamp"])
-        if not candles:
-            raise MarketDataUnavailable("FYERS returned no valid historical candles.")
-        if len({x["timestamp"] for x in candles})!=len(candles):
-            raise MarketDataUnavailable("Duplicate FYERS candle timestamps.")
+            normalized = {"timestamp":epoch,"open":str(op),"high":str(hi),"low":str(lo),"close":str(cl),"volume":str(vol)}
+        existing = candles_by_timestamp.get(epoch)
+        if existing is not None:
+            # FYERS can repeat an identical candle in its history payload. Collapse
+            # exact OHLCV duplicates, but never choose between conflicting bars.
+            existing_values = tuple(Decimal(existing[key]) for key in ("open","high","low","close","volume"))
+            current_values = (op,hi,lo,cl,vol)
+            if existing_values != current_values:
+                raise MarketDataUnavailable(
+                    f"Conflicting FYERS candle rows share timestamp {epoch} for {key[0]}."
+                )
+            continue
+        candles_by_timestamp[epoch] = normalized
+    candles = sorted(candles_by_timestamp.values(), key=lambda x:x["timestamp"])
+    if not candles:
+        raise MarketDataUnavailable("FYERS returned no valid historical candles.")
         with _CACHE_LOCK:
             _CACHE[key]=(time.monotonic(),candles)
         _write_daily_disk_cache(key,candles)
