@@ -375,11 +375,14 @@ def _run():
                         break
                     _set(last_status="SCANNING", next_scan_at=None, last_reason="Market data is ready. Starting the automatic strategy scan.")
                     update_scan_progress("STARTING", "Readiness checks passed; initializing automatic strategy scan.")
+                    # Measure the five-minute cadence from scan start, not
+                    # completion, so a quota-paced full-universe scan does not
+                    # silently add its runtime to the next interval.
+                    last_scan_monotonic = time.monotonic()
                     try:
                         _run_scan()
                     finally:
                         _startup_scan_pending = False
-                        last_scan_monotonic = time.monotonic()
                     new_count = int(snapshot().get("scans_today", 0)) + 1
                     _set(scans_today=new_count, startup_scan_pending=False)
                     _save_budget(date_key, new_count, time.time(), snapshot().get("quota_paused_date") == date_key)
