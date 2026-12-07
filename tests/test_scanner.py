@@ -62,6 +62,25 @@ def test_instrument_master_auto_refreshes_from_official_fyers_json(tmp_path, mon
     assert path.is_file()
 
 
+def test_instrument_master_accepts_unchanged_records_with_older_last_update(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime
+    from services.time_utils import IST
+    import services.scanner as scanner
+    payload = _fyers_master_payload("2026-01-01")
+    path = tmp_path / "fyers_master.json"
+    monkeypatch.setenv("FYERS_INSTRUMENT_MASTER_JSON_FILE", str(path))
+    monkeypatch.delenv("NSE_ACTIVE_EQUITY_BASELINE", raising=False)
+    monkeypatch.setattr(scanner, "fetch_instrument_master",
+        lambda url: json.dumps(payload).encode("utf-8"))
+
+    result = scanner.load_instrument_tick_sizes()
+
+    assert result["valid"] is True
+    assert len(result["tick_sizes"]) == 26
+    assert result["active_equity_count"] == 500
+
+
 def test_instrument_master_rejects_missing_watchlist_symbol(tmp_path, monkeypatch):
     import json
     from datetime import datetime
