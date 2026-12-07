@@ -408,13 +408,13 @@ function applySocketPayload(payload){
   renderQuotes(state.quotes);
   const fresh=Number(payload.fresh_symbols)||0,expected=Number(payload.symbols_expected)||26;
   const stamp=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
-  set('last-updated','LIVE STREAM · '+stamp+' IST · '+fresh+'/'+expected+' FRESH · '+incoming.length+' ROWS BATCHED');
+  set('last-updated','LIVE MARKET DATA · '+fresh+'/'+expected+' SYMBOLS FRESH');
  }else if(!payload?.connected){
   renderQuotes(state.quotes);
   set('last-updated','FYERS STREAM '+String(payload?.status||'NOT CONNECTED').replaceAll('_',' '));
  }else{
   renderQuotes(state.quotes);
-  set('last-updated','STREAM CONNECTED · WAITING FOR TICKS');
+  set('last-updated','FYERS STREAM CONNECTED · WAITING FOR MARKET DATA');
  }
 }
 async function pollSocketQuotes(){
@@ -433,7 +433,7 @@ function startMarketStream(){
   catch(error){set('last-updated','LIVE STREAM DATA INVALID');}
  };
  source.onerror=()=>{
-  if(state.page==='markets'&&!document.hidden)set('last-updated','LIVE STREAM RECONNECTING · RETRYING AUTOMATICALLY');
+  if(state.page==='markets'&&!document.hidden)set('last-updated','FYERS STREAM RECONNECTING');
  };
 }
 function stopMarketStream(){
@@ -468,7 +468,7 @@ async function pollDepthChecks(){
     if(state.dashboard)state.dashboard.quotes=state.quotes;
     renderQuotes(state.quotes);
     const stamp=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
-    set('last-updated','DEPTH CHECK · '+String(item.symbol||item.fyers_symbol||'SYMBOL')+' · '+String(item.depth_status||payload.status)+' · '+stamp+' IST');
+    set('last-updated','DEPTH CHECK UPDATED · '+String(item.symbol||item.fyers_symbol||'SYMBOL')+' · '+String(item.depth_status||payload.status));
    }else{
     set('last-updated','DEPTH SYMBOL NOT MATCHED · '+String(item.symbol||item.fyers_symbol||'UNKNOWN'));
    }
