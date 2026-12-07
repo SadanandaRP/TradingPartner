@@ -12,7 +12,7 @@ const pages={
  audit:['Audit journal','Recent events and local journal integrity.']
 };
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const num=v=>{const n=Number(v);return Number.isFinite(n)?n:null};
+const num=v=>{if(v===null||v===undefined||v==='')return null;const n=Number(v);return Number.isFinite(n)?n:null};
 const money=v=>{const n=num(v);return n===null?'—':new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n)};
 const compact=v=>{const n=num(v);return n===null?'—':new Intl.NumberFormat('en-IN',{maximumFractionDigits:2}).format(n)};
 const pct=v=>{const n=num(v);return n===null?'—':n.toFixed(2)+'%'};
@@ -82,12 +82,36 @@ function renderDashboard(d){
 }
 function renderQuotes(rows){
  const list=Array.isArray(rows)?rows:[];
- const row=(q)=>{const symbol=first(q,['symbol','display_symbol','name'],'—'),ltp=first(q,['ltp','last_price','price','last_traded_price']),change=first(q,['change_pct','change_percent','percent_change','chp']),quality=first(q,['depth_status','quote_status','quality_status'],q.quote_valid?'VALID':'UNVERIFIED');
- const changeVal=num(change);return {symbol,ltp,change,quality,changeVal,q}};
+ const depthLabel=q=>{
+  const status=String(q?.depth_status||'').toUpperCase();
+  if(status==='NOT_CHECKED')return 'PENDING CHECK';
+  if(status)return status.replaceAll('_',' ');
+  if(q?.depth_valid&&q?.depth_fresh)return 'VALID';
+  if(q?.depth_valid)return 'STALE';
+  return q?.quote_valid?'QUOTE ONLY':'UNVERIFIED';
+ };
+ const depthTone=q=>{
+  const status=String(q?.depth_status||'').toUpperCase();
+  if(q?.depth_valid&&q?.depth_fresh)return 'good';
+  if(status==='NOT_CHECKED'||status==='STALE')return 'warn';
+  return 'bad';
+ };
+ const depthReason=q=>{
+  const status=String(q?.depth_status||'').toUpperCase();
+  if(status==='NOT_CHECKED')return 'L2 depth has not been checked in this refresh. The dashboard rotates checks to conserve the FYERS API quota.';
+  return q?.depth_error||((q?.quality_reasons||[]).concat(q?.entry_rejection_reasons||[]).join(', '))||'Depth is not validated; this row cannot authorize an entry.';
+ };
+ const row=q=>{
+  const symbol=first(q,['symbol','display_symbol','name'],'—');
+  const ltp=first(q,['ltp','last_price','price','last_traded_price']);
+  const change=first(q,['change_pct','change_percent','percent_change','chp']);
+  const changeVal=num(change);
+  return {symbol,ltp,change,changeVal,q,quality:depthLabel(q)};
+ };
  const parsed=list.map(row);
- const overview=parsed.slice(0,7).map(x=>'<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td><span class="depth-pill '+(String(x.quality).includes('VALID')?'good':'')+'">'+esc(x.quality)+'</span></td></tr>').join('');
+ const overview=parsed.slice(0,7).map(x=>'<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td><span class="depth-pill '+depthTone(x.q)+'" title="'+esc(depthReason(x.q))+'">'+esc(x.quality)+'</span></td></tr>').join('');
  $('overview-quotes').innerHTML=overview||'<tr><td colspan="4" class="empty-cell">No quote data returned. Connect FYERS or check the market feed.</td></tr>';
- $('market-table').innerHTML=parsed.map(x=>{const q=x.q;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(q.bid))+'</td><td class="mono">'+esc(money(q.ask))+'</td><td class="mono">'+esc(pct(q.spread_pct))+'</td><td><span class="depth-pill '+(q.depth_valid&&q.depth_fresh?'good':'bad')+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>';
+ $('market-table').innerHTML=parsed.map(x=>{const q=x.q;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(q.bid))+'</td><td class="mono">'+esc(money(q.ask))+'</td><td class="mono">'+esc(pct(q.spread_pct))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>';
  set('market-count',parsed.length+' instruments');set('quote-source','Source: '+first(state.dashboard,['market_intelligence_source'],'FYERS read-only feed'));
  const quality=state.dashboard?.data_quality||{};set('quote-quality',first(quality,['valid_quotes','valid_count'],'—')+' valid quotes');
  set('market-data-quality',first(quality,['valid_quotes','valid_count'],'—')+' valid · '+first(quality,['invalid_quotes','invalid_count'],0)+' invalid');
