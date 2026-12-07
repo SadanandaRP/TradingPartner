@@ -212,7 +212,10 @@ def _parse_fyers_json_master(raw: bytes, *, session_date: str) -> dict:
         ticker = str(row.get("symTicker") or key).strip().upper()
         if not ticker.startswith("NSE:"):
             continue
-        tick = parse_canonical_decimal(str(row.get("tickSize") or ""))
+        try:
+            tick = parse_canonical_decimal(str(row.get("tickSize") or ""))
+        except ValueError:
+            continue
         if tick <= 0:
             continue
         active[ticker] = format(tick, "f")
