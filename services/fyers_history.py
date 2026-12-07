@@ -178,7 +178,9 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None)
     # its longer cache to protect the shared REST quota.
     is_market_index = canonical in {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}
     cached_history = fetch_history(
-        symbol, resolution, days, use_cache=True, budget_wait_seconds=65.0,
+        symbol, resolution, days, use_cache=True,
+        # Keep intraday scans bounded; daily bootstrap may wait for the shared REST slot.
+        budget_wait_seconds=65.0 if resolution == "D" else 1.5,
         cache_ttl_seconds=45.0 if is_market_index and resolution in {"5", "15"} else None,
     )
     historical = [row for row in cached_history if epoch_ist_date(row["timestamp"]) < local_date]
