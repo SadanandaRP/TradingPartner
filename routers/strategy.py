@@ -642,9 +642,20 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
         return {"status":"NO_ENTRIES","reason":"SCANNER_NOT_RESEARCH_READY",
             "scan":result,"opened":[]}
     validation_status=(result.get("scan_validation") or {}).get("status","NOT_RUN")
+    scan_rows=result.get("signals") or []
+    if not scan_rows and validation_status=="NOT_RUN":
+        return {"status":"NO_ENTRIES","reason":"NO_VALID_RESEARCH_SIGNALS",
+            "scan":result,"opened":[],"rejected":[]}
     if validation_status!="PASS":
         blocked=[{"symbol":row.get("symbol"),"reason":"SCAN_VALIDATION_"+str(validation_status)}
-                 for row in (result.get("signals") or []) if row.get("status")=="SIGNAL"]
+                 for row in scan_rows if row.get("status")=="SIGNAL"]
+        for row in scan_rows:
+            if row.get("status")!="SIGNAL":
+                append_event("STRATEGY_SCAN_DECISION",{"symbol":row.get("symbol"),
+                    "status":row.get("status","UNKNOWN"),
+                    "reason":row.get("reason","SCAN_VALIDATION_NOT_PASS"),
+                    "source":"FYERS","mode":"PAPER_RESEARCH_ONLY",
+                    "entry_authorized":False,"live_orders_enabled":False})
         return {"status":"NO_ENTRIES","reason":"SCAN_VALIDATION_NOT_PASS",
             "scan":result,"opened":[],"rejected":blocked}
     # Scanner output is a research proposal, never an authorization. Always run
