@@ -342,10 +342,19 @@ def socket_quotes():
     now = time.time()
     if stream.get("connected") and not stream.get("recovery_required"):
         for name, fyers_symbol in WATCHLIST.items():
-            quote = quote_snapshot(fyers_symbol, max_age_seconds=15.0)
+            # Return the latest observed tick for every subscribed symbol,
+            # even when old, so the UI can retain a genuine last price and
+            # independently label whether that symbol is currently fresh.
+            quote = quote_snapshot(fyers_symbol, max_age_seconds=86400.0)
             if not quote:
+                items.append({
+                    "symbol": name, "fyers_symbol": fyers_symbol,
+                    "ltp": None, "socket_fresh": False,
+                    "socket_age_seconds": None, "source": "FYERS_DATA_SOCKET",
+                })
                 continue
             received_at = float(quote.get("received_at") or now)
+            age = max(0.0, now - received_at)
             items.append({
                 "symbol": name,
                 "fyers_symbol": fyers_symbol,
@@ -359,7 +368,8 @@ def socket_quotes():
                 "previous_close": quote.get("previous_close"),
                 "last_trade_timestamp": quote.get("last_trade_timestamp"),
                 "received_at": received_at,
-                "socket_age_seconds": round(max(0.0, now - received_at), 2),
+                "socket_age_seconds": round(age, 2),
+                "socket_fresh": age <= 15.0,
                 "source": "FYERS_DATA_SOCKET",
             })
     return {
@@ -367,8 +377,9 @@ def socket_quotes():
         "status": stream.get("status"),
         "connected": bool(stream.get("connected") and not stream.get("recovery_required")),
         "last_message_at": stream.get("last_message_at"),
-        "fresh_symbols": len(items),
+        "fresh_symbols": sum(1 for item in items if item.get("socket_fresh")),
         "symbols_expected": len(WATCHLIST),
+        "symbols_returned": len(items),
         "items": items,
         "live_orders_enabled": False,
         "entry_authorized": False,
