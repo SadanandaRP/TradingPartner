@@ -281,6 +281,23 @@ function renderScanner(s){
   diagnostic.classList.toggle('is-blocked',String(s?.last_status||'').toUpperCase()==='BLOCKED');
   diagnostic.classList.toggle('is-scanning',String(s?.last_status||'').toUpperCase()==='SCANNING');
  }
+ renderRegimeDiagnostics(s?.last_market_regime_details||null);
+}
+function renderRegimeDiagnostics(r){
+ const grid=$('regime-diagnostic-grid'),status=$('regime-diagnostic-status'),blockers=$('regime-blockers');
+ if(!grid||!status||!blockers)return;
+ if(!r||!r.regime){status.textContent='AWAITING SCAN';grid.innerHTML='<div class="empty-cell">No regime calculation is available yet.</div>';blockers.innerHTML='<span>BLOCK REASONS</span><b>Awaiting regime calculation</b>';return;}
+ const metrics=[
+  ['NIFTY CLOSE / OPEN',r.last_completed_close&&r.session_open?Number(r.last_completed_close).toFixed(2)+' / '+Number(r.session_open).toFixed(2):'—'],
+  ['EMA20 SLOPE',r.index_ema20_slope_up===true?'RISING':r.index_ema20_slope_up===false?'FALLING':'—'],
+  ['ADX 14',r.index_adx14_15m??'—'],['+DI 14',r.plus_di14??'—'],['−DI 14',r.minus_di14??'—'],
+  ['BREADTH',r.breadth_pct!=null?Number(r.breadth_pct).toFixed(1)+'% ('+(r.breadth_observations??0)+' stocks)':'—'],
+  ['INDIA VIX',r.india_vix??'—'],['ATR PERCENTILE',r.atr_percentile!=null?Number(r.atr_percentile).toFixed(1)+'%':'—']
+ ];
+ grid.innerHTML=metrics.map(([label,value])=>'<div class="regime-metric"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>').join('');
+ status.textContent=String(r.regime).replaceAll('_',' ');
+ const reasons=Array.isArray(r.classification_reasons)?r.classification_reasons:[];
+ blockers.innerHTML='<span>BLOCK REASONS</span><b>'+esc(reasons.length?reasons.map(x=>String(x).replaceAll('_',' ')).join(' · '):(r.entries_allowed?'Directional regime conditions passed':'No detailed reason supplied by engine'))+'</b>';
 }
 function renderAudit(g,d){
  const j=d?.journal||{};set('journal-status',first(j,['status','integrity_status','valid'],'—'));set('journal-events',first(j,['event_count','events','total_events'],goldEventCount(g)));set('config-hash',first(g,['config_hash'],d?.config_hash||'—'));set('journal-coverage',g?.event_history_truncated?'Recent 40+':'Available history');
