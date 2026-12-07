@@ -21,6 +21,7 @@
   <button class="nav-item active" data-page="overview"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg></span>Overview</button>
   <button class="nav-item" data-page="markets"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18 8 12l4 3 8-9"/><path d="M15 6h5v5"/></svg></span>Market Watch</button>
   <button class="nav-item" data-page="scanner"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5M8 10.5h5M10.5 8v5"/></svg></span>Strategy Scanner</button>
+  <button class="nav-item" data-page="premarket"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></span>Pre-Market</button>
   <button class="nav-item" data-page="positions"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4z"/><path d="M8 9h8M8 13h5M8 16h3"/></svg></span>Positions</button>
   <button class="nav-item" data-page="analytics"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5m0 14h16"/><path d="m7 15 4-4 3 2 5-7"/></svg></span>Quant Analytics</button>
   <div class="nav-caption nav-caption-spaced">CONTROL</div>
@@ -95,6 +96,29 @@
    <div class="scanner-table-foot"><span>Research only</span><span>All entries require separate risk approval</span></div>
   </article>
  </section>
+ <section class="page-view premarket-page" id="page-premarket">
+  <div class="scanner-heading">
+   <div class="scanner-heading-copy"><div class="section-kicker">PRE-OPEN RESEARCH <span class="scanner-live-mark"></span></div><h2>Pre-market intelligence</h2><p class="section-description">Daily trend, volatility and reference levels from completed FYERS candles. Research only — no orders or entry authorization.</p></div>
+   <button class="button button-primary" id="run-premarket"><span class="scanner-button-icon">◷</span>Refresh analysis <span>↗</span></button>
+  </div>
+  <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>Pre-market engine</b><small>Scheduled for 08:30 IST on NSE trading days</small></div></div><div class="scanner-status-items">
+   <article class="scanner-stat"><span>ENGINE STATUS</span><b id="premarket-status">WAITING</b></article>
+   <article class="scanner-stat"><span>LAST RUN</span><b id="premarket-last">—</b></article>
+   <article class="scanner-stat"><span>INSTRUMENTS READY</span><b id="premarket-ready">0 / 26</b></article>
+   <article class="scanner-stat scanner-stat-guard"><span>EXECUTION</span><b>RESEARCH ONLY</b><small>Paper entries remain separately gated</small></article>
+  </div></div>
+  <div class="metric-grid">
+   <article class="metric-card"><div class="metric-label">Bullish bias</div><div class="metric-value" id="premarket-bullish">—</div><div class="metric-foot">5D + 20D momentum</div></article>
+   <article class="metric-card"><div class="metric-label">Bearish bias</div><div class="metric-value" id="premarket-bearish">—</div><div class="metric-foot">5D + 20D momentum</div></article>
+   <article class="metric-card"><div class="metric-label">Mixed / neutral</div><div class="metric-value" id="premarket-mixed">—</div><div class="metric-foot">No aligned trend</div></article>
+   <article class="metric-card"><div class="metric-label">Gap assessment</div><div class="metric-value metric-value-small" id="premarket-gap">PENDING</div><div class="metric-foot">Verified pre-open price required</div></article>
+  </div>
+  <article class="panel scanner-results-panel">
+   <div class="panel-header scanner-results-header"><div><div class="section-kicker">26-INSTRUMENT UNIVERSE</div><h3>Pre-market watchlist</h3><p class="scanner-panel-copy">Reference levels use the previous completed session and 14-day average true range. They are not entry signals.</p></div><span class="mini-badge" id="premarket-asof">Awaiting analysis</span></div>
+   <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>BIAS</th><th>PREV CLOSE</th><th>5D CHANGE</th><th>20D CHANGE</th><th>ATR 14</th><th>20D HIGH / LOW</th><th>REFERENCE RANGE</th><th>GAP STATUS</th></tr></thead><tbody id="premarket-table"><tr><td colspan="9" class="empty-cell">Scheduled analysis begins at 08:30 IST on NSE trading days.</td></tr></tbody></table></div>
+   <div class="scanner-table-foot"><span id="premarket-reason">Uses completed FYERS daily candles only.</span><span>NO SYNTHETIC DATA · NO ENTRY AUTHORITY</span></div>
+  </article>
+ </section>
  <section class="page-view" id="page-positions">
   <div class="section-top"><div><div class="section-kicker">PORTFOLIO MANAGEMENT</div><h2>Positions</h2><p class="section-description">Open paper positions with validated marks and live-feed chart status.</p></div><span class="range-pill" id="position-count">0 OPEN</span></div>
   <div class="metric-grid position-summary"><article class="metric-card"><div class="metric-label">Open positions</div><div class="metric-value" id="position-open-count">—</div></article><article class="metric-card"><div class="metric-label">Unrealized net P&amp;L</div><div class="metric-value" id="position-unrealized">—</div></article><article class="metric-card"><div class="metric-label">Estimated exit costs</div><div class="metric-value" id="position-costs">—</div></article><article class="metric-card"><div class="metric-label">Chart feed</div><div class="metric-value metric-value-small" id="position-feed">—</div></article></div>
@@ -123,6 +147,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=watchlist-depth-display-2" defer></script>
+<script src="/static/app.js?v=premarket-intelligence-1" defer></script>
 </body>
 </html>
