@@ -613,8 +613,11 @@ function renderHistorical(payload){
  if(outcome){const rows=[
   ['Starting equity',money(bt.starting_equity)],['Ending equity',money(bt.ending_equity)],
   ['Win rate',pct(bt.win_rate_pct)],['Profit factor',String(bt.profit_factor??'—')],
-  ['Closed wins / losses',String(bt.wins??0)+' / '+String(bt.losses??0)],
-  ['Unresolved at end',String(bt.open_at_end??0)],['Rejected signals',String((bt.rejected_signals||[]).length)]
+  ['Expectancy / trade',money(bt.expectancy_net_per_trade)],['Expectancy (R)',String(bt.expectancy_r??'—')],
+  ['Average win / loss',money(bt.average_win_net)+' / '+money(bt.average_loss_net)],
+  ['Stop / target / EOD exits',String(bt.stop_exits??0)+' / '+String(bt.target_exits??0)+' / '+String(bt.eod_exits??0)],
+  ['Unresolved at end',String(bt.open_at_end??0)],['Rejected signals',String((bt.rejected_signals||[]).length)],
+  ['Outcome bootstrap',String(result.outcome_validation?.status||'NOT RUN')+' · '+String(result.outcome_validation?.trades??0)+' trades']
  ];outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');}
  const regimes=$('historical-regimes'),reg=result.regime_breakdown||{};
  if(regimes){const rows=Object.entries(reg);regimes.innerHTML=rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
@@ -626,7 +629,9 @@ function renderHistorical(payload){
  set('historical-walk-forward','Walk-forward: '+String(wf.status||'NOT RUN').replaceAll('_',' ')+' · '+(wf.total_trades??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0));
  const limits=[...(replay.limitations||[]),result.research_warning||''];
  const list=$('historical-limitations');if(list)list.innerHTML=limits.filter(Boolean).map(x=>'<li>'+esc(x)+'</li>').join('');
- set('historical-warning','Completed '+time(result.created_at)+' · '+String(replay.method||'')+' · Research only; not evidence of future profitability.');
+ const rejects=(bt.rejected_signals||[]).reduce((acc,x)=>(acc[x.reason]=(acc[x.reason]||0)+1,acc),{});
+ const rejectText=Object.entries(rejects).map(([k,v])=>k.replaceAll('_',' ')+' '+v).join(' · ');
+ set('historical-warning','Completed '+time(result.created_at)+' · '+String(replay.method||'')+' · '+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
 }
 async function refreshHistorical(){
  try{renderHistorical(await api('/api/strategy/historical-validation/status',{},10000));}
