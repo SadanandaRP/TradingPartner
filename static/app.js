@@ -32,7 +32,7 @@ async function api(path,options={},timeout=20000){
  return data;
  }catch(e){if(e.name==='AbortError')throw new Error('Request timed out');throw e}finally{clearTimeout(timer)}
 }
-function navigate(page){if(!pages[page])return;state.page=page;document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);set('breadcrumb-current',page.toUpperCase());if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='markets'){setTimeout(pollSocketQuotes,0);setTimeout(pollDepthChecks,0);}}
+function navigate(page){if(!pages[page])return;state.page=page;document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);set('breadcrumb-current',page.toUpperCase());if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='markets'){setTimeout(pollSocketQuotes,0);}}
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
 document.querySelectorAll('[data-action="refresh"]').forEach(el=>el.addEventListener('click',refreshAll));
@@ -310,9 +310,18 @@ async function pollSocketQuotes(){
      socket_live:hasTick&&tick.socket_fresh===true,
      socket_bid:num(tick.bid),socket_ask:num(tick.ask),
      socket_spread_pct:num(tick.bid)>0&&num(tick.ask)>=num(tick.bid)?(num(tick.ask)-num(tick.bid))/((num(tick.ask)+num(tick.bid))/2)*100:null,
-     bid:previous.bid??null,ask:previous.ask??null,spread_pct:previous.spread_pct??null,
-     depth_valid:previous.depth_valid===true,depth_fresh:previous.depth_fresh===true,
-     depth_status:previous.depth_status||'NOT_CHECKED',
+     bid:tick.depth_valid===true?tick.bid:previous.bid??tick.bid??null,
+     ask:tick.depth_valid===true?tick.ask:previous.ask??tick.ask??null,
+     spread_pct:tick.depth_valid===true&&num(tick.bid)>0&&num(tick.ask)>=num(tick.bid)?(num(tick.ask)-num(tick.bid))/((num(tick.ask)+num(tick.bid))/2)*100:previous.spread_pct??null,
+     bid_depth_qty:tick.depth_valid===true?tick.bid_depth_qty:previous.bid_depth_qty,
+     ask_depth_qty:tick.depth_valid===true?tick.ask_depth_qty:previous.ask_depth_qty,
+     bid_levels:tick.depth_valid===true?tick.bid_levels:previous.bid_levels,
+     ask_levels:tick.depth_valid===true?tick.ask_levels:previous.ask_levels,
+     depth_valid:tick.depth_valid===true||previous.depth_valid===true,
+     depth_fresh:tick.depth_valid===true?true:previous.depth_fresh===true,
+     depth_status:tick.depth_valid===true?'VALID':previous.depth_status||'NOT_CHECKED',
+     depth_checked_at:tick.depth_valid===true?tick.depth_checked_at:previous.depth_checked_at,
+     depth_source:tick.depth_valid===true?tick.depth_source:previous.depth_source,
      entry_eligible:false,market_data_entry_eligible:false
     });
    }
@@ -435,7 +444,6 @@ async function initial(){
  }
  setInterval(()=>{if(!document.hidden)refreshAll()},60000);
  setInterval(()=>{if(!document.hidden&&state.page==='markets')pollSocketQuotes()},1000);
- setInterval(()=>{if(!document.hidden&&state.page==='markets')pollDepthChecks()},7000);
  setInterval(async()=>{if(!document.hidden&&state.page==='premarket'){try{renderPremarket(await api('/api/premarket/status',{},8000))}catch(e){}}},5000);
  setInterval(()=>{if(!document.hidden&&state.page==='positions')refreshCandleCharts()},5000);
 }
