@@ -15,6 +15,7 @@ from services.regime_guard import confirm_regime
 from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date, normalize_epoch_seconds
 from core.database import connect
 from recovery.kill_switch import entries_blocked
+from services.scan_validation import validate_candles, verify_indicators
 
 router=APIRouter()
 
@@ -169,6 +170,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[]
     daily_history_failures=[]
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"indicator_checked":0,"indicator_failed":0}
+    validation_failures=[]
     for symbol_index, symbol in enumerate(requested, start=1):
         progress("DAILY_HISTORY", f"Loading daily history {symbol_index}/{len(requested)} · {symbol}. Validated session cache is reused when available.")
         try:
@@ -176,6 +179,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             daily=[x for x in daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
             if len(daily)<21:
                 daily_history_failures.append(f"{symbol}: only {len(daily)} completed daily candles; 21 required")
+                continue
+            daily_validation=validate_candles(daily)
+            validation_counts["daily_checked"]+=1
+            if not daily_validation["valid"]:
+                validation_counts["daily_failed"]+=1
+                validation_failures.append({"symbol":symbol,"stage":"DAILY_CANDLES","details":daily_validation["errors"]})
+                daily_history_failures.append(f"{symbol}: daily candle integrity failed")
                 continue
             latest_daily_date=epoch_ist_date(daily[-1]["timestamp"])
             if latest_daily_date!=expected_previous_session:
@@ -245,6 +255,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             quote=quote_map.get(symbol)
             if not quote or not quote.get("quote_valid"):continue
             m5=_completed(fetch_strategy_history(symbol,"5",20,now=now),5,now)
+            validation_counts["intraday_checked"]+=1
+            m5_validation=validate_candles(m5)
+            if not m5_validation["valid"]:
+                validation_counts["intraday_failed"]+=1
+                validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_CANDLES","details":m5_validation["errors"]})
+                continue
             if not _bar_feed_fresh(m5,5,now,360):continue
             tod_rvol=time_of_day_relative_volume(m5,lookback=20)
             if tod_rvol is None:continue
@@ -299,11 +315,24 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 bars_by_symbol={symbol:counts},
                 timestamps_by_symbol={symbol:timestamps_by_day},
                 expected_sessions=expected_sessions)
+            today_validation=validate_candles(today,interval_seconds=300,require_contiguous=True)
             if len(m15)<30 or not today or not integrity["valid"]:
                 results.append({"symbol":symbol,"status":"REJECTED","reason":"HISTORICAL_20_SESSION_INTEGRITY_FAILED","integrity":integrity});continue
+            if not today_validation["valid"]:
+                validation_counts["intraday_failed"]+=1
+                validation_failures.append({"symbol":symbol,"stage":"CURRENT_SESSION_CANDLES","details":today_validation["errors"]})
+                results.append({"symbol":symbol,"status":"REJECTED","reason":"CURRENT_SESSION_CANDLE_INTEGRITY_FAILED","validation":today_validation})
+                continue
             day_range=max(float(x["high"]) for x in today)-min(float(x["low"]) for x in today)
             ctx["obstacles"].extend([max(float(x["high"]) for x in today),min(float(x["low"]) for x in today)])
             minimum_score=82 if regime["regime"] in {"WEAK_BULLISH","WEAK_BEARISH"} else 75
+            indicator_validation=verify_indicators(m5,m15,None)
+            validation_counts["indicator_checked"]+=1
+            if not indicator_validation["valid"]:
+                validation_counts["indicator_failed"]+=1
+                validation_failures.append({"symbol":symbol,"stage":"INDICATORS","details":indicator_validation["checks"]})
+                results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_INDICATOR_VALIDATION_FAILED","validation":indicator_validation})
+                continue
             result=evaluate_setup(symbol,m5,m15,tick_size=master["tick_sizes"][symbol],obstacles=ctx["obstacles"],
               adr_abs=str(ctx["adr_abs"]),day_range=str(day_range),
               relative_strength=str(ctx["relative_strength"]),liquidity=str(ctx["liquidity"]),
@@ -339,11 +368,21 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         "runway_r":result.get("runway_r")}
             result.update({"source":"FYERS_HISTORICAL","sector":row["sector"],
               "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
-              "tick_size":str(master["tick_sizes"][symbol])})
+              "tick_size":str(master["tick_sizes"][symbol]),
+              "validation":{"status":"PASS","daily_candles":"PASS","intraday_candles":"PASS",
+                "indicators":indicator_validation}})
             results.append(result)
         except (MarketDataUnavailable,ValueError) as exc:
             results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
+    validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]
+    validation_failed=validation_counts["daily_failed"]+validation_counts["intraday_failed"]+validation_counts["indicator_failed"]
+    scan_validation={"status":"PASS" if validation_failed==0 else "DEGRADED",
+      "counts":validation_counts,"failure_count":len(validation_failures),
+      "failure_samples":validation_failures[:10],"checks_performed":validation_total,
+      "method":"OHLCV_TIMESTAMP_AND_INDEPENDENT_INDICATOR_REFERENCE",
+      "entry_authorized":False}
     return {"status":"RESEARCH_ONLY","source":"FYERS_HISTORICAL_AND_QUOTES","market_regime":regime,
+      "scan_validation":scan_validation,
       "execution_gate":{"status":"BLOCKED" if execution_blockers else "REGIME_CONFIRMED",
         "blockers":execution_blockers,"entry_authorized":False,"live_orders_enabled":False},
       "breadth":{"advancers":breadth_up,"decliners":breadth_down,"live_observations":breadth_observations,"source":"FYERS_LTP_VS_PRIOR_COMPLETED_DAILY_CLOSE"},
