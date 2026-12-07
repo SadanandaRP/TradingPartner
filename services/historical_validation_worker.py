@@ -10,11 +10,12 @@ from services.fyers_history import fetch_history
 from services.scanner import load_instrument_tick_sizes
 from services.historical_validation import (
     generate_point_in_time_signals, regime_breakdown, parameter_sensitivity,
-    compare_paper_to_backtest,
+    compare_paper_to_backtest, filter_nse_session_candles,
 )
 from services.backtest import simulate_trades
 from services.paper_broker import positions
 from core.time_utils import candle_is_complete
+from services.exchange_calendar import load_nse_holidays
 
 IST = ZoneInfo("Asia/Kolkata")
 _LOCK = threading.RLock()
@@ -47,6 +48,10 @@ def _run():
         master = load_instrument_tick_sizes()
         if not master.get("valid"):
             raise RuntimeError("VERIFIED_FYERS_INSTRUMENT_MASTER_UNAVAILABLE")
+        calendar = load_nse_holidays()
+        if not calendar.get("available"):
+            raise RuntimeError(str(calendar.get("reason") or "VERIFIED_NSE_HOLIDAY_CALENDAR_UNAVAILABLE"))
+        nse_holidays = calendar["holidays"]
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
         expected = len(symbols) + len(symbols) + 1
@@ -72,7 +77,13 @@ def _run():
             ]
             completed_requests += 1
             _update(symbols_loaded=len(candles_by_symbol))
-        _update(stage="INDEX_CONTEXT", progress=72, detail="Loading completed NIFTY daily context")
+        candles_by_symbol, candle_session_diagnostics = filter_nse_session_candles(
+            candles_by_symbol, nse_holidays
+        )
+        _update(stage="INDEX_CONTEXT", progress=72,
+                detail=("Loading completed NIFTY daily context · excluded "
+                        f"{candle_session_diagnostics['excluded_non_session_candles']} "
+                        "non-session intraday candles"))
         index_daily_raw = fetch_history("NSE:NIFTY50-INDEX", "D", 35,
                                         use_cache=True, budget_wait_seconds=65)
         index_daily = [x for x in index_daily_raw if datetime.fromtimestamp(
@@ -124,6 +135,7 @@ def _run():
         result = {
             "created_at": datetime.now(timezone.utc).isoformat(),
             "universe": symbols,
+            "intraday_session_filter": candle_session_diagnostics,
             "point_in_time_replay": replay,
             "backtest": backtest,
             "regime_breakdown": regime,
