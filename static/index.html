@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=regime-diagnostics-1">
+<link rel="stylesheet" href="/static/styles.css?v=scan-progress-tracker-1">
 </head>
 <body>
 <div class="app-shell">
@@ -91,6 +91,7 @@
    <article class="scanner-stat scanner-stat-guard"><span>ENTRY AUTHORIZATION</span><b>Independent approval</b><small>Not granted by research</small></article>
   </div></div>
   <div class="scanner-diagnostic" id="scanner-diagnostic" role="status">Waiting for the first automatic scan diagnostic.</div>
+  <article class="panel scan-progress-panel" aria-live="polite"><div class="panel-header"><div><div class="section-kicker">LIVE EXECUTION TRACE</div><h3>Scan progress</h3><p class="scanner-panel-copy">Live worker status and elapsed time. No estimated percentage is shown while the strategy pipeline is running.</p></div><span class="mini-badge" id="scan-progress-state">IDLE</span></div><div class="scan-progress-meta"><b id="scan-progress-stage">Waiting for scan</b><span id="scan-progress-elapsed">Elapsed —</span></div><div class="scan-progress-track"><div id="scan-progress-fill" class="scan-progress-fill"></div></div><div class="scan-progress-detail" id="scan-progress-detail">The tracker updates from the automatic scanner worker.</div></article>
   <article class="panel regime-diagnostics-panel">
    <div class="panel-header"><div><div class="section-kicker">MARKET REGIME / DECISION INPUTS</div><h3>Market regime diagnostics</h3><p class="scanner-panel-copy">Completed FYERS candles and current-session breadth used by the regime filter.</p></div><span class="mini-badge" id="regime-diagnostic-status">AWAITING SCAN</span></div>
    <div class="regime-diagnostic-grid" id="regime-diagnostic-grid"><div class="empty-cell">Diagnostics will populate after the next scanner cycle.</div></div>
@@ -158,6 +159,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=watchlist-only-research-1" defer></script>
+<script src="/static/app.js?v=scan-progress-tracker-1" defer></script>
 </body>
 </html>
