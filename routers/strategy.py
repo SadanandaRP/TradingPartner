@@ -1,5 +1,6 @@
 """FYERS-only 26-equity scanner and research signal API."""
 from datetime import datetime,timezone,timedelta
+import time
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
@@ -18,6 +19,15 @@ from recovery.kill_switch import entries_blocked
 from services.scan_validation import validate_candles, verify_indicators, validate_setup_decision, verify_decision_replay
 
 router=APIRouter()
+
+# Cold intraday history bootstrap is paced by the shared FYERS REST limiter.
+# Bound total waiting so one scan cannot run indefinitely.
+SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS=210.0
+SCANNER_HISTORY_SLOT_WAIT_SECONDS=65.0
+
+
+def _scanner_history_wait_seconds(deadline):
+    return max(0.0,min(SCANNER_HISTORY_SLOT_WAIT_SECONDS,deadline-time.monotonic()))
 
 class BacktestReplayRequest(BaseModel):
     candles_by_symbol:dict[str,list[dict]]={}
@@ -299,11 +309,17 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if not confirmation["confirmed"]:
         execution_blockers.append("REGIME_REQUIRES_TWO_CONFIRMATIONS")
     candidates=[];inputs={}
+    intraday_history_deadline=time.monotonic()+SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS
     for symbol_index,(symbol,daily) in enumerate(daily_by_symbol.items(),start=1):
         progress("CANDIDATE_RANKING",f"Researching completed 5m setup data {symbol_index}/{len(daily_by_symbol)} · {symbol}.")
         try:
             quote=quote_map.get(symbol)
-            m5=_completed(fetch_strategy_history(symbol,"5",20,now=now),5,now)
+            history_wait=_scanner_history_wait_seconds(intraday_history_deadline)
+            if history_wait<=0:
+                symbol_skip_reasons[symbol]="SCANNER_INTRADAY_HISTORY_BUDGET_EXHAUSTED"
+                continue
+            m5=_completed(fetch_strategy_history(symbol,"5",20,now=now,
+                budget_wait_seconds=history_wait),5,now)
             validation_counts["intraday_checked"]+=1
             m5_validation=validate_candles(m5)
             if not m5_validation["valid"]:
