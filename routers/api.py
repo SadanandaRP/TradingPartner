@@ -2,7 +2,7 @@ import csv,io,json
 from decimal import Decimal
 from datetime import datetime,timezone
 from fastapi import APIRouter,HTTPException
-from fastapi.responses import PlainTextResponse,Response
+from fastapi.responses import PlainTextResponse,Response,StreamingResponse
 from pydantic import BaseModel,Field
 from core.database import connect
 from core.journal import verify_chain,append_event,append_event_in_transaction
@@ -432,6 +432,47 @@ def socket_quotes():
         "live_orders_enabled": False,
         "entry_authorized": False,
     }
+
+@router.get('/quotes/stream')
+def socket_quote_stream():
+    """Push coalesced full-watchlist WebSocket snapshots to the browser using SSE."""
+    import json
+    import time
+    from services.fyers_data_socket import snapshot as socket_snapshot
+
+    def events():
+        last_signature = None
+        last_emit = 0.0
+        yield "retry: 1000\\n\\n"
+        while True:
+            stream_state = socket_snapshot()
+            signature = (
+                stream_state.get("messages_received", 0),
+                stream_state.get("depth_messages_received", 0),
+                stream_state.get("status"),
+                stream_state.get("connected"),
+            )
+            now = time.monotonic()
+            if signature != last_signature and (last_emit == 0.0 or now - last_emit >= 0.15):
+                payload = socket_quotes()
+                yield "data: " + json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\\n\\n"
+                last_signature = signature
+                last_emit = now
+            elif now - last_emit >= 10.0:
+                yield ": keep-alive\\n\\n"
+                last_emit = now
+            time.sleep(0.05)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
 @router.get('/dashboard/gold')
 def gold_dashboard_snapshot():
     """Read-only operational snapshot for the enhanced control-centre UI."""
