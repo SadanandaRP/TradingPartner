@@ -126,7 +126,7 @@ def _run_job(job_id, symbols):
         _JOB.update({"status": "RUNNING", "job_id": job_id, "started_at": started,
                      "completed_at": None, "symbols_total": len(symbols),
                      "symbols_done": 0, "results": [], "potential_setups": [],
-                     "failures": [], "entry_authorized": False, "live_orders_enabled": False})
+                     "failures": [], "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False})
     from services.scanner import load_instrument_tick_sizes
     master = load_instrument_tick_sizes()
     if not master.get("valid"):
@@ -185,7 +185,7 @@ def start_audit():
         _JOB.update({"status": "QUEUED", "job_id": job_id, "started_at": datetime.now(IST).isoformat(),
                      "completed_at": None, "symbols_total": len(WATCHLIST), "symbols_done": 0,
                      "results": [], "potential_setups": [], "failures": [],
-                     "entry_authorized": False, "live_orders_enabled": False})
+                     "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False})
     thread = Thread(target=_run_job, args=(job_id, list(WATCHLIST.keys())),
                     name="missed-trade-audit", daemon=True)
     thread.start()
