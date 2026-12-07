@@ -299,7 +299,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if not confirmation["confirmed"]:
         execution_blockers.append("REGIME_REQUIRES_TWO_CONFIRMATIONS")
     candidates=[];inputs={}
-    for symbol,daily in daily_by_symbol.items():
+    for symbol_index,(symbol,daily) in enumerate(daily_by_symbol.items(),start=1):
+        progress("CANDIDATE_RANKING",f"Researching completed 5m setup data {symbol_index}/{len(daily_by_symbol)} · {symbol}.")
         try:
             quote=quote_map.get(symbol)
             m5=_completed(fetch_strategy_history(symbol,"5",20,now=now),5,now)
@@ -540,7 +541,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "breadth":{"advancers":breadth_up,"decliners":breadth_down,"live_observations":breadth_observations,"source":"FYERS_LTP_VS_PRIOR_COMPLETED_DAILY_CLOSE"},
       "universe_requested":len(requested),"universe_ranked":len(ranked),
       "scan_coverage":{"requested":len(requested),"daily_valid":len(daily_by_symbol),"daily_validated":validation_counts["daily_checked"],
-        "fresh_breadth":breadth_observations,"intraday_checked":validation_counts["intraday_checked"],"candidate_pool":len(candidates),
+        "fresh_breadth":breadth_observations,"breadth_required":20,
+        "breadth_status":"READY" if not coverage_degraded else "DEGRADED",
+        "current_session_index_15m_available":bool(current_session_15m),
+        "intraday_checked":validation_counts["intraday_checked"],"candidate_pool":len(candidates),
         "ranked_candidates":len(ranked),"final_symbol_outcomes":len(results),
         "skipped_symbols":sum(1 for row in results if row.get("status")=="SKIPPED"),
         "research_only_quote_assumptions":sum(1 for ctx in inputs.values() if not ctx["research_quote"]["execution_quote_ready"]),
