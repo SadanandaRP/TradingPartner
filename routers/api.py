@@ -9,7 +9,7 @@ from core.journal import verify_chain,append_event,append_event_in_transaction
 from core.time_utils import parse_utc_datetime
 from recovery.kill_switch import activate
 from services.scanner import load_instrument_tick_sizes
-from services.market_data import fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth,quality_report,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP,WATCHLIST
+from services.market_data import fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth,quality_report,validate_quote,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP,WATCHLIST
 import threading
 from services.fyers_connection import get_fyers_client
 from services.paper_broker import open_position,close_position,positions
@@ -42,8 +42,65 @@ _DASHBOARD_DEPTH_CURSOR=0
 _DASHBOARD_DEPTH_LAST_REQUEST=0.0
 _DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS=7.0
 
+def _scanner_priority_active():
+ """True while the automatic scanner owns priority for required history requests."""
+ try:
+  from services.research_scanner_worker import snapshot
+  return str((snapshot() or {}).get("last_status") or "").upper()=="SCANNING"
+ except Exception:
+  return False
+
+def _socket_dashboard_quote_snapshot():
+ """Build dashboard display rows from the already-subscribed socket without REST calls."""
+ payload=socket_quotes()
+ rows=[]
+ for item in payload.get("items",[]):
+  checked=validate_quote(
+   bid=item.get("bid"),ask=item.get("ask"),ltp=item.get("ltp"),
+   volume=item.get("volume"),timestamp=item.get("last_trade_timestamp"),
+   received_at=item.get("received_at")
+  )
+  ltp=item.get("ltp")
+  try:positive_ltp=float(ltp)>0
+  except (TypeError,ValueError,OverflowError):positive_ltp=False
+  socket_fresh=bool(item.get("socket_fresh") and positive_ltp)
+  reasons=list(checked.get("entry_rejection_reasons") or [])
+  reasons.append("SCANNER_PRIORITY_SOCKET_DISPLAY_ONLY")
+  depth_valid=bool(item.get("depth_valid"))
+  rows.append({
+   "symbol":item.get("symbol"),"fyers_symbol":item.get("fyers_symbol"),
+   "bid":item.get("bid"),"ask":item.get("ask"),"ltp":ltp,
+   "spread_pct":checked.get("spread_pct"),"volume":item.get("volume") or 0,
+   "change":item.get("change"),"change_pct":item.get("change_pct"),
+   "open":item.get("open"),"high":item.get("high"),"low":item.get("low"),
+   "previous_close":item.get("previous_close"),
+   "timestamp":item.get("last_trade_timestamp"),
+   "last_trade_timestamp":item.get("last_trade_timestamp"),
+   "last_trade_age_seconds":checked.get("last_trade_age_seconds"),
+   "quote_age_seconds":checked.get("last_trade_age_seconds"),
+   "snapshot_received_at":item.get("received_at"),
+   "snapshot_age_seconds":checked.get("snapshot_age_seconds"),
+   "quote_fresh":checked.get("quote_fresh"),"quote_valid":checked.get("quote_valid"),
+   "breadth_valid":socket_fresh,"breadth_fresh":socket_fresh,
+   "depth_status":"VALID" if depth_valid and item.get("depth_fresh") else "STALE" if depth_valid else "NOT_CHECKED",
+   "depth_valid":depth_valid,"depth_fresh":bool(item.get("depth_fresh")),
+   "entry_eligible":False,"market_data_entry_eligible":False,
+   "entry_rejection_reasons":list(dict.fromkeys(reasons)),
+   "quality_reasons":checked.get("quality_reasons") or [],
+   "source":"FYERS_DATA_SOCKET",
+  })
+ quality=quality_report(rows)
+ quality.update({
+  "display_mode":"FYERS_WEBSOCKET_DURING_SCANNER_PRIORITY",
+  "entry_authorized":False,
+  "reason":"Scanner has priority for shared FYERS REST capacity. Dashboard rows use existing socket observations; no REST request or entry authorization is performed."
+ })
+ return rows,quality
+
 def _dashboard_quote_snapshot():
  """Return informational quote rows; rotating L2 checks run independently."""
+ if _scanner_priority_active():
+  return _socket_dashboard_quote_snapshot()
  try:
   rows=fetch_live_quotes()
   for row in rows:
@@ -93,6 +150,9 @@ def next_dashboard_depth():
  """Check one watchlist book per call; never grants entry authorization."""
  import time
  from services.fyers_data_socket import quote_snapshot
+ if _scanner_priority_active():
+  return {"status":"THROTTLED","retry_after_seconds":10,
+          "reason":"SCANNER_REST_PRIORITY","entry_authorized":False,"item":None}
  symbol,retry_after=_next_dashboard_depth_symbol()
  if symbol is None:
   return {"status":"THROTTLED","retry_after_seconds":retry_after,
