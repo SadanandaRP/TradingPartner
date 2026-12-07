@@ -495,15 +495,24 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             results.append({"symbol":symbol,"status":"SKIPPED","reason":reason,
                 "source":"FYERS_RESEARCH_COVERAGE","entry_authorized":False})
     validation_counts["ranked_candidates"]=len(ranked)
+    validation_counts["daily_not_checked"]=max(0,len(requested)-validation_counts["daily_checked"])
+    validation_counts["intraday_not_checked"]=max(0,len(daily_by_symbol)-validation_counts["intraday_checked"])
     validation_counts["decision_replay_not_checked"]=max(0,len(ranked)-validation_counts["decision_replay_checked"])
     validation_counts["indicator_not_checked"]=max(0,len(ranked)-validation_counts["indicator_checked"])
+    if validation_counts["daily_not_checked"]:
+        validation_failures.append({"stage":"DAILY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_REQUESTED_DAILY_SERIES_VALIDATED","requested":len(requested),"checked":validation_counts["daily_checked"]}]})
+    if validation_counts["intraday_not_checked"]:
+        validation_failures.append({"stage":"INTRADAY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_DAILY_VALID_SYMBOLS_CHECKED_INTRADAY","daily_valid":len(daily_by_symbol),"checked":validation_counts["intraday_checked"]}]})
     if validation_counts["decision_replay_not_checked"]:
         validation_failures.append({"stage":"DECISION_REPLAY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_REPLAYED","ranked":len(ranked),"replayed":validation_counts["decision_replay_checked"]}]})
     if validation_counts["indicator_not_checked"]:
         validation_failures.append({"stage":"INDICATOR_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_INDICATORS_VERIFIED","ranked":len(ranked),"checked":validation_counts["indicator_checked"]}]})
     validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_replay_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_replay_failed"]+validation_counts["decision_replay_not_checked"]+validation_counts["indicator_not_checked"]
-    coverage_complete=(validation_counts["indicator_checked"]==len(ranked) and validation_counts["decision_replay_checked"]==len(ranked))
+    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_replay_failed"]+validation_counts["decision_replay_not_checked"]+validation_counts["indicator_not_checked"]
+    coverage_complete=(validation_counts["daily_checked"]==len(requested)
+        and validation_counts["intraday_checked"]==len(daily_by_symbol)
+        and validation_counts["indicator_checked"]==len(ranked)
+        and validation_counts["decision_replay_checked"]==len(ranked))
     validation_status=("DEGRADED" if not ranked or validation_counts["indicator_checked"]==0 else "PASS" if validation_failed==0 and coverage_complete else "DEGRADED")
     if validation_status!="PASS":
         validation_blocker="SCAN_VALIDATION_"+validation_status
@@ -525,7 +534,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "blockers":execution_blockers,"entry_authorized":False,"live_orders_enabled":False},
       "breadth":{"advancers":breadth_up,"decliners":breadth_down,"live_observations":breadth_observations,"source":"FYERS_LTP_VS_PRIOR_COMPLETED_DAILY_CLOSE"},
       "universe_requested":len(requested),"universe_ranked":len(ranked),
-      "scan_coverage":{"requested":len(requested),"daily_valid":len(daily_by_symbol),
+      "scan_coverage":{"requested":len(requested),"daily_valid":len(daily_by_symbol),"daily_validated":validation_counts["daily_checked"],
         "fresh_breadth":breadth_observations,"intraday_checked":validation_counts["intraday_checked"],
         "ranked_candidates":len(ranked),"final_symbol_outcomes":len(results),
         "skipped_symbols":sum(1 for row in results if row.get("status")=="SKIPPED"),
