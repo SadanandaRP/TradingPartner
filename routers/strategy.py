@@ -498,6 +498,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 reason=reason or "RANKED_CANDIDATE_DID_NOT_PRODUCE_A_FINAL_RESULT"
             elif not reason:
                 reason="NOT_SELECTED_BY_SECTOR_CAP_OR_CANDIDATE_RANKING"
+            symbol_skip_reasons.setdefault(symbol,reason)
             results.append({"symbol":symbol,"status":"SKIPPED","reason":reason,
                 "source":"FYERS_RESEARCH_COVERAGE","entry_authorized":False})
     validation_counts["ranked_candidates"]=len(ranked)
