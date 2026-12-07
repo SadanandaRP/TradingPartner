@@ -177,21 +177,21 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                     f"FYERS intraday candle timestamp misaligned for {key[0]} row {row_index}: {epoch}."
                 )
             normalized = {"timestamp":epoch,"open":str(op),"high":str(hi),"low":str(lo),"close":str(cl),"volume":str(vol)}
-        existing = candles_by_timestamp.get(epoch)
-        if existing is not None:
-            # FYERS can repeat an identical candle in its history payload. Collapse
-            # exact OHLCV duplicates, but never choose between conflicting bars.
-            existing_values = tuple(Decimal(existing[key]) for key in ("open","high","low","close","volume"))
-            current_values = (op,hi,lo,cl,vol)
-            if existing_values != current_values:
-                raise MarketDataUnavailable(
-                    f"Conflicting FYERS candle rows share timestamp {epoch} for {key[0]}."
-                )
-            continue
-        candles_by_timestamp[epoch] = normalized
-    candles = sorted(candles_by_timestamp.values(), key=lambda x:x["timestamp"])
-    if not candles:
-        raise MarketDataUnavailable("FYERS returned no valid historical candles.")
+            existing = candles_by_timestamp.get(epoch)
+            if existing is not None:
+                # FYERS can repeat an identical candle in its history payload. Collapse
+                # exact OHLCV duplicates, but never choose between conflicting bars.
+                existing_values = tuple(Decimal(existing[field]) for field in ("open","high","low","close","volume"))
+                current_values = (op,hi,lo,cl,vol)
+                if existing_values != current_values:
+                    raise MarketDataUnavailable(
+                        f"Conflicting FYERS candle rows share timestamp {epoch} for {key[0]}."
+                    )
+                continue
+            candles_by_timestamp[epoch] = normalized
+        candles = sorted(candles_by_timestamp.values(), key=lambda x:x["timestamp"])
+        if not candles:
+            raise MarketDataUnavailable("FYERS returned no valid historical candles.")
         with _CACHE_LOCK:
             _CACHE[key]=(time.monotonic(),candles)
         _write_daily_disk_cache(key,candles)
