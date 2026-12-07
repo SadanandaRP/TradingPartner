@@ -153,7 +153,7 @@ def test_market_quote_stream_pushes_coalesced_snapshot_events(monkeypatch):
         return retry, event
 
     retry, event = asyncio.run(read_first_event())
-    assert retry == "retry: 1000\\n\\n"
+    assert retry == "retry: 1000\n\n"
     assert event.startswith("data: ")
     assert '"fresh_symbols":26' in event
     assert '"entry_authorized":false' in event
