@@ -156,11 +156,18 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     except (MarketDataUnavailable,ValueError) as exc:
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[]
+    daily_history_failures=[]
     for symbol in requested:
         try:
             daily_raw=fetch_history(symbol,"D",45)
             daily=[x for x in daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
-            if len(daily)<21 or epoch_ist_date(daily[-1]["timestamp"])!=expected_previous_session:continue
+            if len(daily)<21:
+                daily_history_failures.append(f"{symbol}: only {len(daily)} completed daily candles; 21 required")
+                continue
+            latest_daily_date=epoch_ist_date(daily[-1]["timestamp"])
+            if latest_daily_date!=expected_previous_session:
+                daily_history_failures.append(f"{symbol}: latest daily candle {latest_daily_date}; expected {expected_previous_session}")
+                continue
             daily_by_symbol[symbol]=daily
             quote=quote_map.get(symbol)
             previous_close=float(daily[-1]["close"])
@@ -175,12 +182,23 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 breadth_observations+=1
                 if live_price>previous_close:breadth_up+=1
                 elif live_price<previous_close:breadth_down+=1
-        except (MarketDataUnavailable,ValueError,TypeError,ZeroDivisionError):
+            else:
+                daily_history_failures.append(f"{symbol}: no fresh positive WebSocket LTP breadth observation")
+        except (MarketDataUnavailable,ValueError,TypeError,ZeroDivisionError) as exc:
+            daily_history_failures.append(f"{symbol}: {type(exc).__name__}: {str(exc)[:180]}")
             continue
     if len(daily_by_symbol)<20 or breadth_observations<20:
+        failure_summary="; ".join(daily_history_failures[:8])
+        detail=(f"Previous-session daily data: {len(daily_by_symbol)}/{len(requested)}; "
+            f"fresh received WebSocket LTP breadth observations: {breadth_observations}/{len(requested)}; "
+            f"minimum required: 20.")
+        if failure_summary:
+            detail += " First symbol-level issues: " + failure_summary
         return {"status":"BLOCKED","reason":"INSUFFICIENT_LIVE_BREADTH_COVERAGE",
-            "detail":f"Previous-session daily data: {len(daily_by_symbol)}/{len(requested)}; fresh received WebSocket LTP breadth observations: {breadth_observations}/{len(requested)}; minimum required: 20.",
+            "detail":detail,
             "symbols_with_daily_data":len(daily_by_symbol),"live_breadth_observations":breadth_observations,
+            "daily_history_failure_count":len(daily_history_failures),
+            "daily_history_failure_samples":daily_history_failures[:8],
             "required_live_breadth_observations":20,"entry_authorized":False,"signals":[]}
     regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,breadth_observations)
     current_session_15m=[x for x in index15 if epoch_ist_date(x["timestamp"])==local.date()]
