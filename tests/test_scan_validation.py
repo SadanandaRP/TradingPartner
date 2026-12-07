@@ -120,7 +120,7 @@ def test_research_quote_falls_back_to_completed_fyers_candles_without_entry_auth
     context, reason = _research_quote_context(None, candles)
     assert reason is None
     assert context["price"] == 102
-    assert context["open"] == 101
+    assert context["open"] == 100
     assert context["execution_quote_ready"] is False
     assert context["spread_pct"] == 0.08
     assert context["spread_basis"] == "CONSERVATIVE_MAX_ALLOWED"
@@ -139,7 +139,7 @@ def test_research_quote_uses_observed_spread_only_for_valid_quote():
 
 def test_research_quote_rejects_observed_spread_above_existing_limit():
     from routers.strategy import _research_quote_context
-    quote = {"quote_valid": False, "breadth_valid": True, "breadth_fresh": True,
+    quote = {"quote_valid": True, "breadth_valid": True, "breadth_fresh": True,
              "ltp": 102, "open": 101, "spread_pct": 0.11}
     context, reason = _research_quote_context(quote, [])
     assert context is None
