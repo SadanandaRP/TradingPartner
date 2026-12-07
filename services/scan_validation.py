@@ -136,18 +136,18 @@ def verify_indicators(candles_5m, candles_15m):
     from services.strategy_engine import ema, atr, vwap, adx, dec
     try:
         closes = [dec(row["close"]) for row in candles_5m]
-    engine_values = {
-        "ema20": ema(closes, 20)[-1],
-        "atr14": atr(candles_5m, 14)[-1],
-        "vwap": vwap(candles_5m)[-1],
-        "adx14_15m": adx(candles_15m, 14)[-1],
-    }
-    reference_values = {
-        "ema20": _reference_ema([_number(x["close"], "CLOSE") for x in candles_5m], 20),
-        "atr14": _reference_atr(candles_5m, 14),
-        "vwap": _reference_vwap(candles_5m),
-        "adx14_15m": _reference_adx(candles_15m, 14),
-    }
+        engine_values = {
+            "ema20": ema(closes, 20)[-1],
+            "atr14": atr(candles_5m, 14)[-1],
+            "vwap": vwap(candles_5m)[-1],
+            "adx14_15m": adx(candles_15m, 14)[-1],
+        }
+        reference_values = {
+            "ema20": _reference_ema([_number(x["close"], "CLOSE") for x in candles_5m], 20),
+            "atr14": _reference_atr(candles_5m, 14),
+            "vwap": _reference_vwap(candles_5m),
+            "adx14_15m": _reference_adx(candles_15m, 14),
+        }
         checks = {}
         for key, expected in reference_values.items():
             actual = engine_values[key]
@@ -159,11 +159,9 @@ def verify_indicators(candles_5m, candles_15m):
             checks[key] = {"status": "PASS" if difference <= tolerance else "FAIL",
                            "engine_value": str(actual), "reference_value": str(expected),
                            "absolute_difference": str(difference)}
-        required = [checks[k]["status"] for k in checks]
-        valid = all(status == "PASS" for status in required)
+        valid = all(check["status"] == "PASS" for check in checks.values())
         return {"status": "PASS" if valid else "FAIL", "valid": valid, "checks": checks,
                 "method": "INDEPENDENT_DECIMAL_REFERENCE"}
-
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         return {"status": "FAIL", "valid": False, "checks": {},
                 "failure_reason": str(exc) or "INDICATOR_VALIDATION_FAILED",
