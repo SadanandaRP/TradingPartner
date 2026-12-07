@@ -385,6 +385,10 @@ def socket_quotes():
                 "symbol": name,
                 "fyers_symbol": fyers_symbol,
                 "ltp": quote.get("ltp"),
+                # FYERS SymbolUpdate best bid/ask are Level-1 only. They are
+                # exposed for display, never represented as five-level depth.
+                "bid": quote.get("bid"),
+                "ask": quote.get("ask"),
                 "change": quote.get("change"),
                 "change_pct": quote.get("change_pct"),
                 "volume": quote.get("volume"),
