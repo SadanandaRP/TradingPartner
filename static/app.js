@@ -474,7 +474,13 @@ function renderScanResult(r){
    else if(Number(d.pullbacks_in_range)>0&&Number(d.directional_trigger_bars)===0)explanation='Pullbacks formed, but the latest 5-minute candle did not confirm the same direction.';
    else if(Number(d.directional_trigger_bars)>0&&Number(d.valid_triggers)===0)explanation='Directional candles failed trigger confirmation: prior-bar break, candle body/close location, or VWAP-distance check.';
    else if(Number(d.valid_triggers)>0&&Number(d.score_passes)===0)explanation='A trigger formed, but its composite quality score was below the minimum.';
-   else if(Number(d.score_passes)>0&&Number(d.runway_passes)===0)explanation='Quality passed, but stop-distance or minimum 2R runway requirements failed.';
+   else if(Number(d.score_passes)>0&&Number(d.runway_passes)===0){
+    const stopFails=Number(d.stop_distance_failures||0),runwayFails=Number(d.runway_failures||0);
+    if(stopFails>0&&runwayFails>0)explanation='Quality passed, but both stop-distance ('+stopFails+') and minimum 2R runway ('+runwayFails+') checks failed.';
+    else if(stopFails>0)explanation='Quality passed, but stop distance was outside the permitted range ('+stopFails+' setup checks failed).';
+    else if(runwayFails>0)explanation='Quality passed, but available price runway was below the required 2R ('+runwayFails+' setup checks failed).';
+    else explanation='Quality passed, but stop/runway validation did not complete successfully.';
+   }
    setup=' · '+(d.windows_tested||0)+' windows / '+(d.pullbacks_in_range||0)+' pullbacks / '+(d.valid_triggers||0)+' valid triggers'+(explanation?' — '+explanation:'');
   }
   return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc((s.reason||s.message||'—')+blockers+validation+quoteBasis+setup)+'</td></tr>';
