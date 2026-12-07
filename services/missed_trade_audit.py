@@ -73,7 +73,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
         cutoff = normalize_epoch_seconds(candle["timestamp"])
         prefix = [x for x in m5 if normalize_epoch_seconds(x["timestamp"]) <= cutoff]
         prefix15 = aggregate_15m(prefix)
-        session_prefix = [x for x in prefix if epoch_ist_date(x["timestamp"]) == local_day]
+        session_prefix = [x for x in prefix if epoch_ist_date(x["timestamp"]) == target_day]
         if len(prefix) < 40 or len(prefix15) < 30 or len(session_prefix) < 5:
             continue
         if not validate_candles(session_prefix, interval_seconds=300, require_contiguous=True)["valid"]:
@@ -182,7 +182,7 @@ def _run_job(job_id, symbols):
 
 def start_audit():
     with _LOCK:
-        if _JOB.get("status") == "RUNNING":
+        if _JOB.get("status") in {"RUNNING", "QUEUED"}:
             return snapshot()
         job_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         _JOB.update({"status": "QUEUED", "job_id": job_id, "started_at": datetime.now(IST).isoformat(),
