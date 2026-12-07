@@ -12,6 +12,7 @@ from core.time_utils import normalize_epoch_seconds,epoch_ist_date
 
 _CACHE={}
 _CACHE_LOCK=threading.RLock()
+_CACHE_KEY_LOCKS={}
 _DAILY_DISK_CACHE_DIR=Path("data")/"fyers_history_cache"
 
 def _daily_cache_path(key):
@@ -20,7 +21,7 @@ def _daily_cache_path(key):
     return _DAILY_DISK_CACHE_DIR/f"{safe}_{resolution}_{days}_{end_iso}.json"
 
 def _read_daily_disk_cache(key,start,end):
-    if key[1] != "D" or key[3] != datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat():
+    if key[1] not in {"5","15","D"} or key[3] != datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat():
         return None
     path=_daily_cache_path(key)
     try:
@@ -38,6 +39,9 @@ def _read_daily_disk_cache(key,start,end):
             if epoch>datetime.now(timezone.utc).timestamp():
                 return None
             candle_day=epoch_ist_date(epoch)
+            interval_seconds={"5":300,"15":900,"D":None}[key[1]]
+            if interval_seconds and epoch%interval_seconds!=0:
+                return None
             if candle_day<start or candle_day>end:
                 return None
             values=[Decimal(str(row.get(k))) for k in ("open","high","low","close","volume")]
@@ -55,7 +59,7 @@ def _read_daily_disk_cache(key,start,end):
         return None
 
 def _write_daily_disk_cache(key,candles):
-    if key[1] != "D" or key[3] != datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat():
+    if key[1] not in {"5","15","D"} or key[3] != datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat():
         return
     path=_daily_cache_path(key)
     try:
@@ -76,6 +80,20 @@ def _write_daily_disk_cache(key,candles):
 # Reuse the base for the session instead of re-downloading it every scan.
 _CACHE_TTL={"5":28800,"15":28800,"D":28800}
 
+def _cached_history(key, start, end, ttl):
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        cached = _CACHE.get(key)
+        if cached and now - cached[0] < ttl:
+            return [dict(row) for row in cached[1]]
+    disk_cached = _read_daily_disk_cache(key, start, end)
+    if disk_cached is not None:
+        with _CACHE_LOCK:
+            _CACHE[key] = (now, disk_cached)
+        return [dict(row) for row in disk_cached]
+    return None
+
+
 def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None,
                   *, use_cache: bool=True, budget_wait_seconds: float|None=None,
                   cache_ttl_seconds: float|None=None):
@@ -87,72 +105,72 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     if end>today:raise ValueError("Historical end_date cannot be in the future")
     start=end-timedelta(days=days*2)
     key=(canonical_symbol(symbol),resolution,days,end.isoformat())
-    now=time.monotonic()
+    ttl = _CACHE_TTL[resolution] if cache_ttl_seconds is None else max(0.0, float(cache_ttl_seconds))
     if use_cache:
-        with _CACHE_LOCK:
-            cached=_CACHE.get(key)
-            ttl = _CACHE_TTL[resolution] if cache_ttl_seconds is None else max(0.0, float(cache_ttl_seconds))
-            if cached and now-cached[0]<ttl:
-                return [dict(x) for x in cached[1]]
-        disk_cached=_read_daily_disk_cache(key,start,end)
-        if disk_cached is not None:
-            with _CACHE_LOCK:
-                _CACHE[key]=(now,disk_cached)
-            return [dict(x) for x in disk_cached]
-    client=get_fyers_client()
-    if client is None:raise MarketDataUnavailable("FYERS disconnected; historical candles unavailable.")
-    payload={"symbol":canonical_symbol(symbol),"resolution":resolution,"date_format":"1",
-      "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
-    assert_fyers_rest_available()
-    # Scanner history calls may wait for a rolling-minute slot; ordinary
-    # interactive intraday requests keep their short non-blocking behavior.
-    wait_seconds = budget_wait_seconds
-    if wait_seconds is None:
-        wait_seconds = 65.0 if resolution == "D" else 1.5
-    _wait_for_depth_rate_slot(max_wait_seconds=wait_seconds)
-    try:response=client.history(payload)
-    except Exception as exc:
-        record_fyers_rate_limit({"message": str(exc)})
-        raise MarketDataUnavailable("FYERS historical candle request failed.") from exc
-    if not isinstance(response,dict) or response.get("s")!="ok":
-        record_fyers_rate_limit(response)
-        raise MarketDataUnavailable("FYERS returned no successful historical candle response.")
-    raw_candles=response.get("candles")
-    if not isinstance(raw_candles,list):
-        raise MarketDataUnavailable("FYERS historical response has no candle list.")
-    candles=[]
-    interval_seconds={"5":300,"15":900,"D":None}[resolution]
-    for row in raw_candles:
-        if not isinstance(row,list) or len(row)<6:
-            raise MarketDataUnavailable("Malformed FYERS candle row.")
-        ts,o,h,l,c,v=row[:6]
-        try:
-            epoch=normalize_epoch_seconds(ts)
-            if epoch>datetime.now(timezone.utc).timestamp():
-                raise ValueError("future candle timestamp")
-            candle_day=epoch_ist_date(epoch)
-            if candle_day<start or candle_day>end:
-                raise ValueError("candle timestamp outside requested date range")
-            op,hi,lo,cl,vol=(Decimal(str(x)) for x in (o,h,l,c,v))
-        except (ValueError,TypeError,InvalidOperation):
-            raise MarketDataUnavailable("FYERS candle contains an invalid timestamp or numeric field.")
-        if not all(x.is_finite() for x in (op,hi,lo,cl,vol)):
-            raise MarketDataUnavailable("FYERS candle contains a non-finite numeric value.")
-        if min(op,hi,lo,cl)<=0 or vol<0 or hi<max(op,cl,lo) or lo>min(op,cl,hi):
-            raise MarketDataUnavailable("FYERS candle OHLCV integrity check failed.")
-        if interval_seconds and epoch%interval_seconds!=0:
-            raise MarketDataUnavailable("FYERS intraday candle timestamp is not aligned to its interval.")
-        candles.append({"timestamp":epoch,"open":str(op),"high":str(hi),"low":str(lo),"close":str(cl),"volume":str(vol)})
-    candles.sort(key=lambda x:x["timestamp"])
-    if not candles:
-        raise MarketDataUnavailable("FYERS returned no valid historical candles.")
-    if len({x["timestamp"] for x in candles})!=len(candles):
-        raise MarketDataUnavailable("Duplicate FYERS candle timestamps.")
-    with _CACHE_LOCK:
-        _CACHE[key]=(time.monotonic(),candles)
-    _write_daily_disk_cache(key,candles)
-    return [dict(x) for x in candles]
+        cached = _cached_history(key, start, end, ttl)
+        if cached is not None:
+            return cached
 
+    # Single-flight per symbol/resolution/range. Scanner, dashboard and audit
+    # callers share one provider request instead of racing and consuming quota.
+    with _CACHE_LOCK:
+        key_lock = _CACHE_KEY_LOCKS.setdefault(key, threading.Lock())
+    with key_lock:
+        if use_cache:
+            cached = _cached_history(key, start, end, ttl)
+            if cached is not None:
+                return cached
+        client=get_fyers_client()
+        if client is None:raise MarketDataUnavailable("FYERS disconnected; historical candles unavailable.")
+        payload={"symbol":key[0],"resolution":resolution,"date_format":"1",
+          "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
+        assert_fyers_rest_available()
+        wait_seconds = budget_wait_seconds
+        if wait_seconds is None:
+            wait_seconds = 65.0 if resolution == "D" else 1.5
+        _wait_for_depth_rate_slot(max_wait_seconds=wait_seconds)
+        try:response=client.history(payload)
+        except Exception as exc:
+            record_fyers_rate_limit({"message": str(exc)})
+            raise MarketDataUnavailable("FYERS historical candle request failed.") from exc
+        if not isinstance(response,dict) or response.get("s")!="ok":
+            record_fyers_rate_limit(response)
+            raise MarketDataUnavailable("FYERS returned no successful historical candle response.")
+        raw_candles=response.get("candles")
+        if not isinstance(raw_candles,list):
+            raise MarketDataUnavailable("FYERS historical response has no candle list.")
+        candles=[]
+        interval_seconds={"5":300,"15":900,"D":None}[resolution]
+        for row in raw_candles:
+            if not isinstance(row,list) or len(row)<6:
+                raise MarketDataUnavailable("Malformed FYERS candle row.")
+            ts,o,h,l,c,v=row[:6]
+            try:
+                epoch=normalize_epoch_seconds(ts)
+                if epoch>datetime.now(timezone.utc).timestamp():
+                    raise ValueError("future candle timestamp")
+                candle_day=epoch_ist_date(epoch)
+                if candle_day<start or candle_day>end:
+                    raise ValueError("candle timestamp outside requested date range")
+                op,hi,lo,cl,vol=(Decimal(str(x)) for x in (o,h,l,c,v))
+            except (ValueError,TypeError,InvalidOperation):
+                raise MarketDataUnavailable("FYERS candle contains an invalid timestamp or numeric field.")
+            if not all(x.is_finite() for x in (op,hi,lo,cl,vol)):
+                raise MarketDataUnavailable("FYERS candle contains a non-finite numeric value.")
+            if min(op,hi,lo,cl)<=0 or vol<0 or hi<max(op,cl,lo) or lo>min(op,cl,hi):
+                raise MarketDataUnavailable("FYERS candle OHLCV integrity check failed.")
+            if interval_seconds and epoch%interval_seconds!=0:
+                raise MarketDataUnavailable("FYERS intraday candle timestamp is not aligned to its interval.")
+            candles.append({"timestamp":epoch,"open":str(op),"high":str(hi),"low":str(lo),"close":str(cl),"volume":str(vol)})
+        candles.sort(key=lambda x:x["timestamp"])
+        if not candles:
+            raise MarketDataUnavailable("FYERS returned no valid historical candles.")
+        if len({x["timestamp"] for x in candles})!=len(candles):
+            raise MarketDataUnavailable("Duplicate FYERS candle timestamps.")
+        with _CACHE_LOCK:
+            _CACHE[key]=(time.monotonic(),candles)
+        _write_daily_disk_cache(key,candles)
+        return [dict(x) for x in candles]
 
 def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5):
     """Return session history with validated local stream bars preferred for today.
