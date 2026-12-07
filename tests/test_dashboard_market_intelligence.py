@@ -125,3 +125,36 @@ def test_socket_quote_endpoint_exposes_level_one_bid_ask_without_entry_authority
     assert result["items"][0]["socket_fresh"] is True
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
+
+
+def test_market_quote_stream_pushes_coalesced_snapshot_events(monkeypatch):
+    import asyncio
+    from services import fyers_data_socket as stream
+
+    monkeypatch.setattr(stream, "snapshot", lambda: {
+        "connected": True, "status": "CONNECTED",
+        "messages_received": 12, "depth_messages_received": 4,
+    })
+    monkeypatch.setattr(api, "socket_quotes", lambda: {
+        "connected": True, "fresh_symbols": 26, "symbols_expected": 26,
+        "items": [{"symbol": "RELIANCE", "ltp": 100.0}],
+        "entry_authorized": False, "live_orders_enabled": False,
+    })
+
+    response = api.socket_quote_stream()
+    assert response.media_type == "text/event-stream"
+    assert response.headers["cache-control"] == "no-cache, no-transform"
+
+    async def read_first_event():
+        iterator = response.body_iterator
+        retry = await anext(iterator)
+        event = await anext(iterator)
+        await iterator.aclose()
+        return retry, event
+
+    retry, event = asyncio.run(read_first_event())
+    assert retry == "retry: 1000\\n\\n"
+    assert event.startswith("data: ")
+    assert '"fresh_symbols":26' in event
+    assert '"entry_authorized":false' in event
+    assert '"live_orders_enabled":false' in event
