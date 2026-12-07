@@ -33,18 +33,56 @@ _state = {
 }
 
 
-def _daily_metrics(symbol: str, today):
+def _fetch_daily_history(symbol: str):
     attempts = 0
     while True:
         try:
-            candles = fetch_history(symbol, "D", 35)
-            break
+            return fetch_history(symbol, "D", 35)
         except MarketDataUnavailable as exc:
             if "local request budget is occupied" not in str(exc).lower() or attempts >= 18:
                 raise
             attempts += 1
             if _stop.wait(5):
                 raise MarketDataUnavailable("Pre-market worker stopped during REST budget wait.")
+
+
+def _completed_daily(symbol: str, today):
+    candles = _fetch_daily_history(symbol)
+    completed = []
+    for row in candles:
+        stamp = datetime.fromtimestamp(float(row["timestamp"]), _IST).date()
+        if stamp < today:
+            completed.append(row)
+    completed.sort(key=lambda x: x["timestamp"])
+    return completed
+
+
+def _market_context(today):
+    context = {}
+    for symbol, label in (("NSE:NIFTY50-INDEX", "nifty50"), ("NSE:INDIAVIX-INDEX", "india_vix")):
+        try:
+            candles = _completed_daily(symbol, today)
+            if len(candles) < 2:
+                raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
+            closes = [float(x["close"]) for x in candles]
+            item = {"status": "READY", "last_close": round(closes[-1], 2),
+                    "data_as_of": datetime.fromtimestamp(float(candles[-1]["timestamp"]), _IST).date().isoformat()}
+            if label == "nifty50" and len(closes) >= 21:
+                item["change_5d_pct"] = round((closes[-1] / closes[-6] - 1) * 100, 2)
+                item["change_20d_pct"] = round((closes[-1] / closes[-21] - 1) * 100, 2)
+                item["bias"] = ("BULLISH" if item["change_5d_pct"] > 0 and item["change_20d_pct"] > 0
+                                else "BEARISH" if item["change_5d_pct"] < 0 and item["change_20d_pct"] < 0
+                                else "MIXED")
+            elif label == "india_vix" and len(closes) >= 2:
+                item["change_1d_pct"] = round((closes[-1] / closes[-2] - 1) * 100, 2)
+            context[label] = item
+        except (MarketDataUnavailable, ValueError, KeyError, TypeError, ZeroDivisionError) as exc:
+            context[label] = {"status": "UNAVAILABLE", "reason": str(exc)[:120]}
+    return context
+
+
+def _daily_metrics(symbol: str, today):
+    completed = _completed_daily(symbol, today)
     completed = []
     for row in candles:
         stamp = datetime.fromtimestamp(float(row["timestamp"]), _IST).date()
@@ -110,7 +148,8 @@ def run_premarket_analysis(*, now=None):
     with _lock:
         _state.update(status="RUNNING", last_run_at=local.isoformat(),
                       session_date=today.isoformat(), completed=0, results=[],
-                      reason="Calculating reference levels from completed FYERS daily candles.")
+                      reason="Calculating reference levels from completed FYERS daily candles.",
+                      market_context={})
     results = []
     for symbol, fyers_symbol in WATCHLIST.items():
         if _stop.is_set():
@@ -127,11 +166,13 @@ def run_premarket_analysis(*, now=None):
         with _lock:
             _state.update(completed=len(results), results=list(results))
     ready = sum(1 for row in results if row["status"] == "READY")
+    market_context = _market_context(today)
     with _lock:
         _state.update(
             status="COMPLETE" if len(results) == len(WATCHLIST) and ready == len(WATCHLIST) else
                    ("PARTIAL" if ready else "UNAVAILABLE"),
             completed=len(results), total=len(WATCHLIST), results=list(results),
+            market_context=market_context,
             reason=f"{ready}/{len(WATCHLIST)} instruments analysed from completed daily candles. "
                    "Gap direction awaits a verified pre-open price; no entries are authorized.",
             entry_authorized=False, live_orders_enabled=False,
@@ -148,10 +189,12 @@ def snapshot():
 
 
 def request_premarket_run():
-    _trigger.set()
     with _lock:
+        if _state.get("status") in {"RUNNING", "QUEUED"}:
+            return snapshot()
         _state.update(status="QUEUED", reason="Pre-market analysis queued; using completed FYERS daily candles.")
-    return snapshot()
+        _trigger.set()
+        return snapshot()
 
 
 def _worker():
