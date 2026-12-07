@@ -119,7 +119,7 @@ def _run_scan():
         interval_seconds=_INTERVAL,
     )
     started = time.monotonic()
-    update_scan_progress("RUNNING", "Running market context, daily history, breadth, candidate ranking and setup validation. Waiting for the strategy pipeline to return.")
+    update_scan_progress("RUNNING", "Initializing strategy pipeline; stage updates will identify the active market-data and ranking step.")
     with _lock:
         _state["scan_progress"]["started_at"] = datetime.now(timezone.utc).isoformat()
     execution = run_paper_strategy(",".join(WATCHLIST.keys()))
