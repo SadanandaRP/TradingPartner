@@ -1,0 +1,746 @@
+"""Live-only FYERS market-data adapter with fail-closed quote quality checks."""
+from __future__ import annotations
+
+import math
+import time
+import threading
+from collections import deque
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Iterable
+
+from services.fyers_connection import get_fyers_client
+from core.time_utils import require_aware
+
+WATCHLIST = {
+    "RELIANCE": "NSE:RELIANCE-EQ", "HDFCBANK": "NSE:HDFCBANK-EQ",
+    "ICICIBANK": "NSE:ICICIBANK-EQ", "INFY": "NSE:INFY-EQ",
+    "LT": "NSE:LT-EQ", "SBIN": "NSE:SBIN-EQ", "TCS": "NSE:TCS-EQ",
+    "BHARTIARTL": "NSE:BHARTIARTL-EQ", "AXISBANK": "NSE:AXISBANK-EQ",
+    "KOTAKBANK": "NSE:KOTAKBANK-EQ", "INDUSINDBK": "NSE:INDUSINDBK-EQ",
+    "BAJFINANCE": "NSE:BAJFINANCE-EQ", "BAJAJFINSV": "NSE:BAJAJFINSV-EQ",
+    "SHRIRAMFIN": "NSE:SHRIRAMFIN-EQ", "MARUTI": "NSE:MARUTI-EQ",
+    "M&M": "NSE:M&M-EQ", "TMPV": "NSE:TMPV-EQ", "TMCV": "NSE:TMCV-EQ",
+    "SUNPHARMA": "NSE:SUNPHARMA-EQ", "DRREDDY": "NSE:DRREDDY-EQ",
+    "CIPLA": "NSE:CIPLA-EQ", "HCLTECH": "NSE:HCLTECH-EQ",
+    "WIPRO": "NSE:WIPRO-EQ", "BEL": "NSE:BEL-EQ", "HAL": "NSE:HAL-EQ",
+    "ITC": "NSE:ITC-EQ",
+}
+SECTOR_MAP = {
+    "RELIANCE":"ENERGY","HDFCBANK":"BANKS","ICICIBANK":"BANKS","SBIN":"BANKS",
+    "AXISBANK":"BANKS","KOTAKBANK":"BANKS","INDUSINDBK":"BANKS",
+    "BAJFINANCE":"FINANCE","BAJAJFINSV":"FINANCE","SHRIRAMFIN":"FINANCE",
+    "LT":"INDUSTRIALS","BEL":"INDUSTRIALS","HAL":"INDUSTRIALS",
+    "MARUTI":"AUTOMOBILES","M&M":"AUTOMOBILES","TMPV":"AUTOMOBILES","TMCV":"AUTOMOBILES",
+    "SUNPHARMA":"PHARMA","DRREDDY":"PHARMA","CIPLA":"PHARMA",
+    "TCS":"IT","INFY":"IT","HCLTECH":"IT","WIPRO":"IT",
+    "BHARTIARTL":"TELECOM","ITC":"FMCG",
+}
+
+MAX_QUOTE_AGE_SECONDS = 15
+MAX_FUTURE_CLOCK_SKEW_SECONDS = 0.0
+MAX_ENTRY_SPREAD_PCT = 0.08
+
+# Conservative shared FYERS Standard REST budget: 4 requests/second and 12/minute.
+# 12/minute leaves headroom below the 5,000/day Standard-plan ceiling.
+_DEPTH_RATE_LOCK = threading.Lock()
+_DEPTH_REQUEST_TIMES = deque()
+_DEPTH_MIN_INTERVAL_SECONDS = 0.205
+_DEPTH_WINDOW_SECONDS = 60.0
+_DEPTH_MAX_PER_MINUTE = 12
+_DEPTH_MAX_PER_SECOND = 4
+_DEPTH_CACHE = {}
+_DEPTH_CACHE_LOCK = threading.Lock()
+_DEPTH_CACHE_TTL_SECONDS = 35.0
+_DEPTH_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
+_DEPTH_ERROR_CACHE_TTL_SECONDS = 5.0
+
+def _wait_for_depth_rate_slot(*, max_wait_seconds: float = 1.5) -> None:
+    """Acquire a shared FYERS REST slot without stalling request handlers.
+
+    The previous implementation could sleep for the full 60-second quota
+    window. The dashboard browser aborts after 15 seconds, leaving the server
+    thread blocked and making every refresh appear broken. Wait briefly for
+    normal spacing, then fail closed with a clear rate-budget diagnostic.
+    """
+    deadline = time.monotonic() + max(0.0, float(max_wait_seconds))
+    while True:
+        with _DEPTH_RATE_LOCK:
+            now = time.monotonic()
+            while _DEPTH_REQUEST_TIMES and now - _DEPTH_REQUEST_TIMES[0] >= _DEPTH_WINDOW_SECONDS:
+                _DEPTH_REQUEST_TIMES.popleft()
+            recent_second = [t for t in _DEPTH_REQUEST_TIMES if now - t < 1.0]
+            wait_for = 0.0
+            if len(recent_second) >= _DEPTH_MAX_PER_SECOND:
+                wait_for = max(wait_for, 1.0 - (now - recent_second[0]) + 0.01)
+            if len(_DEPTH_REQUEST_TIMES) >= _DEPTH_MAX_PER_MINUTE:
+                wait_for = max(wait_for, _DEPTH_WINDOW_SECONDS - (now - _DEPTH_REQUEST_TIMES[0]) + 0.01)
+            if _DEPTH_REQUEST_TIMES:
+                wait_for = max(wait_for, _DEPTH_MIN_INTERVAL_SECONDS - (now - _DEPTH_REQUEST_TIMES[-1]))
+            if wait_for <= 1e-6:
+                _DEPTH_REQUEST_TIMES.append(now)
+                return
+            remaining = deadline - now
+            if remaining <= 0 or wait_for > remaining:
+                raise MarketDataUnavailable(
+                    "FYERS REST request skipped: the local request budget is occupied. "
+                    "The dashboard will retry on its next refresh; entry checks remain blocked."
+                )
+        time.sleep(min(wait_for, remaining))
+
+class MarketDataUnavailable(RuntimeError):
+    pass
+
+_REST_COOLDOWN_LOCK = threading.Lock()
+_REST_COOLDOWN_UNTIL = 0.0
+
+
+def record_fyers_rate_limit(response) -> None:
+    """Apply provider-directed backoff without retrying a rate-limited request."""
+    global _REST_COOLDOWN_UNTIL
+    if not isinstance(response, dict):
+        return
+    code = response.get("code")
+    message = str(response.get("message") or response.get("msg") or response.get("error") or "")
+    text = message.lower()
+    now = time.time()
+    if code == -360 or "requests/day" in text or "daily api quota" in text:
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        ist = ZoneInfo("Asia/Kolkata")
+        next_day = (datetime.now(ist).date() + timedelta(days=1))
+        until = datetime.combine(next_day, datetime.min.time(), tzinfo=ist).timestamp()
+    elif code in (-429, 429) or "429" in text or "rate limit" in text or "too many requests" in text:
+        retry_after = response.get("retry_after") or response.get("Retry-After")
+        try:
+            delay = max(1.0, min(300.0, float(retry_after)))
+        except (TypeError, ValueError, OverflowError):
+            delay = 60.0
+        until = now + delay
+    else:
+        return
+    with _REST_COOLDOWN_LOCK:
+        _REST_COOLDOWN_UNTIL = max(_REST_COOLDOWN_UNTIL, until)
+
+
+def assert_fyers_rest_available() -> None:
+    with _REST_COOLDOWN_LOCK:
+        remaining = _REST_COOLDOWN_UNTIL - time.time()
+    if remaining > 0:
+        raise MarketDataUnavailable(
+            "FYERS REST requests are paused by the local rate-limit guard "
+            f"for another {int(remaining) + 1} seconds."
+        )
+
+
+def fyers_rest_budget_snapshot() -> dict:
+    now_mono = time.monotonic()
+    with _DEPTH_RATE_LOCK:
+        while _DEPTH_REQUEST_TIMES and now_mono - _DEPTH_REQUEST_TIMES[0] >= _DEPTH_WINDOW_SECONDS:
+            _DEPTH_REQUEST_TIMES.popleft()
+        recent_second = sum(1 for stamp in _DEPTH_REQUEST_TIMES if now_mono - stamp < 1.0)
+        recent_minute = len(_DEPTH_REQUEST_TIMES)
+    with _REST_COOLDOWN_LOCK:
+        cooldown_seconds = max(0, int(_REST_COOLDOWN_UNTIL - time.time()))
+    return {
+        "requests_last_minute": recent_minute,
+        "requests_last_second": recent_second,
+        "max_requests_per_minute": _DEPTH_MAX_PER_MINUTE,
+        "max_requests_per_second": _DEPTH_MAX_PER_SECOND,
+        "daily_budget_target": 4500,
+        "cooldown_seconds": cooldown_seconds,
+        "status": "PAUSED" if cooldown_seconds else "WITHIN_LOCAL_BUDGET",
+    }
+
+
+def canonical_symbol(symbol: str) -> str:
+    import re
+    value = str(symbol or "").strip().upper()
+    if value in WATCHLIST:return WATCHLIST[value]
+    if value in WATCHLIST.values():return value
+    if re.fullmatch(r"NSE:[A-Z0-9&_-]+-(?:EQ|INDEX)",value):return value
+    if re.fullmatch(r"[A-Z0-9&_-]+",value):return "NSE:"+value+"-EQ"
+    raise ValueError(f"Invalid NSE symbol: {value or '(empty)'}")
+
+def display_symbol(fyers_symbol: str) -> str:
+    return next((name for name, code in WATCHLIST.items() if code == fyers_symbol), fyers_symbol)
+
+def _epoch_seconds(timestamp) -> float | None:
+    try:
+        if timestamp is None or isinstance(timestamp, bool):
+            return None
+        value = float(timestamp)
+        if not math.isfinite(value) or value <= 0:
+            return None
+        # FYERS normally returns epoch seconds; tolerate epoch milliseconds.
+        if value > 10_000_000_000:
+            value /= 1000
+        return value
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+def quote_age_seconds(timestamp, *, now=None) -> float | None:
+    epoch = _epoch_seconds(timestamp)
+    if epoch is None:return None
+    try:
+        if now is None:
+            current=datetime.now(timezone.utc).timestamp()
+        elif isinstance(now,datetime):
+            current=require_aware(now,field="now").astimezone(timezone.utc).timestamp()
+        else:
+            current=float(now)
+    except (TypeError,ValueError,OverflowError):
+        return None
+    if not math.isfinite(current):return None
+    return round(current-epoch,6)
+
+def quote_is_fresh(timestamp, *, max_age_seconds=MAX_QUOTE_AGE_SECONDS, now=None) -> bool:
+    age=quote_age_seconds(timestamp,now=now)
+    return age is not None and 0<=age<=max_age_seconds
+
+def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
+                   max_age_seconds=MAX_QUOTE_AGE_SECONDS,
+                   max_spread_pct=MAX_ENTRY_SPREAD_PCT, now=None) -> dict:
+    """Return separate quote usability and new-entry eligibility decisions.
+
+    A wide spread blocks new entries but does not invalidate an otherwise fresh
+    two-sided quote needed to monitor or exit an existing paper position.
+    """
+    reasons = []
+    try:
+        bid_value, ask_value, ltp_value = float(bid or 0), float(ask or 0), float(ltp or 0)
+        volume_value = int(volume or 0)
+    except (TypeError, ValueError, OverflowError):
+        bid_value = ask_value = ltp_value = 0.0
+        volume_value = 0
+        reasons.append("NON_NUMERIC_QUOTE_FIELD")
+    if not all(math.isfinite(x) for x in (bid_value, ask_value, ltp_value)):
+        reasons.append("NON_FINITE_PRICE")
+    if bid_value <= 0: reasons.append("MISSING_OR_ZERO_BID")
+    if ask_value <= 0: reasons.append("MISSING_OR_ZERO_ASK")
+    if ltp_value <= 0: reasons.append("MISSING_OR_ZERO_LTP")
+    crossed = bid_value > 0 and ask_value > 0 and ask_value < bid_value
+    if crossed: reasons.append("CROSSED_MARKET")
+    # FYERS Quotes API documents `tt` as today's time, not last-trade time.
+    # Freshness is verified using Depth API `ltt` when depth is attached.
+    snapshot_time = received_at if received_at is not None else timestamp
+    snapshot_age = quote_age_seconds(snapshot_time, now=now)
+    last_trade_age = quote_age_seconds(timestamp, now=now)
+    age = last_trade_age
+    if age is None: reasons.append("MISSING_LAST_TRADE_TIMESTAMP")
+    elif age < 0: reasons.append("FUTURE_LAST_TRADE_TIMESTAMP")
+    elif age > max_age_seconds: reasons.append("STALE_QUOTE")
+    if snapshot_age is None: reasons.append("MISSING_OR_INVALID_SNAPSHOT_TIME")
+    elif snapshot_age < 0: reasons.append("FUTURE_SNAPSHOT_TIME")
+    elif snapshot_age > max_age_seconds: reasons.append("STALE_RESPONSE_SNAPSHOT")
+    if volume_value < 0: reasons.append("INVALID_VOLUME")
+    spread_pct = None
+    if bid_value > 0 and ask_value > 0 and not crossed:
+        midpoint = bid_value + (ask_value - bid_value) / 2
+        spread_pct = (ask_value - bid_value) / midpoint * 100 if midpoint else None
+    structural_reasons = list(reasons)
+    quote_valid = not structural_reasons
+    entry_reasons = list(reasons)
+    if last_trade_age is None: entry_reasons.append("MISSING_LAST_TRADE_TIMESTAMP")
+    elif last_trade_age < 0: entry_reasons.append("FUTURE_LAST_TRADE_TIMESTAMP")
+    elif last_trade_age > max_age_seconds: entry_reasons.append("STALE_LAST_TRADE")
+    if volume_value <= 0: entry_reasons.append("ZERO_OR_MISSING_VOLUME")
+    if spread_pct is None: entry_reasons.append("SPREAD_UNAVAILABLE")
+    elif spread_pct > max_spread_pct: entry_reasons.append("SPREAD_ABOVE_ENTRY_LIMIT")
+    return {
+        "quote_valid": quote_valid,
+        "entry_eligible": quote_valid and not entry_reasons,
+        "spread_pct": round(spread_pct, 4) if spread_pct is not None else None,
+        "quote_age_seconds": age,
+        "quote_fresh": age is not None and 0<=age<=max_age_seconds,
+        "snapshot_received_at": snapshot_time,
+        "snapshot_age_seconds": snapshot_age,
+        "last_trade_age_seconds": last_trade_age,
+        "last_trade_timestamp": timestamp,
+        "quality_reasons": list(dict.fromkeys(reasons)),
+        "entry_rejection_reasons": list(dict.fromkeys(entry_reasons)),
+    }
+
+def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
+    client = get_fyers_client()
+    if client is None:
+        raise MarketDataUnavailable("FYERS is disconnected. Connect FYERS to load market data.")
+    requested = list(dict.fromkeys(canonical_symbol(s) for s in (symbols or WATCHLIST.keys())))
+    if not requested:
+        return []
+    if len(requested) > 50:
+        raise ValueError("A maximum of 50 symbols can be requested by the FYERS Standard Quotes API.")
+    assert_fyers_rest_available()
+    _wait_for_depth_rate_slot()
+    request_started_at = datetime.now(timezone.utc).timestamp()
+    request_started_monotonic = time.monotonic()
+    try:
+        response = client.quotes({"symbols": ",".join(requested)})
+    except Exception as exc:
+        record_fyers_rate_limit({"message": str(exc)})
+        # Surface only the exception class; SDK exception text can contain request details.
+        raise MarketDataUnavailable(
+            f"FYERS quote request failed ({type(exc).__name__}). Check token validity and Market Data permission."
+        ) from exc
+    if not isinstance(response, dict):
+        raise MarketDataUnavailable("FYERS quote response was not a JSON object.")
+    if response.get("s") != "ok":
+        record_fyers_rate_limit(response)
+        # Provider diagnostics are useful here, but never include request headers or tokens.
+        code = response.get("code")
+        message = response.get("message") or response.get("msg") or response.get("error") or "No provider message"
+        safe_message = " ".join(str(message).split())[:200]
+        raise MarketDataUnavailable(
+            f"FYERS Quotes API rejected the request: status={response.get('s')!r}, "
+            f"code={code!r}, message={safe_message}"
+        )
+    data = response.get("d")
+    if not isinstance(data, list):
+        raise MarketDataUnavailable(
+            f"FYERS Quotes API returned an invalid data collection (d_type={type(data).__name__})."
+        )
+    received_at = datetime.now(timezone.utc).timestamp()
+    request_latency_seconds = max(0.0, time.monotonic() - request_started_monotonic)
+    by_symbol = {}
+    for item in response.get("d", []):
+        if not isinstance(item, dict) or item.get("s") != "ok":
+            continue
+        values = item.get("v") or {}
+        symbol = item.get("n") or values.get("symbol")
+        if symbol not in requested:
+            continue
+        # Quotes API `tt` is not a last-traded timestamp.
+        check = validate_quote(bid=values.get("bid"), ask=values.get("ask"),
+            ltp=values.get("lp"), volume=values.get("volume"), timestamp=None,
+            received_at=received_at)
+        try:
+            bid, ask, ltp = float(values.get("bid") or 0), float(values.get("ask") or 0), float(values.get("lp") or 0)
+            volume = int(values.get("volume") or 0)
+        except (TypeError, ValueError, OverflowError):
+            bid = ask = ltp = 0.0
+            volume = 0
+        by_symbol[symbol] = {
+            "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+            "bid": bid if bid > 0 else None, "ask": ask if ask > 0 else None,
+            "ltp": ltp if ltp > 0 else None, "spread_pct": check["spread_pct"],
+            "volume": volume, "change": values.get("ch"), "change_pct": values.get("chp"),
+            "open": values.get("open_price"), "high": values.get("high_price"),
+            "low": values.get("low_price"), "previous_close": values.get("prev_close_price"),
+            "timestamp": None, "provider_time": values.get("tt"),
+            "quote_age_seconds": None, "snapshot_received_at": check["snapshot_received_at"],
+            "snapshot_age_seconds": check["snapshot_age_seconds"],
+            "request_started_at": request_started_at,
+            "response_received_at": received_at,
+            "request_latency_seconds": round(request_latency_seconds, 6),
+            "last_trade_timestamp": None, "last_trade_age_seconds": None,
+            "quote_timestamp_semantics": "FYERS_TT_IS_TODAYS_TIME_NOT_LAST_TRADE_TIME",
+            "quote_fresh": check["quote_fresh"], "quote_valid": check["quote_valid"],
+            "entry_eligible": check["entry_eligible"],
+            "quality_reasons": check["quality_reasons"],
+            "entry_rejection_reasons": check["entry_rejection_reasons"],
+            "score": None, "source": "FYERS",
+        }
+    # Return a row for every requested symbol so missing responses are visible.
+    rows = []
+    for symbol in requested:
+        if symbol in by_symbol:
+            rows.append(by_symbol[symbol])
+        else:
+            rows.append({
+                "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+                "bid": None, "ask": None, "ltp": None, "spread_pct": None,
+                "volume": 0, "timestamp": None, "quote_age_seconds": None,
+                "snapshot_received_at": received_at, "snapshot_age_seconds": quote_age_seconds(received_at),
+                "request_started_at": request_started_at, "response_received_at": received_at,
+                "request_latency_seconds": round(request_latency_seconds, 6),
+                "last_trade_timestamp": None, "last_trade_age_seconds": None,
+                "quote_fresh": False, "quote_valid": False, "entry_eligible": False,
+                "quality_reasons": ["SYMBOL_MISSING_FROM_FYERS_RESPONSE"],
+                "entry_rejection_reasons": ["SYMBOL_MISSING_FROM_FYERS_RESPONSE"],
+                "score": None, "source": "FYERS",
+            })
+    return rows
+
+def _fetch_live_depth_uncached(symbol: str) -> dict:
+    """Fetch genuine FYERS five-level market depth for exactly one NSE symbol.
+
+    FYERS depth is a separate REST request (one symbol per request). No quote
+    or simulated-liquidity fallback is permitted.
+    """
+    client=get_fyers_client()
+    if client is None:
+        raise MarketDataUnavailable("FYERS is disconnected; market depth is unavailable.")
+    requested=canonical_symbol(symbol)
+    assert_fyers_rest_available()
+    _wait_for_depth_rate_slot()
+    started=time.monotonic()
+    received_at=datetime.now(timezone.utc).timestamp()
+    try:
+        response=client.depth(data={"symbol":requested,"ohlcv_flag":"1"})
+    except Exception as exc:
+        record_fyers_rate_limit({"message": str(exc)})
+        raise MarketDataUnavailable("FYERS market-depth request failed.") from exc
+    received_at=datetime.now(timezone.utc).timestamp()
+    if not isinstance(response,dict):
+        raise MarketDataUnavailable("FYERS depth response was not a JSON object.")
+    if response.get("s")!="ok":
+        record_fyers_rate_limit(response)
+        code=response.get("code")
+        message=response.get("message") or response.get("msg") or "No provider message"
+        raise MarketDataUnavailable(
+            f"FYERS depth API rejected {requested}: status={response.get('s')!r}, "
+            f"code={code!r}, message={str(message)[:240]}"
+        )
+    payload=response.get("d")
+    if not isinstance(payload,dict):
+        raise MarketDataUnavailable(
+            f"FYERS depth response for {requested} has no symbol map "
+            f"(d_type={type(payload).__name__}, code={response.get('code')!r})."
+        )
+    book=payload.get(requested)
+    if not isinstance(book,dict):
+        returned_symbols=list(payload.keys())[:10]
+        raise MarketDataUnavailable(
+            f"FYERS depth response omitted {requested}; returned_symbols={returned_symbols!r}."
+        )
+    bids,asks=book.get("bids"),book.get("ask")
+    if not isinstance(bids,list) or not isinstance(asks,list) or not bids or not asks:
+        raise MarketDataUnavailable("FYERS returned an incomplete five-level order book.")
+    def levels(raw,name):
+        parsed=[]
+        for level in raw:
+            if not isinstance(level,dict):
+                raise MarketDataUnavailable("FYERS depth contains a malformed "+name+" level.")
+            try:
+                price=Decimal(str(level.get("price")))
+                qty=level.get("volume")
+                if isinstance(qty,bool):raise ValueError()
+                qty_decimal=Decimal(str(qty))
+                if not price.is_finite() or price<0 or not qty_decimal.is_finite() or qty_decimal<0 or qty_decimal!=qty_decimal.to_integral_value():
+                    raise ValueError()
+                quantity=int(qty_decimal)
+            except (InvalidOperation,TypeError,ValueError,OverflowError):
+                raise MarketDataUnavailable("FYERS depth contains invalid "+name+" price or quantity.")
+            # Empty FYERS book slots are not executable liquidity.
+            if price<=0 or quantity<=0:
+                continue
+            parsed.append({"price":price,"volume":quantity})
+        if not parsed:
+            raise MarketDataUnavailable("FYERS depth has no positive-price, positive-quantity "+name+" levels.")
+        return parsed
+    bid_levels=levels(bids,"bid");ask_levels=levels(asks,"ask")
+    bid_levels.sort(key=lambda x:x["price"],reverse=True)
+    ask_levels.sort(key=lambda x:x["price"])
+    best_bid=max(x["price"] for x in bid_levels)
+    best_ask=min(x["price"] for x in ask_levels)
+    bid_qty=sum(x["volume"] for x in bid_levels)
+    ask_qty=sum(x["volume"] for x in ask_levels)
+    if best_bid>=best_ask or bid_qty<=0 or ask_qty<=0:
+        raise MarketDataUnavailable("FYERS depth is crossed or has no executable displayed quantity.")
+    last_trade=book.get("ltt")
+    last_trade_age=quote_age_seconds(last_trade,now=received_at)
+    # Keep structurally valid depth for display/diagnostics even outside market
+    # hours. Freshness is an independent gate applied by attach_market_depth;
+    # stale/missing timestamps must never authorize a paper entry.
+    last_trade_fresh=(last_trade_age is not None and 0<=last_trade_age<=MAX_QUOTE_AGE_SECONDS)
+    timestamp_status=("FRESH" if last_trade_fresh else
+                      "MISSING" if last_trade_age is None else
+                      "FUTURE" if last_trade_age<0 else "STALE")
+    return {
+        "symbol":display_symbol(requested),"fyers_symbol":requested,
+        "bid":format(best_bid,".2f"),"ask":format(best_ask,".2f"),
+        "bid_depth_qty":bid_qty,"ask_depth_qty":ask_qty,
+        "bid_top_qty":next(x["volume"] for x in bid_levels if x["price"]==best_bid),
+        "ask_top_qty":next(x["volume"] for x in ask_levels if x["price"]==best_ask),
+        "bid_levels":[{"price":format(x["price"],".2f"),"volume":x["volume"]} for x in bid_levels],
+        "ask_levels":[{"price":format(x["price"],".2f"),"volume":x["volume"]} for x in ask_levels],
+        "last_trade_timestamp":last_trade,"last_trade_age_seconds":last_trade_age,
+        "last_trade_fresh":last_trade_fresh,"depth_timestamp_status":timestamp_status,
+        "ltp":book.get("ltp"),
+        "volume":book.get("vol_traded_today", book.get("volume", book.get("v"))),
+        "snapshot_received_at":received_at,
+        "request_latency_seconds":round(max(0.0,time.monotonic()-started),6),
+        "source":"FYERS_DEPTH","depth_valid":True,"depth_fresh":last_trade_fresh,
+    }
+
+
+def fetch_live_depth(symbol: str) -> dict:
+    """Reuse short-lived provider snapshots to prevent dashboard rerun bursts.
+
+    Successful books are reused for 35 seconds. Their original timestamps remain
+    authoritative, so they become display-only/stale when the 15-second entry
+    freshness window expires. FYERS -360 errors are cached
+    for 60 seconds. Original receipt timestamps are retained, so cache hits
+    never make old market data appear fresh.
+    """
+    requested = canonical_symbol(symbol)
+    now = time.monotonic()
+    with _DEPTH_CACHE_LOCK:
+        cached = _DEPTH_CACHE.get(requested)
+        if cached is not None:
+            cached_at, value, error = cached
+            ttl = (_DEPTH_RATE_LIMIT_COOLDOWN_SECONDS if error and ("code=-360" in error or "code=-429" in error or "429" in error.lower())
+                   else _DEPTH_ERROR_CACHE_TTL_SECONDS if error
+                   else _DEPTH_CACHE_TTL_SECONDS)
+            if now - cached_at < ttl:
+                if error:
+                    raise MarketDataUnavailable(error)
+                return dict(value)
+            _DEPTH_CACHE.pop(requested, None)
+    try:
+        result = _fetch_live_depth_uncached(requested)
+    except (MarketDataUnavailable, ValueError) as exc:
+        message = str(exc)
+        with _DEPTH_CACHE_LOCK:
+            _DEPTH_CACHE[requested] = (time.monotonic(), None, message)
+        raise
+    with _DEPTH_CACHE_LOCK:
+        _DEPTH_CACHE[requested] = (time.monotonic(), dict(result), None)
+    return result
+
+
+def attach_market_depth(quote: dict, depth: dict) -> dict:
+    """Enrich a quote from the matching FYERS L2 book.
+
+    Depth is authoritative for best bid/ask and its ltt is authoritative for
+    last-trade freshness. Quotes and depth are separate requests, so a price
+    change between them is diagnostic rather than grounds to discard depth.
+    """
+    if not isinstance(quote, dict) or not isinstance(depth, dict):
+        raise ValueError("Quote and FYERS depth must be dictionaries")
+    if not (depth.get("depth_valid") and quote.get("fyers_symbol") == depth.get("fyers_symbol")):
+        raise MarketDataUnavailable("FYERS depth does not match the requested quote symbol.")
+    try:
+        depth_bid, depth_ask = Decimal(str(depth.get("bid"))), Decimal(str(depth.get("ask")))
+        if not depth_bid.is_finite() or not depth_ask.is_finite() or depth_bid <= 0 or depth_ask <= depth_bid:
+            raise InvalidOperation()
+    except (InvalidOperation, TypeError, ValueError):
+        raise MarketDataUnavailable("FYERS depth best bid/ask are invalid or crossed.")
+
+    def positive_number(value):
+        try:
+            number = Decimal(str(value))
+            return number if number.is_finite() and number > 0 else None
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+
+    quote_bid, quote_ask = positive_number(quote.get("bid")), positive_number(quote.get("ask"))
+    price_changed = ((quote_bid is not None and quote_bid != depth_bid)
+                     or (quote_ask is not None and quote_ask != depth_ask))
+    ltp = positive_number(quote.get("ltp")) or positive_number(depth.get("ltp"))
+    try:
+        volume = int(quote.get("volume")) if int(quote.get("volume") or 0) > 0 else None
+    except (TypeError, ValueError, OverflowError):
+        volume = None
+    if volume is None:
+        try:
+            depth_volume = int(depth.get("volume") or 0)
+            volume = depth_volume if depth_volume > 0 else 0
+        except (TypeError, ValueError, OverflowError):
+            volume = 0
+
+    now = datetime.now(timezone.utc)
+    check = validate_quote(
+        bid=depth_bid, ask=depth_ask, ltp=ltp, volume=volume,
+        timestamp=depth.get("last_trade_timestamp"),
+        received_at=depth.get("snapshot_received_at"), now=now,
+    )
+    quote_received = quote.get("response_received_at", quote.get("snapshot_received_at"))
+    quote_age = quote_age_seconds(quote_received, now=now)
+    response_fresh = quote_age is not None and 0 <= quote_age <= MAX_QUOTE_AGE_SECONDS
+    rejection_reasons = list(check["entry_rejection_reasons"])
+    if not response_fresh:
+        rejection_reasons.append("STALE_OR_INVALID_QUOTES_RESPONSE")
+    quote_valid = bool(check["quote_valid"] and response_fresh)
+    return {
+        **quote,
+        # The composite snapshot is FYERS-sourced only after matching, valid
+        # FYERS depth has been attached. Preserve the quote-feed provenance
+        # separately so the final paper broker gate can verify both sources.
+        "source": "FYERS",
+        "quote_source": quote.get("source") or "FYERS",
+        "response_received_at": quote_received,
+        "bid": float(depth_bid), "ask": float(depth_ask),
+        "ltp": float(ltp) if ltp is not None else None, "volume": volume,
+        "timestamp": depth.get("last_trade_timestamp"),
+        "last_trade_timestamp": depth.get("last_trade_timestamp"),
+        "last_trade_age_seconds": check["last_trade_age_seconds"],
+        "quote_age_seconds": check["last_trade_age_seconds"],
+        "quote_fresh": check["quote_fresh"], "quote_valid": quote_valid,
+        "spread_pct": check["spread_pct"],
+        "snapshot_received_at": depth.get("snapshot_received_at"),
+        "snapshot_age_seconds": check["snapshot_age_seconds"],
+        "bid_depth_qty": depth.get("bid_depth_qty"),
+        "ask_depth_qty": depth.get("ask_depth_qty"),
+        "bid_top_qty": depth.get("bid_top_qty"),
+        "ask_top_qty": depth.get("ask_top_qty"),
+        "bid_levels": depth.get("bid_levels", []), "ask_levels": depth.get("ask_levels", []),
+        "depth_snapshot_received_at": depth.get("snapshot_received_at"),
+        "depth_request_latency_seconds": depth.get("request_latency_seconds"),
+        "depth_source": "FYERS_DEPTH", "depth_valid": True,
+        "depth_fresh": bool(depth.get("last_trade_fresh")),
+        "depth_timestamp_status": depth.get("depth_timestamp_status", "UNKNOWN"),
+        "quote_depth_price_changed": price_changed,
+        "diagnostic_reasons": (["QUOTE_DEPTH_PRICE_CHANGED_BETWEEN_REQUESTS"] if price_changed else []),
+        "entry_eligible": bool(quote_valid and check["entry_eligible"]),
+        "quality_reasons": list(check["quality_reasons"]),
+        "entry_rejection_reasons": list(dict.fromkeys(rejection_reasons)),
+    }
+
+def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[dict]:
+    """Prefer fresh stream quotes and recover only missing/invalid symbols by REST.
+
+    Streamed observations support research screening, not entry authorization.
+    A final paper entry still requires genuine FYERS L2 depth validation.
+    """
+    requested = list(dict.fromkeys(canonical_symbol(s) for s in (symbols or WATCHLIST.keys())))
+    stream_rows = {}
+    try:
+        from services.fyers_data_socket import quote_snapshot
+        for symbol in requested:
+            item = quote_snapshot(symbol)
+            if not item:
+                continue
+            check = validate_quote(
+                bid=item.get("bid"), ask=item.get("ask"), ltp=item.get("ltp"),
+                volume=item.get("volume"), timestamp=item.get("last_trade_timestamp"),
+                received_at=item.get("received_at"),
+            )
+            # Breadth needs a fresh traded price, not a two-sided executable
+            # quote. Keep these quality dimensions separate: missing bid/ask
+            # must not erase a valid live LTP observation or trigger 26 REST
+            # depth fallbacks during every strategy scan.
+            ltp_value = float(item.get("ltp") or 0)
+            if not check["quote_fresh"] or not math.isfinite(ltp_value) or ltp_value <= 0:
+                continue
+            reasons = list(check["entry_rejection_reasons"])
+            reasons.append("DEPTH_REQUIRED_FOR_ENTRY")
+            stream_rows[symbol] = {
+                "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+                "bid": item.get("bid"), "ask": item.get("ask"), "ltp": item.get("ltp"),
+                "spread_pct": check["spread_pct"], "volume": item.get("volume", 0),
+                "open": item.get("open"), "high": item.get("high"), "low": item.get("low"),
+                "previous_close": item.get("previous_close"),
+                "timestamp": item.get("last_trade_timestamp"),
+                "last_trade_timestamp": item.get("last_trade_timestamp"),
+                "last_trade_age_seconds": check["last_trade_age_seconds"],
+                "quote_age_seconds": check["last_trade_age_seconds"],
+                "snapshot_received_at": item.get("received_at"),
+                "snapshot_age_seconds": check["snapshot_age_seconds"],
+                "quote_fresh": check["quote_fresh"], "quote_valid": check["quote_valid"],
+                # quote_snapshot() has already enforced a <=15s receive age.
+                # Breadth uses the freshness of the received LTP update, while
+                # trade-time freshness remains separately visible for entries.
+                "breadth_valid": True, "breadth_fresh": True,
+                "entry_eligible": False, "depth_valid": False, "depth_fresh": False,
+                "depth_source": None, "source": "FYERS_DATA_SOCKET",
+                "quality_reasons": check["quality_reasons"],
+                "entry_rejection_reasons": list(dict.fromkeys(reasons)),
+                "score": None,
+            }
+    except (ImportError, RuntimeError, ValueError):
+        stream_rows = {}
+
+    # Avoid spending REST quota on symbols that already have a fresh,
+    # structurally valid stream observation.
+    # REST recovery is reserved for symbols without a fresh LTP tick. A
+    # missing order book is not a reason to consume REST quota for breadth.
+    fallback_symbols = [symbol for symbol in requested if symbol not in stream_rows]
+    recovered_rows = {}
+    if fallback_symbols:
+        rows = fetch_live_quotes(fallback_symbols)
+        for quote in rows:
+            symbol = quote["fyers_symbol"]
+            try:
+                depth = fetch_live_depth(symbol)
+                recovered_rows[symbol] = attach_market_depth(quote, depth)
+            except (MarketDataUnavailable, ValueError) as exc:
+                reasons = list(quote.get("entry_rejection_reasons", []))
+                reasons.append("FYERS_DEPTH_VALIDATION_FAILED")
+                recovered_rows[symbol] = {
+                    **quote, "quote_valid": False, "quote_fresh": False,
+                    "entry_eligible": False, "depth_valid": False, "depth_source": None,
+                    "depth_error": str(exc),
+                    "quality_reasons": list(dict.fromkeys(
+                        list(quote.get("quality_reasons", [])) + ["FYERS_DEPTH_VALIDATION_FAILED"]
+                    )),
+                    "entry_rejection_reasons": list(dict.fromkeys(reasons)),
+                }
+    return [stream_rows.get(symbol) or recovered_rows[symbol] for symbol in requested]
+
+def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterable[str] | None = None) -> dict:
+    expected = list(dict.fromkeys(canonical_symbol(s) for s in (expected_symbols or WATCHLIST.keys())))
+    rows = quotes or []
+    valid = sum(1 for row in rows if row.get("quote_valid"))
+    entry_eligible = sum(1 for row in rows if row.get("entry_eligible"))
+    # Separate a returned LTP snapshot from full trade-grade quote/depth validation.
+    def positive_price(value):
+        try:
+            number = float(value)
+            return math.isfinite(number) and number > 0
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    quote_snapshot_rows = sum(1 for row in rows if positive_price(row.get("ltp")))
+    quotes_api_two_sided = sum(
+        1 for row in rows
+        if positive_price(row.get("bid")) and positive_price(row.get("ask"))
+        and float(row.get("ask")) >= float(row.get("bid"))
+    )
+    depth_valid = sum(1 for row in rows if row.get("depth_valid"))
+    depth_fresh = sum(1 for row in rows if row.get("depth_fresh"))
+    depth_status_counts = {
+        status: sum(1 for row in rows if str(row.get("depth_status", "")).upper() == status)
+        for status in ("NOT_CHECKED", "UNAVAILABLE", "STALE", "VALID")
+    }
+    per_symbol = [{
+        "symbol": row.get("symbol"), "fyers_symbol": row.get("fyers_symbol"),
+        "status": "VALID" if row.get("quote_valid") else "INVALID",
+        "entry_status": "ELIGIBLE" if row.get("entry_eligible") else "BLOCKED",
+        "bid": row.get("bid"), "ask": row.get("ask"), "ltp": row.get("ltp"),
+        "spread_pct": row.get("spread_pct"), "quote_age_seconds": row.get("quote_age_seconds"),
+        "snapshot_received_at": row.get("snapshot_received_at"),
+        "last_trade_timestamp": row.get("last_trade_timestamp"),
+        "last_trade_age_seconds": row.get("last_trade_age_seconds"),
+        "snapshot_age_seconds": row.get("snapshot_age_seconds"),
+        "volume": row.get("volume"), "reasons": row.get("quality_reasons", []),
+        "entry_rejection_reasons": row.get("entry_rejection_reasons", []),
+        "depth_valid": row.get("depth_valid", False),
+        "depth_timestamp_status": row.get("depth_timestamp_status"),
+        "depth_error": row.get("depth_error"),
+    } for row in rows]
+    received_symbols = {row.get("fyers_symbol") for row in rows}
+    missing = [display_symbol(symbol) for symbol in expected if symbol not in received_symbols]
+    # A missing response row is already represented as invalid, but report its symbol explicitly.
+    missing.extend(row["symbol"] for row in rows if "SYMBOL_MISSING_FROM_FYERS_RESPONSE" in row.get("quality_reasons", []))
+    complete = bool(expected) and len(rows) == len(expected) and valid == len(expected) and entry_eligible == len(expected)
+    connected = get_fyers_client() is not None
+    return {
+        "status": "OK" if complete else "DEGRADED",
+        "source": "FYERS" if connected else "DISCONNECTED",
+        "provider": "FYERS",
+        "symbols_expected": len(expected), "symbols_received": len(rows),
+        "missing_symbols": list(dict.fromkeys(missing)),
+        "valid_two_sided_quotes": valid,
+        "quote_snapshot_rows_with_ltp": quote_snapshot_rows,
+        "quotes_api_two_sided_rows": quotes_api_two_sided,
+        "depth_valid_symbols": depth_valid,
+        "depth_fresh_symbols": depth_fresh,
+        "depth_pending_symbols": depth_status_counts["NOT_CHECKED"],
+        "depth_unavailable_symbols": depth_status_counts["UNAVAILABLE"],
+        "depth_stale_symbols": depth_status_counts["STALE"],
+        "entry_eligible_symbols": entry_eligible,
+        "invalid_or_stale_symbols": len(rows) - valid,
+        "max_quote_age_seconds": MAX_QUOTE_AGE_SECONDS,
+        "max_future_clock_skew_seconds": MAX_FUTURE_CLOCK_SKEW_SECONDS,
+        "snapshot_timestamp_basis": "FYERS_QUOTES_TT_IS_TODAYS_TIME_NOT_LTT; DEPTH_API_LTT_REQUIRED_FOR_MARKET_FRESHNESS; LOCAL_RESPONSE_RECEIPT_TIME_IS_DIAGNOSTIC_ONLY",
+        "quotes_api_last_trade_timestamp_available": False,
+        "depth_api_ltt_required_for_freshness": True,
+        "max_last_trade_age_seconds_for_entry": MAX_QUOTE_AGE_SECONDS,
+        "max_entry_spread_pct": MAX_ENTRY_SPREAD_PCT,
+        "per_symbol": per_symbol,
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "entry_authorized": False,
+        "reason": "All requested symbols have fresh, valid two-sided quotes." if complete else
+            "Quotes API tt is not a last-trade timestamp. Freshness requires a matching FYERS Depth API ltt plus valid two-sided prices; unverified or stale data remains blocked.",
+    }

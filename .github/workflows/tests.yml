@@ -1,0 +1,53 @@
+name: Paper readiness automation
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+  schedule:
+    - cron: "30 0 * * 1-5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tradingpartner-paper-readiness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  paper-readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_ENV: LOCAL_DEV_ONLY
+      APP_HOST: 127.0.0.1
+      APP_PORT: "8501"
+      PAPER_ONLY: "true"
+      LIVE_ORDER_PLACEMENT_ENABLED: "false"
+      FYERS_REDIRECT_URI: http://127.0.0.1:8501/api/fyers/callback
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Run automated tests
+        run: python -m pytest -q
+      - name: Run paper-readiness automation
+        run: python scripts/paper_readiness.py --report-dir artifacts
+      - name: Upload readiness evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-readiness-${{ github.run_number }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30

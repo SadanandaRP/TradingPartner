@@ -1,0 +1,330 @@
+"""Point-in-time historical strategy replay and validation helpers.
+
+This module consumes completed FYERS candles only. Every decision is evaluated
+from a prefix ending at the trigger candle; future candles are used only by the
+execution simulator after a signal has been timestamped.
+"""
+from collections import defaultdict
+from datetime import datetime, timezone
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from services.strategy_engine import evaluate_setup, aggregate_15m, dec
+from services.market_context import relative_strength_score, time_of_day_relative_volume
+from services.scan_validation import validate_candles
+from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _daily_before(rows, session_date):
+    return [x for x in rows if epoch_ist_date(x["timestamp"]) < session_date]
+
+
+def _daily_context(rows, session_date):
+    if len(rows) < 21:
+        return None
+    # Do not silently carry an old daily snapshot forward as if it were the
+    # immediately preceding completed exchange session.
+    if (session_date - epoch_ist_date(rows[-1]["timestamp"])).days > 4:
+        return None
+    sample = rows[-14:]
+    ranges = [dec(x["high"]) - dec(x["low"]) for x in sample]
+    adr = sum(ranges, Decimal(0)) / Decimal(len(ranges))
+    previous = rows[-1]
+    return adr, [previous["high"], previous["low"]]
+
+
+def _same_session(rows, session_date):
+    return [x for x in rows if epoch_ist_date(x["timestamp"]) == session_date]
+
+def filter_nse_session_candles(candles_by_symbol, holidays):
+    """Remove provider bars dated outside an NSE cash-market session.
+
+    Misaligned timestamps are data-integrity errors and are rejected, not
+    rounded. Excluded weekend/holiday/out-of-hours rows are counted so the
+    historical report exposes provider data contamination.
+    """
+    from datetime import time as clock_time
+
+    filtered = {}
+    diagnostics = {"input_candles": 0, "accepted_candles": 0,
+                   "excluded_non_session_candles": 0, "excluded_by_symbol": {},
+                   "excluded_samples": []}
+    for symbol, rows in candles_by_symbol.items():
+        accepted = []
+        excluded = 0
+        for row in rows:
+            ts = normalize_epoch_seconds(row["timestamp"])
+            if ts % 300:
+                raise ValueError(f"Misaligned 5-minute candle for {symbol}: {ts}")
+            local = datetime.fromtimestamp(ts, timezone.utc).astimezone(IST)
+            session_day = local.date()
+            in_session = clock_time(9, 15) <= local.time().replace(tzinfo=None) <= clock_time(15, 25)
+            trading_day = session_day.weekday() < 5 and session_day.isoformat() not in holidays
+            diagnostics["input_candles"] += 1
+            if not trading_day or not in_session:
+                excluded += 1
+                if len(diagnostics["excluded_samples"]) < 20:
+                    diagnostics["excluded_samples"].append({
+                        "symbol": symbol, "timestamp": ts,
+                        "local_time": local.isoformat(),
+                        "reason": "NON_NSE_TRADING_DAY" if not trading_day else "OUTSIDE_NSE_CASH_SESSION",
+                    })
+                continue
+            accepted.append(row)
+        filtered[symbol] = accepted
+        if excluded:
+            diagnostics["excluded_by_symbol"][symbol] = excluded
+        diagnostics["accepted_candles"] += len(accepted)
+        diagnostics["excluded_non_session_candles"] += excluded
+    return filtered, diagnostics
+
+
+
+
+def _classify_daily_regime(index_daily):
+    if len(index_daily) < 21:
+        return "INSUFFICIENT_CONTEXT"
+    old = dec(index_daily[-21]["close"])
+    last = dec(index_daily[-1]["close"])
+    change = (last / old - 1) * 100 if old > 0 else Decimal(0)
+    if change >= Decimal("1.5"):
+        return "BULLISH_DAILY_PROXY"
+    if change <= Decimal("-1.5"):
+        return "BEARISH_DAILY_PROXY"
+    return "SIDEWAYS_DAILY_PROXY"
+
+
+def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
+                                   index_daily, *, minimum_score=75, progress_callback=None):
+    """Replay the existing setup engine at each completed 5m close, without look-ahead.
+
+    Historical spread/depth, live breadth, VIX and production regime are not
+    reconstructed. Scores use the strategy's conservative 0.08% spread ceiling.
+    """
+    signals = []
+    diagnostics = {"symbols_requested": len(candles_by_symbol), "symbols_valid": 0,
+                   "bars_evaluated": 0, "signals": 0, "symbols_skipped": {},
+                   "regime_proxy": _classify_daily_regime(index_daily)}
+    if len(candles_by_symbol) > 26:
+        raise ValueError("Historical replay is limited to 26 symbols.")
+    total_symbols = max(1, len(candles_by_symbol))
+    for symbol_index, (symbol, raw5) in enumerate(candles_by_symbol.items(), start=1):
+        if progress_callback:
+            progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": symbol,
+                "symbols_completed": symbol_index - 1, "symbols_total": total_symbols,
+                "bars_evaluated": diagnostics["bars_evaluated"],
+                "detail": f"Preparing replay for {symbol} ({symbol_index}/{total_symbols})"})
+        rows = sorted(raw5, key=lambda x: normalize_epoch_seconds(x["timestamp"]))
+        check = validate_candles(rows, interval_seconds=300)
+        if not check["valid"]:
+            diagnostics["symbols_skipped"][symbol] = "INVALID_5M_CANDLE_SERIES"
+            continue
+        daily = sorted(daily_by_symbol.get(symbol, []),
+                       key=lambda x: normalize_epoch_seconds(x["timestamp"]))
+        daily_check = validate_candles(daily)
+        if not daily_check["valid"] or len(daily) < 21:
+            diagnostics["symbols_skipped"][symbol] = "INSUFFICIENT_OR_INVALID_DAILY_HISTORY"
+            continue
+        tick = tick_sizes.get(symbol)
+        if tick is None or dec(tick) <= 0:
+            diagnostics["symbols_skipped"][symbol] = "VERIFIED_TICK_SIZE_MISSING"
+            continue
+        diagnostics["symbols_valid"] += 1
+        symbol_bars_evaluated = 0
+        for i in range(40, len(rows)):
+            prefix = rows[:i + 1]
+            trigger = prefix[-1]
+            session_date = epoch_ist_date(trigger["timestamp"])
+            session = _same_session(prefix, session_date)
+            if len(session) < 5:
+                continue
+            prior_daily = _daily_before(daily, session_date)
+            context = _daily_context(prior_daily, session_date)
+            if context is None:
+                continue
+            adr_abs, obstacles = context
+            prefix15 = aggregate_15m(prefix)
+            if len(prefix15) < 30:
+                continue
+            current_close = dec(trigger["close"])
+            day_open = dec(session[0]["open"])
+            day_range = max(dec(x["high"]) for x in session) - min(dec(x["low"]) for x in session)
+            prior_close = dec(prior_daily[-1]["close"])
+            adr_pct = sum(((dec(x["high"]) - dec(x["low"])) / dec(x["close"]) * 100
+                           for x in prior_daily[-14:]), Decimal(0)) / Decimal(14)
+            avg_turnover = sum((dec(x["close"]) * dec(x["volume"])
+                                for x in prior_daily[-20:]), Decimal(0)) / Decimal(20)
+            gap_pct = abs(day_open - prior_close) / prior_close * 100 if prior_close > 0 else Decimal(100)
+            # Apply the scanner's observable daily universe filters using only
+            # prior completed daily bars and the current completed 5m prefix.
+            if not Decimal("150") <= current_close <= Decimal("3500"):
+                continue
+            if avg_turnover < Decimal("50000000"):
+                continue
+            if adr_pct < Decimal("1.5"):
+                continue
+            if gap_pct > max(Decimal("3.5"), Decimal("2") * adr_pct):
+                continue
+            index_asof = _daily_before(index_daily, session_date)
+            rs20 = relative_strength_score(prior_daily, index_asof, 20)
+            rs5 = relative_strength_score(prior_daily, index_asof, 5)
+            if rs20 is None or rs5 is None:
+                continue
+            rs = (rs20 + rs5) / Decimal(2)
+            tod_rvol = time_of_day_relative_volume(prefix, lookback=20)
+            if tod_rvol is None:
+                continue
+            # Historical bid/ask is not available; use the maximum permitted
+            # spread as a conservative score input, not as observed liquidity.
+            spread = Decimal(".08")
+            turnover_component = min(Decimal(100), avg_turnover / Decimal("50000000") * 100)
+            spread_component = max(Decimal(0), Decimal(100) - spread / Decimal(".08") * 100)
+            liquidity = turnover_component * Decimal(".70") + spread_component * Decimal(".30")
+            result = evaluate_setup(
+                symbol, prefix, prefix15, tick_size=tick, obstacles=obstacles,
+                adr_abs=adr_abs, day_range=day_range, day_open=day_open,
+                relative_strength=rs, liquidity=liquidity, spread_pct=str(spread),
+                minimum_score=minimum_score, session_candles=session,
+                time_of_day_rvol=tod_rvol)
+            diagnostics["bars_evaluated"] += 1
+            symbol_bars_evaluated += 1
+            if progress_callback and (symbol_bars_evaluated == 1 or symbol_bars_evaluated % 25 == 0):
+                progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": symbol,
+                    "symbols_completed": symbol_index - 1, "symbols_total": total_symbols,
+                    "symbol_bars_evaluated": symbol_bars_evaluated,
+                    "bars_evaluated": diagnostics["bars_evaluated"],
+                    "detail": f"Replaying {symbol} ({symbol_index}/{total_symbols}) · {symbol_bars_evaluated} evaluated bars"})
+            if result.get("status") != "SIGNAL":
+                continue
+            signal_ts = normalize_epoch_seconds(trigger["timestamp"])
+            signals.append({
+                "symbol": symbol, "status": "SIGNAL", "side": result["side"],
+                "timestamp": signal_ts, "entry": result["entry_reference"],
+                "stop": result["stop_loss"], "target": result["target_price"],
+                "score": result.get("score"), "runway_r": result.get("runway_r"),
+                "regime_proxy": diagnostics["regime_proxy"],
+                "signal_reason": "POINT_IN_TIME_STRATEGY_ENGINE_REPLAY",
+            })
+    signals.sort(key=lambda x: (x["timestamp"], x["symbol"]))
+    if progress_callback:
+        progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": None,
+            "symbols_completed": total_symbols, "symbols_total": total_symbols,
+            "bars_evaluated": diagnostics["bars_evaluated"],
+            "detail": f"Point-in-time replay complete · {diagnostics['bars_evaluated']} evaluated bars"})
+    diagnostics["signals"] = len(signals)
+    return {"signals": signals, "diagnostics": diagnostics,
+            "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
+            "limitations": [
+                "Historical bid/ask, L2 depth and executable liquidity are unavailable; the 0.08% maximum spread is used as a conservative score input, not as an observed spread.",
+                "Historical live breadth, India VIX intraday regime, production regime hysteresis and historical portfolio risk observations are not reconstructed.",
+                "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL filters are evaluated point-in-time, but sector-cap ranking is not replayed as a synchronized cross-sectional rank at every historical bar.",
+                "The replay uses the 75-point baseline threshold; production's weak-regime adaptive 82-point threshold is not historically reconstructed.",
+                "The daily regime label is a simple 20-session NIFTY proxy, not the production intraday regime filter.",
+            ],
+            "entry_authorized": False, "live_orders_enabled": False}
+
+
+def regime_breakdown(trades):
+    grouped = defaultdict(list)
+    for trade in trades:
+        grouped[str(trade.get("regime_proxy") or "UNCLASSIFIED")].append(trade)
+    result = {}
+    for regime, rows in sorted(grouped.items()):
+        values = [dec(x["net_pnl"]) for x in rows]
+        wins = [x for x in values if x > 0]
+        losses = [-x for x in values if x < 0]
+        result[regime] = {
+            "trades": len(rows),
+            "win_rate_pct": str(Decimal(len(wins)) / len(rows) * 100),
+            "net_pnl": str(sum(values, Decimal(0))),
+            "profit_factor": str(sum(wins, Decimal(0)) / sum(losses, Decimal(0))
+                                 if losses else Decimal("Infinity") if wins else Decimal(0)),
+        }
+    return result
+
+
+def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *,
+                          progress_callback=None, replay_at_70=None):
+    """Compare 70/75/80 thresholds from one lowest-threshold point-in-time replay.
+
+    A signal scoring at least 70 is also eligible for the 75 and 80 subsets
+    when its recorded score clears those thresholds. Reusing the same scored
+    signals avoids replaying every candle three additional times.
+    """
+    from services.backtest import simulate_trades
+    def replay_progress(info):
+        if progress_callback:
+            progress_callback({**info, "threshold": 70, "threshold_index": 1,
+                "thresholds_total": 3,
+                "detail": f"Threshold 70 · {info.get('detail', '')}"})
+
+    replay = replay_at_70 or generate_point_in_time_signals(
+        candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
+        minimum_score=70, progress_callback=replay_progress)
+    base_signals = replay.get("signals", [])
+    runs = {}
+    for threshold_index, threshold in enumerate((70, 75, 80), start=1):
+        if progress_callback:
+            progress_callback({"stage": "SENSITIVITY_AND_RECONCILIATION",
+                "threshold": threshold, "threshold_index": threshold_index,
+                "thresholds_total": 3,
+                "detail": f"Simulating threshold {threshold} from cached score results ({threshold_index}/3)"})
+        selected = [row for row in base_signals
+                    if dec(row.get("score", 0)) >= Decimal(threshold)]
+        backtest = simulate_trades(
+            candles_by_symbol, selected, starting_equity="5000",
+            risk_pct=".10", max_slots=4, max_daily_losses=3,
+            daily_loss_limit_pct="1.5", fee_rate=".0005", fixed_cost="0",
+            slippage_per_share="0")
+        runs[str(threshold)] = {
+            "signals": len(selected),
+            "bars_evaluated": replay["diagnostics"]["bars_evaluated"],
+            "symbols_valid": replay["diagnostics"]["symbols_valid"],
+            "closed_trades": backtest.get("closed_trades", 0),
+            "ending_equity": backtest.get("ending_equity"),
+            "win_rate_pct": backtest.get("win_rate_pct"),
+            "profit_factor": backtest.get("profit_factor"),
+            "max_drawdown_pct": backtest.get("max_drawdown_pct"),
+        }
+    return {"baseline_threshold": "75", "thresholds": runs,
+            "replay_passes": 1,
+            "warning": "Sensitivity is diagnostic only. All thresholds use one score-70 point-in-time replay; do not select a threshold from the same sample used to report performance."}
+
+
+def compare_paper_to_backtest(paper_positions, backtest_trades):
+    """Match closed paper positions to historical replay trades by symbol, side and IST date."""
+    def date_of(value):
+        try:
+            return epoch_ist_date(value)
+        except (TypeError, ValueError, OverflowError):
+            try:
+                return epoch_datetime(value).astimezone(IST).date()
+            except Exception:
+                return None
+    paper = [p for p in paper_positions if str(p.get("status", "")).upper() == "CLOSED"]
+    bt = list(backtest_trades)
+    matches = []
+    used = set()
+    for p in paper:
+        pdate = date_of(p.get("closed_at") or p.get("exit_timestamp"))
+        found = None
+        for i, trade in enumerate(bt):
+            if i in used:
+                continue
+            tdate = date_of(trade.get("exit_timestamp") or trade.get("entry_timestamp"))
+            if (p.get("symbol") == trade.get("symbol") and
+                str(p.get("side", "")).upper() == str(trade.get("side", "")).upper() and
+                pdate is not None and pdate == tdate):
+                found = (i, trade)
+                break
+        if found:
+            used.add(found[0])
+            matches.append({"symbol": p.get("symbol"), "side": p.get("side"),
+                "paper_net_pnl": str(p.get("net_pnl", p.get("realized_net_pnl", "0"))),
+                "backtest_net_pnl": str(found[1].get("net_pnl")),
+                "paper_position_id": p.get("id") or p.get("position_id")})
+    return {"paper_closed_trades": len(paper), "matched": len(matches),
+            "unmatched_paper_trades": len(paper) - len(matches), "matches": matches,
+            "warning": "Date/symbol/side matches are observational, not causal equivalence; paper fills, costs and live market conditions differ."}

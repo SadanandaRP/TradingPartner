@@ -1,0 +1,758 @@
+(()=>{
+'use strict';
+const $=id=>document.getElementById(id);
+const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,historical:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set()};
+const pages={
+ overview:['Portfolio overview','Your trading activity and market conditions at a glance.'],
+ markets:['Market watch','Live market prices and quote-quality information.'],
+ scanner:['Strategy scanner','Research candidates and governed paper execution.'],
+ positions:['Positions','Open exposure, validated marks and realized trade history.'],
+ analytics:['Quant analytics','Performance attribution from persisted strategy trades.'],
+ system:['System health','Application, broker connectivity and background worker status.'],
+ premarket:['Pre-market intelligence','Pre-open research from completed FYERS daily candles.'],
+ missedaudit:['Missed trade audit','Chronological review of completed intraday candles for potential setup patterns.'],
+ historical:['Historical validation','Point-in-time strategy replay, outcome analysis and out-of-sample research.'],
+ audit:['Audit journal','Recent events and local journal integrity.']
+};
+const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=v=>{if(v===null||v===undefined||v==='')return null;const n=Number(v);return Number.isFinite(n)?n:null};
+const money=v=>{const n=num(v);return n===null?'—':new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n)};
+const compact=v=>{const n=num(v);return n===null?'—':new Intl.NumberFormat('en-IN',{maximumFractionDigits:2}).format(n)};
+const pct=v=>{const n=num(v);return n===null?'—':n.toFixed(2)+'%'};
+const time=v=>{if(!v)return'—';const d=new Date(typeof v==='number'?v*1000:v);return Number.isNaN(d.getTime())?'—':d.toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});};
+const first=(o,keys,fallback=null)=>{for(const k of keys){if(o&&o[k]!==undefined&&o[k]!==null)return o[k]}return fallback};
+const set=(id,v)=>{const el=$(id);if(el)el.textContent=v};
+const cls=v=>Number(v)>0?'positive':Number(v)<0?'negative':'neutral';
+const sign=v=>Number(v)>0?'+':'';
+const toast=(message)=>{const el=$('toast');el.textContent=message;el.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.remove('show'),3200)};
+ function tradeStartedAlert(symbol,quantity){const el=$('toast');el.innerHTML='<span class="trade-sparkle" aria-hidden="true">✦　✧　✦</span><span class="toast-kicker">✨  A NEW TRADE IS LIVE</span><span class="toast-symbol">'+esc(symbol)+'</span><span class="toast-details">'+esc(quantity)+' units · Paper position opened</span><span class="trade-surprise-foot">THE MARKET IS IN MOTION</span>';el.classList.add('show','trade-started');clearTimeout(toast.timer);toast.timer=setTimeout(()=>{el.classList.remove('show','trade-started');el.textContent=''},6500);}
+async function api(path,options={},timeout=20000){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
+ try{const res=await fetch(path,{...options,signal:controller.signal,headers:{'Accept':'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...(options.headers||{})}});
+ let data;try{data=await res.json()}catch{data=null}
+ if(!res.ok){const detail=data?.detail;let msg=typeof detail==='string'?detail:detail?.message||'Request could not be completed';throw new Error(msg)}
+ return data;
+ }catch(e){if(e.name==='AbortError')throw new Error('Request timed out');throw e}finally{clearTimeout(timer)}
+}
+function navigate(page){if(!pages[page])return;state.page=page;document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);set('breadcrumb-current',page.toUpperCase());if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='missedaudit')setTimeout(refreshMissedAudit,0);if(page==='historical')setTimeout(refreshHistorical,0);if(page==='markets'){setTimeout(startMarketStream,0);}else{stopMarketStream();}}
+document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
+document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
+document.querySelectorAll('[data-action="refresh"]').forEach(el=>el.addEventListener('click',refreshAll));
+function updateLocalClock(){const now=new Date();const timeText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(now);const dateText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'2-digit',month:'short',year:'numeric'}).format(now);set('local-clock-time',timeText+' IST');set('local-clock-date',dateText+' · INDIA');}
+
+let clockSyncBusy=false,clockOffsetSamples=[];
+async function syncClockOffset(){
+ if(clockSyncBusy||document.hidden)return;clockSyncBusy=true;
+ const badge=$('clock-sync-value');
+ try{
+  const clientStart=Date.now();
+  const response=await fetch('/api/clock-sync',{cache:'no-store',headers:{'Accept':'application/json'}});
+  const clientEnd=Date.now();
+  if(!response.ok)throw new Error('Clock sync unavailable');
+  const payload=await response.json(),serverTime=Number(payload?.server_time_ms);
+  if(!Number.isFinite(serverTime))throw new Error('Invalid server clock');
+  const offset=Math.round(serverTime-((clientStart+clientEnd)/2));
+  clockOffsetSamples.push(offset);if(clockOffsetSamples.length>5)clockOffsetSamples.shift();
+  const sorted=[...clockOffsetSamples].sort((a,b)=>a-b),stable=sorted[Math.floor(sorted.length/2)];
+  badge.textContent=(stable>0?'+':'')+stable+' ms';
+  badge.dataset.state='synced';badge.title='Estimated server clock offset; updated every second. Positive means server clock is ahead.';
+ }catch(e){badge.textContent='UNSYNCED';badge.dataset.state='error';badge.title='Unable to measure server clock offset';clockOffsetSamples=[]}
+ finally{clockSyncBusy=false}
+}
+
+function showError(label){toast(label+' data is temporarily unavailable.');}
+function renderDashboard(d){
+ state.dashboard=d||{};
+ const incoming=Array.isArray(d?.quotes)?d.quotes:[];
+ const previous=Array.isArray(state.quotes)?state.quotes:[];
+ state.quotes=incoming.map(q=>{
+  const prior=previous.find(p=>sameMarketSymbol(p,q));
+  const keepDepth=prior?.depth_valid===true&&q?.depth_status==='NOT_CHECKED';
+  return keepDepth?{
+   ...q,bid:prior.bid,ask:prior.ask,spread_pct:prior.spread_pct,
+   bid_depth_qty:prior.bid_depth_qty,ask_depth_qty:prior.ask_depth_qty,
+   bid_top_qty:prior.bid_top_qty,ask_top_qty:prior.ask_top_qty,
+   bid_levels:prior.bid_levels,ask_levels:prior.ask_levels,
+   depth_valid:true,depth_fresh:false,depth_status:'STALE',
+   depth_checked_at:prior.depth_checked_at,depth_source:prior.depth_source,
+   depth_error:null,entry_eligible:false,market_data_entry_eligible:false
+  }:{...q};
+ });
+ const p=d?.performance||{},gold=state.gold||{},reg=d?.regime||{};
+ const balance=first(p,['balance','net_liquidation_value','equity','current_balance']);
+ const starting=first(p,['starting_capital','initial_capital','starting_balance']);
+ const realized=first(p,['realized_net_pnl','net_pnl','total_net_pnl','realized_pnl']);
+ const open=first(gold.positions,['open'],Array.isArray(d?.positions)?d.positions.filter(x=>x.status==='OPEN').length:null);
+ const cap=first(gold.positions,['capacity'],4);
+ const pnl=first(p,['realized_net_pnl','net_pnl','total_net_pnl','realized_pnl']);
+ set('metric-balance',money(balance));set('metric-capital','Starting capital '+money(starting));set('metric-pnl',money(pnl));$('metric-pnl').className='metric-value '+cls(pnl);
+ set('metric-pnl-note','Closed paper trades');set('metric-open',open===null?'—':String(open));set('metric-capacity','Capacity '+(open===null?'—':open+' / '+cap));
+ const winRate=first(p,['win_rate','win_rate_pct']);set('metric-winrate',pct(winRate));
+ set('metric-trades',first(p,['closed_trades','total_trades','trade_count'],'Based on attributed trades')+'');
+ const regime=first(reg,['regime','name'],'UNKNOWN');set('regime-value',String(regime).replaceAll('_',' '));set('regime-badge',regime);
+ set('regime-copy',first(reg,['reason','description'],'Market context is provided by the market-intelligence service.'));
+ set('regime-entry',reg.entries_allowed?'Allowed by regime':'Restricted / not authorized');
+ set('regime-session',first(d?.market_session,['status','session','state'],'—'));
+ renderQuotes(state.quotes);renderCompactPositions(d?.positions||[]);
+ const health=d?.health||state.health||{};renderHealthOverview(health);
+ const session=d?.market_session||{};set('session-state',first(session,['status','activity','session'],'Status unavailable'));
+ set('last-updated','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
+}
+function renderQuotes(rows){
+ const list=Array.isArray(rows)?rows:[];
+ const now=Date.now();
+ // A depth snapshot is only fresh for the same 15-second window used by
+ // backend entry validation. Age it out in the UI even between REST checks.
+ list.forEach(q=>{
+  if(q?.depth_valid===true&&q.depth_checked_at){
+   const checkedAt=Date.parse(q.depth_checked_at);
+   if(!Number.isFinite(checkedAt)||now-checkedAt>15000){
+    q.depth_fresh=false;q.depth_status='STALE';q.entry_eligible=false;
+   }
+  }
+ });
+ const depthLabel=q=>{
+  const status=String(q?.depth_status||'').toUpperCase();
+  if(status==='NOT_CHECKED'&&q?.socket_live&&num(q.socket_bid)>0&&num(q.socket_ask)>0)return 'L1 LIVE · L2 PENDING';
+  if(status==='NOT_CHECKED')return 'PENDING CHECK';
+  if(status==='STALE'&&q?.depth_valid===true&&q?.socket_live&&num(q.socket_bid)>0&&num(q.socket_ask)>0)return 'L2 STALE · L1 LIVE';
+  if(status==='STALE'&&q?.depth_valid===true)return 'STALE · '+depthAge(q.depth_checked_at);
+  if(status)return status.replaceAll('_',' ');
+  if(q?.depth_valid&&q?.depth_fresh)return 'VALID';
+  if(q?.depth_valid)return 'STALE';
+  return q?.quote_valid?'QUOTE ONLY':'UNVERIFIED';
+ };
+ const depthTone=q=>{
+  const status=String(q?.depth_status||'').toUpperCase();
+  if(q?.depth_valid&&q?.depth_fresh)return 'good';
+  if(status==='NOT_CHECKED'||status==='STALE')return 'warn';
+  return 'bad';
+ };
+ const depthAge=stamp=>{
+  const ms=Date.parse(stamp);if(!Number.isFinite(ms))return 'age unknown';
+  const seconds=Math.max(0,Math.floor((Date.now()-ms)/1000));
+  return seconds<60?seconds+'s ago':Math.floor(seconds/60)+'m '+(seconds%60)+'s ago';
+ };
+ const depthReason=q=>{
+  const status=String(q?.depth_status||'').toUpperCase();
+  if(status==='NOT_CHECKED'&&q?.socket_live&&num(q.socket_bid)>0&&num(q.socket_ask)>0)return 'Live FYERS Level-1 best bid/ask from the WebSocket. Full five-level L2 depth is still pending; this quote cannot authorize an entry.';
+  if(status==='NOT_CHECKED')return 'Waiting for the rotating FYERS five-level depth check. The scheduler checks one symbol about every 7 seconds while this page is open.';
+  if(status==='STALE'&&q?.depth_valid===true&&q?.socket_live)return 'FYERS Level-1 bid/ask is live; last five-level L2 snapshot: '+depthAge(q?.depth_checked_at)+'. Stale depth cannot authorize an entry.';
+  if(status==='STALE')return 'Last genuine FYERS depth snapshot: '+depthAge(q?.depth_checked_at)+'. Shown for reference only; stale depth cannot authorize an entry.';
+  return q?.depth_error||((q?.quality_reasons||[]).concat(q?.entry_rejection_reasons||[]).join(', '))||'Depth is not validated; this row cannot authorize an entry.';
+ };
+ const row=q=>{
+  const symbol=first(q,['symbol','display_symbol','name'],'—');
+  const ltp=first(q,['ltp','last_price','price','last_traded_price']);
+  const change=first(q,['change_pct','change_percent','percent_change','chp']);
+  const changeVal=num(change);
+  return {symbol,ltp,change,changeVal,q,quality:depthLabel(q)};
+ };
+ const parsed=list.map(row);
+ const overview=parsed.slice(0,7).map(x=>'<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td><span class="depth-pill '+depthTone(x.q)+'" title="'+esc(depthReason(x.q))+'">'+esc(x.quality)+'</span></td></tr>').join('');
+ $('overview-quotes').innerHTML=overview||'<tr><td colspan="4" class="empty-cell">No quote data returned. Connect FYERS or check the market feed.</td></tr>';
+ $('market-table').innerHTML=parsed.map(x=>{const q=x.q,hasDepth=q.depth_valid===true,hasFreshDepth=hasDepth&&q.depth_fresh===true,useSocketL1=q.socket_live===true&&num(q.socket_bid)>0&&num(q.socket_ask)>0&&!hasFreshDepth,shownBid=useSocketL1?q.socket_bid:hasDepth?q.bid:null,shownAsk=useSocketL1?q.socket_ask:hasDepth?q.ask:null,shownSpread=useSocketL1?q.socket_spread_pct:hasDepth?q.spread_pct:null;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span><span class="table-sub">'+(q.socket_live?'LIVE SOCKET · '+esc(q.socket_age_seconds)+'s':q.socket_seen?'LAST SOCKET TICK · '+esc(q.socket_age_seconds)+'s':'WAITING FOR SOCKET TICK')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(shownBid))+'</td><td class="mono">'+esc(money(shownAsk))+'</td><td class="mono">'+esc(pct(shownSpread))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>';
+ set('market-count',parsed.length+' instruments');set('quote-source','Source: '+first(state.dashboard,['market_intelligence_source'],'FYERS read-only feed'));
+ const quality=state.dashboard?.data_quality||{};
+ const total=Number(quality.symbols_expected??list.length)||0;
+ const ltp=list.filter(q=>num(q.ltp)!==null&&num(q.ltp)>0).length;
+ const l2=list.filter(q=>q.depth_valid===true&&q.depth_fresh===true).length;
+ const pending=list.filter(q=>String(q.depth_status||'').toUpperCase()==='NOT_CHECKED').length;
+ const unavailable=list.filter(q=>String(q.depth_status||'').toUpperCase()==='UNAVAILABLE').length;
+ const stale=list.filter(q=>String(q.depth_status||'').toUpperCase()==='STALE'||(q.depth_valid===true&&q.depth_fresh!==true)).length;
+ // Dashboard depth validation is informational only; entry authorization remains in the backend gates.
+ const eligible=0;
+ const invalid=Math.max(0,total-ltp);
+ set('quote-quality',ltp+'/'+(total||'—')+' LTP snapshots');
+ set('market-data-quality','LTP '+ltp+'/'+(total||'—')+' · L2 valid '+l2+' · pending '+pending+' · unavailable '+unavailable+' · stale '+stale+' · entry-ready '+eligible+(invalid?' · LTP missing '+invalid:''));
+}
+function renderCompactPositions(rows){
+ const open=(Array.isArray(rows)?rows:[]).filter(p=>p.status==='OPEN');
+ $('overview-positions').innerHTML=open.slice(0,5).map(p=>'<div class="compact-position"><div class="compact-symbol"><b>'+esc(p.symbol)+'</b><small>'+esc(p.side)+' · '+esc(p.quantity)+' units</small></div><span class="compact-price">'+esc(money(p.entry_price))+'</span><span class="compact-pnl neutral">OPEN</span></div>').join('')||'<div class="empty-state">No open positions recorded.</div>';
+}
+function statusClass(s){const v=String(s||'').toUpperCase();return /OK|HEALTHY|CONNECTED|RUNNING|VALID|LIVE/.test(v)?'':/WARN|STALE|RECOVER|PENDING|UNKNOWN|NOT_CONNECTED/.test(v)?'warn':'bad'}
+function renderHealthOverview(h){
+ const entries=Object.entries(h||{}).filter(([k,v])=>typeof v!=='object'&&v!==null).slice(0,4);
+ $('overview-health').innerHTML=entries.map(([k,v])=>'<div class="health-item"><span>'+esc(k.replaceAll('_',' '))+'</span><span class="health-state '+statusClass(v)+'"><i></i>'+esc(v)+'</span></div>').join('')||'<div class="health-item"><span>Application</span><span class="health-state warn"><i></i>Checking</span></div>';
+}
+function candleChartSvg(candles,position){
+ const bars=(Array.isArray(candles)?candles:[]).filter(b=>[b.open,b.high,b.low,b.close].every(v=>Number.isFinite(Number(v))&&Number(v)>0)).slice(-100);
+ if(!bars.length)return '<div class="trade-chart-empty">Waiting for genuine FYERS WebSocket ticks. No synthetic candles are shown.</div>';
+ const W=1000,H=280,L=18,R=88,T=14,B=28,plotW=W-L-R,plotH=H-T-B;
+ const levels=[['ENTRY',num(position.entry_price),'#9bb8d2'],['STOP',num(position.stop_loss),'#cb8d94'],['TARGET',num(position.target_price),'#80b99f']];
+ let lo=Math.min(...bars.map(b=>Number(b.low))),hi=Math.max(...bars.map(b=>Number(b.high)));
+ const vals=levels.map(x=>x[1]).filter(v=>v!==null&&v>0&&v>=lo-(hi-lo)*.25&&v<=hi+(hi-lo)*.25);
+ if(vals.length){lo=Math.min(lo,...vals);hi=Math.max(hi,...vals)}
+ const pad=Math.max((hi-lo)*.08,hi*.0005);lo-=pad;hi+=pad;
+ const y=v=>T+(hi-v)/(hi-lo)*plotH,step=plotW/bars.length,cw=Math.max(3,Math.min(11,step*.58));
+ let svg='<svg class="trade-candle-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="One minute FYERS candlestick chart for '+esc(position.symbol)+'">';
+ for(let i=0;i<4;i++){const yy=T+i*plotH/3,price=hi-i*(hi-lo)/3;svg+='<line x1="'+L+'" y1="'+yy.toFixed(1)+'" x2="'+(W-R+4)+'" y2="'+yy.toFixed(1)+'" class="chart-grid-line"/><text x="'+(W-R+9)+'" y="'+(yy+4).toFixed(1)+'" class="chart-axis-label">'+price.toFixed(2)+'</text>'}
+ for(let i=0;i<bars.length;i++){const b=bars[i],x=L+i*step+step/2,up=Number(b.close)>=Number(b.open),color=up?'#75bda5':'#d28d96',top=y(Math.max(Number(b.open),Number(b.close))),bottom=y(Math.min(Number(b.open),Number(b.close))),height=Math.max(2,bottom-top);svg+='<line x1="'+x.toFixed(1)+'" y1="'+y(Number(b.high)).toFixed(1)+'" x2="'+x.toFixed(1)+'" y2="'+y(Number(b.low)).toFixed(1)+'" stroke="'+color+'" stroke-width="1.6"/><rect x="'+(x-cw/2).toFixed(1)+'" y="'+top.toFixed(1)+'" width="'+cw.toFixed(1)+'" height="'+height.toFixed(1)+'" rx="1" fill="'+color+'"/>'}
+ for(const [label,value,color] of levels){if(value!==null&&value>=lo&&value<=hi){const yy=y(value);svg+='<line x1="'+L+'" y1="'+yy.toFixed(1)+'" x2="'+(W-R+3)+'" y2="'+yy.toFixed(1)+'" stroke="'+color+'" stroke-width="1.4" stroke-dasharray="7 5"/><text x="'+(W-R+9)+'" y="'+(yy-5).toFixed(1)+'" fill="'+color+'" class="chart-level-label">'+label+'</text>'}}
+ const last=bars[bars.length-1],lastX=L+(bars.length-.5)*step;
+ svg+='<circle cx="'+lastX.toFixed(1)+'" cy="'+y(Number(last.close)).toFixed(1)+'" r="3" fill="#b6cbdc"/><text x="'+L+'" y="'+(H-7)+'" class="chart-axis-label">'+time(bars[0].timestamp)+'</text><text x="'+(W-R-4)+'" y="'+(H-7)+'" text-anchor="end" class="chart-axis-label">'+time(last.timestamp)+'</text></svg>';
+ return svg;
+}
+async function refreshCandleCharts(){
+ if(state.page!=='positions'||document.hidden)return;
+ try{
+  const data=await api('/api/paper/candles',{},8000),rows=data?.positions||{};
+  document.querySelectorAll('.trade-chart-wrap[data-chart-id]').forEach(w=>{
+   const row=rows[w.dataset.chartId];if(!row)return;
+   const plot=w.querySelector('.trade-chart-plot'),status=w.querySelector('.trade-chart-status');
+   if(plot)plot.innerHTML=candleChartSvg(row.candles,w._position||{symbol:'',entry_price:null,stop_loss:null,target_price:null});
+   if(status){status.textContent=row.status||'WAITING';status.className='trade-chart-status '+String(row.status||'WAITING').toLowerCase()}
+  });
+ }catch(e){document.querySelectorAll('.trade-chart-status').forEach(x=>{x.textContent='FEED UNAVAILABLE';x.className='trade-chart-status stale'})}
+}
+function renderMonitor(m,gold){
+ state.monitor=m||{};const positions=Array.isArray(m?.positions)?m.positions:[];
+ const currentIds=new Set(positions.map(p=>String(p.position_id||'')).filter(Boolean));
+ if(state.monitorSeen){const started=positions.filter(p=>p.position_id&&!state.openPositionIds.has(String(p.position_id)));if(started.length){const p=started[0];const extra=started.length>1?' + '+(started.length-1)+' more':'';tradeStartedAlert(p.symbol,compact(p.quantity)+(started.length>1?' positions opened':' position opened'));}}
+ state.openPositionIds=currentIds;state.monitorSeen=true;
+ const unreal=positions.reduce((s,p)=>s+(num(p.unrealized_net_pnl)||0),0);
+ const costs=positions.reduce((s,p)=>s+(num(p.estimated_exit_costs)||0),0);
+ set('position-count',positions.length+' OPEN');set('position-open-count',positions.length);set('position-unrealized',money(unreal));$('position-unrealized').className='metric-value '+cls(unreal);set('position-costs',money(costs));set('position-feed',m?.chart_feed?.connected?'CONNECTED':'WAITING');
+ $('position-cards').innerHTML=positions.map(p=>{
+  const pnl=num(p.unrealized_net_pnl),chart=p.chart_status||'WAITING',pid=esc(p.position_id);
+  return '<article class="position-card"><div class="position-card-head"><div><b>'+esc(p.symbol)+'</b><div class="table-sub">'+pid+'</div></div><span class="side-pill '+(p.side==='SHORT'?'short':'')+'">'+esc(p.side)+'</span></div><div class="position-numbers"><div><span>QUANTITY</span><b>'+esc(p.quantity)+'</b></div><div><span>ENTRY PRICE</span><b>'+esc(money(p.entry_price))+'</b></div><div><span>MARK PRICE</span><b>'+esc(money(p.current_price))+'</b></div></div><div class="position-numbers"><div><span>STOP LOSS</span><b>'+esc(money(p.stop_loss))+'</b></div><div><span>TARGET</span><b>'+esc(money(p.target_price))+'</b></div><div><span>NET P&amp;L</span><b class="'+cls(pnl)+'">'+esc(money(pnl))+'</b></div></div><section class="trade-chart-wrap" data-chart-id="'+pid+'"><div class="trade-chart-head"><div><b>PRICE ACTION</b><small>1 MIN · FYERS WEBSOCKET · '+esc(Array.isArray(p.chart_candles)?p.chart_candles.length:0)+' BARS</small></div><span class="trade-chart-status '+String(chart).toLowerCase()+'">'+esc(chart)+'</span></div><div class="trade-chart-plot">'+candleChartSvg(p.chart_candles,p)+'</div><div class="trade-chart-legend"><span><i class="entry"></i>Entry</span><span><i class="stop"></i>Stop loss</span><span><i class="target"></i>Target</span><span class="chart-note">Actual FYERS ticks only</span></div></section><div class="position-card-foot"><small>'+esc(p.chart_source||'FYERS_WEBSOCKET')+' · '+esc(p.chart_interval||'1m')+'</small><button class="small-danger" data-close-position="'+pid+'">Close paper position</button></div></article>';
+ }).join('')||'<article class="panel position-empty-panel"><div class="position-empty-head"><div><div class="section-kicker">LIVE PRICE ACTION</div><h3>Position chart</h3><p>1-minute candles · FYERS market feed</p></div><span class="position-empty-badge">AWAITING TRADE</span></div><div class="position-empty-chart"><svg viewBox="0 0 960 270" role="img" aria-label="Empty price chart awaiting the first open position"><g class="empty-chart-grid"><path d="M54 28H930M54 78H930M54 128H930M54 178H930M54 228H930"/><path d="M54 28V228M200 28V228M346 28V228M492 28V228M638 28V228M784 28V228M930 28V228"/></g><path class="empty-chart-crosshair" d="M492 28V228M54 128H930"/><circle class="empty-chart-ring" cx="492" cy="128" r="28"/><path class="empty-chart-plus" d="M482 128h20M492 118v20"/><g class="empty-chart-axis"><text x="18" y="32">—</text><text x="18" y="82">—</text><text x="18" y="132">—</text><text x="18" y="182">—</text><text x="18" y="232">—</text><text x="54" y="252">09:15</text><text x="492" y="252" text-anchor="middle">SESSION</text><text x="930" y="252" text-anchor="end">15:30</text></g></svg><div class="position-empty-message"><b>Waiting for your first position</b><span>Live candles and trade levels will appear here when an approved paper position opens.</span></div></div><div class="position-empty-foot"><span><i></i> No active position</span><span>NO SYNTHETIC PRICE DATA</span></div></article>';
+ $('position-cards').querySelectorAll('.trade-chart-wrap').forEach(w=>{const p=positions.find(x=>String(x.position_id)===w.dataset.chartId);if(p)w._position=p});
+ $('position-cards').querySelectorAll('[data-close-position]').forEach(b=>b.addEventListener('click',()=>confirmAction('Close paper position','A fresh validated FYERS bid/ask is required. This closes only the selected simulated position.',async()=>{await api('/api/paper/positions/'+encodeURIComponent(b.dataset.closePosition)+'/close',{method:'POST'});toast('Paper position closed.');await refreshAll();})));
+ const closed=gold?.closed_positions||[];
+ $('closed-table').innerHTML=closed.slice(-40).reverse().map(p=>'<tr><td>'+esc(p.symbol)+'</td><td>'+esc(p.side)+'</td><td>'+esc(p.quantity)+'</td><td>'+esc(money(p.entry_price))+'</td><td>'+esc(money(p.exit_price))+'</td><td class="'+cls(p.net_pnl)+'">'+esc(money(p.net_pnl))+'</td><td>'+esc(time(p.closed_at))+'</td></tr>').join('')||'<tr><td colspan="7" class="empty-cell">No closed position records.</td></tr>';
+}
+function renderPremarket(p){
+ state.premarket=p||{};
+ const rows=Array.isArray(p?.results)?p.results:[];
+ const ready=rows.filter(x=>x.status==='READY');
+ const count=bias=>ready.filter(x=>x.bias===bias).length;
+ set('premarket-status',first(p,['status'],'WAITING'));
+ set('premarket-last',time(p?.last_run_at));
+ set('premarket-ready',ready.length+' / '+(p?.total||26));
+ set('premarket-bullish',count('BULLISH'));
+ set('premarket-bearish',count('BEARISH'));
+ set('premarket-mixed',count('MIXED'));
+ set('premarket-gap','PENDING');
+ set('premarket-asof',p?.session_date||'Awaiting analysis');
+ set('premarket-reason',first(p,['reason'],'Scheduled analysis begins at 08:30 IST on NSE trading days.'));
+ const context=p?.market_context||{},nifty=context.nifty50||{},vix=context.india_vix||{};
+ set('premarket-nifty-bias',first(nifty,['bias','status'],'—'));
+ set('premarket-nifty-close',money(nifty.last_close));
+ set('premarket-nifty-change','5D '+pct(nifty.change_5d_pct)+' · 20D '+pct(nifty.change_20d_pct));
+ set('premarket-vix-state',first(vix,['status'],'—'));
+ set('premarket-vix-close',compact(vix.last_close));
+ set('premarket-vix-change','1D '+pct(vix.change_1d_pct));
+ $('premarket-table').innerHTML=rows.map(x=>{
+  const bias=String(x.bias||'UNKNOWN');
+  const biasClass=bias==='BULLISH'?'good':bias==='BEARISH'?'bad':'warn';
+  const change5=num(x.change_5d_pct),change20=num(x.change_20d_pct);
+  return '<tr><td title="'+esc(x.rationale||'')+'"><span class="table-symbol">'+esc(x.symbol)+'</span></td><td><span class="depth-pill '+biasClass+'">'+esc(bias)+'</span></td><td class="mono">'+esc(money(x.previous_close))+'</td><td class="'+cls(change5)+'">'+(change5===null?'—':sign(change5)+change5.toFixed(2)+'%')+'</td><td class="'+cls(change20)+'">'+(change20===null?'—':sign(change20)+change20.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(x.atr14))+' <span class="table-sub">'+esc(pct(x.atr14_pct))+'</span></td><td class="mono">'+(num(x.volume_ratio)===null?'—':compact(x.volume_ratio)+'×')+'</td><td class="mono">'+esc(money(x.high_20d))+' / '+esc(money(x.low_20d))+'</td><td class="mono">'+esc(money(x.reference_upper))+' / '+esc(money(x.reference_lower))+'</td><td><span class="depth-pill warn" title="No verified indicative pre-open price is currently used for gap classification.">'+esc(String(x.gap_status||'PENDING').replaceAll('_',' '))+'</span></td></tr>';
+ }).join('')||'<tr><td colspan="10" class="empty-cell">No pre-market analysis yet. The engine runs at 08:30 IST on NSE trading days or use Refresh analysis.</td></tr>';
+}
+function renderAnalytics(a){
+ state.analytics=a||{};const o=a?.outcomes||{},wins=Number(o.wins)||0,losses=Number(o.losses)||0,be=Number(o.breakeven)||0,total=wins+losses+be;
+ set('analytics-trades',first(a,['trade_count'],0));set('analytics-pnl',money(a.realized_net_pnl));$('analytics-pnl').className='metric-value '+cls(a.realized_net_pnl);
+ set('analytics-pf',a.profit_factor===null?'—':a.profit_factor==='INF'?'∞':compact(a.profit_factor));set('analytics-expectancy',money(a.expectancy_per_trade));
+ if(total){const w=wins/total*100,l=losses/total*100,b=be/total*100;$('outcome-visual').innerHTML='<div class="donut" style="background:conic-gradient(#53c99a 0 '+w+'%,#e47c86 '+w+'% '+(w+l)+'%,#657c94 '+(w+l)+'% 100%)"><div class="donut-center"><b>'+total+'</b><small>TRADES</small></div></div>';$('outcome-legend').innerHTML='<span class="legend-item"><i style="background:#53c99a"></i>Wins '+wins+'</span><span class="legend-item"><i style="background:#e47c86"></i>Losses '+losses+'</span><span class="legend-item"><i style="background:#657c94"></i>Breakeven '+be+'</span>'}else{$('outcome-visual').innerHTML='<div class="empty-state">No attributed outcomes yet.</div>';$('outcome-legend').innerHTML=''}
+ $('module-table').innerHTML=(a?.modules||[]).map(m=>'<tr><td>'+esc(m.module)+'</td><td>'+esc(m.samples)+'</td><td>'+esc(pct(m.win_rate))+'</td><td>'+esc(compact(m.average_score))+'</td></tr>').join('')||'<tr><td colspan="4" class="empty-cell">No module attribution data.</td></tr>';
+ $('analytics-trades-table').innerHTML=(a?.trades||[]).slice().reverse().map(t=>'<tr><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.outcome)+'</td><td class="'+cls(t.net_pnl)+'">'+esc(money(t.net_pnl))+'</td><td>'+esc(t.exit_reason)+'</td><td>'+esc(t.trade_class)+'</td></tr>').join('')||'<tr><td colspan="6" class="empty-cell">No attributed strategy trades.</td></tr>';
+}
+function renderSystem(h,f,s){
+ state.health=h||{};state.fyers=f||{};state.scanner=s||{};
+ const workers=h?.workers||{},workerScanner=workers.research_scanner||{},guardian=workers.paper_guardian||{};
+ set('system-app',first(h,['status'],'UNKNOWN'));set('system-fyers',f?.connected?'CONNECTED':first(f,['connection_state'],'NOT CONNECTED'));set('system-scanner',first(workerScanner,['status'],'UNKNOWN'));set('system-guardian',first(guardian,['status'],'UNKNOWN'));
+ set('fyers-state',first(f,['connection_state'],'UNKNOWN'));
+ const fyersRows=[['Provider',first(f,['provider'],'FYERS')],['Data access',first(f,['data_access'],'READ ONLY')],['Credentials configured',f?.credentials_configured?'Yes':'No'],['SDK installed',f?.sdk_installed?'Yes':'No'],['Token expiry',time(f?.token_expires_at)],['Live orders',f?.live_orders_enabled?'Enabled':'Disabled']];
+ $('fyers-details').innerHTML=fyersRows.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');
+ const items=[['Research scanner',workerScanner.status,workerScanner.worker_alive],['Paper guardian',guardian.status,guardian.worker_alive],['FYERS socket',workers.fyers_read_only_socket?.status,workers.fyers_read_only_socket?.connected]];
+ $('worker-details').innerHTML=items.map(([name,status,alive])=>'<div class="health-item"><span>'+name+'</span><span class="health-state '+(alive||status==='HEALTHY'?'':statusClass(status))+'"><i></i>'+esc(status||'UNKNOWN')+'</span></div>').join('');
+ const dot=$('sidebar-dot');dot.className='status-dot '+(f?.connected?'':'warn');set('sidebar-connection',f?.connected?'FYERS CONNECTED':'FYERS NOT CONNECTED');set('sidebar-connection-sub',f?.connected?'READ-ONLY FEED ACTIVE':first(f,['next_action'],'Connect to receive market data'));
+}
+function renderScanValidation(v){
+ const badge=$('scan-validation-status'),grid=$('scan-validation-grid'),foot=$('scan-validation-foot');
+ if(!badge||!grid||!foot)return;
+ if(!v){badge.textContent='NOT RUN';grid.innerHTML='<div class="empty-cell">Validation details will appear after a completed scan.</div>';return;}
+ const counts=v.counts||{};
+ const indicatorChecks=v.indicator_checks||{};
+ const rows=[
+  ['Daily candle series',counts.daily_checked??0],
+  ['Intraday candle series',counts.intraday_checked??0],
+  ['Indicator comparisons',counts.indicator_checked??0],
+  ...['ema20','atr14','vwap','adx14_15m'].map(key=>[key.toUpperCase()+' PASS / FAIL',String(indicatorChecks[key]?.pass??0)+' / '+String(indicatorChecks[key]?.fail??0)]),
+  ['Daily data failures',counts.daily_failed??0],
+  ['Intraday data failures',counts.intraday_failed??0],
+  ['Stale intraday feeds',counts.intraday_stale??0],
+  ['Ranked candidates / replayed',String(counts.ranked_candidates??0)+' / '+String(counts.decision_replay_checked??0)],
+  ['Replay failures / not checked',String(counts.decision_replay_failed??0)+' / '+String(counts.decision_replay_not_checked??0)],
+  ['Signal arithmetic checks / failures',String(counts.decision_checked??0)+' / '+String(counts.decision_failed??0)],
+  ['Failure samples',v.failure_count??0]
+ ];
+ grid.innerHTML=rows.map(([label,value])=>'<div class="regime-metric"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>').join('');
+ const status=String(v.status||'UNKNOWN').toUpperCase();
+ badge.textContent=status;
+ badge.classList.toggle('badge-green',status==='PASS');
+ badge.classList.toggle('badge-amber',status==='DEGRADED');
+ const samples=Array.isArray(v.failure_samples)?v.failure_samples.slice(0,3).map(x=>String(x.symbol||'')+' '+String(x.stage||'')+' '+String(x.details?.failure_reason||x.details?.[0]?.reason||'')).join(' | '):'';
+ foot.textContent=(v.method||'Validation')+' · '+(v.checks_performed??0)+' checks · '+(v.failure_count??0)+' failures'+(samples?' · '+samples:'')+' · Research only; no entry authority.';
+}
+function renderMissedAudit(v){
+ state.missedAudit=v||{};
+ const status=String(v?.status||'NOT RUN').toUpperCase();
+ const total=Number(v?.symbols_total)||26,done=Number(v?.symbols_done)||0;
+ const setups=Array.isArray(v?.potential_setups)?v.potential_setups:[];
+ const results=Array.isArray(v?.results)?v.results:[];
+ const failures=Array.isArray(v?.failures)?v.failures:[];
+ const bars=results.reduce((n,x)=>n+(Number(x.bars_evaluated)||0),0);
+ const eligible=setups.filter(x=>x.classification==='CLOCK_ELIGIBLE_PATTERN_ONLY').length;
+ const outside=setups.filter(x=>x.classification==='OUTSIDE_ENTRY_WINDOW').length;
+ const runButton=$('run-missed-audit');if(runButton){runButton.disabled=status==='RUNNING'||status==='QUEUED';runButton.textContent=runButton.disabled?'Audit running…':'Run missed trade audit ↗';}
+ set('missed-audit-status',status);
+ set('missed-audit-progress',done+' / '+(total||26));
+ set('missed-audit-count',setups.length);
+ set('missed-audit-clock-eligible',eligible);
+ set('missed-audit-outside-window',outside);
+ set('missed-audit-bars',bars);
+ set('missed-audit-failures',failures.length);
+ set('missed-audit-progress-state',status);
+ set('missed-audit-progress-label',status==='RUNNING'||status==='QUEUED'?'Replaying '+done+' of '+total+' instruments':status==='COMPLETE'?'Replay completed':status==='PARTIAL'?'Replay completed with data gaps':status==='ERROR'?'Audit failed — inspect failure details':'Run the audit to begin replay');
+ set('missed-audit-progress-detail',failures.length+' data failures · '+setups.length+' potential patterns');
+ const fill=$('missed-audit-progress-fill');if(fill)fill.style.width=(total?Math.min(100,done/total*100):0)+'%';
+ set('missed-audit-result-badge',setups.length+' POTENTIAL PATTERNS');
+ const rows=setups.map(x=>'<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.side||'—')+'</td><td>'+esc(time(x.trigger_bar_close))+'</td><td>'+esc(x.score??'—')+'</td><td>'+esc(x.entry_reference??'—')+'</td><td>'+esc(x.stop_loss??'—')+'</td><td>'+esc(x.target_price??'—')+'</td><td>'+esc(x.runway_r??'—')+'</td><td><span class="depth-pill warn">'+esc(x.classification||'UNVERIFIED')+'</span></td></tr>').join('');
+ const table=$('missed-audit-table');if(table)table.innerHTML=rows||'<tr><td colspan="9" class="empty-cell">'+(status==='RUNNING'||status==='QUEUED'?'No pattern confirmed yet; replay is still running.':status==='NOT_RUN'?'No audit has run yet. Select “Run missed trade audit” to start the chronological replay.':status==='ERROR'?'Audit failed before completing the replay. Inspect the data coverage failure details below.':status==='PARTIAL'?'No potential patterns confirmed in the symbols that were successfully replayed. Review unavailable symbols below.':'Replay completed: no potential setup patterns met the current research rules.')+'</td></tr>';
+ const bySymbol=new Map(results.map(x=>[x.symbol,x]));
+ const coverage=[...results.map(x=>{const reasons=[...Object.entries(x.decision_reasons||{}),...Object.entries(x.skipped_reasons||{})].map(([k,n])=>k+' ('+n+')').join(' · ');const covered=Number(x.bars_evaluated||0)>0;return '<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.session_bars??0)+'</td><td>'+esc(x.bars_evaluated??0)+'</td><td>'+esc(x.potential_setup_count??0)+'</td><td><span class="depth-pill '+(covered?'good':'warn')+'">'+(covered?'REPLAYED':'NO BARS EVALUATED')+'</span></td><td>'+esc(reasons||'No rejection reason recorded')+'</td></tr>'})];
+ for(const x of failures)coverage.push('<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td>—</td><td>—</td><td>—</td><td><span class="depth-pill warn">UNAVAILABLE</span></td><td>'+esc(x.reason||'Data unavailable')+'</td></tr>');
+ const cov=$('missed-audit-coverage');if(cov)cov.innerHTML=coverage.join('')||'<tr><td colspan="6" class="empty-cell">No instrument results yet.</td></tr>';
+ const reconciliation=v?.scanner_reconciliation||{};
+ const reconStatus=String(reconciliation.status||'NOT RUN').replaceAll('_',' ');
+ set('missed-audit-scanner-status',reconStatus);
+ const counts=Object.entries(reconciliation.counts_by_status||{}).map(([k,n])=>k.replaceAll('_',' ')+' '+n).join(' · ');
+ set('missed-audit-scanner-summary',(reconciliation.scan_cycles_found??0)+' detailed scan cycles · '+(reconciliation.summary_only_cycles??0)+' older summary-only cycles · '+(reconciliation.records_found??0)+' journal records · '+(reconciliation.patterns_compared??0)+' patterns compared'+(counts?' · '+counts:'')+'. '+(reconciliation.note||''));
+ const reconRows=setups.map(x=>{const r=x.scanner_reconciliation||{};return '<tr><td><b>'+esc(x.symbol)+'</b></td><td><span class="depth-pill '+(r.same_trigger_bar?'good':'warn')+'">'+esc(String(r.status||'NOT CHECKED').replaceAll('_',' '))+'</span></td><td>'+esc(r.scanner_status||'—')+'</td><td>'+esc(r.scanner_reason||'No scanner evidence')+'</td><td>'+esc(r.scan_completed_at?time(r.scan_completed_at):'—')+'</td></tr>';}).join('');
+ const reconTable=$('missed-audit-scanner-table');if(reconTable)reconTable.innerHTML=reconRows||'<tr><td colspan="5" class="empty-cell">No potential patterns to reconcile.</td></tr>';
+ const foot=status==='NOT_RUN'?'Audit has not been started. No market data has been replayed.':status==='QUEUED'?'Audit queued; waiting for the replay worker.':status==='RUNNING'?'Audit running; '+done+' of '+total+' instruments processed.':status==='ERROR'?'Audit failed: '+(failures[0]?.reason||'startup or instrument-master error')+'.': 'Audit '+status.toLowerCase()+' '+(v?.completed_at?'at '+time(v.completed_at):'')+' · Historical regime, breadth, spread/depth, ranking and portfolio risk are not reconstructed. Potential patterns are not confirmed missed paper trades. Journal persisted: '+(v?.journal_persisted?'YES':'NO')+'. No execution authority.';
+ set('missed-audit-foot',foot);
+}
+async function refreshMissedAudit(){
+ try{renderMissedAudit(await api('/api/strategy/scan/missed-audit/status',{},10000));}
+ catch(error){set('missed-audit-status','STATUS UNAVAILABLE');}
+}
+const missedAuditButton=$('run-missed-audit');
+if(missedAuditButton)missedAuditButton.addEventListener('click',async()=>{
+ missedAuditButton.disabled=true;missedAuditButton.classList.add('spinning');
+ try{
+  const result=await api('/api/strategy/scan/missed-audit',{method:'POST'},12000);
+  renderMissedAudit(result);toast('Missed trade audit queued. Historical replay will run in the background.');
+ }catch(error){toast('Could not start missed trade audit: '+error.message);}
+ finally{missedAuditButton.disabled=false;missedAuditButton.classList.remove('spinning');}
+});
+function renderScanner(s){
+ state.scanner=s||{};
+ set('scanner-status',first(s,['last_status','status'],'UNKNOWN'));
+ set('scanner-last',time(first(s,['last_scan_at','last_heartbeat_at'])));
+ set('scanner-candidates',first(s,['last_universe_ranked','last_candidate_count','candidate_count'],'—'));
+ const status=String(s?.last_status||s?.status||'UNKNOWN').toUpperCase();
+ const explicitDetail=s?.last_scan_error_detail||s?.last_reason;
+ const outcomes=Array.isArray(s?.last_signals)?s.last_signals:[];
+ const signalCount=outcomes.filter(x=>String(x.status||'').toUpperCase()==='SIGNAL').length;
+ const watchCount=outcomes.filter(x=>String(x.status||'').toUpperCase()==='WATCHLIST_ONLY').length;
+ const coverage=s?.last_scan_coverage||{};
+ const ranked=Number(coverage.ranked_candidates??s?.last_universe_ranked??0)||0;
+ let detail=explicitDetail;
+ if(!detail&&(status==='RESEARCH_ONLY'||status==='OBSERVE_ONLY'||status==='COMPLETE'||status==='PAPER_ENTRIES_BLOCKED')){
+  detail='Scan completed: '+outcomes.length+' symbol outcomes; '+ranked+' ranked candidates; '+signalCount+' signals and '+watchCount+' watchlist-only setups. ';
+  detail+=ranked===0?'No symbols reached ranking; inspect the per-symbol skip reasons below.':
+   signalCount||watchCount?'Review the research decisions below.':'No qualifying setup trigger was found among ranked candidates.';
+  const regime=s?.last_market_regime_details?.regime;
+  if(regime)detail+=' Market regime: '+String(regime).replaceAll('_',' ')+'.';
+ }
+ if(!detail)detail=status==='SCANNING'?'The automatic scanner is evaluating market data and candidate setups.':'No scan diagnostic has been reported yet.';
+ const readiness=s?.data_readiness||{};
+ const readinessText=readiness.status?('Feed readiness: '+readiness.status+' — '+(readiness.reason||'')):'';
+ const coverageText=Number(coverage.requested)>0
+  ?('Coverage: '+(coverage.daily_validated??0)+'/'+coverage.requested+' daily validated · '+(coverage.intraday_checked??0)+' intraday checked · '+(coverage.candidate_pool??0)+' candidates · '+(coverage.ranked_candidates??0)+' ranked · '+(coverage.final_symbol_outcomes??outcomes.length)+' outcomes · '+(coverage.skipped_symbols??0)+' skipped'+(coverage.diagnostic_rows_synthesized?' · '+coverage.diagnostic_rows_synthesized+' diagnostic rows reconstructed':''))
+  :'Coverage: awaiting a completed symbol-level scan';
+ if(Number(coverage.research_only_quote_assumptions)>0)
+  detail+=' '+coverage.research_only_quote_assumptions+' research-only evaluations used a conservative maximum-spread assumption; they cannot authorize entries.';
+ const diagnostic=$('scanner-diagnostic');
+ if(diagnostic){
+  diagnostic.textContent=[String(detail),coverageText,readinessText].filter(Boolean).join(' · ');
+  diagnostic.classList.toggle('is-blocked',status==='BLOCKED');
+  diagnostic.classList.toggle('is-scanning',status==='SCANNING');
+ }
+ renderScanProgress(s?.scan_progress||null);
+ renderScanValidation(s?.last_scan_validation||null);
+ renderRegimeDiagnostics(s?.last_market_regime_details||null);
+ renderScanResult({status:s?.last_status||'AWAITING SCAN',
+  signals:Array.isArray(s?.last_signals)?s.last_signals:[],
+  reason:s?.last_reason||'No automatic research decisions yet.',
+  last_universe_ranked:s?.last_universe_ranked,
+  last_watchlist_only_count:s?.last_watchlist_only_count});
+}
+
+function renderScanProgress(p){
+ const stage=$("scan-progress-stage"),detail=$("scan-progress-detail"),badge=$("scan-progress-state"),elapsed=$("scan-progress-elapsed"),fill=$("scan-progress-fill");
+ if(!stage||!detail||!badge||!elapsed||!fill)return;
+ p=p||{};
+ const k=String(p.stage||"IDLE").toUpperCase();
+ const stages=[
+  ["STARTING","Initializing scan"],
+  ["INDEX_CONTEXT","NIFTY market context"],
+  ["VIX_CONTEXT","India VIX validation"],
+  ["LIVE_BREADTH","Live market breadth"],
+  ["INDEX_DAILY","Previous-session index data"],
+  ["DAILY_HISTORY","Stock daily history"],
+  ["MARKET_REGIME","Market regime calculation"],
+  ["CANDIDATE_RANKING","Candidate ranking and setup checks"]
+ ];
+ const index=stages.findIndex(item=>item[0]===k);
+ const terminal=k==="COMPLETE"||k==="ERROR";
+ const active=!terminal&&k!=="IDLE";
+ const label=stages[index]?.[1]||({RUNNING:"Initializing strategy pipeline",COMPLETE:"Scan complete",ERROR:"Scan error",IDLE:"Waiting for scan"}[k]||k.replaceAll("_"," "));
+ stage.textContent=label;
+ detail.textContent=p.detail||"Waiting for the next scanner update.";
+ badge.textContent=active?(index>=0?"STEP "+(index+1)+"/"+stages.length:"RUNNING"):k;
+ const startAt=p.started_at?Date.parse(p.started_at):NaN;
+ elapsed.textContent=Number.isFinite(startAt)&&active
+  ?"Elapsed "+Math.max(0,Math.floor((Date.now()-startAt)/1000))+"s"
+  :k==="COMPLETE"?"Completed":k==="ERROR"?"Stopped":"Elapsed —";
+ // This is stage progress, not a fabricated time-based completion estimate.
+ const percent=k==="COMPLETE"?100:k==="ERROR"?0:k==="IDLE"?0:
+  index>=0?Math.round(((index+1)/stages.length)*90):4;
+ fill.style.width=percent+"%";
+ fill.classList.toggle("is-active",active);
+ fill.classList.toggle("is-complete",k==="COMPLETE");
+ fill.classList.toggle("is-error",k==="ERROR");
+}
+function formatMetric(value){
+ const n=Number(value);
+ return value===null||value===undefined||value===''||!Number.isFinite(n)?'—':n.toFixed(2);
+}
+function renderRegimeDiagnostics(r){
+ const grid=$('regime-diagnostic-grid'),status=$('regime-diagnostic-status'),blockers=$('regime-blockers');
+ if(!grid||!status||!blockers)return;
+ if(!r||!r.regime){status.textContent='AWAITING SCAN';grid.innerHTML='<div class="empty-cell">No regime calculation is available yet.</div>';blockers.innerHTML='<span>BLOCK REASONS</span><b>Awaiting regime calculation</b>';return;}
+ const metrics=[
+  ['NIFTY CLOSE / OPEN',r.last_completed_close&&r.session_open?Number(r.last_completed_close).toFixed(2)+' / '+Number(r.session_open).toFixed(2):'—'],
+  ['EMA20 SLOPE',r.index_ema20_slope_up===true?'RISING':r.index_ema20_slope_up===false?'FALLING':'—'],
+  ['ADX 14',formatMetric(r.index_adx14_15m)],['+DI 14',formatMetric(r.plus_di14)],['−DI 14',formatMetric(r.minus_di14)],
+  ['BREADTH',r.breadth_pct!=null?Number(r.breadth_pct).toFixed(1)+'% ('+(r.breadth_observations??0)+' stocks)':'—'],
+  ['INDIA VIX',r.india_vix??'—'],['ATR PERCENTILE',r.atr_percentile!=null?Number(r.atr_percentile).toFixed(1)+'%':'—']
+ ];
+ grid.innerHTML=metrics.map(([label,value])=>'<div class="regime-metric"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>').join('');
+ status.textContent=String(r.regime).replaceAll('_',' ');
+ const reasons=Array.isArray(r.classification_reasons)?r.classification_reasons:[];
+ blockers.innerHTML='<span>BLOCK REASONS</span><b>'+esc(reasons.length?reasons.map(x=>String(x).replaceAll('_',' ')).join(' · '):(r.entries_allowed?'Directional regime conditions passed':'No detailed reason supplied by engine'))+'</b>';
+}
+function renderAudit(g,d){
+ const j=d?.journal||{};set('journal-status',first(j,['status','integrity_status','valid'],'—'));set('journal-events',first(j,['event_count','events','total_events'],goldEventCount(g)));set('config-hash',first(g,['config_hash'],d?.config_hash||'—'));set('journal-coverage',g?.event_history_truncated?'Recent 40+':'Available history');
+ const events=g?.recent_events||[];
+ $('audit-table').innerHTML=events.slice().reverse().map(e=>'<tr><td>'+esc(time(e.created_at))+'</td><td>'+esc(e.event_type)+'</td><td>'+esc(e.symbol||'—')+'</td><td>'+esc(e.position_id||e.seq||'—')+'</td><td>'+esc(e.reason||'—')+'</td></tr>').join('')||'<tr><td colspan="5" class="empty-cell">No journal events returned.</td></tr>';
+}
+function goldEventCount(g){return g?.event_count_returned??'—'}
+let modalResolve=null;
+function confirmAction(title,copy,action){$('confirm-title').textContent=title;$('confirm-copy').textContent=copy;$('confirm-modal').classList.add('open');$('confirm-modal').setAttribute('aria-hidden','false');modalResolve=action;}
+function closeModal(){$('confirm-modal').classList.remove('open');$('confirm-modal').setAttribute('aria-hidden','true');modalResolve=null}
+$('confirm-cancel').addEventListener('click',closeModal);$('confirm-modal').addEventListener('click',e=>{if(e.target===$('confirm-modal'))closeModal()});
+$('confirm-accept').addEventListener('click',async()=>{const action=modalResolve;closeModal();if(action){try{await action()}catch(e){toast(e.message||'Action failed.')}}});
+$('freeze-button').addEventListener('click',()=>confirmAction('Freeze all new entries','This activates the account-level kill switch. New paper entries will be blocked. This does not place or close broker orders.',async()=>{await api('/api/kill-switch',{method:'POST'});toast('Entry freeze activated.');await refreshAll()}));
+$('run-scan').addEventListener('click',async()=>{const b=$('run-scan');b.disabled=true;b.textContent='Scanning…';try{const r=await api('/api/strategy/scan/research',{method:'POST'},120000);state.scanResult=r;renderScanResult(r);renderScanValidation(r.scan_validation||null);toast('Research scan completed.')}catch(e){toast(e.message||'Research scan unavailable.')}finally{b.disabled=false;b.innerHTML='Run research scan <span>↗</span>'}});
+$('run-premarket').addEventListener('click',async()=>{const b=$('run-premarket');b.disabled=true;b.textContent='Queuing…';try{const r=await api('/api/premarket/run',{method:'POST'});renderPremarket(r);toast('Pre-market analysis queued. It will process instruments within the FYERS REST budget.')}catch(e){toast(e.message||'Pre-market request failed.')}finally{b.disabled=false;b.innerHTML='<span class="scanner-button-icon">◷</span>Refresh analysis <span>↗</span>'}});
+
+function renderScanResult(r){
+ const signals=Array.isArray(r?.signals)?r.signals:[];
+ const ranked=r?.universe_ranked??r?.last_universe_ranked;
+ if(ranked!==undefined&&ranked!==null)set('scanner-candidates',ranked);
+ else set('scanner-candidates',signals.length);
+ const watchCount=r?.watchlist_only_count??r?.last_watchlist_only_count??signals.filter(x=>x.status==='WATCHLIST_ONLY').length;
+ set('scan-result-badge',String(first(r,['status'],'NO DATA'))+(watchCount?' · '+watchCount+' WATCHLIST ONLY':''));
+ $('scan-table').innerHTML=signals.map(s=>{
+  const blockers=Array.isArray(s.execution_blockers)&&s.execution_blockers.length?' · '+s.execution_blockers.join(', '):'';
+  const validation=s.validation?.status?' · VALIDATION '+String(s.validation.status):'';
+  const quoteBasis=s.research_spread_basis==='CONSERVATIVE_MAX_ALLOWED'
+   ?' · RESEARCH ONLY · MAX ALLOWED SPREAD ASSUMED (0.08%)':'';
+  const d=s.setup_diagnostics||{};
+  let setup='';
+  if(d.windows_tested!==undefined){
+   let explanation='';
+   if(Number(d.windows_tested)>0&&Number(d.directional_impulses)===0)explanation='No directional impulse formed in the tested windows.';
+   else if(Number(d.directional_impulses)>0&&Number(d.pullbacks_in_range)===0)explanation='No pullback reached the required 25–60% retracement band.';
+   else if(Number(d.pullbacks_in_range)>0&&Number(d.directional_trigger_bars)===0)explanation='Pullbacks formed, but the latest 5-minute candle did not confirm the same direction.';
+   else if(Number(d.directional_trigger_bars)>0&&Number(d.valid_triggers)===0)explanation='Directional candles failed trigger confirmation: prior-bar break, candle body/close location, or VWAP-distance check.';
+   else if(Number(d.valid_triggers)>0&&Number(d.score_passes)===0)explanation='A trigger formed, but its composite quality score was below the minimum.';
+   else if(Number(d.score_passes)>0&&Number(d.runway_passes)===0){
+    const stopFails=Number(d.stop_distance_failures||0),runwayFails=Number(d.runway_failures||0);
+    if(stopFails>0&&runwayFails>0)explanation='Quality passed, but both stop-distance ('+stopFails+') and minimum 2R runway ('+runwayFails+') checks failed.';
+    else if(stopFails>0)explanation='Quality passed, but stop distance was outside the permitted range ('+stopFails+' setup checks failed).';
+    else if(runwayFails>0)explanation='Quality passed, but available price runway was below the required 2R ('+runwayFails+' setup checks failed).';
+    else explanation='Quality passed, but stop/runway validation did not complete successfully.';
+   }
+   setup=' · '+(d.windows_tested||0)+' windows / '+(d.pullbacks_in_range||0)+' pullbacks / '+(d.valid_triggers||0)+' valid triggers'+(explanation?' — '+explanation:'');
+  }
+  return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc((s.reason||s.message||'—')+blockers+validation+quoteBasis+setup)+'</td></tr>';
+ }).join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No qualifying stock setups returned. Check market-data and candidate filters.')+'</td></tr>';
+}
+
+function applySocketPayload(payload){
+ const incoming=Array.isArray(payload?.items)?payload.items:[];
+ if(payload?.connected&&incoming.length){
+  const bySymbol=new Map(state.quotes.map(q=>[q.fyers_symbol||q.symbol,q]));
+  for(const tick of incoming){
+   const key=tick.fyers_symbol||tick.symbol,previous=bySymbol.get(key)||{};
+   const hasTick=num(tick.ltp)!==null;
+   const depthValid=tick.depth_valid===true;
+   const keepDepth=!depthValid&&previous.depth_valid===true;
+   const l1Bid=num(tick.l1_bid??tick.bid),l1Ask=num(tick.l1_ask??tick.ask);
+   bySymbol.set(key,{
+    ...previous,...tick,
+    ltp:hasTick?tick.ltp:previous.ltp,
+    change:tick.change??previous.change,change_pct:tick.change_pct??previous.change_pct,
+    socket_seen:hasTick||previous.socket_seen===true,
+    socket_live:hasTick&&tick.socket_fresh===true,
+    socket_bid:l1Bid,socket_ask:l1Ask,
+    socket_spread_pct:l1Bid>0&&l1Ask>=l1Bid?(l1Ask-l1Bid)/((l1Ask+l1Bid)/2)*100:null,
+    bid:depthValid?tick.bid:keepDepth?previous.bid:l1Bid,
+    ask:depthValid?tick.ask:keepDepth?previous.ask:l1Ask,
+    spread_pct:depthValid?tick.spread_pct:keepDepth?previous.spread_pct:null,
+    bid_depth_qty:depthValid?tick.bid_depth_qty:keepDepth?previous.bid_depth_qty:null,
+    ask_depth_qty:depthValid?tick.ask_depth_qty:keepDepth?previous.ask_depth_qty:null,
+    bid_levels:depthValid?tick.bid_levels:keepDepth?previous.bid_levels:[],
+    ask_levels:depthValid?tick.ask_levels:keepDepth?previous.ask_levels:[],
+    depth_valid:depthValid||keepDepth,
+    depth_fresh:depthValid&&tick.depth_fresh===true,
+    depth_status:depthValid?(tick.depth_fresh===true?'VALID':'STALE'):keepDepth?'STALE':'NOT_CHECKED',
+    depth_checked_at:tick.depth_checked_at||(keepDepth?previous.depth_checked_at:null),
+    depth_source:tick.depth_source||(keepDepth?previous.depth_source:null),
+    entry_eligible:false,market_data_entry_eligible:false
+   });
+  }
+  state.quotes=Array.from(bySymbol.values());
+  if(state.dashboard)state.dashboard.quotes=state.quotes;
+  renderQuotes(state.quotes);
+  const fresh=Number(payload.fresh_symbols)||0,expected=Number(payload.symbols_expected)||26;
+  const stamp=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
+  set('last-updated','LIVE MARKET DATA · '+fresh+'/'+expected+' SYMBOLS FRESH');
+ }else if(!payload?.connected){
+  renderQuotes(state.quotes);
+  set('last-updated','FYERS STREAM '+String(payload?.status||'NOT CONNECTED').replaceAll('_',' '));
+ }else{
+  renderQuotes(state.quotes);
+  set('last-updated','FYERS STREAM CONNECTED · WAITING FOR MARKET DATA');
+ }
+}
+async function pollSocketQuotes(){
+ if(state.page!=='markets'||document.hidden||state.socketBusy)return;
+ state.socketBusy=true;
+ try{applySocketPayload(await api('/api/quotes/socket',{},7000));}
+ catch(error){set('last-updated','SOCKET UPDATE UNAVAILABLE');}
+ finally{state.socketBusy=false;}
+}
+function startMarketStream(){
+ if(state.page!=='markets'||document.hidden||state.marketStream||!('EventSource'in window))return;
+ const source=new EventSource('/api/quotes/stream');
+ state.marketStream=source;
+ source.onmessage=event=>{
+  try{applySocketPayload(JSON.parse(event.data));}
+  catch(error){set('last-updated','LIVE STREAM DATA INVALID');}
+ };
+ source.onerror=()=>{
+  if(state.page==='markets'&&!document.hidden)set('last-updated','FYERS STREAM RECONNECTING');
+ };
+}
+function stopMarketStream(){
+ if(state.marketStream){state.marketStream.close();state.marketStream=null;}
+}
+function normalizeMarketSymbol(value){
+ return String(value||'').toUpperCase().trim().replace(/^NSE:/,'').replace(/-EQ$/,'').replace(/[^A-Z0-9]/g,'');
+}
+function sameMarketSymbol(a,b){
+ const left=new Set([a?.symbol,a?.fyers_symbol,a?.display_symbol,a?.name].map(normalizeMarketSymbol).filter(Boolean));
+ const right=[b?.symbol,b?.fyers_symbol,b?.display_symbol,b?.name].map(normalizeMarketSymbol).filter(Boolean);
+ return right.some(value=>left.has(value));
+}
+async function pollDepthChecks(){
+ if(state.page!=='markets'||document.hidden||state.depthBusy)return;
+ state.depthBusy=true;
+ try{
+  const payload=await api('/api/quotes/depth/next',{},12000);
+  const item=payload?.item;
+  if(item){
+   const index=state.quotes.findIndex(q=>sameMarketSymbol(q,item));
+   if(index>=0){
+    const previous=state.quotes[index];
+    state.quotes[index]={
+     ...previous,...item,
+     ltp:num(previous.ltp)!==null?previous.ltp:item.ltp??previous.ltp,
+     socket_live:previous.socket_live===true,
+     socket_seen:previous.socket_seen===true,
+     socket_age_seconds:previous.socket_age_seconds,
+     entry_eligible:false,market_data_entry_eligible:false
+    };
+    if(state.dashboard)state.dashboard.quotes=state.quotes;
+    renderQuotes(state.quotes);
+    const stamp=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
+    set('last-updated','DEPTH CHECK UPDATED · '+String(item.symbol||item.fyers_symbol||'SYMBOL')+' · '+String(item.depth_status||payload.status));
+   }else{
+    set('last-updated','DEPTH SYMBOL NOT MATCHED · '+String(item.symbol||item.fyers_symbol||'UNKNOWN'));
+   }
+  }else if(payload?.status==='THROTTLED'){
+   // Another tab or request used the shared server-side slot; the next cycle will retry.
+  }else if(payload?.status==='UNAVAILABLE'){
+   set('last-updated','DEPTH CHECK UNAVAILABLE');
+  }
+ }catch(error){
+  set('last-updated','DEPTH CHECK UNAVAILABLE');
+ }finally{state.depthBusy=false;}
+}
+
+function renderHistorical(payload){
+ state.historical=payload||{};
+ set('historical-status',String(payload?.status||'NOT RUN').replaceAll('_',' '));
+ set('historical-progress',String(payload?.progress??0)+'%');
+ set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??26));
+ set('historical-stage',String(payload?.stage||'Waiting to start').replaceAll('_',' '));
+ set('historical-detail',payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.');
+ const bar=$('historical-progress-bar');if(bar)bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';
+ const result=payload?.result;
+ if(!result){if(payload?.last_error)set('historical-warning',payload.last_error);return;}
+ const replay=result.point_in_time_replay||{},bt=result.backtest||{},diag=replay.diagnostics||{};
+ set('historical-signals',compact(diag.signals??replay.signals?.length??0));
+ set('historical-trades',compact(bt.closed_trades??0));
+ const net=num(bt.ending_equity)!==null&&num(bt.starting_equity)!==null?num(bt.ending_equity)-num(bt.starting_equity):null;
+ set('historical-pnl',money(net));set('historical-drawdown',pct(bt.max_drawdown_pct));
+ set('historical-journal',result.journal_persisted?'JOURNAL PERSISTED':'JOURNAL NOT CONFIRMED');
+ const outcome=$('historical-outcomes');
+ if(outcome){const rows=[
+  ['Starting equity',money(bt.starting_equity)],['Ending equity',money(bt.ending_equity)],
+  ['Win rate',pct(bt.win_rate_pct)],['Profit factor',String(bt.profit_factor??'—')],
+  ['Expectancy / trade',money(bt.expectancy_net_per_trade)],['Expectancy (R)',String(bt.expectancy_r??'—')],
+  ['Average win / loss',money(bt.average_win_net)+' / '+money(bt.average_loss_net)],
+  ['Stop / target / EOD exits',String(bt.stop_exits??0)+' / '+String(bt.target_exits??0)+' / '+String(bt.eod_exits??0)],
+  ['Unresolved at end',String(bt.open_at_end??0)],['Rejected signals',String((bt.rejected_signals||[]).length)],
+  ['Outcome bootstrap',String(result.outcome_validation?.status||'NOT RUN')+' · '+String(result.outcome_validation?.trades??0)+' trades'],
+  ['Bootstrap expectancy 95% CI',Array.isArray(result.outcome_validation?.bootstrap_expectancy_95pct)?result.outcome_validation.bootstrap_expectancy_95pct.join(' to ')+' R':'—'],
+  ['Historical 97.5% expected shortfall',String(result.outcome_validation?.historical_expected_shortfall_97_5_r??'—')+' R'],
+  ['Simulated 250-trade ruin probability',pct(result.outcome_validation?.simulated_250_trade_ruin_probability_pct)]
+ ];outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');}
+ const regimes=$('historical-regimes'),reg=result.regime_breakdown||{};
+ if(regimes){const rows=Object.entries(reg);regimes.innerHTML=rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
+ const sensitivity=$('historical-sensitivity'),runs=result.parameter_sensitivity?.thresholds||{};
+ if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.profit_factor??'—')+'</td></tr>').join(''):'<tr><td colspan="4" class="empty-cell">No sensitivity results.</td></tr>';}
+ const compare=result.paper_comparison||{};
+ set('historical-paper-compare','Closed paper trades: '+(compare.paper_closed_trades??0)+' · matched: '+(compare.matched??0)+' · unmatched: '+(compare.unmatched_paper_trades??0));
+ const reconciliation=result.scanner_reconciliation||{};
+ const scannerRows=Array.isArray(reconciliation.trades)?reconciliation.trades:[];
+ set('historical-scanner-summary',
+  'Replay trades checked: '+(reconciliation.trades_checked??0)
+  +' · exact scanner trigger matches: '+(reconciliation.exact_trigger_matches??0)
+  +' · nearby-only evidence: '+(reconciliation.nearby_scan_matches??0)
+  +' · no recorded scanner evidence: '+(reconciliation.without_recorded_evidence??0)
+  +' · status: '+String(reconciliation.status||'NOT AVAILABLE').replaceAll('_',' '));
+ const scannerBody=$('historical-scanner-trades');
+ if(scannerBody){
+  scannerBody.innerHTML=scannerRows.length?scannerRows.map(row=>{
+   const label=String(row.scanner_status||'UNKNOWN').replaceAll('_',' ');
+   return '<tr><td><span class="table-symbol">'+esc(row.symbol)+'</span></td>'
+    +'<td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.signal_timestamp))+'</td>'
+    +'<td>'+esc(row.trade_result||'—')+' · '+esc(money(row.net_pnl))+'</td>'
+    +'<td><span class="depth-pill '+(row.scanner_status==='EXACT_TRIGGER_RECORDED'?'good':row.scanner_status==='NO_RECORDED_SCANNER_EVIDENCE'?'warn':'bad')+'">'+esc(label)+'</span></td>'
+    +'<td>'+esc(row.scanner_reason||'—')+'</td></tr>';
+  }).join(''):'<tr><td colspan="6" class="empty-cell">No closed replay trades to reconcile.</td></tr>';
+ }
+ set('historical-scanner-warning',reconciliation.warning||'Scanner journal evidence is observational. Missing records are unknown, not proof of a missed signal.');
+
+ const wf=result.walk_forward||{};
+ set('historical-walk-forward','Walk-forward: '+String(wf.status||'NOT RUN').replaceAll('_',' ')+' · '+(wf.total_trades??wf.trades_available??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0)+(wf.locked_holdout?.expectancy_r!==undefined?' · holdout expectancy '+wf.locked_holdout.expectancy_r+' R · PF '+wf.locked_holdout.profit_factor:''));
+ const sessionFilter=result.intraday_session_filter||{};
+ const excluded=Number(sessionFilter.excluded_non_session_candles||0);
+ const filterNote='NSE session data filter: '+String(sessionFilter.accepted_candles??'—')+' accepted · '+excluded+' non-session candles excluded'+(sessionFilter.excluded_by_symbol&&Object.keys(sessionFilter.excluded_by_symbol).length?' · affected symbols: '+Object.keys(sessionFilter.excluded_by_symbol).join(', '):'')+'.';
+ const coverage=result.history_coverage||{};
+ const coverageNote=coverage.status?('History coverage: '+coverage.intraday_5m_symbols_loaded+'/'+coverage.symbols_expected+' intraday symbols · '+coverage.daily_symbols_loaded+'/'+coverage.symbols_expected+' daily symbols · '+String(coverage.status)):'';
+ const failureNote=Object.entries(coverage.intraday_5m_failures||{}).map(([symbol,reason])=>symbol+': '+reason).join(' · ');
+ const duplicateNote='Duplicate FYERS candle rows collapsed: '+(coverage.duplicate_diagnostics_complete?String(coverage.duplicate_rows_collapsed??0):String(coverage.duplicate_rows_collapsed??0)+' confirmed; cached series have no original provider duplicate count')+'.';
+ const limits=[filterNote,coverageNote,duplicateNote,failureNote,...(replay.limitations||[]),result.paper_comparison?.warning||'',result.outcome_validation?.warning||'',result.research_warning||''];
+ const list=$('historical-limitations');if(list)list.innerHTML=limits.filter(Boolean).map(x=>'<li>'+esc(x)+'</li>').join('');
+ const rejects=(bt.rejected_signals||[]).reduce((acc,x)=>(acc[x.reason]=(acc[x.reason]||0)+1,acc),{});
+ const rejectText=Object.entries(rejects).map(([k,v])=>k.replaceAll('_',' ')+' '+v).join(' · ');
+ set('historical-warning',(payload?.status==='PARTIAL'?'PARTIAL COVERAGE · ':'Completed ')+time(result.created_at)+' · '+String(replay.method||'')+' · '+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
+}
+async function refreshHistorical(){
+ try{renderHistorical(await api('/api/strategy/historical-validation/status',{},10000));}
+ catch(error){set('historical-warning','Historical validation status unavailable: '+error.message);}
+}
+const historicalButton=$('run-historical-validation');
+if(historicalButton)historicalButton.addEventListener('click',async()=>{
+ historicalButton.disabled=true;
+ try{const response=await api('/api/strategy/historical-validation/run',{method:'POST'},12000);toast(response.message||'Historical validation queued.');await refreshHistorical();}
+ catch(error){toast('Unable to start historical validation: '+error.message);}
+ finally{historicalButton.disabled=false;}
+});
+async function refreshAll(){
+ if(state.busy)return;
+ state.busy=true;
+ const refreshButton=$('refresh-button');
+ if(refreshButton){refreshButton.classList.add('spinning');refreshButton.disabled=true;refreshButton.setAttribute('aria-busy','true');}
+ try{
+  const tasks=await Promise.allSettled([
+   api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
+   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),api('/api/strategy/scan/research/status'),api('/api/premarket/status'),api('/api/strategy/historical-validation/status')
+  ]);
+  const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
+  const successCount=tasks.filter(t=>t.status==='fulfilled').length;
+  // Resolve the shared account snapshot before rendering dependent overview metrics.
+  if(val(1))state.gold=val(1);
+  if(val(0))renderDashboard(val(0));else showError('Dashboard');
+  if(val(2))renderMonitor(val(2),state.gold);
+  if(val(3))renderAnalytics(val(3));
+  if(val(4)||val(5)||val(6))renderSystem(val(4),val(5),val(6));
+  if(state.gold||val(0))renderAudit(state.gold,val(0));
+  if(val(6))renderScanner(val(6));
+  if(val(7))renderPremarket(val(7));
+  if(val(8))renderHistorical(val(8));
+  if(successCount){
+   set('last-updated','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
+   if(successCount<tasks.length)toast('Refresh partially completed. Some services did not respond.');
+  }else{
+   set('last-updated','REFRESH FAILED · CHECK SERVER');
+   toast('Refresh failed. Check that the TradingPartner server is running.');
+  }
+ }catch(error){
+  console.error('Dashboard refresh failed:',error);
+  set('last-updated','REFRESH FAILED · CHECK CONSOLE');
+  toast('Dashboard refresh failed: '+(error?.message||'Unknown error'));
+ }finally{
+  state.busy=false;
+  if(refreshButton){refreshButton.classList.remove('spinning');refreshButton.disabled=false;refreshButton.removeAttribute('aria-busy');}
+ }
+}
+$('refresh-button').addEventListener('click',refreshAll);
+const freezeButton=$('freeze-button');
+async function initial(){
+ updateLocalClock();setInterval(updateLocalClock,1000);syncClockOffset();setInterval(syncClockOffset,1000);
+ navigate('overview');
+ await refreshAll();
+ // Start the browser-based OAuth flow only when credentials and SDK are ready
+ // and there is no valid in-memory FYERS session. User approval remains required.
+ const fyers=state.fyers||{};
+ const needsAuthorization=!fyers.connected
+  && fyers.credentials_configured===true
+  && fyers.sdk_installed===true
+  && ['NOT_CONNECTED','TOKEN_EXPIRED'].includes(String(fyers.connection_state||'').toUpperCase());
+ if(needsAuthorization){
+  set('sidebar-connection','Opening FYERS authorization');
+  set('sidebar-connection-sub','Complete the secure FYERS sign-in in your browser');
+  window.location.assign('/api/fyers/login');
+  return;
+ }
+ setInterval(()=>{if(!document.hidden)refreshAll()},60000);
+ 
+ setInterval(async()=>{if(!document.hidden&&state.page==='premarket'){try{renderPremarket(await api('/api/premarket/status',{},8000))}catch(e){}}},5000);
+ setInterval(()=>{if(!document.hidden&&state.page==='missedaudit')refreshMissedAudit()},2500);
+ setInterval(()=>{if(!document.hidden&&state.page==='historical'&&['QUEUED','RUNNING'].includes(String(state.historical?.status||'')))refreshHistorical()},2500);
+ setInterval(()=>{if(!document.hidden&&state.page==='positions')refreshCandleCharts()},5000);
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshAll();if(state.page==='markets')startMarketStream();}else{stopMarketStream();}});
+initial();
+})();

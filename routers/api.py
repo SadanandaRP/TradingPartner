@@ -1,0 +1,687 @@
+import csv,io,json
+from decimal import Decimal
+from datetime import datetime,timezone
+from fastapi import APIRouter,HTTPException
+from fastapi.responses import PlainTextResponse,Response,StreamingResponse
+from pydantic import BaseModel,Field
+from core.database import connect
+from core.journal import verify_chain,append_event,append_event_in_transaction
+from core.time_utils import parse_utc_datetime
+from recovery.kill_switch import activate
+from services.scanner import load_instrument_tick_sizes
+from services.market_data import fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth,quality_report,validate_quote,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP,WATCHLIST
+import threading
+from services.fyers_connection import get_fyers_client
+from services.paper_broker import open_position,close_position,positions
+from services.paper_performance import paper_performance,is_strategy_analytics_trade,is_test_or_demo_trade
+from services.risk import assess_new_entry
+from services.governance import register_experiment,list_experiments,DEFAULT_PARAMETERS,canonical_hash
+from services.health import system_health
+from services.market_intelligence import market_intelligence_snapshot
+from services.release import gates
+router=APIRouter()
+class Trade(BaseModel):
+ symbol:str=Field(min_length=1,max_length=40);side:str;quantity:int=Field(ge=1,le=1000);stop_loss:str;target_price:str;strategy_managed:bool=False
+class Experiment(BaseModel):
+ hypothesis:str;parameters:dict;development_period:str='UNSPECIFIED';experiment_count:int=Field(ge=1,le=10000)
+
+def _quotes_or_empty():
+ try:
+  # Full L2 validation is deliberately kept for explicit quote/depth checks.
+  rows=fetch_live_quotes_with_depth()
+  return rows,quality_report(rows)
+ except (MarketDataUnavailable,ValueError) as exc:
+  return [],quality_report([])|{"reason":str(exc)}
+
+# Dashboard depth polling is isolated from the 60-second dashboard snapshot.
+# One genuine FYERS depth request is allowed every 7 seconds (about 9/minute),
+# leaving headroom in the shared 12/minute REST budget for quotes and other
+# safety-critical services. A server-side gate also protects against multiple tabs.
+_DASHBOARD_DEPTH_LOCK=threading.Lock()
+_DASHBOARD_DEPTH_CURSOR=0
+_DASHBOARD_DEPTH_LAST_REQUEST=0.0
+_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS=7.0
+
+def _scanner_priority_active():
+ """True while the automatic scanner owns priority for required history requests."""
+ try:
+  from services.research_scanner_worker import snapshot
+  return str((snapshot() or {}).get("last_status") or "").upper()=="SCANNING"
+ except Exception:
+  return False
+
+def _socket_dashboard_quote_snapshot():
+ """Build dashboard display rows from the already-subscribed socket without REST calls."""
+ payload=socket_quotes()
+ rows=[]
+ for item in payload.get("items",[]):
+  checked=validate_quote(
+   bid=item.get("bid"),ask=item.get("ask"),ltp=item.get("ltp"),
+   volume=item.get("volume"),timestamp=item.get("last_trade_timestamp"),
+   received_at=item.get("received_at")
+  )
+  ltp=item.get("ltp")
+  try:positive_ltp=float(ltp)>0
+  except (TypeError,ValueError,OverflowError):positive_ltp=False
+  socket_fresh=bool(item.get("socket_fresh") and positive_ltp)
+  reasons=list(checked.get("entry_rejection_reasons") or [])
+  reasons.append("SCANNER_PRIORITY_SOCKET_DISPLAY_ONLY")
+  depth_valid=bool(item.get("depth_valid"))
+  rows.append({
+   "symbol":item.get("symbol"),"fyers_symbol":item.get("fyers_symbol"),
+   "bid":item.get("bid"),"ask":item.get("ask"),"ltp":ltp,
+   "spread_pct":checked.get("spread_pct"),"volume":item.get("volume") or 0,
+   "change":item.get("change"),"change_pct":item.get("change_pct"),
+   "open":item.get("open"),"high":item.get("high"),"low":item.get("low"),
+   "previous_close":item.get("previous_close"),
+   "timestamp":item.get("last_trade_timestamp"),
+   "last_trade_timestamp":item.get("last_trade_timestamp"),
+   "last_trade_age_seconds":checked.get("last_trade_age_seconds"),
+   "quote_age_seconds":checked.get("last_trade_age_seconds"),
+   "snapshot_received_at":item.get("received_at"),
+   "snapshot_age_seconds":checked.get("snapshot_age_seconds"),
+   "quote_fresh":checked.get("quote_fresh"),"quote_valid":checked.get("quote_valid"),
+   "breadth_valid":socket_fresh,"breadth_fresh":socket_fresh,
+   "depth_status":"VALID" if depth_valid and item.get("depth_fresh") else "STALE" if depth_valid else "NOT_CHECKED",
+   "depth_valid":depth_valid,"depth_fresh":bool(item.get("depth_fresh")),
+   "entry_eligible":False,"market_data_entry_eligible":False,
+   "entry_rejection_reasons":list(dict.fromkeys(reasons)),
+   "quality_reasons":checked.get("quality_reasons") or [],
+   "source":"FYERS_DATA_SOCKET",
+  })
+ quality=quality_report(rows)
+ quality.update({
+  "display_mode":"FYERS_WEBSOCKET_DURING_SCANNER_PRIORITY",
+  "entry_authorized":False,
+  "reason":"Scanner has priority for shared FYERS REST capacity. Dashboard rows use existing socket observations; no REST request or entry authorization is performed."
+ })
+ return rows,quality
+
+def _dashboard_quote_snapshot():
+ """Return informational quote rows; rotating L2 checks run independently."""
+ if _scanner_priority_active():
+  return _socket_dashboard_quote_snapshot()
+ try:
+  rows=fetch_live_quotes()
+  for row in rows:
+   row["depth_status"]="NOT_CHECKED"
+   row["depth_valid"]=False
+   row["depth_fresh"]=False
+   row["market_data_entry_eligible"]=False
+   row["entry_eligible"]=False
+   row["entry_rejection_reasons"]=list(dict.fromkeys(
+    list(row.get("entry_rejection_reasons",[]))+["FYERS_DEPTH_NOT_CHECKED_ON_DASHBOARD"]
+   ))
+  quality=quality_report(rows)
+  quality.update({
+   "display_mode":"FYERS_QUOTES_PLUS_ROTATING_DEPTH",
+   "depth_checked_symbols":0,
+   "depth_valid_symbols":0,
+   "depth_stale_symbols":0,
+   "depth_unavailable_symbols":0,
+   "depth_pending_symbols":len(rows),
+   "depth_batch_size":1,
+   "depth_checked_in_this_refresh":[],
+   "entry_authorized":False,
+   "reason":"FYERS Quotes snapshot plus independent rotating genuine L2 checks. Unchecked symbols remain unverified; dashboard never grants entry authorization."
+  })
+  return rows,quality
+ except (MarketDataUnavailable,ValueError) as exc:
+  return [],quality_report([])|{"display_mode":"FYERS_QUOTES_PLUS_ROTATING_DEPTH","depth_checked_symbols":0,"depth_valid_symbols":0,"depth_stale_symbols":0,"depth_unavailable_symbols":0,"depth_pending_symbols":0,"entry_authorized":False,"reason":str(exc)}
+
+def _next_dashboard_depth_symbol():
+ """Return one fair round-robin symbol, enforcing a process-wide 7s cadence."""
+ global _DASHBOARD_DEPTH_CURSOR,_DASHBOARD_DEPTH_LAST_REQUEST
+ symbols=list(WATCHLIST.values())
+ if not symbols:
+  return None,0.0
+ with _DASHBOARD_DEPTH_LOCK:
+  now=__import__("time").monotonic()
+  wait=max(0.0,_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS-(now-_DASHBOARD_DEPTH_LAST_REQUEST))
+  if wait>0:
+   return None,round(wait,2)
+  symbol=symbols[_DASHBOARD_DEPTH_CURSOR%len(symbols)]
+  _DASHBOARD_DEPTH_CURSOR=(_DASHBOARD_DEPTH_CURSOR+1)%len(symbols)
+  _DASHBOARD_DEPTH_LAST_REQUEST=now
+  return symbol,0.0
+
+@router.get('/quotes/depth/next')
+def next_dashboard_depth():
+ """Check one watchlist book per call; never grants entry authorization."""
+ import time
+ from services.fyers_data_socket import quote_snapshot
+ if _scanner_priority_active():
+  return {"status":"THROTTLED","retry_after_seconds":10,
+          "reason":"SCANNER_REST_PRIORITY","entry_authorized":False,"item":None}
+ symbol,retry_after=_next_dashboard_depth_symbol()
+ if symbol is None:
+  return {"status":"THROTTLED","retry_after_seconds":retry_after,
+          "entry_authorized":False,"item":None}
+ try:
+  depth=fetch_live_depth(symbol)
+  tick=quote_snapshot(symbol)
+  if tick:
+   quote={
+    "symbol":display_symbol(symbol),"fyers_symbol":symbol,
+    "bid":tick.get("bid"),"ask":tick.get("ask"),"ltp":tick.get("ltp"),
+    "volume":tick.get("volume"),"timestamp":tick.get("last_trade_timestamp"),
+    "last_trade_timestamp":tick.get("last_trade_timestamp"),
+    "snapshot_received_at":tick.get("received_at"),
+    "response_received_at":tick.get("received_at"),
+    "source":"FYERS_DATA_SOCKET"
+   }
+   item=attach_market_depth(quote,depth)
+  else:
+   bid=float(depth["bid"]);ask=float(depth["ask"])
+   item={
+    "symbol":display_symbol(symbol),"fyers_symbol":symbol,
+    "bid":bid,"ask":ask,"ltp":depth.get("ltp"),
+    "volume":depth.get("volume"),
+    "spread_pct":round((ask-bid)/((ask+bid)/2)*100,4) if ask>bid else None,
+    "last_trade_timestamp":depth.get("last_trade_timestamp"),
+    "last_trade_age_seconds":depth.get("last_trade_age_seconds"),
+    "depth_source":"FYERS_DEPTH","source":"FYERS_DEPTH",
+    "depth_valid":True,"depth_fresh":bool(depth.get("last_trade_fresh")),
+    "quote_valid":False,"quote_fresh":False,
+    "entry_rejection_reasons":["FRESH_SOCKET_QUOTE_UNAVAILABLE"],
+   }
+  item.update({
+   "depth_status":"VALID" if item.get("depth_valid") and item.get("depth_fresh") else "STALE",
+   "depth_error":None,
+   "entry_eligible":False,"market_data_entry_eligible":False,
+   "entry_rejection_reasons":list(dict.fromkeys(
+    list(item.get("entry_rejection_reasons",[]))+["DASHBOARD_ENTRY_AUTHORIZATION_NOT_GRANTED"]
+   )),
+   "depth_checked_at":datetime.now(timezone.utc).isoformat(),
+  })
+  return {"status":"CHECKED","item":item,"next_check_seconds":_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS,
+          "entry_authorized":False}
+ except (MarketDataUnavailable,ValueError,KeyError,TypeError) as exc:
+  return {"status":"UNAVAILABLE","item":{
+   "symbol":display_symbol(symbol),"fyers_symbol":symbol,
+   "depth_status":"UNAVAILABLE","depth_valid":False,"depth_fresh":False,
+   "depth_error":str(exc),"entry_eligible":False,
+   "entry_rejection_reasons":["FYERS_DEPTH_VALIDATION_FAILED"],
+  },"next_check_seconds":_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS,
+   "entry_authorized":False}
+
+@router.get('/dashboard')
+def dashboard():
+ quotes,data_quality=_dashboard_quote_snapshot()
+ intelligence=market_intelligence_snapshot()
+ regime=intelligence.get("regime",{"regime":"UNKNOWN","entries_allowed":False,"reason":"MARKET_INTELLIGENCE_UNAVAILABLE"})
+ return {'mode':'LOCAL_DEV_ONLY / PAPER','live_orders_enabled':False,'quotes':quotes,'data_quality':data_quality,'positions':positions(),'performance':paper_performance(),'regime':regime,'market_session':intelligence.get("market_session"),'market_intelligence_source':intelligence.get("source"),'entry_authorized':False,'health':system_health(quotes),'journal':verify_chain(),'config_hash':canonical_hash(DEFAULT_PARAMETERS)}
+
+@router.get('/paper/monitor')
+def paper_trade_monitor():
+ now=datetime.now(timezone.utc)
+ opened=[p for p in positions() if p['status']=='OPEN']
+ valid_symbols=[]
+ for p in opened:
+  try: valid_symbols.append(p['symbol'])
+  except Exception: pass
+ quote_map={}
+ unavailable=[]
+ if opened:
+  try:
+   for q in fetch_live_quotes(valid_symbols):
+    try:
+     depth=fetch_live_depth(q['fyers_symbol'])
+     q=attach_market_depth(q,depth)
+     quote_map[q['symbol']]=q
+    except (MarketDataUnavailable,ValueError) as exc:
+     unavailable.append({"symbol":q.get("symbol"),"reason":"FYERS_DEPTH_UNAVAILABLE: "+str(exc)})
+  except (MarketDataUnavailable,ValueError) as exc:
+   unavailable=[{"position_id":p["position_id"],"symbol":p["symbol"],"reason":str(exc)} for p in opened]
+ # The chart is sourced independently from the single read-only FYERS socket.
+ # It remains visible when a separate quote/depth refresh is unavailable.
+ from services.fyers_data_socket import candle_snapshot, snapshot as socket_snapshot
+ stream_state=socket_snapshot()
+ stream_connected=bool(stream_state.get("connected") and not stream_state.get("recovery_required"))
+ management_actions=[]
+ opened=[p for p in positions() if p['status']=='OPEN']
+ result=[]
+ for p in opened:
+  symbol=p['symbol']
+  try:
+   fyers_symbol=canonical_symbol(symbol)
+   candles=candle_snapshot(fyers_symbol,1,completed_only=False)[-120:]
+  except (ValueError,TypeError):
+   fyers_symbol=None
+   candles=[]
+  health=(stream_state.get("symbol_health") or {}).get(fyers_symbol or "",{})
+  chart_status=("LIVE" if stream_connected and health.get("quote_fresh") else
+                "STALE" if candles else
+                "RECOVERING" if stream_state.get("recovery_required") else "WAITING")
+  chart_payload=[{
+   "timestamp":int(bar["timestamp"]),
+   "open":float(bar["open"]),"high":float(bar["high"]),
+   "low":float(bar["low"]),"close":float(bar["close"]),
+   "volume":float(bar.get("volume") or 0),
+   "complete":bool(bar.get("complete")),
+   "volume_baseline_valid":bool(bar.get("volume_baseline_valid")),
+  } for bar in candles]
+  q=quote_map.get(symbol)
+  if not q or not q.get('quote_valid'):
+   unavailable.append({"position_id":p["position_id"],"symbol":symbol,
+                       "reason":"No valid two-sided FYERS quote for current mark; candle feed is reported separately."})
+   result.append({**p,"current_price":None,"quote_source":"UNAVAILABLE",
+    "unrealized_gross_pnl":None,"estimated_exit_costs":None,"unrealized_net_pnl":None,
+    "target_progress_pct":0,"distance_to_stop_pct":None,"distance_to_target_pct":None,
+    "time_open":"—","chart_candles":chart_payload,"chart_interval":"1m",
+    "chart_source":"FYERS_WEBSOCKET","chart_status":chart_status,
+    "chart_last_tick_age_seconds":health.get("last_trade_age_seconds")})
+   continue
+  side=p['side']; qty=int(p['quantity']); entry=Decimal(str(p['entry_price']))
+  mark=Decimal(str(q['bid'] if side=='LONG' else q['ask']))
+  gross=(mark-entry)*qty if side=='LONG' else (entry-mark)*qty
+  costs=(entry+mark)*qty*Decimal('0.0005')+Decimal('40')
+  risk=abs(entry-Decimal(str(p.get('initial_stop_loss') or p['stop_loss'])))
+  move=(mark-entry) if side=='LONG' else (entry-mark)
+  progress=float(move/risk*Decimal('100')) if risk else 0.0
+  stop_dist=abs(mark-Decimal(str(p['stop_loss'])))/mark*Decimal('100') if mark else Decimal('0')
+  target_dist=abs(Decimal(str(p['target_price']))-mark)/mark*Decimal('100') if mark else Decimal('0')
+  try: opened_at=parse_utc_datetime(p['opened_at']); elapsed=max(0,int((now-opened_at).total_seconds()))
+  except (TypeError,ValueError): elapsed=0
+  hours,rem=divmod(elapsed,3600); mins=rem//60
+  result.append({**p,'current_price':str(mark),'quote_source':'FYERS',
+   'unrealized_gross_pnl':str(gross),'estimated_exit_costs':str(costs),
+   'unrealized_net_pnl':str(gross-costs),'target_progress_pct':round(progress,2),
+   'distance_to_stop_pct':round(float(stop_dist),3),
+   'distance_to_target_pct':round(float(target_dist),3),
+   'time_open':(str(hours)+'h ' if hours else '')+str(mins)+'m',
+   'chart_candles':chart_payload,'chart_interval':'1m',
+   'chart_source':'FYERS_WEBSOCKET','chart_status':chart_status,
+   'chart_last_tick_age_seconds':health.get("last_trade_age_seconds")})
+ source='FYERS' if get_fyers_client() is not None else 'DISCONNECTED'
+ return {'source':source,'data_access':'READ_ONLY','refresh_interval_seconds':5,
+         'positions':result,'unavailable_positions':unavailable,
+         'management_actions':management_actions,
+         'chart_feed':{'source':'FYERS_WEBSOCKET','interval':'1m',
+          'connected':stream_connected,'recovery_required':bool(stream_state.get("recovery_required")),
+          'live_orders_enabled':False}}
+ 
+@router.get('/paper/candles')
+def paper_candle_monitor():
+ """Return cached FYERS WebSocket candles without making any REST requests."""
+ from services.fyers_data_socket import candle_snapshot, snapshot as socket_snapshot
+ state=socket_snapshot()
+ connected=bool(state.get("connected") and not state.get("recovery_required"))
+ rows={}
+ for p in positions():
+  if p.get("status")!="OPEN":
+   continue
+  try:
+   symbol=canonical_symbol(p["symbol"])
+   candles=candle_snapshot(symbol,1,completed_only=False)[-120:]
+  except (KeyError,TypeError,ValueError):
+   symbol=None
+   candles=[]
+  health=(state.get("symbol_health") or {}).get(symbol or "",{})
+  rows[p["position_id"]]={
+   "position":{key:p.get(key) for key in (
+    "position_id","symbol","side","quantity","entry_price","stop_loss",
+    "initial_stop_loss","target_price","status","opened_at"
+   )},
+   "candles":[{
+    "timestamp":int(bar["timestamp"]),
+    "open":float(bar["open"]),"high":float(bar["high"]),
+    "low":float(bar["low"]),"close":float(bar["close"]),
+    "volume":float(bar.get("volume") or 0),
+    "complete":bool(bar.get("complete")),
+    "volume_baseline_valid":bool(bar.get("volume_baseline_valid")),
+   } for bar in candles],
+   "status":"LIVE" if connected and health.get("quote_fresh") else
+            "STALE" if candles else
+            "RECOVERING" if state.get("recovery_required") else "WAITING",
+   "last_tick_age_seconds":health.get("last_trade_age_seconds"),
+  }
+ return {"source":"FYERS_WEBSOCKET","interval":"1m","data_access":"LOCAL_SOCKET_CACHE",
+         "connected":connected,"live_orders_enabled":False,"positions":rows}
+
+
+@router.get('/analytics')
+def strategy_analytics():
+    """Explain realized outcomes using persisted strategy-entry and exit journal events."""
+    from collections import defaultdict
+    with connect() as db:
+        trades=[dict(r) for r in db.execute("SELECT * FROM positions WHERE status='CLOSED' ORDER BY closed_at")]
+        events=[dict(r) for r in db.execute("SELECT event_type,payload,created_at FROM journal WHERE event_type IN ('STRATEGY_PAPER_ENTRY','PAPER_POSITION_CLOSED','STRATEGY_SCAN_DECISION','STRATEGY_SCAN_SUMMARY') ORDER BY seq")]
+    entry_by_id={};exit_by_id={};decisions=[]
+    for ev in events:
+        try: payload=json.loads(ev["payload"])
+        except (TypeError,ValueError): continue
+        pid=payload.get("position_id")
+        if ev["event_type"]=="STRATEGY_PAPER_ENTRY" and pid: entry_by_id[pid]=payload
+        elif ev["event_type"]=="PAPER_POSITION_CLOSED" and pid: exit_by_id[pid]=payload
+        elif ev["event_type"] in {"STRATEGY_SCAN_DECISION","STRATEGY_SCAN_SUMMARY"}:
+            payload.setdefault("created_at",ev.get("created_at"))
+            decisions.append(payload)
+    enriched=[]
+    for t in trades:
+        entry=entry_by_id.get(t["position_id"],{});exit_event=exit_by_id.get(t["position_id"],{})
+        try: pnl=float(t.get("net_pnl") or 0)
+        except (TypeError,ValueError): pnl=0.0
+        trade_row={"position_id":t["position_id"],"symbol":t["symbol"],"side":t["side"],
+          "net_pnl":pnl,"outcome":"WIN" if pnl>0 else "LOSS" if pnl<0 else "BREAKEVEN",
+          "exit_reason":exit_event.get("reason","UNKNOWN_OR_LEGACY"),
+          "strategy_managed":bool(t.get("strategy_managed")),
+          "opened_at":t.get("opened_at"),"closed_at":t.get("closed_at"),
+          "score":float(entry.get("score") or 0) if entry else None,
+          "module_scores":entry.get("module_scores",{}),"indicators":entry.get("indicators",{})}
+        trade_row["trade_class"]="TEST/DEMO" if is_test_or_demo_trade(trade_row) else ("STRATEGY" if is_strategy_analytics_trade(trade_row) else "MANUAL / LEGACY")
+        enriched.append(trade_row)
+    strategy_trades=[t for t in enriched if is_strategy_analytics_trade(t)]
+    excluded_trades=[t for t in enriched if not is_strategy_analytics_trade(t)]
+    modules=defaultdict(lambda:{"samples":0,"wins":0,"losses":0,"score_sum":0.0,"win_score_sum":0.0,"loss_score_sum":0.0})
+    for t in strategy_trades:
+        for name,value in t["module_scores"].items():
+            try: v=float(value)
+            except (TypeError,ValueError): continue
+            m=modules[name];m["samples"]+=1;m["score_sum"]+=v
+            if t["outcome"]=="WIN":m["wins"]+=1;m["win_score_sum"]+=v
+            elif t["outcome"]=="LOSS":m["losses"]+=1;m["loss_score_sum"]+=v
+    module_rows=[]
+    for name,m in sorted(modules.items()):
+        module_rows.append({"module":name,"samples":m["samples"],"wins":m["wins"],"losses":m["losses"],
+          "average_score":round(m["score_sum"]/m["samples"],2) if m["samples"] else 0,
+          "average_score_winners":round(m["win_score_sum"]/m["wins"],2) if m["wins"] else None,
+          "average_score_losers":round(m["loss_score_sum"]/m["losses"],2) if m["losses"] else None,
+          "win_rate":round(m["wins"]/(m["wins"]+m["losses"])*100,2) if m["wins"]+m["losses"] else None})
+    def group_stats(key):
+        groups=defaultdict(lambda:{"trades":0,"wins":0,"losses":0,"net_pnl":0.0})
+        for t in strategy_trades:
+            g=groups[str(t.get(key) or "UNKNOWN")];g["trades"]+=1;g["net_pnl"]+=t["net_pnl"]
+            if t["outcome"]=="WIN":g["wins"]+=1
+            if t["outcome"]=="LOSS":g["losses"]+=1
+        return [{"name":k,**v,"win_rate":round(v["wins"]/(v["wins"]+v["losses"])*100,2) if v["wins"]+v["losses"] else 0} for k,v in sorted(groups.items())]
+    winners=[t for t in strategy_trades if t["outcome"]=="WIN"];losers=[t for t in strategy_trades if t["outcome"]=="LOSS"]
+    gross_wins=sum(t["net_pnl"] for t in winners);gross_losses=abs(sum(t["net_pnl"] for t in losers))
+    net_total=sum(t["net_pnl"] for t in strategy_trades)
+    return {"trade_count":len(strategy_trades),"audit_trade_count":len(enriched),"excluded_trade_count":len(excluded_trades),"realized_net_pnl":round(net_total,2),
+      "expectancy_per_trade":round(net_total/len(strategy_trades),2) if strategy_trades else 0,
+      "profit_factor":round(gross_wins/gross_losses,3) if gross_losses else (None if not gross_wins else "INF"),
+      "average_win":round(gross_wins/len(winners),2) if winners else 0,
+      "average_loss":round(-gross_losses/len(losers),2) if losers else 0,
+      "attributed_trade_count":len(strategy_trades),
+      "unattributed_trade_count":len(excluded_trades),
+      "outcomes":{"wins":len(winners),"losses":len(losers),"breakeven":len(strategy_trades)-len(winners)-len(losers)},
+      "modules":module_rows,"by_symbol":group_stats("symbol"),"by_direction":group_stats("side"),
+      "by_exit_reason":group_stats("exit_reason"),"trades":strategy_trades[-100:],"excluded_trades":excluded_trades[-100:],"scan_decisions":decisions[-100:],
+      "interpretation":"Strategy metrics include only strategy-managed trades with persisted module-score evidence. Manual, legacy, and TEST/DEMO trades are excluded from these metrics but retained in the audit history. Module averages are descriptive associations, not proof of causation."}
+
+@router.get('/paper/performance')
+def paper_performance_summary():return paper_performance()
+@router.get('/quotes')
+def quotes():
+ rows,quality=_quotes_or_empty()
+ return {'source':quality['source'],'items':rows,'data_quality':quality}
+
+@router.get('/quotes/socket')
+def socket_quotes():
+    """Serve fresh FYERS WebSocket ticks for display without spending REST quota."""
+    import time
+    from services.fyers_data_socket import quote_snapshot, depth_snapshot, snapshot as socket_snapshot
+
+    stream = socket_snapshot()
+    items = []
+    now = time.time()
+    if stream.get("connected") and not stream.get("recovery_required"):
+        for name, fyers_symbol in WATCHLIST.items():
+            # Return the latest observed tick for every subscribed symbol,
+            # even when old, so the UI can retain a genuine last price and
+            # independently label whether that symbol is currently fresh.
+            quote = quote_snapshot(fyers_symbol, max_age_seconds=86400.0)
+            if not quote:
+                items.append({
+                    "symbol": name, "fyers_symbol": fyers_symbol,
+                    "ltp": None, "socket_fresh": False,
+                    "socket_age_seconds": None, "source": "FYERS_DATA_SOCKET",
+                })
+                continue
+            received_at = float(quote.get("received_at") or now)
+            age = max(0.0, now - received_at)
+            depth = depth_snapshot(fyers_symbol, max_age_seconds=30.0)
+            bids = (depth or {}).get("bids") or []
+            asks = (depth or {}).get("asks") or []
+            depth_valid = bool(depth and depth.get("valid") and bids and asks)
+            depth_checked_at = (
+                datetime.fromtimestamp(depth["received_at"], timezone.utc).isoformat()
+                if depth else None
+            )
+            items.append({
+                "symbol": name,
+                "fyers_symbol": fyers_symbol,
+                "ltp": quote.get("ltp"),
+                # FYERS SymbolUpdate best bid/ask are Level-1 only. They are
+                # exposed for display, never represented as five-level depth.
+                "bid": (depth or {}).get("bid") if depth_valid else quote.get("bid"),
+                "ask": (depth or {}).get("ask") if depth_valid else quote.get("ask"),
+                "bid_depth_qty": (depth or {}).get("bid_size") if depth_valid else None,
+                "ask_depth_qty": (depth or {}).get("ask_size") if depth_valid else None,
+                "bid_levels": bids if depth_valid else [],
+                "ask_levels": asks if depth_valid else [],
+                "depth_valid": depth_valid,
+                "depth_fresh": depth_valid,
+                "depth_status": "VALID" if depth_valid else "NOT_CHECKED",
+                "depth_checked_at": depth_checked_at,
+                "depth_source": "FYERS_DEPTH_SOCKET" if depth_valid else None,
+                "depth_age_seconds": (depth or {}).get("age_seconds"),
+                "change": quote.get("change"),
+                "change_pct": quote.get("change_pct"),
+                "volume": quote.get("volume"),
+                "open": quote.get("open"),
+                "high": quote.get("high"),
+                "low": quote.get("low"),
+                "previous_close": quote.get("previous_close"),
+                "last_trade_timestamp": quote.get("last_trade_timestamp"),
+                "received_at": received_at,
+                "socket_age_seconds": round(age, 2),
+                "socket_fresh": age <= 15.0,
+                "source": "FYERS_DATA_SOCKET",
+            })
+    return {
+        "source": "FYERS_DATA_SOCKET",
+        "status": stream.get("status"),
+        "connected": bool(stream.get("connected") and not stream.get("recovery_required")),
+        "last_message_at": stream.get("last_message_at"),
+        "fresh_symbols": sum(1 for item in items if item.get("socket_fresh")),
+        "symbols_expected": len(WATCHLIST),
+        "symbols_returned": len(items),
+        "items": items,
+        "live_orders_enabled": False,
+        "entry_authorized": False,
+    }
+
+@router.get('/quotes/stream')
+def socket_quote_stream():
+    """Push coalesced full-watchlist WebSocket snapshots to the browser using SSE."""
+    import json
+    import time
+    from services.fyers_data_socket import snapshot as socket_snapshot
+
+    def events():
+        last_signature = None
+        last_emit = 0.0
+        yield "retry: 1000\n\n"
+        while True:
+            stream_state = socket_snapshot()
+            signature = (
+                stream_state.get("messages_received", 0),
+                stream_state.get("depth_messages_received", 0),
+                stream_state.get("status"),
+                stream_state.get("connected"),
+            )
+            now = time.monotonic()
+            if signature != last_signature and (last_emit == 0.0 or now - last_emit >= 0.15):
+                payload = socket_quotes()
+                yield "data: " + json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n\n"
+                last_signature = signature
+                last_emit = now
+            elif now - last_emit >= 10.0:
+                yield ": keep-alive\n\n"
+                last_emit = now
+            time.sleep(0.05)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+@router.get('/dashboard/gold')
+def gold_dashboard_snapshot():
+    """Read-only operational snapshot for the enhanced control-centre UI."""
+    with connect() as db:
+        position_rows=[dict(r) for r in db.execute(
+            "SELECT position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,closed_at,net_pnl,exit_price FROM positions ORDER BY opened_at DESC LIMIT 250"
+        )]
+        event_rows=[dict(r) for r in db.execute(
+            "SELECT seq,event_type,payload,created_at FROM journal ORDER BY seq DESC LIMIT 40"
+        )]
+        state_rows={r["key"]:r["value"] for r in db.execute(
+            "SELECT key,value FROM app_state WHERE key IN ('kill_switch')"
+        )}
+    events=[]
+    for row in event_rows:
+        try: payload=json.loads(row.get("payload") or "{}")
+        except (TypeError,ValueError): payload={"payload_unavailable":True}
+        events.append({"seq":row.get("seq"),"event_type":row.get("event_type"),
+            "created_at":row.get("created_at"),"symbol":payload.get("symbol"),
+            "position_id":payload.get("position_id"),"reason":payload.get("reason") or payload.get("message")})
+    open_rows=[p for p in position_rows if p.get("status")=="OPEN"]
+    closed_rows=[p for p in position_rows if p.get("status")=="CLOSED"]
+    from services.risk import daily_paper_stats,active_position_stop_risk
+    from services.paper_performance import paper_performance
+    risk_positions=positions()
+    active_risk,risk_issues=active_position_stop_risk(risk_positions)
+    daily=daily_paper_stats()
+    equity=Decimal(str(paper_performance().get("balance","0")))
+    global_cap=equity*Decimal("0.025")
+    daily_cap=max(Decimal("0"),equity-daily.get("realized_net_pnl",Decimal("0")))*Decimal("0.015")
+    daily_pnl=daily.get("realized_net_pnl",Decimal("0"))
+    risk_snapshot={
+        "equity":str(equity),"active_stop_risk":str(active_risk),
+        "global_active_risk_limit":str(global_cap),
+        "global_risk_remaining":str(max(Decimal("0"),global_cap-active_risk)),
+        "daily_realized_pnl":str(daily_pnl),"daily_loss_limit":str(daily_cap),
+        "daily_loss_remaining":str(max(Decimal("0"),daily_cap+daily_pnl)),
+        "losing_trades_today":daily.get("losing_trades"),
+        "risk_data_status":"INSUFFICIENT_DATA" if risk_issues or not daily.get("journal_available") else "ESTIMATED_FROM_PAPER_LEDGER",
+        "risk_data_issues":risk_issues,
+        "note":"Risk budgets are estimates from the local paper ledger and configured limits; they are not broker margin or live account risk."
+    }
+    return {"mode":"LOCAL_DEV_ONLY / PAPER","live_orders_enabled":False,
+        "kill_switch":"ON" if state_rows.get("kill_switch")=="ON" else "NOT_REPORTED",
+        "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":4},
+        "risk":risk_snapshot,
+        "closed_positions":list(reversed([p for p in closed_rows if not is_test_or_demo_trade(p)])),"recent_events":list(reversed(events)),
+        "event_count_returned":len(events),"event_history_truncated":len(events)>=40,
+        "source":"LOCAL_SQLITE_LEDGER_AND_HASH_CHAIN_JOURNAL"}
+
+@router.get('/health')
+def health():return system_health()
+@router.get('/data-quality')
+def data_quality():
+ rows,quality=_quotes_or_empty()
+ return quality
+@router.get('/release-gates')
+def release_gates():return {'status':'NOT_APPROVED','gates':gates()}
+@router.get('/experiments')
+def experiments():return list_experiments()
+@router.post('/experiments')
+def create_experiment(req:Experiment):
+ try:return register_experiment(req.hypothesis,req.parameters,req.development_period,req.experiment_count)
+ except Exception as e:raise HTTPException(400,str(e))
+@router.post('/paper/positions')
+def create_position(req:Trade):
+ side=req.side.upper()
+ if side not in {'LONG','SHORT'}:raise HTTPException(400,'side must be LONG or SHORT')
+ try:
+  symbol=canonical_symbol(req.symbol)
+  q=next((x for x in fetch_live_quotes([symbol]) if x['fyers_symbol']==symbol),None)
+  if q:q=attach_market_depth(q,fetch_live_depth(symbol))
+ except (MarketDataUnavailable,ValueError) as exc:
+  raise HTTPException(503,str(exc))
+ if not q or not q.get('entry_eligible'):
+  reasons=(q or {}).get('entry_rejection_reasons',[])
+  raise HTTPException(409,{'message':'FYERS quote failed entry-quality validation. Paper entry blocked.','reasons':reasons})
+ entry=q['ask'] if side=='LONG' else q['bid']
+ current_positions=positions()
+ from services.portfolio_observations import (current_5m_bar_observation,
+     build_portfolio_liquidity_book,build_pairwise_correlation_matrix)
+ active_bar=current_5m_bar_observation(symbol)
+ liquidity_book=build_portfolio_liquidity_book(current_positions,{"symbol":q["symbol"],
+     "side":side,"quantity":req.quantity,"quote":q,"active_bar":active_bar})
+ correlation_matrix=build_pairwise_correlation_matrix(
+     [p["symbol"] for p in current_positions if p["status"]=="OPEN"]+[q["symbol"]])
+ observed_spread_bps=str(Decimal(str(q["spread_pct"]))*Decimal("100"))
+ risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,current_positions,target_price=req.target_price,
+     side=side,symbol=q["symbol"],sector=SECTOR_MAP.get(q["symbol"]),
+     liquidity_positions=liquidity_book,observed_spread_bps=observed_spread_bps,
+     correlation_matrix=correlation_matrix)
+ if not risk['approved']:raise HTTPException(409,{'message':'Risk approval rejected','risk':risk})
+ if req.strategy_managed:
+  raise HTTPException(400,'Strategy-managed entries must originate from the governed strategy scanner.')
+ master=load_instrument_tick_sizes()
+ symbol_key=display_symbol(symbol)
+ if not master.get("valid") or symbol_key not in master.get("tick_sizes",{}):
+  raise HTTPException(409,{'message':'A valid reviewed FYERS instrument master entry is required.','instrument_master':master})
+ from services.entry_authority import authorize_paper_entry
+ from core.spec_controls import is_tick_aligned
+ authority=authorize_paper_entry(quote=q,risk_model_status="INSUFFICIENT_DATA",
+     phase="PHASE_1_VALIDATION",instrument_valid=True,candles_complete=False,
+     entry_kind="MANUAL",candles_required=False)
+ if not authority["authorized"]:
+  raise HTTPException(409,{'message':'Central paper-entry authority blocked the entry','authority':authority})
+ tick=master["tick_sizes"][symbol_key]
+ try:
+  for field,value in (("entry",entry),("stop_loss",req.stop_loss),("target_price",req.target_price)):
+   if not is_tick_aligned(str(value),tick):raise ValueError(f"{field} is not aligned to tick size {tick}")
+ except ValueError as exc:raise HTTPException(400,str(exc))
+ session_date=authority["gates"]["exchange_session"]["session_date"]
+ session_key=f"paper_entry:{session_date}:{symbol_key}"
+ try:return open_position(q['symbol'],side,req.quantity,str(q['bid']),str(q['ask']),req.stop_loss,req.target_price,
+     strategy_managed=False,session_key=session_key,tick_size=tick,
+     quote_snapshot=q,require_market_session=True)
+ except Exception as e:raise HTTPException(400,str(e))
+@router.post('/paper/positions/{pid}/close')
+def close_trade(pid:str):
+ p=next((x for x in positions() if x['position_id']==pid and x['status']=='OPEN'),None)
+ if not p:raise HTTPException(404,'Open position not found')
+ try:
+  symbol=canonical_symbol(p['symbol'])
+  q=next((x for x in fetch_live_quotes([symbol]) if x['fyers_symbol']==symbol),None)
+  if q:q=attach_market_depth(q,fetch_live_depth(symbol))
+ except (MarketDataUnavailable,ValueError) as exc:
+  raise HTTPException(503,str(exc))
+ if not q or not q.get('quote_valid'):raise HTTPException(409,'A valid live FYERS bid and ask are required to close this paper position.')
+ try:return close_position(pid,str(q['bid']),str(q['ask']),quote_snapshot=q)
+ except Exception as e:raise HTTPException(400,str(e))
+@router.post('/kill-switch')
+def kill():
+ with connect() as db:
+  db.execute("BEGIN IMMEDIATE")
+  try:
+   activate(db,level="ACCOUNT_FREEZE",actor="LOCAL_OPERATOR",reason="Dashboard operator kill switch")
+   db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES('kill_switch','ON')")
+   append_event_in_transaction(db,"OPERATOR_KILL_SWITCH",{"scope":"ACCOUNT_FREEZE","mode":"LOCAL_PAPER_APP"})
+   db.execute("COMMIT")
+  except Exception:
+   db.execute("ROLLBACK")
+   raise
+ return {'kill_switch':'ON','hierarchical_level':'ACCOUNT_FREEZE','entries_authorized':False}
+@router.get('/reports/trades.csv')
+def csv_report():
+ with connect() as db:rows=db.execute('SELECT * FROM positions ORDER BY opened_at').fetchall()
+ out=io.StringIO()
+ if rows:w=csv.DictWriter(out,fieldnames=rows[0].keys());w.writeheader();w.writerows([dict(x) for x in rows])
+ return PlainTextResponse(out.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=tradingpartner_trades.csv'})
+@router.get('/reports/audit.json')
+def audit_report():
+ with connect() as db:data={k:[dict(x) for x in db.execute('SELECT * FROM '+t)] for k,t in {'positions':'positions','experiments':'experiments','journal':'journal'}.items()}
+ return Response(json.dumps({'mode':'PAPER_ONLY',**data},indent=2),media_type='application/json',headers={'Content-Disposition':'attachment; filename=tradingpartner_audit.json'})

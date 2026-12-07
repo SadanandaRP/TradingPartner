@@ -1,0 +1,296 @@
+"""Read-only FYERS historical candle adapter; returns only broker-provided candles."""
+from __future__ import annotations
+from datetime import date,datetime,timedelta,timezone
+from decimal import Decimal,InvalidOperation
+from zoneinfo import ZoneInfo
+import threading,time,json,re
+from pathlib import Path
+from services.fyers_connection import get_fyers_client
+from services.market_data import (MarketDataUnavailable, canonical_symbol,
+    assert_fyers_rest_available, record_fyers_rate_limit, _wait_for_depth_rate_slot)
+from core.time_utils import normalize_epoch_seconds,epoch_ist_date
+
+_CACHE={}
+_CACHE_LOCK=threading.RLock()
+_CACHE_KEY_LOCKS={}
+_HISTORY_DIAGNOSTICS={}
+_DAILY_DISK_CACHE_DIR=Path("data")/"fyers_history_cache"
+
+def _daily_cache_path(key):
+    symbol,resolution,days,end_iso=key
+    safe=re.sub(r"[^A-Z0-9_-]+","_",symbol)
+    return _DAILY_DISK_CACHE_DIR/f"{safe}_{resolution}_{days}_{end_iso}.json"
+
+def _read_daily_disk_cache(key,start,end):
+    if key[1] not in {"5","15","D"} or key[3] != datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat():
+        return None
+    path=_daily_cache_path(key)
+    try:
+        payload=json.loads(path.read_text(encoding="utf-8"))
+        if payload.get("key") != list(key) or payload.get("saved_date") != key[3]:
+            return None
+        rows=payload.get("candles")
+        if not isinstance(rows,list) or not rows:
+            return None
+        clean=[]
+        for row in rows:
+            if not isinstance(row,dict):
+                return None
+            epoch=normalize_epoch_seconds(row.get("timestamp"))
+            if epoch>datetime.now(timezone.utc).timestamp():
+                return None
+            candle_day=epoch_ist_date(epoch)
+            interval_seconds={"5":300,"15":900,"D":None}[key[1]]
+            if interval_seconds and epoch%interval_seconds!=0:
+                return None
+            if candle_day<start or candle_day>end:
+                return None
+            values=[Decimal(str(row.get(k))) for k in ("open","high","low","close","volume")]
+            op,hi,lo,cl,vol=values
+            if not all(v.is_finite() for v in values) or min(op,hi,lo,cl)<=0 or vol<0:
+                return None
+            if hi<max(op,cl,lo) or lo>min(op,cl,hi):
+                return None
+            clean.append({"timestamp":epoch,"open":str(op),"high":str(hi),"low":str(lo),"close":str(cl),"volume":str(vol)})
+        clean.sort(key=lambda x:x["timestamp"])
+        if len(clean)!=len(rows) or len({x["timestamp"] for x in clean})!=len(clean):
+            return None
+        return clean
+    except (OSError,ValueError,TypeError,KeyError,InvalidOperation,json.JSONDecodeError):
+        return None
+
+def _write_daily_disk_cache(key,candles):
+    if key[1] not in {"5","15","D"} or key[3] != datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat():
+        return
+    path=_daily_cache_path(key)
+    try:
+        path.parent.mkdir(parents=True,exist_ok=True)
+        payload={"key":list(key),"saved_date":key[3],"candles":candles}
+        temporary=path.with_suffix(path.suffix+".tmp")
+        temporary.write_text(json.dumps(payload,separators=(",",":")),encoding="utf-8")
+        temporary.replace(path)
+    except OSError:
+        # Disk caching is an optimization; validated live provider data remains usable.
+        return
+# Intraday candles must refresh inside the scanner freshness windows.
+# The old 8-hour TTL froze the first 5m/15m response for the rest of the
+# session, so the strategy later rejected it as stale even while FYERS was live.
+# These TTLs also bound REST usage: the automatic scanner runs every 5 minutes.
+# Provider history is the stable completed-session base. Live completed socket
+# candles are overlaid separately and their freshness is checked independently.
+# Reuse the base for the session instead of re-downloading it every scan.
+_CACHE_TTL={"5":28800,"15":28800,"D":28800}
+
+def history_diagnostics(symbol: str, resolution: str, days: int, end_date: date | None = None):
+    """Return diagnostics for the exact requested history range, if captured."""
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    end = end_date or today
+    key = (canonical_symbol(symbol), resolution, days, end.isoformat())
+    with _CACHE_LOCK:
+        value = _HISTORY_DIAGNOSTICS.get(key)
+        return dict(value) if value is not None else {
+            "source": "CACHE_OR_PROVIDER_DIAGNOSTICS_UNAVAILABLE",
+            "duplicate_rows_collapsed": None,
+        }
+
+
+def _cached_history(key, start, end, ttl):
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        cached = _CACHE.get(key)
+        if cached and now - cached[0] < ttl:
+            return [dict(row) for row in cached[1]]
+    disk_cached = _read_daily_disk_cache(key, start, end)
+    if disk_cached is not None:
+        with _CACHE_LOCK:
+            _HISTORY_DIAGNOSTICS.setdefault(key, {
+                "source": "DISK_CACHE",
+                "duplicate_rows_collapsed": None,
+            })
+        with _CACHE_LOCK:
+            _CACHE[key] = (now, disk_cached)
+        return [dict(row) for row in disk_cached]
+    return None
+
+
+def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None,
+                  *, use_cache: bool=True, budget_wait_seconds: float|None=None,
+                  cache_ttl_seconds: float|None=None):
+    if resolution not in {"5","15","D"}:raise ValueError("resolution must be 5, 15 or D")
+    if not 1<=days<=365:raise ValueError("days must be 1..365")
+    today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    end=end_date or today
+    if isinstance(end,datetime) or not isinstance(end,date):raise ValueError("end_date must be a date, not a datetime")
+    if end>today:raise ValueError("Historical end_date cannot be in the future")
+    start=end-timedelta(days=days*2)
+    key=(canonical_symbol(symbol),resolution,days,end.isoformat())
+    ttl = _CACHE_TTL[resolution] if cache_ttl_seconds is None else max(0.0, float(cache_ttl_seconds))
+    if use_cache:
+        cached = _cached_history(key, start, end, ttl)
+        if cached is not None:
+            return cached
+
+    # Single-flight per symbol/resolution/range. Scanner, dashboard and audit
+    # callers share one provider request instead of racing and consuming quota.
+    with _CACHE_LOCK:
+        key_lock = _CACHE_KEY_LOCKS.setdefault(key, threading.Lock())
+    with key_lock:
+        if use_cache:
+            cached = _cached_history(key, start, end, ttl)
+            if cached is not None:
+                return cached
+        client=get_fyers_client()
+        if client is None:raise MarketDataUnavailable("FYERS disconnected; historical candles unavailable.")
+        payload={"symbol":key[0],"resolution":resolution,"date_format":"1",
+          "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
+        assert_fyers_rest_available()
+        wait_seconds = budget_wait_seconds
+        if wait_seconds is None:
+            wait_seconds = 65.0 if resolution == "D" else 1.5
+        _wait_for_depth_rate_slot(max_wait_seconds=wait_seconds)
+        try:response=client.history(payload)
+        except Exception as exc:
+            record_fyers_rate_limit({"message": str(exc)})
+            raise MarketDataUnavailable("FYERS historical candle request failed.") from exc
+        if not isinstance(response,dict) or response.get("s")!="ok":
+            record_fyers_rate_limit(response)
+            raise MarketDataUnavailable("FYERS returned no successful historical candle response.")
+        raw_candles=response.get("candles")
+        if not isinstance(raw_candles,list):
+            raise MarketDataUnavailable("FYERS historical response has no candle list.")
+        candles_by_timestamp={}
+        duplicate_rows_collapsed=0
+        interval_seconds={"5":300,"15":900,"D":None}[resolution]
+        for row_index, row in enumerate(raw_candles):
+            if not isinstance(row,list) or len(row)<6:
+                raise MarketDataUnavailable(f"Malformed FYERS candle row for {key[0]} at index {row_index}.")
+            ts,o,h,l,c,v=row[:6]
+            try:
+                epoch=normalize_epoch_seconds(ts)
+                if epoch>datetime.now(timezone.utc).timestamp():
+                    raise ValueError("FUTURE_TIMESTAMP")
+                candle_day=epoch_ist_date(epoch)
+                if candle_day<start or candle_day>end:
+                    raise ValueError("OUTSIDE_REQUESTED_DATE_RANGE")
+                op,hi,lo,cl,vol=(Decimal(str(x)) for x in (o,h,l,c,v))
+            except (ValueError,TypeError,InvalidOperation) as exc:
+                raise MarketDataUnavailable(
+                    f"FYERS candle invalid timestamp or numeric data for {key[0]} row {row_index}: {str(exc)[:80]}"
+                ) from exc
+            if not all(x.is_finite() for x in (op,hi,lo,cl,vol)):
+                raise MarketDataUnavailable(f"FYERS candle non-finite OHLCV for {key[0]} row {row_index} timestamp {epoch}.")
+            if min(op,hi,lo,cl)<=0:
+                reason="NON_POSITIVE_OHLC"
+            elif vol<0:
+                reason="NEGATIVE_VOLUME"
+            elif hi<max(op,cl,lo) or lo>min(op,cl,hi):
+                reason="INCONSISTENT_OHLC"
+            else:
+                reason=None
+            if reason:
+                raise MarketDataUnavailable(
+                    f"FYERS candle OHLCV integrity check failed for {key[0]} row {row_index} "
+                    f"timestamp {epoch}: {reason} (O={op},H={hi},L={lo},C={cl},V={vol})."
+                )
+            if interval_seconds and epoch%interval_seconds!=0:
+                raise MarketDataUnavailable(
+                    f"FYERS intraday candle timestamp misaligned for {key[0]} row {row_index}: {epoch}."
+                )
+            normalized = {"timestamp":epoch,"open":str(op),"high":str(hi),"low":str(lo),"close":str(cl),"volume":str(vol)}
+            existing = candles_by_timestamp.get(epoch)
+            if existing is not None:
+                # FYERS can repeat an identical candle in its history payload. Collapse
+                # exact OHLCV duplicates, but never choose between conflicting bars.
+                existing_values = tuple(Decimal(existing[field]) for field in ("open","high","low","close","volume"))
+                current_values = (op,hi,lo,cl,vol)
+                if existing_values != current_values:
+                    raise MarketDataUnavailable(
+                        f"Conflicting FYERS candle rows share timestamp {epoch} for {key[0]}."
+                    )
+                duplicate_rows_collapsed += 1
+                continue
+            candles_by_timestamp[epoch] = normalized
+        candles = sorted(candles_by_timestamp.values(), key=lambda x:x["timestamp"])
+        if not candles:
+            raise MarketDataUnavailable("FYERS returned no valid historical candles.")
+        with _CACHE_LOCK:
+            _CACHE[key]=(time.monotonic(),candles)
+            _HISTORY_DIAGNOSTICS[key] = {
+                "source": "FYERS_REST",
+                "provider_rows": len(raw_candles),
+                "unique_candles": len(candles),
+                "duplicate_rows_collapsed": duplicate_rows_collapsed,
+            }
+        _write_daily_disk_cache(key,candles)
+        return [dict(x) for x in candles]
+
+def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5):
+    """Return session history with validated local stream bars preferred for today.
+
+    Historical REST candles remain the bootstrap and recovery source. Current
+    session bars are replaced only when the socket is connected, has no
+    unresolved reconnect gap, and the latest local candle has a trustworthy
+    volume baseline. No missing candles are synthesized.
+    """
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    from services.fyers_data_socket import snapshot as socket_snapshot, candle_snapshot
+
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    local_date = moment.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    canonical = str(symbol).upper()
+    # Index context must not reuse an intraday REST snapshot for hours. The
+    # index websocket is not consistently delivering ticks on every account;
+    # refresh the official FYERS index history often enough to keep the
+    # completed-bar freshness gate meaningful. Equity bootstrap history keeps
+    # its longer cache to protect the shared REST quota.
+    is_market_index = canonical in {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}
+    cached_history = fetch_history(
+        symbol, resolution, days, use_cache=True,
+        # Keep intraday scans bounded; daily bootstrap may wait for the shared REST slot.
+        budget_wait_seconds=budget_wait_seconds,
+        cache_ttl_seconds=45.0 if is_market_index and resolution in {"5", "15"} else None,
+    )
+    historical = [row for row in cached_history if epoch_ist_date(row["timestamp"]) < local_date]
+    state = socket_snapshot()
+    if (not state.get("connected") or state.get("recovery_required")
+            or state.get("reconnect_gap_detected")):
+        # A reconnect gap is never bridged with locally aggregated bars.
+        # Use provider history until a clean process/session baseline exists.
+        return cached_history
+    minutes = int(resolution)
+    if minutes not in (5, 15):
+        return cached_history
+    local_bars = candle_snapshot(canonical_symbol(symbol), minutes, completed_only=True)
+    session_bars = [
+        row for row in local_bars
+        if epoch_ist_date(row["timestamp"]) == local_date
+        and row.get("complete")
+        and row.get("volume_baseline_valid")
+        and row.get("ticks", 0) > 0
+    ]
+    if not session_bars:
+        return cached_history
+    latest = session_bars[-1]
+    bar_end = latest["timestamp"] + minutes * 60
+    age = moment.timestamp() - bar_end
+    # Keep the socket-overlay acceptance window aligned with the scanner's
+    # completed-bar freshness gate. A completed 5m candle remains the latest
+    # valid bar until the next 5m candle closes; rejecting it after 60s caused
+    # the adapter to fall back to an 8-hour REST cache for most of that period.
+    # This does not relax the scanner gate: the scanner independently rejects
+    # 5m bars older than 360s and execution still requires fresh quotes/depth.
+    max_age = 360 if minutes == 5 else 960
+    if age < 0 or age > max_age:
+        return cached_history
+    normalized = [
+        {"timestamp": row["timestamp"], "open": str(row["open"]),
+         "high": str(row["high"]), "low": str(row["low"]),
+         "close": str(row["close"]), "volume": str(row["volume"])}
+        for row in session_bars
+    ]
+    merged = historical + normalized
+    merged.sort(key=lambda row: row["timestamp"])
+    return merged

@@ -1,0 +1,364 @@
+"""Chronological, research-only audit for setup patterns between scheduled scans.
+
+This module never opens paper positions. Historical market regime, live spread/depth,
+relative strength, and historical portfolio state are intentionally not inferred.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import json
+from threading import RLock, Thread
+from time import sleep
+from zoneinfo import ZoneInfo
+
+from core.time_utils import epoch_datetime, epoch_ist_date, normalize_epoch_seconds
+from services.fyers_history import fetch_history, fetch_strategy_history
+from services.market_data import MarketDataUnavailable, WATCHLIST
+from services.session_guard import session_policy
+from services.strategy_engine import aggregate_15m, evaluate_setup
+from services.scan_validation import validate_candles
+
+IST = ZoneInfo("Asia/Kolkata")
+_LOCK = RLock()
+_JOB = {"status": "NOT_RUN", "job_id": None, "started_at": None,
+        "completed_at": None, "symbols_total": 0, "symbols_done": 0,
+        "results": [], "potential_setups": [], "failures": [],
+        "scanner_reconciliation": {"status": "NOT_RUN", "scan_cycles_found": 0, "records_found": 0,
+                                   "patterns_compared": 0, "counts_by_status": {}},
+        "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False}
+
+
+def snapshot():
+    with _LOCK:
+        return {**_JOB, "results": list(_JOB["results"]),
+                "potential_setups": list(_JOB["potential_setups"]),
+                "failures": list(_JOB["failures"]),
+                "scanner_reconciliation": dict(_JOB.get("scanner_reconciliation") or {}),
+                "entry_authorized": False, "live_orders_enabled": False}
+
+
+def _daily_context(daily, target_day):
+    completed = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
+    if len(completed) < 20:
+        raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
+    recent = completed[-14:]
+    adr = sum(float(x["high"]) - float(x["low"]) for x in recent) / len(recent)
+    previous = completed[-1]
+    return adr, [float(previous["high"]), float(previous["low"])]
+
+
+def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
+    """Replay every completed current-session 5m close without future bars."""
+    moment = now or datetime.now(timezone.utc)
+    local_day = moment.astimezone(IST).date()
+    daily = sorted((dict(x) for x in daily), key=lambda x: x["timestamp"])
+    m5 = sorted((dict(x) for x in m5
+                 if epoch_ist_date(x["timestamp"]) <= local_day
+                 and epoch_datetime(x["timestamp"]) + timedelta(minutes=5) <= moment),
+                key=lambda x: x["timestamp"])
+    if not validate_candles(daily)["valid"]:
+        raise ValueError("DAILY_CANDLE_INTEGRITY_FAILED")
+    if not validate_candles(m5, interval_seconds=300)["valid"]:
+        raise ValueError("INTRADAY_CANDLE_INTEGRITY_FAILED")
+    available_days = [epoch_ist_date(x["timestamp"]) for x in m5]
+    if local_day not in available_days:
+        raise ValueError("NO_CURRENT_SESSION_5M_CANDLES")
+    # Never silently audit yesterday (or another cached session) as today's missed trades.
+    target_day = local_day
+    daily = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
+    if len(daily) < 20:
+        raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
+    session_rows = [x for x in m5 if epoch_ist_date(x["timestamp"]) == target_day]
+    if not session_rows:
+        raise ValueError("NO_COMPLETED_SESSION_5M_CANDLES")
+    adr_abs, obstacles = _daily_context(daily, target_day)
+    found = []
+    evaluated = 0
+    decision_reasons = {}
+    skipped_reasons = {}
+    for index, candle in enumerate(session_rows):
+        cutoff = normalize_epoch_seconds(candle["timestamp"])
+        prefix = [x for x in m5 if normalize_epoch_seconds(x["timestamp"]) <= cutoff]
+        prefix15 = aggregate_15m(prefix)
+        session_prefix = [x for x in prefix if epoch_ist_date(x["timestamp"]) == target_day]
+        if len(prefix) < 40 or len(prefix15) < 30 or len(session_prefix) < 5:
+            skipped_reasons["INDICATOR_WARMUP_OR_MINIMUM_SESSION_BARS"] = skipped_reasons.get("INDICATOR_WARMUP_OR_MINIMUM_SESSION_BARS", 0) + 1
+            continue
+        if not validate_candles(session_prefix, interval_seconds=300, require_contiguous=True)["valid"]:
+            skipped_reasons["SESSION_CANDLE_GAP_OR_INTEGRITY"] = skipped_reasons.get("SESSION_CANDLE_GAP_OR_INTEGRITY", 0) + 1
+            continue
+        evaluated += 1
+        highs = [float(x["high"]) for x in session_prefix]
+        lows = [float(x["low"]) for x in session_prefix]
+        args = {
+            "tick_size": str(tick_size),
+            "obstacles": obstacles + [max(highs), min(lows)],
+            "adr_abs": str(adr_abs),
+            "day_range": str(max(highs) - min(lows)),
+            "relative_strength": "50",
+            "liquidity": "50",
+            "minimum_score": 75,
+            "session_candles": session_prefix,
+            "time_of_day_rvol": None,
+            "day_open": session_prefix[0]["open"],
+            "spread_pct": ".08",
+        }
+        decision = evaluate_setup(symbol, prefix, prefix15, **args)
+        if decision.get("status") != "SIGNAL":
+            reason = str(decision.get("reason") or decision.get("status") or "UNCLASSIFIED_REJECTION")
+            decision_reasons[reason] = decision_reasons.get(reason, 0) + 1
+            continue
+        close_time = epoch_datetime(candle["timestamp"]) + timedelta(minutes=5)
+        clock = session_policy(close_time)
+        found.append({
+            "symbol": symbol,
+            "side": decision.get("side"),
+            "score": decision.get("score"),
+            "trigger_bar_timestamp": decision.get("trigger_bar_timestamp"),
+            "trigger_bar_close": close_time.astimezone(IST).isoformat(),
+            "entry_reference": decision.get("entry_reference"),
+            "stop_loss": decision.get("stop_loss"),
+            "target_price": decision.get("target_price"),
+            "runway_r": decision.get("runway_r"),
+            "clock_entry_window_open": bool(clock.get("new_entries_allowed_by_clock")),
+            "classification": "CLOCK_ELIGIBLE_PATTERN_ONLY" if clock.get("new_entries_allowed_by_clock")
+                              else "OUTSIDE_ENTRY_WINDOW",
+            "reason": "Historical market regime, live spread/depth, ranking and portfolio risk were not replayed; this is not a confirmed missed paper trade.",
+        })
+    return {"symbol": symbol, "session_date": target_day.isoformat(),
+            "bars_evaluated": evaluated, "session_bars": len(session_rows),
+            "decision_reasons": dict(sorted(decision_reasons.items(), key=lambda item: (-item[1], item[0]))),
+            "skipped_bars": sum(skipped_reasons.values()),
+            "skipped_reasons": dict(sorted(skipped_reasons.items(), key=lambda item: (-item[1], item[0]))),
+            "coverage_status": "EVALUATED" if evaluated else "NO_BARS_EVALUATED",
+            "potential_setup_count": len(found),
+            "potential_setups": found}
+
+
+def reconcile_scanner_pattern(setup, scan_records):
+    """Compare an audit pattern with persisted scanner observations; never infer missing evidence."""
+    symbol = str(setup.get("symbol") or "").upper()
+    try:
+        target = normalize_epoch_seconds(setup.get("trigger_bar_timestamp"))
+    except (TypeError, ValueError, OverflowError):
+        target = None
+    symbol_rows = []
+    for record in scan_records:
+        for outcome in record.get("outcomes") or []:
+            if str(outcome.get("symbol") or "").upper() == symbol:
+                symbol_rows.append((record, outcome))
+    exact, nearby = [], []
+    for record, outcome in symbol_rows:
+        raw = outcome.get("scan_observed_bar_timestamp") or outcome.get("trigger_bar_timestamp")
+        try:
+            observed = normalize_epoch_seconds(raw)
+        except (TypeError, ValueError, OverflowError):
+            observed = None
+        if target is not None and observed is not None:
+            delta = observed - target
+            if delta == 0:
+                exact.append((record, outcome))
+            elif abs(delta) <= 900:
+                nearby.append((abs(delta), record, outcome, delta))
+    if exact:
+        record, outcome = sorted(exact, key=lambda x: x[0].get("scan_completed_at") or "")[-1]
+        status, same_bar, distance = "EXACT_TRIGGER_BAR_DECISION", True, 0
+    elif nearby:
+        _, record, outcome, signed_delta = sorted(nearby, key=lambda x: x[0])[0]
+        status, same_bar, distance = "NEARBY_BAR_ONLY", False, signed_delta
+    else:
+        skipped = [(r, o) for r, o in symbol_rows if str(o.get("status") or "").upper() == "SKIPPED"]
+        trigger_close = None
+        try:
+            trigger_close = datetime.fromisoformat(str(setup.get("trigger_bar_close")))
+        except (TypeError, ValueError):
+            if target is not None:
+                trigger_close = epoch_datetime(target)
+        near_skipped = []
+        if trigger_close is not None:
+            for record, outcome in skipped:
+                raw_time = record.get("scan_started_at") or record.get("scan_completed_at")
+                try:
+                    scan_time = datetime.fromisoformat(str(raw_time))
+                    if abs((scan_time - trigger_close).total_seconds()) <= 600:
+                        near_skipped.append((record, outcome))
+                except (TypeError, ValueError):
+                    continue
+        if near_skipped:
+            record, outcome = sorted(near_skipped, key=lambda x: x[0].get("scan_completed_at") or "")[-1]
+            status = "NOT_SELECTED_FOR_SETUP_EVALUATION"
+        elif symbol_rows:
+            record, outcome = sorted(symbol_rows, key=lambda x: x[0].get("scan_completed_at") or "")[-1]
+            status = "NO_MATCHING_TRIGGER_BAR"
+        else:
+            return {"status": "NO_SYMBOL_SCAN_EVIDENCE" if scan_records else "NO_HISTORICAL_SCAN_RECORDS",
+                    "same_trigger_bar": False, "scanner_status": None,
+                    "scanner_reason": "No persisted per-symbol scanner outcome exists for this session and symbol.",
+                    "evidence_source": "NONE", "scan_started_at": None, "scan_completed_at": None,
+                    "scanner_observed_bar_timestamp": None, "scan_validation_status": None,
+                    "market_regime": None, "distance_seconds": None}
+        same_bar, distance = False, None
+    return {"status": status, "same_trigger_bar": same_bar,
+            "scanner_status": outcome.get("status"),
+            "scanner_reason": outcome.get("reason") or (
+                "Symbol was not selected for setup evaluation in this scan." if status == "NOT_SELECTED_FOR_SETUP_EVALUATION"
+                else "No rejection reason was persisted for this scanner outcome."),
+            "evidence_source": record.get("evidence_source", "STRATEGY_SCAN_CYCLE"),
+            "scan_started_at": record.get("scan_started_at"),
+            "scan_completed_at": record.get("scan_completed_at"),
+            "scanner_observed_bar_timestamp": outcome.get("scan_observed_bar_timestamp") or outcome.get("trigger_bar_timestamp"),
+            "scan_validation_status": record.get("scan_validation_status"),
+            "market_regime": record.get("market_regime"), "distance_seconds": distance}
+
+
+def _load_scanner_records(session_date):
+    """Read journal evidence for the audited NSE date without market-data requests."""
+    from core.database import connect
+    day = datetime.fromisoformat(str(session_date)).date()
+    start = datetime.combine(day, datetime.min.time(), tzinfo=IST).astimezone(timezone.utc).isoformat()
+    end = (datetime.combine(day, datetime.min.time(), tzinfo=IST) + timedelta(days=1)).astimezone(timezone.utc).isoformat()
+    records = []
+    with connect() as db:
+        rows = db.execute(
+            "SELECT event_type, payload, created_at FROM journal "
+            "WHERE event_type IN ('STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION','AUTOMATIC_PAPER_SCAN_SUMMARY') "
+            "AND created_at >= ? AND created_at < ? ORDER BY seq", (start, end)
+        ).fetchall()
+    for row in rows:
+        try:
+            payload = json.loads(row["payload"])
+        except (TypeError, ValueError):
+            continue
+        if row["event_type"] == "STRATEGY_SCAN_CYCLE":
+            records.append({"evidence_source": "STRATEGY_SCAN_CYCLE",
+                "scan_started_at": payload.get("scan_started_at"),
+                "scan_completed_at": payload.get("scan_completed_at") or row["created_at"],
+                "scan_validation_status": payload.get("scan_validation_status"),
+                "market_regime": payload.get("market_regime"), "outcomes": payload.get("outcomes") or []})
+        elif row["event_type"] == "STRATEGY_SCAN_DECISION":
+            records.append({"evidence_source": "LEGACY_STRATEGY_SCAN_DECISION",
+                "scan_started_at": None, "scan_completed_at": row["created_at"],
+                "scan_validation_status": None, "market_regime": payload.get("market_regime"),
+                "outcomes": [payload]})
+        else:
+            # Older automatic-worker summaries prove a scan cycle occurred, but
+            # they did not persist symbol-level outcomes or trigger timestamps.
+            records.append({"evidence_source": "AUTOMATIC_PAPER_SCAN_SUMMARY",
+                "scan_started_at": None, "scan_completed_at": row["created_at"],
+                "scan_validation_status": (payload.get("scan_validation") or {}).get("status"),
+                "market_regime": payload.get("market_regime"),
+                "summary_status": payload.get("scan_status"),
+                "summary_reason": payload.get("reason"),
+                "outcomes": []})
+    return records
+
+
+def _run_job(job_id, symbols):
+    started = datetime.now(IST).isoformat()
+    with _LOCK:
+        _JOB.update({"status": "RUNNING", "job_id": job_id, "started_at": started,
+                     "completed_at": None, "symbols_total": len(symbols),
+                     "symbols_done": 0, "results": [], "potential_setups": [],
+                     "failures": [], "scanner_reconciliation": {"status": "PENDING", "scan_cycles_found": 0,
+                         "records_found": 0, "patterns_compared": 0, "counts_by_status": {}},
+                     "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False})
+    try:
+        from services.scanner import load_instrument_tick_sizes
+        master = load_instrument_tick_sizes()
+        if not master.get("valid"):
+            raise ValueError("INSTRUMENT_MASTER_INVALID")
+    except Exception as exc:
+        with _LOCK:
+            _JOB["status"] = "ERROR"
+            _JOB["failures"] = [{"reason": str(exc)[:220] or "INSTRUMENT_MASTER_UNAVAILABLE"}]
+            _JOB["completed_at"] = datetime.now(IST).isoformat()
+        return
+    for index, symbol in enumerate(symbols):
+        try:
+            if symbol not in master.get("tick_sizes", {}):
+                raise ValueError("INSTRUMENT_TICK_SIZE_MISSING")
+            now = datetime.now(timezone.utc)
+            daily = fetch_history(symbol, "D", 35, budget_wait_seconds=1.5)
+            intraday = fetch_strategy_history(symbol, "5", 20, now=now, budget_wait_seconds=5.5)
+            result = replay_symbol(symbol, daily, intraday, tick_size=master["tick_sizes"][symbol], now=now)
+            with _LOCK:
+                _JOB["results"].append({k: v for k, v in result.items() if k != "potential_setups"})
+                _JOB["potential_setups"].extend(result["potential_setups"])
+        except (MarketDataUnavailable, ValueError, TypeError, KeyError) as exc:
+            with _LOCK:
+                _JOB["failures"].append({"symbol": symbol, "reason": str(exc)[:220]})
+        except Exception as exc:
+            with _LOCK:
+                _JOB["failures"].append({"symbol": symbol, "reason": type(exc).__name__})
+        with _LOCK:
+            _JOB["symbols_done"] = index + 1
+        # Respect FYERS' shared REST quota when cold cache requires history calls.
+        if index < len(symbols) - 1:
+            sleep(5.1)
+    with _LOCK:
+        audit_session_date = (_JOB.get("results") or [{}])[0].get("session_date") or str(_JOB.get("started_at") or "")[:10]
+        current_setups = list(_JOB["potential_setups"])
+    scanner_read_error = None
+    try:
+        scanner_records = _load_scanner_records(audit_session_date) if audit_session_date else []
+    except Exception as exc:
+        scanner_records = []
+        scanner_read_error = type(exc).__name__ + ": " + str(exc)[:180]
+    reconciliation_counts = {}
+    reconciled_setups = []
+    for setup in current_setups:
+        enriched = dict(setup)
+        comparison = reconcile_scanner_pattern(enriched, scanner_records)
+        enriched["scanner_reconciliation"] = comparison
+        reconciliation_counts[comparison["status"]] = reconciliation_counts.get(comparison["status"], 0) + 1
+        reconciled_setups.append(enriched)
+    with _LOCK:
+        _JOB["potential_setups"] = reconciled_setups
+        _JOB["scanner_reconciliation"] = {
+            "scan_cycles_found": sum(1 for x in scanner_records if x.get("evidence_source") == "STRATEGY_SCAN_CYCLE"),
+            "summary_only_cycles": sum(1 for x in scanner_records if x.get("evidence_source") == "AUTOMATIC_PAPER_SCAN_SUMMARY"),
+            "records_found": len(scanner_records), "patterns_compared": len(reconciled_setups),
+            "counts_by_status": reconciliation_counts,
+            "status": ("UNAVAILABLE" if scanner_read_error else
+                       "AVAILABLE" if any(x.get("outcomes") for x in scanner_records) else
+                       "SUMMARY_ONLY" if scanner_records else "NO_HISTORICAL_SCAN_RECORDS"),
+            "read_error": scanner_read_error,
+            "note": ("Scanner journal could not be read: " + scanner_read_error if scanner_read_error else
+                     "Exact trigger-bar matches are distinguished from nearby scans and missing historical evidence. Older automatic summaries contain no per-symbol decisions."),
+        }
+        _JOB["status"] = "COMPLETE" if not _JOB["failures"] else "PARTIAL"
+        _JOB["completed_at"] = datetime.now(IST).isoformat()
+        audit_payload = {
+            "job_id": _JOB["job_id"], "status": _JOB["status"],
+            "symbols_total": _JOB["symbols_total"], "symbols_done": _JOB["symbols_done"],
+            "results": _JOB["results"], "potential_setups": _JOB["potential_setups"],
+            "scanner_reconciliation": _JOB["scanner_reconciliation"],
+            "failures": _JOB["failures"], "entry_authorized": False,
+            "live_orders_enabled": False, "classification": "RESEARCH_PATTERN_ONLY",
+        }
+    try:
+        from core.journal import append_event
+        append_event("MISSED_TRADE_AUDIT_COMPLETED", audit_payload)
+        with _LOCK:
+            _JOB["journal_persisted"] = True
+    except Exception:
+        with _LOCK:
+            _JOB["journal_persisted"] = False
+
+
+def start_audit():
+    with _LOCK:
+        if _JOB.get("status") in {"RUNNING", "QUEUED"}:
+            return snapshot()
+        job_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        _JOB.update({"status": "QUEUED", "job_id": job_id, "started_at": datetime.now(IST).isoformat(),
+                     "completed_at": None, "symbols_total": len(WATCHLIST), "symbols_done": 0,
+                     "results": [], "potential_setups": [], "failures": [],
+                     "scanner_reconciliation": {"status": "PENDING", "scan_cycles_found": 0,
+                         "summary_only_cycles": 0, "records_found": 0, "patterns_compared": 0,
+                         "counts_by_status": {}},
+                     "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False})
+    thread = Thread(target=_run_job, args=(job_id, list(WATCHLIST.keys())),
+                    name="missed-trade-audit", daemon=True)
+    thread.start()
+    return snapshot()

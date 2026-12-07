@@ -148,7 +148,6 @@ def _run():
             slippage_per_share="0",
         )
         regime = regime_breakdown(backtest.get("trades", []))
-        # Research-only sensitivity: production scanner and paper-entry policy stay unchanged.
         strategy_diagnostics = run_strategy_diagnostics(
             candles_by_symbol, baseline_signals, baseline_result=backtest
         )

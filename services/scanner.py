@@ -1,0 +1,300 @@
+"""Fail-closed daily instrument-master and scanner policy primitives.
+
+The caller must supply licensed historical candles and the official session calendar.
+No synthetic candles are generated here.
+"""
+from __future__ import annotations
+import csv
+import io
+import json
+import os
+from datetime import datetime, time
+from pathlib import Path
+import ssl
+from decimal import Decimal
+from urllib.parse import urlparse
+from urllib.request import Request, build_opener, HTTPSHandler, HTTPRedirectHandler
+from core.spec_controls import parse_canonical_decimal
+from core.time_utils import IST
+
+ALLOWED_MASTER_HOST = "public.fyers.in"
+EXPECTED_MASTER_COLUMNS = {
+    "symbol", "exch", "segment", "instrument_type", "tick_size",
+    "min_lot_size", "isin", "company_name",
+}
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("cross-domain or redirected instrument-master URLs are rejected")
+
+def fetch_instrument_master(url: str, *, timeout: float = 10.0) -> bytes:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname != ALLOWED_MASTER_HOST or parsed.port not in (None, 443):
+        raise ValueError("instrument master must use HTTPS on public.fyers.in")
+    if parsed.username or parsed.password:
+        raise ValueError("credentials are not allowed in instrument-master URL")
+    context = ssl.create_default_context()
+    opener = build_opener(HTTPSHandler(context=context), _NoRedirect())
+    request = Request(url, headers={"User-Agent": "TradingPartner-Research/1.0"})
+    with opener.open(request, timeout=timeout) as response:
+        if response.geturl() != url:
+            raise ValueError("redirects are not allowed for instrument master")
+        return response.read()
+
+def validate_instrument_master(csv_bytes: bytes, *, session_date: str,
+                               rolling_20_session_baseline: int,
+                               required_columns: set[str] | None = None,
+                               manual_review_override: bool = False) -> dict:
+    required = required_columns or EXPECTED_MASTER_COLUMNS
+    try:
+        text = csv_bytes.decode("utf-8-sig")
+        text = text.replace("\r\n","\n").replace("\r","\n")
+        if "\n" not in text and r"\n" in text:
+            text=text.replace(r"\n","\n")
+        reader = csv.DictReader(io.StringIO(text))
+        if reader.fieldnames:
+            reader.fieldnames=[name.strip().lower() for name in reader.fieldnames]
+        columns = set(reader.fieldnames or [])
+        if not required.issubset(columns):
+            return {"valid": False, "reason": "SCHEMA_MISMATCH", "missing_columns": sorted(required-columns)}
+        rows = list(reader)
+    except (UnicodeDecodeError, csv.Error):
+        return {"valid": False, "reason": "CSV_PARSE_ERROR"}
+    equities = []
+    seen_symbols=set()
+    for row in rows:
+        if row.get("segment") != "NSE_CM":
+            continue
+        symbol = (row.get("symbol") or "").strip()
+        if not symbol:
+            return {"valid": False, "reason": "EMPTY_SYMBOL"}
+        normalized=symbol.upper()
+        if normalized in seen_symbols:
+            return {"valid":False,"reason":"DUPLICATE_INSTRUMENT_SYMBOL","symbol":normalized}
+        seen_symbols.add(normalized)
+        try:
+            tick = parse_canonical_decimal(row.get("tick_size", ""), field="tick_size")
+        except ValueError:
+            return {"valid": False, "reason": "INVALID_TICK_SIZE", "symbol": symbol}
+        if tick <= 0:
+            return {"valid": False, "reason": "INVALID_TICK_SIZE", "symbol": symbol}
+        equities.append({"symbol": symbol, "tick_size": format(tick, "f"), "raw": row})
+    count = len(equities)
+    if rolling_20_session_baseline <= 0:
+        return {"valid": False, "reason": "MISSING_ROLLING_BASELINE", "active_equity_count": count}
+    deviation = abs(Decimal(count)-Decimal(rolling_20_session_baseline))/Decimal(rolling_20_session_baseline)
+    anomalous = deviation > Decimal("0.15")
+    if anomalous and not manual_review_override:
+        return {"valid": False, "reason": "ACTIVE_COUNT_ANOMALY", "active_equity_count": count,
+                "baseline": rolling_20_session_baseline, "deviation_pct": str(deviation*100)}
+    return {"valid": True, "session_date": session_date, "active_equity_count": count,
+            "baseline": rolling_20_session_baseline, "manual_review_override": bool(anomalous and manual_review_override),
+            "instruments": equities}
+
+def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
+                                  timestamps_by_symbol: dict | None = None,
+                                  expected_sessions: list[str] | None = None) -> dict:
+    """Validate 72–75 real regular-session bars on each of the last 20 NSE sessions."""
+    observed=sorted(set(str(day) for day in sessions))
+    selected=list(expected_sessions[-20:]) if expected_sessions is not None else observed[-20:]
+    if len(selected)<20 or len(set(selected))!=len(selected) or selected!=sorted(selected):
+        return {"valid":False,"reason":"INVALID_OR_INCOMPLETE_EXPECTED_SESSION_LIST",
+                "sessions":selected}
+    missing_sessions=[day for day in selected if day not in observed]
+    rejected={};timestamp_errors={}
+    for symbol, per_session in bars_by_symbol.items():
+        missing=[day for day in selected if int(per_session.get(day,0))<72]
+        if timestamps_by_symbol is not None:
+            symbol_times=timestamps_by_symbol.get(symbol,{})
+            for day in selected:
+                raw=symbol_times.get(day,[])
+                try:
+                    stamps=[int(x) for x in raw]
+                    count=int(per_session.get(day,0))
+                    if len(stamps)<72 or len(stamps)>75 or len(stamps)!=count:
+                        raise ValueError("BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH")
+                    if stamps!=sorted(stamps) or len(stamps)!=len(set(stamps)):
+                        raise ValueError("OUT_OF_ORDER_OR_DUPLICATE_BAR")
+                    for stamp in stamps:
+                        local=datetime.fromtimestamp(stamp,IST)
+                        if local.date().isoformat()!=day:
+                            raise ValueError("BAR_SESSION_DATE_MISMATCH")
+                        clock=local.time().replace(tzinfo=None)
+                        if not (time(9,15)<=clock<=time(15,25)):
+                            raise ValueError("BAR_OUTSIDE_REGULAR_SESSION")
+                        if clock.second or clock.microsecond or clock.minute%5:
+                            raise ValueError("BAR_NOT_ALIGNED_TO_5M_SESSION")
+                except (TypeError,ValueError,OverflowError,OSError) as exc:
+                    timestamp_errors.setdefault(symbol,{})[day]=str(exc) or "INVALID_TIMESTAMP"
+            missing=sorted(set(missing)|set(timestamp_errors.get(symbol,{})))
+        if missing:rejected[symbol]=missing
+    valid=not missing_sessions and not rejected and not timestamp_errors
+    return {"valid":valid,"sessions":selected,"missing_expected_sessions":missing_sessions,
+        "rejected_symbols":rejected,"timestamp_errors":timestamp_errors,
+        "minimum_bars_per_session":72,"expected_bars_per_session":75,
+        "timestamp_validation_enabled":timestamps_by_symbol is not None,
+        "synthetic_candles_allowed":False}
+
+def screen_equity(row: dict, *, india_vix: str, slot_margin_cap: str,
+                  opening_gap_pct: str, max_sector_count: int = 5) -> tuple[bool, list[str]]:
+    reasons = []
+    price = parse_canonical_decimal(row["price"])
+    margin = parse_canonical_decimal(row["live_margin_per_share"])
+    turnover = parse_canonical_decimal(row["avg_turnover_20d"])
+    adr = parse_canonical_decimal(row["adr14_pct"])
+    spread = parse_canonical_decimal(row["max_spread_pct"])
+    leverage = parse_canonical_decimal(row["mis_leverage"])
+    vix = parse_canonical_decimal(india_vix)
+    gap = abs(parse_canonical_decimal(opening_gap_pct))
+    adr_floor = Decimal("1.2") if vix < Decimal("11.5") else Decimal("1.5")
+    if not Decimal("150") <= price <= Decimal("3500"): reasons.append("PRICE_RANGE")
+    if margin > parse_canonical_decimal(slot_margin_cap): reasons.append("SLOT_MARGIN_CAP")
+    if turnover < Decimal("50000000"): reasons.append("TURNOVER_BELOW_5CR")
+    if adr < adr_floor: reasons.append("ADR_BELOW_THRESHOLD")
+    if spread > Decimal("0.08"): reasons.append("SPREAD_TOO_WIDE")
+    if leverage < Decimal("4.0"): reasons.append("MIS_LEVERAGE")
+    if gap > max(Decimal("3.5"), Decimal("2.0")*adr): reasons.append("OPENING_GAP_EXCLUSION")
+    return not reasons, reasons
+
+def composite_score(*, liquidity_score: str, adr_score: str) -> Decimal:
+    liquidity = parse_canonical_decimal(liquidity_score)
+    adr = parse_canonical_decimal(adr_score)
+    if not (0 <= liquidity <= 100 and 0 <= adr <= 100):
+        raise ValueError("component scores must be between 0 and 100")
+    return Decimal(".60")*liquidity + Decimal(".40")*adr
+
+def rank_candidates(rows: list[dict], *, sector_cap: int = 5, limit: int = 25) -> list[dict]:
+    """Rank globally first, then apply deterministic per-sector caps."""
+    if not 1 <= sector_cap <= 25 or not 1 <= limit <= 25:
+        raise ValueError("sector_cap and limit must be 1..25")
+    ranked=[]
+    for row in rows:
+        score=composite_score(liquidity_score=row["liquidity_score"],adr_score=row["adr_score"])
+        ranked.append({**row,"composite_score":str(score)})
+    ranked.sort(key=lambda x:(-Decimal(x["composite_score"]),-Decimal(x["tod_rvol"]),
+                              Decimal(x["spread_pct"]),str(x["symbol"])))
+    selected=[];counts={}
+    for row in ranked:
+        sector=str(row["sector"])
+        if counts.get(sector,0)>=sector_cap:continue
+        selected.append(row);counts[sector]=counts.get(sector,0)+1
+        if len(selected)>=limit:break
+    return selected
+
+
+def _parse_fyers_json_master(raw: bytes, *, session_date: str) -> dict:
+    """Validate the official FYERS NSE-CM JSON master and return active equity ticks."""
+    try:
+        payload = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("FYERS instrument master is not valid UTF-8 JSON.") from exc
+    if not isinstance(payload, dict) or len(payload) < 500:
+        raise ValueError("FYERS NSE-CM master is incomplete (fewer than 500 records).")
+    active = {}
+    for key, row in payload.items():
+        if not isinstance(row, dict):
+            continue
+        try:
+            exchange = int(row.get("exchange", 0))
+            segment = int(row.get("segment", 0))
+            instrument_type = int(row.get("exInstType", -1))
+            trade_status = int(row.get("tradeStatus", 0))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if exchange != 10 or segment != 10 or instrument_type != 0 or trade_status != 1:
+            continue
+        ticker = str(row.get("symTicker") or key).strip().upper()
+        if not ticker.startswith("NSE:"):
+            continue
+        try:
+            tick = parse_canonical_decimal(str(row.get("tickSize") or ""))
+        except ValueError:
+            continue
+        if tick <= 0:
+            continue
+        active[ticker] = format(tick, "f")
+
+    from services.market_data import WATCHLIST
+    missing = [ticker for ticker in WATCHLIST.values() if ticker.upper() not in active]
+    if missing:
+        raise ValueError("FYERS master is missing active watchlist symbols: " + ", ".join(missing))
+    if len(active) < 500:
+        raise ValueError("FYERS master contains too few active NSE cash equities.")
+    return {
+        "tick_sizes": {name: active[ticker.upper()] for name, ticker in WATCHLIST.items()},
+        "active_equity_count": len(active),
+        "master_record_count": len(payload),
+    }
+
+
+def load_instrument_tick_sizes():
+    """Refresh and validate FYERS' official daily NSE-CM JSON master.
+
+    A manually maintained 20-session count environment variable is not needed:
+    the downloaded master is checked for a minimum
+    universe size, active-trading flags, valid tick sizes, and every configured
+    watchlist symbol. A configured baseline remains an optional anomaly guard.
+    """
+    path = Path(os.getenv(
+        "FYERS_INSTRUMENT_MASTER_JSON_FILE",
+        "data/fyers_nse_cm_sym_master.json",
+    ))
+    url = os.getenv(
+        "FYERS_INSTRUMENT_MASTER_URL",
+        "https://public.fyers.in/sym_details/NSE_CM_sym_master.json",
+    ).strip()
+    from datetime import timezone
+    session_date = datetime.now(IST).date()
+    try:
+        needs_refresh = True
+        if path.is_file():
+            try:
+                cached = _parse_fyers_json_master(path.read_bytes(), session_date=session_date.isoformat())
+                cached_date = datetime.fromtimestamp(path.stat().st_mtime, IST).date()
+                needs_refresh = cached_date != session_date
+            except (OSError, ValueError, TypeError):
+                needs_refresh = True
+
+        if needs_refresh:
+            raw = fetch_instrument_master(url)
+            parsed = _parse_fyers_json_master(raw, session_date=session_date.isoformat())
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp_path = path.with_suffix(path.suffix + ".tmp")
+            temp_path.write_bytes(raw)
+            temp_path.replace(path)
+            cached = parsed
+
+        baseline_raw = os.getenv("NSE_ACTIVE_EQUITY_BASELINE", "").strip()
+        if baseline_raw:
+            baseline = int(baseline_raw)
+            if baseline <= 0:
+                raise ValueError("NSE_ACTIVE_EQUITY_BASELINE must be a positive integer.")
+            deviation = abs(cached["active_equity_count"] - baseline) / baseline
+            if deviation > 0.15:
+                return {
+                    "valid": False,
+                    "reason": "ACTIVE_COUNT_ANOMALY",
+                    "active_equity_count": cached["active_equity_count"],
+                    "baseline": baseline,
+                    "deviation_pct": round(deviation * 100, 2),
+                    "path": str(path),
+                }
+
+        return {
+            "valid": True,
+            "tick_sizes": cached["tick_sizes"],
+            "path": str(path),
+            "active_equity_count": cached["active_equity_count"],
+            "master_record_count": cached["master_record_count"],
+            "session_date": session_date.isoformat(),
+            "source": "FYERS_OFFICIAL_DAILY_NSE_CM_JSON",
+            "baseline_source": "CONFIGURED_OPTIONAL" if baseline_raw else "STRUCTURAL_VALIDATION",
+        }
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return {
+            "valid": False,
+            "reason": "INSTRUMENT_MASTER_REFRESH_OR_VALIDATION_FAILED",
+            "detail": str(exc),
+            "path": str(path),
+            "source_url": url,
+        }
