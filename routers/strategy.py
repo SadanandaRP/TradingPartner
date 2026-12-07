@@ -553,6 +553,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "ranked_candidates":len(ranked),"final_symbol_outcomes":len(results),
         "skipped_symbols":sum(1 for row in results if row.get("status")=="SKIPPED"),
         "research_only_quote_assumptions":sum(1 for ctx in inputs.values() if not ctx["research_quote"]["execution_quote_ready"]),
+        "final_symbol_outcomes":len(results),
+        "outcome_symbols":[row.get("symbol") for row in results if row.get("symbol")],
+        "symbol_skip_reasons":dict(symbol_skip_reasons),
         "skip_reasons":{key:sum(1 for value in symbol_skip_reasons.values() if value==key)
             for key in sorted(set(symbol_skip_reasons.values()))}},
       "watchlist_only_count":sum(1 for row in results if row.get("status")=="WATCHLIST_ONLY"),
