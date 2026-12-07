@@ -313,3 +313,50 @@ def test_strategy_history_does_not_overlay_socket_bars_after_reconnect_gap(monke
     rows = history.fetch_strategy_history("RELIANCE", "5", 20, now=now)
     assert rows[-1]["close"] == "101"
     assert rows[-1]["volume"] == "900"
+
+
+def test_depth_update_is_normalized_as_live_five_level_book(monkeypatch):
+    now = 1796618494.0
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    with stream._LOCK:
+        stream._depth_quotes.clear()
+        stream._state["connected"] = True
+        stream._state["recovery_required"] = False
+
+    message = {
+        "type": "dp", "symbol": "NSE:RELIANCE-EQ",
+        "bid_price1": 1322.65, "bid_price2": 1322.60,
+        "bid_price3": 1322.55, "bid_price4": 1322.50, "bid_price5": 1322.45,
+        "ask_price1": 1322.70, "ask_price2": 1322.75,
+        "ask_price3": 1322.80, "ask_price4": 1322.85, "ask_price5": 1322.90,
+        "bid_size1": 100, "bid_size2": 200, "bid_size3": 300,
+        "bid_size4": 400, "bid_size5": 500,
+        "ask_size1": 110, "ask_size2": 210, "ask_size3": 310,
+        "ask_size4": 410, "ask_size5": 510,
+        "bid_order1": 2, "ask_order1": 3,
+    }
+    assert stream.handle_message(message) is True
+    depth = stream.depth_snapshot("NSE:RELIANCE-EQ")
+    assert depth["valid"] is True
+    assert depth["bid"] == 1322.65
+    assert depth["ask"] == 1322.70
+    assert len(depth["bids"]) == 5
+    assert len(depth["asks"]) == 5
+    assert depth["bids"][0]["size"] == 100
+    assert depth["asks"][0]["orders"] == 3
+    assert depth["source"] == "FYERS_DEPTH_SOCKET"
+
+
+def test_depth_update_rejects_invalid_crossed_or_empty_top_of_book(monkeypatch):
+    monkeypatch.setattr(stream.time, "time", lambda: 1796618494.0)
+    with stream._LOCK:
+        stream._depth_quotes.clear()
+        stream._state["connected"] = True
+        stream._state["recovery_required"] = False
+    message = {
+        "type": "dp", "symbol": "NSE:RELIANCE-EQ",
+        "bid_price1": 100.1, "ask_price1": 100.0,
+        "bid_size1": 10, "ask_size1": 10,
+    }
+    assert stream.handle_message(message) is True
+    assert stream.depth_snapshot("NSE:RELIANCE-EQ")["valid"] is False
