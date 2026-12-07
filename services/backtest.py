@@ -134,10 +134,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
             risk_budget=equity*risk_fraction
             cost_inclusive_per_share=abs(entry-stop)+(entry+stop)*fee+(Decimal(2)*slippage)
             available_risk=risk_budget-fixed
-            if available_risk<=0 or cost_inclusive_per_share<=0:continue
+            if available_risk<=0 or cost_inclusive_per_share<=0:
+                rejected_signals.append({"symbol":symbol,"signal_timestamp":signal["_signal_timestamp"],
+                    "execution_timestamp":ts,"reason":"FIXED_COST_EXCEEDS_RISK_BUDGET"})
+                continue
             qty=int((available_risk/cost_inclusive_per_share).to_integral_value(rounding=ROUND_FLOOR))
             qty=min(qty,int((equity*Decimal(".98")/entry).to_integral_value(rounding=ROUND_FLOOR)))
-            if qty<1:continue
+            if qty<1:
+                rejected_signals.append({"symbol":symbol,"signal_timestamp":signal["_signal_timestamp"],
+                    "execution_timestamp":ts,"reason":"POSITION_SIZE_ZERO_AFTER_RISK_AND_CASH_CAPS"})
+                continue
             open_trades.append({"symbol":symbol,"side":side,"entry":str(entry),"stop":str(stop),
                 "initial_stop":str(stop),"target":str(target),"one_r":str(abs(entry-stop)),
                 "peak_r":"0","qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
