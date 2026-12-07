@@ -272,14 +272,27 @@ function renderScanner(s){
  set('scanner-status',first(s,['last_status','status'],'UNKNOWN'));
  set('scanner-last',time(first(s,['last_scan_at','last_heartbeat_at'])));
  set('scanner-candidates',first(s,['last_universe_ranked','last_candidate_count','candidate_count'],'—'));
- const detail=first(s,['last_scan_error_detail','last_reason'],'No scan diagnostic is available yet.');
+ const status=String(s?.last_status||s?.status||'UNKNOWN').toUpperCase();
+ const explicitDetail=s?.last_scan_error_detail||s?.last_reason;
+ const outcomes=Array.isArray(s?.last_signals)?s.last_signals:[];
+ const signalCount=outcomes.filter(x=>String(x.status||'').toUpperCase()==='SIGNAL').length;
+ const watchCount=outcomes.filter(x=>String(x.status||'').toUpperCase()==='WATCHLIST_ONLY').length;
+ const evaluated=Number(s?.last_universe_ranked??outcomes.length)||0;
+ let detail=explicitDetail;
+ if(!detail&&(status==='RESEARCH_ONLY'||status==='OBSERVE_ONLY'||status==='COMPLETE')){
+  detail='Scan completed: '+evaluated+' ranked instruments evaluated; '+signalCount+' signals and '+watchCount+' watchlist-only setups. ';
+  detail+=signalCount||watchCount?'Review the research decisions below.':'No qualifying setup trigger was found in this scan.';
+  const regime=s?.last_market_regime_details?.regime;
+  if(regime)detail+=' Market regime: '+String(regime).replaceAll('_',' ')+'.';
+ }
+ if(!detail)detail=status==='SCANNING'?'The automatic scanner is evaluating market data and candidate setups.':'No scan diagnostic has been reported yet.';
  const readiness=s?.data_readiness||{};
  const readinessText=readiness.status?('Data readiness: '+readiness.status+' — '+(readiness.reason||'')):'';
  const diagnostic=$('scanner-diagnostic');
  if(diagnostic){
-  diagnostic.textContent=[String(detail||'No blocking reason reported.'),readinessText].filter(Boolean).join(' · ');
-  diagnostic.classList.toggle('is-blocked',String(s?.last_status||'').toUpperCase()==='BLOCKED');
-  diagnostic.classList.toggle('is-scanning',String(s?.last_status||'').toUpperCase()==='SCANNING');
+  diagnostic.textContent=[String(detail),readinessText].filter(Boolean).join(' · ');
+  diagnostic.classList.toggle('is-blocked',status==='BLOCKED');
+  diagnostic.classList.toggle('is-scanning',status==='SCANNING');
  }
  renderScanProgress(s?.scan_progress||null);
  renderRegimeDiagnostics(s?.last_market_regime_details||null);
@@ -324,6 +337,10 @@ function renderScanProgress(p){
  fill.classList.toggle("is-complete",k==="COMPLETE");
  fill.classList.toggle("is-error",k==="ERROR");
 }
+function formatMetric(value){
+ const n=Number(value);
+ return value===null||value===undefined||value===''||!Number.isFinite(n)?'—':n.toFixed(2);
+}
 function renderRegimeDiagnostics(r){
  const grid=$('regime-diagnostic-grid'),status=$('regime-diagnostic-status'),blockers=$('regime-blockers');
  if(!grid||!status||!blockers)return;
@@ -331,7 +348,7 @@ function renderRegimeDiagnostics(r){
  const metrics=[
   ['NIFTY CLOSE / OPEN',r.last_completed_close&&r.session_open?Number(r.last_completed_close).toFixed(2)+' / '+Number(r.session_open).toFixed(2):'—'],
   ['EMA20 SLOPE',r.index_ema20_slope_up===true?'RISING':r.index_ema20_slope_up===false?'FALLING':'—'],
-  ['ADX 14',r.index_adx14_15m??'—'],['+DI 14',r.plus_di14??'—'],['−DI 14',r.minus_di14??'—'],
+  ['ADX 14',formatMetric(r.index_adx14_15m)],['+DI 14',formatMetric(r.plus_di14)],['−DI 14',formatMetric(r.minus_di14)],
   ['BREADTH',r.breadth_pct!=null?Number(r.breadth_pct).toFixed(1)+'% ('+(r.breadth_observations??0)+' stocks)':'—'],
   ['INDIA VIX',r.india_vix??'—'],['ATR PERCENTILE',r.atr_percentile!=null?Number(r.atr_percentile).toFixed(1)+'%':'—']
  ];
@@ -365,7 +382,17 @@ function renderScanResult(r){
  $('scan-table').innerHTML=signals.map(s=>{
   const blockers=Array.isArray(s.execution_blockers)&&s.execution_blockers.length?' · '+s.execution_blockers.join(', '):'';
   const d=s.setup_diagnostics||{};
-  const setup=d.windows_tested!==undefined?' · setup checks: '+(d.windows_tested||0)+' windows, '+(d.directional_impulses||0)+' directional, '+(d.pullbacks_in_range||0)+' pullbacks, '+(d.directional_trigger_bars||0)+' trigger bars, '+(d.valid_triggers||0)+' valid triggers, '+(d.score_passes||0)+' score passes, '+(d.runway_passes||0)+' runway passes':'';
+  let setup='';
+  if(d.windows_tested!==undefined){
+   let explanation='';
+   if(Number(d.windows_tested)>0&&Number(d.directional_impulses)===0)explanation='No directional impulse formed in the tested windows.';
+   else if(Number(d.directional_impulses)>0&&Number(d.pullbacks_in_range)===0)explanation='No pullback reached the required 25–60% retracement band.';
+   else if(Number(d.pullbacks_in_range)>0&&Number(d.directional_trigger_bars)===0)explanation='Pullbacks formed, but the latest 5-minute candle did not confirm the same direction.';
+   else if(Number(d.directional_trigger_bars)>0&&Number(d.valid_triggers)===0)explanation='Directional candles failed trigger confirmation: prior-bar break, candle body/close location, or VWAP-distance check.';
+   else if(Number(d.valid_triggers)>0&&Number(d.score_passes)===0)explanation='A trigger formed, but its composite quality score was below the minimum.';
+   else if(Number(d.score_passes)>0&&Number(d.runway_passes)===0)explanation='Quality passed, but stop-distance or minimum 2R runway requirements failed.';
+   setup=' · '+(d.windows_tested||0)+' windows / '+(d.pullbacks_in_range||0)+' pullbacks / '+(d.valid_triggers||0)+' valid triggers'+(explanation?' — '+explanation:'');
+  }
   return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc((s.reason||s.message||'—')+blockers+setup)+'</td></tr>';
  }).join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No qualifying stock setups returned. Check market-data and candidate filters.')+'</td></tr>';
 }
