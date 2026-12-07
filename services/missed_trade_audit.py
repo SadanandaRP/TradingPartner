@@ -115,7 +115,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
             "side": decision.get("side"),
             "score": decision.get("score"),
             "trigger_bar_timestamp": decision.get("trigger_bar_timestamp"),
-            "trigger_bar_close": close_time.isoformat(),
+            "trigger_bar_close": close_time.astimezone(IST).isoformat(),
             "entry_reference": decision.get("entry_reference"),
             "stop_loss": decision.get("stop_loss"),
             "target_price": decision.get("target_price"),
