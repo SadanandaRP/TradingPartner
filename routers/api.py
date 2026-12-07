@@ -443,7 +443,7 @@ def socket_quote_stream():
     def events():
         last_signature = None
         last_emit = 0.0
-        yield "retry: 1000\\n\\n"
+        yield "retry: 1000\n\n"
         while True:
             stream_state = socket_snapshot()
             signature = (
@@ -455,11 +455,11 @@ def socket_quote_stream():
             now = time.monotonic()
             if signature != last_signature and (last_emit == 0.0 or now - last_emit >= 0.15):
                 payload = socket_quotes()
-                yield "data: " + json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\\n\\n"
+                yield "data: " + json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n\n"
                 last_signature = signature
                 last_emit = now
             elif now - last_emit >= 10.0:
-                yield ": keep-alive\\n\\n"
+                yield ": keep-alive\n\n"
                 last_emit = now
             time.sleep(0.05)
 
