@@ -170,7 +170,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[]
     daily_history_failures=[]
-    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0}
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0}
     validation_failures=[]
     indicator_quality={}
     for symbol_index, symbol in enumerate(requested, start=1):
@@ -262,7 +262,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 validation_counts["intraday_failed"]+=1
                 validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_CANDLES","details":m5_validation["errors"]})
                 continue
-            if not _bar_feed_fresh(m5,5,now,360):continue
+            if not _bar_feed_fresh(m5,5,now,360):
+                validation_counts["intraday_stale"]+=1
+                validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_FRESHNESS","details":[{"reason":"COMPLETED_5M_FEED_STALE"}]})
+                continue
             tod_rvol=time_of_day_relative_volume(m5,lookback=20)
             if tod_rvol is None:continue
             adr_abs,adr_pct,obstacles=_daily_context(daily)
@@ -388,7 +391,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         except (MarketDataUnavailable,ValueError) as exc:
             results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
     validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["intraday_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]
+    validation_failed=validation_counts["daily_failed"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]
     validation_status=("NOT_RUN" if validation_counts["indicator_checked"]==0 else "PASS" if validation_failed==0 else "DEGRADED")
     scan_validation={"status":validation_status,
       "counts":validation_counts,"indicator_checks":indicator_quality,"failure_count":len(validation_failures),
