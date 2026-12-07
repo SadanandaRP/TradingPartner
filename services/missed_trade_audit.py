@@ -6,6 +6,7 @@ relative strength, and historical portfolio state are intentionally not inferred
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
 from threading import RLock, Thread
 from time import sleep
 from zoneinfo import ZoneInfo
@@ -22,6 +23,8 @@ _LOCK = RLock()
 _JOB = {"status": "NOT_RUN", "job_id": None, "started_at": None,
         "completed_at": None, "symbols_total": 0, "symbols_done": 0,
         "results": [], "potential_setups": [], "failures": [],
+        "scanner_reconciliation": {"status": "NOT_RUN", "scan_cycles_found": 0, "records_found": 0,
+                                   "patterns_compared": 0, "counts_by_status": {}},
         "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False}
 
 
@@ -30,6 +33,7 @@ def snapshot():
         return {**_JOB, "results": list(_JOB["results"]),
                 "potential_setups": list(_JOB["potential_setups"]),
                 "failures": list(_JOB["failures"]),
+                "scanner_reconciliation": dict(_JOB.get("scanner_reconciliation") or {}),
                 "entry_authorized": False, "live_orders_enabled": False}
 
 
@@ -131,13 +135,107 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
             "potential_setups": found}
 
 
+def reconcile_scanner_pattern(setup, scan_records):
+    """Compare an audit pattern with persisted scanner observations; never infer missing evidence."""
+    symbol = str(setup.get("symbol") or "").upper()
+    try:
+        target = normalize_epoch_seconds(setup.get("trigger_bar_timestamp"))
+    except (TypeError, ValueError, OverflowError):
+        target = None
+    symbol_rows = []
+    for record in scan_records:
+        for outcome in record.get("outcomes") or []:
+            if str(outcome.get("symbol") or "").upper() == symbol:
+                symbol_rows.append((record, outcome))
+    exact, nearby = [], []
+    for record, outcome in symbol_rows:
+        raw = outcome.get("scan_observed_bar_timestamp") or outcome.get("trigger_bar_timestamp")
+        try:
+            observed = normalize_epoch_seconds(raw)
+        except (TypeError, ValueError, OverflowError):
+            observed = None
+        if target is not None and observed is not None:
+            delta = observed - target
+            if delta == 0:
+                exact.append((record, outcome))
+            elif abs(delta) <= 900:
+                nearby.append((abs(delta), record, outcome, delta))
+    if exact:
+        record, outcome = sorted(exact, key=lambda x: x[0].get("scan_completed_at") or "")[-1]
+        status, same_bar, distance = "EXACT_TRIGGER_BAR_DECISION", True, 0
+    elif nearby:
+        _, record, outcome, signed_delta = sorted(nearby, key=lambda x: x[0])[0]
+        status, same_bar, distance = "NEARBY_BAR_ONLY", False, signed_delta
+    else:
+        skipped = [(r, o) for r, o in symbol_rows if str(o.get("status") or "").upper() == "SKIPPED"]
+        if skipped:
+            record, outcome = sorted(skipped, key=lambda x: x[0].get("scan_completed_at") or "")[-1]
+            status = "NOT_SELECTED_FOR_SETUP_EVALUATION"
+        elif symbol_rows:
+            record, outcome = sorted(symbol_rows, key=lambda x: x[0].get("scan_completed_at") or "")[-1]
+            status = "NO_MATCHING_TRIGGER_BAR"
+        else:
+            return {"status": "NO_SYMBOL_SCAN_EVIDENCE" if scan_records else "NO_HISTORICAL_SCAN_RECORDS",
+                    "same_trigger_bar": False, "scanner_status": None,
+                    "scanner_reason": "No persisted per-symbol scanner outcome exists for this session and symbol.",
+                    "evidence_source": "NONE", "scan_started_at": None, "scan_completed_at": None,
+                    "scanner_observed_bar_timestamp": None, "scan_validation_status": None,
+                    "market_regime": None, "distance_seconds": None}
+        same_bar, distance = False, None
+    return {"status": status, "same_trigger_bar": same_bar,
+            "scanner_status": outcome.get("status"),
+            "scanner_reason": outcome.get("reason") or (
+                "Symbol was not selected for setup evaluation in this scan." if status == "NOT_SELECTED_FOR_SETUP_EVALUATION"
+                else "No rejection reason was persisted for this scanner outcome."),
+            "evidence_source": record.get("evidence_source", "STRATEGY_SCAN_CYCLE"),
+            "scan_started_at": record.get("scan_started_at"),
+            "scan_completed_at": record.get("scan_completed_at"),
+            "scanner_observed_bar_timestamp": outcome.get("scan_observed_bar_timestamp") or outcome.get("trigger_bar_timestamp"),
+            "scan_validation_status": record.get("scan_validation_status"),
+            "market_regime": record.get("market_regime"), "distance_seconds": distance}
+
+
+def _load_scanner_records(session_date):
+    """Read journal evidence for the audited NSE date without market-data requests."""
+    from core.database import connect
+    day = datetime.fromisoformat(str(session_date)).date()
+    start = datetime.combine(day, datetime.min.time(), tzinfo=IST).astimezone(timezone.utc).isoformat()
+    end = (datetime.combine(day, datetime.min.time(), tzinfo=IST) + timedelta(days=1)).astimezone(timezone.utc).isoformat()
+    records = []
+    with connect() as db:
+        rows = db.execute(
+            "SELECT event_type, payload, created_at FROM journal "
+            "WHERE event_type IN ('STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION') "
+            "AND created_at >= ? AND created_at < ? ORDER BY seq", (start, end)
+        ).fetchall()
+    for row in rows:
+        try:
+            payload = json.loads(row["payload"])
+        except (TypeError, ValueError):
+            continue
+        if row["event_type"] == "STRATEGY_SCAN_CYCLE":
+            records.append({"evidence_source": "STRATEGY_SCAN_CYCLE",
+                "scan_started_at": payload.get("scan_started_at"),
+                "scan_completed_at": payload.get("scan_completed_at") or row["created_at"],
+                "scan_validation_status": payload.get("scan_validation_status"),
+                "market_regime": payload.get("market_regime"), "outcomes": payload.get("outcomes") or []})
+        else:
+            records.append({"evidence_source": "LEGACY_STRATEGY_SCAN_DECISION",
+                "scan_started_at": None, "scan_completed_at": row["created_at"],
+                "scan_validation_status": None, "market_regime": payload.get("market_regime"),
+                "outcomes": [payload]})
+    return records
+
+
 def _run_job(job_id, symbols):
     started = datetime.now(IST).isoformat()
     with _LOCK:
         _JOB.update({"status": "RUNNING", "job_id": job_id, "started_at": started,
                      "completed_at": None, "symbols_total": len(symbols),
                      "symbols_done": 0, "results": [], "potential_setups": [],
-                     "failures": [], "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False})
+                     "failures": [], "scanner_reconciliation": {"status": "PENDING", "scan_cycles_found": 0,
+                         "records_found": 0, "patterns_compared": 0, "counts_by_status": {}},
+                     "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False})
     try:
         from services.scanner import load_instrument_tick_sizes
         master = load_instrument_tick_sizes()
@@ -172,12 +270,33 @@ def _run_job(job_id, symbols):
         if index < len(symbols) - 1:
             sleep(5.1)
     with _LOCK:
+        audit_session_date = (_JOB.get("results") or [{}])[0].get("session_date")
+        current_setups = list(_JOB["potential_setups"])
+    scanner_records = _load_scanner_records(audit_session_date) if audit_session_date else []
+    reconciliation_counts = {}
+    reconciled_setups = []
+    for setup in current_setups:
+        enriched = dict(setup)
+        comparison = reconcile_scanner_pattern(enriched, scanner_records)
+        enriched["scanner_reconciliation"] = comparison
+        reconciliation_counts[comparison["status"]] = reconciliation_counts.get(comparison["status"], 0) + 1
+        reconciled_setups.append(enriched)
+    with _LOCK:
+        _JOB["potential_setups"] = reconciled_setups
+        _JOB["scanner_reconciliation"] = {
+            "scan_cycles_found": sum(1 for x in scanner_records if x.get("evidence_source") == "STRATEGY_SCAN_CYCLE"),
+            "records_found": len(scanner_records), "patterns_compared": len(reconciled_setups),
+            "counts_by_status": reconciliation_counts,
+            "status": "AVAILABLE" if scanner_records else "NO_HISTORICAL_SCAN_RECORDS",
+            "note": "Exact trigger-bar matches are distinguished from nearby scans and missing historical evidence.",
+        }
         _JOB["status"] = "COMPLETE" if not _JOB["failures"] else "PARTIAL"
         _JOB["completed_at"] = datetime.now(IST).isoformat()
         audit_payload = {
             "job_id": _JOB["job_id"], "status": _JOB["status"],
             "symbols_total": _JOB["symbols_total"], "symbols_done": _JOB["symbols_done"],
             "results": _JOB["results"], "potential_setups": _JOB["potential_setups"],
+            "scanner_reconciliation": _JOB["scanner_reconciliation"],
             "failures": _JOB["failures"], "entry_authorized": False,
             "live_orders_enabled": False, "classification": "RESEARCH_PATTERN_ONLY",
         }
