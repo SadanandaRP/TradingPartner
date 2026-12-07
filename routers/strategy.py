@@ -172,6 +172,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     daily_history_failures=[]
     validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0}
     validation_failures=[]
+    indicator_quality={}
     for symbol_index, symbol in enumerate(requested, start=1):
         progress("DAILY_HISTORY", f"Loading daily history {symbol_index}/{len(requested)} · {symbol}. Validated session cache is reused when available.")
         try:
@@ -328,6 +329,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             minimum_score=82 if regime["regime"] in {"WEAK_BULLISH","WEAK_BEARISH"} else 75
             indicator_validation=verify_indicators(m5,m15)
             validation_counts["indicator_checked"]+=1
+            for indicator_name, indicator_check in indicator_validation.get("checks",{}).items():
+                quality=indicator_quality.setdefault(indicator_name,{"pass":0,"fail":0,"unavailable":0})
+                quality[str(indicator_check.get("status","unavailable")).lower()]=quality.get(str(indicator_check.get("status","unavailable")).lower(),0)+1
             if not indicator_validation["valid"]:
                 validation_counts["indicator_failed"]+=1
                 validation_failures.append({"symbol":symbol,"stage":"INDICATORS","details":indicator_validation["checks"]})
@@ -387,7 +391,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     validation_failed=validation_counts["daily_failed"]+validation_counts["intraday_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]
     validation_status=("NOT_RUN" if validation_counts["indicator_checked"]==0 else "PASS" if validation_failed==0 else "DEGRADED")
     scan_validation={"status":validation_status,
-      "counts":validation_counts,"failure_count":len(validation_failures),
+      "counts":validation_counts,"indicator_checks":indicator_quality,"failure_count":len(validation_failures),
       "failure_samples":validation_failures[:10],"checks_performed":validation_total,
       "method":"OHLCV_TIMESTAMP_AND_INDEPENDENT_INDICATOR_REFERENCE",
       "entry_authorized":False}
