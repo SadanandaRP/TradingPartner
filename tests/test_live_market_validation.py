@@ -134,7 +134,10 @@ def test_socket_start_subscribes_once_to_all_symbols_using_symbol_updates(monkey
     assert created["kwargs"]["litemode"] is False
     assert created["connect_calls"] == 1
     assert created["keep_running_calls"] == 1
-    assert created["subscriptions"] == [(list(stream._SYMBOLS), "SymbolUpdate")]
+    assert created["subscriptions"] == [
+        (list(stream._SYMBOLS), "SymbolUpdate"),
+        (list(market_data.WATCHLIST.values()), "DepthUpdate"),
+    ]
     assert result["symbols_expected"] == 28
     assert result["live_orders_enabled"] is False
     assert result["entry_authorized"] is False
@@ -159,57 +162,35 @@ def test_socket_close_and_error_mark_feed_untrusted():
     assert state["last_error"] == "RuntimeError"
 
 
-def test_history_backfill_restores_connected_state_and_expected_resolutions(monkeypatch):
+def test_socket_recovery_does_not_fan_out_historical_rest_requests(monkeypatch):
     now = datetime.now(IST).replace(hour=10, minute=0, second=0, microsecond=0)
-    now_epoch = now.timestamp()
-    stock_bar = int(now.replace(hour=9, minute=15).timestamp())
-    vix_bar = stock_bar
-    monkeypatch.setattr(stream, "_SYMBOLS", (
-        "NSE:RELIANCE-EQ",
-        "NSE:INDIAVIX-INDEX",
-    ))
-    monkeypatch.setattr(stream.time, "time", lambda: now_epoch)
+    monkeypatch.setattr(stream.time, "time", lambda: now.timestamp())
     calls = []
-
-    def fake_history(symbol, resolution, days, use_cache=False):
-        calls.append((symbol, resolution, days, use_cache))
-        stamp = stock_bar if symbol == "NSE:RELIANCE-EQ" else vix_bar
-        return [{
-            "timestamp": stamp,
-            "open": "100",
-            "high": "102",
-            "low": "99",
-            "close": "101",
-            "volume": "500",
-        }]
-
-    monkeypatch.setattr("services.fyers_history.fetch_history", fake_history)
+    monkeypatch.setattr(
+        "services.fyers_history.fetch_history",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or [],
+    )
     stream._state.update(
         connected=True,
         status="BOOTSTRAPPING",
         recovery_required=True,
     )
+
     stream._recover_history_after_connect()
 
-    assert calls == [
-        ("NSE:RELIANCE-EQ", "5", 20, False),
-        ("NSE:RELIANCE-EQ", "15", 30, False),
-        ("NSE:INDIAVIX-INDEX", "5", 20, False),
-    ]
+    assert calls == []
     assert stream._state["status"] == "CONNECTED"
     assert stream._state["connected"] is True
     assert stream._state["recovery_required"] is False
-    assert stream._state["history_backfill_completed_at"]
-    assert len(stream.candle_snapshot("NSE:RELIANCE-EQ", 5)) == 1
-    assert len(stream.candle_snapshot("NSE:RELIANCE-EQ", 15)) == 1
-    assert len(stream.candle_snapshot("NSE:INDIAVIX-INDEX", 5)) == 1
+    assert stream._state["socket_recovery_completed_at"]
 
 
-def test_failed_history_backfill_keeps_stream_blocked(monkeypatch):
-    monkeypatch.setattr(stream, "_SYMBOLS", ("NSE:RELIANCE-EQ",))
+def test_socket_transport_recovery_is_independent_of_history_rest_availability(monkeypatch):
+    calls = []
     monkeypatch.setattr(
         "services.fyers_history.fetch_history",
-        lambda *args, **kwargs: (_ for _ in ()).throw(TimeoutError("private detail")),
+        lambda *args, **kwargs: calls.append((args, kwargs))
+            or (_ for _ in ()).throw(TimeoutError("private detail")),
     )
     stream._state.update(
         connected=True,
@@ -220,10 +201,11 @@ def test_failed_history_backfill_keeps_stream_blocked(monkeypatch):
     stream._recover_history_after_connect()
 
     state = stream.snapshot()
+    assert calls == []
     assert state["connected"] is True
-    assert state["status"] == "DEGRADED"
-    assert state["recovery_required"] is True
-    assert state["last_error"] == "TimeoutError"
+    assert state["status"] == "CONNECTED"
+    assert state["recovery_required"] is False
+    assert state["last_error"] is None
 
 
 def test_cancelled_history_backfill_makes_no_provider_requests(monkeypatch):

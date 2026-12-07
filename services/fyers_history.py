@@ -155,7 +155,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 op,hi,lo,cl,vol=(Decimal(str(x)) for x in (o,h,l,c,v))
             except (ValueError,TypeError,InvalidOperation) as exc:
                 raise MarketDataUnavailable(
-                    f"FYERS candle timestamp/numeric validation failed for {key[0]} row {row_index}: {str(exc)[:80]}"
+                    f"FYERS candle invalid timestamp or numeric data for {key[0]} row {row_index}: {str(exc)[:80]}"
                 ) from exc
             if not all(x.is_finite() for x in (op,hi,lo,cl,vol)):
                 raise MarketDataUnavailable(f"FYERS candle non-finite OHLCV for {key[0]} row {row_index} timestamp {epoch}.")

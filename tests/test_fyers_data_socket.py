@@ -2,11 +2,23 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import time
+import pytest
 
 from services import fyers_data_socket as stream
 from services import market_data
 
 IST = ZoneInfo("Asia/Kolkata")
+
+
+@pytest.fixture(autouse=True)
+def reset_socket_lifecycle_events():
+    # A prior shutdown test sets this process-wide event. Each test models an
+    # independent socket lifecycle, so start from a running-capable state.
+    stream._stopping.clear()
+    stream._recovery_cancel.clear()
+    yield
+    stream._stopping.clear()
+    stream._recovery_cancel.clear()
 
 
 def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
