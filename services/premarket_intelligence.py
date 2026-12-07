@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from services.market_data import WATCHLIST, MarketDataUnavailable
 from services.fyers_history import fetch_history
+from services.exchange_calendar import load_nse_holidays, is_nse_trading_day
 
 _IST = ZoneInfo("Asia/Kolkata")
 _log = logging.getLogger("tradingpartner.premarket")
@@ -33,7 +34,17 @@ _state = {
 
 
 def _daily_metrics(symbol: str, today):
-    candles = fetch_history(symbol, "D", 35)
+    attempts = 0
+    while True:
+        try:
+            candles = fetch_history(symbol, "D", 35)
+            break
+        except MarketDataUnavailable as exc:
+            if "local request budget is occupied" not in str(exc).lower() or attempts >= 18:
+                raise
+            attempts += 1
+            if _stop.wait(5):
+                raise MarketDataUnavailable("Pre-market worker stopped during REST budget wait.")
     completed = []
     for row in candles:
         stamp = datetime.fromtimestamp(float(row["timestamp"]), _IST).date()
@@ -158,7 +169,8 @@ def _worker():
         else:
             with _lock:
                 done_today = _state.get("session_date") == now.date().isoformat() and _state.get("status") in {"COMPLETE", "PARTIAL"}
-            eligible_day = now.weekday() < 5
+            calendar = load_nse_holidays()
+            eligible_day = calendar.get("available") and is_nse_trading_day(now.date(), calendar.get("holidays", set()))
             within_window = (now.hour, now.minute) >= (8, 30) and (now.hour, now.minute) < (9, 15)
             if eligible_day and within_window and not done_today:
                 try:
