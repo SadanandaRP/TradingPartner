@@ -1,19 +1,16 @@
 from types import SimpleNamespace
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 import core.database as database
 from core.database import initialize_database
 from services.entry_authority import authorize_paper_entry
 
 
-def test_owner_experimental_mode_bypasses_only_calibration_and_release_gates(tmp_path, monkeypatch):
-    import services.entry_authority as authority
+def _prepare(monkeypatch, tmp_path, db_name):
     import services.clock_health as clock_health
     import services.market_session as market_session
     import core.journal as journal
 
-    monkeypatch.setattr(database, "settings", SimpleNamespace(database_path=str(tmp_path / "owner-paper.db")))
+    monkeypatch.setattr(database, "settings", SimpleNamespace(database_path=str(tmp_path / db_name)))
     initialize_database()
     monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
     monkeypatch.setattr(market_session, "market_session_status", lambda *a, **k: {
@@ -21,52 +18,53 @@ def test_owner_experimental_mode_bypasses_only_calibration_and_release_gates(tmp
         "is_trading_day": True, "entry_window_allowed_by_clock": True,
     })
     monkeypatch.setattr(journal, "verify_chain", lambda: {"valid": True})
-    monkeypatch.setattr(authority, "assess_quality", lambda **kwargs: {"status": "VALID", "reasons": []})
 
-    quote = {
+
+def _valid_quote():
+    return {
         "symbol": "ABC", "fyers_symbol": "NSE:ABC-EQ", "source": "FYERS",
         "last_trade_age_seconds": 1, "spread_pct": "0.04", "volume": 10000,
         "bid_depth_qty": 1000, "ask_depth_qty": 1000,
         "bid_top_qty": 500, "ask_top_qty": 500,
         "depth_valid": True, "depth_source": "FYERS_DEPTH",
     }
+
+
+def test_automatic_paper_mode_bypasses_only_calibration_and_release_gates(tmp_path, monkeypatch):
+    import services.entry_authority as authority
+
+    _prepare(monkeypatch, tmp_path, "automatic-paper.db")
+    monkeypatch.setattr(authority, "assess_quality", lambda **kwargs: {"status": "VALID", "reasons": []})
+
     result = authorize_paper_entry(
-        quote=quote, phase="PHASE_1_VALIDATION", instrument_valid=True,
-        candles_complete=True, owner_experimental_paper=True,
+        quote=_valid_quote(), phase="PHASE_1_VALIDATION", instrument_valid=True,
+        candles_complete=True, automatic_paper_mode=True,
     )
     assert result["authorized"] is True
-    assert result["mode"] == "OWNER_APPROVED_EXPERIMENTAL_PAPER"
+    assert result["mode"] == "AUTOMATIC_PAPER_EXPERIMENT"
     assert result["risk_cap_pct"] == "0.10"
     assert result["max_positions"] == 4
-    assert result["gates"]["calibration_evidence"]["status"] == "BYPASSED_BY_OWNER_EXPERIMENTAL_MODE"
-    assert result["gates"]["paper_release_approval"]["status"] == "BYPASSED_BY_OWNER_EXPERIMENTAL_MODE"
+    assert result["gates"]["automatic_paper_mode"]["passed"] is True
+    assert result["gates"]["calibration_evidence"]["status"] == "BYPASSED_FOR_AUTOMATIC_PAPER_MODE"
+    assert result["gates"]["paper_release_approval"]["status"] == "BYPASSED_FOR_AUTOMATIC_PAPER_MODE"
     assert result["live_orders_enabled"] is False
 
 
-def test_owner_experimental_mode_still_blocks_missing_verified_depth(tmp_path, monkeypatch):
+def test_automatic_paper_mode_still_blocks_missing_verified_depth(tmp_path, monkeypatch):
     import services.entry_authority as authority
-    import services.clock_health as clock_health
-    import services.market_session as market_session
-    import core.journal as journal
 
-    monkeypatch.setattr(database, "settings", SimpleNamespace(database_path=str(tmp_path / "owner-paper-depth.db")))
-    initialize_database()
-    monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
-    monkeypatch.setattr(market_session, "market_session_status", lambda *a, **k: {
-        "status": "OPEN", "session_date": "2026-12-07", "calendar_verified": True,
-        "is_trading_day": True, "entry_window_allowed_by_clock": True,
-    })
-    monkeypatch.setattr(journal, "verify_chain", lambda: {"valid": True})
+    _prepare(monkeypatch, tmp_path, "automatic-paper-depth.db")
     monkeypatch.setattr(authority, "assess_quality", lambda **kwargs: {"status": "VALID", "reasons": []})
+    quote = _valid_quote()
+    quote.update({"depth_valid": False, "depth_source": None})
+    quote.pop("bid_depth_qty")
+    quote.pop("ask_depth_qty")
+    quote.pop("bid_top_qty")
+    quote.pop("ask_top_qty")
 
-    quote = {
-        "symbol": "ABC", "fyers_symbol": "NSE:ABC-EQ", "source": "FYERS",
-        "last_trade_age_seconds": 1, "spread_pct": "0.04", "volume": 10000,
-        "depth_valid": False, "depth_source": None,
-    }
     result = authorize_paper_entry(
         quote=quote, phase="PHASE_1_VALIDATION", instrument_valid=True,
-        candles_complete=True, owner_experimental_paper=True,
+        candles_complete=True, automatic_paper_mode=True,
     )
     assert result["authorized"] is False
     assert "execution_depth" in result["failed_gates"]
