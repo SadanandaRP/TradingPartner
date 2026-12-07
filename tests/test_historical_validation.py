@@ -93,3 +93,26 @@ def test_future_candle_does_not_change_prior_historical_decisions():
     assert before["signals"] == [
         row for row in after["signals"] if row["timestamp"] <= candles[-1]["timestamp"]
     ]
+
+
+def test_point_in_time_replay_reports_incremental_progress():
+    daily = _daily()
+    events = []
+    result = generate_point_in_time_signals(
+        {"TCS": _intraday()}, {"TCS": daily}, {"TCS": ".05"}, _daily(-5),
+        progress_callback=events.append,
+    )
+    assert result["diagnostics"]["bars_evaluated"] > 0
+    assert events
+    assert any("evaluated bars" in str(event.get("detail", "")) for event in events)
+    assert events[-1]["symbols_completed"] == 1
+
+
+def test_parameter_sensitivity_reports_threshold_progress():
+    events = []
+    result = parameter_sensitivity(
+        {"TCS": _intraday()}, {"TCS": _daily()}, {"TCS": ".05"}, _daily(-5),
+        progress_callback=events.append,
+    )
+    assert set(result["thresholds"]) == {"70", "75", "80"}
+    assert {event["threshold"] for event in events} == {70, 75, 80}
