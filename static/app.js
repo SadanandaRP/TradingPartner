@@ -112,7 +112,7 @@ function renderQuotes(rows){
  const parsed=list.map(row);
  const overview=parsed.slice(0,7).map(x=>'<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td><span class="depth-pill '+depthTone(x.q)+'" title="'+esc(depthReason(x.q))+'">'+esc(x.quality)+'</span></td></tr>').join('');
  $('overview-quotes').innerHTML=overview||'<tr><td colspan="4" class="empty-cell">No quote data returned. Connect FYERS or check the market feed.</td></tr>';
- $('market-table').innerHTML=parsed.map(x=>{const q=x.q,hasDepth=q.depth_valid===true,hasTwoSidedDepth=hasDepth&&num(q.bid)!==null&&num(q.bid)>0&&num(q.ask)!==null&&num(q.ask)>0;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(hasDepth?q.bid:null))+'</td><td class="mono">'+esc(money(hasDepth?q.ask:null))+'</td><td class="mono">'+esc(pct(hasTwoSidedDepth?q.spread_pct:null))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>';
+ $('market-table').innerHTML=parsed.map(x=>{const q=x.q,hasDepth=q.depth_valid===true,hasTwoSidedDepth=hasDepth&&num(q.bid)!==null&&num(q.bid)>0&&num(q.ask)!==null&&num(q.ask)>0;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span><span class="table-sub">'+(q.socket_live?'SOCKET TICK · '+esc(q.socket_age_seconds)+'s':'NO FRESH SOCKET TICK')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(hasDepth?q.bid:null))+'</td><td class="mono">'+esc(money(hasDepth?q.ask:null))+'</td><td class="mono">'+esc(pct(hasTwoSidedDepth?q.spread_pct:null))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>';
  set('market-count',parsed.length+' instruments');set('quote-source','Source: '+first(state.dashboard,['market_intelligence_source'],'FYERS read-only feed'));
  const quality=state.dashboard?.data_quality||{};
  const total=Number(quality.symbols_expected??list.length)||0;
@@ -258,12 +258,13 @@ async function pollSocketQuotes(){
  try{
   const payload=await api('/api/quotes/socket',{},7000);
   const incoming=Array.isArray(payload?.items)?payload.items:[];
+  state.quotes.forEach(q=>{q.socket_live=false;});
   if(incoming.length){
    const bySymbol=new Map(state.quotes.map(q=>[q.fyers_symbol||q.symbol,q]));
    for(const tick of incoming){
     const key=tick.fyers_symbol||tick.symbol,previous=bySymbol.get(key)||{};
     bySymbol.set(key,{
-     ...previous,...tick,
+     ...previous,...tick,socket_live:true,
      bid:previous.bid??null,ask:previous.ask??null,spread_pct:previous.spread_pct??null,
      depth_valid:previous.depth_valid===true,depth_fresh:previous.depth_fresh===true,
      depth_status:previous.depth_status||'NOT_CHECKED',
