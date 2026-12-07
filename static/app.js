@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id);
-const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set()};
+const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set()};
 const pages={
  overview:['Portfolio overview','Your trading activity and market conditions at a glance.'],
  markets:['Market watch','Live market prices and quote-quality information.'],
@@ -10,6 +10,7 @@ const pages={
  analytics:['Quant analytics','Performance attribution from persisted strategy trades.'],
  system:['System health','Application, broker connectivity and background worker status.'],
  premarket:['Pre-market intelligence','Pre-open research from completed FYERS daily candles.'],
+ missedaudit:['Missed trade audit','Chronological review of completed intraday candles for potential setup patterns.'],
  audit:['Audit journal','Recent events and local journal integrity.']
 };
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -32,7 +33,7 @@ async function api(path,options={},timeout=20000){
  return data;
  }catch(e){if(e.name==='AbortError')throw new Error('Request timed out');throw e}finally{clearTimeout(timer)}
 }
-function navigate(page){if(!pages[page])return;state.page=page;document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);set('breadcrumb-current',page.toUpperCase());if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='markets'){setTimeout(startMarketStream,0);}else{stopMarketStream();}}
+function navigate(page){if(!pages[page])return;state.page=page;document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);set('breadcrumb-current',page.toUpperCase());if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='missedaudit')setTimeout(refreshMissedAudit,0);if(page==='markets'){setTimeout(startMarketStream,0);}else{stopMarketStream();}}
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
 document.querySelectorAll('[data-action="refresh"]').forEach(el=>el.addEventListener('click',refreshAll));
@@ -294,6 +295,49 @@ function renderScanValidation(v){
  const samples=Array.isArray(v.failure_samples)?v.failure_samples.slice(0,3).map(x=>String(x.symbol||'')+' '+String(x.stage||'')+' '+String(x.details?.failure_reason||x.details?.[0]?.reason||'')).join(' | '):'';
  foot.textContent=(v.method||'Validation')+' · '+(v.checks_performed??0)+' checks · '+(v.failure_count??0)+' failures'+(samples?' · '+samples:'')+' · Research only; no entry authority.';
 }
+function renderMissedAudit(v){
+ state.missedAudit=v||{};
+ const status=String(v?.status||'NOT RUN').toUpperCase();
+ const total=Number(v?.symbols_total)||26,done=Number(v?.symbols_done)||0;
+ const setups=Array.isArray(v?.potential_setups)?v.potential_setups:[];
+ const results=Array.isArray(v?.results)?v.results:[];
+ const failures=Array.isArray(v?.failures)?v.failures:[];
+ const bars=results.reduce((n,x)=>n+(Number(x.bars_evaluated)||0),0);
+ const eligible=setups.filter(x=>x.classification==='CLOCK_ELIGIBLE_PATTERN_ONLY').length;
+ const outside=setups.filter(x=>x.classification==='OUTSIDE_ENTRY_WINDOW').length;
+ set('missed-audit-status',status);
+ set('missed-audit-progress',done+' / '+(total||26));
+ set('missed-audit-count',setups.length);
+ set('missed-audit-clock-eligible',eligible);
+ set('missed-audit-outside-window',outside);
+ set('missed-audit-bars',bars);
+ set('missed-audit-failures',failures.length);
+ set('missed-audit-progress-state',status);
+ set('missed-audit-progress-label',status==='RUNNING'||status==='QUEUED'?'Replaying '+done+' of '+total+' instruments':status==='COMPLETE'?'Replay completed':status==='PARTIAL'?'Replay completed with data gaps':'Waiting for audit');
+ set('missed-audit-progress-detail',failures.length+' data failures · '+setups.length+' potential patterns');
+ const fill=$('missed-audit-progress-fill');if(fill)fill.style.width=(total?Math.min(100,done/total*100):0)+'%';
+ set('missed-audit-result-badge',setups.length+' POTENTIAL PATTERNS');
+ const rows=setups.map(x=>'<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.side||'—')+'</td><td>'+esc(time(x.trigger_bar_close))+'</td><td>'+esc(x.score??'—')+'</td><td>'+esc(x.entry_reference??'—')+'</td><td>'+esc(x.stop_loss??'—')+'</td><td>'+esc(x.target_price??'—')+'</td><td>'+esc(x.runway_r??'—')+'</td><td><span class="depth-pill warn">'+esc(x.classification||'UNVERIFIED')+'</span></td></tr>').join('');
+ const table=$('missed-audit-table');if(table)table.innerHTML=rows||'<tr><td colspan="9" class="empty-cell">'+(status==='RUNNING'||status==='QUEUED'?'No pattern confirmed yet; replay is still running.':'No potential setup patterns were identified in the completed bars available to this audit.')+'</td></tr>';
+ const bySymbol=new Map(results.map(x=>[x.symbol,x]));
+ const coverage=[...results.map(x=>'<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.session_bars??0)+'</td><td>'+esc(x.bars_evaluated??0)+'</td><td>'+esc(x.potential_setup_count??0)+'</td><td><span class="depth-pill valid">REPLAYED</span></td><td>Completed candles only</td></tr>')];
+ for(const x of failures)coverage.push('<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td>—</td><td>—</td><td>—</td><td><span class="depth-pill warn">UNAVAILABLE</span></td><td>'+esc(x.reason||'Data unavailable')+'</td></tr>');
+ const cov=$('missed-audit-coverage');if(cov)cov.innerHTML=coverage.join('')||'<tr><td colspan="6" class="empty-cell">No instrument results yet.</td></tr>';
+ set('missed-audit-foot','Audit completed '+(v?.completed_at?time(v.completed_at):'—')+' · Historical regime, breadth, spread/depth, ranking and portfolio risk are not reconstructed. Potential patterns are not confirmed missed paper trades. No execution authority.');
+}
+async function refreshMissedAudit(){
+ try{renderMissedAudit(await api('/api/strategy/scan/missed-audit/status',{},10000));}
+ catch(error){set('missed-audit-status','STATUS UNAVAILABLE');}
+}
+const missedAuditButton=$('run-missed-audit');
+if(missedAuditButton)missedAuditButton.addEventListener('click',async()=>{
+ missedAuditButton.disabled=true;missedAuditButton.classList.add('spinning');
+ try{
+  const result=await api('/api/strategy/scan/missed-audit',{method:'POST'},12000);
+  renderMissedAudit(result);toast('Missed trade audit queued. Historical replay will run in the background.');
+ }catch(error){toast('Could not start missed trade audit: '+error.message);}
+ finally{missedAuditButton.disabled=false;missedAuditButton.classList.remove('spinning');}
+});
 function renderScanner(s){
  state.scanner=s||{};
  set('scanner-status',first(s,['last_status','status'],'UNKNOWN'));
@@ -597,6 +641,7 @@ async function initial(){
  setInterval(()=>{if(!document.hidden)refreshAll()},60000);
  
  setInterval(async()=>{if(!document.hidden&&state.page==='premarket'){try{renderPremarket(await api('/api/premarket/status',{},8000))}catch(e){}}},5000);
+ setInterval(()=>{if(!document.hidden&&state.page==='missedaudit')refreshMissedAudit()},2500);
  setInterval(()=>{if(!document.hidden&&state.page==='positions')refreshCandleCharts()},5000);
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshAll();if(state.page==='markets')startMarketStream();}else{stopMarketStream();}});
