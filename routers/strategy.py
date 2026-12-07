@@ -90,7 +90,8 @@ def _research_quote_context(quote,candles):
     """Use fresh LTP or a completed FYERS candle; never treat fallback as executable."""
     try:
         ready=bool(isinstance(quote,dict) and quote.get("quote_valid")
-                   and quote.get("breadth_valid") and quote.get("breadth_fresh"))
+                   and quote.get("breadth_valid") and quote.get("breadth_fresh")
+                   and quote.get("spread_pct") is not None)
         if ready:
             price=float(quote.get("ltp") or 0)
             opening=float(quote.get("open") or 0)
@@ -103,7 +104,7 @@ def _research_quote_context(quote,candles):
             opening=float(today[0]["open"])
         if price<=0 or opening<=0:
             return None,"POSITIVE_RESEARCH_PRICE_OR_SESSION_OPEN_UNAVAILABLE"
-        raw_spread=quote.get("spread_pct") if isinstance(quote,dict) else None
+        raw_spread=quote.get("spread_pct") if ready else None
         spread=float(raw_spread) if raw_spread is not None else 0.08
         if spread<0 or spread>0.08:
             return None,"OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
@@ -535,7 +536,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "breadth":{"advancers":breadth_up,"decliners":breadth_down,"live_observations":breadth_observations,"source":"FYERS_LTP_VS_PRIOR_COMPLETED_DAILY_CLOSE"},
       "universe_requested":len(requested),"universe_ranked":len(ranked),
       "scan_coverage":{"requested":len(requested),"daily_valid":len(daily_by_symbol),"daily_validated":validation_counts["daily_checked"],
-        "fresh_breadth":breadth_observations,"intraday_checked":validation_counts["intraday_checked"],
+        "fresh_breadth":breadth_observations,"intraday_checked":validation_counts["intraday_checked"],"candidate_pool":len(candidates),
         "ranked_candidates":len(ranked),"final_symbol_outcomes":len(results),
         "skipped_symbols":sum(1 for row in results if row.get("status")=="SKIPPED"),
         "research_only_quote_assumptions":sum(1 for ctx in inputs.values() if not ctx["research_quote"]["execution_quote_ready"]),
