@@ -26,18 +26,61 @@ def test_instrument_master_rejects_duplicate_symbols():
     assert result["valid"] is False
     assert result["reason"]=="DUPLICATE_INSTRUMENT_SYMBOL"
 
-def test_instrument_master_file_must_be_refreshed_on_session_date(tmp_path,monkeypatch):
-    import os,time
-    from services.scanner import load_instrument_tick_sizes
-    path=tmp_path/"master.csv"
-    path.write_text("symbol,exch,segment,instrument_type,tick_size,min_lot_size,isin,company_name\n"
-        "RELIANCE,NSE,NSE_CM,EQUITY,0.05,1,INE002A01018,Reliance\n",encoding="utf-8")
-    monkeypatch.setenv("FYERS_INSTRUMENT_MASTER_FILE",str(path))
-    monkeypatch.setenv("NSE_ACTIVE_EQUITY_BASELINE","1")
-    os.utime(path,(time.time()-86400,time.time()-86400))
-    result=load_instrument_tick_sizes()
+def _fyers_master_payload(session_date):
+    from services.market_data import WATCHLIST
+    rows = {}
+    tickers = list(WATCHLIST.values())
+    tickers += [f"NSE:TEST{i:04d}-EQ" for i in range(500-len(tickers))]
+    for i, ticker in enumerate(tickers):
+        rows[ticker] = {
+            "symTicker": ticker, "exchange": 10, "segment": 10,
+            "exInstType": 0, "tradeStatus": 1, "tickSize": "0.05",
+            "lastUpdate": session_date,
+        }
+    return rows
+
+
+def test_instrument_master_auto_refreshes_from_official_fyers_json(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime
+    from services.time_utils import IST
+    import services.scanner as scanner
+    session_date = datetime.now(IST).date().isoformat()
+    path = tmp_path / "fyers_master.json"
+    payload = _fyers_master_payload(session_date)
+    monkeypatch.setenv("FYERS_INSTRUMENT_MASTER_JSON_FILE", str(path))
+    monkeypatch.delenv("NSE_ACTIVE_EQUITY_BASELINE", raising=False)
+    monkeypatch.setattr(scanner, "fetch_instrument_master",
+        lambda url: json.dumps(payload).encode("utf-8"))
+
+    result = scanner.load_instrument_tick_sizes()
+
+    assert result["valid"] is True
+    assert result["source"] == "FYERS_OFFICIAL_DAILY_NSE_CM_JSON"
+    assert result["active_equity_count"] == 500
+    assert len(result["tick_sizes"]) == 26
+    assert path.is_file()
+
+
+def test_instrument_master_rejects_missing_watchlist_symbol(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime
+    from services.time_utils import IST
+    import services.scanner as scanner
+    from services.market_data import WATCHLIST
+    session_date = datetime.now(IST).date().isoformat()
+    payload = _fyers_master_payload(session_date)
+    payload.pop(WATCHLIST["RELIANCE"])
+    monkeypatch.setenv("FYERS_INSTRUMENT_MASTER_JSON_FILE", str(tmp_path / "master.json"))
+    monkeypatch.delenv("NSE_ACTIVE_EQUITY_BASELINE", raising=False)
+    monkeypatch.setattr(scanner, "fetch_instrument_master",
+        lambda url: json.dumps(payload).encode("utf-8"))
+
+    result = scanner.load_instrument_tick_sizes()
+
     assert result["valid"] is False
-    assert result["reason"]=="INSTRUMENT_MASTER_NOT_REFRESHED_TODAY"
+    assert result["reason"] == "INSTRUMENT_MASTER_REFRESH_OR_VALIDATION_FAILED"
+    assert "NSE:RELIANCE-EQ" in result["detail"]
 
 def test_trailing_sessions_validate_actual_regular_session_timestamps():
     from datetime import datetime, timedelta
