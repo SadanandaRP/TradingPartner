@@ -116,3 +116,37 @@ def test_parameter_sensitivity_reports_threshold_progress():
     )
     assert set(result["thresholds"]) == {"70", "75", "80"}
     assert {event["threshold"] for event in events} == {70, 75, 80}
+
+
+
+def test_historical_replay_filters_weekend_candles_with_diagnostics():
+    from services.historical_validation import filter_nse_session_candles
+
+    sunday = int(datetime(2026, 11, 8, 14, 20, tzinfo=IST).timestamp())
+    monday = int(datetime(2026, 11, 9, 9, 15, tzinfo=IST).timestamp())
+    rows = [
+        {"timestamp": sunday, "open": "100", "high": "101", "low": "99", "close": "100", "volume": "10"},
+        {"timestamp": monday, "open": "100", "high": "101", "low": "99", "close": "100", "volume": "10"},
+    ]
+
+    filtered, diagnostics = filter_nse_session_candles({"RELIANCE": rows}, set())
+
+    assert [row["timestamp"] for row in filtered["RELIANCE"]] == [monday]
+    assert diagnostics["input_candles"] == 2
+    assert diagnostics["accepted_candles"] == 1
+    assert diagnostics["excluded_non_session_candles"] == 1
+    assert diagnostics["excluded_samples"][0]["reason"] == "NON_NSE_TRADING_DAY"
+
+
+def test_historical_replay_still_rejects_misaligned_candles():
+    from services.historical_validation import filter_nse_session_candles
+
+    bad = int(datetime(2026, 11, 9, 9, 15, tzinfo=IST).timestamp()) + 60
+    rows = [{"timestamp": bad, "open": "100", "high": "101", "low": "99", "close": "100", "volume": "10"}]
+
+    try:
+        filter_nse_session_candles({"RELIANCE": rows}, set())
+    except ValueError as exc:
+        assert "Misaligned 5-minute candle" in str(exc)
+    else:
+        raise AssertionError("misaligned candle must not be silently filtered")
