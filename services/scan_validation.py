@@ -134,7 +134,8 @@ def _reference_adx(candles, period=14):
 def verify_indicators(candles_5m, candles_15m):
     """Compare engine outputs to separately implemented reference formulas."""
     from services.strategy_engine import ema, atr, vwap, adx, dec
-    closes = [dec(row["close"]) for row in candles_5m]
+    try:
+        closes = [dec(row["close"]) for row in candles_5m]
     engine_values = {
         "ema20": ema(closes, 20)[-1],
         "atr14": atr(candles_5m, 14)[-1],
@@ -147,22 +148,26 @@ def verify_indicators(candles_5m, candles_15m):
         "vwap": _reference_vwap(candles_5m),
         "adx14_15m": _reference_adx(candles_15m, 14),
     }
-    checks = {}
-    for key, expected in reference_values.items():
-        actual = engine_values[key]
-        if actual is None or expected is None:
-            checks[key] = {"status": "UNAVAILABLE"}
-            continue
-        difference = abs(actual - expected)
-        tolerance = max(D("0.00000001"), abs(expected) * D("0.0000000001"))
-        checks[key] = {"status": "PASS" if difference <= tolerance else "FAIL",
-                       "engine_value": str(actual), "reference_value": str(expected),
-                       "absolute_difference": str(difference)}
-    required = [checks[k]["status"] for k in checks]
-    valid = all(status == "PASS" for status in required)
-    return {"status": "PASS" if valid else "FAIL", "valid": valid, "checks": checks,
-            "method": "INDEPENDENT_DECIMAL_REFERENCE"}
+        checks = {}
+        for key, expected in reference_values.items():
+            actual = engine_values[key]
+            if actual is None or expected is None:
+                checks[key] = {"status": "UNAVAILABLE"}
+                continue
+            difference = abs(actual - expected)
+            tolerance = max(D("0.00000001"), abs(expected) * D("0.0000000001"))
+            checks[key] = {"status": "PASS" if difference <= tolerance else "FAIL",
+                           "engine_value": str(actual), "reference_value": str(expected),
+                           "absolute_difference": str(difference)}
+        required = [checks[k]["status"] for k in checks]
+        valid = all(status == "PASS" for status in required)
+        return {"status": "PASS" if valid else "FAIL", "valid": valid, "checks": checks,
+                "method": "INDEPENDENT_DECIMAL_REFERENCE"}
 
+    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+        return {"status": "FAIL", "valid": False, "checks": {},
+                "failure_reason": str(exc) or "INDICATOR_VALIDATION_FAILED",
+                "method": "INDEPENDENT_DECIMAL_REFERENCE"}
 
 def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size):
     """Independently verify the arithmetic and trigger conditions of a SIGNAL."""
