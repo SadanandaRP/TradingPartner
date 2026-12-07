@@ -127,12 +127,15 @@ def _run_job(job_id, symbols):
                      "completed_at": None, "symbols_total": len(symbols),
                      "symbols_done": 0, "results": [], "potential_setups": [],
                      "failures": [], "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False})
-    from services.scanner import load_instrument_tick_sizes
-    master = load_instrument_tick_sizes()
-    if not master.get("valid"):
+    try:
+        from services.scanner import load_instrument_tick_sizes
+        master = load_instrument_tick_sizes()
+        if not master.get("valid"):
+            raise ValueError("INSTRUMENT_MASTER_INVALID")
+    except Exception as exc:
         with _LOCK:
             _JOB["status"] = "ERROR"
-            _JOB["failures"] = [{"reason": "INSTRUMENT_MASTER_INVALID"}]
+            _JOB["failures"] = [{"reason": str(exc)[:220] or "INSTRUMENT_MASTER_UNAVAILABLE"}]
             _JOB["completed_at"] = datetime.now(IST).isoformat()
         return
     for index, symbol in enumerate(symbols):
