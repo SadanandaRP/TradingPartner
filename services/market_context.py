@@ -180,6 +180,23 @@ def market_regime(index_5m,index_15m,vix_value,breadth_advancers,breadth_decline
     else:
         regime="SIDEWAYS"
     entries=regime in {"STRONG_BULLISH","WEAK_BULLISH","STRONG_BEARISH","WEAK_BEARISH"} and vix<Decimal("20")
+    blockers=[]
+    if regime=="SIDEWAYS":
+        if price<=session_open: blockers.append("NIFTY_NOT_ABOVE_SESSION_OPEN")
+        if price>=session_open: blockers.append("NIFTY_NOT_BELOW_SESSION_OPEN")
+        if not slope_up: blockers.append("EMA20_NOT_RISING")
+        if not slope_down: blockers.append("EMA20_NOT_FALLING")
+        if plus_di<=minus_di: blockers.append("PLUS_DI_NOT_ABOVE_MINUS_DI")
+        if minus_di<=plus_di: blockers.append("MINUS_DI_NOT_ABOVE_PLUS_DI")
+        if adx_now<Decimal("18"): blockers.append("ADX_BELOW_18")
+        if breadth<Decimal("50"): blockers.append("BREADTH_BELOW_50_PERCENT")
+        if breadth>=Decimal("50"): blockers.append("BREADTH_NOT_BELOW_50_PERCENT")
+    elif regime=="HIGH_VOLATILITY":
+        if atr_percentile>=Decimal("92"): blockers.append("ATR_PERCENTILE_AT_OR_ABOVE_92")
+        if vix>=Decimal("25"): blockers.append("INDIA_VIX_AT_OR_ABOVE_25")
+    elif not entries and vix>=Decimal("20"):
+        blockers.append("INDIA_VIX_AT_OR_ABOVE_ENTRY_LIMIT_20")
     return common|{"regime":regime,"entries_allowed":entries,
       "volatility_risk":"NORMAL" if vix<Decimal("20") else "REDUCED",
+      "classification_reasons":blockers,
       "reason":"Completed 15-minute EMA20, ADX/+DI/-DI, 5-minute ATR percentile and current-session breadth."}
