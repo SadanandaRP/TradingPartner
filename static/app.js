@@ -281,7 +281,8 @@ function renderScanValidation(v){
   ['Daily data failures',counts.daily_failed??0],
   ['Intraday data failures',counts.intraday_failed??0],
   ['Stale intraday feeds',counts.intraday_stale??0],
-  ['Decision checks / failures',String(counts.decision_checked??0)+' / '+String(counts.decision_failed??0)],
+  ['Setup decision replays / failures',String(counts.decision_replay_checked??0)+' / '+String(counts.decision_replay_failed??0)],
+  ['Signal arithmetic checks / failures',String(counts.decision_checked??0)+' / '+String(counts.decision_failed??0)],
   ['Failure samples',v.failure_count??0]
  ];
  grid.innerHTML=rows.map(([label,value])=>'<div class="regime-metric"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>').join('');
