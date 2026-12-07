@@ -1,6 +1,7 @@
 """Quota-paced, research-only historical strategy validation worker."""
 import threading
 import time
+from decimal import Decimal
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -119,7 +120,7 @@ def _run():
         trades = backtest.get("trades", [])
         from services.validation import validate_outcomes
         r_multiples = [
-            str(float(x.get("net_pnl", 0)) / max(float(x.get("estimated_stop_risk", 1)), 1e-9))
+            str(Decimal(str(x.get("net_pnl", 0))) / max(Decimal(str(x.get("estimated_stop_risk", 1))), Decimal("0.000000001")))
             for x in trades if float(x.get("estimated_stop_risk", 0)) > 0
         ]
         result["outcome_validation"] = (
@@ -134,7 +135,8 @@ def _run():
             wf_rows = [{
                 "timestamp": x.get("exit_timestamp"),
                 "r_multiple": str(
-                    float(x.get("net_pnl", 0)) / max(float(x.get("estimated_stop_risk", 1)), 1e-9)
+                    Decimal(str(x.get("net_pnl", 0))) /
+                    max(Decimal(str(x.get("estimated_stop_risk", 1))), Decimal("0.000000001"))
                 ),
             } for x in trades]
             result["walk_forward"] = chronological_validation(
