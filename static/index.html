@@ -91,6 +91,12 @@
    <article class="scanner-stat scanner-stat-guard"><span>ENTRY AUTHORIZATION</span><b>Independent approval</b><small>Not granted by research</small></article>
   </div></div>
   <div class="scanner-diagnostic" id="scanner-diagnostic" role="status">Waiting for the first automatic scan diagnostic.</div>
+  <article class="panel regime-diagnostics-panel">
+   <div class="panel-header"><div><div class="section-kicker">MARKET REGIME / DECISION INPUTS</div><h3>Market regime diagnostics</h3><p class="scanner-panel-copy">Completed FYERS candles and current-session breadth used by the regime filter.</p></div><span class="mini-badge" id="regime-diagnostic-status">AWAITING SCAN</span></div>
+   <div class="regime-diagnostic-grid" id="regime-diagnostic-grid"><div class="empty-cell">Diagnostics will populate after the next scanner cycle.</div></div>
+   <div class="regime-blockers" id="regime-blockers"><span>BLOCK REASONS</span><b>Awaiting regime calculation</b></div>
+   <div class="regime-diagnostic-foot">Research diagnostics only · No entry authorization</div>
+  </article>
   <article class="panel scanner-results-panel">
    <div class="panel-header scanner-results-header"><div><div class="section-kicker">SCAN OUTPUT</div><h3>Research decisions</h3><p class="scanner-panel-copy">Signals returned by the research engine. A candidate is not an approved trade.</p></div><span class="mini-badge" id="scan-result-badge">Awaiting scan</span></div>
    <div class="table-scroll"><table class="wide-table scanner-table"><thead><tr><th>INSTRUMENT</th><th>DIRECTION</th><th>DECISION</th><th>QUALITY SCORE</th><th>RESEARCH RATIONALE</th></tr></thead><tbody id="scan-table"><tr><td colspan="5" class="empty-cell">Run a research scan to inspect candidate decisions.</td></tr></tbody></table></div>
