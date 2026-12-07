@@ -21,7 +21,8 @@ _CACHE_LOCK=threading.RLock()
 _CACHE_TTL={"5":28800,"15":28800,"D":28800}
 
 def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None,
-                  *, use_cache: bool=True, budget_wait_seconds: float|None=None):
+                  *, use_cache: bool=True, budget_wait_seconds: float|None=None,
+                  cache_ttl_seconds: float|None=None):
     client=get_fyers_client()
     if client is None:raise MarketDataUnavailable("FYERS disconnected; historical candles unavailable.")
     if resolution not in {"5","15","D"}:raise ValueError("resolution must be 5, 15 or D")
@@ -36,7 +37,8 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     if use_cache:
         with _CACHE_LOCK:
             cached=_CACHE.get(key)
-            if cached and now-cached[0]<_CACHE_TTL[resolution]:
+            ttl = _CACHE_TTL[resolution] if cache_ttl_seconds is None else max(0.0, float(cache_ttl_seconds))
+            if cached and now-cached[0]<ttl:
                 return [dict(x) for x in cached[1]]
     payload={"symbol":canonical_symbol(symbol),"resolution":resolution,"date_format":"1",
       "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
@@ -106,7 +108,17 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None)
     if moment.tzinfo is None or moment.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     local_date = moment.astimezone(ZoneInfo("Asia/Kolkata")).date()
-    cached_history = fetch_history(symbol, resolution, days, use_cache=True, budget_wait_seconds=65.0)
+    canonical = str(symbol).upper()
+    # Index context must not reuse an intraday REST snapshot for hours. The
+    # index websocket is not consistently delivering ticks on every account;
+    # refresh the official FYERS index history often enough to keep the
+    # completed-bar freshness gate meaningful. Equity bootstrap history keeps
+    # its longer cache to protect the shared REST quota.
+    is_market_index = canonical in {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}
+    cached_history = fetch_history(
+        symbol, resolution, days, use_cache=True, budget_wait_seconds=65.0,
+        cache_ttl_seconds=45.0 if is_market_index and resolution in {"5", "15"} else None,
+    )
     historical = [row for row in cached_history if epoch_ist_date(row["timestamp"]) < local_date]
     state = socket_snapshot()
     if (not state.get("connected") or state.get("recovery_required")
