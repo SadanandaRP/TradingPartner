@@ -153,16 +153,27 @@ def regime_breakdown(trades):
 
 
 def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily):
-    """Run score-threshold sensitivity without changing the production threshold."""
+    """Compare replay and net-of-cost trade outcomes at 70/75/80 score thresholds."""
+    from services.backtest import simulate_trades
     runs = {}
     for threshold in (70, 75, 80):
         replay = generate_point_in_time_signals(
             candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
             minimum_score=threshold)
+        backtest = simulate_trades(
+            candles_by_symbol, replay["signals"], starting_equity="5000",
+            risk_pct=".10", max_slots=4, max_daily_losses=3,
+            daily_loss_limit_pct="1.5", fee_rate=".0005", fixed_cost="40",
+            slippage_per_share="0")
         runs[str(threshold)] = {
             "signals": len(replay["signals"]),
             "bars_evaluated": replay["diagnostics"]["bars_evaluated"],
             "symbols_valid": replay["diagnostics"]["symbols_valid"],
+            "closed_trades": backtest.get("closed_trades", 0),
+            "ending_equity": backtest.get("ending_equity"),
+            "win_rate_pct": backtest.get("win_rate_pct"),
+            "profit_factor": backtest.get("profit_factor"),
+            "max_drawdown_pct": backtest.get("max_drawdown_pct"),
         }
     return {"baseline_threshold": "75", "thresholds": runs,
             "warning": "Sensitivity is diagnostic only. Do not select a threshold from the same sample used to report performance."}
