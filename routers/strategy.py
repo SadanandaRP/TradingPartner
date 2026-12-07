@@ -110,6 +110,12 @@ def automatic_research_status():
 
 @router.get("/scan")
 def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
+    def progress(stage, detail):
+        try:
+            from services.research_scanner_worker import update_scan_progress
+            update_scan_progress(stage, detail)
+        except Exception:
+            pass
     requested=_validated_scan_symbols(symbols)
     active_kill_levels=_active_kill_levels()
     if active_kill_levels:
@@ -133,6 +139,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"OBSERVE_ONLY","reason":policy["activity"],"source":"FYERS","signals":[]}
     expected_previous_session=previous_nse_session(local.date(),calendar["holidays"])
     try:
+        progress("INDEX_CONTEXT", "Loading completed NIFTY 5m/15m candles and India VIX context.")
         index5=_completed(fetch_strategy_history("NSE:NIFTY50-INDEX","5",20,now=now),5,now)
         index15=_completed(fetch_strategy_history("NSE:NIFTY50-INDEX","15",30,now=now),15,now)
         # A completed candle remains the latest valid observation until the
@@ -143,14 +150,17 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             raise ValueError("NIFTY completed 5m/15m candle feed is older than its interval freshness window.")
         # Index quotes have no executable order book. Use the latest fully
         # completed FYERS 5-minute India VIX candle as the freshness-checked input.
+        progress("VIX_CONTEXT", "Validating the latest completed India VIX 5-minute candle.")
         vix5=_completed(fetch_strategy_history("NSE:INDIAVIX-INDEX","5",20,now=now),5,now)
         if not _bar_feed_fresh(vix5,5,now,360):
             raise ValueError("Fresh completed India VIX 5-minute candle unavailable within its interval freshness window.")
         vix_value=float(vix5[-1]["close"])
         # Quotes API tt is not last-trade time. Validate each candidate's
         # two-sided prices and freshness against matching Depth API ltt.
+        progress("LIVE_BREADTH", "Collecting fresh WebSocket LTP breadth observations; executable depth remains a separate entry gate.")
         quotes=fetch_live_quotes_with_depth(requested)
         quote_map={q["symbol"]:q for q in quotes}
+        progress("INDEX_DAILY", "Loading previous-session NIFTY daily context.")
         index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35)
         index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
         if not index_daily or epoch_ist_date(index_daily[-1]["timestamp"])!=expected_previous_session:
@@ -159,7 +169,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[]
     daily_history_failures=[]
-    for symbol in requested:
+    for symbol_index, symbol in enumerate(requested, start=1):
+        progress("DAILY_HISTORY", f"Loading daily history {symbol_index}/{len(requested)} · {symbol}. Validated session cache is reused when available.")
         try:
             daily_raw=fetch_history(symbol,"D",35)
             daily=[x for x in daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
@@ -189,6 +200,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         except (MarketDataUnavailable,ValueError,TypeError,ZeroDivisionError) as exc:
             daily_history_failures.append(f"{symbol}: {type(exc).__name__}: {str(exc)[:180]}")
             continue
+    progress("MARKET_REGIME", f"Daily history loaded for {len(daily_by_symbol)}/{len(requested)} symbols; fresh breadth observations {breadth_observations}/{len(requested)}.")
     if len(daily_by_symbol)<20 or breadth_observations<20:
         failure_summary="; ".join(daily_history_failures[:8])
         detail=(f"Previous-session daily data: {len(daily_by_symbol)}/{len(requested)}; "
@@ -202,6 +214,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "daily_history_failure_count":len(daily_history_failures),
             "daily_history_failure_samples":daily_history_failures[:8],
             "required_live_breadth_observations":20,"entry_authorized":False,"signals":[]}
+    progress("CANDIDATE_RANKING", "Calculating market regime and ranking eligible stock setups.")
     regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,breadth_observations)
     current_session_15m=[x for x in index15 if epoch_ist_date(x["timestamp"])==local.date()]
     if not current_session_15m:
