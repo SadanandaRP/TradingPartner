@@ -637,7 +637,10 @@ function renderHistorical(payload){
  set('historical-paper-compare','Closed paper trades: '+(compare.paper_closed_trades??0)+' · matched: '+(compare.matched??0)+' · unmatched: '+(compare.unmatched_paper_trades??0));
  const wf=result.walk_forward||{};
  set('historical-walk-forward','Walk-forward: '+String(wf.status||'NOT RUN').replaceAll('_',' ')+' · '+(wf.total_trades??wf.trades_available??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0)+(wf.locked_holdout?.expectancy_r!==undefined?' · holdout expectancy '+wf.locked_holdout.expectancy_r+' R · PF '+wf.locked_holdout.profit_factor:''));
- const limits=[...(replay.limitations||[]),result.paper_comparison?.warning||'',result.outcome_validation?.warning||'',result.research_warning||''];
+ const sessionFilter=result.intraday_session_filter||{};
+ const excluded=Number(sessionFilter.excluded_non_session_candles||0);
+ const filterNote='NSE session data filter: '+String(sessionFilter.accepted_candles??'—')+' accepted · '+excluded+' non-session candles excluded'+(sessionFilter.excluded_by_symbol&&Object.keys(sessionFilter.excluded_by_symbol).length?' · affected symbols: '+Object.keys(sessionFilter.excluded_by_symbol).join(', '):'')+'.';
+ const limits=[filterNote,...(replay.limitations||[]),result.paper_comparison?.warning||'',result.outcome_validation?.warning||'',result.research_warning||''];
  const list=$('historical-limitations');if(list)list.innerHTML=limits.filter(Boolean).map(x=>'<li>'+esc(x)+'</li>').join('');
  const rejects=(bt.rejected_signals||[]).reduce((acc,x)=>(acc[x.reason]=(acc[x.reason]||0)+1,acc),{});
  const rejectText=Object.entries(rejects).map(([k,v])=>k.replaceAll('_',' ')+' '+v).join(' · ');
