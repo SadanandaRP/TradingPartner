@@ -642,6 +642,27 @@ function renderHistorical(payload){
  if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.profit_factor??'—')+'</td></tr>').join(''):'<tr><td colspan="4" class="empty-cell">No sensitivity results.</td></tr>';}
  const compare=result.paper_comparison||{};
  set('historical-paper-compare','Closed paper trades: '+(compare.paper_closed_trades??0)+' · matched: '+(compare.matched??0)+' · unmatched: '+(compare.unmatched_paper_trades??0));
+ const reconciliation=result.scanner_reconciliation||{};
+ const scannerRows=Array.isArray(reconciliation.trades)?reconciliation.trades:[];
+ set('historical-scanner-summary',
+  'Replay trades checked: '+(reconciliation.trades_checked??0)
+  +' · exact scanner trigger matches: '+(reconciliation.exact_trigger_matches??0)
+  +' · nearby-only evidence: '+(reconciliation.nearby_scan_matches??0)
+  +' · no recorded scanner evidence: '+(reconciliation.without_recorded_evidence??0)
+  +' · status: '+String(reconciliation.status||'NOT AVAILABLE').replaceAll('_',' '));
+ const scannerBody=$('historical-scanner-trades');
+ if(scannerBody){
+  scannerBody.innerHTML=scannerRows.length?scannerRows.map(row=>{
+   const label=String(row.scanner_status||'UNKNOWN').replaceAll('_',' ');
+   return '<tr><td><span class="table-symbol">'+esc(row.symbol)+'</span></td>'
+    +'<td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.signal_timestamp))+'</td>'
+    +'<td>'+esc(row.trade_result||'—')+' · '+esc(money(row.net_pnl))+'</td>'
+    +'<td><span class="depth-pill '+(row.scanner_status==='EXACT_TRIGGER_RECORDED'?'good':row.scanner_status==='NO_RECORDED_SCANNER_EVIDENCE'?'warn':'bad')+'">'+esc(label)+'</span></td>'
+    +'<td>'+esc(row.scanner_reason||'—')+'</td></tr>';
+  }).join(''):'<tr><td colspan="6" class="empty-cell">No closed replay trades to reconcile.</td></tr>';
+ }
+ set('historical-scanner-warning',reconciliation.warning||'Scanner journal evidence is observational. Missing records are unknown, not proof of a missed signal.');
+
  const wf=result.walk_forward||{};
  set('historical-walk-forward','Walk-forward: '+String(wf.status||'NOT RUN').replaceAll('_',' ')+' · '+(wf.total_trades??wf.trades_available??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0)+(wf.locked_holdout?.expectancy_r!==undefined?' · holdout expectancy '+wf.locked_holdout.expectancy_r+' R · PF '+wf.locked_holdout.profit_factor:''));
  const sessionFilter=result.intraday_session_filter||{};
