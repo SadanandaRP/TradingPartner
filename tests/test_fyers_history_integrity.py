@@ -115,3 +115,37 @@ def test_index_intraday_history_cache_expires_quickly_but_equity_cache_is_sessio
     clock["now"] += 3600
     history.fetch_history("NSE:RELIANCE-EQ", "5", 1, end_date=date(2026, 12, 4))
     assert client.calls == 3
+
+
+def test_daily_history_cache_persists_across_process_memory_reset(monkeypatch, tmp_path):
+    today = datetime.now(IST).date()
+    ts = int(datetime(today.year, today.month, today.day, 9, 15, tzinfo=IST).timestamp()) - 86400
+    # Use a valid, prior-session-aligned daily timestamp; the strategy performs
+    # the authoritative NSE previous-session check after this adapter returns.
+    class CountingFyers:
+        def __init__(self): self.calls = 0
+        def history(self, payload):
+            self.calls += 1
+            return {"s": "ok", "candles": [[ts, "100", "102", "99", "101", "1000"]]}
+    client = CountingFyers()
+    monkeypatch.setattr(history, "get_fyers_client", lambda: client)
+    monkeypatch.setattr(history, "assert_fyers_rest_available", lambda: None)
+    monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: None)
+    monkeypatch.setattr(history, "_DAILY_DISK_CACHE_DIR", tmp_path)
+    history._CACHE.clear()
+    first = history.fetch_history("NSE:PERSIST-EQ", "D", 35, end_date=today)
+    assert first and client.calls == 1
+    history._CACHE.clear()
+    second = history.fetch_history("NSE:PERSIST-EQ", "D", 35, end_date=today)
+    assert second == first
+    assert client.calls == 1
+
+
+def test_daily_disk_cache_rejects_corrupt_or_wrong_session_file(monkeypatch, tmp_path):
+    today = datetime.now(IST).date()
+    key = ("NSE:CACHE-EQ", "D", 35, today.isoformat())
+    monkeypatch.setattr(history, "_DAILY_DISK_CACHE_DIR", tmp_path)
+    path = history._daily_cache_path(key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"key":["NSE:CACHE-EQ","D",35,"2026-01-01"],"saved_date":"2026-01-01","candles":[]}', encoding="utf-8")
+    assert history._read_daily_disk_cache(key, today.replace(day=max(1,today.day-1)), today) is None
