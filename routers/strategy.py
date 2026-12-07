@@ -123,7 +123,7 @@ def _research_liquidity_score(daily,spread_pct):
     spread=Decimal(str(spread_pct))
     turnover_component=min(Decimal(100),average/Decimal("50000000")*100)
     spread_component=max(Decimal(0),Decimal(100)-spread/Decimal(".08")*100)
-    return turnover_component*Decimal(".70")+spread_component*Decimal(".30)
+    return turnover_component*Decimal(".70")+spread_component*Decimal(".30")
 
 def _validated_scan_symbols(symbols: str) -> list[str]:
     """Validate against the actual configured universe, including its full default set."""
