@@ -38,6 +38,8 @@ def _update(**values):
 
 
 def _run():
+    _update(status="RUNNING", stage="STARTING", progress=1,
+            detail="Preparing verified FYERS history and instrument metadata")
     try:
         now = datetime.now(timezone.utc)
         local_date = now.astimezone(IST).date()
@@ -53,7 +55,7 @@ def _run():
         for symbol in symbols:
             _update(stage="DAILY_HISTORY", progress=int(completed_requests / expected * 70),
                     detail=f"Loading completed daily history for {symbol}")
-            rows = fetch_history(symbol, "D", 35, use_cache=False, budget_wait_seconds=65)
+            rows = fetch_history(symbol, "D", 35, use_cache=True, budget_wait_seconds=65)
             daily_by_symbol[symbol] = [
                 x for x in rows if datetime.fromtimestamp(
                     int(x["timestamp"]), timezone.utc
@@ -71,7 +73,7 @@ def _run():
             _update(symbols_loaded=len(candles_by_symbol))
         _update(stage="INDEX_CONTEXT", progress=72, detail="Loading completed NIFTY daily context")
         index_daily_raw = fetch_history("NSE:NIFTY50-INDEX", "D", 35,
-                                        use_cache=False, budget_wait_seconds=65)
+                                        use_cache=True, budget_wait_seconds=65)
         index_daily = [x for x in index_daily_raw if datetime.fromtimestamp(
             int(x["timestamp"]), timezone.utc
         ).astimezone(IST).date() < local_date]
@@ -106,8 +108,8 @@ def _run():
             "walk_forward": {
                 "status": "INSUFFICIENT_SAMPLE",
                 "trades_available": len(backtest.get("trades", [])),
-                "minimum_required": 60,
-                "reason": "Chronological folds and an untouched holdout require at least 60 closed replay trades.",
+                "minimum_required": 150,
+                "reason": "Three chronological development folds plus a locked 20% holdout require at least 150 closed replay trades.",
             },
             "entry_authorized": False, "live_orders_enabled": False,
             "research_warning": (
@@ -130,7 +132,7 @@ def _run():
                 "minimum_required": 30,
             }
         )
-        if len(trades) >= 60:
+        if len(trades) >= 150:
             from services.walk_forward import chronological_validation
             wf_rows = [{
                 "timestamp": x.get("exit_timestamp"),
