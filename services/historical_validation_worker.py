@@ -153,6 +153,20 @@ def _run():
             "method": replay["method"],
         })
         result["journal_persisted"] = bool(journal.get("event_id"))
+        # Keep the status API compact: raw candle arrays, full equity curves and
+        # the complete trade ledger are not needed by the dashboard renderer.
+        result["point_in_time_replay"] = {
+            "method": replay.get("method"),
+            "diagnostics": replay.get("diagnostics", {}),
+            "limitations": replay.get("limitations", []),
+            "signal_count": len(replay.get("signals", [])),
+            "signal_samples": replay.get("signals", [])[:50],
+            "entry_authorized": False, "live_orders_enabled": False,
+        }
+        result["backtest"] = {
+            key: value for key, value in backtest.items()
+            if key not in {"trades", "equity_curve"}
+        }
         _update(status="COMPLETE", progress=100, stage="COMPLETE",
                 completed_at=datetime.now(timezone.utc).isoformat(),
                 detail="Historical validation completed", result=result, last_error=None)
