@@ -170,7 +170,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[]
     daily_history_failures=[]
-    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0}
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_replay_checked":0,"decision_replay_failed":0}
     validation_failures=[]
     indicator_quality={}
     for symbol_index, symbol in enumerate(requested, start=1):
@@ -340,11 +340,21 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 validation_failures.append({"symbol":symbol,"stage":"INDICATORS","details":indicator_validation["checks"]})
                 results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_INDICATOR_VALIDATION_FAILED","validation":indicator_validation})
                 continue
-            result=evaluate_setup(symbol,m5,m15,tick_size=master["tick_sizes"][symbol],obstacles=ctx["obstacles"],
-              adr_abs=str(ctx["adr_abs"]),day_range=str(day_range),
-              relative_strength=str(ctx["relative_strength"]),liquidity=str(ctx["liquidity"]),
-              minimum_score=minimum_score,session_candles=today,time_of_day_rvol=ctx["tod_rvol"],
-              day_open=today[0]["open"],spread_pct=str(ctx["quote"]["spread_pct"]))
+            setup_args={"tick_size":master["tick_sizes"][symbol],"obstacles":ctx["obstacles"],
+              "adr_abs":str(ctx["adr_abs"]),"day_range":str(day_range),
+              "relative_strength":str(ctx["relative_strength"]),"liquidity":str(ctx["liquidity"]),
+              "minimum_score":minimum_score,"session_candles":today,"time_of_day_rvol":ctx["tod_rvol"],
+              "day_open":today[0]["open"],"spread_pct":str(ctx["quote"]["spread_pct"])}
+            result=evaluate_setup(symbol,m5,m15,**setup_args)
+            replay=evaluate_setup(symbol,m5,m15,**setup_args)
+            replay_validation=verify_decision_replay(result,replay)
+            validation_counts["decision_replay_checked"]+=1
+            if not replay_validation["valid"]:
+                validation_counts["decision_replay_failed"]+=1
+                validation_failures.append({"symbol":symbol,"stage":"DECISION_REPLAY","details":replay_validation})
+                results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_DECISION_REPLAY_MISMATCH",
+                    "validation":{"status":"FAIL","decision_replay":replay_validation}})
+                continue
             decision_validation=validate_setup_decision(result,m5,
                 minimum_score=minimum_score,tick_size=master["tick_sizes"][symbol])
             if result.get("status")=="SIGNAL":
@@ -390,8 +400,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             results.append(result)
         except (MarketDataUnavailable,ValueError) as exc:
             results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
-    validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]
+    validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_replay_checked"]
+    validation_failed=validation_counts["daily_failed"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_replay_failed"]
     validation_status=("NOT_RUN" if validation_counts["indicator_checked"]==0 else "PASS" if validation_failed==0 else "DEGRADED")
     if validation_status!="PASS":
         validation_blocker="SCAN_VALIDATION_"+validation_status
@@ -405,7 +415,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     scan_validation={"status":validation_status,
       "counts":validation_counts,"indicator_checks":indicator_quality,"failure_count":len(validation_failures),
       "failure_samples":validation_failures[:10],"checks_performed":validation_total,
-      "method":"OHLCV_TIMESTAMP_AND_INDEPENDENT_INDICATOR_REFERENCE",
+      "method":"OHLCV_TIMESTAMP_INDEPENDENT_INDICATORS_AND_DETERMINISTIC_DECISION_REPLAY",
       "entry_authorized":False}
     return {"status":"RESEARCH_ONLY","source":"FYERS_HISTORICAL_AND_QUOTES","market_regime":regime,
       "scan_validation":scan_validation,
