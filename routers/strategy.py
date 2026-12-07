@@ -377,6 +377,7 @@ def _persist_research_scan_decisions(result: dict) -> dict:
             "score":signal.get("score"),
             "module_scores":signal.get("module_scores",{}),
             "indicators":signal.get("indicators",{}),
+            "setup_diagnostics":signal.get("setup_diagnostics",{}),
             "risk_checks":signal.get("risk_checks",{}),
             "trigger_bar_timestamp":signal.get("trigger_bar_timestamp"),
             "market_regime":(result.get("market_regime") or {}).get("regime"),
