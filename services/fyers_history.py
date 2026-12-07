@@ -141,26 +141,41 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
             raise MarketDataUnavailable("FYERS historical response has no candle list.")
         candles=[]
         interval_seconds={"5":300,"15":900,"D":None}[resolution]
-        for row in raw_candles:
+        for row_index, row in enumerate(raw_candles):
             if not isinstance(row,list) or len(row)<6:
-                raise MarketDataUnavailable("Malformed FYERS candle row.")
+                raise MarketDataUnavailable(f"Malformed FYERS candle row for {key[0]} at index {row_index}.")
             ts,o,h,l,c,v=row[:6]
             try:
                 epoch=normalize_epoch_seconds(ts)
                 if epoch>datetime.now(timezone.utc).timestamp():
-                    raise ValueError("future candle timestamp")
+                    raise ValueError("FUTURE_TIMESTAMP")
                 candle_day=epoch_ist_date(epoch)
                 if candle_day<start or candle_day>end:
-                    raise ValueError("candle timestamp outside requested date range")
+                    raise ValueError("OUTSIDE_REQUESTED_DATE_RANGE")
                 op,hi,lo,cl,vol=(Decimal(str(x)) for x in (o,h,l,c,v))
-            except (ValueError,TypeError,InvalidOperation):
-                raise MarketDataUnavailable("FYERS candle contains an invalid timestamp or numeric field.")
+            except (ValueError,TypeError,InvalidOperation) as exc:
+                raise MarketDataUnavailable(
+                    f"FYERS candle timestamp/numeric validation failed for {key[0]} row {row_index}: {str(exc)[:80]}"
+                ) from exc
             if not all(x.is_finite() for x in (op,hi,lo,cl,vol)):
-                raise MarketDataUnavailable("FYERS candle contains a non-finite numeric value.")
-            if min(op,hi,lo,cl)<=0 or vol<0 or hi<max(op,cl,lo) or lo>min(op,cl,hi):
-                raise MarketDataUnavailable("FYERS candle OHLCV integrity check failed.")
+                raise MarketDataUnavailable(f"FYERS candle non-finite OHLCV for {key[0]} row {row_index} timestamp {epoch}.")
+            if min(op,hi,lo,cl)<=0:
+                reason="NON_POSITIVE_OHLC"
+            elif vol<0:
+                reason="NEGATIVE_VOLUME"
+            elif hi<max(op,cl,lo) or lo>min(op,cl,hi):
+                reason="INCONSISTENT_OHLC"
+            else:
+                reason=None
+            if reason:
+                raise MarketDataUnavailable(
+                    f"FYERS candle OHLCV integrity check failed for {key[0]} row {row_index} "
+                    f"timestamp {epoch}: {reason} (O={op},H={hi},L={lo},C={cl},V={vol})."
+                )
             if interval_seconds and epoch%interval_seconds!=0:
-                raise MarketDataUnavailable("FYERS intraday candle timestamp is not aligned to its interval.")
+                raise MarketDataUnavailable(
+                    f"FYERS intraday candle timestamp misaligned for {key[0]} row {row_index}: {epoch}."
+                )
             candles.append({"timestamp":epoch,"open":str(op),"high":str(hi),"low":str(lo),"close":str(cl),"volume":str(vol)})
         candles.sort(key=lambda x:x["timestamp"])
         if not candles:
