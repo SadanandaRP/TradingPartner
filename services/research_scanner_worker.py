@@ -207,7 +207,7 @@ def _run_scan():
         last_missed_scan_cycles=cadence_audit.get("missed_cycles", 0),
         last_status=status, last_reason=reason,
         last_scan_error_detail=scan_detail,
-        last_signals=all_decisions[:25], last_audit_persisted=len(all_decisions) + 1 if audit_status == "VALID" else 0,
+        last_signals=all_decisions[:len(WATCHLIST)], last_audit_persisted=len(all_decisions) + 1 if audit_status == "VALID" else 0,
         last_market_regime=(result.get("market_regime") or {}).get("regime"),
         last_market_regime_details=result.get("market_regime") or {},
         last_universe_ranked=result.get("universe_ranked", 0),
