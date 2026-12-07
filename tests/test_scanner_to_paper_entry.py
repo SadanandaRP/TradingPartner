@@ -19,6 +19,7 @@ def test_signal_proposal_with_invalid_final_quote_is_rejected_without_position(
 
     monkeypatch.setattr(strategy, "scan", lambda symbols: {
         "status": "RESEARCH_ONLY",
+        "scan_validation": {"status": "PASS"},
         "signals": [{
             "status": "SIGNAL",
             "symbol": "RELIANCE",
