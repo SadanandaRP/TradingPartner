@@ -21,6 +21,7 @@
   <button class="nav-item active" data-page="overview"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg></span>Overview</button>
   <button class="nav-item" data-page="markets"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18 8 12l4 3 8-9"/><path d="M15 6h5v5"/></svg></span>Market Watch</button>
   <button class="nav-item" data-page="scanner"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5M8 10.5h5M10.5 8v5"/></svg></span>Strategy Scanner</button>
+  <button class="nav-item" data-page="missedaudit"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6m0 12h16"/><path d="m7 15 4-4 3 2 5-7"/><circle cx="19" cy="6" r="2"/></svg></span>Missed Trade Audit</button>
   <button class="nav-item" data-page="premarket"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></span>Pre-Market</button>
   <button class="nav-item" data-page="positions"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4z"/><path d="M8 9h8M8 13h5M8 16h3"/></svg></span>Positions</button>
   <button class="nav-item" data-page="analytics"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5m0 14h16"/><path d="m7 15 4-4 3 2 5-7"/></svg></span>Quant Analytics</button>
@@ -136,6 +137,31 @@
    <div class="scanner-table-foot"><span id="premarket-reason">Uses completed FYERS daily candles only.</span><span>NO SYNTHETIC DATA · NO ENTRY AUTHORITY</span></div>
   </article>
  </section>
+ <section class="page-view" id="page-missedaudit">
+  <div class="scanner-heading">
+   <div class="scanner-heading-copy"><div class="section-kicker">HISTORICAL OPPORTUNITY REVIEW</div><h2>Missed trade audit</h2><p class="section-description">Replays every available completed 5-minute candle in the current NSE session to find setup patterns that may have appeared between scheduled scans. This is research-only, not proof of an executable or missed paper trade.</p></div>
+   <button class="button button-primary" id="run-missed-audit"><span class="scanner-button-icon">↻</span>Run missed trade audit <span>↗</span></button>
+  </div>
+  <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>Chronological replay</b><small>Quota-paced FYERS historical data · no order routing</small></div></div><div class="scanner-status-items">
+   <article class="scanner-stat"><span>AUDIT STATUS</span><b id="missed-audit-status">NOT RUN</b></article>
+   <article class="scanner-stat"><span>INSTRUMENTS CHECKED</span><b id="missed-audit-progress">0 / 26</b></article>
+   <article class="scanner-stat"><span>POTENTIAL SETUPS</span><b id="missed-audit-count">0</b></article>
+   <article class="scanner-stat scanner-stat-guard"><span>EXECUTION</span><b>DISABLED</b><small>Audit cannot open paper positions</small></article>
+  </div></div>
+  <article class="panel scan-progress-panel"><div class="panel-header"><div><div class="section-kicker">AUDIT PROGRESS</div><h3>Historical candle replay</h3><p class="scanner-panel-copy">Symbols are processed sequentially to respect the shared FYERS REST quota.</p></div><span class="mini-badge" id="missed-audit-progress-state">IDLE</span></div><div class="scan-progress-meta"><b id="missed-audit-progress-label">Waiting for audit</b><span id="missed-audit-progress-detail">—</span></div><div class="scan-progress-track"><div id="missed-audit-progress-fill" class="scan-progress-fill"></div></div></article>
+  <div class="metric-grid">
+   <article class="metric-card"><div class="metric-label">Clock-eligible patterns</div><div class="metric-value" id="missed-audit-clock-eligible">0</div><div class="metric-foot">Entry window open at trigger close only</div></article>
+   <article class="metric-card"><div class="metric-label">Outside entry window</div><div class="metric-value" id="missed-audit-outside-window">0</div><div class="metric-foot">Clock policy would have blocked entry</div></article>
+   <article class="metric-card"><div class="metric-label">Completed 5m bars evaluated</div><div class="metric-value" id="missed-audit-bars">0</div><div class="metric-foot">No forming candles included</div></article>
+   <article class="metric-card"><div class="metric-label">Data failures</div><div class="metric-value" id="missed-audit-failures">0</div><div class="metric-foot">Unavailable symbols remain unverified</div></article>
+  </div>
+  <article class="panel scanner-results-panel">
+   <div class="panel-header scanner-results-header"><div><div class="section-kicker">POTENTIAL SETUPS</div><h3>Chronological findings</h3><p class="scanner-panel-copy">A pattern is not a confirmed missed trade: historical market regime, breadth, live spread/depth, universe ranking, and portfolio/risk state are not reconstructed.</p></div><span class="mini-badge" id="missed-audit-result-badge">Awaiting audit</span></div>
+   <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>DIRECTION</th><th>TRIGGER BAR CLOSE</th><th>SCORE</th><th>ENTRY REF</th><th>STOP</th><th>TARGET</th><th>R MULTIPLE</th><th>CLASSIFICATION</th></tr></thead><tbody id="missed-audit-table"><tr><td colspan="9" class="empty-cell">Run the audit to replay current-session completed candles.</td></tr></tbody></table></div>
+   <div class="regime-diagnostic-foot" id="missed-audit-foot">No live orders or paper positions are created by this audit. Missing historical data is reported, never fabricated.</div>
+  </article>
+  <article class="panel"><div class="panel-header"><div><div class="section-kicker">DATA COVERAGE</div><h3>Instrument results and failures</h3></div></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>COMPLETED SESSION BARS</th><th>BARS EVALUATED</th><th>PATTERNS</th><th>STATUS</th><th>DETAIL</th></tr></thead><tbody id="missed-audit-coverage"><tr><td colspan="6" class="empty-cell">No audit data yet.</td></tr></tbody></table></div></article>
+ </section>
  <section class="page-view" id="page-positions">
   <div class="section-top"><div><div class="section-kicker">PORTFOLIO MANAGEMENT</div><h2>Positions</h2><p class="section-description">Open paper positions with validated marks and live-feed chart status.</p></div><span class="range-pill" id="position-count">0 OPEN</span></div>
   <div class="metric-grid position-summary"><article class="metric-card"><div class="metric-label">Open positions</div><div class="metric-value" id="position-open-count">—</div></article><article class="metric-card"><div class="metric-label">Unrealized net P&amp;L</div><div class="metric-value" id="position-unrealized">—</div></article><article class="metric-card"><div class="metric-label">Estimated exit costs</div><div class="metric-value" id="position-costs">—</div></article><article class="metric-card"><div class="metric-label">Chart feed</div><div class="metric-value metric-value-small" id="position-feed">—</div></article></div>
@@ -164,6 +190,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=scan-accuracy-decision-replay-5" defer></script>
+<script src="/static/app.js?v=missed-trade-audit-1" defer></script>
 </body>
 </html>
