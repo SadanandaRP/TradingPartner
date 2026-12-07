@@ -54,32 +54,46 @@ def _run():
         nse_holidays = calendar["holidays"]
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
+        history_failures = {"daily": {}, "intraday_5m": {}}
         expected = len(symbols) + len(symbols) + 1
         completed_requests = 0
         # Each call can wait for a shared FYERS REST slot. This job deliberately
         # yields to the live scanner and never bypasses the shared quota limiter.
+        # A bad provider series quarantines that symbol only; it never gets
+        # repaired, rounded, or filled with synthetic candles.
         for symbol in symbols:
             _update(stage="DAILY_HISTORY", progress=int(completed_requests / expected * 70),
                     detail=f"Loading completed daily history for {symbol}")
-            rows = fetch_history(symbol, "D", 35, use_cache=True, budget_wait_seconds=65)
-            daily_by_symbol[symbol] = [
-                x for x in rows if datetime.fromtimestamp(
-                    int(x["timestamp"]), timezone.utc
-                ).astimezone(IST).date() < local_date
-            ]
+            try:
+                rows = fetch_history(symbol, "D", 35, use_cache=True, budget_wait_seconds=65)
+                daily_by_symbol[symbol] = [
+                    x for x in rows if datetime.fromtimestamp(
+                        int(x["timestamp"]), timezone.utc
+                    ).astimezone(IST).date() < local_date
+                ]
+            except MarketDataUnavailable as exc:
+                history_failures["daily"][symbol] = str(exc)[:240]
+                daily_by_symbol[symbol] = []
             completed_requests += 1
         for symbol in symbols:
             _update(stage="INTRADAY_HISTORY", progress=int(completed_requests / expected * 70),
                     detail=f"Loading historical 5-minute candles for {symbol}")
-            rows = fetch_history(symbol, "5", 20, use_cache=False, budget_wait_seconds=65)
-            candles_by_symbol[symbol] = [
-                x for x in rows if candle_is_complete(x["timestamp"], 300, now=now)
-            ]
+            try:
+                rows = fetch_history(symbol, "5", 20, use_cache=False, budget_wait_seconds=65)
+                candles_by_symbol[symbol] = [
+                    x for x in rows if candle_is_complete(x["timestamp"], 300, now=now)
+                ]
+            except MarketDataUnavailable as exc:
+                history_failures["intraday_5m"][symbol] = str(exc)[:240]
+                candles_by_symbol[symbol] = []
             completed_requests += 1
-            _update(symbols_loaded=len(candles_by_symbol))
+            _update(symbols_loaded=sum(bool(value) for value in candles_by_symbol.values()))
         candles_by_symbol, candle_session_diagnostics = filter_nse_session_candles(
-            candles_by_symbol, nse_holidays
+            {symbol: rows for symbol, rows in candles_by_symbol.items() if rows}, nse_holidays
         )
+        valid_intraday_symbols = len(candles_by_symbol)
+        if valid_intraday_symbols == 0:
+            raise RuntimeError("NO_VALID_INTRADAY_HISTORY_FOR_REPLAY: " + str(history_failures["intraday_5m"])[:500])
         _update(stage="INDEX_CONTEXT", progress=72,
                 detail=("Loading completed NIFTY daily context · excluded "
                         f"{candle_session_diagnostics['excluded_non_session_candles']} "
@@ -136,6 +150,14 @@ def _run():
             "created_at": datetime.now(timezone.utc).isoformat(),
             "universe": symbols,
             "intraday_session_filter": candle_session_diagnostics,
+            "history_coverage": {
+                "symbols_expected": len(symbols),
+                "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
+                "intraday_5m_symbols_loaded": valid_intraday_symbols,
+                "daily_failures": history_failures["daily"],
+                "intraday_5m_failures": history_failures["intraday_5m"],
+                "status": "COMPLETE" if not history_failures["daily"] and not history_failures["intraday_5m"] else "PARTIAL",
+            },
             "point_in_time_replay": replay,
             "backtest": backtest,
             "regime_breakdown": regime,
@@ -204,9 +226,18 @@ def _run():
             key: value for key, value in backtest.items()
             if key not in {"trades", "equity_curve"}
         }
-        _update(status="COMPLETE", progress=100, stage="COMPLETE",
+        coverage_partial = bool(history_failures["daily"] or history_failures["intraday_5m"])
+        result["research_warning"] += (
+            " HISTORY COVERAGE IS PARTIAL: one or more FYERS symbol series failed validation or retrieval; "
+            "those symbols were excluded rather than repaired. Review history_coverage before interpreting metrics."
+            if coverage_partial else ""
+        )
+        _update(status="PARTIAL" if coverage_partial else "COMPLETE", progress=100,
+                stage="PARTIAL" if coverage_partial else "COMPLETE",
                 completed_at=datetime.now(timezone.utc).isoformat(),
-                detail="Historical validation completed", result=result, last_error=None)
+                detail=("Historical validation completed with quarantined symbol history failures"
+                        if coverage_partial else "Historical validation completed"),
+                result=result, last_error=None)
     except Exception as exc:
         _update(status="ERROR", stage="ERROR", completed_at=datetime.now(timezone.utc).isoformat(),
                 last_error=f"{type(exc).__name__}: {str(exc)[:240]}",
