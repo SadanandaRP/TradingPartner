@@ -164,12 +164,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             daily_by_symbol[symbol]=daily
             quote=quote_map.get(symbol)
             previous_close=float(daily[-1]["close"])
-            live_price=float(quote.get("ltp") or 0) if quote and quote.get("breadth_valid") and quote.get("quote_fresh") else 0
-            # Market breadth is directional and only requires a fresh,
-            # positive live LTP. It must not depend on bid/ask depth: that
-            # separate executable-quote gate remains mandatory for candidates
-            # and paper entries.
-            breadth_ok = bool(quote and quote.get("breadth_valid") and quote.get("quote_fresh"))
+            live_price=float(quote.get("ltp") or 0) if quote and quote.get("breadth_valid") and quote.get("breadth_fresh") else 0
+            # Breadth requires a recently received WebSocket LTP snapshot.
+            # The exchange last-trade timestamp can legitimately be older
+            # when a symbol has not traded recently; keep that separate from
+            # receive freshness and from executable quote/depth validation.
+            # Candidate and paper-entry gates still require quote_valid + L2.
+            breadth_ok = bool(quote and quote.get("breadth_valid") and quote.get("breadth_fresh"))
             if previous_close>0 and live_price>0 and breadth_ok:
                 breadth_observations+=1
                 if live_price>previous_close:breadth_up+=1
@@ -178,6 +179,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             continue
     if len(daily_by_symbol)<20 or breadth_observations<20:
         return {"status":"BLOCKED","reason":"INSUFFICIENT_LIVE_BREADTH_COVERAGE",
+            "detail":f"Previous-session daily data: {len(daily_by_symbol)}/{len(requested)}; fresh received WebSocket LTP breadth observations: {breadth_observations}/{len(requested)}; minimum required: 20.",
             "symbols_with_daily_data":len(daily_by_symbol),"live_breadth_observations":breadth_observations,
             "required_live_breadth_observations":20,"entry_authorized":False,"signals":[]}
     regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,breadth_observations)
