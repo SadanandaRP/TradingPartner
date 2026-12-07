@@ -133,13 +133,17 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     try:
         index5=_completed(fetch_strategy_history("NSE:NIFTY50-INDEX","5",20,now=now),5,now)
         index15=_completed(fetch_strategy_history("NSE:NIFTY50-INDEX","15",30,now=now),15,now)
-        if not _bar_feed_fresh(index5,5,now,60) or not _bar_feed_fresh(index15,15,now,120):
-            raise ValueError("NIFTY historical candle feed is stale.")
+        # A completed candle remains the latest valid observation until the
+        # next candle completes. Allow one full interval plus 60s transport
+        # grace; the former 60s/120s limits incorrectly rejected normal 5m
+        # and 15m bars for most of each interval.
+        if not _bar_feed_fresh(index5,5,now,360) or not _bar_feed_fresh(index15,15,now,960):
+            raise ValueError("NIFTY completed 5m/15m candle feed is older than its interval freshness window.")
         # Index quotes have no executable order book. Use the latest fully
         # completed FYERS 5-minute India VIX candle as the freshness-checked input.
         vix5=_completed(fetch_strategy_history("NSE:INDIAVIX-INDEX","5",20,now=now),5,now)
-        if not _bar_feed_fresh(vix5,5,now,60):
-            raise ValueError("Fresh completed India VIX 5-minute candle unavailable.")
+        if not _bar_feed_fresh(vix5,5,now,360):
+            raise ValueError("Fresh completed India VIX 5-minute candle unavailable within its interval freshness window.")
         vix_value=float(vix5[-1]["close"])
         # Quotes API tt is not last-trade time. Validate each candidate's
         # two-sided prices and freshness against matching Depth API ltt.
@@ -196,7 +200,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             quote=quote_map.get(symbol)
             if not quote or not quote.get("quote_valid"):continue
             m5=_completed(fetch_strategy_history(symbol,"5",20,now=now),5,now)
-            if not _bar_feed_fresh(m5,5,now,60):continue
+            if not _bar_feed_fresh(m5,5,now,360):continue
             tod_rvol=time_of_day_relative_volume(m5,lookback=20)
             if tod_rvol is None:continue
             adr_abs,adr_pct,obstacles=_daily_context(daily)
