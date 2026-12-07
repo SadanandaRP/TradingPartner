@@ -15,7 +15,10 @@ _CACHE_LOCK=threading.RLock()
 # The old 8-hour TTL froze the first 5m/15m response for the rest of the
 # session, so the strategy later rejected it as stale even while FYERS was live.
 # These TTLs also bound REST usage: the automatic scanner runs every 5 minutes.
-_CACHE_TTL={"5":20,"15":45,"D":28800}
+# Provider history is the stable completed-session base. Live completed socket
+# candles are overlaid separately and their freshness is checked independently.
+# Reuse the base for the session instead of re-downloading it every scan.
+_CACHE_TTL={"5":28800,"15":28800,"D":28800}
 
 def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None,
                   *, use_cache: bool=True):
@@ -38,12 +41,11 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     payload={"symbol":canonical_symbol(symbol),"resolution":resolution,"date_format":"1",
       "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
     assert_fyers_rest_available()
-    # Daily history is a once-per-session research input shared by the
-    # scanner and pre-market engine. It may wait for the next rolling-minute
-    # slot instead of failing after 1.5s and leaving the universe partially
-    # populated. Intraday requests retain the short non-blocking wait because
-    # their freshness window is time-sensitive.
-    _wait_for_depth_rate_slot(max_wait_seconds=65.0 if resolution == "D" else 1.5)
+    # Historical requests are bootstrap/base data, not tick data. Wait for
+    # the shared rolling-minute budget rather than turning a busy dashboard
+    # into false per-symbol REJECTED research decisions. Live intraday freshness
+    # is enforced separately on completed socket candles.
+    _wait_for_depth_rate_slot(max_wait_seconds=65.0)
     try:response=client.history(payload)
     except Exception as exc:
         record_fyers_rate_limit({"message": str(exc)})
