@@ -215,10 +215,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     regime["hysteresis_history"]=[{"bar_timestamp":latest_bar_start,
         "regime":regime.get("regime"),"confirmed":confirmation["confirmed"],
         "confirmations":confirmation["confirmations"]}]
+    # A blocked market regime blocks execution, not research. Continue ranking
+    # individual stocks and retain qualifying setups as WATCHLIST_ONLY.
+    execution_blockers=[]
     if not regime.get("entries_allowed"):
-        return {"status":"OBSERVE_ONLY","reason":"MARKET_REGIME_FILTER","market_regime":regime,"entry_authorized":False,"signals":[]}
+        execution_blockers.extend(regime.get("classification_reasons") or ["MARKET_REGIME_FILTER"])
     if not confirmation["confirmed"]:
-        return {"status":"OBSERVE_ONLY","reason":"REGIME_REQUIRES_TWO_CONFIRMATIONS","market_regime":regime,"entry_authorized":False,"signals":[]}
+        execution_blockers.append("REGIME_REQUIRES_TWO_CONFIRMATIONS")
     candidates=[];inputs={}
     for symbol,daily in daily_by_symbol.items():
         try:
@@ -293,8 +296,19 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 trigger_close=epoch_datetime(result["trigger_bar_timestamp"])+timedelta(minutes=5)
                 if not session_policy(trigger_close)["new_entries_allowed_by_clock"]:
                     result={"symbol":symbol,"status":"REJECTED","reason":"TRIGGER_BAR_CLOSE_OUTSIDE_ENTRY_WINDOW"}
-                elif regime["regime"] in {"STRONG_BULLISH","WEAK_BULLISH"} and result["side"]!="LONG":result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
-                elif regime["regime"] in {"STRONG_BEARISH","WEAK_BEARISH"} and result["side"]!="SHORT":result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
+                elif regime["regime"] in {"STRONG_BULLISH","WEAK_BULLISH"} and result["side"]!="LONG":
+                    result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
+                elif regime["regime"] in {"STRONG_BEARISH","WEAK_BEARISH"} and result["side"]!="SHORT":
+                    result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
+                elif execution_blockers:
+                    result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
+                        "reason":"Setup retained for research; market-regime or confirmation gate blocks execution.",
+                        "execution_blockers":execution_blockers,"score":result.get("score"),
+                        "module_scores":result.get("module_scores",{}),"indicators":result.get("indicators",{}),
+                        "risk_checks":result.get("risk_checks",{}),"trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
+                        "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
+                        "target_price":result.get("target_price"),"one_r":result.get("one_r"),
+                        "runway_r":result.get("runway_r")}
             result.update({"source":"FYERS_HISTORICAL","sector":row["sector"],
               "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
               "tick_size":str(master["tick_sizes"][symbol])})
@@ -302,8 +316,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         except (MarketDataUnavailable,ValueError) as exc:
             results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
     return {"status":"RESEARCH_ONLY","source":"FYERS_HISTORICAL_AND_QUOTES","market_regime":regime,
+      "execution_gate":{"status":"BLOCKED" if execution_blockers else "REGIME_CONFIRMED",
+        "blockers":execution_blockers,"entry_authorized":False,"live_orders_enabled":False},
       "breadth":{"advancers":breadth_up,"decliners":breadth_down,"live_observations":breadth_observations,"source":"FYERS_LTP_VS_PRIOR_COMPLETED_DAILY_CLOSE"},
       "universe_requested":len(requested),"universe_ranked":len(ranked),
+      "watchlist_only_count":sum(1 for row in results if row.get("status")=="WATCHLIST_ONLY"),
       "sector_cap":5,"entry_authorized":False,"live_orders_enabled":False,
       "margin_and_mis_leverage":"NOT_VERIFIED","exchange_calendar":calendar["path"],"instrument_master":master["path"],"signals":results,
       "warning":"Scanner uses live FYERS data and point-in-time filters. It remains research-only until margin/leverage, holiday calendar, costs and validation gates are independently verified."}
