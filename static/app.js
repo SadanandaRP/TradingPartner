@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id);
-const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,quotes:[],scanResult:null,busy:false,monitorSeen:false,openPositionIds:new Set()};
+const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,quotes:[],scanResult:null,busy:false,socketBusy:false,monitorSeen:false,openPositionIds:new Set()};
 const pages={
  overview:['Portfolio overview','Your trading activity and market conditions at a glance.'],
  markets:['Market watch','Live market prices and quote-quality information.'],
@@ -32,7 +32,7 @@ async function api(path,options={},timeout=20000){
  return data;
  }catch(e){if(e.name==='AbortError')throw new Error('Request timed out');throw e}finally{clearTimeout(timer)}
 }
-function navigate(page){if(!pages[page])return;state.page=page;document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);set('breadcrumb-current',page.toUpperCase());if(page==='positions')setTimeout(refreshCandleCharts,0);}
+function navigate(page){if(!pages[page])return;state.page=page;document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);set('breadcrumb-current',page.toUpperCase());if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='markets')setTimeout(pollSocketQuotes,0);}
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
 document.querySelectorAll('[data-action="refresh"]').forEach(el=>el.addEventListener('click',refreshAll));
@@ -251,6 +251,40 @@ function renderScanResult(r){
  const signals=Array.isArray(r?.signals)?r.signals:[];set('scan-result-badge',first(r,['status'],'NO DATA'));set('scanner-candidates',signals.length);
  $('scan-table').innerHTML=signals.map(s=>'<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc(s.reason||s.message||'—')+'</td></tr>').join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No research candidates returned.')+'</td></tr>';
 }
+
+async function pollSocketQuotes(){
+ if(state.page!=='markets'||document.hidden||state.socketBusy)return;
+ state.socketBusy=true;
+ try{
+  const payload=await api('/api/quotes/socket',{},7000);
+  const incoming=Array.isArray(payload?.items)?payload.items:[];
+  if(incoming.length){
+   const bySymbol=new Map(state.quotes.map(q=>[q.fyers_symbol||q.symbol,q]));
+   for(const tick of incoming){
+    const key=tick.fyers_symbol||tick.symbol,previous=bySymbol.get(key)||{};
+    bySymbol.set(key,{
+     ...previous,...tick,
+     bid:previous.bid??null,ask:previous.ask??null,spread_pct:previous.spread_pct??null,
+     depth_valid:previous.depth_valid===true,depth_fresh:previous.depth_fresh===true,
+     depth_status:previous.depth_status||'NOT_CHECKED',
+     entry_eligible:false,market_data_entry_eligible:false
+    });
+   }
+   state.quotes=Array.from(bySymbol.values());
+   if(state.dashboard)state.dashboard.quotes=state.quotes;
+   renderQuotes(state.quotes);
+   const stamp=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
+   set('last-updated','LIVE SOCKET · '+stamp+' IST · '+incoming.length+'/'+(payload.symbols_expected||26)+' TICKS');
+  }else if(!payload?.connected){
+   set('last-updated','FYERS SOCKET '+String(payload?.status||'NOT CONNECTED').replaceAll('_',' '));
+  }else{
+   set('last-updated','SOCKET CONNECTED · WAITING FOR TICKS');
+  }
+ }catch(error){
+  set('last-updated','SOCKET UPDATE UNAVAILABLE');
+ }finally{state.socketBusy=false;}
+}
+
 async function refreshAll(){
  if(state.busy)return;
  state.busy=true;
@@ -308,6 +342,7 @@ async function initial(){
   return;
  }
  setInterval(()=>{if(!document.hidden)refreshAll()},60000);
+ setInterval(()=>{if(!document.hidden&&state.page==='markets')pollSocketQuotes()},1000);
  setInterval(async()=>{if(!document.hidden&&state.page==='premarket'){try{renderPremarket(await api('/api/premarket/status',{},8000))}catch(e){}}},5000);
  setInterval(()=>{if(!document.hidden&&state.page==='positions')refreshCandleCharts()},5000);
 }
