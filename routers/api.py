@@ -33,91 +33,117 @@ def _quotes_or_empty():
  except (MarketDataUnavailable,ValueError) as exc:
   return [],quality_report([])|{"reason":str(exc)}
 
-# Dashboard uses a conservative rotating L2 sample to preserve the FYERS daily quota.
-# One depth request per 60-second dashboard refresh; this is display-only and
-# never grants entry authorization. Full L2 checks remain on explicit trade actions.
+# Dashboard depth polling is isolated from the 60-second dashboard snapshot.
+# One genuine FYERS depth request is allowed every 7 seconds (about 9/minute),
+# leaving headroom in the shared 12/minute REST budget for quotes and other
+# safety-critical services. A server-side gate also protects against multiple tabs.
 _DASHBOARD_DEPTH_LOCK=threading.Lock()
 _DASHBOARD_DEPTH_CURSOR=0
-_DASHBOARD_DEPTH_BATCH_SIZE=1
-
-def _next_dashboard_depth_symbols(rows):
- global _DASHBOARD_DEPTH_CURSOR
- symbols=[row.get("fyers_symbol") for row in rows if row.get("fyers_symbol")]
- if not symbols:return []
- with _DASHBOARD_DEPTH_LOCK:
-  start=_DASHBOARD_DEPTH_CURSOR % len(symbols)
-  count=min(_DASHBOARD_DEPTH_BATCH_SIZE,len(symbols))
-  selected=[symbols[(start+i)%len(symbols)] for i in range(count)]
-  _DASHBOARD_DEPTH_CURSOR=(start+count)%len(symbols)
- return selected
+_DASHBOARD_DEPTH_LAST_REQUEST=0.0
+_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS=7.0
 
 def _dashboard_quote_snapshot():
- """Render FYERS Quotes immediately and rotate genuine L2 checks across symbols.
-
- Quotes API LTP remains informational. Only matching FYERS Depth API data can
- populate executable bid/ask and last-trade time. This dashboard never grants
- entry authorization; the full strategy/risk/governance gates remain separate.
- """
+ """Return informational quote rows; rotating L2 checks run independently."""
  try:
   rows=fetch_live_quotes()
-  selected=_next_dashboard_depth_symbols(rows)
-  selected_set=set(selected)
-  checked=valid=stale=unavailable=0
   for row in rows:
-   symbol=row.get("fyers_symbol")
    row["depth_status"]="NOT_CHECKED"
    row["depth_valid"]=False
    row["depth_fresh"]=False
    row["market_data_entry_eligible"]=False
    row["entry_eligible"]=False
-   if symbol not in selected_set:
-    row["entry_rejection_reasons"]=list(dict.fromkeys(
-     list(row.get("entry_rejection_reasons",[]))+["FYERS_DEPTH_NOT_CHECKED_ON_DASHBOARD"]
-    ))
-    continue
-   checked+=1
-   try:
-    depth=fetch_live_depth(symbol)
-    enriched=attach_market_depth(row,depth)
-    row.update(enriched)
-    row["depth_status"]="VALID" if enriched.get("depth_valid") and enriched.get("depth_fresh") else "STALE"
-    row["market_data_entry_eligible"]=bool(enriched.get("entry_eligible"))
-    if row["depth_status"]=="VALID":valid+=1
-    else:stale+=1
-   except (MarketDataUnavailable,ValueError) as exc:
-    unavailable+=1
-    row["depth_status"]="UNAVAILABLE"
-    row["depth_valid"]=False
-    row["depth_fresh"]=False
-    row["depth_error"]=str(exc)
-    row["quality_reasons"]=list(dict.fromkeys(
-     list(row.get("quality_reasons",[]))+["FYERS_DEPTH_VALIDATION_FAILED"]
-    ))
-    row["entry_rejection_reasons"]=list(dict.fromkeys(
-     list(row.get("entry_rejection_reasons",[]))+["FYERS_DEPTH_VALIDATION_FAILED"]
-    ))
-   # This endpoint is display/diagnostics only. Do not let a valid book turn
-   # the dashboard into an entry authorization surface.
-   row["entry_eligible"]=False
    row["entry_rejection_reasons"]=list(dict.fromkeys(
-    list(row.get("entry_rejection_reasons",[]))+["DASHBOARD_ENTRY_AUTHORIZATION_NOT_GRANTED"]
+    list(row.get("entry_rejection_reasons",[]))+["FYERS_DEPTH_NOT_CHECKED_ON_DASHBOARD"]
    ))
   quality=quality_report(rows)
   quality.update({
    "display_mode":"FYERS_QUOTES_PLUS_ROTATING_DEPTH",
-   "depth_checked_symbols":checked,
-   "depth_valid_symbols":valid,
-   "depth_stale_symbols":stale,
-   "depth_unavailable_symbols":unavailable,
-   "depth_pending_symbols":max(0,len(rows)-checked),
-   "depth_batch_size":_DASHBOARD_DEPTH_BATCH_SIZE,
-   "depth_checked_in_this_refresh":[display_symbol(s) for s in selected],
+   "depth_checked_symbols":0,
+   "depth_valid_symbols":0,
+   "depth_stale_symbols":0,
+   "depth_unavailable_symbols":0,
+   "depth_pending_symbols":len(rows),
+   "depth_batch_size":1,
+   "depth_checked_in_this_refresh":[],
    "entry_authorized":False,
-   "reason":"FYERS Quotes snapshot plus a rotating sample of genuine L2 depth. Unchecked symbols remain unverified; stale or unavailable depth blocks entries. Dashboard never grants entry authorization."
+   "reason":"FYERS Quotes snapshot plus independent rotating genuine L2 checks. Unchecked symbols remain unverified; dashboard never grants entry authorization."
   })
   return rows,quality
  except (MarketDataUnavailable,ValueError) as exc:
   return [],quality_report([])|{"display_mode":"FYERS_QUOTES_PLUS_ROTATING_DEPTH","depth_checked_symbols":0,"depth_valid_symbols":0,"depth_stale_symbols":0,"depth_unavailable_symbols":0,"depth_pending_symbols":0,"entry_authorized":False,"reason":str(exc)}
+
+def _next_dashboard_depth_symbol():
+ """Return one fair round-robin symbol, enforcing a process-wide 7s cadence."""
+ global _DASHBOARD_DEPTH_CURSOR,_DASHBOARD_DEPTH_LAST_REQUEST
+ symbols=list(WATCHLIST.values())
+ if not symbols:
+  return None,0.0
+ with _DASHBOARD_DEPTH_LOCK:
+  now=__import__("time").monotonic()
+  wait=max(0.0,_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS-(now-_DASHBOARD_DEPTH_LAST_REQUEST))
+  if wait>0:
+   return None,round(wait,2)
+  symbol=symbols[_DASHBOARD_DEPTH_CURSOR%len(symbols)]
+  _DASHBOARD_DEPTH_CURSOR=(_DASHBOARD_DEPTH_CURSOR+1)%len(symbols)
+  _DASHBOARD_DEPTH_LAST_REQUEST=now
+  return symbol,0.0
+
+@router.get('/quotes/depth/next')
+def next_dashboard_depth():
+ """Check one watchlist book per call; never grants entry authorization."""
+ import time
+ from services.fyers_data_socket import quote_snapshot
+ symbol,retry_after=_next_dashboard_depth_symbol()
+ if symbol is None:
+  return {"status":"THROTTLED","retry_after_seconds":retry_after,
+          "entry_authorized":False,"item":None}
+ try:
+  depth=fetch_live_depth(symbol)
+  tick=quote_snapshot(symbol)
+  if tick:
+   quote={
+    "symbol":display_symbol(symbol),"fyers_symbol":symbol,
+    "bid":tick.get("bid"),"ask":tick.get("ask"),"ltp":tick.get("ltp"),
+    "volume":tick.get("volume"),"timestamp":tick.get("last_trade_timestamp"),
+    "last_trade_timestamp":tick.get("last_trade_timestamp"),
+    "snapshot_received_at":tick.get("received_at"),
+    "response_received_at":tick.get("received_at"),
+    "source":"FYERS_DATA_SOCKET"
+   }
+   item=attach_market_depth(quote,depth)
+  else:
+   bid=float(depth["bid"]);ask=float(depth["ask"])
+   item={
+    "symbol":display_symbol(symbol),"fyers_symbol":symbol,
+    "bid":bid,"ask":ask,"ltp":depth.get("ltp"),
+    "volume":depth.get("volume"),
+    "spread_pct":round((ask-bid)/((ask+bid)/2)*100,4) if ask>bid else None,
+    "last_trade_timestamp":depth.get("last_trade_timestamp"),
+    "last_trade_age_seconds":depth.get("last_trade_age_seconds"),
+    "depth_source":"FYERS_DEPTH","source":"FYERS_DEPTH",
+    "depth_valid":True,"depth_fresh":bool(depth.get("last_trade_fresh")),
+    "quote_valid":False,"quote_fresh":False,
+    "entry_rejection_reasons":["FRESH_SOCKET_QUOTE_UNAVAILABLE"],
+   }
+  item.update({
+   "depth_status":"VALID" if item.get("depth_valid") and item.get("depth_fresh") else "STALE",
+   "depth_error":None,
+   "entry_eligible":False,"market_data_entry_eligible":False,
+   "entry_rejection_reasons":list(dict.fromkeys(
+    list(item.get("entry_rejection_reasons",[]))+["DASHBOARD_ENTRY_AUTHORIZATION_NOT_GRANTED"]
+   )),
+   "depth_checked_at":datetime.now(timezone.utc).isoformat(),
+  })
+  return {"status":"CHECKED","item":item,"next_check_seconds":_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS,
+          "entry_authorized":False}
+ except (MarketDataUnavailable,ValueError,KeyError,TypeError) as exc:
+  return {"status":"UNAVAILABLE","item":{
+   "symbol":display_symbol(symbol),"fyers_symbol":symbol,
+   "depth_status":"UNAVAILABLE","depth_valid":False,"depth_fresh":False,
+   "depth_error":str(exc),"entry_eligible":False,
+   "entry_rejection_reasons":["FYERS_DEPTH_VALIDATION_FAILED"],
+  },"next_check_seconds":_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS,
+   "entry_authorized":False}
 
 @router.get('/dashboard')
 def dashboard():
