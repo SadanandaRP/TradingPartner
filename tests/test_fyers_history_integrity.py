@@ -44,3 +44,28 @@ def test_history_rejects_future_candles(monkeypatch):
     monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([[ts,"100","102","99","101","1000"]]))
     with pytest.raises(MarketDataUnavailable,match="invalid timestamp"):
         history.fetch_history("NSE:FUTUREBAR-EQ","5",1,end_date=today)
+
+
+def test_intraday_history_cache_expires_quickly(monkeypatch):
+    class CountingFyers:
+        def __init__(self):
+            self.calls = 0
+        def history(self, payload):
+            self.calls += 1
+            return {"s": "ok", "candles": [[TS, "100", "102", "99", "101", "1000"]]}
+
+    client = CountingFyers()
+    clock = {"now": 100.0}
+    monkeypatch.setattr(history, "get_fyers_client", lambda: client)
+    monkeypatch.setattr(history, "assert_fyers_rest_available", lambda: None)
+    monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda: None)
+    monkeypatch.setattr(history.time, "monotonic", lambda: clock["now"])
+    history._CACHE.clear()
+
+    history.fetch_history("NSE:CACHEEXPIRY-EQ", "5", 1, end_date=date(2026, 12, 4))
+    history.fetch_history("NSE:CACHEEXPIRY-EQ", "5", 1, end_date=date(2026, 12, 4))
+    assert client.calls == 1
+
+    clock["now"] += 21
+    history.fetch_history("NSE:CACHEEXPIRY-EQ", "5", 1, end_date=date(2026, 12, 4))
+    assert client.calls == 2
