@@ -125,3 +125,34 @@ def test_entry_authority_requires_signed_registry_and_connected_risk_engine(isol
     assert "calibration_evidence" in result["failed_gates"]
     assert "risk_model" in result["failed_gates"]
     assert result["live_orders_enabled"] is False
+
+
+def test_automatic_paper_mode_needs_no_per_trade_owner_or_release_approval(isolated_db,monkeypatch):
+    import services.clock_health as clock_health
+    import services.market_session as market_session
+    import core.journal as journal
+    monkeypatch.setattr(clock_health,"get_clock_health",lambda:{"status":"VALID"})
+    monkeypatch.setattr(market_session,"market_session_status",lambda *args,**kwargs:{
+        "status":"OPEN","calendar_verified":True,"is_trading_day":True,
+        "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
+    monkeypatch.setattr(journal,"verify_chain",lambda:{"valid":True})
+    result=authorize_paper_entry(
+        quote=valid_quote(),instrument_valid=True,candles_complete=True,
+        automatic_paper_mode=True)
+    assert result["authorized"] is True
+    assert result["mode"]=="AUTOMATIC_PAPER_EXPERIMENT"
+    assert result["gates"]["automatic_paper_mode"]["passed"] is True
+    assert result["gates"]["calibration_evidence"]["passed"] is True
+    assert result["gates"]["paper_release_approval"]["passed"] is True
+    assert result["live_orders_enabled"] is False
+
+
+def test_automatic_paper_mode_still_blocks_invalid_market_data(isolated_db):
+    quote=valid_quote()
+    quote["last_trade_age_seconds"]=30
+    result=authorize_paper_entry(
+        quote=quote,instrument_valid=True,candles_complete=True,
+        automatic_paper_mode=True)
+    assert result["authorized"] is False
+    assert "data_quality" in result["failed_gates"]
+    assert result["live_orders_enabled"] is False
