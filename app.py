@@ -13,6 +13,7 @@ from routers.api import router
 from routers.strategy import router as strategy_router
 from routers.market import router as market_router
 from services.fyers_connection import router as fyers_router
+from routers.premarket import router as premarket_router
 
 BASE = Path(__file__).resolve().parent
 STATIC_DIR = BASE / "static"
@@ -42,6 +43,8 @@ def start_paper_guardian():
     start_fyers_data_socket()
     from services.research_scanner_worker import start_research_scanner
     start_research_scanner()
+    from services.premarket_intelligence import start_premarket_worker
+    start_premarket_worker()
 
 
 @app.on_event("shutdown")
@@ -54,6 +57,7 @@ def stop_background_services():
     from services.paper_guardian_worker import stop_guardian_worker
     from services.research_scanner_worker import stop_research_scanner
     from services.fyers_data_socket import stop_fyers_data_socket
+    from services.premarket_intelligence import stop_premarket_worker
 
     # Stop the socket first so reconnects and new market-data work cease while
     # the paper workers are winding down. Each stop routine has its own bound.
@@ -61,6 +65,7 @@ def stop_background_services():
         ("fyers_socket", stop_fyers_data_socket),
         ("paper_guardian", stop_guardian_worker),
         ("research_scanner", stop_research_scanner),
+        ("premarket_intelligence", stop_premarket_worker),
     )
     threads = []
     for name, callback in tasks:
@@ -102,6 +107,11 @@ app.include_router(
     fyers_router,
     prefix="/api/fyers",
     tags=["FYERS"],
+)
+app.include_router(
+    premarket_router,
+    prefix="/api",
+    tags=["Pre-market Intelligence"],
 )
 
 # Keep the dashboard assets available from /static/*.
