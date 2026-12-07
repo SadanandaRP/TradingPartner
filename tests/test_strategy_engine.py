@@ -128,3 +128,16 @@ def test_aggregate_15m_uses_only_three_real_contiguous_five_minute_bars():
     assert aggregated[0]["low"] == min(Decimal(x["low"]) for x in rows[:3])
     assert aggregated[0]["volume"] == sum(Decimal(x["volume"]) for x in rows[:3])
     assert aggregate_15m(rows[:2]) == []
+
+
+def test_no_signal_returns_setup_stage_diagnostics():
+    candles = bars(60)
+    session = bars(10)
+    result = evaluate_setup("TEST", candles, candles, tick_size=".05",
+        obstacles=["120"], adr_abs="10", day_range="1",
+        session_candles=session, time_of_day_rvol="1.5")
+    assert result["status"] == "NO_SIGNAL"
+    diagnostic = result["setup_diagnostics"]
+    assert diagnostic["windows_tested"] > 0
+    assert diagnostic["directional_impulses"] > 0
+    assert diagnostic["session_bars"] == 10
