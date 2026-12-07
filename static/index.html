@@ -189,6 +189,11 @@
    <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>DIRECTION</th><th>TRIGGER BAR CLOSE</th><th>SCORE</th><th>ENTRY REF</th><th>STOP</th><th>TARGET</th><th>R MULTIPLE</th><th>CLASSIFICATION</th></tr></thead><tbody id="missed-audit-table"><tr><td colspan="9" class="empty-cell">Run the audit to replay current-session completed candles.</td></tr></tbody></table></div>
    <div class="regime-diagnostic-foot" id="missed-audit-foot">No live orders or paper positions are created by this audit. Missing historical data is reported, never fabricated.</div>
   </article>
+  <article class="panel">
+   <div class="panel-header"><div><div class="section-kicker">SCANNER RECONCILIATION</div><h3>Did the scanner evaluate this trigger?</h3><p class="scanner-panel-copy">Exact candle matches, nearby scans and missing historical records are reported separately. This does not authorize entries.</p></div><span class="mini-badge" id="missed-audit-scanner-status">NOT RUN</span></div>
+   <div class="regime-diagnostic-foot" id="missed-audit-scanner-summary">Scanner evidence will be checked when the audit completes.</div>
+   <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>COMPARISON</th><th>SCANNER STATUS</th><th>REASON / COVERAGE</th><th>SCAN COMPLETED</th></tr></thead><tbody id="missed-audit-scanner-table"><tr><td colspan="5" class="empty-cell">No reconciliation yet.</td></tr></tbody></table></div>
+  </article>
   <article class="panel"><div class="panel-header"><div><div class="section-kicker">DATA COVERAGE</div><h3>Instrument results and failures</h3></div></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>COMPLETED SESSION BARS</th><th>BARS EVALUATED</th><th>PATTERNS</th><th>STATUS</th><th>DETAIL</th></tr></thead><tbody id="missed-audit-coverage"><tr><td colspan="6" class="empty-cell">No audit data yet.</td></tr></tbody></table></div></article>
  </section>
  <section class="page-view" id="page-positions">
@@ -219,6 +224,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=historical-session-filter-1" defer></script>
+<script src="/static/app.js?v=scanner-reconciliation-1" defer></script>
 </body>
 </html>
