@@ -359,10 +359,16 @@ function renderScanner(s){
  }
  if(!detail)detail=status==='SCANNING'?'The automatic scanner is evaluating market data and candidate setups.':'No scan diagnostic has been reported yet.';
  const readiness=s?.data_readiness||{};
- const readinessText=readiness.status?('Data readiness: '+readiness.status+' — '+(readiness.reason||'')):'';
+ const coverage=s?.last_scan_coverage||{};
+ const readinessText=readiness.status?('Feed readiness: '+readiness.status+' — '+(readiness.reason||'')):'';
+ const coverageText=Number(coverage.requested)>0
+  ?('Coverage: '+(coverage.daily_valid??0)+'/'+coverage.requested+' daily · '+(coverage.intraday_checked??0)+' intraday checked · '+(coverage.ranked_candidates??0)+' ranked · '+(coverage.skipped_symbols??0)+' skipped')
+  :'Coverage: awaiting a completed symbol-level scan';
+ if(coverageText&&Number(coverage.research_only_quote_assumptions)>0)
+  detail+=' '+coverage.research_only_quote_assumptions+' research-only evaluations used a conservative maximum-spread assumption; they cannot authorize entries.';
  const diagnostic=$('scanner-diagnostic');
  if(diagnostic){
-  diagnostic.textContent=[String(detail),readinessText].filter(Boolean).join(' · ');
+  diagnostic.textContent=[String(detail),coverageText,readinessText].filter(Boolean).join(' · ');
   diagnostic.classList.toggle('is-blocked',status==='BLOCKED');
   diagnostic.classList.toggle('is-scanning',status==='SCANNING');
  }
