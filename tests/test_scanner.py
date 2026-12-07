@@ -71,6 +71,11 @@ def test_instrument_master_rejects_missing_watchlist_symbol(tmp_path, monkeypatc
     session_date = datetime.now(IST).date().isoformat()
     payload = _fyers_master_payload(session_date)
     payload.pop(WATCHLIST["RELIANCE"])
+    payload["NSE:EXTRA-TEST-EQ"] = {
+        "symTicker": "NSE:EXTRA-TEST-EQ", "exchange": 10, "segment": 10,
+        "exInstType": 0, "tradeStatus": 1, "tickSize": "0.05",
+        "lastUpdate": session_date,
+    }
     monkeypatch.setenv("FYERS_INSTRUMENT_MASTER_JSON_FILE", str(tmp_path / "master.json"))
     monkeypatch.delenv("NSE_ACTIVE_EQUITY_BASELINE", raising=False)
     monkeypatch.setattr(scanner, "fetch_instrument_master",
