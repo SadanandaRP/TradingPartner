@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
 from services.fyers_history import fetch_history, fetch_strategy_history
-from services.strategy_engine import evaluate_setup
+from services.strategy_engine import evaluate_setup, aggregate_15m
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth
 from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime,time_of_day_relative_volume
@@ -141,7 +141,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     try:
         progress("INDEX_CONTEXT", "Loading completed NIFTY 5m/15m candles and India VIX context.")
         index5=_completed(fetch_strategy_history("NSE:NIFTY50-INDEX","5",20,now=now),5,now)
-        index15=_completed(fetch_strategy_history("NSE:NIFTY50-INDEX","15",30,now=now),15,now)
+        index15=_completed(aggregate_15m(index5),15,now)
         # A completed candle remains the latest valid observation until the
         # next candle completes. Allow one full interval plus 60s transport
         # grace; the former 60s/120s limits incorrectly rejected normal 5m
@@ -161,7 +161,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         quotes=fetch_live_quotes_with_depth(requested)
         quote_map={q["symbol"]:q for q in quotes}
         progress("INDEX_DAILY", "Loading previous-session NIFTY daily context.")
-        index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35)
+        index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35,budget_wait_seconds=1.5)
         index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
         if not index_daily or epoch_ist_date(index_daily[-1]["timestamp"])!=expected_previous_session:
             raise ValueError("STALE_OR_MISSING_INDEX_DAILY_CANDLE")
@@ -172,7 +172,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     for symbol_index, symbol in enumerate(requested, start=1):
         progress("DAILY_HISTORY", f"Loading daily history {symbol_index}/{len(requested)} · {symbol}. Validated session cache is reused when available.")
         try:
-            daily_raw=fetch_history(symbol,"D",35)
+            daily_raw=fetch_history(symbol,"D",35,budget_wait_seconds=1.5)
             daily=[x for x in daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
             if len(daily)<21:
                 daily_history_failures.append(f"{symbol}: only {len(daily)} completed daily candles; 21 required")
@@ -280,7 +280,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         symbol=row["symbol"];ctx=inputs[symbol]
         try:
             m5=ctx["m5"]
-            m15=_completed(fetch_strategy_history(symbol,"15",30,now=now),15,now)
+            m15=_completed(aggregate_15m(m5),15,now)
             today=[x for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date()==local.date()]
             completed_days=sorted({epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat() for x in m5
                 if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()})
