@@ -363,7 +363,7 @@ function renderScanner(s){
  const readiness=s?.data_readiness||{};
  const readinessText=readiness.status?('Feed readiness: '+readiness.status+' — '+(readiness.reason||'')):'';
  const coverageText=Number(coverage.requested)>0
-  ?('Coverage: '+(coverage.daily_validated??0)+'/'+coverage.requested+' daily validated · '+(coverage.intraday_checked??0)+' intraday checked · '+(coverage.ranked_candidates??0)+' ranked · '+(coverage.skipped_symbols??0)+' skipped')
+  ?('Coverage: '+(coverage.daily_validated??0)+'/'+coverage.requested+' daily validated · '+(coverage.intraday_checked??0)+' intraday checked · '+(coverage.candidate_pool??0)+' candidates · '+(coverage.ranked_candidates??0)+' ranked · '+(coverage.skipped_symbols??0)+' skipped')
   :'Coverage: awaiting a completed symbol-level scan';
  if(Number(coverage.research_only_quote_assumptions)>0)
   detail+=' '+coverage.research_only_quote_assumptions+' research-only evaluations used a conservative maximum-spread assumption; they cannot authorize entries.';
@@ -462,6 +462,8 @@ function renderScanResult(r){
  $('scan-table').innerHTML=signals.map(s=>{
   const blockers=Array.isArray(s.execution_blockers)&&s.execution_blockers.length?' · '+s.execution_blockers.join(', '):'';
   const validation=s.validation?.status?' · VALIDATION '+String(s.validation.status):'';
+  const quoteBasis=s.research_spread_basis==='CONSERVATIVE_MAX_ALLOWED'
+   ?' · RESEARCH ONLY · MAX ALLOWED SPREAD ASSUMED (0.08%)':'';
   const d=s.setup_diagnostics||{};
   let setup='';
   if(d.windows_tested!==undefined){
@@ -474,7 +476,7 @@ function renderScanResult(r){
    else if(Number(d.score_passes)>0&&Number(d.runway_passes)===0)explanation='Quality passed, but stop-distance or minimum 2R runway requirements failed.';
    setup=' · '+(d.windows_tested||0)+' windows / '+(d.pullbacks_in_range||0)+' pullbacks / '+(d.valid_triggers||0)+' valid triggers'+(explanation?' — '+explanation:'');
   }
-  return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc((s.reason||s.message||'—')+blockers+validation+setup)+'</td></tr>';
+  return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc((s.reason||s.message||'—')+blockers+validation+quoteBasis+setup)+'</td></tr>';
  }).join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No qualifying stock setups returned. Check market-data and candidate filters.')+'</td></tr>';
 }
 
