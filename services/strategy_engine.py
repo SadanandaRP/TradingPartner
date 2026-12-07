@@ -294,8 +294,16 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
     if len(session_rows)<5:
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"INSUFFICIENT_SAME_SESSION_SETUP_BARS"}
     c=session_rows[-1];prev=session_rows[-2]
+    diagnostics = {
+        "windows_tested": 0, "directional_impulses": 0,
+        "pullbacks_in_range": 0, "directional_trigger_bars": 0,
+        "valid_triggers": 0, "score_passes": 0, "runway_passes": 0,
+        "latest_5m_timestamp": c.get("timestamp"),
+        "session_bars": len(session_rows),
+    }
     results=[]
     for impulse_len,pull_len,impulse,pull in disjoint_impulse_pullback_windows(session_rows):
+        diagnostics["windows_tested"] += 1
         imp_high=max(dec(x["high"]) for x in impulse)
         imp_low=min(dec(x["low"]) for x in impulse)
         imp_open=dec(impulse[0]["open"])
@@ -303,16 +311,25 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         bullish=imp_close>imp_open
         bearish=imp_close<imp_open
         sides=[]
+        if bullish or bearish:
+            diagnostics["directional_impulses"] += 1
         if bullish:
             retrace=pullback_retracement("LONG",imp_high,imp_low,pull)
-            if retrace is not None and D(".25")<=retrace<=D(".60") and dec(c["close"])>dec(c["open"]):
-                sides.append(("LONG",retrace))
+            if retrace is not None and D(".25")<=retrace<=D(".60"):
+                diagnostics["pullbacks_in_range"] += 1
+                if dec(c["close"])>dec(c["open"]):
+                    diagnostics["directional_trigger_bars"] += 1
+                    sides.append(("LONG",retrace))
         if bearish:
             retrace=pullback_retracement("SHORT",imp_high,imp_low,pull)
-            if retrace is not None and D(".25")<=retrace<=D(".60") and dec(c["close"])<dec(c["open"]):
-                sides.append(("SHORT",retrace))
+            if retrace is not None and D(".25")<=retrace<=D(".60"):
+                diagnostics["pullbacks_in_range"] += 1
+                if dec(c["close"])<dec(c["open"]):
+                    diagnostics["directional_trigger_bars"] += 1
+                    sides.append(("SHORT",retrace))
         for side,retrace in sides:
             if not trigger_ok(side,c,prev,a14[i],vw[i]):continue
+            diagnostics["valid_triggers"] += 1
             adx_score=adx_momentum_score(adx15[-1])
             dual_rs_score=dec(relative_strength)
             rvol_score=min(D(100),tod_rvol/D("1.3")*100)
@@ -322,12 +339,14 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 "dual_relative_strength":dual_rs_score,"time_of_day_rvol":rvol_score,
                 "golden_retracement":pull_score,"candle_conviction_spread":candle_score})
             if score<D(minimum_score):continue
+            diagnostics["score_passes"] += 1
             pb={"low":min(dec(x["low"]) for x in pull),
                 "high":max(dec(x["high"]) for x in pull)}
             entry=dec(c["close"])
             travelled=directional_session_travel(side,entry,day_open) if day_open is not None else dec(day_range)
             levels=stop_and_runway(side,entry,pb,a14[i],tick_size,obstacles,adr_abs,travelled)
             if not levels:continue
+            diagnostics["runway_passes"] += 1
             module_scores={"adx_momentum":str(adx_score),
                 "dual_relative_strength":str(dual_rs_score),"time_of_day_rvol":str(rvol_score),
                 "golden_retracement":str(pull_score),"candle_conviction_spread":str(candle_score)}
@@ -350,4 +369,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
     results.sort(key=lambda x:(-D(x["score"]),-D(x["runway_r"]),
         x["setup_window"]["pullback_bars"],x["setup_window"]["impulse_bars"]))
 
-    return results[0] if results else {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_VALID_IMPULSE_PULLBACK_TRIGGER"}
+    if results:
+        results[0]["setup_diagnostics"] = diagnostics
+        return results[0]
+    return {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_VALID_IMPULSE_PULLBACK_TRIGGER",
+        "setup_diagnostics":diagnostics}
