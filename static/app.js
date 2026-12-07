@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id);
-const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,monitorSeen:false,openPositionIds:new Set()};
+const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set()};
 const pages={
  overview:['Portfolio overview','Your trading activity and market conditions at a glance.'],
  markets:['Market watch','Live market prices and quote-quality information.'],
@@ -32,7 +32,7 @@ async function api(path,options={},timeout=20000){
  return data;
  }catch(e){if(e.name==='AbortError')throw new Error('Request timed out');throw e}finally{clearTimeout(timer)}
 }
-function navigate(page){if(!pages[page])return;state.page=page;document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);set('breadcrumb-current',page.toUpperCase());if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='markets'){setTimeout(pollSocketQuotes,0);}}
+function navigate(page){if(!pages[page])return;state.page=page;document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);set('breadcrumb-current',page.toUpperCase());if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='markets'){setTimeout(startMarketStream,0);}else{stopMarketStream();}}
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
 document.querySelectorAll('[data-action="refresh"]').forEach(el=>el.addEventListener('click',refreshAll));
@@ -290,59 +290,75 @@ function renderScanResult(r){
  $('scan-table').innerHTML=signals.map(s=>'<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc(s.reason||s.message||'—')+'</td></tr>').join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No research candidates returned.')+'</td></tr>';
 }
 
+function applySocketPayload(payload){
+ const incoming=Array.isArray(payload?.items)?payload.items:[];
+ if(payload?.connected&&incoming.length){
+  const bySymbol=new Map(state.quotes.map(q=>[q.fyers_symbol||q.symbol,q]));
+  for(const tick of incoming){
+   const key=tick.fyers_symbol||tick.symbol,previous=bySymbol.get(key)||{};
+   const hasTick=num(tick.ltp)!==null;
+   const depthValid=tick.depth_valid===true;
+   const keepDepth=!depthValid&&previous.depth_valid===true;
+   const l1Bid=num(tick.l1_bid??tick.bid),l1Ask=num(tick.l1_ask??tick.ask);
+   bySymbol.set(key,{
+    ...previous,...tick,
+    ltp:hasTick?tick.ltp:previous.ltp,
+    change:tick.change??previous.change,change_pct:tick.change_pct??previous.change_pct,
+    socket_seen:hasTick||previous.socket_seen===true,
+    socket_live:hasTick&&tick.socket_fresh===true,
+    socket_bid:l1Bid,socket_ask:l1Ask,
+    socket_spread_pct:l1Bid>0&&l1Ask>=l1Bid?(l1Ask-l1Bid)/((l1Ask+l1Bid)/2)*100:null,
+    bid:depthValid?tick.bid:keepDepth?previous.bid:l1Bid,
+    ask:depthValid?tick.ask:keepDepth?previous.ask:l1Ask,
+    spread_pct:depthValid?tick.spread_pct:keepDepth?previous.spread_pct:null,
+    bid_depth_qty:depthValid?tick.bid_depth_qty:keepDepth?previous.bid_depth_qty:null,
+    ask_depth_qty:depthValid?tick.ask_depth_qty:keepDepth?previous.ask_depth_qty:null,
+    bid_levels:depthValid?tick.bid_levels:keepDepth?previous.bid_levels:[],
+    ask_levels:depthValid?tick.ask_levels:keepDepth?previous.ask_levels:[],
+    depth_valid:depthValid||keepDepth,
+    depth_fresh:depthValid&&tick.depth_fresh===true,
+    depth_status:depthValid?(tick.depth_fresh===true?'VALID':'STALE'):keepDepth?'STALE':'NOT_CHECKED',
+    depth_checked_at:tick.depth_checked_at||(keepDepth?previous.depth_checked_at:null),
+    depth_source:tick.depth_source||(keepDepth?previous.depth_source:null),
+    entry_eligible:false,market_data_entry_eligible:false
+   });
+  }
+  state.quotes=Array.from(bySymbol.values());
+  if(state.dashboard)state.dashboard.quotes=state.quotes;
+  renderQuotes(state.quotes);
+  const fresh=Number(payload.fresh_symbols)||0,expected=Number(payload.symbols_expected)||26;
+  const stamp=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
+  set('last-updated','LIVE STREAM · '+stamp+' IST · '+fresh+'/'+expected+' FRESH · '+incoming.length+' ROWS BATCHED');
+ }else if(!payload?.connected){
+  renderQuotes(state.quotes);
+  set('last-updated','FYERS STREAM '+String(payload?.status||'NOT CONNECTED').replaceAll('_',' '));
+ }else{
+  renderQuotes(state.quotes);
+  set('last-updated','STREAM CONNECTED · WAITING FOR TICKS');
+ }
+}
 async function pollSocketQuotes(){
  if(state.page!=='markets'||document.hidden||state.socketBusy)return;
  state.socketBusy=true;
- try{
-  const payload=await api('/api/quotes/socket',{},7000);
-  const incoming=Array.isArray(payload?.items)?payload.items:[];
-  state.quotes.forEach(q=>{q.socket_live=false;});
-  if(payload?.connected&&incoming.length){
-   const bySymbol=new Map(state.quotes.map(q=>[q.fyers_symbol||q.symbol,q]));
-   for(const tick of incoming){
-    const key=tick.fyers_symbol||tick.symbol,previous=bySymbol.get(key)||{};
-    const hasTick=num(tick.ltp)!==null;
-    bySymbol.set(key,{
-     ...previous,...tick,
-     ltp:hasTick?tick.ltp:previous.ltp,
-     change:tick.change??previous.change,change_pct:tick.change_pct??previous.change_pct,
-     socket_seen:hasTick||previous.socket_seen===true,
-     socket_live:hasTick&&tick.socket_fresh===true,
-     socket_bid:num(tick.bid),socket_ask:num(tick.ask),
-     socket_spread_pct:num(tick.bid)>0&&num(tick.ask)>=num(tick.bid)?(num(tick.ask)-num(tick.bid))/((num(tick.ask)+num(tick.bid))/2)*100:null,
-     bid:tick.depth_valid===true?tick.bid:previous.bid??tick.bid??null,
-     ask:tick.depth_valid===true?tick.ask:previous.ask??tick.ask??null,
-     spread_pct:tick.depth_valid===true&&num(tick.bid)>0&&num(tick.ask)>=num(tick.bid)?(num(tick.ask)-num(tick.bid))/((num(tick.ask)+num(tick.bid))/2)*100:previous.spread_pct??null,
-     bid_depth_qty:tick.depth_valid===true?tick.bid_depth_qty:previous.bid_depth_qty,
-     ask_depth_qty:tick.depth_valid===true?tick.ask_depth_qty:previous.ask_depth_qty,
-     bid_levels:tick.depth_valid===true?tick.bid_levels:previous.bid_levels,
-     ask_levels:tick.depth_valid===true?tick.ask_levels:previous.ask_levels,
-     depth_valid:tick.depth_valid===true||previous.depth_valid===true,
-     depth_fresh:tick.depth_valid===true?true:previous.depth_fresh===true,
-     depth_status:tick.depth_valid===true?'VALID':previous.depth_status||'NOT_CHECKED',
-     depth_checked_at:tick.depth_valid===true?tick.depth_checked_at:previous.depth_checked_at,
-     depth_source:tick.depth_valid===true?tick.depth_source:previous.depth_source,
-     entry_eligible:false,market_data_entry_eligible:false
-    });
-   }
-   state.quotes=Array.from(bySymbol.values());
-   if(state.dashboard)state.dashboard.quotes=state.quotes;
-   renderQuotes(state.quotes);
-   const fresh=Number(payload.fresh_symbols)||0,expected=Number(payload.symbols_expected)||26;
-   const stamp=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
-   set('last-updated','FYERS SOCKET · '+stamp+' IST · '+fresh+'/'+expected+' FRESH · '+incoming.length+' TRACKED');
-  }else if(!payload?.connected){
-   renderQuotes(state.quotes);
-   set('last-updated','FYERS SOCKET '+String(payload?.status||'NOT CONNECTED').replaceAll('_',' '));
-  }else{
-   renderQuotes(state.quotes);
-   set('last-updated','SOCKET CONNECTED · WAITING FOR TICKS');
-  }
- }catch(error){
-  set('last-updated','SOCKET UPDATE UNAVAILABLE');
- }finally{state.socketBusy=false;}
+ try{applySocketPayload(await api('/api/quotes/socket',{},7000));}
+ catch(error){set('last-updated','SOCKET UPDATE UNAVAILABLE');}
+ finally{state.socketBusy=false;}
 }
-
+function startMarketStream(){
+ if(state.page!=='markets'||document.hidden||state.marketStream||!('EventSource'in window))return;
+ const source=new EventSource('/api/quotes/stream');
+ state.marketStream=source;
+ source.onmessage=event=>{
+  try{applySocketPayload(JSON.parse(event.data));}
+  catch(error){set('last-updated','LIVE STREAM DATA INVALID');}
+ };
+ source.onerror=()=>{
+  if(state.page==='markets'&&!document.hidden)set('last-updated','LIVE STREAM RECONNECTING · RETRYING AUTOMATICALLY');
+ };
+}
+function stopMarketStream(){
+ if(state.marketStream){state.marketStream.close();state.marketStream=null;}
+}
 function normalizeMarketSymbol(value){
  return String(value||'').toUpperCase().trim().replace(/^NSE:/,'').replace(/-EQ$/,'').replace(/[^A-Z0-9]/g,'');
 }
@@ -443,10 +459,10 @@ async function initial(){
   return;
  }
  setInterval(()=>{if(!document.hidden)refreshAll()},60000);
- setInterval(()=>{if(!document.hidden&&state.page==='markets')pollSocketQuotes()},1000);
+ 
  setInterval(async()=>{if(!document.hidden&&state.page==='premarket'){try{renderPremarket(await api('/api/premarket/status',{},8000))}catch(e){}}},5000);
  setInterval(()=>{if(!document.hidden&&state.page==='positions')refreshCandleCharts()},5000);
 }
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAll()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshAll();if(state.page==='markets')startMarketStream();}else{stopMarketStream();}});
 initial();
 })();
