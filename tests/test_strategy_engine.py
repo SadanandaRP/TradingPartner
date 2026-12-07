@@ -109,3 +109,22 @@ def test_targets_are_rounded_conservatively_to_instrument_tick():
     from services.strategy_engine import round_target_to_tick
     assert round_target_to_tick("101.03",".05","LONG")==Decimal("101.00")
     assert round_target_to_tick("98.97",".05","SHORT")==Decimal("99.00")
+
+
+def test_aggregate_15m_uses_only_three_real_contiguous_five_minute_bars():
+    from services.strategy_engine import aggregate_15m
+    base = int(datetime(2026, 12, 7, 9, 15, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    rows = [
+        {"timestamp": base + i * 300, "open": str(100+i), "high": str(102+i),
+         "low": str(99+i), "close": str(101+i), "volume": "100"}
+        for i in range(6)
+    ]
+    aggregated = aggregate_15m(rows)
+    assert len(aggregated) == 2
+    assert aggregated[0]["timestamp"] == base
+    assert aggregated[0]["open"] == rows[0]["open"]
+    assert aggregated[0]["close"] == rows[2]["close"]
+    assert aggregated[0]["high"] == max(Decimal(x["high"]) for x in rows[:3])
+    assert aggregated[0]["low"] == min(Decimal(x["low"]) for x in rows[:3])
+    assert aggregated[0]["volume"] == sum(Decimal(x["volume"]) for x in rows[:3])
+    assert aggregate_15m(rows[:2]) == []
