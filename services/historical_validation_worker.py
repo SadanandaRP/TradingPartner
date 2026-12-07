@@ -264,6 +264,7 @@ def _run():
             "regime_breakdown": regime,
             "parameter_sensitivity": sensitivity,
             "paper_comparison": paper_compare,
+            "scanner_reconciliation": scanner_reconciliation,
             "walk_forward": {
                 "status": "INSUFFICIENT_SAMPLE",
                 "trades_available": len(backtest.get("trades", [])),
