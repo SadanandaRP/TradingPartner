@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import date,datetime,timedelta,timezone
 from decimal import Decimal,InvalidOperation
 from zoneinfo import ZoneInfo
-import threading,time
+import threading,time,json,re
+from pathlib import Path
 from services.fyers_connection import get_fyers_client
 from services.market_data import (MarketDataUnavailable, canonical_symbol,
     assert_fyers_rest_available, record_fyers_rate_limit, _wait_for_depth_rate_slot)
@@ -11,6 +12,61 @@ from core.time_utils import normalize_epoch_seconds,epoch_ist_date
 
 _CACHE={}
 _CACHE_LOCK=threading.RLock()
+_DAILY_DISK_CACHE_DIR=Path("data")/"fyers_history_cache"
+
+def _daily_cache_path(key):
+    symbol,resolution,days,end_iso=key
+    safe=re.sub(r"[^A-Z0-9_-]+","_",symbol)
+    return _DAILY_DISK_CACHE_DIR/f"{safe}_{resolution}_{days}_{end_iso}.json"
+
+def _read_daily_disk_cache(key,start,end):
+    if key[1] != "D" or key[3] != datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat():
+        return None
+    path=_daily_cache_path(key)
+    try:
+        payload=json.loads(path.read_text(encoding="utf-8"))
+        if payload.get("key") != list(key) or payload.get("saved_date") != key[3]:
+            return None
+        rows=payload.get("candles")
+        if not isinstance(rows,list) or not rows:
+            return None
+        clean=[]
+        for row in rows:
+            if not isinstance(row,dict):
+                return None
+            epoch=normalize_epoch_seconds(row.get("timestamp"))
+            if epoch>datetime.now(timezone.utc).timestamp():
+                return None
+            candle_day=epoch_ist_date(epoch)
+            if candle_day<start or candle_day>end:
+                return None
+            values=[Decimal(str(row.get(k))) for k in ("open","high","low","close","volume")]
+            op,hi,lo,cl,vol=values
+            if not all(v.is_finite() for v in values) or min(op,hi,lo,cl)<=0 or vol<0:
+                return None
+            if hi<max(op,cl,lo) or lo>min(op,cl,hi):
+                return None
+            clean.append({"timestamp":epoch,"open":str(op),"high":str(hi),"low":str(lo),"close":str(cl),"volume":str(vol)})
+        clean.sort(key=lambda x:x["timestamp"])
+        if len(clean)!=len(rows) or len({x["timestamp"] for x in clean})!=len(clean):
+            return None
+        return clean
+    except (OSError,ValueError,TypeError,KeyError,InvalidOperation,json.JSONDecodeError):
+        return None
+
+def _write_daily_disk_cache(key,candles):
+    if key[1] != "D" or key[3] != datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat():
+        return
+    path=_daily_cache_path(key)
+    try:
+        path.parent.mkdir(parents=True,exist_ok=True)
+        payload={"key":list(key),"saved_date":key[3],"candles":candles}
+        temporary=path.with_suffix(path.suffix+".tmp")
+        temporary.write_text(json.dumps(payload,separators=(",",":")),encoding="utf-8")
+        temporary.replace(path)
+    except OSError:
+        # Disk caching is an optimization; validated live provider data remains usable.
+        return
 # Intraday candles must refresh inside the scanner freshness windows.
 # The old 8-hour TTL froze the first 5m/15m response for the rest of the
 # session, so the strategy later rejected it as stale even while FYERS was live.
@@ -23,8 +79,6 @@ _CACHE_TTL={"5":28800,"15":28800,"D":28800}
 def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None,
                   *, use_cache: bool=True, budget_wait_seconds: float|None=None,
                   cache_ttl_seconds: float|None=None):
-    client=get_fyers_client()
-    if client is None:raise MarketDataUnavailable("FYERS disconnected; historical candles unavailable.")
     if resolution not in {"5","15","D"}:raise ValueError("resolution must be 5, 15 or D")
     if not 1<=days<=365:raise ValueError("days must be 1..365")
     today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
@@ -40,6 +94,13 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
             ttl = _CACHE_TTL[resolution] if cache_ttl_seconds is None else max(0.0, float(cache_ttl_seconds))
             if cached and now-cached[0]<ttl:
                 return [dict(x) for x in cached[1]]
+        disk_cached=_read_daily_disk_cache(key,start,end)
+        if disk_cached is not None:
+            with _CACHE_LOCK:
+                _CACHE[key]=(now,disk_cached)
+            return [dict(x) for x in disk_cached]
+    client=get_fyers_client()
+    if client is None:raise MarketDataUnavailable("FYERS disconnected; historical candles unavailable.")
     payload={"symbol":canonical_symbol(symbol),"resolution":resolution,"date_format":"1",
       "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
     assert_fyers_rest_available()
@@ -89,6 +150,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         raise MarketDataUnavailable("Duplicate FYERS candle timestamps.")
     with _CACHE_LOCK:
         _CACHE[key]=(time.monotonic(),candles)
+    _write_daily_disk_cache(key,candles)
     return [dict(x) for x in candles]
 
 
