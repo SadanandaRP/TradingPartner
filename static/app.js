@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id);
-const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,quotes:[],scanResult:null,busy:false,monitorSeen:false,openPositionIds:new Set()};
+const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,quotes:[],scanResult:null,busy:false,monitorSeen:false,openPositionIds:new Set()};
 const pages={
  overview:['Portfolio overview','Your trading activity and market conditions at a glance.'],
  markets:['Market watch','Live market prices and quote-quality information.'],
@@ -9,6 +9,7 @@ const pages={
  positions:['Positions','Open exposure, validated marks and realized trade history.'],
  analytics:['Quant analytics','Performance attribution from persisted strategy trades.'],
  system:['System health','Application, broker connectivity and background worker status.'],
+ premarket:['Pre-market intelligence','Pre-open research from completed FYERS daily candles.'],
  audit:['Audit journal','Recent events and local journal integrity.']
 };
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -172,6 +173,27 @@ function renderMonitor(m,gold){
  const closed=gold?.closed_positions||[];
  $('closed-table').innerHTML=closed.slice(-40).reverse().map(p=>'<tr><td>'+esc(p.symbol)+'</td><td>'+esc(p.side)+'</td><td>'+esc(p.quantity)+'</td><td>'+esc(money(p.entry_price))+'</td><td>'+esc(money(p.exit_price))+'</td><td class="'+cls(p.net_pnl)+'">'+esc(money(p.net_pnl))+'</td><td>'+esc(time(p.closed_at))+'</td></tr>').join('')||'<tr><td colspan="7" class="empty-cell">No closed position records.</td></tr>';
 }
+function renderPremarket(p){
+ state.premarket=p||{};
+ const rows=Array.isArray(p?.results)?p.results:[];
+ const ready=rows.filter(x=>x.status==='READY');
+ const count=bias=>ready.filter(x=>x.bias===bias).length;
+ set('premarket-status',first(p,['status'],'WAITING'));
+ set('premarket-last',time(p?.last_run_at));
+ set('premarket-ready',ready.length+' / '+(p?.total||26));
+ set('premarket-bullish',count('BULLISH'));
+ set('premarket-bearish',count('BEARISH'));
+ set('premarket-mixed',count('MIXED'));
+ set('premarket-gap','PENDING');
+ set('premarket-asof',p?.session_date||'Awaiting analysis');
+ set('premarket-reason',first(p,['reason'],'Scheduled analysis begins at 08:30 IST on NSE trading days.'));
+ $('premarket-table').innerHTML=rows.map(x=>{
+  const bias=String(x.bias||'UNKNOWN');
+  const biasClass=bias==='BULLISH'?'good':bias==='BEARISH'?'bad':'warn';
+  const change5=num(x.change_5d_pct),change20=num(x.change_20d_pct);
+  return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span></td><td><span class="depth-pill '+biasClass+'">'+esc(bias)+'</span></td><td class="mono">'+esc(money(x.previous_close))+'</td><td class="'+cls(change5)+'">'+(change5===null?'—':sign(change5)+change5.toFixed(2)+'%')+'</td><td class="'+cls(change20)+'">'+(change20===null?'—':sign(change20)+change20.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(x.atr14))+' <span class="table-sub">'+esc(pct(x.atr14_pct))+'</span></td><td class="mono">'+esc(money(x.high_20d))+' / '+esc(money(x.low_20d))+'</td><td class="mono">'+esc(money(x.reference_upper))+' / '+esc(money(x.reference_lower))+'</td><td><span class="depth-pill warn" title="No verified indicative pre-open price is currently used for gap classification.">'+esc(String(x.gap_status||'PENDING').replaceAll('_',' '))+'</span></td></tr>';
+ }).join('')||'<tr><td colspan="9" class="empty-cell">No pre-market analysis yet. The engine runs at 08:30 IST on NSE trading days or use Refresh analysis.</td></tr>';
+}
 function renderAnalytics(a){
  state.analytics=a||{};const o=a?.outcomes||{},wins=Number(o.wins)||0,losses=Number(o.losses)||0,be=Number(o.breakeven)||0,total=wins+losses+be;
  set('analytics-trades',first(a,['trade_count'],0));set('analytics-pnl',money(a.realized_net_pnl));$('analytics-pnl').className='metric-value '+cls(a.realized_net_pnl);
@@ -207,6 +229,7 @@ $('confirm-cancel').addEventListener('click',closeModal);$('confirm-modal').addE
 $('confirm-accept').addEventListener('click',async()=>{const action=modalResolve;closeModal();if(action){try{await action()}catch(e){toast(e.message||'Action failed.')}}});
 $('freeze-button').addEventListener('click',()=>confirmAction('Freeze all new entries','This activates the account-level kill switch. New paper entries will be blocked. This does not place or close broker orders.',async()=>{await api('/api/kill-switch',{method:'POST'});toast('Entry freeze activated.');await refreshAll()}));
 $('run-scan').addEventListener('click',async()=>{const b=$('run-scan');b.disabled=true;b.textContent='Scanning…';try{const r=await api('/api/strategy/scan/research',{method:'POST'},120000);state.scanResult=r;renderScanResult(r);toast('Research scan completed.')}catch(e){toast(e.message||'Research scan unavailable.')}finally{b.disabled=false;b.innerHTML='Run research scan <span>↗</span>'}});
+$('run-premarket').addEventListener('click',async()=>{const b=$('run-premarket');b.disabled=true;b.textContent='Queuing…';try{const r=await api('/api/premarket/run',{method:'POST'});renderPremarket(r);toast('Pre-market analysis queued. It will process instruments within the FYERS REST budget.')}catch(e){toast(e.message||'Pre-market request failed.')}finally{b.disabled=false;b.innerHTML='<span class="scanner-button-icon">◷</span>Refresh analysis <span>↗</span>'}});
 
 function renderScanResult(r){
  const signals=Array.isArray(r?.signals)?r.signals:[];set('scan-result-badge',first(r,['status'],'NO DATA'));set('scanner-candidates',signals.length);
@@ -220,7 +243,7 @@ async function refreshAll(){
  try{
   const tasks=await Promise.allSettled([
    api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
-   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),api('/api/strategy/scan/research/status')
+   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),api('/api/strategy/scan/research/status'),api('/api/premarket/status')
   ]);
   const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
   const successCount=tasks.filter(t=>t.status==='fulfilled').length;
@@ -232,6 +255,7 @@ async function refreshAll(){
   if(val(4)||val(5)||val(6))renderSystem(val(4),val(5),val(6));
   if(state.gold||val(0))renderAudit(state.gold,val(0));
   if(val(6))renderScanner(val(6));
+  if(val(7))renderPremarket(val(7));
   if(successCount){
    set('last-updated','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
    if(successCount<tasks.length)toast('Refresh partially completed. Some services did not respond.');
