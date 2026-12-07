@@ -256,38 +256,42 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             daily_history_failures.append(f"{symbol}: {type(exc).__name__}: {str(exc)[:180]}")
             continue
     progress("MARKET_REGIME", f"Daily history loaded for {len(daily_by_symbol)}/{len(requested)} symbols; fresh breadth observations {breadth_observations}/{len(requested)}.")
-    if len(daily_by_symbol)<20 or breadth_observations<20:
-        failure_summary="; ".join(daily_history_failures[:8])
-        detail=(f"Previous-session daily data: {len(daily_by_symbol)}/{len(requested)}; "
-            f"fresh received WebSocket LTP breadth observations: {breadth_observations}/{len(requested)}; "
-            f"minimum required: 20.")
-        if failure_summary:
-            detail += " First symbol-level issues: " + failure_summary
-        return {"status":"BLOCKED","reason":"INSUFFICIENT_LIVE_BREADTH_COVERAGE",
-            "detail":detail,
-            "symbols_with_daily_data":len(daily_by_symbol),"live_breadth_observations":breadth_observations,
-            "daily_history_failure_count":len(daily_history_failures),
-            "daily_history_failure_samples":daily_history_failures[:8],
-            "required_live_breadth_observations":20,"entry_authorized":False,"signals":[]}
+    coverage_degraded = len(daily_by_symbol)<20 or breadth_observations<20
     progress("CANDIDATE_RANKING", "Calculating market regime and ranking eligible stock setups.")
-    regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,breadth_observations)
+    if breadth_observations>0:
+        regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,breadth_observations)
+    else:
+        regime={"regime":"ABNORMAL_MARKET","entries_allowed":False,
+            "reason":"INSUFFICIENT_LIVE_BREADTH_COVERAGE","classification_reasons":[]}
     current_session_15m=[x for x in index15 if epoch_ist_date(x["timestamp"])==local.date()]
-    if not current_session_15m:
-        return {"status":"OBSERVE_ONLY","reason":"COMPLETED_CURRENT_SESSION_15M_BAR_REQUIRED",
-            "market_regime":regime,"entry_authorized":False,"signals":[]}
+    if coverage_degraded:
+        regime["observed_regime"]=regime.get("regime")
+        regime["regime"]="ABNORMAL_MARKET"
+        regime["entries_allowed"]=False
+        regime["classification_reasons"]=list(regime.get("classification_reasons") or [])
+        regime["classification_reasons"].append(
+            f"INSUFFICIENT_LIVE_BREADTH_COVERAGE:{breadth_observations}/{len(requested)}_REQUIRED_20")
     # Only a newly completed candle advances hysteresis. Replaying historical
     # bars with current breadth/VIX would introduce look-ahead into confirmation.
-    latest_bar_start=normalize_epoch_seconds(current_session_15m[-1]["timestamp"])
-    regime_candidate=regime.get("regime","ABNORMAL_MARKET") if regime.get("entries_allowed") else "SIDEWAYS"
-    confirmation=confirm_regime(regime_candidate,
-        local.date().isoformat(),latest_bar_start)
+    if current_session_15m and not coverage_degraded:
+        latest_bar_start=normalize_epoch_seconds(current_session_15m[-1]["timestamp"])
+        regime_candidate=regime.get("regime","ABNORMAL_MARKET") if regime.get("entries_allowed") else "SIDEWAYS"
+        confirmation=confirm_regime(regime_candidate,local.date().isoformat(),latest_bar_start)
+        regime["hysteresis_history"]=[{"bar_timestamp":latest_bar_start,
+            "regime":regime.get("regime"),"confirmed":confirmation["confirmed"],
+            "confirmations":confirmation["confirmations"]}]
+    else:
+        confirmation={"confirmed":False,"confirmations":0,
+            "reason":"BREADTH_OR_CURRENT_SESSION_INDEX_CONTEXT_INCOMPLETE"}
+        regime["hysteresis_history"]=[]
     regime["hysteresis"]=confirmation
-    regime["hysteresis_history"]=[{"bar_timestamp":latest_bar_start,
-        "regime":regime.get("regime"),"confirmed":confirmation["confirmed"],
-        "confirmations":confirmation["confirmations"]}]
     # A blocked market regime blocks execution, not research. Continue ranking
     # individual stocks and retain qualifying setups as WATCHLIST_ONLY.
     execution_blockers=[]
+    if coverage_degraded:
+        execution_blockers.append("INSUFFICIENT_LIVE_BREADTH_COVERAGE")
+    if not current_session_15m:
+        execution_blockers.append("COMPLETED_CURRENT_SESSION_15M_BAR_REQUIRED")
     if not policy["new_entries_allowed_by_clock"]:
         execution_blockers.append("SESSION_ENTRY_WINDOW_CLOSED:" + policy["activity"])
     if not regime.get("entries_allowed"):
