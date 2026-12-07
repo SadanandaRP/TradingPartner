@@ -268,7 +268,19 @@ function renderSystem(h,f,s){
  const dot=$('sidebar-dot');dot.className='status-dot '+(f?.connected?'':'warn');set('sidebar-connection',f?.connected?'FYERS CONNECTED':'FYERS NOT CONNECTED');set('sidebar-connection-sub',f?.connected?'READ-ONLY FEED ACTIVE':first(f,['next_action'],'Connect to receive market data'));
 }
 function renderScanner(s){
- state.scanner=s||{};set('scanner-status',first(s,['last_status','status'],'UNKNOWN'));set('scanner-last',time(first(s,['last_scan_at','last_heartbeat_at'])));set('scanner-candidates',first(s,['last_candidate_count','candidate_count'],'—'));
+ state.scanner=s||{};
+ set('scanner-status',first(s,['last_status','status'],'UNKNOWN'));
+ set('scanner-last',time(first(s,['last_scan_at','last_heartbeat_at'])));
+ set('scanner-candidates',first(s,['last_universe_ranked','last_candidate_count','candidate_count'],'—'));
+ const detail=first(s,['last_scan_error_detail','last_reason'],'No scan diagnostic is available yet.');
+ const readiness=s?.data_readiness||{};
+ const readinessText=readiness.status?('Data readiness: '+readiness.status+' — '+(readiness.reason||'')):'';
+ const diagnostic=$('scanner-diagnostic');
+ if(diagnostic){
+  diagnostic.textContent=[String(detail||'No blocking reason reported.'),readinessText].filter(Boolean).join(' · ');
+  diagnostic.classList.toggle('is-blocked',String(s?.last_status||'').toUpperCase()==='BLOCKED');
+  diagnostic.classList.toggle('is-scanning',String(s?.last_status||'').toUpperCase()==='SCANNING');
+ }
 }
 function renderAudit(g,d){
  const j=d?.journal||{};set('journal-status',first(j,['status','integrity_status','valid'],'—'));set('journal-events',first(j,['event_count','events','total_events'],goldEventCount(g)));set('config-hash',first(g,['config_hash'],d?.config_hash||'—'));set('journal-coverage',g?.event_history_truncated?'Recent 40+':'Available history');
