@@ -9,29 +9,37 @@ IST = ZoneInfo("Asia/Kolkata")
 
 
 def _daily(symbol_shift=0):
-    start = datetime(2026, 10, 1, 9, 15, tzinfo=IST)
+    day = datetime(2026, 9, 1, 9, 15, tzinfo=IST)
     rows = []
-    for i in range(30):
-        close = 100 + symbol_shift + i * .1
-        rows.append({
-            "timestamp": int((start + timedelta(days=i)).timestamp()),
-            "open": str(close - .2), "high": str(close + 1),
-            "low": str(close - 1), "close": str(close), "volume": "100000",
-        })
+    i = 0
+    while i < 70:
+        if day.weekday() < 5:
+            close = 100 + symbol_shift + i * .1
+            rows.append({
+                "timestamp": int(day.timestamp()),
+                "open": str(close - .2), "high": str(close + 1),
+                "low": str(close - 1), "close": str(close), "volume": "100000",
+            })
+            i += 1
+        day += timedelta(days=1)
     return rows
 
 
 def _intraday():
     rows = []
-    for day in (2, 3, 4):
-        start = datetime(2026, 12, day, 9, 15, tzinfo=IST)
-        for i in range(75):
-            close = 120 + (i % 8) * .05
-            rows.append({
-                "timestamp": int((start + timedelta(minutes=5 * i)).timestamp()),
-                "open": str(close - .03), "high": str(close + .25),
-                "low": str(close - .25), "close": str(close), "volume": "1000",
-            })
+    day = datetime(2026, 11, 9, 9, 15, tzinfo=IST)
+    sessions = 0
+    while sessions < 21:
+        if day.weekday() < 5:
+            for i in range(75):
+                close = 120 + (i % 8) * .05
+                rows.append({
+                    "timestamp": int((day + timedelta(minutes=5 * i)).timestamp()),
+                    "open": str(close - .03), "high": str(close + .25),
+                    "low": str(close - .25), "close": str(close), "volume": "1000",
+                })
+            sessions += 1
+        day += timedelta(days=1)
     return rows
 
 
