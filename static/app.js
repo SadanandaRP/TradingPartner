@@ -277,8 +277,10 @@ async function pollSocketQuotes(){
    const stamp=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
    set('last-updated','LIVE SOCKET · '+stamp+' IST · '+incoming.length+'/'+(payload.symbols_expected||26)+' TICKS');
   }else if(!payload?.connected){
+   renderQuotes(state.quotes);
    set('last-updated','FYERS SOCKET '+String(payload?.status||'NOT CONNECTED').replaceAll('_',' '));
   }else{
+   renderQuotes(state.quotes);
    set('last-updated','SOCKET CONNECTED · WAITING FOR TICKS');
   }
  }catch(error){
