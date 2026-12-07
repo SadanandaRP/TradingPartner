@@ -46,6 +46,7 @@ def test_fresh_socket_ltp_counts_for_breadth_without_bid_ask(monkeypatch):
     assert len(rows) == 1
     assert rows[0]["ltp"] == 1322.7
     assert rows[0]["breadth_valid"] is True
+    assert rows[0]["breadth_fresh"] is True
     assert rows[0]["quote_fresh"] is True
     assert rows[0]["quote_valid"] is False
     assert rows[0]["entry_eligible"] is False
