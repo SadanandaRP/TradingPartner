@@ -22,15 +22,16 @@ def _daily(symbol_shift=0):
 
 
 def _intraday():
-    start = datetime(2026, 12, 4, 9, 15, tzinfo=IST)
     rows = []
-    for i in range(75):
-        close = 120 + (i % 8) * .05
-        rows.append({
-            "timestamp": int((start + timedelta(minutes=5 * i)).timestamp()),
-            "open": str(close - .03), "high": str(close + .25),
-            "low": str(close - .25), "close": str(close), "volume": "1000",
-        })
+    for day in (2, 3, 4):
+        start = datetime(2026, 12, day, 9, 15, tzinfo=IST)
+        for i in range(75):
+            close = 120 + (i % 8) * .05
+            rows.append({
+                "timestamp": int((start + timedelta(minutes=5 * i)).timestamp()),
+                "open": str(close - .03), "high": str(close + .25),
+                "low": str(close - .25), "close": str(close), "volume": "1000",
+            })
     return rows
 
 
