@@ -267,6 +267,27 @@ function renderSystem(h,f,s){
  $('worker-details').innerHTML=items.map(([name,status,alive])=>'<div class="health-item"><span>'+name+'</span><span class="health-state '+(alive||status==='HEALTHY'?'':statusClass(status))+'"><i></i>'+esc(status||'UNKNOWN')+'</span></div>').join('');
  const dot=$('sidebar-dot');dot.className='status-dot '+(f?.connected?'':'warn');set('sidebar-connection',f?.connected?'FYERS CONNECTED':'FYERS NOT CONNECTED');set('sidebar-connection-sub',f?.connected?'READ-ONLY FEED ACTIVE':first(f,['next_action'],'Connect to receive market data'));
 }
+function renderScanValidation(v){
+ const badge=$('scan-validation-status'),grid=$('scan-validation-grid'),foot=$('scan-validation-foot');
+ if(!badge||!grid||!foot)return;
+ if(!v){badge.textContent='NOT RUN';grid.innerHTML='<div class="empty-cell">Validation details will appear after a completed scan.</div>';return;}
+ const counts=v.counts||{};
+ const rows=[
+  ['Daily candles checked',counts.daily_checked??0],
+  ['Intraday candle series checked',counts.intraday_checked??0],
+  ['Indicator comparisons',counts.indicator_checked??0],
+  ['Daily data failures',counts.daily_failed??0],
+  ['Intraday data failures',counts.intraday_failed??0],
+  ['Indicator failures',counts.indicator_failed??0],
+  ['Failure samples',v.failure_count??0]
+ ];
+ grid.innerHTML=rows.map(([label,value])=>'<div class="regime-metric"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>').join('');
+ const status=String(v.status||'UNKNOWN').toUpperCase();
+ badge.textContent=status;
+ badge.classList.toggle('badge-green',status==='PASS');
+ badge.classList.toggle('badge-amber',status==='DEGRADED');
+ foot.textContent=(v.method||'Validation')+' · '+(v.checks_performed??0)+' checks · '+(v.failure_count??0)+' failures · Research validation only; no entry authority.';
+}
 function renderScanner(s){
  state.scanner=s||{};
  set('scanner-status',first(s,['last_status','status'],'UNKNOWN'));
@@ -295,6 +316,7 @@ function renderScanner(s){
   diagnostic.classList.toggle('is-scanning',status==='SCANNING');
  }
  renderScanProgress(s?.scan_progress||null);
+ renderScanValidation(s?.last_scan_validation||null);
  renderRegimeDiagnostics(s?.last_market_regime_details||null);
  renderScanResult({status:s?.last_status||'AWAITING SCAN',
   signals:Array.isArray(s?.last_signals)?s.last_signals:[],
@@ -369,7 +391,7 @@ function closeModal(){$('confirm-modal').classList.remove('open');$('confirm-mod
 $('confirm-cancel').addEventListener('click',closeModal);$('confirm-modal').addEventListener('click',e=>{if(e.target===$('confirm-modal'))closeModal()});
 $('confirm-accept').addEventListener('click',async()=>{const action=modalResolve;closeModal();if(action){try{await action()}catch(e){toast(e.message||'Action failed.')}}});
 $('freeze-button').addEventListener('click',()=>confirmAction('Freeze all new entries','This activates the account-level kill switch. New paper entries will be blocked. This does not place or close broker orders.',async()=>{await api('/api/kill-switch',{method:'POST'});toast('Entry freeze activated.');await refreshAll()}));
-$('run-scan').addEventListener('click',async()=>{const b=$('run-scan');b.disabled=true;b.textContent='Scanning…';try{const r=await api('/api/strategy/scan/research',{method:'POST'},120000);state.scanResult=r;renderScanResult(r);toast('Research scan completed.')}catch(e){toast(e.message||'Research scan unavailable.')}finally{b.disabled=false;b.innerHTML='Run research scan <span>↗</span>'}});
+$('run-scan').addEventListener('click',async()=>{const b=$('run-scan');b.disabled=true;b.textContent='Scanning…';try{const r=await api('/api/strategy/scan/research',{method:'POST'},120000);state.scanResult=r;renderScanResult(r);renderScanValidation(r.scan_validation||null);toast('Research scan completed.')}catch(e){toast(e.message||'Research scan unavailable.')}finally{b.disabled=false;b.innerHTML='Run research scan <span>↗</span>'}});
 $('run-premarket').addEventListener('click',async()=>{const b=$('run-premarket');b.disabled=true;b.textContent='Queuing…';try{const r=await api('/api/premarket/run',{method:'POST'});renderPremarket(r);toast('Pre-market analysis queued. It will process instruments within the FYERS REST budget.')}catch(e){toast(e.message||'Pre-market request failed.')}finally{b.disabled=false;b.innerHTML='<span class="scanner-button-icon">◷</span>Refresh analysis <span>↗</span>'}});
 
 function renderScanResult(r){
