@@ -107,10 +107,9 @@ def _research_quote_context(quote,candles):
         spread=float(raw_spread) if raw_spread is not None else 0.08
         if spread<0 or spread>0.08:
             return None,"OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
-        return {"price":price,"open":opening,"spread_pct":spread if ready else 0.08,
-                "execution_quote_ready":ready,
-                "spread_basis":"OBSERVED" if ready else "CONSERVATIVE_MAX_ALLOWED"},
-            None
+        return ({"price":price,"open":opening,"spread_pct":spread if ready else 0.08,
+                 "execution_quote_ready":ready,
+                 "spread_basis":"OBSERVED" if ready else "CONSERVATIVE_MAX_ALLOWED"}, None)
     except (TypeError,ValueError,OverflowError):
         return None,"INVALID_RESEARCH_PRICE_OPEN_OR_SPREAD"
 
