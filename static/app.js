@@ -187,6 +187,13 @@ function renderPremarket(p){
  set('premarket-gap','PENDING');
  set('premarket-asof',p?.session_date||'Awaiting analysis');
  set('premarket-reason',first(p,['reason'],'Scheduled analysis begins at 08:30 IST on NSE trading days.'));
+ const context=p?.market_context||{},nifty=context.nifty50||{},vix=context.india_vix||{};
+ set('premarket-nifty-bias',first(nifty,['bias','status'],'—'));
+ set('premarket-nifty-close',money(nifty.last_close));
+ set('premarket-nifty-change','5D '+pct(nifty.change_5d_pct)+' · 20D '+pct(nifty.change_20d_pct));
+ set('premarket-vix-state',first(vix,['status'],'—'));
+ set('premarket-vix-close',compact(vix.last_close));
+ set('premarket-vix-change','1D '+pct(vix.change_1d_pct));
  $('premarket-table').innerHTML=rows.map(x=>{
   const bias=String(x.bias||'UNKNOWN');
   const biasClass=bias==='BULLISH'?'good':bias==='BEARISH'?'bad':'warn';
@@ -292,6 +299,7 @@ async function initial(){
   return;
  }
  setInterval(()=>{if(!document.hidden)refreshAll()},60000);
+ setInterval(async()=>{if(!document.hidden&&state.page==='premarket'){try{renderPremarket(await api('/api/premarket/status',{},8000))}catch(e){}}},5000);
  setInterval(()=>{if(!document.hidden&&state.page==='positions')refreshCandleCharts()},5000);
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAll()});
