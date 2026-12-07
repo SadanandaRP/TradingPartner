@@ -426,3 +426,6 @@ td{color:#b8c4ce}
 @media(max-width:900px){.regime-diagnostic-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .scan-progress-panel{margin-bottom:18px}.scan-progress-meta{display:flex;justify-content:space-between;gap:14px;margin:5px 0 10px}.scan-progress-meta b{font-size:13px;color:var(--text-primary)}.scan-progress-meta span,.scan-progress-detail{font-size:12px;color:var(--text-muted);font-variant-numeric:tabular-nums}.scan-progress-track{height:7px;border-radius:99px;background:var(--surface-3,#252d38);overflow:hidden}.scan-progress-fill{height:100%;width:0;background:var(--accent,#62b6a7);border-radius:99px;transition:width .25s ease}.scan-progress-fill.is-active{width:100%;background:linear-gradient(90deg,transparent,var(--accent,#62b6a7),transparent);background-size:200% 100%;animation:scan-progress-sweep 1.8s linear infinite}.scan-progress-detail{margin-top:10px;min-height:18px}@keyframes scan-progress-sweep{from{background-position:200% 0}to{background-position:-200% 0}}
+
+
+.scan-validation-panel{margin:0 0 18px;padding:0 16px 14px}.scan-validation-panel .panel-header{padding:15px 0 12px}.badge-amber{color:#e5c58d;border-color:#66502e;background:#2a2115}
