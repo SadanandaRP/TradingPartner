@@ -335,7 +335,9 @@ function renderScanResult(r){
  set('scan-result-badge',String(first(r,['status'],'NO DATA'))+(watchCount?' · '+watchCount+' WATCHLIST ONLY':''));
  $('scan-table').innerHTML=signals.map(s=>{
   const blockers=Array.isArray(s.execution_blockers)&&s.execution_blockers.length?' · '+s.execution_blockers.join(', '):'';
-  return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc((s.reason||s.message||'—')+blockers)+'</td></tr>';
+  const d=s.setup_diagnostics||{};
+  const setup=d.windows_tested!==undefined?' · setup checks: '+(d.windows_tested||0)+' windows, '+(d.directional_impulses||0)+' directional, '+(d.pullbacks_in_range||0)+' pullbacks, '+(d.directional_trigger_bars||0)+' trigger bars, '+(d.valid_triggers||0)+' valid triggers, '+(d.score_passes||0)+' score passes, '+(d.runway_passes||0)+' runway passes':'';
+  return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc((s.reason||s.message||'—')+blockers+setup)+'</td></tr>';
  }).join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No qualifying stock setups returned. Check market-data and candidate filters.')+'</td></tr>';
 }
 
