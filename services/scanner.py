@@ -190,12 +190,6 @@ def _parse_fyers_json_master(raw: bytes, *, session_date: str) -> dict:
         raise ValueError("FYERS instrument master is not valid UTF-8 JSON.") from exc
     if not isinstance(payload, dict) or len(payload) < 500:
         raise ValueError("FYERS NSE-CM master is incomplete (fewer than 500 records).")
-    if not any(
-        isinstance(row, dict) and str(row.get("lastUpdate") or "").strip() == session_date
-        for row in payload.values()
-    ):
-        raise ValueError("FYERS NSE-CM master has no records updated for the current session date.")
-
     active = {}
     for key, row in payload.items():
         if not isinstance(row, dict):
@@ -237,7 +231,7 @@ def load_instrument_tick_sizes():
     """Refresh and validate FYERS' official daily NSE-CM JSON master.
 
     A manually maintained 20-session count environment variable is not needed:
-    the downloaded master is checked for today's update date, a minimum
+    the downloaded master is checked for a minimum
     universe size, active-trading flags, valid tick sizes, and every configured
     watchlist symbol. A configured baseline remains an optional anomaly guard.
     """
@@ -256,7 +250,8 @@ def load_instrument_tick_sizes():
         if path.is_file():
             try:
                 cached = _parse_fyers_json_master(path.read_bytes(), session_date=session_date.isoformat())
-                needs_refresh = False
+                cached_date = datetime.fromtimestamp(path.stat().st_mtime, IST).date()
+                needs_refresh = cached_date != session_date
             except (OSError, ValueError, TypeError):
                 needs_refresh = True
 
