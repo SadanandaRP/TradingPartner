@@ -35,6 +35,7 @@ def snapshot():
 def _update(**values):
     with _LOCK:
         _STATE.update(values)
+        _STATE["heartbeat_at"] = datetime.now(timezone.utc).isoformat()
 
 
 def _run():
@@ -79,8 +80,20 @@ def _run():
         ).astimezone(IST).date() < local_date]
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
                 detail="Replaying each completed 5-minute candle using prefix-only inputs")
+        def replay_progress(info):
+            done = int(info.get("symbols_completed", 0))
+            total = max(1, int(info.get("symbols_total", len(symbols))))
+            progress = 78 + int(min(1.0, done / total) * 7)
+            detail = info.get("detail") or "Replaying completed 5-minute candles"
+            if info.get("symbol_bars_evaluated") is not None:
+                detail += f" · total evaluated {info.get('bars_evaluated', 0)}"
+            _update(stage="POINT_IN_TIME_REPLAY", progress=progress, detail=detail,
+                    replay_symbol=info.get("symbol"), replay_symbols_completed=done,
+                    replay_symbols_total=total, replay_bars_evaluated=info.get("bars_evaluated", 0))
+
         replay = generate_point_in_time_signals(
-            candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily
+            candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
+            progress_callback=replay_progress
         )
         _update(stage="TRADE_SIMULATION", progress=86,
                 detail="Simulating next-bar entries, costs, stop/target and EOD exits")
@@ -93,8 +106,19 @@ def _run():
         regime = regime_breakdown(backtest.get("trades", []))
         _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=93,
                 detail="Running score-threshold sensitivity and paper-ledger comparison")
+        def sensitivity_progress(info):
+            threshold_index = int(info.get("threshold_index", 1))
+            progress = 93 + int(min(1.0, max(0.0, (threshold_index - 1) / 3)) * 5)
+            _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=progress,
+                    detail=info.get("detail") or "Calculating score-threshold sensitivity",
+                    sensitivity_threshold=info.get("threshold"),
+                    sensitivity_threshold_index=threshold_index,
+                    sensitivity_symbols_completed=info.get("symbols_completed", 0),
+                    sensitivity_symbols_total=info.get("symbols_total", len(symbols)))
+
         sensitivity = parameter_sensitivity(
-            candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily
+            candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
+            progress_callback=sensitivity_progress
         )
         paper_compare = compare_paper_to_backtest(positions(), backtest.get("trades", []))
         result = {
