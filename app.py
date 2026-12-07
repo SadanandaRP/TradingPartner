@@ -151,10 +151,12 @@ def healthz():
     from services.paper_guardian_worker import snapshot as guardian_snapshot
     from services.research_scanner_worker import snapshot as scanner_snapshot
     from services.fyers_data_socket import snapshot as socket_snapshot
+    from services.premarket_intelligence import snapshot as premarket_snapshot
 
     guardian = guardian_snapshot()
     scanner = scanner_snapshot()
     socket = socket_snapshot()
+    premarket = premarket_snapshot()
     from services.worker_health import evaluate_worker_health
     worker_health = evaluate_worker_health(
         guardian, scanner, now_epoch=__import__("time").time()
@@ -183,6 +185,15 @@ def healthz():
                 "connected": bool(socket.get("connected")),
                 "last_message_at": socket.get("last_message_at"),
                 "recovery_required": bool(socket.get("recovery_required")),
+                "live_orders_enabled": False,
+            },
+            "premarket_intelligence": {
+                "status": premarket.get("status"),
+                "worker_alive": bool(premarket.get("worker_alive")),
+                "last_run_at": premarket.get("last_run_at"),
+                "completed": premarket.get("completed"),
+                "total": premarket.get("total"),
+                "entry_authorized": False,
                 "live_orders_enabled": False,
             },
         },
