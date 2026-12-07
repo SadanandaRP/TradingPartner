@@ -52,3 +52,21 @@ def test_replay_rejects_invalid_ohlcv_input():
         assert "INTRADAY_CANDLE_INTEGRITY_FAILED" in str(exc)
     else:
         raise AssertionError("Invalid OHLCV input should fail closed")
+
+
+
+def test_replay_records_rejection_reasons_for_each_evaluated_bar(monkeypatch):
+    day = datetime(2026, 12, 7, 9, 15, tzinfo=IST)
+    previous = datetime(2026, 12, 4, 10, 0, tzinfo=IST)
+    daily = [_candle(datetime(2026, 11, 2, 15, 30, tzinfo=IST) + timedelta(days=i), 90 + i)
+             for i in range(25)]
+    prior_intraday = [_candle(previous + timedelta(minutes=5 * i), 100) for i in range(40)]
+    current = [_candle(day + timedelta(minutes=5 * i), 110) for i in range(6)]
+    monkeypatch.setattr(audit, "aggregate_15m", lambda rows: [{}] * 30)
+    monkeypatch.setattr(audit, "evaluate_setup", lambda *args, **kwargs: {
+        "status": "NO_SIGNAL", "reason": "ADX_BELOW_18"})
+    result = audit.replay_symbol(
+        "TCS", daily, prior_intraday + current, tick_size="0.05",
+        now=datetime(2026, 12, 7, 9, 42, tzinfo=IST))
+    assert result["bars_evaluated"] == 1
+    assert result["decision_reasons"] == {"ADX_BELOW_18": 1}
