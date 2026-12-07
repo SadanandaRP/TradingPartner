@@ -117,6 +117,18 @@ def _run():
             ),
         }
         trades = backtest.get("trades", [])
+        from services.validation import validate_outcomes
+        r_multiples = [
+            str(float(x.get("net_pnl", 0)) / max(float(x.get("estimated_stop_risk", 1)), 1e-9))
+            for x in trades if float(x.get("estimated_stop_risk", 0)) > 0
+        ]
+        result["outcome_validation"] = (
+            validate_outcomes(r_multiples, bootstrap_samples=1000)
+            if len(r_multiples) >= 30 else {
+                "status": "INSUFFICIENT_SAMPLE", "trades": len(r_multiples),
+                "minimum_required": 30,
+            }
+        )
         if len(trades) >= 60:
             from services.walk_forward import chronological_validation
             wf_rows = [{
