@@ -286,7 +286,11 @@ def _run():
                 calendar.get("available")
                 and is_nse_trading_day(now.date(), calendar.get("holidays", []))
             )
-            eligible = trading_day and policy["new_entries_allowed_by_clock"]
+            # Research remains active throughout regular NSE hours. The strategy
+            # API downgrades all off-window setups to WATCHLIST_ONLY.
+            session_live = ((now.hour, now.minute) >= (9, 15)
+                            and (now.hour, now.minute) < (15, 30))
+            eligible = trading_day and session_live
             if not calendar.get("available"):
                 _set(
                     next_scan_at=None,
@@ -300,21 +304,11 @@ def _run():
                     last_reason="Today is not a verified NSE trading day. Automatic scans and new paper entries are paused.",
                 )
             elif not eligible:
-                activity = policy.get("activity", "OUTSIDE_ENTRY_WINDOW")
-                if activity == "MIDDAY_CONFIRMATION_NO_NEW_ENTRIES":
-                    session_reason = "NSE midday confirmation pause (11:30–13:30 IST). Automatic research and new paper entries resume at 13:30 IST, subject to all data and risk gates."
-                elif activity == "OPENING_OBSERVATION_AND_REGIME_CONFIRMATION":
-                    session_reason = "Opening observation window (09:15–09:45 IST). The scanner is waiting for market confirmation before new paper entries."
-                elif activity == "ENTRY_FREEZE_AND_CANCEL_SWEEP":
-                    session_reason = "Entry freeze window (14:45–15:12 IST). No new paper entries will be opened."
-                elif activity in {"EOD_SQUARE_OFF_AND_RECONCILIATION", "LEDGER_AND_DUAL_RECONCILED_SHUTDOWN", "POST_SESSION"}:
-                    session_reason = "NSE entry window has ended for today. Automatic new paper entries are paused until the next eligible trading session."
-                else:
-                    session_reason = f"NSE session gate is active ({activity.replace('_', ' ').lower()}); new paper entries are currently paused."
+                activity = policy.get("activity", "OUTSIDE_REGULAR_SESSION")
                 _set(
                     next_scan_at=None,
                     last_status="WAITING_FOR_MARKET_SESSION",
-                    last_reason=session_reason,
+                    last_reason=f"Outside regular NSE research session ({activity}). Research and paper-entry checks are paused until the next session.",
                 )
             elif state.get("quota_paused_date") == date_key:
                 _set(next_scan_at=None, last_status="PAUSED_FYERS_QUOTA")
