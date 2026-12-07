@@ -39,7 +39,7 @@ def test_candle_integrity_rejects_bad_ohlc_duplicate_and_gap():
 def test_independent_indicator_reference_matches_engine_calculations():
     five = bars(120)
     fifteen = aggregate_15m(five)
-    result = verify_indicators(five, fifteen, None)
+    result = verify_indicators(five, fifteen)
     assert result["valid"] is True
     assert all(row["status"] == "PASS" for row in result["checks"].values())
 
@@ -47,7 +47,7 @@ def test_independent_indicator_reference_matches_engine_calculations():
 def test_indicator_validation_fails_closed_on_corrupt_input():
     five = bars(120)
     five[-1] = {**five[-1], "close": "NaN"}
-    result = verify_indicators(five, aggregate_15m(bars(120)), None)
+    result = verify_indicators(five, aggregate_15m(bars(120)))
     assert result["valid"] is False
 
 
