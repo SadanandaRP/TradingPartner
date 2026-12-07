@@ -99,7 +99,7 @@ def _research_decisions(result):
         symbols = list(skipped.keys())
     # Never display an empty result as a successful zero-signal scan. These
     # rows are diagnostics only; they are not setup evaluations or trade signals.
-    return [{"symbol": symbol, "status": "SKIPPED",
+    return [{"symbol": symbol, "status": "SKIPPED" if symbol in skipped else "DIAGNOSTIC_ONLY",
              "reason": skipped.get(symbol, "NO_PER_SYMBOL_OUTCOME_RETURNED_BY_SCAN"),
              "source": "SCANNER_COVERAGE_DIAGNOSTIC",
              "entry_authorized": False, "live_orders_enabled": False}
