@@ -85,3 +85,26 @@ def test_replay_does_not_substitute_previous_session_when_current_session_is_mis
         assert "NO_CURRENT_SESSION_5M_CANDLES" in str(exc)
     else:
         raise AssertionError("Audit must not label a prior session as today's missed trades")
+
+
+
+def test_scanner_reconciliation_identifies_exact_trigger_bar_decision():
+    stamp = int(datetime(2026, 12, 7, 13, 0, tzinfo=IST).timestamp())
+    records = [{"evidence_source": "STRATEGY_SCAN_CYCLE",
+        "scan_started_at": "2026-12-07T07:35:00+00:00",
+        "scan_completed_at": "2026-12-07T07:38:00+00:00",
+        "scan_validation_status": "PASS", "market_regime": "SIDEWAYS",
+        "outcomes": [{"symbol": "TMCV", "status": "SKIPPED",
+            "reason": "NOT_SELECTED_BY_SECTOR_CAP_OR_CANDIDATE_RANKING",
+            "scan_observed_bar_timestamp": stamp}]}]
+    result = audit.reconcile_scanner_pattern({"symbol": "TMCV", "trigger_bar_timestamp": stamp}, records)
+    assert result["status"] == "EXACT_TRIGGER_BAR_DECISION"
+    assert result["same_trigger_bar"] is True
+    assert result["scanner_status"] == "SKIPPED"
+    assert result["scanner_reason"] == "NOT_SELECTED_BY_SECTOR_CAP_OR_CANDIDATE_RANKING"
+
+
+def test_scanner_reconciliation_reports_missing_historical_records():
+    result = audit.reconcile_scanner_pattern({"symbol": "TMCV", "trigger_bar_timestamp": 1796648400}, [])
+    assert result["status"] == "NO_HISTORICAL_SCAN_RECORDS"
+    assert result["same_trigger_bar"] is False
