@@ -102,3 +102,26 @@ def test_dashboard_depth_scheduler_round_robins_and_enforces_seven_second_gate(m
     second, wait = api._next_dashboard_depth_symbol()
     assert second == list(WATCHLIST.values())[1]
     assert wait == 0
+
+
+def test_socket_quote_endpoint_exposes_level_one_bid_ask_without_entry_authority(monkeypatch):
+    from services import fyers_data_socket as stream
+
+    monkeypatch.setattr(stream, "snapshot", lambda: {
+        "status": "CONNECTED", "connected": True, "recovery_required": False,
+        "last_message_at": "2026-12-07T04:34:00+00:00",
+    })
+    monkeypatch.setattr(stream, "quote_snapshot", lambda symbol, max_age_seconds=15.0: {
+        "symbol": symbol, "ltp": 100.0, "bid": 99.95, "ask": 100.05,
+        "change": 1.0, "change_pct": 1.01, "volume": 1000,
+        "open": 99.0, "high": 101.0, "low": 98.0,
+        "previous_close": 99.0, "last_trade_timestamp": 1796618040,
+        "received_at": __import__("time").time(), "source": "FYERS_DATA_SOCKET",
+    })
+
+    result = api.socket_quotes()
+    assert result["items"][0]["bid"] == 99.95
+    assert result["items"][0]["ask"] == 100.05
+    assert result["items"][0]["socket_fresh"] is True
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
