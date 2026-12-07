@@ -408,3 +408,7 @@ td{color:#b8c4ce}
 @media(max-width:620px){.position-empty-panel{padding:15px 12px}.position-empty-chart{min-height:220px}.position-empty-chart svg{min-height:190px}.position-empty-message b{font-size:11px}.position-empty-message span{font-size:8px}.position-empty-foot{font-size:7px;flex-direction:column;gap:6px}}
 
 .depth-pill.warn{color:#d8c08f;border-color:#65553a;background:#30291e}
+
+.scanner-diagnostic{margin:-5px 0 17px;padding:11px 14px;border:1px solid #40505c;border-radius:8px;background:#202d37;color:#b5c1ca;font-size:10px;line-height:1.6;overflow-wrap:anywhere}
+.scanner-diagnostic.is-blocked{border-color:#765e4c;background:#332d29;color:#e0c2a4}
+.scanner-diagnostic.is-scanning{border-color:#456b68;background:#253633;color:#b3d2c8}
