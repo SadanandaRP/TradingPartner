@@ -474,6 +474,20 @@ def _persist_research_scan_decisions(result: dict) -> dict:
     return {"persisted_decisions":len(signals),"persisted_summary":False}
 
 
+@router.get("/scan/missed-audit/status")
+def missed_trade_audit_status():
+    """Return the latest chronological setup audit without market-data requests."""
+    from services.missed_trade_audit import snapshot
+    return snapshot()
+
+
+@router.post("/scan/missed-audit")
+def start_missed_trade_audit():
+    """Start a quota-paced, research-only replay of completed current-session 5m bars."""
+    from services.missed_trade_audit import start_audit
+    return start_audit()
+
+
 @router.post("/scan/research")
 def run_research_scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     """Run the research-only scanner and append auditable candidate decisions."""
