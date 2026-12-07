@@ -1,10 +1,10 @@
-from services import market_data
+from services import fyers_data_socket, market_data
 
 
 def test_fresh_socket_ltp_counts_for_breadth_without_bid_ask(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
     monkeypatch.setattr(
-        market_data,
+        fyers_data_socket,
         "quote_snapshot",
         lambda requested: {
             "symbol": symbol,
