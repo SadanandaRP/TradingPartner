@@ -22,7 +22,7 @@ _LOCK = RLock()
 _JOB = {"status": "IDLE", "job_id": None, "started_at": None,
         "completed_at": None, "symbols_total": 0, "symbols_done": 0,
         "results": [], "potential_setups": [], "failures": [],
-        "entry_authorized": False, "live_orders_enabled": False}
+        "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False}
 
 
 def snapshot():
@@ -160,6 +160,21 @@ def _run_job(job_id, symbols):
     with _LOCK:
         _JOB["status"] = "COMPLETE" if not _JOB["failures"] else "PARTIAL"
         _JOB["completed_at"] = datetime.now(IST).isoformat()
+        audit_payload = {
+            "job_id": _JOB["job_id"], "status": _JOB["status"],
+            "symbols_total": _JOB["symbols_total"], "symbols_done": _JOB["symbols_done"],
+            "results": _JOB["results"], "potential_setups": _JOB["potential_setups"],
+            "failures": _JOB["failures"], "entry_authorized": False,
+            "live_orders_enabled": False, "classification": "RESEARCH_PATTERN_ONLY",
+        }
+    try:
+        from core.journal import append_event
+        append_event("MISSED_TRADE_AUDIT_COMPLETED", audit_payload)
+        with _LOCK:
+            _JOB["journal_persisted"] = True
+    except Exception:
+        with _LOCK:
+            _JOB["journal_persisted"] = False
 
 
 def start_audit():
