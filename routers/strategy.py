@@ -164,7 +164,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             daily_by_symbol[symbol]=daily
             quote=quote_map.get(symbol)
             previous_close=float(daily[-1]["close"])
-            live_price=float(quote.get("ltp") or 0) if quote and quote.get("quote_valid") else 0
+            live_price=float(quote.get("ltp") or 0) if quote and quote.get("breadth_valid") and quote.get("quote_fresh") else 0
             # Market breadth is directional and only requires a fresh,
             # positive live LTP. It must not depend on bid/ask depth: that
             # separate executable-quote gate remains mandatory for candidates
