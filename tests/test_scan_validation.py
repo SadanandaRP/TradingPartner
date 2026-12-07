@@ -88,3 +88,21 @@ def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
         "composite_score": "PASS",
         "trigger_candle": "PASS",
     }
+
+
+def test_decision_replay_accepts_identical_engine_output():
+    from services.scan_validation import verify_decision_replay
+    row = {"status": "NO_SIGNAL", "reason": "ADX_BELOW_18",
+           "setup_diagnostics": {"windows_tested": 0}}
+    result = verify_decision_replay(row, dict(row))
+    assert result["valid"] is True
+    assert result["status"] == "PASS"
+
+
+def test_decision_replay_rejects_changed_decision_or_score():
+    from services.scan_validation import verify_decision_replay
+    original = {"status": "SIGNAL", "side": "LONG", "score": "82.5"}
+    replay = {"status": "NO_SIGNAL", "side": "LONG", "score": "82.5"}
+    result = verify_decision_replay(original, replay)
+    assert result["valid"] is False
+    assert "status" in result["mismatched_fields"]
