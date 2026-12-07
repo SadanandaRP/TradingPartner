@@ -158,3 +158,51 @@ def test_market_quote_stream_pushes_coalesced_snapshot_events(monkeypatch):
     assert '"fresh_symbols":26' in event
     assert '"entry_authorized":false' in event
     assert '"live_orders_enabled":false' in event
+
+
+def test_dashboard_uses_socket_without_rest_while_scanner_has_priority(monkeypatch):
+    import time
+
+    now = time.time()
+    monkeypatch.setattr(api, "_scanner_priority_active", lambda: True)
+    monkeypatch.setattr(api, "socket_quotes", lambda: {
+        "items": [{
+            "symbol": "RELIANCE", "fyers_symbol": "NSE:RELIANCE-EQ",
+            "bid": 99.95, "ask": 100.05, "ltp": 100.0, "volume": 1000,
+            "last_trade_timestamp": now, "received_at": now,
+            "socket_fresh": True, "depth_valid": False, "depth_fresh": False,
+            "change": 1.0, "change_pct": 1.01,
+        }],
+        "entry_authorized": False, "live_orders_enabled": False,
+    })
+    monkeypatch.setattr(
+        api, "fetch_live_quotes",
+        lambda: (_ for _ in ()).throw(AssertionError("scanner-priority dashboard must not call REST")),
+    )
+
+    rows, quality = api._dashboard_quote_snapshot()
+
+    assert rows[0]["ltp"] == 100.0
+    assert rows[0]["breadth_valid"] is True
+    assert rows[0]["entry_eligible"] is False
+    assert rows[0]["depth_status"] == "NOT_CHECKED"
+    assert quality["display_mode"] == "FYERS_WEBSOCKET_DURING_SCANNER_PRIORITY"
+    assert quality["entry_authorized"] is False
+
+
+def test_dashboard_depth_endpoint_yields_while_scanner_has_priority(monkeypatch):
+    monkeypatch.setattr(api, "_scanner_priority_active", lambda: True)
+    monkeypatch.setattr(
+        api, "_next_dashboard_depth_symbol",
+        lambda: (_ for _ in ()).throw(AssertionError("depth scheduler must yield during scanner run")),
+    )
+    monkeypatch.setattr(
+        api, "fetch_live_depth",
+        lambda symbol: (_ for _ in ()).throw(AssertionError("no dashboard REST depth request during scanner run")),
+    )
+
+    result = api.next_dashboard_depth()
+
+    assert result["status"] == "THROTTLED"
+    assert result["reason"] == "SCANNER_REST_PRIORITY"
+    assert result["entry_authorized"] is False
