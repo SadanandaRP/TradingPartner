@@ -15,6 +15,7 @@ from services.fyers_history import fetch_history, fetch_strategy_history
 from services.market_data import MarketDataUnavailable, WATCHLIST
 from services.session_guard import session_policy
 from services.strategy_engine import aggregate_15m, evaluate_setup
+from services.scan_validation import validate_candles
 
 IST = ZoneInfo("Asia/Kolkata")
 _LOCK = RLock()
@@ -32,8 +33,8 @@ def snapshot():
                 "entry_authorized": False, "live_orders_enabled": False}
 
 
-def _daily_context(daily):
-    completed = [x for x in daily if epoch_ist_date(x["timestamp"]) < datetime.now(IST).date()]
+def _daily_context(daily, target_day):
+    completed = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
     if len(completed) < 20:
         raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
     recent = completed[-14:]
@@ -46,18 +47,26 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
     """Replay every completed current-session 5m close without future bars."""
     moment = now or datetime.now(timezone.utc)
     local_day = moment.astimezone(IST).date()
-    daily = sorted((dict(x) for x in daily if epoch_ist_date(x["timestamp"]) < local_day),
-                   key=lambda x: x["timestamp"])
+    daily = sorted((dict(x) for x in daily), key=lambda x: x["timestamp"])
     m5 = sorted((dict(x) for x in m5
                  if epoch_ist_date(x["timestamp"]) <= local_day
                  and epoch_datetime(x["timestamp"]) + timedelta(minutes=5) <= moment),
                 key=lambda x: x["timestamp"])
+    if not validate_candles(daily)["valid"]:
+        raise ValueError("DAILY_CANDLE_INTEGRITY_FAILED")
+    if not validate_candles(m5, interval_seconds=300)["valid"]:
+        raise ValueError("INTRADAY_CANDLE_INTEGRITY_FAILED")
+    available_days = [epoch_ist_date(x["timestamp"]) for x in m5]
+    if not available_days:
+        raise ValueError("NO_COMPLETED_SESSION_5M_CANDLES")
+    target_day = max(available_days)
+    daily = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
     if len(daily) < 20:
         raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
-    session_rows = [x for x in m5 if epoch_ist_date(x["timestamp"]) == local_day]
+    session_rows = [x for x in m5 if epoch_ist_date(x["timestamp"]) == target_day]
     if not session_rows:
-        raise ValueError("NO_COMPLETED_CURRENT_SESSION_5M_CANDLES")
-    adr_abs, obstacles = _daily_context(daily)
+        raise ValueError("NO_COMPLETED_SESSION_5M_CANDLES")
+    adr_abs, obstacles = _daily_context(daily, target_day)
     found = []
     evaluated = 0
     for index, candle in enumerate(session_rows):
@@ -66,6 +75,8 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
         prefix15 = aggregate_15m(prefix)
         session_prefix = [x for x in prefix if epoch_ist_date(x["timestamp"]) == local_day]
         if len(prefix) < 40 or len(prefix15) < 30 or len(session_prefix) < 5:
+            continue
+        if not validate_candles(session_prefix, interval_seconds=300, require_contiguous=True)["valid"]:
             continue
         evaluated += 1
         highs = [float(x["high"]) for x in session_prefix]
@@ -103,8 +114,9 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
                               else "OUTSIDE_ENTRY_WINDOW",
             "reason": "Historical market regime, live spread/depth, ranking and portfolio risk were not replayed; this is not a confirmed missed paper trade.",
         })
-    return {"symbol": symbol, "bars_evaluated": evaluated,
-            "session_bars": len(session_rows), "potential_setup_count": len(found),
+    return {"symbol": symbol, "session_date": target_day.isoformat(),
+            "bars_evaluated": evaluated, "session_bars": len(session_rows),
+            "potential_setup_count": len(found),
             "potential_setups": found}
 
 
