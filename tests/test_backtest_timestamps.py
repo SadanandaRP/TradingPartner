@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 from services.backtest import simulate_trades
 
@@ -37,3 +38,34 @@ def test_backtest_does_not_fill_signal_without_next_bar():
         [{"status":"SIGNAL","symbol":"ABC","timestamp":t0,"entry":"100.5","stop":"99","target":"103"}])
     assert result["closed_trades"]==0
     assert result["rejected_signals"][0]["reason"]=="NO_NEXT_COMPLETED_5M_BAR_FOR_EXECUTION"
+
+
+def test_small_risk_budget_is_not_consumed_by_duplicate_flat_brokerage():
+    t0=epoch(9,45);t1=epoch(9,50);t2=epoch(9,55)
+    result=simulate_trades(
+        {"ABC":[candle(t0,100,101,99.5,100.5),
+                candle(t1,100,101,99.5,100.5),
+                candle(t2,102,104,101.5,103.5)]},
+        [{"status":"SIGNAL","symbol":"ABC","side":"LONG","timestamp":t0,
+          "entry":"100.5","stop":"99","target":"103"}],
+        starting_equity="5000",risk_pct=".10",
+    )
+    assert result["closed_trades"] == 1
+    trade=result["trades"][0]
+    assert trade["qty"] >= 1
+    assert trade["exit_reason"] == "TARGET"
+    assert Decimal(trade["costs"]) < Decimal("1")
+    assert result["signal_diagnostics"]["entered"] == 1
+    assert result["cost_assumptions"]["fixed_round_trip_cost"] == "0"
+
+
+def test_historical_replay_explains_signals_rejected_outside_entry_window():
+    t0=epoch(9,15);t1=epoch(9,20)
+    result=simulate_trades(
+        {"ABC":[candle(t0,100,101,99,100.5),candle(t1,100,101,99,100.5)]},
+        [{"status":"SIGNAL","symbol":"ABC","side":"LONG","timestamp":t0,
+          "entry":"100.5","stop":"99","target":"104"}],
+        starting_equity="5000",risk_pct=".10",
+    )
+    assert result["closed_trades"] == 0
+    assert result["signal_diagnostics"]["rejections_by_reason"] == {"OUTSIDE_ENTRY_WINDOW": 1}

@@ -150,3 +150,30 @@ def test_historical_replay_still_rejects_misaligned_candles():
         assert "Misaligned 5-minute candle" in str(exc)
     else:
         raise AssertionError("misaligned candle must not be silently filtered")
+
+
+def test_parameter_sensitivity_reuses_one_score_70_replay(monkeypatch):
+    from services import historical_validation as hv
+    from services import backtest as bt
+
+    replay = {
+        "signals": [
+            {"status": "SIGNAL", "symbol": "A", "score": "70"},
+            {"status": "SIGNAL", "symbol": "B", "score": "74.99"},
+            {"status": "SIGNAL", "symbol": "C", "score": "75"},
+            {"status": "SIGNAL", "symbol": "D", "score": "80"},
+        ],
+        "diagnostics": {"bars_evaluated": 1200, "symbols_valid": 2},
+    }
+    seen = []
+    def fake_simulate(candles, signals, **kwargs):
+        seen.append([row["symbol"] for row in signals])
+        return {"closed_trades": 0, "ending_equity": "5000",
+                "win_rate_pct": "0", "profit_factor": "0",
+                "max_drawdown_pct": "0"}
+    monkeypatch.setattr(bt, "simulate_trades", fake_simulate)
+
+    result = hv.parameter_sensitivity({}, {}, {}, [], replay_at_70=replay)
+
+    assert seen == [["A", "B", "C", "D"], ["C", "D"], ["D"]]
+    assert result["replay_passes"] == 1

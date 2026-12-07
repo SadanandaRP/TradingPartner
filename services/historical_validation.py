@@ -245,31 +245,41 @@ def regime_breakdown(trades):
     return result
 
 
-def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *, progress_callback=None):
-    """Compare replay and net-of-cost trade outcomes at 70/75/80 score thresholds."""
+def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *,
+                          progress_callback=None, replay_at_70=None):
+    """Compare 70/75/80 thresholds from one lowest-threshold point-in-time replay.
+
+    A signal scoring at least 70 is also eligible for the 75 and 80 subsets
+    when its recorded score clears those thresholds. Reusing the same scored
+    signals avoids replaying every candle three additional times.
+    """
     from services.backtest import simulate_trades
+    def replay_progress(info):
+        if progress_callback:
+            progress_callback({**info, "threshold": 70, "threshold_index": 1,
+                "thresholds_total": 3,
+                "detail": f"Threshold 70 · {info.get('detail', '')}"})
+
+    replay = replay_at_70 or generate_point_in_time_signals(
+        candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
+        minimum_score=70, progress_callback=replay_progress)
+    base_signals = replay.get("signals", [])
     runs = {}
     for threshold_index, threshold in enumerate((70, 75, 80), start=1):
         if progress_callback:
             progress_callback({"stage": "SENSITIVITY_AND_RECONCILIATION",
                 "threshold": threshold, "threshold_index": threshold_index,
                 "thresholds_total": 3,
-                "detail": f"Replaying score threshold {threshold} ({threshold_index}/3)"})
-        replay = generate_point_in_time_signals(
-            candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
-            minimum_score=threshold,
-            progress_callback=(lambda info, idx=threshold_index, value=threshold:
-                progress_callback({**info, "threshold": value, "threshold_index": idx,
-                    "thresholds_total": 3,
-                    "detail": f"Threshold {value} · {info.get('detail', '')}"})
-                if progress_callback else None))
+                "detail": f"Simulating threshold {threshold} from cached score results ({threshold_index}/3)"})
+        selected = [row for row in base_signals
+                    if dec(row.get("score", 0)) >= Decimal(threshold)]
         backtest = simulate_trades(
-            candles_by_symbol, replay["signals"], starting_equity="5000",
+            candles_by_symbol, selected, starting_equity="5000",
             risk_pct=".10", max_slots=4, max_daily_losses=3,
-            daily_loss_limit_pct="1.5", fee_rate=".0005", fixed_cost="40",
+            daily_loss_limit_pct="1.5", fee_rate=".0005", fixed_cost="0",
             slippage_per_share="0")
         runs[str(threshold)] = {
-            "signals": len(replay["signals"]),
+            "signals": len(selected),
             "bars_evaluated": replay["diagnostics"]["bars_evaluated"],
             "symbols_valid": replay["diagnostics"]["symbols_valid"],
             "closed_trades": backtest.get("closed_trades", 0),
@@ -279,7 +289,8 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             "max_drawdown_pct": backtest.get("max_drawdown_pct"),
         }
     return {"baseline_threshold": "75", "thresholds": runs,
-            "warning": "Sensitivity is diagnostic only. Do not select a threshold from the same sample used to report performance."}
+            "replay_passes": 1,
+            "warning": "Sensitivity is diagnostic only. All thresholds use one score-70 point-in-time replay; do not select a threshold from the same sample used to report performance."}
 
 
 def compare_paper_to_backtest(paper_positions, backtest_trades):

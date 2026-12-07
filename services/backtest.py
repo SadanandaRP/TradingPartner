@@ -12,7 +12,7 @@ ENTRY_WINDOWS=((datetime.strptime("09:45","%H:%M").time(),datetime.strptime("11:
 EOD_CUTOFF=datetime.strptime("15:12","%H:%M").time()
 
 def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=".5",
-                    max_slots=2,max_daily_losses=3,daily_loss_limit_pct="1.5",fee_rate=".0005",fixed_cost="40",
+                    max_slots=2,max_daily_losses=3,daily_loss_limit_pct="1.5",fee_rate=".0005",fixed_cost="0",
                     slippage_per_share="0"):
     equity=dec(starting_equity);risk_fraction=dec(risk_pct)/100
     fee=dec(fee_rate);fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
@@ -42,6 +42,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
         if list(indexed)!=sorted(indexed):
             raise ValueError(f"Candles must be chronological for {symbol}")
         indexes[symbol]=indexed
+    rejection_counts=defaultdict(int)
+
+    def reject(signal, reason, **details):
+        row={"symbol":signal.get("symbol"),
+             "signal_timestamp":signal.get("_signal_timestamp", signal.get("timestamp")),
+             "reason":reason}
+        row.update(details)
+        rejected_signals.append(row)
+        rejection_counts[reason]+=1
+
     by_time=defaultdict(list)
     for signal in signals:
         if signal.get("status")!="SIGNAL":continue
@@ -49,15 +59,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
         try:signal_ts=normalize_epoch_seconds(signal["timestamp"])
         except (KeyError,TypeError,ValueError) as exc:raise ValueError("Signal timestamp must be a valid epoch seconds or milliseconds value") from exc
         if symbol not in indexes or signal_ts not in indexes[symbol]:
-            rejected_signals.append({"symbol":symbol,"signal_timestamp":signal_ts,"reason":"SIGNAL_TRIGGER_CANDLE_NOT_IN_DATA"})
+            reject(signal,"SIGNAL_TRIGGER_CANDLE_NOT_IN_DATA")
             continue
         execution_ts=signal_ts+300
         if execution_ts not in indexes[symbol]:
-            rejected_signals.append({"symbol":symbol,"signal_timestamp":signal_ts,"reason":"NO_NEXT_COMPLETED_5M_BAR_FOR_EXECUTION"})
+            reject(signal,"NO_NEXT_COMPLETED_5M_BAR_FOR_EXECUTION")
             continue
         by_time[execution_ts].append({**signal,"_signal_timestamp":signal_ts})
     timeline=sorted(timeline_set)
     open_trades=[];closed=[];unresolved_overnight=[]
+    entered_signals=0
     daily_losses=defaultdict(int);daily_net=defaultdict(lambda:Decimal(0))
     daily_start_equity={};traded_symbols=defaultdict(set);equity_curve=[]
     for ts in timeline:
@@ -109,40 +120,62 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
                 candidate=dec(trailing["stop_price"]);old=dec(p["stop"])
                 if (candidate>old if p["side"]=="LONG" else candidate<old):p["stop"]=str(candidate)
         for signal in by_time.get(ts,[]):
-            if len(open_trades)>=max_slots:break
-            if daily_losses[day]>=max_daily_losses:continue
-            if daily_net[day]<=-daily_start_equity[day]*daily_loss_fraction:continue
+            if len(open_trades)>=max_slots:
+                reject(signal,"MAX_OPEN_POSITIONS")
+                continue
+            if daily_losses[day]>=max_daily_losses:
+                reject(signal,"MAX_DAILY_LOSSES_REACHED")
+                continue
+            if daily_net[day]<=-daily_start_equity[day]*daily_loss_fraction:
+                reject(signal,"DAILY_NET_LOSS_LIMIT_REACHED")
+                continue
             entry_time=local_dt.time().replace(tzinfo=None)
-            if not any(start<=entry_time<end for start,end in ENTRY_WINDOWS):continue
+            if not any(start<=entry_time<end for start,end in ENTRY_WINDOWS):
+                reject(signal,"OUTSIDE_ENTRY_WINDOW",execution_time=entry_time.isoformat())
+                continue
             symbol=signal["symbol"]
-            if symbol not in indexes or symbol in traded_symbols[day]:continue
-            if any(p["symbol"]==symbol for p in open_trades):continue
+            if symbol not in indexes:
+                reject(signal,"SYMBOL_CANDLES_UNAVAILABLE")
+                continue
+            if symbol in traded_symbols[day]:
+                reject(signal,"SYMBOL_ALREADY_TRADED_TODAY")
+                continue
+            if any(p["symbol"]==symbol for p in open_trades):
+                reject(signal,"SYMBOL_POSITION_ALREADY_OPEN")
+                continue
             side=signal.get("side")
-            if side not in {"LONG","SHORT"}:continue
+            if side not in {"LONG","SHORT"}:
+                reject(signal,"INVALID_SIGNAL_SIDE")
+                continue
             candle=indexes[symbol][ts]
             reference=dec(signal["entry"]);stop=dec(signal["stop"]);target=dec(signal["target"])
             # Signal is known only after its trigger candle closes. Execute at the
             # next candle open with adverse entry slippage, never at the trigger close.
             raw_open=dec(candle["open"])
             entry=raw_open+slippage if side=="LONG" else raw_open-slippage
-            if entry<=0 or stop<=0 or target<=0 or entry==stop:continue
-            if (side=="LONG" and not stop<entry<target) or (side=="SHORT" and not target<entry<stop):continue
+            if entry<=0 or stop<=0 or target<=0 or entry==stop:
+                reject(signal,"INVALID_ENTRY_STOP_OR_TARGET")
+                continue
+            if (side=="LONG" and not stop<entry<target) or (side=="SHORT" and not target<entry<stop):
+                reject(signal,"INVALID_STOP_TARGET_DIRECTION")
+                continue
             if abs(target-entry)/abs(entry-stop)<Decimal("2.0"):
-                rejected_signals.append({"symbol":symbol,"signal_timestamp":signal["_signal_timestamp"],
-                    "execution_timestamp":ts,"reason":"GAP_ERODED_MINIMUM_REWARD_RISK"})
+                reject(signal,"GAP_ERODED_MINIMUM_REWARD_RISK",execution_timestamp=ts,
+                       actual_reward_r=str(abs(target-entry)/abs(entry-stop)))
                 continue
             risk_budget=equity*risk_fraction
             cost_inclusive_per_share=abs(entry-stop)+(entry+stop)*fee+(Decimal(2)*slippage)
             available_risk=risk_budget-fixed
             if available_risk<=0 or cost_inclusive_per_share<=0:
-                rejected_signals.append({"symbol":symbol,"signal_timestamp":signal["_signal_timestamp"],
-                    "execution_timestamp":ts,"reason":"FIXED_COST_EXCEEDS_RISK_BUDGET"})
+                reject(signal,"FIXED_COST_EXCEEDS_RISK_BUDGET",execution_timestamp=ts,
+                       risk_budget=str(risk_budget),fixed_cost=str(fixed))
                 continue
             qty=int((available_risk/cost_inclusive_per_share).to_integral_value(rounding=ROUND_FLOOR))
             qty=min(qty,int((equity*Decimal(".98")/entry).to_integral_value(rounding=ROUND_FLOOR)))
             if qty<1:
-                rejected_signals.append({"symbol":symbol,"signal_timestamp":signal["_signal_timestamp"],
-                    "execution_timestamp":ts,"reason":"POSITION_SIZE_ZERO_AFTER_RISK_AND_CASH_CAPS"})
+                reject(signal,"POSITION_SIZE_ZERO_AFTER_RISK_AND_CASH_CAPS",execution_timestamp=ts,
+                       risk_budget=str(risk_budget),cash_equity=str(equity),entry_price=str(entry),
+                       cost_inclusive_per_share=str(cost_inclusive_per_share))
                 continue
             open_trades.append({"symbol":symbol,"side":side,"entry":str(entry),"stop":str(stop),
                 "initial_stop":str(stop),"target":str(target),"one_r":str(abs(entry-stop)),
@@ -150,6 +183,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
                 "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),"risk_budget":str(risk_budget),
                 "estimated_stop_risk":str(cost_inclusive_per_share*qty+fixed)})
             traded_symbols[day].add(symbol)
+            entered_signals+=1
         equity_curve.append({"timestamp":ts,"bar_end_timestamp":int(bar_end.timestamp()),
             "equity":str(equity),"open_positions":len(open_trades)})
     wins=sum(1 for x in closed if dec(x["net_pnl"])>0)
@@ -177,4 +211,13 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
       "expectancy_net_per_trade":str(expectancy),"expectancy_r":str(expectancy_r),
       "stop_exits":stop_exits,"target_exits":target_exits,"eod_exits":eod_exits,
       "max_drawdown_pct":str(max_dd),"trades":closed,"equity_curve":equity_curve,
+      "signal_diagnostics":{
+        "generated":sum(1 for x in signals if x.get("status")=="SIGNAL"),
+        "entered":entered_signals,"rejected":len(rejected_signals),
+        "closed":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),
+        "rejections_by_reason":dict(sorted(rejection_counts.items())),
+      },
+      "cost_assumptions":{"variable_fee_rate_per_side":str(fee),
+        "fixed_round_trip_cost":str(fixed),"slippage_per_share_per_side":str(slippage),
+        "note":"The variable rate is a conservative simplified cost estimate. Fixed cost defaults to zero; do not add flat per-order brokerage on top of the variable estimate. Replace with a broker-specific charge calculator when exact contract-note charges are available."},
       "warning":"Replay uses supplied timestamped signals. Entries execute on the next 5-minute bar open with adverse entry slippage; 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop/target ambiguity assumes stop first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit."}

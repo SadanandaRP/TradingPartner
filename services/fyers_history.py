@@ -13,6 +13,7 @@ from core.time_utils import normalize_epoch_seconds,epoch_ist_date
 _CACHE={}
 _CACHE_LOCK=threading.RLock()
 _CACHE_KEY_LOCKS={}
+_HISTORY_DIAGNOSTICS={}
 _DAILY_DISK_CACHE_DIR=Path("data")/"fyers_history_cache"
 
 def _daily_cache_path(key):
@@ -80,6 +81,19 @@ def _write_daily_disk_cache(key,candles):
 # Reuse the base for the session instead of re-downloading it every scan.
 _CACHE_TTL={"5":28800,"15":28800,"D":28800}
 
+def history_diagnostics(symbol: str, resolution: str, days: int, end_date: date | None = None):
+    """Return diagnostics for the exact requested history range, if captured."""
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    end = end_date or today
+    key = (canonical_symbol(symbol), resolution, days, end.isoformat())
+    with _CACHE_LOCK:
+        value = _HISTORY_DIAGNOSTICS.get(key)
+        return dict(value) if value is not None else {
+            "source": "CACHE_OR_PROVIDER_DIAGNOSTICS_UNAVAILABLE",
+            "duplicate_rows_collapsed": None,
+        }
+
+
 def _cached_history(key, start, end, ttl):
     now = time.monotonic()
     with _CACHE_LOCK:
@@ -88,6 +102,11 @@ def _cached_history(key, start, end, ttl):
             return [dict(row) for row in cached[1]]
     disk_cached = _read_daily_disk_cache(key, start, end)
     if disk_cached is not None:
+        with _CACHE_LOCK:
+            _HISTORY_DIAGNOSTICS.setdefault(key, {
+                "source": "DISK_CACHE",
+                "duplicate_rows_collapsed": None,
+            })
         with _CACHE_LOCK:
             _CACHE[key] = (now, disk_cached)
         return [dict(row) for row in disk_cached]
@@ -139,7 +158,8 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         raw_candles=response.get("candles")
         if not isinstance(raw_candles,list):
             raise MarketDataUnavailable("FYERS historical response has no candle list.")
-        candles=[]
+        candles_by_timestamp={}
+        duplicate_rows_collapsed=0
         interval_seconds={"5":300,"15":900,"D":None}[resolution]
         for row_index, row in enumerate(raw_candles):
             if not isinstance(row,list) or len(row)<6:
@@ -176,14 +196,31 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 raise MarketDataUnavailable(
                     f"FYERS intraday candle timestamp misaligned for {key[0]} row {row_index}: {epoch}."
                 )
-            candles.append({"timestamp":epoch,"open":str(op),"high":str(hi),"low":str(lo),"close":str(cl),"volume":str(vol)})
-        candles.sort(key=lambda x:x["timestamp"])
+            normalized = {"timestamp":epoch,"open":str(op),"high":str(hi),"low":str(lo),"close":str(cl),"volume":str(vol)}
+            existing = candles_by_timestamp.get(epoch)
+            if existing is not None:
+                # FYERS can repeat an identical candle in its history payload. Collapse
+                # exact OHLCV duplicates, but never choose between conflicting bars.
+                existing_values = tuple(Decimal(existing[field]) for field in ("open","high","low","close","volume"))
+                current_values = (op,hi,lo,cl,vol)
+                if existing_values != current_values:
+                    raise MarketDataUnavailable(
+                        f"Conflicting FYERS candle rows share timestamp {epoch} for {key[0]}."
+                    )
+                duplicate_rows_collapsed += 1
+                continue
+            candles_by_timestamp[epoch] = normalized
+        candles = sorted(candles_by_timestamp.values(), key=lambda x:x["timestamp"])
         if not candles:
             raise MarketDataUnavailable("FYERS returned no valid historical candles.")
-        if len({x["timestamp"] for x in candles})!=len(candles):
-            raise MarketDataUnavailable("Duplicate FYERS candle timestamps.")
         with _CACHE_LOCK:
             _CACHE[key]=(time.monotonic(),candles)
+            _HISTORY_DIAGNOSTICS[key] = {
+                "source": "FYERS_REST",
+                "provider_rows": len(raw_candles),
+                "unique_candles": len(candles),
+                "duplicate_rows_collapsed": duplicate_rows_collapsed,
+            }
         _write_daily_disk_cache(key,candles)
         return [dict(x) for x in candles]
 
