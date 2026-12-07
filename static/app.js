@@ -282,6 +282,11 @@ function renderScanner(s){
   diagnostic.classList.toggle('is-scanning',String(s?.last_status||'').toUpperCase()==='SCANNING');
  }
  renderRegimeDiagnostics(s?.last_market_regime_details||null);
+ renderScanResult({status:s?.last_status||'AWAITING SCAN',
+  signals:Array.isArray(s?.last_signals)?s.last_signals:[],
+  reason:s?.last_reason||'No automatic research decisions yet.',
+  last_universe_ranked:s?.last_universe_ranked,
+  last_watchlist_only_count:s?.last_watchlist_only_count});
 }
 function renderRegimeDiagnostics(r){
  const grid=$('regime-diagnostic-grid'),status=$('regime-diagnostic-status'),blockers=$('regime-blockers');
@@ -315,8 +320,16 @@ $('run-scan').addEventListener('click',async()=>{const b=$('run-scan');b.disable
 $('run-premarket').addEventListener('click',async()=>{const b=$('run-premarket');b.disabled=true;b.textContent='Queuing…';try{const r=await api('/api/premarket/run',{method:'POST'});renderPremarket(r);toast('Pre-market analysis queued. It will process instruments within the FYERS REST budget.')}catch(e){toast(e.message||'Pre-market request failed.')}finally{b.disabled=false;b.innerHTML='<span class="scanner-button-icon">◷</span>Refresh analysis <span>↗</span>'}});
 
 function renderScanResult(r){
- const signals=Array.isArray(r?.signals)?r.signals:[];set('scan-result-badge',first(r,['status'],'NO DATA'));set('scanner-candidates',signals.length);
- $('scan-table').innerHTML=signals.map(s=>'<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc(s.reason||s.message||'—')+'</td></tr>').join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No research candidates returned.')+'</td></tr>';
+ const signals=Array.isArray(r?.signals)?r.signals:[];
+ const ranked=r?.universe_ranked??r?.last_universe_ranked;
+ if(ranked!==undefined&&ranked!==null)set('scanner-candidates',ranked);
+ else set('scanner-candidates',signals.length);
+ const watchCount=r?.watchlist_only_count??r?.last_watchlist_only_count??signals.filter(x=>x.status==='WATCHLIST_ONLY').length;
+ set('scan-result-badge',String(first(r,['status'],'NO DATA'))+(watchCount?' · '+watchCount+' WATCHLIST ONLY':''));
+ $('scan-table').innerHTML=signals.map(s=>{
+  const blockers=Array.isArray(s.execution_blockers)&&s.execution_blockers.length?' · '+s.execution_blockers.join(', '):'';
+  return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc((s.reason||s.message||'—')+blockers)+'</td></tr>';
+ }).join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No qualifying stock setups returned. Check market-data and candidate filters.')+'</td></tr>';
 }
 
 function applySocketPayload(payload){
