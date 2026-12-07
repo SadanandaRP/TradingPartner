@@ -160,10 +160,21 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
     for row in equity_curve:
         v=dec(row["equity"]);peak=max(peak,v)
         if peak>0:max_dd=max(max_dd,(peak-v)/peak*100)
+    avg_win=gross_profit/Decimal(wins) if wins else Decimal(0)
+    avg_loss=gross_loss/Decimal(losses) if losses else Decimal(0)
+    expectancy=sum((dec(x["net_pnl"]) for x in closed),Decimal(0))/Decimal(len(closed)) if closed else Decimal(0)
+    stop_exits=sum(1 for x in closed if x.get("exit_reason")=="STOP")
+    target_exits=sum(1 for x in closed if x.get("exit_reason")=="TARGET")
+    eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
+    r_values=[dec(x["net_pnl"])/dec(x["estimated_stop_risk"]) for x in closed if dec(x.get("estimated_stop_risk",0))>0]
+    expectancy_r=sum(r_values,Decimal(0))/Decimal(len(r_values)) if r_values else Decimal(0)
     return {"mode":"HISTORICAL_RESEARCH_ONLY","starting_equity":str(starting_equity),"ending_equity":str(equity),
       "closed_trades":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),
       "unresolved_overnight":unresolved_overnight,"rejected_signals":rejected_signals,"wins":wins,"losses":losses,
       "win_rate_pct":str(Decimal(wins)/len(closed)*100 if closed else Decimal(0)),
       "profit_factor":str(gross_profit/gross_loss if gross_loss else Decimal("Infinity") if gross_profit else Decimal(0)),
+      "average_win_net":str(avg_win),"average_loss_net":str(avg_loss),
+      "expectancy_net_per_trade":str(expectancy),"expectancy_r":str(expectancy_r),
+      "stop_exits":stop_exits,"target_exits":target_exits,"eod_exits":eod_exits,
       "max_drawdown_pct":str(max_dd),"trades":closed,"equity_curve":equity_curve,
       "warning":"Replay uses supplied timestamped signals. Entries execute on the next 5-minute bar open with adverse entry slippage; 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop/target ambiguity assumes stop first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit."}
