@@ -617,6 +617,18 @@ def _persist_research_scan_decisions(result: dict) -> dict:
     return {"persisted_decisions":len(signals),"persisted_summary":False}
 
 
+@router.get("/historical-validation/status")
+def historical_validation_status():
+    from services.historical_validation_worker import snapshot
+    return snapshot()
+
+
+@router.post("/historical-validation/run")
+def start_historical_validation():
+    from services.historical_validation_worker import start
+    return start()
+
+
 @router.get("/scan/missed-audit/status")
 def missed_trade_audit_status():
     """Return the latest chronological setup audit without market-data requests."""
