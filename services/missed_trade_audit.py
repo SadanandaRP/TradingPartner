@@ -205,7 +205,7 @@ def _load_scanner_records(session_date):
     with connect() as db:
         rows = db.execute(
             "SELECT event_type, payload, created_at FROM journal "
-            "WHERE event_type IN ('STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION') "
+            "WHERE event_type IN ('STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION','AUTOMATIC_PAPER_SCAN_SUMMARY') "
             "AND created_at >= ? AND created_at < ? ORDER BY seq", (start, end)
         ).fetchall()
     for row in rows:
@@ -219,11 +219,21 @@ def _load_scanner_records(session_date):
                 "scan_completed_at": payload.get("scan_completed_at") or row["created_at"],
                 "scan_validation_status": payload.get("scan_validation_status"),
                 "market_regime": payload.get("market_regime"), "outcomes": payload.get("outcomes") or []})
-        else:
+        elif row["event_type"] == "STRATEGY_SCAN_DECISION":
             records.append({"evidence_source": "LEGACY_STRATEGY_SCAN_DECISION",
                 "scan_started_at": None, "scan_completed_at": row["created_at"],
                 "scan_validation_status": None, "market_regime": payload.get("market_regime"),
                 "outcomes": [payload]})
+        else:
+            # Older automatic-worker summaries prove a scan cycle occurred, but
+            # they did not persist symbol-level outcomes or trigger timestamps.
+            records.append({"evidence_source": "AUTOMATIC_PAPER_SCAN_SUMMARY",
+                "scan_started_at": None, "scan_completed_at": row["created_at"],
+                "scan_validation_status": (payload.get("scan_validation") or {}).get("status"),
+                "market_regime": payload.get("market_regime"),
+                "summary_status": payload.get("scan_status"),
+                "summary_reason": payload.get("reason"),
+                "outcomes": []})
     return records
 
 
@@ -285,10 +295,12 @@ def _run_job(job_id, symbols):
         _JOB["potential_setups"] = reconciled_setups
         _JOB["scanner_reconciliation"] = {
             "scan_cycles_found": sum(1 for x in scanner_records if x.get("evidence_source") == "STRATEGY_SCAN_CYCLE"),
+            "summary_only_cycles": sum(1 for x in scanner_records if x.get("evidence_source") == "AUTOMATIC_PAPER_SCAN_SUMMARY"),
             "records_found": len(scanner_records), "patterns_compared": len(reconciled_setups),
             "counts_by_status": reconciliation_counts,
-            "status": "AVAILABLE" if scanner_records else "NO_HISTORICAL_SCAN_RECORDS",
-            "note": "Exact trigger-bar matches are distinguished from nearby scans and missing historical evidence.",
+            "status": ("AVAILABLE" if any(x.get("outcomes") for x in scanner_records)
+                       else "SUMMARY_ONLY" if scanner_records else "NO_HISTORICAL_SCAN_RECORDS"),
+            "note": "Exact trigger-bar matches are distinguished from nearby scans and missing historical evidence. Older automatic summaries contain no per-symbol decisions.",
         }
         _JOB["status"] = "COMPLETE" if not _JOB["failures"] else "PARTIAL"
         _JOB["completed_at"] = datetime.now(IST).isoformat()
@@ -318,6 +330,9 @@ def start_audit():
         _JOB.update({"status": "QUEUED", "job_id": job_id, "started_at": datetime.now(IST).isoformat(),
                      "completed_at": None, "symbols_total": len(WATCHLIST), "symbols_done": 0,
                      "results": [], "potential_setups": [], "failures": [],
+                     "scanner_reconciliation": {"status": "PENDING", "scan_cycles_found": 0,
+                         "summary_only_cycles": 0, "records_found": 0, "patterns_compared": 0,
+                         "counts_by_status": {}},
                      "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False})
     thread = Thread(target=_run_job, args=(job_id, list(WATCHLIST.keys())),
                     name="missed-trade-audit", daemon=True)
