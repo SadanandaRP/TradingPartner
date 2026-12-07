@@ -281,12 +281,19 @@ function renderScanner(s){
   diagnostic.classList.toggle('is-blocked',String(s?.last_status||'').toUpperCase()==='BLOCKED');
   diagnostic.classList.toggle('is-scanning',String(s?.last_status||'').toUpperCase()==='SCANNING');
  }
+ renderScanProgress(s?.scan_progress||null);
  renderRegimeDiagnostics(s?.last_market_regime_details||null);
  renderScanResult({status:s?.last_status||'AWAITING SCAN',
   signals:Array.isArray(s?.last_signals)?s.last_signals:[],
   reason:s?.last_reason||'No automatic research decisions yet.',
   last_universe_ranked:s?.last_universe_ranked,
   last_watchlist_only_count:s?.last_watchlist_only_count});
+}
+
+function renderScanProgress(p){
+ const stage=$("scan-progress-stage"),detail=$("scan-progress-detail"),badge=$("scan-progress-state"),elapsed=$("scan-progress-elapsed"),fill=$("scan-progress-fill");if(!stage||!detail||!badge||!elapsed||!fill)return;
+ p=p||{};const k=String(p.stage||"IDLE").toUpperCase();const names={IDLE:"Waiting for scan",STARTING:"Starting scanner",RUNNING:"Running strategy pipeline",COMPLETE:"Scan complete",ERROR:"Scan error"};stage.textContent=names[k]||k;detail.textContent=p.detail||"No progress detail available.";badge.textContent=k;
+ const start=p.started_at?Date.parse(p.started_at):NaN;elapsed.textContent=Number.isFinite(start)&&k==="RUNNING"?"Elapsed "+Math.max(0,Math.floor((Date.now()-start)/1000))+"s":k==="COMPLETE"?"Completed":"Elapsed —";fill.style.width=k==="COMPLETE"?"100%":"0%";fill.classList.toggle("is-active",k==="RUNNING"||k==="STARTING");
 }
 function renderRegimeDiagnostics(r){
  const grid=$('regime-diagnostic-grid'),status=$('regime-diagnostic-status'),blockers=$('regime-blockers');
