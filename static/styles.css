@@ -406,3 +406,5 @@ td{color:#b8c4ce}
 .position-empty-foot span:first-child{display:flex;align-items:center;gap:7px}
 .position-empty-foot i{width:6px;height:6px;border-radius:50%;background:#c7ae83;box-shadow:0 0 0 3px #c7ae8318}
 @media(max-width:620px){.position-empty-panel{padding:15px 12px}.position-empty-chart{min-height:220px}.position-empty-chart svg{min-height:190px}.position-empty-message b{font-size:11px}.position-empty-message span{font-size:8px}.position-empty-foot{font-size:7px;flex-direction:column;gap:6px}}
+
+.depth-pill.warn{color:#d8c08f;border-color:#65553a;background:#30291e}
