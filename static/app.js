@@ -114,8 +114,17 @@ function renderQuotes(rows){
  $('overview-quotes').innerHTML=overview||'<tr><td colspan="4" class="empty-cell">No quote data returned. Connect FYERS or check the market feed.</td></tr>';
  $('market-table').innerHTML=parsed.map(x=>{const q=x.q,hasDepth=q.depth_valid===true,hasTwoSidedDepth=hasDepth&&num(q.bid)!==null&&num(q.bid)>0&&num(q.ask)!==null&&num(q.ask)>0;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(hasDepth?q.bid:null))+'</td><td class="mono">'+esc(money(hasDepth?q.ask:null))+'</td><td class="mono">'+esc(pct(hasTwoSidedDepth?q.spread_pct:null))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>';
  set('market-count',parsed.length+' instruments');set('quote-source','Source: '+first(state.dashboard,['market_intelligence_source'],'FYERS read-only feed'));
- const quality=state.dashboard?.data_quality||{};set('quote-quality',first(quality,['valid_quotes','valid_count'],'—')+' valid quotes');
- set('market-data-quality',first(quality,['valid_quotes','valid_count'],'—')+' valid · '+first(quality,['invalid_quotes','invalid_count'],0)+' invalid');
+ const quality=state.dashboard?.data_quality||{};
+ const total=Number(quality.symbols_expected??list.length)||0;
+ const ltp=Number(quality.quote_snapshot_rows_with_ltp??0)||0;
+ const l2=Number(quality.depth_fresh_symbols??0)||0;
+ const pending=Number(quality.depth_pending_symbols??0)||0;
+ const unavailable=Number(quality.depth_unavailable_symbols??0)||0;
+ const stale=Number(quality.depth_stale_symbols??0)||0;
+ const eligible=Number(quality.entry_eligible_symbols??0)||0;
+ const invalid=Math.max(0,total-ltp);
+ set('quote-quality',ltp+'/'+(total||'—')+' LTP snapshots');
+ set('market-data-quality','LTP '+ltp+'/'+(total||'—')+' · L2 valid '+l2+' · pending '+pending+' · unavailable '+unavailable+' · stale '+stale+' · entry-ready '+eligible+(invalid?' · LTP missing '+invalid:''));
 }
 function renderCompactPositions(rows){
  const open=(Array.isArray(rows)?rows:[]).filter(p=>p.status==='OPEN');
