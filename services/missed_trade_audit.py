@@ -140,8 +140,8 @@ def _run_job(job_id, symbols):
             if symbol not in master.get("tick_sizes", {}):
                 raise ValueError("INSTRUMENT_TICK_SIZE_MISSING")
             now = datetime.now(timezone.utc)
-            daily = fetch_history(symbol, "D", 20, budget_wait_seconds=1.5)
-            intraday = fetch_strategy_history(symbol, "5", 20, now=now)
+            daily = fetch_history(symbol, "D", 35, budget_wait_seconds=1.5)
+            intraday = fetch_strategy_history(symbol, "5", 20, now=now, budget_wait_seconds=5.5)
             result = replay_symbol(symbol, daily, intraday, tick_size=master["tick_sizes"][symbol], now=now)
             with _LOCK:
                 _JOB["results"].append({k: v for k, v in result.items() if k != "potential_setups"})
