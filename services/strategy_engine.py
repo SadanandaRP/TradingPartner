@@ -134,16 +134,17 @@ def round_target_to_tick(price, tick_size, side):
     if rounded<=0:raise ValueError("rounded target must remain positive")
     return rounded
 
-def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
+def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
+    """Return stop/runway levels plus a precise failure stage for research diagnostics."""
     e,a=dec(entry),dec(atr14);ts=dec(tick)
-    if a<=0 or ts<=0:return None
-    min_dist=max(a,e*D(".0045"));max_dist=min(a*D("2.5"),e*D(".015"))
-    if min_dist>max_dist:return None
-    raw=dec(pullback["low"])-D(".5")*a if side=="LONG" else dec(pullback["high"])+D(".5")*a
+    if a<=0 or ts<=0:return None,"STOP_DISTANCE_INPUT_INVALID"
+    min_dist=max(a,e*D("0.0045"));max_dist=min(a*D("2.5"),e*D("0.015"))
+    if min_dist>max_dist:return None,"STOP_DISTANCE_BOUNDS_INFEASIBLE"
+    raw=dec(pullback["low"])-D("0.5")*a if side=="LONG" else dec(pullback["high"])+D("0.5")*a
     mode=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
     sl=(raw/ts).to_integral_value(rounding=mode)*ts
     one_r=abs(e-sl)
-    if not min_dist<=one_r<=max_dist:return None
+    if not min_dist<=one_r<=max_dist:return None,"STOP_DISTANCE_OUT_OF_RANGE"
     levels=[dec(x) for x in obstacles]
     # The next/previous ₹50 round-number level is a mandatory obstacle.
     if side=="LONG":
@@ -151,13 +152,40 @@ def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
     else:
         levels.append(((e/D("50")).to_integral_value(rounding=ROUND_CEILING)-1)*D("50"))
     forward=[x-e for x in levels if x>e] if side=="LONG" else [e-x for x in levels if x<e]
-    if not forward:return None
-    runway=min(min(forward),max(D(0),D(".85")*dec(adr_abs)-dec(travelled)))
-    if runway/one_r<D("2.0"):return None
+    if not forward:return None,"RUNWAY_OBSTACLE_UNAVAILABLE"
+    runway=min(min(forward),max(D(0),D("0.85")*dec(adr_abs)-dec(travelled)))
+    if runway/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
     target_raw=e+(D("2.0")*one_r if side=="LONG" else -D("2.0")*one_r)
     target=round_target_to_tick(target_raw,ts,side)
-    if abs(target-e)/one_r<D("2.0"):return None
-    return {"stop":sl,"one_r":one_r,"runway":runway,"r_available":runway/one_r,"target":target}
+    if abs(target-e)/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+    return {"stop":sl,"one_r":one_r,"runway":runway,"r_available":runway/one_r,"target":target},None
+
+
+def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
+    """Backward-compatible levels-only wrapper; strategy thresholds are unchanged."""
+    levels,_reason=stop_and_runway_diagnostic(
+        side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled)
+    return levels
+
+
+def setup_no_signal_reason(diagnostics):
+    """Classify the deepest completed setup stage without changing acceptance rules."""
+    if diagnostics.get("valid_triggers",0)<=0:
+        return "NO_VALID_IMPULSE_PULLBACK_TRIGGER"
+    if diagnostics.get("score_passes",0)<=0:
+        return "TRIGGER_SCORE_BELOW_MINIMUM"
+    stop_failures=diagnostics.get("stop_distance_failures",0)
+    runway_failures=diagnostics.get("runway_failures",0)
+    other_failures=diagnostics.get("level_validation_failures",0)
+    if stop_failures and runway_failures:
+        return "STOP_DISTANCE_AND_2R_RUNWAY_FAILED"
+    if stop_failures:
+        return "STOP_DISTANCE_OUT_OF_RANGE"
+    if runway_failures:
+        return "MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+    if other_failures:
+        return "STOP_OR_RUNWAY_VALIDATION_FAILED"
+    return "NO_QUALIFYING_SETUP_AFTER_VALIDATION"
 
 def target_stop_r(peak_r, entry, one_r, side, friction_per_share=0):
     """Cost-aware profit lock: +1.55R BE+F, +2R lock 1.80R+F,
@@ -298,6 +326,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         "windows_tested": 0, "directional_impulses": 0,
         "pullbacks_in_range": 0, "directional_trigger_bars": 0,
         "valid_triggers": 0, "score_passes": 0, "runway_passes": 0,
+        "stop_distance_failures": 0, "runway_failures": 0,
+        "level_validation_failures": 0,
         "latest_5m_timestamp": c.get("timestamp"),
         "session_bars": len(session_rows),
     }
@@ -344,8 +374,16 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 "high":max(dec(x["high"]) for x in pull)}
             entry=dec(c["close"])
             travelled=directional_session_travel(side,entry,day_open) if day_open is not None else dec(day_range)
-            levels=stop_and_runway(side,entry,pb,a14[i],tick_size,obstacles,adr_abs,travelled)
-            if not levels:continue
+            levels,level_failure=stop_and_runway_diagnostic(
+                side,entry,pb,a14[i],tick_size,obstacles,adr_abs,travelled)
+            if not levels:
+                if level_failure and level_failure.startswith("STOP_DISTANCE_"):
+                    diagnostics["stop_distance_failures"] += 1
+                elif level_failure in {"MINIMUM_2R_RUNWAY_NOT_AVAILABLE","RUNWAY_OBSTACLE_UNAVAILABLE"}:
+                    diagnostics["runway_failures"] += 1
+                else:
+                    diagnostics["level_validation_failures"] += 1
+                continue
             diagnostics["runway_passes"] += 1
             module_scores={"adx_momentum":str(adx_score),
                 "dual_relative_strength":str(dual_rs_score),"time_of_day_rvol":str(rvol_score),
@@ -372,5 +410,5 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
     if results:
         results[0]["setup_diagnostics"] = diagnostics
         return results[0]
-    return {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_VALID_IMPULSE_PULLBACK_TRIGGER",
+    return {"symbol":symbol,"status":"NO_SIGNAL","reason":setup_no_signal_reason(diagnostics),
         "setup_diagnostics":diagnostics}
