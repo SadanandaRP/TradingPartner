@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id);
-const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,quotes:[],scanResult:null,busy:false,socketBusy:false,monitorSeen:false,openPositionIds:new Set()};
+const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,monitorSeen:false,openPositionIds:new Set()};
 const pages={
  overview:['Portfolio overview','Your trading activity and market conditions at a glance.'],
  markets:['Market watch','Live market prices and quote-quality information.'],
@@ -32,7 +32,7 @@ async function api(path,options={},timeout=20000){
  return data;
  }catch(e){if(e.name==='AbortError')throw new Error('Request timed out');throw e}finally{clearTimeout(timer)}
 }
-function navigate(page){if(!pages[page])return;state.page=page;document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);set('breadcrumb-current',page.toUpperCase());if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='markets')setTimeout(pollSocketQuotes,0);}
+function navigate(page){if(!pages[page])return;state.page=page;document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);set('breadcrumb-current',page.toUpperCase());if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='markets'){setTimeout(pollSocketQuotes,0);setTimeout(pollDepthChecks,0);}}
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
 document.querySelectorAll('[data-action="refresh"]').forEach(el=>el.addEventListener('click',refreshAll));
@@ -99,7 +99,7 @@ function renderQuotes(rows){
  };
  const depthReason=q=>{
   const status=String(q?.depth_status||'').toUpperCase();
-  if(status==='NOT_CHECKED')return 'L2 depth has not been checked in this refresh. The dashboard rotates checks to conserve the FYERS API quota.';
+  if(status==='NOT_CHECKED')return 'Waiting for the rotating FYERS depth check. The scheduler checks one symbol about every 7 seconds while this page is open.';
   return q?.depth_error||((q?.quality_reasons||[]).concat(q?.entry_rejection_reasons||[]).join(', '))||'Depth is not validated; this row cannot authorize an entry.';
  };
  const row=q=>{
@@ -116,12 +116,13 @@ function renderQuotes(rows){
  set('market-count',parsed.length+' instruments');set('quote-source','Source: '+first(state.dashboard,['market_intelligence_source'],'FYERS read-only feed'));
  const quality=state.dashboard?.data_quality||{};
  const total=Number(quality.symbols_expected??list.length)||0;
- const ltp=Number(quality.quote_snapshot_rows_with_ltp??0)||0;
- const l2=Number(quality.depth_fresh_symbols??0)||0;
- const pending=Number(quality.depth_pending_symbols??0)||0;
- const unavailable=Number(quality.depth_unavailable_symbols??0)||0;
- const stale=Number(quality.depth_stale_symbols??0)||0;
- const eligible=Number(quality.entry_eligible_symbols??0)||0;
+ const ltp=list.filter(q=>num(q.ltp)!==null&&num(q.ltp)>0).length;
+ const l2=list.filter(q=>q.depth_valid===true&&q.depth_fresh===true).length;
+ const pending=list.filter(q=>String(q.depth_status||'').toUpperCase()==='NOT_CHECKED').length;
+ const unavailable=list.filter(q=>String(q.depth_status||'').toUpperCase()==='UNAVAILABLE').length;
+ const stale=list.filter(q=>String(q.depth_status||'').toUpperCase()==='STALE'||(q.depth_valid===true&&q.depth_fresh!==true)).length;
+ // Dashboard depth validation is informational only; entry authorization remains in the backend gates.
+ const eligible=0;
  const invalid=Math.max(0,total-ltp);
  set('quote-quality',ltp+'/'+(total||'—')+' LTP snapshots');
  set('market-data-quality','LTP '+ltp+'/'+(total||'—')+' · L2 valid '+l2+' · pending '+pending+' · unavailable '+unavailable+' · stale '+stale+' · entry-ready '+eligible+(invalid?' · LTP missing '+invalid:''));
@@ -294,6 +295,37 @@ async function pollSocketQuotes(){
  }finally{state.socketBusy=false;}
 }
 
+async function pollDepthChecks(){
+ if(state.page!=='markets'||document.hidden||state.depthBusy)return;
+ state.depthBusy=true;
+ try{
+  const payload=await api('/api/quotes/depth/next',{},12000);
+  const item=payload?.item;
+  if(item){
+   const index=state.quotes.findIndex(q=>(q.fyers_symbol||q.symbol)===(item.fyers_symbol||item.symbol));
+   if(index>=0){
+    const previous=state.quotes[index];
+    state.quotes[index]={
+     ...previous,...item,
+     ltp:num(previous.ltp)!==null?previous.ltp:item.ltp??previous.ltp,
+     socket_live:previous.socket_live===true,
+     socket_seen:previous.socket_seen===true,
+     socket_age_seconds:previous.socket_age_seconds,
+     entry_eligible:false,market_data_entry_eligible:false
+    };
+   }
+   if(state.dashboard)state.dashboard.quotes=state.quotes;
+   renderQuotes(state.quotes);
+   const stamp=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
+   set('last-updated','DEPTH CHECK · '+String(item.symbol||'SYMBOL')+' · '+String(item.depth_status||payload.status)+' · '+stamp+' IST');
+  }else if(payload?.status==='THROTTLED'){
+   // Another tab or request used the shared server-side slot; the next cycle will retry.
+  }
+ }catch(error){
+  set('last-updated','DEPTH CHECK UNAVAILABLE');
+ }finally{state.depthBusy=false;}
+}
+
 async function refreshAll(){
  if(state.busy)return;
  state.busy=true;
@@ -351,7 +383,7 @@ async function initial(){
   return;
  }
  setInterval(()=>{if(!document.hidden)refreshAll()},60000);
- setInterval(()=>{if(!document.hidden&&state.page==='markets')pollSocketQuotes()},1000);
+ setInterval(()=>{if(!document.hidden&&state.page==='markets')pollSocketQuotes()},1000);\n setInterval(()=>{if(!document.hidden&&state.page==='markets')pollDepthChecks()},7000);
  setInterval(async()=>{if(!document.hidden&&state.page==='premarket'){try{renderPremarket(await api('/api/premarket/status',{},8000))}catch(e){}}},5000);
  setInterval(()=>{if(!document.hidden&&state.page==='positions')refreshCandleCharts()},5000);
 }
