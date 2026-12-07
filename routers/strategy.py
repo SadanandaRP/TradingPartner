@@ -498,7 +498,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
                     "target_price":result.get("target_price"),"one_r":result.get("one_r"),
                     "runway_r":result.get("runway_r"),"setup_diagnostics":result.get("setup_diagnostics",{})}
-            result.update({"research_spread_basis":ctx["research_quote"]["spread_basis"],
+            result.update({"scan_observed_bar_timestamp":m5[-1]["timestamp"] if m5 else None,
+              "research_spread_basis":ctx["research_quote"]["spread_basis"],
               "execution_quote_ready":ctx["research_quote"]["execution_quote_ready"],
               "source":"FYERS_HISTORICAL","sector":row["sector"],
               "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
@@ -675,6 +676,30 @@ def validate_outcomes_endpoint(req:OutcomeValidationRequest):
         raise HTTPException(400,str(exc))
 
 @router.post("/paper-run")
+def _persist_strategy_scan_cycle(result: dict, started_at: str, completed_at: str) -> dict:
+    """Persist per-symbol scanner coverage so later audits can reconcile trigger bars."""
+    from core.journal import append_event
+    outcomes = []
+    for row in result.get("signals") or []:
+        if isinstance(row, dict):
+            outcomes.append({key: row.get(key) for key in (
+                "symbol", "status", "reason", "side", "score", "trigger_bar_timestamp",
+                "scan_observed_bar_timestamp", "execution_blockers", "setup_diagnostics",
+                "composite_universe_score", "sector"
+            )})
+    return append_event("STRATEGY_SCAN_CYCLE", {
+        "scan_started_at": started_at, "scan_completed_at": completed_at,
+        "status": result.get("status", "UNKNOWN"),
+        "universe_requested": result.get("universe_requested", 0),
+        "universe_ranked": result.get("universe_ranked", 0),
+        "scan_coverage": result.get("scan_coverage", {}),
+        "market_regime": (result.get("market_regime") or {}).get("regime"),
+        "scan_validation_status": (result.get("scan_validation") or {}).get("status", "NOT_AVAILABLE"),
+        "outcomes": outcomes, "mode": "PAPER_RESEARCH_ONLY",
+        "entry_authorized": False, "live_orders_enabled": False,
+    })
+
+
 def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     """Manually trigger a single FYERS scan and risk-approved PAPER-only entries."""
     from decimal import Decimal
@@ -684,7 +709,15 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     from services.paper_performance import paper_performance
     from services.risk import assess_new_entry,daily_paper_stats
     from services.strategy_engine import size_position,round_target_to_tick
+    scan_started_at=datetime.now(timezone.utc).isoformat()
     result=scan(symbols)
+    scan_completed_at=datetime.now(timezone.utc).isoformat()
+    try:
+        scanner_cycle_event=_persist_strategy_scan_cycle(result,scan_started_at,scan_completed_at)
+        result["scanner_cycle_journaled"]=True
+        result["scanner_cycle_event_id"]=scanner_cycle_event.get("event_id")
+    except Exception:
+        result["scanner_cycle_journaled"]=False
     if result.get("status")!="RESEARCH_ONLY":
         return {"status":"NO_ENTRIES","reason":"SCANNER_NOT_RESEARCH_READY",
             "scan":result,"opened":[]}
