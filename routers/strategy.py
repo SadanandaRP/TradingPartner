@@ -502,10 +502,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             results.append({"symbol":symbol,"status":"SKIPPED","reason":reason,
                 "source":"FYERS_RESEARCH_COVERAGE","entry_authorized":False})
     validation_counts["ranked_candidates"]=len(ranked)
+    validation_counts["breadth_missing"]=max(0,20-breadth_observations)
     validation_counts["daily_not_checked"]=max(0,len(requested)-validation_counts["daily_checked"])
     validation_counts["intraday_not_checked"]=max(0,len(daily_by_symbol)-validation_counts["intraday_checked"])
     validation_counts["decision_replay_not_checked"]=max(0,len(ranked)-validation_counts["decision_replay_checked"])
     validation_counts["indicator_not_checked"]=max(0,len(ranked)-validation_counts["indicator_checked"])
+    if coverage_degraded:
+        validation_failures.append({"stage":"BREADTH_COVERAGE","details":[{"reason":"LIVE_BREADTH_OR_DAILY_COVERAGE_BELOW_MINIMUM","daily_valid":len(daily_by_symbol),"fresh_breadth":breadth_observations,"required":20}]})
     if validation_counts["daily_not_checked"]:
         validation_failures.append({"stage":"DAILY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_REQUESTED_DAILY_SERIES_VALIDATED","requested":len(requested),"checked":validation_counts["daily_checked"]}]})
     if validation_counts["intraday_not_checked"]:
@@ -515,8 +518,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if validation_counts["indicator_not_checked"]:
         validation_failures.append({"stage":"INDICATOR_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_INDICATORS_VERIFIED","ranked":len(ranked),"checked":validation_counts["indicator_checked"]}]})
     validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_replay_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_replay_failed"]+validation_counts["decision_replay_not_checked"]+validation_counts["indicator_not_checked"]
-    coverage_complete=(validation_counts["daily_checked"]==len(requested)
+    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_replay_failed"]+validation_counts["decision_replay_not_checked"]+validation_counts["indicator_not_checked"]+(1 if coverage_degraded else 0)
+    coverage_complete=(not coverage_degraded
+        and validation_counts["daily_checked"]==len(requested)
         and validation_counts["intraday_checked"]==len(daily_by_symbol)
         and validation_counts["indicator_checked"]==len(ranked)
         and validation_counts["decision_replay_checked"]==len(ranked))
