@@ -19,7 +19,7 @@ from services.scan_validation import validate_candles
 
 IST = ZoneInfo("Asia/Kolkata")
 _LOCK = RLock()
-_JOB = {"status": "IDLE", "job_id": None, "started_at": None,
+_JOB = {"status": "NOT_RUN", "job_id": None, "started_at": None,
         "completed_at": None, "symbols_total": 0, "symbols_done": 0,
         "results": [], "potential_setups": [], "failures": [],
         "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False}
@@ -69,6 +69,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
     adr_abs, obstacles = _daily_context(daily, target_day)
     found = []
     evaluated = 0
+    decision_reasons = {}
     for index, candle in enumerate(session_rows):
         cutoff = normalize_epoch_seconds(candle["timestamp"])
         prefix = [x for x in m5 if normalize_epoch_seconds(x["timestamp"]) <= cutoff]
@@ -96,6 +97,8 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
         }
         decision = evaluate_setup(symbol, prefix, prefix15, **args)
         if decision.get("status") != "SIGNAL":
+            reason = str(decision.get("reason") or decision.get("status") or "UNCLASSIFIED_REJECTION")
+            decision_reasons[reason] = decision_reasons.get(reason, 0) + 1
             continue
         close_time = epoch_datetime(candle["timestamp"]) + timedelta(minutes=5)
         clock = session_policy(close_time)
@@ -116,6 +119,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
         })
     return {"symbol": symbol, "session_date": target_day.isoformat(),
             "bars_evaluated": evaluated, "session_bars": len(session_rows),
+            "decision_reasons": dict(sorted(decision_reasons.items(), key=lambda item: (-item[1], item[0]))),
             "potential_setup_count": len(found),
             "potential_setups": found}
 
