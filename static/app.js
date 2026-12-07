@@ -305,6 +305,7 @@ function renderMissedAudit(v){
  const bars=results.reduce((n,x)=>n+(Number(x.bars_evaluated)||0),0);
  const eligible=setups.filter(x=>x.classification==='CLOCK_ELIGIBLE_PATTERN_ONLY').length;
  const outside=setups.filter(x=>x.classification==='OUTSIDE_ENTRY_WINDOW').length;
+ const runButton=$('run-missed-audit');if(runButton){runButton.disabled=status==='RUNNING'||status==='QUEUED';runButton.textContent=runButton.disabled?'Audit running…':'Run missed trade audit ↗';}
  set('missed-audit-status',status);
  set('missed-audit-progress',done+' / '+(total||26));
  set('missed-audit-count',setups.length);
