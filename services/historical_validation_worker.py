@@ -79,7 +79,10 @@ def _run():
             _update(stage="INTRADAY_HISTORY", progress=int(completed_requests / expected * 70),
                     detail=f"Loading historical 5-minute candles for {symbol}")
             try:
-                rows = fetch_history(symbol, "5", 20, use_cache=False, budget_wait_seconds=65)
+                # Reuse validated same-day disk/memory history cache. Forcing a REST
+                # download bypassed both caches and queued 26 needless requests
+                # behind the shared FYERS quota limiter.
+                rows = fetch_history(symbol, "5", 20, use_cache=True, budget_wait_seconds=65)
                 candles_by_symbol[symbol] = [
                     x for x in rows if candle_is_complete(x["timestamp"], 300, now=now)
                 ]
