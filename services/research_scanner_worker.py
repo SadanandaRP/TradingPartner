@@ -82,9 +82,28 @@ def _save_budget(day, count, last_epoch, quota_paused=False):
 
 
 def _research_decisions(result):
-    """Keep every ranked per-symbol outcome visible, including non-signal statuses."""
+    """Keep every symbol outcome visible; surface missing rows as explicit diagnostics."""
     rows = result.get("signals") or []
-    return [dict(row) for row in rows if isinstance(row, dict)]
+    decisions = [dict(row) for row in rows if isinstance(row, dict)]
+    if decisions:
+        return decisions
+    coverage = result.get("scan_coverage") or {}
+    skipped = coverage.get("symbol_skip_reasons") or {}
+    requested = int(result.get("universe_requested") or coverage.get("requested") or 0)
+    if requested <= 0:
+        return []
+    try:
+        from services.market_data import WATCHLIST
+        symbols = list(WATCHLIST.keys())[:requested]
+    except Exception:
+        symbols = list(skipped.keys())
+    # Never display an empty result as a successful zero-signal scan. These
+    # rows are diagnostics only; they are not setup evaluations or trade signals.
+    return [{"symbol": symbol, "status": "SKIPPED",
+             "reason": skipped.get(symbol, "NO_PER_SYMBOL_OUTCOME_RETURNED_BY_SCAN"),
+             "source": "SCANNER_COVERAGE_DIAGNOSTIC",
+             "entry_authorized": False, "live_orders_enabled": False}
+            for symbol in symbols]
 
 
 def update_scan_progress(stage, detail=""):
@@ -143,6 +162,13 @@ def _run_scan():
     )
     rest_budget = fyers_rest_budget_snapshot()
     all_decisions = _research_decisions(result)
+    scan_coverage = dict(result.get("scan_coverage") or {})
+    if result.get("universe_requested") and not (result.get("signals") or []):
+        scan_coverage["outcome_integrity"] = "MISSING_ROWS_RECONSTRUCTED_AS_DIAGNOSTICS"
+        scan_coverage["diagnostic_rows_synthesized"] = len(all_decisions)
+    else:
+        scan_coverage["outcome_integrity"] = "SOURCE_ROWS_PRESENT"
+        scan_coverage["diagnostic_rows_synthesized"] = 0
     signals = [row for row in all_decisions if row.get("status") == "SIGNAL"]
     watchlist_only = [row for row in all_decisions if row.get("status") == "WATCHLIST_ONLY"]
     opened = list(execution.get("opened") or [])
@@ -201,7 +227,7 @@ def _run_scan():
         last_market_data_audit_status=feed_audit.get("status", "DEGRADED"),
         last_market_data_audit=feed_audit,
         last_scan_validation=result.get("scan_validation") or {"status": "NOT_AVAILABLE", "checks_performed": 0},
-        last_scan_coverage=result.get("scan_coverage") or {},
+        last_scan_coverage=scan_coverage,
         last_scan_cadence_audit=cadence_audit,
         last_fyers_rest_budget=rest_budget,
         last_missed_scan_cycles=cadence_audit.get("missed_cycles", 0),
