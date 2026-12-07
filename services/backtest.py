@@ -13,10 +13,13 @@ EOD_CUTOFF=datetime.strptime("15:12","%H:%M").time()
 
 def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=".5",
                     max_slots=2,max_daily_losses=3,daily_loss_limit_pct="1.5",fee_rate=".0005",fixed_cost="0",
-                    slippage_per_share="0"):
+                    slippage_per_share="0", entry_windows=None):
     equity=dec(starting_equity);risk_fraction=dec(risk_pct)/100
     fee=dec(fee_rate);fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
     daily_loss_fraction=dec(daily_loss_limit_pct)/100
+    active_entry_windows = ENTRY_WINDOWS if entry_windows is None else tuple(entry_windows)
+    if not active_entry_windows or any(start >= end for start, end in active_entry_windows):
+        raise ValueError("entry_windows must contain valid (start, end) time pairs")
     if not Decimal(0)<daily_loss_fraction<=Decimal(".05"):
         raise ValueError("daily_loss_limit_pct must be >0 and <=5%")
     if equity<=0 or not Decimal(0)<risk_fraction<=Decimal(".01"):
@@ -130,7 +133,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
                 reject(signal,"DAILY_NET_LOSS_LIMIT_REACHED")
                 continue
             entry_time=local_dt.time().replace(tzinfo=None)
-            if not any(start<=entry_time<end for start,end in ENTRY_WINDOWS):
+            if not any(start<=entry_time<end for start,end in active_entry_windows):
                 reject(signal,"OUTSIDE_ENTRY_WINDOW",execution_time=entry_time.isoformat())
                 continue
             symbol=signal["symbol"]

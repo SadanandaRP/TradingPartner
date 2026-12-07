@@ -13,6 +13,7 @@ from services.historical_validation import (
     compare_paper_to_backtest, filter_nse_session_candles,
 )
 from services.backtest import simulate_trades
+from services.strategy_diagnostics import run_strategy_diagnostics
 from services.paper_broker import positions
 from core.time_utils import candle_is_complete
 from services.exchange_calendar import load_nse_holidays
@@ -147,6 +148,10 @@ def _run():
             slippage_per_share="0",
         )
         regime = regime_breakdown(backtest.get("trades", []))
+        # Research-only sensitivity: production scanner and paper-entry policy stay unchanged.
+        strategy_diagnostics = run_strategy_diagnostics(
+            candles_by_symbol, baseline_signals, baseline_result=backtest
+        )
         _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=93,
                 detail="Running score-threshold sensitivity and paper-ledger comparison")
         def sensitivity_progress(info):
@@ -270,6 +275,7 @@ def _run():
             },
             "point_in_time_replay": replay,
             "backtest": backtest,
+            "strategy_diagnostics": strategy_diagnostics,
             "regime_breakdown": regime,
             "parameter_sensitivity": sensitivity,
             "paper_comparison": paper_compare,
