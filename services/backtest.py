@@ -141,7 +141,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
             open_trades.append({"symbol":symbol,"side":side,"entry":str(entry),"stop":str(stop),
                 "initial_stop":str(stop),"target":str(target),"one_r":str(abs(entry-stop)),
                 "peak_r":"0","qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
-                "entry_reference":str(reference),"session_date":day,"risk_budget":str(risk_budget),
+                "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),"risk_budget":str(risk_budget),
                 "estimated_stop_risk":str(cost_inclusive_per_share*qty+fixed)})
             traded_symbols[day].add(symbol)
         equity_curve.append({"timestamp":ts,"bar_end_timestamp":int(bar_end.timestamp()),
