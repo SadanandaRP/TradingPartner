@@ -106,3 +106,41 @@ def test_decision_replay_rejects_changed_decision_or_score():
     result = verify_decision_replay(original, replay)
     assert result["valid"] is False
     assert "status" in result["mismatched_fields"]
+
+
+def test_research_quote_falls_back_to_completed_fyers_candles_without_entry_authority():
+    from routers.strategy import _research_quote_context
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    stamp = int(datetime(2026, 12, 7, 13, 0, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    candles = [
+        {"timestamp": stamp - 300, "open": "100", "high": "102", "low": "99", "close": "101", "volume": "1000"},
+        {"timestamp": stamp, "open": "101", "high": "103", "low": "100", "close": "102", "volume": "1200"},
+    ]
+    context, reason = _research_quote_context(None, candles)
+    assert reason is None
+    assert context["price"] == 102
+    assert context["open"] == 101
+    assert context["execution_quote_ready"] is False
+    assert context["spread_pct"] == 0.08
+    assert context["spread_basis"] == "CONSERVATIVE_MAX_ALLOWED"
+
+
+def test_research_quote_uses_observed_spread_only_for_valid_quote():
+    from routers.strategy import _research_quote_context
+    quote = {"quote_valid": True, "breadth_valid": True, "breadth_fresh": True,
+             "ltp": 102, "open": 101, "spread_pct": 0.04}
+    context, reason = _research_quote_context(quote, [])
+    assert reason is None
+    assert context["execution_quote_ready"] is True
+    assert context["spread_pct"] == 0.04
+    assert context["spread_basis"] == "OBSERVED"
+
+
+def test_research_quote_rejects_observed_spread_above_existing_limit():
+    from routers.strategy import _research_quote_context
+    quote = {"quote_valid": False, "breadth_valid": True, "breadth_fresh": True,
+             "ltp": 102, "open": 101, "spread_pct": 0.11}
+    context, reason = _research_quote_context(quote, [])
+    assert context is None
+    assert reason == "OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
