@@ -38,6 +38,50 @@ def _daily_context(rows, session_date):
 def _same_session(rows, session_date):
     return [x for x in rows if epoch_ist_date(x["timestamp"]) == session_date]
 
+def filter_nse_session_candles(candles_by_symbol, holidays):
+    """Remove provider bars dated outside an NSE cash-market session.
+
+    Misaligned timestamps are data-integrity errors and are rejected, not
+    rounded. Excluded weekend/holiday/out-of-hours rows are counted so the
+    historical report exposes provider data contamination.
+    """
+    from datetime import time as clock_time
+
+    filtered = {}
+    diagnostics = {"input_candles": 0, "accepted_candles": 0,
+                   "excluded_non_session_candles": 0, "excluded_by_symbol": {},
+                   "excluded_samples": []}
+    for symbol, rows in candles_by_symbol.items():
+        accepted = []
+        excluded = 0
+        for row in rows:
+            ts = normalize_epoch_seconds(row["timestamp"])
+            if ts % 300:
+                raise ValueError(f"Misaligned 5-minute candle for {symbol}: {ts}")
+            local = datetime.fromtimestamp(ts, timezone.utc).astimezone(IST)
+            session_day = local.date()
+            in_session = clock_time(9, 15) <= local.time().replace(tzinfo=None) <= clock_time(15, 25)
+            trading_day = session_day.weekday() < 5 and session_day.isoformat() not in holidays
+            diagnostics["input_candles"] += 1
+            if not trading_day or not in_session:
+                excluded += 1
+                if len(diagnostics["excluded_samples"]) < 20:
+                    diagnostics["excluded_samples"].append({
+                        "symbol": symbol, "timestamp": ts,
+                        "local_time": local.isoformat(),
+                        "reason": "NON_NSE_TRADING_DAY" if not trading_day else "OUTSIDE_NSE_CASH_SESSION",
+                    })
+                continue
+            accepted.append(row)
+        filtered[symbol] = accepted
+        if excluded:
+            diagnostics["excluded_by_symbol"][symbol] = excluded
+        diagnostics["accepted_candles"] += len(accepted)
+        diagnostics["excluded_non_session_candles"] += excluded
+    return filtered, diagnostics
+
+
+
 
 def _classify_daily_regime(index_daily):
     if len(index_daily) < 21:
