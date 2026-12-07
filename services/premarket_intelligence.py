@@ -129,8 +129,8 @@ def run_premarket_analysis(*, now=None):
     ready = sum(1 for row in results if row["status"] == "READY")
     with _lock:
         _state.update(
-            status="COMPLETE" if len(results) == len(WATCHLIST) and ready else
-                   ("PARTIAL" if results else "UNAVAILABLE"),
+            status="COMPLETE" if len(results) == len(WATCHLIST) and ready == len(WATCHLIST) else
+                   ("PARTIAL" if ready else "UNAVAILABLE"),
             completed=len(results), total=len(WATCHLIST), results=list(results),
             reason=f"{ready}/{len(WATCHLIST)} instruments analysed from completed daily candles. "
                    "Gap direction awaits a verified pre-open price; no entries are authorized.",
