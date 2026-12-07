@@ -117,14 +117,14 @@ def test_launcher_wait_for_server_success_exit_and_timeout(monkeypatch):
         launch_pc_app.wait_for_server(Running(), timeout_seconds=0)
 
 
-def test_launcher_main_uses_manual_oauth_browser_and_terminates_on_keyboard_interrupt(monkeypatch):
+def test_launcher_main_uses_manual_oauth_browser_and_graceful_keyboard_interrupt(monkeypatch):
     events = []
     class Process:
         def wait(self, timeout=None):
             events.append(("wait", timeout))
             if timeout is None:
                 raise KeyboardInterrupt()
-        def terminate(self): events.append(("terminate",))
+        def kill(self): events.append(("kill",))
         def poll(self): return None
 
     monkeypatch.setattr(launch_pc_app.subprocess, "Popen", lambda *a, **k: Process())
@@ -134,8 +134,8 @@ def test_launcher_main_uses_manual_oauth_browser_and_terminates_on_keyboard_inte
     monkeypatch.setattr(launch_pc_app.webbrowser, "open", lambda url: events.append(("browser", url)))
     launch_pc_app.main()
     assert ("browser", launch_pc_app.FYERS_LOGIN_URL) in events
-    assert ("terminate",) in events
-    assert ("wait", 5) in events
+    assert ("wait", 12) in events
+    assert ("kill",) not in events
 
 
 def test_launcher_main_dashboard_without_credentials_and_error_cleanup(monkeypatch):
@@ -144,6 +144,7 @@ def test_launcher_main_dashboard_without_credentials_and_error_cleanup(monkeypat
         def __init__(self): self.terminated = False
         def poll(self): return None if not self.terminated else 1
         def terminate(self): self.terminated = True; events.append("terminate")
+        def kill(self): self.terminated = True; events.append("kill")
         def wait(self, timeout=None): events.append(("wait", timeout))
 
     process = Process()
@@ -162,3 +163,4 @@ def test_launcher_main_dashboard_without_credentials_and_error_cleanup(monkeypat
     with pytest.raises(ValueError, match="startup"):
         launch_pc_app.main()
     assert process.terminated is True
+    assert "kill" in events
