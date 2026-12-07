@@ -79,3 +79,24 @@ def test_concurrent_same_key_history_requests_are_single_flight(monkeypatch, tmp
 
     assert len(calls) == 1
     assert all(result == results[0] for result in results)
+
+
+def test_fetch_history_reuses_persisted_intraday_cache_without_rest(monkeypatch, tmp_path):
+    monkeypatch.setattr(history, "_DAILY_DISK_CACHE_DIR", tmp_path)
+    today = datetime.now(IST).date()
+    key = ("NSE:RELIANCE-EQ", "5", 20, today.isoformat())
+    row = _current_session_candle()
+    cached = [{
+        "timestamp": row[0], "open": str(row[1]), "high": str(row[2]),
+        "low": str(row[3]), "close": str(row[4]), "volume": str(row[5]),
+    }]
+    history._write_daily_disk_cache(key, cached)
+    with history._CACHE_LOCK:
+        history._CACHE.clear()
+
+    def unexpected_rest_call():
+        raise AssertionError("Persisted intraday cache should prevent a FYERS REST call.")
+
+    monkeypatch.setattr(history, "get_fyers_client", unexpected_rest_call)
+
+    assert history.fetch_history("RELIANCE", "5", 20) == cached
