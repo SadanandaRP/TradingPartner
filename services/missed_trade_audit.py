@@ -155,6 +155,10 @@ def start_audit():
         if _JOB.get("status") == "RUNNING":
             return snapshot()
         job_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        _JOB.update({"status": "QUEUED", "job_id": job_id, "started_at": datetime.now(IST).isoformat(),
+                     "completed_at": None, "symbols_total": len(WATCHLIST), "symbols_done": 0,
+                     "results": [], "potential_setups": [], "failures": [],
+                     "entry_authorized": False, "live_orders_enabled": False})
     thread = Thread(target=_run_job, args=(job_id, list(WATCHLIST.keys())),
                     name="missed-trade-audit", daemon=True)
     thread.start()
