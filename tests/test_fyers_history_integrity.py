@@ -46,7 +46,7 @@ def test_history_rejects_future_candles(monkeypatch):
         history.fetch_history("NSE:FUTUREBAR-EQ","5",1,end_date=today)
 
 
-def test_intraday_history_cache_expires_quickly(monkeypatch):
+def test_intraday_history_cache_is_reused_for_the_session(monkeypatch):
     class CountingFyers:
         def __init__(self):
             self.calls = 0
@@ -58,7 +58,7 @@ def test_intraday_history_cache_expires_quickly(monkeypatch):
     clock = {"now": 100.0}
     monkeypatch.setattr(history, "get_fyers_client", lambda: client)
     monkeypatch.setattr(history, "assert_fyers_rest_available", lambda: None)
-    monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda: None)
+    monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: None)
     monkeypatch.setattr(history.time, "monotonic", lambda: clock["now"])
     history._CACHE.clear()
 
@@ -66,6 +66,16 @@ def test_intraday_history_cache_expires_quickly(monkeypatch):
     history.fetch_history("NSE:CACHEEXPIRY-EQ", "5", 1, end_date=date(2026, 12, 4))
     assert client.calls == 1
 
-    clock["now"] += 21
+    clock["now"] += 3600
     history.fetch_history("NSE:CACHEEXPIRY-EQ", "5", 1, end_date=date(2026, 12, 4))
-    assert client.calls == 2
+    assert client.calls == 1
+
+
+def test_intraday_history_waits_for_shared_rest_slot(monkeypatch):
+    calls = []
+    monkeypatch.setattr(history, "get_fyers_client", lambda: FakeFyers([[TS, "100", "102", "99", "101", "1000"]]))
+    monkeypatch.setattr(history, "assert_fyers_rest_available", lambda: None)
+    monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: calls.append(kwargs))
+    history._CACHE.clear()
+    history.fetch_history("NSE:WAITFORBUDGET-EQ", "5", 1, end_date=date(2026, 12, 4))
+    assert calls == [{"max_wait_seconds": 65.0}]
