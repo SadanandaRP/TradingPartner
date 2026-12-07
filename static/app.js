@@ -383,7 +383,8 @@ async function initial(){
   return;
  }
  setInterval(()=>{if(!document.hidden)refreshAll()},60000);
- setInterval(()=>{if(!document.hidden&&state.page==='markets')pollSocketQuotes()},1000);\n setInterval(()=>{if(!document.hidden&&state.page==='markets')pollDepthChecks()},7000);
+ setInterval(()=>{if(!document.hidden&&state.page==='markets')pollSocketQuotes()},1000);
+ setInterval(()=>{if(!document.hidden&&state.page==='markets')pollDepthChecks()},7000);
  setInterval(async()=>{if(!document.hidden&&state.page==='premarket'){try{renderPremarket(await api('/api/premarket/status',{},8000))}catch(e){}}},5000);
  setInterval(()=>{if(!document.hidden&&state.page==='positions')refreshCandleCharts()},5000);
 }
