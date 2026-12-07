@@ -6,6 +6,7 @@ No synthetic candles are generated here.
 from __future__ import annotations
 import csv
 import io
+import json
 import os
 from datetime import datetime, time
 from pathlib import Path
@@ -181,24 +182,119 @@ def rank_candidates(rows: list[dict], *, sector_cap: int = 5, limit: int = 25) -
     return selected
 
 
-def load_instrument_tick_sizes():
-    """Load a locally reviewed normalized FYERS instrument-master CSV."""
-    path=os.getenv("FYERS_INSTRUMENT_MASTER_FILE","data/fyers_instrument_master.csv")
-    baseline_raw=os.getenv("NSE_ACTIVE_EQUITY_BASELINE","").strip()
-    if not Path(path).is_file() or not baseline_raw:
-        return {"valid":False,"reason":"INSTRUMENT_MASTER_OR_BASELINE_MISSING","path":path}
+def _parse_fyers_json_master(raw: bytes, *, session_date: str) -> dict:
+    """Validate the official FYERS NSE-CM JSON master and return active equity ticks."""
     try:
-        baseline=int(baseline_raw)
-        from datetime import datetime,timezone
-        file_date=datetime.fromtimestamp(Path(path).stat().st_mtime,timezone.utc).astimezone(IST).date()
-        session_date=datetime.now(IST).date()
-        if file_date!=session_date:
-            return {"valid":False,"reason":"INSTRUMENT_MASTER_NOT_REFRESHED_TODAY",
-                "file_date":file_date.isoformat(),"session_date":session_date.isoformat(),"path":path}
-        result=validate_instrument_master(Path(path).read_bytes(),session_date=session_date.isoformat(),
-            rolling_20_session_baseline=baseline)
-        if not result.get("valid"):return {**result,"path":path}
-        ticks={x["symbol"].upper():x["tick_size"] for x in result["instruments"]}
-        return {"valid":True,"tick_sizes":ticks,"path":path,"active_equity_count":result["active_equity_count"]}
-    except (OSError,ValueError,TypeError):
-        return {"valid":False,"reason":"INSTRUMENT_MASTER_LOAD_FAILED","path":path}
+        payload = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("FYERS instrument master is not valid UTF-8 JSON.") from exc
+    if not isinstance(payload, dict) or len(payload) < 500:
+        raise ValueError("FYERS NSE-CM master is incomplete (fewer than 500 records).")
+
+    active = {}
+    for key, row in payload.items():
+        if not isinstance(row, dict):
+            continue
+        try:
+            exchange = int(row.get("exchange", 0))
+            segment = int(row.get("segment", 0))
+            instrument_type = int(row.get("exInstType", -1))
+            trade_status = int(row.get("tradeStatus", 0))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if exchange != 10 or segment != 10 or instrument_type != 0 or trade_status != 1:
+            continue
+        ticker = str(row.get("symTicker") or key).strip().upper()
+        if not ticker.startswith("NSE:"):
+            continue
+        updated = str(row.get("lastUpdate") or "").strip()
+        if updated != session_date:
+            continue
+        tick = parse_canonical_decimal(str(row.get("tickSize") or ""))
+        if tick <= 0:
+            continue
+        active[ticker] = format(tick, "f")
+
+    from services.market_data import WATCHLIST
+    missing = [ticker for ticker in WATCHLIST.values() if ticker.upper() not in active]
+    if missing:
+        raise ValueError("FYERS master is missing active watchlist symbols: " + ", ".join(missing))
+    if len(active) < 500:
+        raise ValueError("FYERS master contains too few active NSE cash equities.")
+    return {
+        "tick_sizes": {name: active[ticker.upper()] for name, ticker in WATCHLIST.items()},
+        "active_equity_count": len(active),
+        "master_record_count": len(payload),
+    }
+
+
+def load_instrument_tick_sizes():
+    """Refresh and validate FYERS' official daily NSE-CM JSON master.
+
+    A manually maintained 20-session count environment variable is not needed:
+    the downloaded master is checked for today's update date, a minimum
+    universe size, active-trading flags, valid tick sizes, and every configured
+    watchlist symbol. A configured baseline remains an optional anomaly guard.
+    """
+    path = Path(os.getenv(
+        "FYERS_INSTRUMENT_MASTER_JSON_FILE",
+        "data/fyers_nse_cm_sym_master.json",
+    ))
+    url = os.getenv(
+        "FYERS_INSTRUMENT_MASTER_URL",
+        "https://public.fyers.in/sym_details/NSE_CM_sym_master.json",
+    ).strip()
+    from datetime import timezone
+    session_date = datetime.now(IST).date()
+    try:
+        needs_refresh = True
+        if path.is_file():
+            try:
+                cached = _parse_fyers_json_master(path.read_bytes(), session_date=session_date.isoformat())
+                needs_refresh = False
+            except (OSError, ValueError, TypeError):
+                needs_refresh = True
+
+        if needs_refresh:
+            raw = fetch_instrument_master(url)
+            parsed = _parse_fyers_json_master(raw, session_date=session_date.isoformat())
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp_path = path.with_suffix(path.suffix + ".tmp")
+            temp_path.write_bytes(raw)
+            temp_path.replace(path)
+            cached = parsed
+
+        baseline_raw = os.getenv("NSE_ACTIVE_EQUITY_BASELINE", "").strip()
+        if baseline_raw:
+            baseline = int(baseline_raw)
+            if baseline <= 0:
+                raise ValueError("NSE_ACTIVE_EQUITY_BASELINE must be a positive integer.")
+            deviation = abs(cached["active_equity_count"] - baseline) / baseline
+            if deviation > 0.15:
+                return {
+                    "valid": False,
+                    "reason": "ACTIVE_COUNT_ANOMALY",
+                    "active_equity_count": cached["active_equity_count"],
+                    "baseline": baseline,
+                    "deviation_pct": round(deviation * 100, 2),
+                    "path": str(path),
+                }
+
+        return {
+            "valid": True,
+            "tick_sizes": cached["tick_sizes"],
+            "path": str(path),
+            "active_equity_count": cached["active_equity_count"],
+            "master_record_count": cached["master_record_count"],
+            "session_date": session_date.isoformat(),
+            "source": "FYERS_OFFICIAL_DAILY_NSE_CM_JSON",
+            "baseline_source": "CONFIGURED_OPTIONAL" if baseline_raw else "STRUCTURAL_VALIDATION",
+        }
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return {
+            "valid": False,
+            "reason": "INSTRUMENT_MASTER_REFRESH_OR_VALIDATION_FAILED",
+            "detail": str(exc),
+            "path": str(path),
+            "source_url": url,
+        }
