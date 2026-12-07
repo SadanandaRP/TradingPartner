@@ -25,11 +25,18 @@ def test_history_rejects_invalid_ohlc_and_unaligned_intraday_timestamp(monkeypat
     with pytest.raises(MarketDataUnavailable,match="aligned"):
         history.fetch_history("NSE:BADALIGN-EQ","5",1,end_date=date(2026,12,4))
 
-def test_history_rejects_duplicate_bars_and_missing_candle_list(monkeypatch):
+def test_history_collapses_identical_duplicate_bars_but_rejects_conflicts(monkeypatch):
     row=[TS,"100","102","99","101","1000"]
     monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([row,row]))
-    with pytest.raises(MarketDataUnavailable,match="Duplicate"):
-        history.fetch_history("NSE:DUPBAR-EQ","5",1,end_date=date(2026,12,4))
+    rows=history.fetch_history("NSE:DUPBAR-EQ","5",1,end_date=date(2026,12,4))
+    assert len(rows)==1
+    assert rows[0]["timestamp"]==TS
+
+    conflicting=[TS,"100","103","99","102","1000"]
+    monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([row,conflicting]))
+    with pytest.raises(MarketDataUnavailable,match="Conflicting FYERS candle rows"):
+        history.fetch_history("NSE:CONFLICTBAR-EQ","5",1,end_date=date(2026,12,4))
+
     class NoCandles:
         def history(self,payload):return {"s":"ok","candles":None}
     monkeypatch.setattr(history,"get_fyers_client",lambda:NoCandles())
