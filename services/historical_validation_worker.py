@@ -197,12 +197,21 @@ def _run():
                                                "event_type": event.get("event_type")})
                 elif str(event.get("symbol") or "").upper() == symbol:
                     candidates.append({**event, "event_type": event.get("event_type")})
+            def observed_timestamps(row):
+                values = []
+                for key in ("trigger_bar_timestamp", "scan_observed_bar_timestamp"):
+                    try:
+                        value = int(row.get(key) or 0)
+                    except (TypeError, ValueError, OverflowError):
+                        value = 0
+                    if value > 0 and value not in values:
+                        values.append(value)
+                return values
             exact = [row for row in candidates
-                     if int(row.get("trigger_bar_timestamp") or 0) == signal_ts
+                     if signal_ts in observed_timestamps(row)
                      and (not row.get("side") or str(row.get("side")).upper() == side)]
             nearby = [row for row in candidates
-                      if row.get("trigger_bar_timestamp") is not None
-                      and abs(int(row.get("trigger_bar_timestamp") or 0) - signal_ts) <= 900]
+                      if any(abs(stamp - signal_ts) <= 900 for stamp in observed_timestamps(row))]
             if exact:
                 evidence = exact[-1]
                 status = "EXACT_TRIGGER_RECORDED"
