@@ -38,7 +38,12 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     payload={"symbol":canonical_symbol(symbol),"resolution":resolution,"date_format":"1",
       "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
     assert_fyers_rest_available()
-    _wait_for_depth_rate_slot()
+    # Daily history is a once-per-session research input shared by the
+    # scanner and pre-market engine. It may wait for the next rolling-minute
+    # slot instead of failing after 1.5s and leaving the universe partially
+    # populated. Intraday requests retain the short non-blocking wait because
+    # their freshness window is time-sensitive.
+    _wait_for_depth_rate_slot(max_wait_seconds=65.0 if resolution == "D" else 1.5)
     try:response=client.history(payload)
     except Exception as exc:
         record_fyers_rate_limit({"message": str(exc)})
