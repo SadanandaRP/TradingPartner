@@ -141,3 +141,33 @@ def test_no_signal_returns_setup_stage_diagnostics():
     assert diagnostic["windows_tested"] > 0
     assert diagnostic["directional_impulses"] > 0
     assert diagnostic["session_bars"] == 10
+
+
+
+def test_stop_and_runway_diagnostics_distinguish_stop_distance_from_2r_runway():
+    from services.strategy_engine import stop_and_runway_diagnostic, setup_no_signal_reason
+
+    stop_levels, stop_reason = stop_and_runway_diagnostic(
+        "LONG", "100", {"low": "98.9", "high": "100"}, "1", ".05",
+        ["110"], "10", "0")
+    assert stop_levels is None
+    assert stop_reason == "STOP_DISTANCE_OUT_OF_RANGE"
+
+    runway_levels, runway_reason = stop_and_runway_diagnostic(
+        "LONG", "100", {"low": "99", "high": "100"}, "1", ".05",
+        ["101.5"], "10", "0")
+    assert runway_levels is None
+    assert runway_reason == "MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+
+    assert setup_no_signal_reason({
+        "valid_triggers": 7, "score_passes": 7,
+        "stop_distance_failures": 0, "runway_failures": 7,
+        "level_validation_failures": 0}) == "MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+    assert setup_no_signal_reason({
+        "valid_triggers": 7, "score_passes": 7,
+        "stop_distance_failures": 7, "runway_failures": 0,
+        "level_validation_failures": 0}) == "STOP_DISTANCE_OUT_OF_RANGE"
+    assert setup_no_signal_reason({
+        "valid_triggers": 0, "score_passes": 0,
+        "stop_distance_failures": 0, "runway_failures": 0,
+        "level_validation_failures": 0}) == "NO_VALID_IMPULSE_PULLBACK_TRIGGER"
