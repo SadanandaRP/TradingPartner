@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from services.market_data import WATCHLIST, MarketDataUnavailable
-from services.fyers_history import fetch_history
+from services.fyers_history import fetch_history, history_diagnostics
 from services.scanner import load_instrument_tick_sizes
 from services.historical_validation import (
     generate_point_in_time_signals, regime_breakdown, parameter_sensitivity,
@@ -55,6 +55,7 @@ def _run():
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
         history_failures = {"daily": {}, "intraday_5m": {}}
+        history_integrity = {"daily": {}, "intraday_5m": {}}
         expected = len(symbols) + len(symbols) + 1
         completed_requests = 0
         # Each call can wait for a shared FYERS REST slot. This job deliberately
@@ -66,6 +67,7 @@ def _run():
                     detail=f"Loading completed daily history for {symbol}")
             try:
                 rows = fetch_history(symbol, "D", 35, use_cache=True, budget_wait_seconds=65)
+                history_integrity["daily"][symbol] = history_diagnostics(symbol, "D", 35)
                 daily_by_symbol[symbol] = [
                     x for x in rows if datetime.fromtimestamp(
                         int(x["timestamp"]), timezone.utc
@@ -83,6 +85,7 @@ def _run():
                 # download bypassed both caches and queued 26 needless requests
                 # behind the shared FYERS quota limiter.
                 rows = fetch_history(symbol, "5", 20, use_cache=True, budget_wait_seconds=65)
+                history_integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", 20)
                 candles_by_symbol[symbol] = [
                     x for x in rows if candle_is_complete(x["timestamp"], 300, now=now)
                 ]
@@ -171,6 +174,15 @@ def _run():
                 "intraday_5m_symbols_loaded": valid_intraday_symbols,
                 "daily_failures": history_failures["daily"],
                 "intraday_5m_failures": history_failures["intraday_5m"],
+                "integrity_diagnostics": history_integrity,
+                "duplicate_rows_collapsed": sum(
+                    int(item.get("duplicate_rows_collapsed") or 0)
+                    for group in history_integrity.values() for item in group.values()
+                ),
+                "duplicate_diagnostics_complete": all(
+                    item.get("duplicate_rows_collapsed") is not None
+                    for group in history_integrity.values() for item in group.values()
+                ),
                 "status": "COMPLETE" if not history_failures["daily"] and not history_failures["intraday_5m"] else "PARTIAL",
             },
             "point_in_time_replay": replay,
