@@ -60,7 +60,22 @@ async function syncClockOffset(){
 
 function showError(label){toast(label+' data is temporarily unavailable.');}
 function renderDashboard(d){
- state.dashboard=d||{};state.quotes=Array.isArray(d?.quotes)?d.quotes:[];
+ state.dashboard=d||{};
+ const incoming=Array.isArray(d?.quotes)?d.quotes:[];
+ const previous=Array.isArray(state.quotes)?state.quotes:[];
+ state.quotes=incoming.map(q=>{
+  const prior=previous.find(p=>sameMarketSymbol(p,q));
+  const keepDepth=prior?.depth_valid===true&&q?.depth_status==='NOT_CHECKED';
+  return keepDepth?{
+   ...q,bid:prior.bid,ask:prior.ask,spread_pct:prior.spread_pct,
+   bid_depth_qty:prior.bid_depth_qty,ask_depth_qty:prior.ask_depth_qty,
+   bid_top_qty:prior.bid_top_qty,ask_top_qty:prior.ask_top_qty,
+   bid_levels:prior.bid_levels,ask_levels:prior.ask_levels,
+   depth_valid:true,depth_fresh:false,depth_status:'STALE',
+   depth_checked_at:prior.depth_checked_at,depth_source:prior.depth_source,
+   depth_error:null,entry_eligible:false,market_data_entry_eligible:false
+  }:{...q};
+ });
  const p=d?.performance||{},gold=state.gold||{},reg=d?.regime||{};
  const balance=first(p,['balance','net_liquidation_value','equity','current_balance']);
  const starting=first(p,['starting_capital','initial_capital','starting_balance']);
@@ -97,6 +112,7 @@ function renderQuotes(rows){
  const depthLabel=q=>{
   const status=String(q?.depth_status||'').toUpperCase();
   if(status==='NOT_CHECKED')return 'PENDING CHECK';
+  if(status==='STALE'&&q?.depth_valid===true)return 'STALE · '+depthAge(q.depth_checked_at);
   if(status)return status.replaceAll('_',' ');
   if(q?.depth_valid&&q?.depth_fresh)return 'VALID';
   if(q?.depth_valid)return 'STALE';
@@ -108,10 +124,15 @@ function renderQuotes(rows){
   if(status==='NOT_CHECKED'||status==='STALE')return 'warn';
   return 'bad';
  };
+ const depthAge=stamp=>{
+  const ms=Date.parse(stamp);if(!Number.isFinite(ms))return 'age unknown';
+  const seconds=Math.max(0,Math.floor((Date.now()-ms)/1000));
+  return seconds<60?seconds+'s ago':Math.floor(seconds/60)+'m '+(seconds%60)+'s ago';
+ };
  const depthReason=q=>{
   const status=String(q?.depth_status||'').toUpperCase();
   if(status==='NOT_CHECKED')return 'Waiting for the rotating FYERS depth check. The scheduler checks one symbol about every 7 seconds while this page is open.';
-  if(status==='STALE')return 'The last FYERS depth snapshot is older than 15 seconds. It is displayed as stale and cannot authorize an entry.';
+  if(status==='STALE')return 'Last genuine FYERS depth snapshot: '+depthAge(q?.depth_checked_at)+'. Shown for reference only; stale depth cannot authorize an entry.';
   return q?.depth_error||((q?.quality_reasons||[]).concat(q?.entry_rejection_reasons||[]).join(', '))||'Depth is not validated; this row cannot authorize an entry.';
  };
  const row=q=>{
@@ -124,7 +145,7 @@ function renderQuotes(rows){
  const parsed=list.map(row);
  const overview=parsed.slice(0,7).map(x=>'<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td><span class="depth-pill '+depthTone(x.q)+'" title="'+esc(depthReason(x.q))+'">'+esc(x.quality)+'</span></td></tr>').join('');
  $('overview-quotes').innerHTML=overview||'<tr><td colspan="4" class="empty-cell">No quote data returned. Connect FYERS or check the market feed.</td></tr>';
- $('market-table').innerHTML=parsed.map(x=>{const q=x.q,hasDepth=q.depth_valid===true&&q.depth_fresh===true,hasTwoSidedDepth=hasDepth&&num(q.bid)!==null&&num(q.bid)>0&&num(q.ask)!==null&&num(q.ask)>0;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span><span class="table-sub">'+(q.socket_live?'LIVE SOCKET · '+esc(q.socket_age_seconds)+'s':q.socket_seen?'LAST SOCKET TICK · '+esc(q.socket_age_seconds)+'s':'WAITING FOR SOCKET TICK')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(hasDepth?q.bid:null))+'</td><td class="mono">'+esc(money(hasDepth?q.ask:null))+'</td><td class="mono">'+esc(pct(hasTwoSidedDepth?q.spread_pct:null))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>';
+ $('market-table').innerHTML=parsed.map(x=>{const q=x.q,hasDepth=q.depth_valid===true,hasTwoSidedDepth=hasDepth&&num(q.bid)!==null&&num(q.bid)>0&&num(q.ask)!==null&&num(q.ask)>0;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span><span class="table-sub">'+(q.socket_live?'LIVE SOCKET · '+esc(q.socket_age_seconds)+'s':q.socket_seen?'LAST SOCKET TICK · '+esc(q.socket_age_seconds)+'s':'WAITING FOR SOCKET TICK')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(hasDepth?q.bid:null))+'</td><td class="mono">'+esc(money(hasDepth?q.ask:null))+'</td><td class="mono">'+esc(pct(hasTwoSidedDepth?q.spread_pct:null))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>';
  set('market-count',parsed.length+' instruments');set('quote-source','Source: '+first(state.dashboard,['market_intelligence_source'],'FYERS read-only feed'));
  const quality=state.dashboard?.data_quality||{};
  const total=Number(quality.symbols_expected??list.length)||0;
