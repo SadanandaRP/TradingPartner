@@ -393,6 +393,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]
     validation_failed=validation_counts["daily_failed"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]
     validation_status=("NOT_RUN" if validation_counts["indicator_checked"]==0 else "PASS" if validation_failed==0 else "DEGRADED")
+    if validation_status!="PASS":
+        validation_blocker="SCAN_VALIDATION_"+validation_status
+        if validation_blocker not in execution_blockers:
+            execution_blockers.append(validation_blocker)
+        for decision in results:
+            if decision.get("status")=="SIGNAL":
+                decision["status"]="WATCHLIST_ONLY"
+                decision["reason"]="Setup retained for research; scan-wide independent validation did not pass."
+                decision.setdefault("execution_blockers",[]).append(validation_blocker)
     scan_validation={"status":validation_status,
       "counts":validation_counts,"indicator_checks":indicator_quality,"failure_count":len(validation_failures),
       "failure_samples":validation_failures[:10],"checks_performed":validation_total,
