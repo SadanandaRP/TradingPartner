@@ -168,8 +168,24 @@ def reconcile_scanner_pattern(setup, scan_records):
         status, same_bar, distance = "NEARBY_BAR_ONLY", False, signed_delta
     else:
         skipped = [(r, o) for r, o in symbol_rows if str(o.get("status") or "").upper() == "SKIPPED"]
-        if skipped:
-            record, outcome = sorted(skipped, key=lambda x: x[0].get("scan_completed_at") or "")[-1]
+        trigger_close = None
+        try:
+            trigger_close = datetime.fromisoformat(str(setup.get("trigger_bar_close")))
+        except (TypeError, ValueError):
+            if target is not None:
+                trigger_close = epoch_datetime(target)
+        near_skipped = []
+        if trigger_close is not None:
+            for record, outcome in skipped:
+                raw_time = record.get("scan_started_at") or record.get("scan_completed_at")
+                try:
+                    scan_time = datetime.fromisoformat(str(raw_time))
+                    if abs((scan_time - trigger_close).total_seconds()) <= 600:
+                        near_skipped.append((record, outcome))
+                except (TypeError, ValueError):
+                    continue
+        if near_skipped:
+            record, outcome = sorted(near_skipped, key=lambda x: x[0].get("scan_completed_at") or "")[-1]
             status = "NOT_SELECTED_FOR_SETUP_EVALUATION"
         elif symbol_rows:
             record, outcome = sorted(symbol_rows, key=lambda x: x[0].get("scan_completed_at") or "")[-1]
@@ -280,9 +296,14 @@ def _run_job(job_id, symbols):
         if index < len(symbols) - 1:
             sleep(5.1)
     with _LOCK:
-        audit_session_date = (_JOB.get("results") or [{}])[0].get("session_date")
+        audit_session_date = (_JOB.get("results") or [{}])[0].get("session_date") or str(_JOB.get("started_at") or "")[:10]
         current_setups = list(_JOB["potential_setups"])
-    scanner_records = _load_scanner_records(audit_session_date) if audit_session_date else []
+    scanner_read_error = None
+    try:
+        scanner_records = _load_scanner_records(audit_session_date) if audit_session_date else []
+    except Exception as exc:
+        scanner_records = []
+        scanner_read_error = type(exc).__name__ + ": " + str(exc)[:180]
     reconciliation_counts = {}
     reconciled_setups = []
     for setup in current_setups:
@@ -298,9 +319,12 @@ def _run_job(job_id, symbols):
             "summary_only_cycles": sum(1 for x in scanner_records if x.get("evidence_source") == "AUTOMATIC_PAPER_SCAN_SUMMARY"),
             "records_found": len(scanner_records), "patterns_compared": len(reconciled_setups),
             "counts_by_status": reconciliation_counts,
-            "status": ("AVAILABLE" if any(x.get("outcomes") for x in scanner_records)
-                       else "SUMMARY_ONLY" if scanner_records else "NO_HISTORICAL_SCAN_RECORDS"),
-            "note": "Exact trigger-bar matches are distinguished from nearby scans and missing historical evidence. Older automatic summaries contain no per-symbol decisions.",
+            "status": ("UNAVAILABLE" if scanner_read_error else
+                       "AVAILABLE" if any(x.get("outcomes") for x in scanner_records) else
+                       "SUMMARY_ONLY" if scanner_records else "NO_HISTORICAL_SCAN_RECORDS"),
+            "read_error": scanner_read_error,
+            "note": ("Scanner journal could not be read: " + scanner_read_error if scanner_read_error else
+                     "Exact trigger-bar matches are distinguished from nearby scans and missing historical evidence. Older automatic summaries contain no per-symbol decisions."),
         }
         _JOB["status"] = "COMPLETE" if not _JOB["failures"] else "PARTIAL"
         _JOB["completed_at"] = datetime.now(IST).isoformat()
