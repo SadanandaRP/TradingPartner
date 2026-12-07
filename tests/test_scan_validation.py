@@ -70,15 +70,15 @@ def test_malformed_signal_is_rejected_by_independent_decision_check():
 def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
     from services.scan_validation import validate_setup_decision
     rows = bars(60)
-    rows[-1] = {**rows[-1], "open": "100.60", "high": "104.00",
-                "low": "99.00", "close": "103.50"}
+    rows[-1] = {**rows[-1], "open": "105.50", "high": "108.00",
+                "low": "105.00", "close": "107.50"}
     modules = {"adx_momentum": "100", "dual_relative_strength": "100",
                "time_of_day_rvol": "100", "golden_retracement": "100",
                "candle_conviction_spread": "100"}
     signal = {"status": "SIGNAL", "side": "LONG",
               "trigger_bar_timestamp": rows[-1]["timestamp"],
-              "entry_reference": "103.50", "stop_loss": "102.50",
-              "target_price": "105.50", "one_r": "1.00",
+              "entry_reference": "107.50", "stop_loss": "106.50",
+              "target_price": "109.50", "one_r": "1.00",
               "runway_r": "2.00", "score": "100",
               "module_scores": modules}
     result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
