@@ -268,3 +268,48 @@ def test_socket_shutdown_does_not_wait_for_data_lock(monkeypatch):
 
     release_lock.set()
     holder.join(timeout=0.5)
+
+
+def test_socket_recovery_does_not_bulk_backfill_rest_history(monkeypatch):
+    from services import fyers_history
+
+    def forbidden_history(*args, **kwargs):
+        raise AssertionError("socket recovery must not fan out REST history requests")
+
+    monkeypatch.setattr(fyers_history, "fetch_history", forbidden_history)
+    stream._recovery_cancel.clear()
+    with stream._LOCK:
+        stream._state.update(
+            status="BOOTSTRAPPING", connected=True, recovery_required=True,
+            reconnect_gap_detected=True, last_error=None,
+        )
+    stream._recover_history_after_connect()
+    state = stream.snapshot()
+    assert state["status"] == "CONNECTED"
+    assert state["connected"] is True
+    assert state["recovery_required"] is False
+    # A reconnect gap remains visible; it is not silently declared repaired.
+    assert state["reconnect_gap_detected"] is True
+
+
+def test_strategy_history_does_not_overlay_socket_bars_after_reconnect_gap(monkeypatch):
+    from datetime import timedelta
+    from services import fyers_history as history
+
+    now = datetime(2026, 12, 4, 9, 36, tzinfo=IST)
+    previous = int((now - timedelta(days=1)).timestamp())
+    current = int(datetime(2026, 12, 4, 9, 30, tzinfo=IST).timestamp())
+    monkeypatch.setattr(history, "fetch_history", lambda *a, **k: [
+        {"timestamp": previous, "open": "99", "high": "101", "low": "98", "close": "100", "volume": "500"},
+        {"timestamp": current, "open": "100", "high": "102", "low": "99", "close": "101", "volume": "900"},
+    ])
+    monkeypatch.setattr(stream, "snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": True
+    })
+    monkeypatch.setattr(stream, "candle_snapshot", lambda *a, **k: [{
+        "timestamp": current, "open": 101, "high": 103, "low": 100, "close": 102,
+        "volume": 250, "ticks": 4, "complete": True, "volume_baseline_valid": True
+    }])
+    rows = history.fetch_strategy_history("RELIANCE", "5", 20, now=now)
+    assert rows[-1]["close"] == "101"
+    assert rows[-1]["volume"] == "900"
