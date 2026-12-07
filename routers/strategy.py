@@ -650,7 +650,15 @@ def start_missed_trade_audit():
 @router.post("/scan/research")
 def run_research_scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     """Run the research-only scanner and append auditable candidate decisions."""
+    scan_started_at=datetime.now(timezone.utc).isoformat()
     result=scan(symbols)
+    scan_completed_at=datetime.now(timezone.utc).isoformat()
+    try:
+        scanner_cycle_event=_persist_strategy_scan_cycle(result,scan_started_at,scan_completed_at)
+        result["scanner_cycle_journaled"]=True
+        result["scanner_cycle_event_id"]=scanner_cycle_event.get("event_id")
+    except Exception:
+        result["scanner_cycle_journaled"]=False
     persistence=_persist_research_scan_decisions(result)
     return {**result,"audit_persistence":persistence}
 
