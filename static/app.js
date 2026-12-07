@@ -349,22 +349,23 @@ function renderScanner(s){
  const outcomes=Array.isArray(s?.last_signals)?s.last_signals:[];
  const signalCount=outcomes.filter(x=>String(x.status||'').toUpperCase()==='SIGNAL').length;
  const watchCount=outcomes.filter(x=>String(x.status||'').toUpperCase()==='WATCHLIST_ONLY').length;
- const evaluated=Number(s?.last_universe_ranked??outcomes.length)||0;
+ const coverage=s?.last_scan_coverage||{};
+ const ranked=Number(coverage.ranked_candidates??s?.last_universe_ranked??0)||0;
  let detail=explicitDetail;
- if(!detail&&(status==='RESEARCH_ONLY'||status==='OBSERVE_ONLY'||status==='COMPLETE')){
-  detail='Scan completed: '+evaluated+' ranked instruments evaluated; '+signalCount+' signals and '+watchCount+' watchlist-only setups. ';
-  detail+=signalCount||watchCount?'Review the research decisions below.':'No qualifying setup trigger was found in this scan.';
+ if(!detail&&(status==='RESEARCH_ONLY'||status==='OBSERVE_ONLY'||status==='COMPLETE'||status==='PAPER_ENTRIES_BLOCKED')){
+  detail='Scan completed: '+outcomes.length+' symbol outcomes; '+ranked+' ranked candidates; '+signalCount+' signals and '+watchCount+' watchlist-only setups. ';
+  detail+=ranked===0?'No symbols reached ranking; inspect the per-symbol skip reasons below.':
+   signalCount||watchCount?'Review the research decisions below.':'No qualifying setup trigger was found among ranked candidates.';
   const regime=s?.last_market_regime_details?.regime;
   if(regime)detail+=' Market regime: '+String(regime).replaceAll('_',' ')+'.';
  }
  if(!detail)detail=status==='SCANNING'?'The automatic scanner is evaluating market data and candidate setups.':'No scan diagnostic has been reported yet.';
  const readiness=s?.data_readiness||{};
- const coverage=s?.last_scan_coverage||{};
  const readinessText=readiness.status?('Feed readiness: '+readiness.status+' — '+(readiness.reason||'')):'';
  const coverageText=Number(coverage.requested)>0
-  ?('Coverage: '+(coverage.daily_valid??0)+'/'+coverage.requested+' daily · '+(coverage.intraday_checked??0)+' intraday checked · '+(coverage.ranked_candidates??0)+' ranked · '+(coverage.skipped_symbols??0)+' skipped')
+  ?('Coverage: '+(coverage.daily_validated??0)+'/'+coverage.requested+' daily validated · '+(coverage.intraday_checked??0)+' intraday checked · '+(coverage.ranked_candidates??0)+' ranked · '+(coverage.skipped_symbols??0)+' skipped')
   :'Coverage: awaiting a completed symbol-level scan';
- if(coverageText&&Number(coverage.research_only_quote_assumptions)>0)
+ if(Number(coverage.research_only_quote_assumptions)>0)
   detail+=' '+coverage.research_only_quote_assumptions+' research-only evaluations used a conservative maximum-spread assumption; they cannot authorize entries.';
  const diagnostic=$('scanner-diagnostic');
  if(diagnostic){
