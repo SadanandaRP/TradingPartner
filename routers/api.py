@@ -9,7 +9,7 @@ from core.journal import verify_chain,append_event,append_event_in_transaction
 from core.time_utils import parse_utc_datetime
 from recovery.kill_switch import activate
 from services.scanner import load_instrument_tick_sizes
-from services.market_data import fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth,quality_report,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP
+from services.market_data import fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth,quality_report,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP,WATCHLIST
 import threading
 from services.fyers_connection import get_fyers_client
 from services.paper_broker import open_position,close_position,positions
@@ -330,6 +330,49 @@ def paper_performance_summary():return paper_performance()
 def quotes():
  rows,quality=_quotes_or_empty()
  return {'source':quality['source'],'items':rows,'data_quality':quality}
+
+@router.get('/quotes/socket')
+def socket_quotes():
+    """Serve fresh FYERS WebSocket ticks for display without spending REST quota."""
+    import time
+    from services.fyers_data_socket import quote_snapshot, snapshot as socket_snapshot
+
+    stream = socket_snapshot()
+    items = []
+    now = time.time()
+    if stream.get("connected") and not stream.get("recovery_required"):
+        for name, fyers_symbol in WATCHLIST.items():
+            quote = quote_snapshot(fyers_symbol, max_age_seconds=15.0)
+            if not quote:
+                continue
+            received_at = float(quote.get("received_at") or now)
+            items.append({
+                "symbol": name,
+                "fyers_symbol": fyers_symbol,
+                "ltp": quote.get("ltp"),
+                "change": quote.get("change"),
+                "change_pct": quote.get("change_pct"),
+                "volume": quote.get("volume"),
+                "open": quote.get("open"),
+                "high": quote.get("high"),
+                "low": quote.get("low"),
+                "previous_close": quote.get("previous_close"),
+                "last_trade_timestamp": quote.get("last_trade_timestamp"),
+                "received_at": received_at,
+                "socket_age_seconds": round(max(0.0, now - received_at), 2),
+                "source": "FYERS_DATA_SOCKET",
+            })
+    return {
+        "source": "FYERS_DATA_SOCKET",
+        "status": stream.get("status"),
+        "connected": bool(stream.get("connected") and not stream.get("recovery_required")),
+        "last_message_at": stream.get("last_message_at"),
+        "fresh_symbols": len(items),
+        "symbols_expected": len(WATCHLIST),
+        "items": items,
+        "live_orders_enabled": False,
+        "entry_authorized": False,
+    }
 @router.get('/dashboard/gold')
 def gold_dashboard_snapshot():
     """Read-only operational snapshot for the enhanced control-centre UI."""
