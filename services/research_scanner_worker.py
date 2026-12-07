@@ -50,6 +50,7 @@ _state = {
     "last_heartbeat_at": None,
     "startup_scan_pending": True,
     "data_readiness": {"status": "WAITING", "reason": "Waiting for FYERS and market data."},
+    "scan_progress": {"stage": "IDLE", "detail": "Waiting for the next scan.", "started_at": None, "updated_at": None},
 }
 _INTERVAL = 300
 _MAX_SCANS_PER_SESSION = 75
@@ -78,6 +79,14 @@ def _save_budget(day, count, last_epoch, quota_paused=False):
         db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)", (_BUDGET_KEYS[3], "1" if quota_paused else "0"))
 
 
+def update_scan_progress(stage, detail=""):
+    now = datetime.now(timezone.utc).isoformat()
+    with _lock:
+        progress = dict(_state.get("scan_progress") or {})
+        progress.update({"stage": str(stage), "detail": str(detail or ""), "updated_at": now})
+        _state["scan_progress"] = progress
+
+
 def snapshot() -> dict:
     with _lock:
         result = {**_state, "last_signals": list(_state["last_signals"])}
@@ -104,6 +113,9 @@ def _run_scan():
         interval_seconds=_INTERVAL,
     )
     started = time.monotonic()
+    update_scan_progress("RUNNING", "Running market context, daily history, breadth, candidate ranking and setup validation. Waiting for the strategy pipeline to return.")
+    with _lock:
+        _state["scan_progress"]["started_at"] = datetime.now(timezone.utc).isoformat()
     execution = run_paper_strategy(",".join(WATCHLIST.keys()))
     result = execution.get("scan") or {}
     try:
@@ -212,6 +224,7 @@ def _run_scan():
         })
     except Exception:
         _logger.exception("Daily paper-session evidence aggregation failed.")
+    update_scan_progress("COMPLETE", "Scan completed in " + str(duration) + " seconds.")
     _logger.info("Automatic paper cycle completed cycle=%s status=%s signals=%s opened=%s rejected=%s audit=%s duration_s=%.3f", cycle_id, status, len(signals), len(opened), len(rejected), audit_status, duration)
 
 def _check_market_data_readiness():
@@ -323,6 +336,7 @@ def _run():
                     if _stop.is_set():
                         break
                     _set(last_status="SCANNING", next_scan_at=None, last_reason="Market data is ready. Starting the automatic strategy scan.")
+                    update_scan_progress("STARTING", "Readiness checks passed; initializing automatic strategy scan.")
                     try:
                         _run_scan()
                     finally:
@@ -335,6 +349,7 @@ def _run():
                     remaining = max(1, int(_INTERVAL - (time.monotonic() - last_scan_monotonic)))
                     _set(next_scan_at=(now.timestamp() + remaining))
         except Exception:
+            update_scan_progress("ERROR", "Automatic scan failed. Check the local application log for the exception.")
             _set(last_status="ERROR", last_reason="Automatic research scan failed; see local application logs.",
                  entry_authorized=False, live_orders_enabled=False)
             _logger.exception("Automatic research scanner cycle failed")
