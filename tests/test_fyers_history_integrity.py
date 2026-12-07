@@ -149,3 +149,17 @@ def test_daily_disk_cache_rejects_corrupt_or_wrong_session_file(monkeypatch, tmp
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('{"key":["NSE:CACHE-EQ","D",35,"2026-01-01"],"saved_date":"2026-01-01","candles":[]}', encoding="utf-8")
     assert history._read_daily_disk_cache(key, today.replace(day=max(1,today.day-1)), today) is None
+
+
+def test_strategy_history_uses_short_wait_for_intraday_and_long_wait_for_daily(monkeypatch):
+    calls = []
+    monkeypatch.setattr(history, "fetch_history",
+                        lambda *args, **kwargs: calls.append(kwargs) or [])
+    import services.fyers_data_socket as socket
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": False, "recovery_required": False, "reconnect_gap_detected": False
+    })
+    history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 20)
+    history.fetch_strategy_history("NSE:RELIANCE-EQ", "15", 30)
+    history.fetch_strategy_history("NSE:RELIANCE-EQ", "D", 35)
+    assert [call["budget_wait_seconds"] for call in calls] == [1.5, 1.5, 65.0]
