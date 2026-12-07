@@ -11,7 +11,11 @@ from core.time_utils import normalize_epoch_seconds,epoch_ist_date
 
 _CACHE={}
 _CACHE_LOCK=threading.RLock()
-_CACHE_TTL={"5":28800,"15":28800,"D":28800}
+# Intraday candles must refresh inside the scanner freshness windows.
+# The old 8-hour TTL froze the first 5m/15m response for the rest of the
+# session, so the strategy later rejected it as stale even while FYERS was live.
+# These TTLs also bound REST usage: the automatic scanner runs every 5 minutes.
+_CACHE_TTL={"5":20,"15":45,"D":28800}
 
 def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None,
                   *, use_cache: bool=True):
