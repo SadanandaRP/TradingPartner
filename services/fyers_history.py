@@ -21,7 +21,7 @@ _CACHE_LOCK=threading.RLock()
 _CACHE_TTL={"5":28800,"15":28800,"D":28800}
 
 def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None,
-                  *, use_cache: bool=True):
+                  *, use_cache: bool=True, budget_wait_seconds: float|None=None):
     client=get_fyers_client()
     if client is None:raise MarketDataUnavailable("FYERS disconnected; historical candles unavailable.")
     if resolution not in {"5","15","D"}:raise ValueError("resolution must be 5, 15 or D")
@@ -41,11 +41,12 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     payload={"symbol":canonical_symbol(symbol),"resolution":resolution,"date_format":"1",
       "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
     assert_fyers_rest_available()
-    # Historical requests are bootstrap/base data, not tick data. Wait for
-    # the shared rolling-minute budget rather than turning a busy dashboard
-    # into false per-symbol REJECTED research decisions. Live intraday freshness
-    # is enforced separately on completed socket candles.
-    _wait_for_depth_rate_slot(max_wait_seconds=65.0)
+    # Scanner history calls may wait for a rolling-minute slot; ordinary
+    # interactive intraday requests keep their short non-blocking behavior.
+    wait_seconds = budget_wait_seconds
+    if wait_seconds is None:
+        wait_seconds = 65.0 if resolution == "D" else 1.5
+    _wait_for_depth_rate_slot(max_wait_seconds=wait_seconds)
     try:response=client.history(payload)
     except Exception as exc:
         record_fyers_rate_limit({"message": str(exc)})
@@ -105,7 +106,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None)
     if moment.tzinfo is None or moment.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     local_date = moment.astimezone(ZoneInfo("Asia/Kolkata")).date()
-    cached_history = fetch_history(symbol, resolution, days, use_cache=True)
+    cached_history = fetch_history(symbol, resolution, days, use_cache=True, budget_wait_seconds=65.0)
     historical = [row for row in cached_history if epoch_ist_date(row["timestamp"]) < local_date]
     state = socket_snapshot()
     if (not state.get("connected") or state.get("recovery_required")
