@@ -87,7 +87,7 @@
   <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>Research engine</b><small>Automated market analysis</small></div></div><div class="scanner-status-items">
    <article class="scanner-stat"><span>ENGINE STATUS</span><b id="scanner-status">—</b></article>
    <article class="scanner-stat"><span>LAST SCAN</span><b id="scanner-last">—</b></article>
-   <article class="scanner-stat"><span>CANDIDATES</span><b id="scanner-candidates">—</b></article>
+   <article class="scanner-stat"><span>RANKED SETUPS</span><b id="scanner-candidates">—</b></article>
    <article class="scanner-stat scanner-stat-guard"><span>ENTRY AUTHORIZATION</span><b>Independent approval</b><small>Not granted by research</small></article>
   </div></div>
   <div class="scanner-diagnostic" id="scanner-diagnostic" role="status">Waiting for the first automatic scan diagnostic.</div>
@@ -98,9 +98,9 @@
    <div class="regime-diagnostic-foot">Research diagnostics only · No entry authorization</div>
   </article>
   <article class="panel scanner-results-panel">
-   <div class="panel-header scanner-results-header"><div><div class="section-kicker">SCAN OUTPUT</div><h3>Research decisions</h3><p class="scanner-panel-copy">Signals returned by the research engine. A candidate is not an approved trade.</p></div><span class="mini-badge" id="scan-result-badge">Awaiting scan</span></div>
+   <div class="panel-header scanner-results-header"><div><div class="section-kicker">SCAN OUTPUT</div><h3>Research decisions</h3><p class="scanner-panel-copy">Ranked bullish and bearish setups. When the market filter blocks entries, qualifying setups remain WATCHLIST ONLY — never executable.</p></div><span class="mini-badge" id="scan-result-badge">Awaiting scan</span></div>
    <div class="table-scroll"><table class="wide-table scanner-table"><thead><tr><th>INSTRUMENT</th><th>DIRECTION</th><th>DECISION</th><th>QUALITY SCORE</th><th>RESEARCH RATIONALE</th></tr></thead><tbody id="scan-table"><tr><td colspan="5" class="empty-cell">Run a research scan to inspect candidate decisions.</td></tr></tbody></table></div>
-   <div class="scanner-table-foot"><span>Research only</span><span>All entries require separate risk approval</span></div>
+   <div class="scanner-table-foot"><span>Research / watchlist only</span><span>Market and risk gates remain mandatory for every paper entry</span></div>
   </article>
  </section>
  <section class="page-view premarket-page" id="page-premarket">
@@ -158,6 +158,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=regime-diagnostics-1" defer></script>
+<script src="/static/app.js?v=watchlist-only-research-1" defer></script>
 </body>
 </html>
