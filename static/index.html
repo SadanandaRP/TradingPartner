@@ -98,6 +98,11 @@
    <div class="regime-blockers" id="regime-blockers"><span>BLOCK REASONS</span><b>Awaiting regime calculation</b></div>
    <div class="regime-diagnostic-foot">Research diagnostics only · No entry authorization</div>
   </article>
+  <article class="panel scan-validation-panel">
+   <div class="panel-header"><div><div class="section-kicker">SCAN ACCURACY / INTEGRITY</div><h3>Independent validation</h3><p class="scanner-panel-copy">OHLCV, candle sequence and indicator calculations are checked independently before a ranked setup is reported.</p></div><span class="mini-badge" id="scan-validation-status">NOT RUN</span></div>
+   <div class="regime-diagnostic-grid" id="scan-validation-grid"><div class="empty-cell">Validation details will appear after a completed scan.</div></div>
+   <div class="regime-diagnostic-foot" id="scan-validation-foot">Validation does not predict profitability or grant entry authorization.</div>
+  </article>
   <article class="panel scanner-results-panel">
    <div class="panel-header scanner-results-header"><div><div class="section-kicker">SCAN OUTPUT</div><h3>Research decisions</h3><p class="scanner-panel-copy">Ranked bullish and bearish setups. When the market filter blocks entries, qualifying setups remain WATCHLIST ONLY — never executable.</p></div><span class="mini-badge" id="scan-result-badge">Awaiting scan</span></div>
    <div class="table-scroll"><table class="wide-table scanner-table"><thead><tr><th>INSTRUMENT</th><th>DIRECTION</th><th>DECISION</th><th>QUALITY SCORE</th><th>RESEARCH RATIONALE</th></tr></thead><tbody id="scan-table"><tr><td colspan="5" class="empty-cell">Run a research scan to inspect candidate decisions.</td></tr></tbody></table></div>
@@ -159,6 +164,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=scanner-diagnostic-explanations-1" defer></script>
+<script src="/static/app.js?v=scan-accuracy-validation-1" defer></script>
 </body>
 </html>
