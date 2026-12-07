@@ -709,7 +709,7 @@ def _persist_strategy_scan_cycle(result: dict, started_at: str, completed_at: st
 
 
 def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
-    """Manually trigger a single FYERS scan and risk-approved PAPER-only entries."""
+    """Run a FYERS scan and automatically open governed PAPER-only entries; no per-trade owner approval."""
     from decimal import Decimal
     from core.database import connect
     from core.journal import append_event
@@ -817,11 +817,11 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             # Final central authority runs after quote, active-bar, sizing,
             # concentration, correlation and liquidity checks have been computed.
             authority=authorize_paper_entry(quote=q,phase="PHASE_1_VALIDATION",
-                instrument_valid=True,candles_complete=True,owner_experimental_paper=True)
+                instrument_valid=True,candles_complete=True,automatic_paper_mode=True)
             if not authority["authorized"]:
                 raise ValueError("ENTRY_AUTHORITY_BLOCKED:"+",".join(authority["failed_gates"]))
-            if authority.get("mode")!="OWNER_APPROVED_EXPERIMENTAL_PAPER":
-                raise ValueError("EXPERIMENTAL_PAPER_MODE_NOT_CONFIRMED")
+            if authority.get("mode")!="AUTOMATIC_PAPER_EXPERIMENT":
+                raise ValueError("AUTOMATIC_PAPER_MODE_NOT_CONFIRMED")
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key,tick_size=str(tick_size),
                 quote_snapshot=q,require_market_session=True,max_open_positions=4,
@@ -839,7 +839,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     return {"status":"PAPER_RUN_COMPLETE","scan":result,"opened":opened,"rejected":rejected,
         "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
         "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
-        "note":"Manual scan trigger only. Cash-funded paper sizing; no leverage or broker order routing."}
+        "note":"Automatic paper execution after objective gates. No per-trade owner approval; cash-funded sizing; no leverage or broker order routing."}
 
 
 @router.post("/portfolio/stress")
