@@ -46,10 +46,14 @@ _state = {
     "live_orders_enabled": False,
     "worker_started_at": None,
     "last_heartbeat_at": None,
+    "startup_scan_pending": True,
+    "data_readiness": {"status": "WAITING", "reason": "Waiting for FYERS and market data."},
 }
 _INTERVAL = 300
 _MAX_SCANS_PER_SESSION = 75
 _last_scan_completed_epoch = None
+_last_readiness_master_check_epoch = 0.0
+_startup_scan_pending = True
 _BUDGET_KEYS = ("automatic_research_scan_date", "automatic_research_scans_today", "automatic_research_last_scan_epoch", "automatic_research_quota_paused")
 
 
@@ -193,7 +197,36 @@ def _run_scan():
         _logger.exception("Daily paper-session evidence aggregation failed.")
     _logger.info("Automatic paper cycle completed cycle=%s status=%s signals=%s opened=%s rejected=%s audit=%s duration_s=%.3f", cycle_id, status, len(signals), len(opened), len(rejected), audit_status, duration)
 
+def _check_market_data_readiness():
+    """Fail closed until FYERS, the official master and live breadth feed are ready."""
+    global _last_readiness_master_check_epoch
+    from services.fyers_connection import fyers_status
+    from services.fyers_data_socket import snapshot as socket_snapshot
+    from services.market_data import WATCHLIST
+    from services.scanner import load_instrument_tick_sizes
+    connection = fyers_status()
+    if not connection.get("connected"):
+        return {"status": "WAITING_FOR_FYERS", "reason": "FYERS read-only authorization is not connected."}
+    feed = socket_snapshot()
+    if not feed.get("connected") or feed.get("recovery_required"):
+        return {"status": "WAITING_FOR_SOCKET", "reason": "FYERS market-data socket is connecting or recovering."}
+    health = feed.get("symbol_health") or {}
+    fresh = sum(1 for symbol in WATCHLIST.values() if (health.get(symbol) or {}).get("quote_fresh"))
+    required = min(20, len(WATCHLIST))
+    if fresh < required:
+        return {"status": "WAITING_FOR_LIVE_QUOTES", "reason": f"Waiting for fresh FYERS ticks: {fresh}/{len(WATCHLIST)}; at least {required} are required.", "fresh_symbols": fresh, "required_fresh_symbols": required}
+    now = time.time()
+    if now - _last_readiness_master_check_epoch >= 30:
+        master = load_instrument_tick_sizes()
+        _last_readiness_master_check_epoch = now
+    else:
+        master = load_instrument_tick_sizes()
+    if not master.get("valid"):
+        return {"status": "WAITING_FOR_INSTRUMENT_MASTER", "reason": master.get("detail") or master.get("reason") or "Official FYERS instrument master is not valid."}
+    return {"status": "READY", "reason": "FYERS connected, live breadth feed fresh, and instrument master validated.", "fresh_symbols": fresh, "required_fresh_symbols": required, "entry_authorized": False, "live_orders_enabled": False}
+
 def _run():
+    global _startup_scan_pending
     try:
         persisted = _load_budget()
         today = datetime.now(_ist).date().isoformat()
@@ -243,22 +276,26 @@ def _run():
                 _set(next_scan_at=None, last_status="PAUSED_FYERS_QUOTA")
             elif int(state.get("scans_today", 0)) >= _MAX_SCANS_PER_SESSION:
                 _set(next_scan_at=None, last_status="DAILY_SCAN_LIMIT_REACHED")
-            elif time.monotonic() - last_scan_monotonic >= _INTERVAL:
-                if _stop.is_set():
-                    break
-                _set(last_status="SCANNING", next_scan_at=None, last_reason="Fetching and validating FYERS market data and applying paper-entry gates.")
-                try:
-                    _run_scan()
-                finally:
-                    # Wait five minutes after completion; a slow scan must not
-                    # trigger an immediate second cycle on return.
-                    last_scan_monotonic = time.monotonic()
-                new_count = int(snapshot().get("scans_today", 0)) + 1
-                _set(scans_today=new_count)
-                _save_budget(date_key, new_count, time.time(), snapshot().get("quota_paused_date") == date_key)
             else:
-                remaining = max(1, int(_INTERVAL - (time.monotonic() - last_scan_monotonic)))
-                _set(next_scan_at=(now.timestamp() + remaining))
+                readiness = _check_market_data_readiness()
+                _set(data_readiness=readiness)
+                if readiness.get("status") != "READY":
+                    _set(next_scan_at=None, last_status="WAITING_FOR_MARKET_DATA", last_reason=readiness.get("reason", "Waiting for required market data."))
+                elif _startup_scan_pending or time.monotonic() - last_scan_monotonic >= _INTERVAL:
+                    if _stop.is_set():
+                        break
+                    _set(last_status="SCANNING", next_scan_at=None, last_reason="Market data is ready. Starting the automatic strategy scan.")
+                    try:
+                        _run_scan()
+                    finally:
+                        _startup_scan_pending = False
+                        last_scan_monotonic = time.monotonic()
+                    new_count = int(snapshot().get("scans_today", 0)) + 1
+                    _set(scans_today=new_count, startup_scan_pending=False)
+                    _save_budget(date_key, new_count, time.time(), snapshot().get("quota_paused_date") == date_key)
+                else:
+                    remaining = max(1, int(_INTERVAL - (time.monotonic() - last_scan_monotonic)))
+                    _set(next_scan_at=(now.timestamp() + remaining))
         except Exception:
             _set(last_status="ERROR", last_reason="Automatic research scan failed; see local application logs.",
                  entry_authorized=False, live_orders_enabled=False)
