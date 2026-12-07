@@ -16,6 +16,7 @@ _lock = threading.Lock()
 _lifecycle_lock = threading.RLock()
 _state = {
     "last_market_regime": None,
+    "last_market_regime_details": {},
     "last_universe_ranked": 0,
     "last_universe_requested": 0,
     "last_audit_persisted": 0,
@@ -175,6 +176,7 @@ def _run_scan():
         last_scan_error_detail=scan_detail,
         last_signals=signals, last_audit_persisted=len(all_decisions) + 1 if audit_status == "VALID" else 0,
         last_market_regime=(result.get("market_regime") or {}).get("regime"),
+        last_market_regime_details=result.get("market_regime") or {},
         last_universe_ranked=result.get("universe_ranked", 0),
         last_universe_requested=result.get("universe_requested", 0),
         last_paper_entries_opened=len(execution.get("opened") or []),
