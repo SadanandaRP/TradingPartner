@@ -412,3 +412,15 @@ td{color:#b8c4ce}
 .scanner-diagnostic{margin:-5px 0 17px;padding:11px 14px;border:1px solid #40505c;border-radius:8px;background:#202d37;color:#b5c1ca;font-size:10px;line-height:1.6;overflow-wrap:anywhere}
 .scanner-diagnostic.is-blocked{border-color:#765e4c;background:#332d29;color:#e0c2a4}
 .scanner-diagnostic.is-scanning{border-color:#456b68;background:#253633;color:#b3d2c8}
+
+.regime-diagnostics-panel{margin:0 0 18px;padding:0 16px 14px}
+.regime-diagnostics-panel .panel-header{padding:15px 0 12px}
+.regime-diagnostic-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.regime-metric{min-width:0;padding:12px;border:1px solid #354653;border-radius:7px;background:#1c2933}
+.regime-metric span{display:block;color:#91a2af;font:8px var(--mono);letter-spacing:.07em}
+.regime-metric b{display:block;margin-top:7px;color:#e0e7ec;font:600 13px var(--mono);overflow-wrap:anywhere}
+.regime-blockers{display:flex;flex-direction:column;gap:7px;margin-top:12px;padding:11px 12px;border:1px solid #5b503d;border-radius:7px;background:#2b2923}
+.regime-blockers span{color:#c7ae83;font:8px var(--mono);letter-spacing:.09em}
+.regime-blockers b{color:#e1d5bf;font-size:10px;line-height:1.6;font-weight:500}
+.regime-diagnostic-foot{margin-top:10px;color:#7f919f;font:8px var(--mono);letter-spacing:.04em}
+@media(max-width:900px){.regime-diagnostic-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
