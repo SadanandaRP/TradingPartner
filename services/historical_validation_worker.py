@@ -116,10 +116,22 @@ def _run():
                     replay_symbol=info.get("symbol"), replay_symbols_completed=done,
                     replay_symbols_total=total, replay_bars_evaluated=info.get("bars_evaluated", 0))
 
-        replay = generate_point_in_time_signals(
+        # One score-70 pass supplies the baseline (75) and sensitivity (70/75/80).
+        # This avoids repeating the expensive prefix replay four times.
+        replay_at_70 = generate_point_in_time_signals(
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
-            progress_callback=replay_progress
+            minimum_score=70, progress_callback=replay_progress
         )
+        baseline_signals = [
+            row for row in replay_at_70["signals"]
+            if Decimal(str(row.get("score", 0))) >= Decimal("75")
+        ]
+        replay = {
+            **replay_at_70,
+            "signals": baseline_signals,
+            "diagnostics": {**replay_at_70["diagnostics"], "signals": len(baseline_signals),
+                            "sensitivity_replay_passes": 1},
+        }
         _update(stage="TRADE_SIMULATION", progress=86,
                 detail="Simulating next-bar entries, costs, stop/target and EOD exits")
         backtest = simulate_trades(
@@ -143,7 +155,7 @@ def _run():
 
         sensitivity = parameter_sensitivity(
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
-            progress_callback=sensitivity_progress
+            progress_callback=sensitivity_progress, replay_at_70=replay_at_70
         )
         paper_compare = compare_paper_to_backtest(positions(), backtest.get("trades", []))
         result = {
