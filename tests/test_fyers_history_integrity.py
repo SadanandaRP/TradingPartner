@@ -163,3 +163,26 @@ def test_strategy_history_uses_short_wait_for_intraday_and_long_wait_for_daily(m
     history.fetch_strategy_history("NSE:RELIANCE-EQ", "15", 30)
     history.fetch_strategy_history("NSE:RELIANCE-EQ", "D", 35)
     assert [call["budget_wait_seconds"] for call in calls] == [1.5, 1.5, 1.5]
+
+
+def test_strategy_history_uses_latest_completed_5m_socket_bar_through_scanner_freshness_window(monkeypatch):
+    from datetime import timezone
+    from services import fyers_data_socket as socket
+    now = datetime(2026, 12, 7, 13, 46, 59, tzinfo=IST)
+    previous = int(datetime(2026, 12, 4, 9, 15, tzinfo=IST).timestamp())
+    current = int(datetime(2026, 12, 7, 13, 40, tzinfo=IST).timestamp())
+    historical = [{"timestamp": previous, "open": "100", "high": "102",
+                   "low": "99", "close": "101", "volume": "1000"}]
+    live_bar = {"timestamp": current, "open": 110, "high": 112, "low": 109,
+                "close": 111, "volume": 500, "complete": True,
+                "volume_baseline_valid": True, "ticks": 3}
+    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: historical)
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": False
+    })
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [live_bar])
+    rows = history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 20, now=now)
+    assert rows[-1]["timestamp"] == current
+    assert rows[-1]["close"] == "111"
+    # At 13:46:59 the 13:40–13:45 completed bar is 119s old:
+    # valid under the existing 360s scanner gate, not the old 60s overlay gate.
