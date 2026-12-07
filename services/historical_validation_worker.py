@@ -115,8 +115,9 @@ def _run():
             "research_warning": (
                 "This is a research approximation, not a reproduction of live eligibility. "
                 "Historical spread/depth, intraday breadth, VIX, production regime hysteresis, "
-                "and historical portfolio observations are not reconstructed. No live or paper "
-                "orders are created by this workflow."
+                "and historical portfolio observations are not reconstructed. Historical fill slippage "
+                "is set to ₹0/share because historical bid/ask data is unavailable, so fills may be optimistic. "
+                "No live or paper orders are created by this workflow."
             ),
         }
         trades = backtest.get("trades", [])
