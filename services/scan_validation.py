@@ -245,3 +245,18 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size):
         return {"status": "FAIL", "valid": False, "checks": checks,
                 "failure_reason": str(exc) or "DECISION_VALIDATION_FAILED",
                 "method": "INDEPENDENT_TRIGGER_SCORE_AND_RISK_ARITHMETIC"}
+
+
+def verify_decision_replay(original, replay):
+    """Check that the setup engine reproduces the same decision from identical inputs.
+
+    This is a deterministic consistency check, not a second independent strategy.
+    SIGNALs must additionally pass validate_setup_decision's independent math checks.
+    """
+    keys = ("status", "reason", "side", "score", "module_scores",
+            "setup_diagnostics", "setup_window", "entry_reference", "stop_loss",
+            "target_price", "one_r", "runway_r")
+    differences = [key for key in keys if (original or {}).get(key) != (replay or {}).get(key)]
+    return {"status": "FAIL" if differences else "PASS", "valid": not differences,
+            "mismatched_fields": differences,
+            "method": "DETERMINISTIC_DECISION_REPLAY"}
