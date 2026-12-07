@@ -42,6 +42,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
         if list(indexed)!=sorted(indexed):
             raise ValueError(f"Candles must be chronological for {symbol}")
         indexes[symbol]=indexed
+    rejection_counts=defaultdict(int)
+
+    def reject(signal, reason, **details):
+        row={"symbol":signal.get("symbol"),
+             "signal_timestamp":signal.get("_signal_timestamp", signal.get("timestamp")),
+             "reason":reason}
+        row.update(details)
+        rejected_signals.append(row)
+        rejection_counts[reason]+=1
+
     by_time=defaultdict(list)
     for signal in signals:
         if signal.get("status")!="SIGNAL":continue
@@ -59,16 +69,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=
     timeline=sorted(timeline_set)
     open_trades=[];closed=[];unresolved_overnight=[]
     entered_signals=0
-    rejection_counts=defaultdict(int)
-
-    def reject(signal, reason, **details):
-        row={"symbol":signal.get("symbol"),
-             "signal_timestamp":signal.get("_signal_timestamp", signal.get("timestamp")),
-             "reason":reason}
-        row.update(details)
-        rejected_signals.append(row)
-        rejection_counts[reason]+=1
-
     daily_losses=defaultdict(int);daily_net=defaultdict(lambda:Decimal(0))
     daily_start_equity={};traded_symbols=defaultdict(set);equity_curve=[]
     for ts in timeline:
