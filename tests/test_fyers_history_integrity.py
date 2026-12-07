@@ -78,4 +78,16 @@ def test_intraday_history_waits_for_shared_rest_slot(monkeypatch):
     monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: calls.append(kwargs))
     history._CACHE.clear()
     history.fetch_history("NSE:WAITFORBUDGET-EQ", "5", 1, end_date=date(2026, 12, 4))
-    assert calls == [{"max_wait_seconds": 65.0}]
+    assert calls == [{"max_wait_seconds": 1.5}]
+
+
+def test_strategy_history_uses_quota_aware_wait(monkeypatch):
+    calls = []
+    monkeypatch.setattr(history, "fetch_history",
+                        lambda *args, **kwargs: calls.append(kwargs) or [])
+    import services.fyers_data_socket as socket
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": False, "recovery_required": False, "reconnect_gap_detected": False
+    })
+    history.fetch_strategy_history("NSE:WAITSTRATEGY-EQ", "5", 20)
+    assert calls == [{"use_cache": True, "budget_wait_seconds": 65.0}]
