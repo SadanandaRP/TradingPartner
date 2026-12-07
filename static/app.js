@@ -307,6 +307,14 @@ async function pollSocketQuotes(){
  }finally{state.socketBusy=false;}
 }
 
+function normalizeMarketSymbol(value){
+ return String(value||'').toUpperCase().trim().replace(/^NSE:/,'').replace(/-EQ$/,'').replace(/[^A-Z0-9]/g,'');
+}
+function sameMarketSymbol(a,b){
+ const left=new Set([a?.symbol,a?.fyers_symbol,a?.display_symbol,a?.name].map(normalizeMarketSymbol).filter(Boolean));
+ const right=[b?.symbol,b?.fyers_symbol,b?.display_symbol,b?.name].map(normalizeMarketSymbol).filter(Boolean);
+ return right.some(value=>left.has(value));
+}
 async function pollDepthChecks(){
  if(state.page!=='markets'||document.hidden||state.depthBusy)return;
  state.depthBusy=true;
@@ -314,7 +322,7 @@ async function pollDepthChecks(){
   const payload=await api('/api/quotes/depth/next',{},12000);
   const item=payload?.item;
   if(item){
-   const index=state.quotes.findIndex(q=>(q.fyers_symbol||q.symbol)===(item.fyers_symbol||item.symbol));
+   const index=state.quotes.findIndex(q=>sameMarketSymbol(q,item));
    if(index>=0){
     const previous=state.quotes[index];
     state.quotes[index]={
@@ -325,13 +333,17 @@ async function pollDepthChecks(){
      socket_age_seconds:previous.socket_age_seconds,
      entry_eligible:false,market_data_entry_eligible:false
     };
+    if(state.dashboard)state.dashboard.quotes=state.quotes;
+    renderQuotes(state.quotes);
+    const stamp=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
+    set('last-updated','DEPTH CHECK · '+String(item.symbol||item.fyers_symbol||'SYMBOL')+' · '+String(item.depth_status||payload.status)+' · '+stamp+' IST');
+   }else{
+    set('last-updated','DEPTH SYMBOL NOT MATCHED · '+String(item.symbol||item.fyers_symbol||'UNKNOWN'));
    }
-   if(state.dashboard)state.dashboard.quotes=state.quotes;
-   renderQuotes(state.quotes);
-   const stamp=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
-   set('last-updated','DEPTH CHECK · '+String(item.symbol||'SYMBOL')+' · '+String(item.depth_status||payload.status)+' · '+stamp+' IST');
   }else if(payload?.status==='THROTTLED'){
    // Another tab or request used the shared server-side slot; the next cycle will retry.
+  }else if(payload?.status==='UNAVAILABLE'){
+   set('last-updated','DEPTH CHECK UNAVAILABLE');
   }
  }catch(error){
   set('last-updated','DEPTH CHECK UNAVAILABLE');
