@@ -73,3 +73,23 @@ def test_parameter_sensitivity_keeps_production_baseline_explicit():
     )
     assert result["baseline_threshold"] == "75"
     assert set(result["thresholds"]) == {"70", "75", "80"}
+
+
+def test_future_candle_does_not_change_prior_historical_decisions():
+    candles = _intraday()
+    daily = _daily()
+    index_daily = _daily(-5)
+    before = generate_point_in_time_signals(
+        {"TCS": candles}, {"TCS": daily}, {"TCS": ".05"}, index_daily
+    )
+    future = {
+        "timestamp": int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp()),
+        "open": "220", "high": "221", "low": "219", "close": "220.5",
+        "volume": "1000",
+    }
+    after = generate_point_in_time_signals(
+        {"TCS": candles + [future]}, {"TCS": daily}, {"TCS": ".05"}, index_daily
+    )
+    assert before["signals"] == [
+        row for row in after["signals"] if row["timestamp"] <= candles[-1]["timestamp"]
+    ]
