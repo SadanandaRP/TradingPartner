@@ -628,7 +628,10 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[d
                 "snapshot_received_at": item.get("received_at"),
                 "snapshot_age_seconds": check["snapshot_age_seconds"],
                 "quote_fresh": check["quote_fresh"], "quote_valid": check["quote_valid"],
-                "breadth_valid": True,
+                # quote_snapshot() has already enforced a <=15s receive age.
+                # Breadth uses the freshness of the received LTP update, while
+                # trade-time freshness remains separately visible for entries.
+                "breadth_valid": True, "breadth_fresh": True,
                 "entry_eligible": False, "depth_valid": False, "depth_fresh": False,
                 "depth_source": None, "source": "FYERS_DATA_SOCKET",
                 "quality_reasons": check["quality_reasons"],
