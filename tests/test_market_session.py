@@ -67,3 +67,31 @@ def test_unverified_ntp_clock_blocks_entry_window_even_when_market_is_open(monke
     assert result["market_open"] is True
     assert result["clock_verified"] is False
     assert result["entry_window_allowed_by_clock"] is False
+
+
+@pytest.mark.parametrize("hour,minute,expected", [
+    (9, 44, False),
+    (9, 45, True),
+    (13, 0, True),
+    (13, 5, True),
+    (14, 44, True),
+    (14, 45, False),
+])
+def test_continuous_entry_window_uses_24_hour_ist_boundaries(monkeypatch, hour, minute, expected):
+    monkeypatch.setattr("services.market_session.load_nse_holidays", lambda: {
+        "available": True, "reason": None, "holidays": set(), "path": "calendar.json"
+    })
+    result = market_session_status(_moment(2026, 12, 7, hour, minute))
+    assert result["timezone"] == "Asia/Kolkata"
+    assert result["local_time"].startswith(f"2026-12-07T{hour:02d}:{minute:02d}:")
+    assert result["entry_window_allowed_by_clock"] is expected
+
+
+def test_utc_timestamp_is_converted_to_ist_before_entry_window_comparison(monkeypatch):
+    monkeypatch.setattr("services.market_session.load_nse_holidays", lambda: {
+        "available": True, "reason": None, "holidays": set(), "path": "calendar.json"
+    })
+    # 07:35 UTC is 13:05 IST.
+    result = market_session_status(datetime(2026, 12, 7, 7, 35, tzinfo=timezone.utc))
+    assert result["local_time"].startswith("2026-12-07T13:05:")
+    assert result["entry_window_allowed_by_clock"] is True
