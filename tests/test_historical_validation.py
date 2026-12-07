@@ -14,11 +14,11 @@ def _daily(symbol_shift=0):
     i = 0
     while i < 70:
         if day.weekday() < 5:
-            close = 100 + symbol_shift + i * .1
+            close = 120 + symbol_shift + i * .01
             rows.append({
                 "timestamp": int(day.timestamp()),
                 "open": str(close - .2), "high": str(close + 1),
-                "low": str(close - 1), "close": str(close), "volume": "100000",
+                "low": str(close - 1), "close": str(close), "volume": "1000000",
             })
             i += 1
         day += timedelta(days=1)
@@ -52,6 +52,7 @@ def test_point_in_time_replay_only_returns_timestamped_research_signals():
     assert result["method"] == "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
+    assert result["diagnostics"]["bars_evaluated"] > 0
     assert all(row["timestamp"] <= _intraday()[-1]["timestamp"] for row in result["signals"])
 
 
