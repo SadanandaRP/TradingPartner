@@ -323,7 +323,7 @@ function renderMissedAudit(v){
  const coverage=[...results.map(x=>'<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.session_bars??0)+'</td><td>'+esc(x.bars_evaluated??0)+'</td><td>'+esc(x.potential_setup_count??0)+'</td><td><span class="depth-pill good">REPLAYED</span></td><td>Completed candles only</td></tr>')];
  for(const x of failures)coverage.push('<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td>—</td><td>—</td><td>—</td><td><span class="depth-pill warn">UNAVAILABLE</span></td><td>'+esc(x.reason||'Data unavailable')+'</td></tr>');
  const cov=$('missed-audit-coverage');if(cov)cov.innerHTML=coverage.join('')||'<tr><td colspan="6" class="empty-cell">No instrument results yet.</td></tr>';
- set('missed-audit-foot','Audit completed '+(v?.completed_at?time(v.completed_at):'—')+' · Historical regime, breadth, spread/depth, ranking and portfolio risk are not reconstructed. Potential patterns are not confirmed missed paper trades. No execution authority.');
+ set('missed-audit-foot','Audit completed '+(v?.completed_at?time(v.completed_at):'—')+' · Historical regime, breadth, spread/depth, ranking and portfolio risk are not reconstructed. Potential patterns are not confirmed missed paper trades. Journal persisted: '+(v?.journal_persisted?'YES':'NO')+'. No execution authority.');
 }
 async function refreshMissedAudit(){
  try{renderMissedAudit(await api('/api/strategy/scan/missed-audit/status',{},10000));}
