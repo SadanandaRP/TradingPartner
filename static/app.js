@@ -291,9 +291,38 @@ function renderScanner(s){
 }
 
 function renderScanProgress(p){
- const stage=$("scan-progress-stage"),detail=$("scan-progress-detail"),badge=$("scan-progress-state"),elapsed=$("scan-progress-elapsed"),fill=$("scan-progress-fill");if(!stage||!detail||!badge||!elapsed||!fill)return;
- p=p||{};const k=String(p.stage||"IDLE").toUpperCase();const names={IDLE:"Waiting for scan",STARTING:"Starting scanner",RUNNING:"Running strategy pipeline",COMPLETE:"Scan complete",ERROR:"Scan error"};stage.textContent=names[k]||k;detail.textContent=p.detail||"No progress detail available.";badge.textContent=k;
- const start=p.started_at?Date.parse(p.started_at):NaN;elapsed.textContent=Number.isFinite(start)&&k==="RUNNING"?"Elapsed "+Math.max(0,Math.floor((Date.now()-start)/1000))+"s":k==="COMPLETE"?"Completed":"Elapsed —";fill.style.width=k==="COMPLETE"?"100%":"0%";fill.classList.toggle("is-active",k==="RUNNING"||k==="STARTING");
+ const stage=$("scan-progress-stage"),detail=$("scan-progress-detail"),badge=$("scan-progress-state"),elapsed=$("scan-progress-elapsed"),fill=$("scan-progress-fill");
+ if(!stage||!detail||!badge||!elapsed||!fill)return;
+ p=p||{};
+ const k=String(p.stage||"IDLE").toUpperCase();
+ const stages=[
+  ["STARTING","Initializing scan"],
+  ["INDEX_CONTEXT","NIFTY market context"],
+  ["VIX_CONTEXT","India VIX validation"],
+  ["LIVE_BREADTH","Live market breadth"],
+  ["INDEX_DAILY","Previous-session index data"],
+  ["DAILY_HISTORY","Stock daily history"],
+  ["MARKET_REGIME","Market regime calculation"],
+  ["CANDIDATE_RANKING","Candidate ranking and setup checks"]
+ ];
+ const index=stages.findIndex(item=>item[0]===k);
+ const terminal=k==="COMPLETE"||k==="ERROR";
+ const active=!terminal&&k!=="IDLE";
+ const label=stages[index]?.[1]||({RUNNING:"Initializing strategy pipeline",COMPLETE:"Scan complete",ERROR:"Scan error",IDLE:"Waiting for scan"}[k]||k.replaceAll("_"," "));
+ stage.textContent=label;
+ detail.textContent=p.detail||"Waiting for the next scanner update.";
+ badge.textContent=active?(index>=0?"STEP "+(index+1)+"/"+stages.length:"RUNNING"):k;
+ const startAt=p.started_at?Date.parse(p.started_at):NaN;
+ elapsed.textContent=Number.isFinite(startAt)&&active
+  ?"Elapsed "+Math.max(0,Math.floor((Date.now()-startAt)/1000))+"s"
+  :k==="COMPLETE"?"Completed":k==="ERROR"?"Stopped":"Elapsed —";
+ // This is stage progress, not a fabricated time-based completion estimate.
+ const percent=k==="COMPLETE"?100:k==="ERROR"?0:k==="IDLE"?0:
+  index>=0?Math.round(((index+1)/stages.length)*90):4;
+ fill.style.width=percent+"%";
+ fill.classList.toggle("is-active",active);
+ fill.classList.toggle("is-complete",k==="COMPLETE");
+ fill.classList.toggle("is-error",k==="ERROR");
 }
 function renderRegimeDiagnostics(r){
  const grid=$('regime-diagnostic-grid'),status=$('regime-diagnostic-status'),blockers=$('regime-blockers');
