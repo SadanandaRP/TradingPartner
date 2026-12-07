@@ -83,12 +83,6 @@ def _market_context(today):
 
 def _daily_metrics(symbol: str, today):
     completed = _completed_daily(symbol, today)
-    completed = []
-    for row in candles:
-        stamp = datetime.fromtimestamp(float(row["timestamp"]), _IST).date()
-        if stamp < today:
-            completed.append(row)
-    completed.sort(key=lambda x: x["timestamp"])
     if len(completed) < 21:
         raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
     closes = [float(x["close"]) for x in completed]
