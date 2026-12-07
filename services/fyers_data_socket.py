@@ -231,76 +231,44 @@ def snapshot():
 
 
 def _recover_history_after_connect():
-    """Backfill candle history once after connect/reconnect before trusting local bars."""
-    if not _recovery_lock.acquire(blocking=False):
-        return
-    try:
-        from services.fyers_history import fetch_history
-        today = datetime.now(_IST).date()
-        now_epoch = time.time()
-        for symbol in _SYMBOLS:
-            if _recovery_cancel.is_set():
-                return
-            resolutions = ("5",) if symbol == "NSE:INDIAVIX-INDEX" else ("5", "15")
-            for resolution in resolutions:
-                if _recovery_cancel.is_set():
-                    return
-                rows = fetch_history(symbol, resolution, 20 if resolution == "5" else 30, use_cache=False)
-                minutes = int(resolution)
-                interval = minutes * 60
-                key = (symbol, minutes)
-                with _LOCK:
-                    current = _candles.setdefault(key, {})
-                    for row in rows:
-                        stamp = int(row["timestamp"])
-                        if stamp in current and current[stamp].get("ticks", 0) > 0:
-                            continue
-                        complete = stamp + interval <= now_epoch
-                        local_day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date()
-                        current[stamp] = {
-                            "timestamp": stamp, "open": float(row["open"]),
-                            "high": float(row["high"]), "low": float(row["low"]),
-                            "close": float(row["close"]), "volume": float(row["volume"]),
-                            "ticks": 0, "complete": complete,
-                            "contiguous_from_previous": True,
-                            "volume_baseline_valid": complete,
-                            "volume_source": "FYERS_HISTORY_BACKFILL",
-                        }
-                    if len(current) > 1200:
-                        for old in sorted(current)[:-1000]:
-                            current.pop(old, None)
-        # The active bar at the point of recovery cannot be trusted for volume:
-        # its missing interval must not be guessed. New bars become valid after
-        # the cumulative-volume baseline is established by the first live tick.
-        with _LOCK:
-            if not _state.get("connected") or _recovery_cancel.is_set():
-                return
-            for symbol, quote in _quotes.items():
-                received = quote.get("received_at", 0)
-                traded_at = quote.get("last_trade_timestamp")
-                traded_day = (datetime.fromtimestamp(traded_at, timezone.utc).astimezone(_IST).date()
-                              if traded_at else None)
-                if 0 <= time.time() - received <= 15 and traded_day == today:
-                    _last_day_volume[symbol] = int(quote.get("volume") or 0)
-                    _last_volume_date[symbol] = today.isoformat()
-            for (symbol, minutes), rows in _candles.items():
-                for stamp, bar in rows.items():
-                    local_day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date()
-                    if local_day == today and stamp + minutes * 60 > now_epoch:
-                        bar["volume_baseline_valid"] = False
-            _state.update(status="CONNECTED", connected=True, recovery_required=False,
-                          reconnect_gap_detected=False, last_error=None,
-                          history_backfill_completed_at=datetime.now(timezone.utc).isoformat())
-    except Exception as exc:
-        if not _recovery_cancel.is_set():
-            with _LOCK:
-                still_connected = bool(_state.get("connected"))
-                _state.update(status="DEGRADED" if still_connected else "DISCONNECTED",
-                              recovery_required=True, last_error=type(exc).__name__)
-            _logger.warning("FYERS candle backfill did not complete (%s).", type(exc).__name__)
-    finally:
-        _recovery_lock.release()
+    """Finish transport recovery without a bulk historical REST fan-out.
 
+    Historical candles are fetched on demand by the strategy history adapter.
+    Backfilling 5m/15m history for the entire 28-symbol universe here required
+    50+ REST calls, exceeding the shared 12/minute budget and leaving the
+    WebSocket permanently DEGRADED. The socket is usable once the transport is
+    connected; per-symbol freshness and candle continuity remain independent
+    gates. No missing bars are synthesized.
+    """
+    if _recovery_cancel.is_set():
+        return
+    today = datetime.now(_IST).date()
+    now_epoch = time.time()
+    with _LOCK:
+        if not _state.get("connected") or _recovery_cancel.is_set():
+            return
+        for symbol, quote in _quotes.items():
+            received = quote.get("received_at", 0)
+            traded_at = quote.get("last_trade_timestamp")
+            traded_day = (datetime.fromtimestamp(traded_at, timezone.utc).astimezone(_IST).date()
+                          if traded_at else None)
+            if 0 <= now_epoch - received <= 15 and traded_day == today:
+                _last_day_volume[symbol] = int(quote.get("volume") or 0)
+                _last_volume_date[symbol] = today.isoformat()
+        # Do not trust an in-progress bar across a reconnect. Subsequent bars
+        # become eligible only after a new live volume baseline is observed.
+        for (symbol, minutes), rows in _candles.items():
+            for stamp, bar in rows.items():
+                local_day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date()
+                if local_day == today and stamp + minutes * 60 > now_epoch:
+                    bar["volume_baseline_valid"] = False
+        _state.update(
+            status="CONNECTED",
+            connected=True,
+            recovery_required=False,
+            last_error=None,
+            socket_recovery_completed_at=datetime.now(timezone.utc).isoformat(),
+        )
 
 def _on_message(message):
     try:
