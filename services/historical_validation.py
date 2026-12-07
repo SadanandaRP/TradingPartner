@@ -154,9 +154,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
             "limitations": [
-                "Historical bid/ask, L2 depth, spread and executable liquidity are unavailable; a conservative 0.08% spread ceiling is assumed for scoring.",
-                "Historical live breadth, India VIX intraday regime, production regime hysteresis and portfolio risk observations are not reconstructed.",
-                "Relative strength uses completed daily data available before the session; missing relative strength receives a neutral 50 score.",
+                "Historical bid/ask, L2 depth and executable liquidity are unavailable; the 0.08% maximum spread is used as a conservative score input, not as an observed spread.",
+                "Historical live breadth, India VIX intraday regime, production regime hysteresis and historical portfolio risk observations are not reconstructed.",
+                "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL filters are evaluated point-in-time, but sector-cap ranking is not replayed as a synchronized cross-sectional rank at every historical bar.",
+                "The replay uses the 75-point baseline threshold; production's weak-regime adaptive 82-point threshold is not historically reconstructed.",
                 "The daily regime label is a simple 20-session NIFTY proxy, not the production intraday regime filter.",
             ],
             "entry_authorized": False, "live_orders_enabled": False}
