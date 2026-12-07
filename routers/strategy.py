@@ -15,7 +15,7 @@ from services.regime_guard import confirm_regime
 from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date, normalize_epoch_seconds
 from core.database import connect
 from recovery.kill_switch import entries_blocked
-from services.scan_validation import validate_candles, verify_indicators, validate_setup_decision
+from services.scan_validation import validate_candles, verify_indicators, validate_setup_decision, verify_decision_replay
 
 router=APIRouter()
 
@@ -396,7 +396,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
               "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
               "tick_size":str(master["tick_sizes"][symbol]),
               "validation":{"status":"PASS","daily_candles":"PASS","intraday_candles":"PASS",
-                "indicators":indicator_validation,"decision":decision_validation}})
+                "indicators":indicator_validation,"decision_replay":replay_validation,"decision":decision_validation}})
             results.append(result)
         except (MarketDataUnavailable,ValueError) as exc:
             results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
