@@ -190,6 +190,11 @@ def _parse_fyers_json_master(raw: bytes, *, session_date: str) -> dict:
         raise ValueError("FYERS instrument master is not valid UTF-8 JSON.") from exc
     if not isinstance(payload, dict) or len(payload) < 500:
         raise ValueError("FYERS NSE-CM master is incomplete (fewer than 500 records).")
+    if not any(
+        isinstance(row, dict) and str(row.get("lastUpdate") or "").strip() == session_date
+        for row in payload.values()
+    ):
+        raise ValueError("FYERS NSE-CM master has no records updated for the current session date.")
 
     active = {}
     for key, row in payload.items():
@@ -206,9 +211,6 @@ def _parse_fyers_json_master(raw: bytes, *, session_date: str) -> dict:
             continue
         ticker = str(row.get("symTicker") or key).strip().upper()
         if not ticker.startswith("NSE:"):
-            continue
-        updated = str(row.get("lastUpdate") or "").strip()
-        if updated != session_date:
             continue
         tick = parse_canonical_decimal(str(row.get("tickSize") or ""))
         if tick <= 0:
