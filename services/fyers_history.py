@@ -206,7 +206,13 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     latest = session_bars[-1]
     bar_end = latest["timestamp"] + minutes * 60
     age = moment.timestamp() - bar_end
-    max_age = 60 if minutes == 5 else 120
+    # Keep the socket-overlay acceptance window aligned with the scanner's
+    # completed-bar freshness gate. A completed 5m candle remains the latest
+    # valid bar until the next 5m candle closes; rejecting it after 60s caused
+    # the adapter to fall back to an 8-hour REST cache for most of that period.
+    # This does not relax the scanner gate: the scanner independently rejects
+    # 5m bars older than 360s and execution still requires fresh quotes/depth.
+    max_age = 360 if minutes == 5 else 960
     if age < 0 or age > max_age:
         return cached_history
     normalized = [
