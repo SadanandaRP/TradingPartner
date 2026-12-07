@@ -15,7 +15,7 @@ from services.regime_guard import confirm_regime
 from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date, normalize_epoch_seconds
 from core.database import connect
 from recovery.kill_switch import entries_blocked
-from services.scan_validation import validate_candles, verify_indicators
+from services.scan_validation import validate_candles, verify_indicators, validate_setup_decision
 
 router=APIRouter()
 
@@ -170,7 +170,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[]
     daily_history_failures=[]
-    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"indicator_checked":0,"indicator_failed":0}
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0}
     validation_failures=[]
     for symbol_index, symbol in enumerate(requested, start=1):
         progress("DAILY_HISTORY", f"Loading daily history {symbol_index}/{len(requested)} · {symbol}. Validated session cache is reused when available.")
@@ -326,7 +326,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             day_range=max(float(x["high"]) for x in today)-min(float(x["low"]) for x in today)
             ctx["obstacles"].extend([max(float(x["high"]) for x in today),min(float(x["low"]) for x in today)])
             minimum_score=82 if regime["regime"] in {"WEAK_BULLISH","WEAK_BEARISH"} else 75
-            indicator_validation=verify_indicators(m5,m15,None)
+            indicator_validation=verify_indicators(m5,m15)
             validation_counts["indicator_checked"]+=1
             if not indicator_validation["valid"]:
                 validation_counts["indicator_failed"]+=1
@@ -338,7 +338,16 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
               relative_strength=str(ctx["relative_strength"]),liquidity=str(ctx["liquidity"]),
               minimum_score=minimum_score,session_candles=today,time_of_day_rvol=ctx["tod_rvol"],
               day_open=today[0]["open"],spread_pct=str(ctx["quote"]["spread_pct"]))
+            decision_validation=validate_setup_decision(result,m5,
+                minimum_score=minimum_score,tick_size=master["tick_sizes"][symbol])
             if result.get("status")=="SIGNAL":
+                validation_counts["decision_checked"]+=1
+                if not decision_validation["valid"]:
+                    validation_counts["decision_failed"]+=1
+                    validation_failures.append({"symbol":symbol,"stage":"SIGNAL_DECISION","details":decision_validation})
+                    results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_SIGNAL_DECISION_VALIDATION_FAILED",
+                        "validation":decision_validation})
+                    continue
                 trigger_close=epoch_datetime(result["trigger_bar_timestamp"])+timedelta(minutes=5)
                 trigger_window_open = session_policy(trigger_close)["new_entries_allowed_by_clock"]
                 if not trigger_window_open or execution_blockers:
@@ -370,13 +379,14 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
               "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
               "tick_size":str(master["tick_sizes"][symbol]),
               "validation":{"status":"PASS","daily_candles":"PASS","intraday_candles":"PASS",
-                "indicators":indicator_validation}})
+                "indicators":indicator_validation,"decision":decision_validation}})
             results.append(result)
         except (MarketDataUnavailable,ValueError) as exc:
             results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
-    validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["intraday_failed"]+validation_counts["indicator_failed"]
-    scan_validation={"status":"PASS" if validation_failed==0 else "DEGRADED",
+    validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]
+    validation_failed=validation_counts["daily_failed"]+validation_counts["intraday_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]
+    validation_status=("NOT_RUN" if validation_counts["indicator_checked"]==0 else "PASS" if validation_failed==0 else "DEGRADED")
+    scan_validation={"status":validation_status,
       "counts":validation_counts,"failure_count":len(validation_failures),
       "failure_samples":validation_failures[:10],"checks_performed":validation_total,
       "method":"OHLCV_TIMESTAMP_AND_INDEPENDENT_INDICATOR_REFERENCE",
