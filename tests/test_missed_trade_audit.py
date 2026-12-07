@@ -70,3 +70,18 @@ def test_replay_records_rejection_reasons_for_each_evaluated_bar(monkeypatch):
         now=datetime(2026, 12, 7, 9, 42, tzinfo=IST))
     assert result["bars_evaluated"] == 1
     assert result["decision_reasons"] == {"ADX_BELOW_18": 1}
+
+
+
+def test_replay_does_not_substitute_previous_session_when_current_session_is_missing():
+    day = datetime(2026, 12, 7, 10, 0, tzinfo=IST)
+    previous = datetime(2026, 12, 4, 10, 0, tzinfo=IST)
+    daily = [_candle(datetime(2026, 11, 2, 15, 30, tzinfo=IST) + timedelta(days=i), 90 + i)
+             for i in range(25)]
+    old_session = [_candle(previous + timedelta(minutes=5 * i), 100) for i in range(45)]
+    try:
+        audit.replay_symbol("TCS", daily, old_session, tick_size="0.05", now=day)
+    except ValueError as exc:
+        assert "NO_CURRENT_SESSION_5M_CANDLES" in str(exc)
+    else:
+        raise AssertionError("Audit must not label a prior session as today's missed trades")
