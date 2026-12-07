@@ -83,6 +83,17 @@ function renderDashboard(d){
 }
 function renderQuotes(rows){
  const list=Array.isArray(rows)?rows:[];
+ const now=Date.now();
+ // A depth snapshot is only fresh for the same 15-second window used by
+ // backend entry validation. Age it out in the UI even between REST checks.
+ list.forEach(q=>{
+  if(q?.depth_valid===true&&q.depth_checked_at){
+   const checkedAt=Date.parse(q.depth_checked_at);
+   if(!Number.isFinite(checkedAt)||now-checkedAt>15000){
+    q.depth_fresh=false;q.depth_status='STALE';q.entry_eligible=false;
+   }
+  }
+ });
  const depthLabel=q=>{
   const status=String(q?.depth_status||'').toUpperCase();
   if(status==='NOT_CHECKED')return 'PENDING CHECK';
@@ -100,6 +111,7 @@ function renderQuotes(rows){
  const depthReason=q=>{
   const status=String(q?.depth_status||'').toUpperCase();
   if(status==='NOT_CHECKED')return 'Waiting for the rotating FYERS depth check. The scheduler checks one symbol about every 7 seconds while this page is open.';
+  if(status==='STALE')return 'The last FYERS depth snapshot is older than 15 seconds. It is displayed as stale and cannot authorize an entry.';
   return q?.depth_error||((q?.quality_reasons||[]).concat(q?.entry_rejection_reasons||[]).join(', '))||'Depth is not validated; this row cannot authorize an entry.';
  };
  const row=q=>{
@@ -112,7 +124,7 @@ function renderQuotes(rows){
  const parsed=list.map(row);
  const overview=parsed.slice(0,7).map(x=>'<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td><span class="depth-pill '+depthTone(x.q)+'" title="'+esc(depthReason(x.q))+'">'+esc(x.quality)+'</span></td></tr>').join('');
  $('overview-quotes').innerHTML=overview||'<tr><td colspan="4" class="empty-cell">No quote data returned. Connect FYERS or check the market feed.</td></tr>';
- $('market-table').innerHTML=parsed.map(x=>{const q=x.q,hasDepth=q.depth_valid===true,hasTwoSidedDepth=hasDepth&&num(q.bid)!==null&&num(q.bid)>0&&num(q.ask)!==null&&num(q.ask)>0;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span><span class="table-sub">'+(q.socket_live?'LIVE SOCKET · '+esc(q.socket_age_seconds)+'s':q.socket_seen?'LAST SOCKET TICK · '+esc(q.socket_age_seconds)+'s':'WAITING FOR SOCKET TICK')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(hasDepth?q.bid:null))+'</td><td class="mono">'+esc(money(hasDepth?q.ask:null))+'</td><td class="mono">'+esc(pct(hasTwoSidedDepth?q.spread_pct:null))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>';
+ $('market-table').innerHTML=parsed.map(x=>{const q=x.q,hasDepth=q.depth_valid===true&&q.depth_fresh===true,hasTwoSidedDepth=hasDepth&&num(q.bid)!==null&&num(q.bid)>0&&num(q.ask)!==null&&num(q.ask)>0;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span><span class="table-sub">'+(q.socket_live?'LIVE SOCKET · '+esc(q.socket_age_seconds)+'s':q.socket_seen?'LAST SOCKET TICK · '+esc(q.socket_age_seconds)+'s':'WAITING FOR SOCKET TICK')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(hasDepth?q.bid:null))+'</td><td class="mono">'+esc(money(hasDepth?q.ask:null))+'</td><td class="mono">'+esc(pct(hasTwoSidedDepth?q.spread_pct:null))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>';
  set('market-count',parsed.length+' instruments');set('quote-source','Source: '+first(state.dashboard,['market_intelligence_source'],'FYERS read-only feed'));
  const quality=state.dashboard?.data_quality||{};
  const total=Number(quality.symbols_expected??list.length)||0;
