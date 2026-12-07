@@ -43,7 +43,7 @@ def _fyers_master_payload(session_date):
 def test_instrument_master_auto_refreshes_from_official_fyers_json(tmp_path, monkeypatch):
     import json
     from datetime import datetime
-    from services.time_utils import IST
+    from core.time_utils import IST
     import services.scanner as scanner
     session_date = datetime.now(IST).date().isoformat()
     path = tmp_path / "fyers_master.json"
@@ -65,7 +65,7 @@ def test_instrument_master_auto_refreshes_from_official_fyers_json(tmp_path, mon
 def test_instrument_master_accepts_unchanged_records_with_older_last_update(tmp_path, monkeypatch):
     import json
     from datetime import datetime
-    from services.time_utils import IST
+    from core.time_utils import IST
     import services.scanner as scanner
     payload = _fyers_master_payload("2026-01-01")
     path = tmp_path / "fyers_master.json"
@@ -84,7 +84,7 @@ def test_instrument_master_accepts_unchanged_records_with_older_last_update(tmp_
 def test_instrument_master_rejects_missing_watchlist_symbol(tmp_path, monkeypatch):
     import json
     from datetime import datetime
-    from services.time_utils import IST
+    from core.time_utils import IST
     import services.scanner as scanner
     from services.market_data import WATCHLIST
     session_date = datetime.now(IST).date().isoformat()
