@@ -14,11 +14,11 @@ def _daily(symbol_shift=0):
     i = 0
     while i < 70:
         if day.weekday() < 5:
-            close = 120 + symbol_shift + i * .01
+            close = 220 + symbol_shift + i * .01
             rows.append({
                 "timestamp": int(day.timestamp()),
-                "open": str(close - .2), "high": str(close + 1),
-                "low": str(close - 1), "close": str(close), "volume": "1000000",
+                "open": str(close - .2), "high": str(close + 2),
+                "low": str(close - 2), "close": str(close), "volume": "1000000",
             })
             i += 1
         day += timedelta(days=1)
@@ -32,7 +32,7 @@ def _intraday():
     while sessions < 21:
         if day.weekday() < 5:
             for i in range(75):
-                close = 120 + (i % 8) * .05
+                close = 220 + (i % 8) * .05
                 rows.append({
                     "timestamp": int((day + timedelta(minutes=5 * i)).timestamp()),
                     "open": str(close - .03), "high": str(close + .25),
