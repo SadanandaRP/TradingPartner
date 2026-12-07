@@ -143,7 +143,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         "journal_integrity":{"status":"VALID" if journal_ok else "INVALID","passed":journal_ok,
             "reason":None if journal_ok else journal.get("reason","JOURNAL_CHAIN_INVALID")},
         "operating_phase":{"status":phase,"passed":phase=="PHASE_1_VALIDATION"},
-        "owner_experimental_mode":{"status":"ENABLED" if automatic_paper_mode else "DISABLED","passed":automatic_paper_mode,"reason":"Automatic paper execution is enabled; this remains an uncalibrated research experiment, not a production-readiness approval." if automatic_paper_mode else "AUTOMATIC_PAPER_MODE_MODE_NOT_REQUESTED"},
+        "automatic_paper_mode":{"status":"ENABLED" if automatic_paper_mode else "DISABLED","passed":automatic_paper_mode,"reason":"Automatic paper execution is enabled; this remains an uncalibrated research experiment, not a production-readiness approval." if automatic_paper_mode else "AUTOMATIC_PAPER_MODE_NOT_ENABLED"},
     }
     failures=[name for name,gate in gates.items() if not gate["passed"]]
     return {"authorized":not failures,"status":("AUTOMATIC_PAPER_EXPERIMENT" if automatic_paper_mode else "AUTHORIZED_PHASE_1_PAPER") if not failures else "BLOCKED",
