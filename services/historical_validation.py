@@ -266,7 +266,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         backtest = simulate_trades(
             candles_by_symbol, replay["signals"], starting_equity="5000",
             risk_pct=".10", max_slots=4, max_daily_losses=3,
-            daily_loss_limit_pct="1.5", fee_rate=".0005", fixed_cost="40",
+            daily_loss_limit_pct="1.5", fee_rate=".0005", fixed_cost="0",
             slippage_per_share="0")
         runs[str(threshold)] = {
             "signals": len(replay["signals"]),
