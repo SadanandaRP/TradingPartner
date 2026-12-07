@@ -272,13 +272,15 @@ function renderScanValidation(v){
  if(!badge||!grid||!foot)return;
  if(!v){badge.textContent='NOT RUN';grid.innerHTML='<div class="empty-cell">Validation details will appear after a completed scan.</div>';return;}
  const counts=v.counts||{};
+ const indicatorChecks=v.indicator_checks||{};
  const rows=[
-  ['Daily candles checked',counts.daily_checked??0],
-  ['Intraday candle series checked',counts.intraday_checked??0],
+  ['Daily candle series',counts.daily_checked??0],
+  ['Intraday candle series',counts.intraday_checked??0],
   ['Indicator comparisons',counts.indicator_checked??0],
+  ...['ema20','atr14','vwap','adx14_15m'].map(key=>[key.toUpperCase()+' PASS / FAIL',String(indicatorChecks[key]?.pass??0)+' / '+String(indicatorChecks[key]?.fail??0)]),
   ['Daily data failures',counts.daily_failed??0],
   ['Intraday data failures',counts.intraday_failed??0],
-  ['Indicator failures',counts.indicator_failed??0],
+  ['Decision checks / failures',String(counts.decision_checked??0)+' / '+String(counts.decision_failed??0)],
   ['Failure samples',v.failure_count??0]
  ];
  grid.innerHTML=rows.map(([label,value])=>'<div class="regime-metric"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>').join('');
@@ -286,7 +288,8 @@ function renderScanValidation(v){
  badge.textContent=status;
  badge.classList.toggle('badge-green',status==='PASS');
  badge.classList.toggle('badge-amber',status==='DEGRADED');
- foot.textContent=(v.method||'Validation')+' · '+(v.checks_performed??0)+' checks · '+(v.failure_count??0)+' failures · Research validation only; no entry authority.';
+ const samples=Array.isArray(v.failure_samples)?v.failure_samples.slice(0,3).map(x=>String(x.symbol||'')+' '+String(x.stage||'')+' '+String(x.details?.failure_reason||x.details?.[0]?.reason||'')).join(' | '):'';
+ foot.textContent=(v.method||'Validation')+' · '+(v.checks_performed??0)+' checks · '+(v.failure_count??0)+' failures'+(samples?' · '+samples:'')+' · Research only; no entry authority.';
 }
 function renderScanner(s){
  state.scanner=s||{};
@@ -403,6 +406,7 @@ function renderScanResult(r){
  set('scan-result-badge',String(first(r,['status'],'NO DATA'))+(watchCount?' · '+watchCount+' WATCHLIST ONLY':''));
  $('scan-table').innerHTML=signals.map(s=>{
   const blockers=Array.isArray(s.execution_blockers)&&s.execution_blockers.length?' · '+s.execution_blockers.join(', '):'';
+  const validation=s.validation?.status?' · VALIDATION '+String(s.validation.status):'';
   const d=s.setup_diagnostics||{};
   let setup='';
   if(d.windows_tested!==undefined){
@@ -415,7 +419,7 @@ function renderScanResult(r){
    else if(Number(d.score_passes)>0&&Number(d.runway_passes)===0)explanation='Quality passed, but stop-distance or minimum 2R runway requirements failed.';
    setup=' · '+(d.windows_tested||0)+' windows / '+(d.pullbacks_in_range||0)+' pullbacks / '+(d.valid_triggers||0)+' valid triggers'+(explanation?' — '+explanation:'');
   }
-  return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc((s.reason||s.message||'—')+blockers+setup)+'</td></tr>';
+  return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc((s.reason||s.message||'—')+blockers+validation+setup)+'</td></tr>';
  }).join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No qualifying stock setups returned. Check market-data and candidate filters.')+'</td></tr>';
 }
 
