@@ -91,6 +91,9 @@ def update_scan_progress(stage, detail=""):
         progress = dict(_state.get("scan_progress") or {})
         progress.update({"stage": str(stage), "detail": str(detail or ""), "updated_at": now})
         _state["scan_progress"] = progress
+        # Progress events are also worker heartbeats while the synchronous
+        # strategy pipeline is doing long FYERS history operations.
+        _state["last_heartbeat_at"] = now
 
 
 def snapshot() -> dict:
