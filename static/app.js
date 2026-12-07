@@ -640,11 +640,14 @@ function renderHistorical(payload){
  const sessionFilter=result.intraday_session_filter||{};
  const excluded=Number(sessionFilter.excluded_non_session_candles||0);
  const filterNote='NSE session data filter: '+String(sessionFilter.accepted_candles??'—')+' accepted · '+excluded+' non-session candles excluded'+(sessionFilter.excluded_by_symbol&&Object.keys(sessionFilter.excluded_by_symbol).length?' · affected symbols: '+Object.keys(sessionFilter.excluded_by_symbol).join(', '):'')+'.';
- const limits=[filterNote,...(replay.limitations||[]),result.paper_comparison?.warning||'',result.outcome_validation?.warning||'',result.research_warning||''];
+ const coverage=result.history_coverage||{};
+ const coverageNote=coverage.status?('History coverage: '+coverage.intraday_5m_symbols_loaded+'/'+coverage.symbols_expected+' intraday symbols · '+coverage.daily_symbols_loaded+'/'+coverage.symbols_expected+' daily symbols · '+String(coverage.status)):'';
+ const failureNote=Object.entries(coverage.intraday_5m_failures||{}).map(([symbol,reason])=>symbol+': '+reason).join(' · ');
+ const limits=[filterNote,coverageNote,failureNote,...(replay.limitations||[]),result.paper_comparison?.warning||'',result.outcome_validation?.warning||'',result.research_warning||''];
  const list=$('historical-limitations');if(list)list.innerHTML=limits.filter(Boolean).map(x=>'<li>'+esc(x)+'</li>').join('');
  const rejects=(bt.rejected_signals||[]).reduce((acc,x)=>(acc[x.reason]=(acc[x.reason]||0)+1,acc),{});
  const rejectText=Object.entries(rejects).map(([k,v])=>k.replaceAll('_',' ')+' '+v).join(' · ');
- set('historical-warning','Completed '+time(result.created_at)+' · '+String(replay.method||'')+' · '+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
+ set('historical-warning',(payload?.status==='PARTIAL'?'PARTIAL COVERAGE · ':'Completed ')+time(result.created_at)+' · '+String(replay.method||'')+' · '+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
 }
 async function refreshHistorical(){
  try{renderHistorical(await api('/api/strategy/historical-validation/status',{},10000));}
