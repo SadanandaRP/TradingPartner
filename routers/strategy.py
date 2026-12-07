@@ -400,9 +400,17 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             results.append(result)
         except (MarketDataUnavailable,ValueError) as exc:
             results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
+    validation_counts["ranked_candidates"]=len(ranked)
+    validation_counts["decision_replay_not_checked"]=max(0,len(ranked)-validation_counts["decision_replay_checked"])
+    validation_counts["indicator_not_checked"]=max(0,len(ranked)-validation_counts["indicator_checked"])
+    if validation_counts["decision_replay_not_checked"]:
+        validation_failures.append({"stage":"DECISION_REPLAY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_REPLAYED","ranked":len(ranked),"replayed":validation_counts["decision_replay_checked"]}]})
+    if validation_counts["indicator_not_checked"]:
+        validation_failures.append({"stage":"INDICATOR_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_INDICATORS_VERIFIED","ranked":len(ranked),"checked":validation_counts["indicator_checked"]}]})
     validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_replay_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_replay_failed"]
-    validation_status=("NOT_RUN" if validation_counts["indicator_checked"]==0 else "PASS" if validation_failed==0 else "DEGRADED")
+    validation_failed=validation_counts["daily_failed"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_replay_failed"]+validation_counts["decision_replay_not_checked"]+validation_counts["indicator_not_checked"]
+    coverage_complete=(validation_counts["indicator_checked"]==len(ranked) and validation_counts["decision_replay_checked"]==len(ranked))
+    validation_status=("NOT_RUN" if not ranked or validation_counts["indicator_checked"]==0 else "PASS" if validation_failed==0 and coverage_complete else "DEGRADED")
     if validation_status!="PASS":
         validation_blocker="SCAN_VALIDATION_"+validation_status
         if validation_blocker not in execution_blockers:
