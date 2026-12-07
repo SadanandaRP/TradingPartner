@@ -57,9 +57,10 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
     if not validate_candles(m5, interval_seconds=300)["valid"]:
         raise ValueError("INTRADAY_CANDLE_INTEGRITY_FAILED")
     available_days = [epoch_ist_date(x["timestamp"]) for x in m5]
-    if not available_days:
-        raise ValueError("NO_COMPLETED_SESSION_5M_CANDLES")
-    target_day = max(available_days)
+    if local_day not in available_days:
+        raise ValueError("NO_CURRENT_SESSION_5M_CANDLES")
+    # Never silently audit yesterday (or another cached session) as today's missed trades.
+    target_day = local_day
     daily = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
     if len(daily) < 20:
         raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
@@ -70,14 +71,17 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
     found = []
     evaluated = 0
     decision_reasons = {}
+    skipped_reasons = {}
     for index, candle in enumerate(session_rows):
         cutoff = normalize_epoch_seconds(candle["timestamp"])
         prefix = [x for x in m5 if normalize_epoch_seconds(x["timestamp"]) <= cutoff]
         prefix15 = aggregate_15m(prefix)
         session_prefix = [x for x in prefix if epoch_ist_date(x["timestamp"]) == target_day]
         if len(prefix) < 40 or len(prefix15) < 30 or len(session_prefix) < 5:
+            skipped_reasons["INDICATOR_WARMUP_OR_MINIMUM_SESSION_BARS"] = skipped_reasons.get("INDICATOR_WARMUP_OR_MINIMUM_SESSION_BARS", 0) + 1
             continue
         if not validate_candles(session_prefix, interval_seconds=300, require_contiguous=True)["valid"]:
+            skipped_reasons["SESSION_CANDLE_GAP_OR_INTEGRITY"] = skipped_reasons.get("SESSION_CANDLE_GAP_OR_INTEGRITY", 0) + 1
             continue
         evaluated += 1
         highs = [float(x["high"]) for x in session_prefix]
@@ -120,6 +124,9 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
     return {"symbol": symbol, "session_date": target_day.isoformat(),
             "bars_evaluated": evaluated, "session_bars": len(session_rows),
             "decision_reasons": dict(sorted(decision_reasons.items(), key=lambda item: (-item[1], item[0]))),
+            "skipped_bars": sum(skipped_reasons.values()),
+            "skipped_reasons": dict(sorted(skipped_reasons.items(), key=lambda item: (-item[1], item[0]))),
+            "coverage_status": "EVALUATED" if evaluated else "NO_BARS_EVALUATED",
             "potential_setup_count": len(found),
             "potential_setups": found}
 
