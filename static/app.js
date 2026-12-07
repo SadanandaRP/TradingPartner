@@ -281,7 +281,8 @@ function renderScanValidation(v){
   ['Daily data failures',counts.daily_failed??0],
   ['Intraday data failures',counts.intraday_failed??0],
   ['Stale intraday feeds',counts.intraday_stale??0],
-  ['Setup decision replays / failures',String(counts.decision_replay_checked??0)+' / '+String(counts.decision_replay_failed??0)],
+  ['Ranked candidates / replayed',String(counts.ranked_candidates??0)+' / '+String(counts.decision_replay_checked??0)],
+  ['Replay failures / not checked',String(counts.decision_replay_failed??0)+' / '+String(counts.decision_replay_not_checked??0)],
   ['Signal arithmetic checks / failures',String(counts.decision_checked??0)+' / '+String(counts.decision_failed??0)],
   ['Failure samples',v.failure_count??0]
  ];
