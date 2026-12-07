@@ -363,7 +363,7 @@ function renderScanner(s){
  const readiness=s?.data_readiness||{};
  const readinessText=readiness.status?('Feed readiness: '+readiness.status+' — '+(readiness.reason||'')):'';
  const coverageText=Number(coverage.requested)>0
-  ?('Coverage: '+(coverage.daily_validated??0)+'/'+coverage.requested+' daily validated · '+(coverage.intraday_checked??0)+' intraday checked · '+(coverage.candidate_pool??0)+' candidates · '+(coverage.ranked_candidates??0)+' ranked · '+(coverage.skipped_symbols??0)+' skipped')
+  ?('Coverage: '+(coverage.daily_validated??0)+'/'+coverage.requested+' daily validated · '+(coverage.intraday_checked??0)+' intraday checked · '+(coverage.candidate_pool??0)+' candidates · '+(coverage.ranked_candidates??0)+' ranked · '+(coverage.final_symbol_outcomes??outcomes.length)+' outcomes · '+(coverage.skipped_symbols??0)+' skipped'+(coverage.diagnostic_rows_synthesized?' · '+coverage.diagnostic_rows_synthesized+' diagnostic rows reconstructed':''))
   :'Coverage: awaiting a completed symbol-level scan';
  if(Number(coverage.research_only_quote_assumptions)>0)
   detail+=' '+coverage.research_only_quote_assumptions+' research-only evaluations used a conservative maximum-spread assumption; they cannot authorize entries.';
