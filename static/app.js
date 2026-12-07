@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id);
-const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set()};
+const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,historical:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set()};
 const pages={
  overview:['Portfolio overview','Your trading activity and market conditions at a glance.'],
  markets:['Market watch','Live market prices and quote-quality information.'],
@@ -11,6 +11,7 @@ const pages={
  system:['System health','Application, broker connectivity and background worker status.'],
  premarket:['Pre-market intelligence','Pre-open research from completed FYERS daily candles.'],
  missedaudit:['Missed trade audit','Chronological review of completed intraday candles for potential setup patterns.'],
+ historical:['Historical validation','Point-in-time strategy replay, outcome analysis and out-of-sample research.'],
  audit:['Audit journal','Recent events and local journal integrity.']
 };
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -33,7 +34,7 @@ async function api(path,options={},timeout=20000){
  return data;
  }catch(e){if(e.name==='AbortError')throw new Error('Request timed out');throw e}finally{clearTimeout(timer)}
 }
-function navigate(page){if(!pages[page])return;state.page=page;document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);set('breadcrumb-current',page.toUpperCase());if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='missedaudit')setTimeout(refreshMissedAudit,0);if(page==='markets'){setTimeout(startMarketStream,0);}else{stopMarketStream();}}
+function navigate(page){if(!pages[page])return;state.page=page;document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);set('breadcrumb-current',page.toUpperCase());if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='missedaudit')setTimeout(refreshMissedAudit,0);if(page==='historical')setTimeout(refreshHistorical,0);if(page==='markets'){setTimeout(startMarketStream,0);}else{stopMarketStream();}}
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
 document.querySelectorAll('[data-action="refresh"]').forEach(el=>el.addEventListener('click',refreshAll));
@@ -592,6 +593,52 @@ async function pollDepthChecks(){
  }finally{state.depthBusy=false;}
 }
 
+function renderHistorical(payload){
+ state.historical=payload||{};
+ set('historical-status',String(payload?.status||'NOT RUN').replaceAll('_',' '));
+ set('historical-progress',String(payload?.progress??0)+'%');
+ set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??26));
+ set('historical-stage',String(payload?.stage||'Waiting to start').replaceAll('_',' '));
+ set('historical-detail',payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.');
+ const bar=$('historical-progress-bar');if(bar)bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';
+ const result=payload?.result;
+ if(!result){if(payload?.last_error)set('historical-warning',payload.last_error);return;}
+ const replay=result.point_in_time_replay||{},bt=result.backtest||{},diag=replay.diagnostics||{};
+ set('historical-signals',compact(diag.signals??replay.signals?.length??0));
+ set('historical-trades',compact(bt.closed_trades??0));
+ const net=num(bt.ending_equity)!==null&&num(bt.starting_equity)!==null?num(bt.ending_equity)-num(bt.starting_equity):null;
+ set('historical-pnl',money(net));set('historical-drawdown',pct(bt.max_drawdown_pct));
+ set('historical-journal',result.journal_persisted?'JOURNAL PERSISTED':'JOURNAL NOT CONFIRMED');
+ const outcome=$('historical-outcomes');
+ if(outcome){const rows=[
+  ['Starting equity',money(bt.starting_equity)],['Ending equity',money(bt.ending_equity)],
+  ['Win rate',pct(bt.win_rate_pct)],['Profit factor',String(bt.profit_factor??'—')],
+  ['Closed wins / losses',String(bt.wins??0)+' / '+String(bt.losses??0)],
+  ['Unresolved at end',String(bt.open_at_end??0)],['Rejected signals',String((bt.rejected_signals||[]).length)]
+ ];outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');}
+ const regimes=$('historical-regimes'),reg=result.regime_breakdown||{};
+ if(regimes){const rows=Object.entries(reg);regimes.innerHTML=rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
+ const sensitivity=$('historical-sensitivity'),runs=result.parameter_sensitivity?.thresholds||{};
+ if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.bars_evaluated)+'</td><td>'+(threshold==='75'?'YES':'NO')+'</td></tr>').join(''):'<tr><td colspan="4" class="empty-cell">No sensitivity results.</td></tr>';}
+ const compare=result.paper_comparison||{};
+ set('historical-paper-compare','Closed paper trades: '+(compare.paper_closed_trades??0)+' · matched: '+(compare.matched??0)+' · unmatched: '+(compare.unmatched_paper_trades??0));
+ const wf=result.walk_forward||{};
+ set('historical-walk-forward','Walk-forward: '+String(wf.status||'NOT RUN').replaceAll('_',' ')+' · '+(wf.total_trades??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0));
+ const limits=[...(replay.limitations||[]),result.research_warning||''];
+ const list=$('historical-limitations');if(list)list.innerHTML=limits.filter(Boolean).map(x=>'<li>'+esc(x)+'</li>').join('');
+ set('historical-warning','Completed '+time(result.created_at)+' · '+String(replay.method||'')+' · Research only; not evidence of future profitability.');
+}
+async function refreshHistorical(){
+ try{renderHistorical(await api('/api/strategy/historical-validation/status',{},10000));}
+ catch(error){set('historical-warning','Historical validation status unavailable: '+error.message);}
+}
+const historicalButton=$('run-historical-validation');
+if(historicalButton)historicalButton.addEventListener('click',async()=>{
+ historicalButton.disabled=true;
+ try{const response=await api('/api/strategy/historical-validation/run',{method:'POST'},12000);toast(response.message||'Historical validation queued.');await refreshHistorical();}
+ catch(error){toast('Unable to start historical validation: '+error.message);}
+ finally{historicalButton.disabled=false;}
+});
 async function refreshAll(){
  if(state.busy)return;
  state.busy=true;
@@ -600,7 +647,7 @@ async function refreshAll(){
  try{
   const tasks=await Promise.allSettled([
    api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
-   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),api('/api/strategy/scan/research/status'),api('/api/premarket/status')
+   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),api('/api/strategy/scan/research/status'),api('/api/premarket/status'),api('/api/strategy/historical-validation/status')
   ]);
   const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
   const successCount=tasks.filter(t=>t.status==='fulfilled').length;
@@ -613,6 +660,7 @@ async function refreshAll(){
   if(state.gold||val(0))renderAudit(state.gold,val(0));
   if(val(6))renderScanner(val(6));
   if(val(7))renderPremarket(val(7));
+  if(val(8))renderHistorical(val(8));
   if(successCount){
    set('last-updated','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
    if(successCount<tasks.length)toast('Refresh partially completed. Some services did not respond.');
@@ -652,6 +700,7 @@ async function initial(){
  
  setInterval(async()=>{if(!document.hidden&&state.page==='premarket'){try{renderPremarket(await api('/api/premarket/status',{},8000))}catch(e){}}},5000);
  setInterval(()=>{if(!document.hidden&&state.page==='missedaudit')refreshMissedAudit()},2500);
+ setInterval(()=>{if(!document.hidden&&state.page==='historical')refreshHistorical()},2500);
  setInterval(()=>{if(!document.hidden&&state.page==='positions')refreshCandleCharts()},5000);
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshAll();if(state.page==='markets')startMarketStream();}else{stopMarketStream();}});
