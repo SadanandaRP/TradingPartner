@@ -361,7 +361,7 @@ def quotes():
 def socket_quotes():
     """Serve fresh FYERS WebSocket ticks for display without spending REST quota."""
     import time
-    from services.fyers_data_socket import quote_snapshot, snapshot as socket_snapshot
+    from services.fyers_data_socket import quote_snapshot, depth_snapshot, snapshot as socket_snapshot
 
     stream = socket_snapshot()
     items = []
@@ -381,14 +381,32 @@ def socket_quotes():
                 continue
             received_at = float(quote.get("received_at") or now)
             age = max(0.0, now - received_at)
+            depth = depth_snapshot(fyers_symbol, max_age_seconds=30.0)
+            bids = (depth or {}).get("bids") or []
+            asks = (depth or {}).get("asks") or []
+            depth_valid = bool(depth and depth.get("valid") and bids and asks)
+            depth_checked_at = (
+                datetime.fromtimestamp(depth["received_at"], timezone.utc).isoformat()
+                if depth else None
+            )
             items.append({
                 "symbol": name,
                 "fyers_symbol": fyers_symbol,
                 "ltp": quote.get("ltp"),
                 # FYERS SymbolUpdate best bid/ask are Level-1 only. They are
                 # exposed for display, never represented as five-level depth.
-                "bid": quote.get("bid"),
-                "ask": quote.get("ask"),
+                "bid": (depth or {}).get("bid") if depth_valid else quote.get("bid"),
+                "ask": (depth or {}).get("ask") if depth_valid else quote.get("ask"),
+                "bid_depth_qty": (depth or {}).get("bid_size") if depth_valid else None,
+                "ask_depth_qty": (depth or {}).get("ask_size") if depth_valid else None,
+                "bid_levels": bids if depth_valid else [],
+                "ask_levels": asks if depth_valid else [],
+                "depth_valid": depth_valid,
+                "depth_fresh": depth_valid,
+                "depth_status": "VALID" if depth_valid else "NOT_CHECKED",
+                "depth_checked_at": depth_checked_at,
+                "depth_source": "FYERS_DEPTH_SOCKET" if depth_valid else None,
+                "depth_age_seconds": (depth or {}).get("age_seconds"),
                 "change": quote.get("change"),
                 "change_pct": quote.get("change_pct"),
                 "volume": quote.get("volume"),
