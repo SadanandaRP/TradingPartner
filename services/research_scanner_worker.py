@@ -26,6 +26,7 @@ _state = {
     "last_scan_cycle_id": None,
     "last_scan_duration_seconds": None,
     "last_scan_signal_count": 0,
+    "last_watchlist_only_count": 0,
     "last_scan_audit_status": "NOT_RUN",
     "last_market_data_audit_status": "NOT_RUN",
     "last_market_data_audit": {},
@@ -120,6 +121,8 @@ def _run_scan():
     rest_budget = fyers_rest_budget_snapshot()
     all_decisions = list(result.get("signals") or [])
     signals = [row for row in all_decisions if row.get("status") == "SIGNAL"]
+    watchlist_only = [row for row in all_decisions if row.get("status") == "WATCHLIST_ONLY"]
+    research_decisions = [row for row in all_decisions if row.get("status") in {"SIGNAL", "WATCHLIST_ONLY", "REJECTED"}]
     opened = list(execution.get("opened") or [])
     rejected = list(execution.get("rejected") or [])
     # Per-symbol outcomes are already journaled by run_paper_strategy and
@@ -156,16 +159,22 @@ def _run_scan():
     if scan_reason and scan_detail:
         reason = f"{scan_reason}: {scan_detail}"
     signals = [row for row in (result.get("signals") or []) if row.get("status") == "SIGNAL"]
+    watchlist_only = [row for row in (result.get("signals") or []) if row.get("status") == "WATCHLIST_ONLY"]
+    research_decisions = [row for row in (result.get("signals") or []) if row.get("status") in {"SIGNAL", "WATCHLIST_ONLY", "REJECTED"}]
     rejected = execution.get("rejected") or []
     if opened:
         status = "PAPER_ENTRIES_OPENED"
     elif rejected:
         status = "PAPER_ENTRIES_BLOCKED"
         reason = reason or rejected[0].get("reason")
+    elif watchlist_only:
+        status = "WATCHLIST_ONLY"
+        reason = "Ranked stock setups are shown for research; the market-regime or confirmation gate blocks paper entries."
     duration = round(max(0.0, time.monotonic() - started), 3)
     _last_scan_completed_epoch = time.time()
     _set(last_scan_at=now.isoformat(), last_scan_cycle_id=cycle_id,
         last_scan_duration_seconds=duration, last_scan_signal_count=len(signals),
+        last_watchlist_only_count=len(watchlist_only),
         last_scan_audit_status=audit_status,
         last_market_data_audit_status=feed_audit.get("status", "DEGRADED"),
         last_market_data_audit=feed_audit,
@@ -174,7 +183,7 @@ def _run_scan():
         last_missed_scan_cycles=cadence_audit.get("missed_cycles", 0),
         last_status=status, last_reason=reason,
         last_scan_error_detail=scan_detail,
-        last_signals=signals, last_audit_persisted=len(all_decisions) + 1 if audit_status == "VALID" else 0,
+        last_signals=research_decisions[:25], last_audit_persisted=len(all_decisions) + 1 if audit_status == "VALID" else 0,
         last_market_regime=(result.get("market_regime") or {}).get("regime"),
         last_market_regime_details=result.get("market_regime") or {},
         last_universe_ranked=result.get("universe_ranked", 0),
