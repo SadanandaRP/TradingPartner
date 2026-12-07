@@ -89,5 +89,29 @@ def test_strategy_history_uses_quota_aware_wait(monkeypatch):
     monkeypatch.setattr(socket, "snapshot", lambda: {
         "connected": False, "recovery_required": False, "reconnect_gap_detected": False
     })
-    history.fetch_strategy_history("NSE:WAITSTRATEGY-EQ", "5", 20)
-    assert calls == [{"use_cache": True, "budget_wait_seconds": 65.0}]
+    history.fetch_strategy_history("NSE:NIFTY50-INDEX", "5", 20)
+    assert calls == [{"use_cache": True, "budget_wait_seconds": 65.0, "cache_ttl_seconds": 45.0}]
+
+
+def test_index_intraday_history_cache_expires_quickly_but_equity_cache_is_session_long(monkeypatch):
+    class CountingFyers:
+        def __init__(self): self.calls = 0
+        def history(self, payload):
+            self.calls += 1
+            return {"s": "ok", "candles": [[TS, "100", "102", "99", "101", "1000"]]}
+    client = CountingFyers()
+    clock = {"now": 100.0}
+    monkeypatch.setattr(history, "get_fyers_client", lambda: client)
+    monkeypatch.setattr(history, "assert_fyers_rest_available", lambda: None)
+    monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: None)
+    monkeypatch.setattr(history.time, "monotonic", lambda: clock["now"])
+    history._CACHE.clear()
+    history.fetch_history("NSE:NIFTY50-INDEX", "5", 1, end_date=date(2026, 12, 4), cache_ttl_seconds=45)
+    clock["now"] += 46
+    history.fetch_history("NSE:NIFTY50-INDEX", "5", 1, end_date=date(2026, 12, 4), cache_ttl_seconds=45)
+    assert client.calls == 2
+    history._CACHE.clear()
+    history.fetch_history("NSE:RELIANCE-EQ", "5", 1, end_date=date(2026, 12, 4))
+    clock["now"] += 3600
+    history.fetch_history("NSE:RELIANCE-EQ", "5", 1, end_date=date(2026, 12, 4))
+    assert client.calls == 3
