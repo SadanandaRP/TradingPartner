@@ -52,3 +52,53 @@ def test_strategy_analytics_returns_manual_closed_trade_for_audit_visibility(tmp
     assert result["excluded_trades"][0]["position_id"] == "manual-closed-1"
     assert result["excluded_trades"][0]["trade_class"] == "MANUAL / LEGACY"
     assert result["excluded_trades"][0]["closed_at"] == "2026-12-01T05:00:00+00:00"
+
+
+def test_dashboard_quote_snapshot_leaves_depth_for_fast_independent_rotation(monkeypatch):
+    rows = [{
+        "symbol": "RELIANCE",
+        "fyers_symbol": "NSE:RELIANCE-EQ",
+        "ltp": 1327.2,
+        "bid": None,
+        "ask": None,
+        "quote_valid": False,
+        "entry_eligible": False,
+        "quality_reasons": [],
+        "entry_rejection_reasons": [],
+    }]
+    monkeypatch.setattr(api, "fetch_live_quotes", lambda: [dict(rows[0])])
+    monkeypatch.setattr(
+        api, "fetch_live_depth",
+        lambda symbol: (_ for _ in ()).throw(AssertionError("dashboard snapshot must not make depth calls")),
+    )
+
+    snapshot, quality = api._dashboard_quote_snapshot()
+
+    assert snapshot[0]["depth_status"] == "NOT_CHECKED"
+    assert snapshot[0]["depth_valid"] is False
+    assert quality["depth_pending_symbols"] == 1
+    assert quality["entry_authorized"] is False
+
+
+def test_dashboard_depth_scheduler_round_robins_and_enforces_seven_second_gate(monkeypatch):
+    import time
+    from services.market_data import WATCHLIST
+
+    monkeypatch.setattr(api, "_DASHBOARD_DEPTH_CURSOR", 0)
+    monkeypatch.setattr(api, "_DASHBOARD_DEPTH_LAST_REQUEST", time.monotonic() - 10)
+
+    first, wait = api._next_dashboard_depth_symbol()
+    assert first == list(WATCHLIST.values())[0]
+    assert wait == 0
+
+    throttled, retry_after = api._next_dashboard_depth_symbol()
+    assert throttled is None
+    assert 0 < retry_after <= api._DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS
+
+    monkeypatch.setattr(
+        api, "_DASHBOARD_DEPTH_LAST_REQUEST",
+        time.monotonic() - api._DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS - 0.1,
+    )
+    second, wait = api._next_dashboard_depth_symbol()
+    assert second == list(WATCHLIST.values())[1]
+    assert wait == 0
