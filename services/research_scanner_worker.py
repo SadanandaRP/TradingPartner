@@ -166,6 +166,7 @@ def _run_scan():
             "paper_entry_authority": "PER_SYMBOL_FINAL_GATES",
             "live_orders_enabled": False,
             "feed_audit": feed_audit,
+            "scan_validation": result.get("scan_validation") or {"status": "NOT_AVAILABLE"},
             "scan_cadence_audit": cadence_audit,
             "fyers_rest_budget": rest_budget,
         })
