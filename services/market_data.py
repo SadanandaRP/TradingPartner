@@ -606,7 +606,12 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[d
                 volume=item.get("volume"), timestamp=item.get("last_trade_timestamp"),
                 received_at=item.get("received_at"),
             )
-            if not check["quote_valid"]:
+            # Breadth needs a fresh traded price, not a two-sided executable
+            # quote. Keep these quality dimensions separate: missing bid/ask
+            # must not erase a valid live LTP observation or trigger 26 REST
+            # depth fallbacks during every strategy scan.
+            ltp_value = float(item.get("ltp") or 0)
+            if not check["quote_fresh"] or not math.isfinite(ltp_value) or ltp_value <= 0:
                 continue
             reasons = list(check["entry_rejection_reasons"])
             reasons.append("DEPTH_REQUIRED_FOR_ENTRY")
@@ -622,7 +627,8 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[d
                 "quote_age_seconds": check["last_trade_age_seconds"],
                 "snapshot_received_at": item.get("received_at"),
                 "snapshot_age_seconds": check["snapshot_age_seconds"],
-                "quote_fresh": check["quote_fresh"], "quote_valid": True,
+                "quote_fresh": check["quote_fresh"], "quote_valid": check["quote_valid"],
+                "breadth_valid": True,
                 "entry_eligible": False, "depth_valid": False, "depth_fresh": False,
                 "depth_source": None, "source": "FYERS_DATA_SOCKET",
                 "quality_reasons": check["quality_reasons"],
@@ -634,6 +640,8 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[d
 
     # Avoid spending REST quota on symbols that already have a fresh,
     # structurally valid stream observation.
+    # REST recovery is reserved for symbols without a fresh LTP tick. A
+    # missing order book is not a reason to consume REST quota for breadth.
     fallback_symbols = [symbol for symbol in requested if symbol not in stream_rows]
     recovered_rows = {}
     if fallback_symbols:
