@@ -53,6 +53,7 @@ _INTERVAL = 300
 _MAX_SCANS_PER_SESSION = 75
 _last_scan_completed_epoch = None
 _last_readiness_master_check_epoch = 0.0
+_last_readiness_master_result = None
 _startup_scan_pending = True
 _BUDGET_KEYS = ("automatic_research_scan_date", "automatic_research_scans_today", "automatic_research_last_scan_epoch", "automatic_research_quota_paused")
 
@@ -199,7 +200,7 @@ def _run_scan():
 
 def _check_market_data_readiness():
     """Fail closed until FYERS, the official master and live breadth feed are ready."""
-    global _last_readiness_master_check_epoch
+    global _last_readiness_master_check_epoch, _last_readiness_master_result
     from services.fyers_connection import fyers_status
     from services.fyers_data_socket import snapshot as socket_snapshot
     from services.market_data import WATCHLIST
@@ -216,11 +217,10 @@ def _check_market_data_readiness():
     if fresh < required:
         return {"status": "WAITING_FOR_LIVE_QUOTES", "reason": f"Waiting for fresh FYERS ticks: {fresh}/{len(WATCHLIST)}; at least {required} are required.", "fresh_symbols": fresh, "required_fresh_symbols": required}
     now = time.time()
-    if now - _last_readiness_master_check_epoch >= 30:
-        master = load_instrument_tick_sizes()
+    if _last_readiness_master_result is None or now - _last_readiness_master_check_epoch >= 30:
+        _last_readiness_master_result = load_instrument_tick_sizes()
         _last_readiness_master_check_epoch = now
-    else:
-        master = load_instrument_tick_sizes()
+    master = _last_readiness_master_result
     if not master.get("valid"):
         return {"status": "WAITING_FOR_INSTRUMENT_MASTER", "reason": master.get("detail") or master.get("reason") or "Official FYERS instrument master is not valid."}
     return {"status": "READY", "reason": "FYERS connected, live breadth feed fresh, and instrument master validated.", "fresh_symbols": fresh, "required_fresh_symbols": required, "entry_authorized": False, "live_orders_enabled": False}
