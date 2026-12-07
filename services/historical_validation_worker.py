@@ -163,6 +163,80 @@ def _run():
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
             progress_callback=sensitivity_progress, replay_at_70=replay_at_70
         )
+        # Reconcile each replay entry against contemporaneous scanner-cycle journal evidence.
+        # Absence of a detailed cycle/outcome is reported as unknown, never as NO_SIGNAL.
+        from core.database import connect
+        import json
+        trades_for_reconciliation = backtest.get("trades", [])
+        scanner_events = []
+        with connect() as db:
+            journal_rows = db.execute(
+                "SELECT event_type, payload, created_at FROM journal "
+                "WHERE event_type IN ('STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION') "
+                "ORDER BY seq"
+            ).fetchall()
+        for journal_row in journal_rows:
+            try:
+                payload = json.loads(journal_row["payload"])
+            except (TypeError, ValueError):
+                continue
+            scanner_events.append({"event_type": journal_row["event_type"],
+                                   "created_at": journal_row["created_at"], **payload})
+        reconciliation = []
+        for trade in trades_for_reconciliation:
+            symbol = str(trade.get("symbol") or "").upper()
+            side = str(trade.get("side") or "").upper()
+            signal_ts = int(trade.get("signal_timestamp") or 0)
+            candidates = []
+            for event in scanner_events:
+                if event.get("event_type") == "STRATEGY_SCAN_CYCLE":
+                    for outcome in event.get("outcomes") or []:
+                        if str(outcome.get("symbol") or "").upper() == symbol:
+                            candidates.append({**outcome, "scan_started_at": event.get("scan_started_at"),
+                                               "scan_completed_at": event.get("scan_completed_at"),
+                                               "event_type": event.get("event_type")})
+                elif str(event.get("symbol") or "").upper() == symbol:
+                    candidates.append({**event, "event_type": event.get("event_type")})
+            exact = [row for row in candidates
+                     if int(row.get("trigger_bar_timestamp") or 0) == signal_ts
+                     and (not row.get("side") or str(row.get("side")).upper() == side)]
+            nearby = [row for row in candidates
+                      if row.get("trigger_bar_timestamp") is not None
+                      and abs(int(row.get("trigger_bar_timestamp") or 0) - signal_ts) <= 900]
+            if exact:
+                evidence = exact[-1]
+                status = "EXACT_TRIGGER_RECORDED"
+                reason = evidence.get("reason") or evidence.get("status") or "SCANNER_RECORDED_TRIGGER"
+            elif nearby:
+                evidence = min(nearby, key=lambda row: abs(int(row.get("trigger_bar_timestamp") or 0)-signal_ts))
+                status = "NEARBY_SCAN_NO_EXACT_TRIGGER"
+                reason = evidence.get("reason") or evidence.get("status") or "DIFFERENT_TRIGGER_TIMESTAMP"
+            elif candidates:
+                evidence = candidates[-1]
+                status = "SYMBOL_SCANNED_NO_MATCHING_TRIGGER"
+                reason = evidence.get("reason") or evidence.get("status") or "NO_MATCHING_TRIGGER_RECORDED"
+            else:
+                evidence = None
+                status = "NO_RECORDED_SCANNER_EVIDENCE"
+                reason = "NO_DETAILED_SYMBOL_DECISION_IN_JOURNAL"
+            reconciliation.append({
+                "symbol": symbol, "side": side, "signal_timestamp": signal_ts,
+                "entry_timestamp": trade.get("entry_timestamp"),
+                "exit_timestamp": trade.get("exit_timestamp"),
+                "trade_result": trade.get("exit_reason"), "net_pnl": trade.get("net_pnl"),
+                "scanner_status": status, "scanner_reason": reason,
+                "scanner_evidence": evidence,
+                "entry_authorized": False, "live_orders_enabled": False,
+            })
+        scanner_reconciliation = {
+            "status": "COMPLETE" if reconciliation else "NO_CLOSED_TRADES",
+            "trades_checked": len(reconciliation),
+            "exact_trigger_matches": sum(x["scanner_status"] == "EXACT_TRIGGER_RECORDED" for x in reconciliation),
+            "nearby_scan_matches": sum(x["scanner_status"] == "NEARBY_SCAN_NO_EXACT_TRIGGER" for x in reconciliation),
+            "without_recorded_evidence": sum(x["scanner_status"] == "NO_RECORDED_SCANNER_EVIDENCE" for x in reconciliation),
+            "trades": reconciliation,
+            "warning": "Scanner journal evidence is observational. Missing historical records are UNKNOWN, not proof the scanner failed. Development versions and configuration may differ from the replay.",
+        }
         paper_compare = compare_paper_to_backtest(positions(), backtest.get("trades", []))
         result = {
             "created_at": datetime.now(timezone.utc).isoformat(),
