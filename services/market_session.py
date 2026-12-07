@@ -69,8 +69,9 @@ def market_session_status(moment: datetime | None = None, *, clock_report: dict 
     elif clock < REGULAR_CLOSE:
         status, label, reason = "OPEN", "OPEN · NSE CASH", "Regular NSE cash-equity session."
         base["market_open"] = True
-        within_entry_window=(time(9,45)<=clock<time(11,30)
-            or time(13,30)<=clock<time(14,45))
+        # One continuous IST entry window; compare timezone-aware datetimes
+        # after conversion to Asia/Kolkata, never formatted 12-hour strings.
+        within_entry_window = time(9, 45) <= clock < time(14, 45)
         base["entry_window_allowed_by_clock"]=within_entry_window and clock_verified
         if within_entry_window and not clock_verified:
             reason="Dual-source NTP clock verification is unavailable or outside the 50ms limit; entries are disabled."
