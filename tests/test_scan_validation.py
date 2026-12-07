@@ -49,3 +49,19 @@ def test_indicator_validation_fails_closed_on_corrupt_input():
     five[-1] = {**five[-1], "close": "NaN"}
     result = verify_indicators(five, aggregate_15m(bars(120)), None)
     assert result["valid"] is False
+
+
+def test_non_signal_decisions_are_not_misreported_as_validated_signals():
+    from services.scan_validation import validate_setup_decision
+    result = validate_setup_decision({"status": "NO_SIGNAL"}, bars(5),
+        minimum_score=75, tick_size=".05")
+    assert result["status"] == "NOT_APPLICABLE"
+    assert result["valid"] is True
+
+
+def test_malformed_signal_is_rejected_by_independent_decision_check():
+    from services.scan_validation import validate_setup_decision
+    result = validate_setup_decision({"status": "SIGNAL", "side": "LONG"}, bars(5),
+        minimum_score=75, tick_size=".05")
+    assert result["status"] == "FAIL"
+    assert result["valid"] is False
