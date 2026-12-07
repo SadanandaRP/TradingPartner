@@ -21,8 +21,12 @@ def _daily_before(rows, session_date):
     return [x for x in rows if epoch_ist_date(x["timestamp"]) < session_date]
 
 
-def _daily_context(rows):
+def _daily_context(rows, session_date):
     if len(rows) < 21:
+        return None
+    # Do not silently carry an old daily snapshot forward as if it were the
+    # immediately preceding completed exchange session.
+    if (session_date - epoch_ist_date(rows[-1]["timestamp"])).days > 4:
         return None
     sample = rows[-14:]
     ranges = [dec(x["high"]) - dec(x["low"]) for x in sample]
@@ -86,7 +90,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if len(session) < 5:
                 continue
             prior_daily = _daily_before(daily, session_date)
-            context = _daily_context(prior_daily)
+            context = _daily_context(prior_daily, session_date)
             if context is None:
                 continue
             adr_abs, obstacles = context
