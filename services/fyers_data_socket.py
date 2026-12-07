@@ -21,6 +21,7 @@ _LOCK = threading.RLock()
 _socket = None
 _thread = None
 _quotes: dict[str, dict] = {}
+_depth_quotes: dict[str, dict] = {}
 _candles: dict[tuple[str, int], dict[int, dict]] = {}
 _last_day_volume: dict[str, int] = {}
 _last_volume_date: dict[str, str] = {}
@@ -113,10 +114,44 @@ def handle_message(message):
     """Normalize documented FYERS SymbolUpdate fields without logging payloads."""
     if _stopping.is_set():
         return False
-    if not isinstance(message, dict) or message.get("type") not in {"sf", "if"}:
+    if not isinstance(message, dict):
         return False
+    message_type = message.get("type")
     symbol = message.get("symbol")
     if not isinstance(symbol, str) or symbol not in _SYMBOLS:
+        return False
+    if message_type == "dp":
+        if symbol not in WATCHLIST.values():
+            return False
+        bids = []
+        asks = []
+        for level in range(1, 6):
+            bid_price = _number(message.get(f"bid_price{level}"))
+            ask_price = _number(message.get(f"ask_price{level}"))
+            try:
+                bid_size = max(0, int(message.get(f"bid_size{level}") or 0))
+                ask_size = max(0, int(message.get(f"ask_size{level}") or 0))
+                bid_orders = max(0, int(message.get(f"bid_order{level}") or 0))
+                ask_orders = max(0, int(message.get(f"ask_order{level}") or 0))
+            except (TypeError, ValueError, OverflowError):
+                bid_size = ask_size = bid_orders = ask_orders = 0
+            bids.append({"price": bid_price, "size": bid_size, "orders": bid_orders})
+            asks.append({"price": ask_price, "size": ask_size, "orders": ask_orders})
+        received_at = time.time()
+        top_valid = bool(bids[0]["price"] and asks[0]["price"] and
+                         bids[0]["size"] > 0 and asks[0]["size"] > 0 and
+                         bids[0]["price"] <= asks[0]["price"])
+        with _LOCK:
+            _depth_quotes[symbol] = {
+                "symbol": symbol, "bids": bids, "asks": asks,
+                "bid": bids[0]["price"], "ask": asks[0]["price"],
+                "bid_size": bids[0]["size"], "ask_size": asks[0]["size"],
+                "received_at": received_at, "valid": top_valid,
+                "source": "FYERS_DEPTH_SOCKET",
+            }
+            _state["depth_messages_received"] = int(_state.get("depth_messages_received") or 0) + 1
+        return True
+    if message_type not in {"sf", "if"}:
         return False
     ltp = _number(message.get("ltp"))
     traded_at = _epoch(message.get("last_traded_time"))
@@ -171,6 +206,23 @@ def quote_snapshot(symbol: str, *, max_age_seconds: float = 15.0):
     if age < 0 or age > max_age_seconds:
         return None
     return result
+
+def depth_snapshot(symbol: str, *, max_age_seconds: float = 30.0):
+    """Return the latest genuine five-level FYERS depth update for display."""
+    with _LOCK:
+        if not _state.get("connected") or _state.get("recovery_required"):
+            return None
+        row = _depth_quotes.get(symbol)
+        if not row:
+            return None
+        result = dict(row)
+    age = time.time() - result["received_at"]
+    if age < 0 or age > max_age_seconds:
+        return None
+    result["age_seconds"] = round(age, 2)
+    result["fresh"] = bool(result.get("valid"))
+    return result
+
 
 
 def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = True):
@@ -328,6 +380,11 @@ def start_fyers_data_socket():
                 _state.update(status="BOOTSTRAPPING", connected=True, recovery_required=True,
                               last_error=None)
             socket.subscribe(symbols=list(_SYMBOLS), data_type="SymbolUpdate")
+            # Subscribe to the official five-level depth stream on the same
+            # authenticated socket. 26 equity depth subscriptions plus the
+            # 28 symbol/index subscriptions stay within FYERS Standard's
+            # 100-symbol stream allowance.
+            socket.subscribe(symbols=list(WATCHLIST.values()), data_type="DepthUpdate")
             threading.Thread(target=_recover_history_after_connect,
                 name="TradingPartnerFyersHistoryBackfill", daemon=True).start()
             socket.keep_running()
