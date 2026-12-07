@@ -429,3 +429,63 @@ td{color:#b8c4ce}
 
 
 .scan-validation-panel{margin:0 0 18px;padding:0 16px 14px}.scan-validation-panel .panel-header{padding:15px 0 12px}.badge-amber{color:#e5c58d;border-color:#66502e;background:#2a2115}
+
+
+/* Dashboard layout alignment: consistent panel geometry and action placement */
+.main-area{min-width:0}
+.topbar{align-items:center}
+.page-heading{min-width:240px;flex:1 1 280px}
+.top-actions{min-width:0;flex:0 1 auto;justify-content:flex-end;flex-wrap:wrap;row-gap:8px}
+.page-view{min-width:0}
+.page-view > .panel,
+.page-view > .content-grid,
+.page-view > .metric-grid,
+.page-view > .scanner-statusbar,
+.page-view > .scanner-heading{width:100%;min-width:0}
+.metric-grid,.content-grid,.position-grid,.guardrail-grid,.regime-diagnostic-grid{align-items:stretch;grid-auto-rows:minmax(0,1fr)}
+.metric-card,.panel,.position-card,.guardrail-grid>div,.regime-metric{min-width:0;height:100%}
+.content-grid>.panel{display:flex;flex-direction:column}
+.content-grid>.panel>.table-scroll,
+.content-grid>.panel>.compact-list,
+.content-grid>.panel>.health-list{min-width:0;flex:1 1 auto}
+.panel-header{min-width:0;align-items:flex-start}
+.panel-header>div:first-child{min-width:0;flex:1 1 auto}
+.panel-header>button,.panel-header>.button,.section-top>.button,.scanner-heading>.button{flex:0 0 auto;align-self:center}
+.section-top,.scanner-heading{min-width:0}
+.section-top>div:first-child,.scanner-heading-copy{min-width:0;flex:1 1 auto}
+.button,.icon-button,.text-action{line-height:1.2}
+.button{min-height:38px}
+.icon-button{flex:0 0 38px;width:38px;height:38px;display:inline-flex;align-items:center;justify-content:center}
+.audit-actions,.dialog-actions{display:flex;align-items:center;justify-content:flex-end;gap:9px;flex-wrap:wrap}
+.table-scroll{max-width:100%;min-width:0}
+.panel-foot{min-width:0;flex-wrap:wrap}
+.panel-foot>*{min-width:0}
+.scanner-status-items{min-width:0}
+.scanner-stat{min-width:0;overflow-wrap:anywhere}
+.scanner-results-header,.scanner-results-header .panel-header{align-items:flex-start}
+.scanner-table-foot{align-items:center}
+.scanner-execution-panel{min-width:0}
+.scanner-execution-copy{min-width:0}
+@media(max-width:1250px){
+ .topbar{align-items:flex-start}
+ .top-actions{width:100%;justify-content:flex-start}
+}
+@media(max-width:900px){
+ .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .content-grid,.overview-main-grid,.overview-lower-grid,.analytics-grid{grid-template-columns:minmax(0,1fr)}
+ .content-grid>.panel{height:auto}
+ .top-actions{gap:7px}
+}
+@media(max-width:620px){
+ .section-top,.scanner-heading{align-items:stretch;flex-direction:column;gap:12px}
+ .section-top>.button,.scanner-heading>.button{width:100%;align-self:stretch}
+ .panel-header{gap:10px}
+ .panel-header>.button{min-height:34px;padding-inline:10px}
+ .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+ .metric-card{height:auto;min-height:108px}
+ .panel{height:auto;padding:14px}
+ .panel-foot{align-items:flex-start}
+ .scanner-status-items{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .audit-actions,.dialog-actions{justify-content:stretch}
+ .audit-actions>.button,.dialog-actions>.button{flex:1 1 auto}
+}
