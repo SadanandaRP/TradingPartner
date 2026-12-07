@@ -149,7 +149,11 @@ def _run_scan():
         _logger.exception("Automatic paper scan summary could not be journaled.")
     now = datetime.now(_ist)
     status = result.get("status", execution.get("status", "UNKNOWN"))
-    reason = result.get("reason") or result.get("detail")
+    scan_reason = result.get("reason")
+    scan_detail = result.get("detail")
+    reason = scan_detail or scan_reason
+    if scan_reason and scan_detail:
+        reason = f"{scan_reason}: {scan_detail}"
     signals = [row for row in (result.get("signals") or []) if row.get("status") == "SIGNAL"]
     rejected = execution.get("rejected") or []
     if opened:
@@ -168,6 +172,7 @@ def _run_scan():
         last_fyers_rest_budget=rest_budget,
         last_missed_scan_cycles=cadence_audit.get("missed_cycles", 0),
         last_status=status, last_reason=reason,
+        last_scan_error_detail=scan_detail,
         last_signals=signals, last_audit_persisted=len(all_decisions) + 1 if audit_status == "VALID" else 0,
         last_market_regime=(result.get("market_regime") or {}).get("regime"),
         last_universe_ranked=result.get("universe_ranked", 0),
