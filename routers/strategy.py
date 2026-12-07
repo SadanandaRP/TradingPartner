@@ -127,7 +127,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     missing_ticks=[s for s in requested if s not in master["tick_sizes"]]
     if missing_ticks:
         return {"status":"BLOCKED","reason":"INSTRUMENT_MASTER_SYMBOLS_MISSING","symbols":missing_ticks,"entry_authorized":False,"signals":[]}
-    if not policy["new_entries_allowed_by_clock"]:
+    # Research runs throughout regular NSE hours; entry policy is enforced separately.
+    session_live = (local.hour, local.minute) >= (9, 15) and (local.hour, local.minute) < (15, 30)
+    if not session_live:
         return {"status":"OBSERVE_ONLY","reason":policy["activity"],"source":"FYERS","signals":[]}
     expected_previous_session=previous_nse_session(local.date(),calendar["holidays"])
     try:
@@ -218,6 +220,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # A blocked market regime blocks execution, not research. Continue ranking
     # individual stocks and retain qualifying setups as WATCHLIST_ONLY.
     execution_blockers=[]
+    if not policy["new_entries_allowed_by_clock"]:
+        execution_blockers.append("SESSION_ENTRY_WINDOW_CLOSED:" + policy["activity"])
     if not regime.get("entries_allowed"):
         execution_blockers.extend(regime.get("classification_reasons") or ["MARKET_REGIME_FILTER"])
     if not confirmation["confirmed"]:
@@ -294,8 +298,19 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
               day_open=today[0]["open"],spread_pct=str(ctx["quote"]["spread_pct"]))
             if result.get("status")=="SIGNAL":
                 trigger_close=epoch_datetime(result["trigger_bar_timestamp"])+timedelta(minutes=5)
-                if not session_policy(trigger_close)["new_entries_allowed_by_clock"]:
-                    result={"symbol":symbol,"status":"REJECTED","reason":"TRIGGER_BAR_CLOSE_OUTSIDE_ENTRY_WINDOW"}
+                trigger_window_open = session_policy(trigger_close)["new_entries_allowed_by_clock"]
+                if not trigger_window_open or execution_blockers:
+                    blockers=list(execution_blockers)
+                    if not trigger_window_open:
+                        blockers.append("TRIGGER_BAR_CLOSE_OUTSIDE_ENTRY_WINDOW")
+                    result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
+                        "reason":"Setup retained for research; entry timing or market confirmation blocks execution.",
+                        "execution_blockers":blockers,"score":result.get("score"),
+                        "module_scores":result.get("module_scores",{}),"indicators":result.get("indicators",{}),
+                        "risk_checks":result.get("risk_checks",{}),"trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
+                        "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
+                        "target_price":result.get("target_price"),"one_r":result.get("one_r"),
+                        "runway_r":result.get("runway_r")}
                 elif regime["regime"] in {"STRONG_BULLISH","WEAK_BULLISH"} and result["side"]!="LONG":
                     result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
                 elif regime["regime"] in {"STRONG_BEARISH","WEAK_BEARISH"} and result["side"]!="SHORT":
