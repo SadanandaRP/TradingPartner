@@ -189,11 +189,10 @@ def setup_no_signal_reason(diagnostics):
 
 def target_stop_r(peak_r, entry, one_r, side, friction_per_share=0):
     """Cost-aware profit lock: +1.55R BE+F, +2R lock 1.80R+F,
-    +2.5R lock 2.15R+F, >=3R peak minus .45R+F, max 10R."""
+    +2.5R lock 2.15R+F, >=3R peak minus .45R+F, no peak-R cap."""
     if side not in {"LONG","SHORT"}:raise ValueError("side must be LONG or SHORT")
     peak=dec(peak_r);e=dec(entry);r=dec(one_r);f=dec(friction_per_share)
     if peak<0 or e<=0 or r<=0 or f<0:raise ValueError("invalid peak, entry, R distance or friction")
-    peak=min(peak,D(10))
     if peak<D("1.55"):return None
     if peak<D(2):locked=D(0)
     elif peak<D("2.5"):locked=D("1.80")
@@ -395,7 +394,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 "context_scores":{"liquidity":str(dec(liquidity))},
                 "entry_reference":str(entry),"stop_loss":str(levels["stop"]),
                 "target_price":str(round_target_to_tick(
-                    entry+(levels["one_r"]*min(levels["r_available"],D(10))
+                    entry+(levels["one_r"]*levels["r_available"]
                     if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10))),
                     tick_size,side)),
                 "one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),
