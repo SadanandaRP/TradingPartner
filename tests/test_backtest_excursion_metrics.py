@@ -22,7 +22,7 @@ def test_replay_returns_all_excursion_metrics_and_bucket_durations():
         {"ABC": [
             candle(t0, 100, 100.1, 99.9, 100),
             candle(t1, 100, 100.1, 99.9, 100),
-            candle(t2, 100, 102, 100.2, 101.8),
+            candle(t2, 100, 102, 99.8, 101.8),
         ]},
         [{"status": "SIGNAL", "symbol": "ABC", "side": "LONG",
           "timestamp": t0, "entry": "100", "stop": "99.5", "target": "102"}],
