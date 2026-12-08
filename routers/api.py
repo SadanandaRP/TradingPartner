@@ -218,14 +218,14 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   list(WATCHLIST.values()) + ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"]
  )
  # India VIX is deliberately 5m-only; all other scanner instruments
-  # require a completed 15m candle once the first 15m interval has closed.
-  required_15m_symbols = [s for s in scanner_symbols if s != "NSE:INDIAVIX-INDEX"]
-  required_trade_symbols = [s for s in scanner_symbols if not s.endswith("-INDEX")]
-  scanner_audit = audit_socket_feed(
-   socket_state, expected_symbols=scanner_symbols, now_epoch=now,
-   required_15m_symbols=required_15m_symbols,
-   required_trade_symbols=required_trade_symbols,
-  )
+ # require a completed 15m candle once the first 15m interval has closed.
+ required_15m_symbols = [s for s in scanner_symbols if s != "NSE:INDIAVIX-INDEX"]
+ required_trade_symbols = [s for s in scanner_symbols if not s.endswith("-INDEX")]
+ scanner_audit = audit_socket_feed(
+  socket_state, expected_symbols=scanner_symbols, now_epoch=now,
+  required_15m_symbols=required_15m_symbols,
+  required_trade_symbols=required_trade_symbols,
+ )
  fresh_quotes = sum(1 for row in symbols.values() if row.get("quote_fresh") is True)
  fresh_trades = sum(1 for row in symbols.values() if row.get("last_trade_fresh") is True)
  connected = bool(socket_state.get("connected"))
