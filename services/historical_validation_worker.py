@@ -13,6 +13,7 @@ from services.historical_validation import (
     compare_paper_to_backtest, filter_nse_session_candles,
 )
 from services.backtest import simulate_trades
+from services.paper_risk_config import historical_simulation_kwargs
 from services.strategy_diagnostics import run_strategy_diagnostics
 from services.paper_broker import positions
 from core.time_utils import candle_is_complete
@@ -142,10 +143,8 @@ def _run():
         _update(stage="TRADE_SIMULATION", progress=86,
                 detail="Simulating next-bar entries, costs, stop/target and EOD exits")
         backtest = simulate_trades(
-            candles_by_symbol, replay["signals"], starting_equity="5000",
-            risk_pct=".10", max_slots=4, max_daily_losses=3,
-            daily_loss_limit_pct="1.5", fee_rate=".0005", fixed_cost="0",
-            slippage_per_share="0",
+            candles_by_symbol, replay["signals"], **historical_simulation_kwargs(),
+            fee_rate=".0005", fixed_cost="0", slippage_per_share="0",
         )
         regime = regime_breakdown(backtest.get("trades", []))
         strategy_diagnostics = run_strategy_diagnostics(
@@ -274,6 +273,7 @@ def _run():
             },
             "point_in_time_replay": replay,
             "backtest": backtest,
+            "risk_configuration": historical_simulation_kwargs(),
             "strategy_diagnostics": strategy_diagnostics,
             "regime_breakdown": regime,
             "parameter_sensitivity": sensitivity,
