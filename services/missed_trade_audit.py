@@ -9,7 +9,6 @@ from datetime import datetime, timedelta, timezone
 import json
 from threading import RLock, Thread
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from concurrent.futures.process import BrokenProcessPool
 from time import sleep
 from zoneinfo import ZoneInfo
 
@@ -342,16 +341,8 @@ def _run_job(job_id, symbols):
                 futures = {pool.submit(_audit_replay_worker, task): task[0] for task in replay_tasks}
                 for future in as_completed(futures):
                     symbol = futures[future]
-                    try:
-                        publish_replay(symbol, future.result())
-                    except BrokenProcessPool:
-                        raise
-                    except Exception as exc:
-                        record_replay_failure(symbol, exc)
-                        with _LOCK:
-                            _JOB["symbols_done"] = min(len(symbols), _JOB["symbols_done"] + 1)
-                        completed_symbols.add(symbol)
-        except (OSError, RuntimeError) as exc:
+                    publish_replay(symbol, future.result())
+        except Exception as exc:
             # Windows spawn restrictions or a broken process pool must not leave
             # the audit stuck in RUNNING. Retry unfinished CPU work in this process.
             with _LOCK:
