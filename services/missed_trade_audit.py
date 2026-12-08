@@ -15,6 +15,7 @@ from core.time_utils import epoch_datetime, epoch_ist_date, normalize_epoch_seco
 from services.fyers_history import fetch_history, fetch_strategy_history
 from services.market_data import MarketDataUnavailable, WATCHLIST
 from services.session_guard import session_policy
+from services.market_context import time_of_day_relative_volume
 from services.strategy_engine import aggregate_15m, evaluate_setup
 from services.scan_validation import validate_candles
 
@@ -99,7 +100,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
             "liquidity": "50",
             "minimum_score": 75,
             "session_candles": session_prefix,
-            "time_of_day_rvol": None,
+            "time_of_day_rvol": time_of_day_relative_volume(prefix, lookback=20),
             "day_open": session_prefix[0]["open"],
             "spread_pct": ".08",
         }
