@@ -18,3 +18,14 @@ def test_shared_protective_policy_does_not_widen_existing_stop():
     )
     assert result["candidate_stop"] <= 104
     assert result["improves"] is False
+
+
+
+def test_small_quantity_profit_lock_uses_itemised_costs_not_flat_brokerage_cap():
+    result = evaluate_protective_management(
+        side="LONG", entry="100", initial_stop="98", current_stop="98",
+        mark="104", quantity=1, tick_size="0.05", prior_peak_r="0",
+    )
+    assert result["peak_r"] > 1.55
+    assert Decimal("100") < result["candidate_stop"] < Decimal("100.50")
+    assert result["protective_stop_friction_per_share"] < Decimal("1")
