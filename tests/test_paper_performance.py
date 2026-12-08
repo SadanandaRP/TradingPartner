@@ -6,7 +6,7 @@ from services.paper_performance import STARTING_CAPITAL, summarize_trades, is_st
 def test_empty_paper_account_starts_at_one_hundred_thousand():
     result = summarize_trades([])
     assert Decimal(result["starting_capital"]) == Decimal("100000")
-    assert Decimal(result["balance"]) == Decimal("5000")
+    assert Decimal(result["balance"]) == Decimal("100000")
     assert result["total_trades"] == 0
     assert result["win_rate"] == "0.00"
 
