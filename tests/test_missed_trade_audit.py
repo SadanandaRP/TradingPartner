@@ -156,3 +156,64 @@ def test_audit_reuses_prefix_and_aggregates_only_new_three_bar_windows(monkeypat
 
     assert observed_lengths[0] == len(prior_intraday)
     assert all(length <= 3 for length in observed_lengths[1:])
+
+
+
+def test_execution_reconciliation_separates_confirmed_blocked_and_unconfirmed():
+    from services.missed_trade_audit import build_execution_reconciliation
+
+    decisions = [
+        {"symbol": "RELIANCE", "status": "SIGNAL", "side": "LONG", "trigger_bar_timestamp": 100},
+        {"symbol": "TCS", "status": "SIGNAL", "side": "SHORT", "trigger_bar_timestamp": 200},
+        {"symbol": "INFY", "status": "SIGNAL", "side": "LONG", "trigger_bar_timestamp": 300},
+        {"symbol": "WIPRO", "status": "WATCHLIST_ONLY"},
+    ]
+    result = build_execution_reconciliation(
+        decisions,
+        opened=[{"symbol": "reliance", "position_id": "PAPER-1"}],
+        rejected=[{"symbol": "TCS", "reason": "STALE_FINAL_QUOTE"}],
+    )
+
+    assert result["status"] == "ATTENTION_REQUIRED"
+    assert result["eligible_signal_count"] == 3
+    assert result["paper_entry_confirmed"] == 1
+    assert result["blocked_by_final_entry_gate"] == 1
+    assert result["execution_unconfirmed"] == 1
+    assert result["execution_gap_rate_pct"] == 33.33
+    assert [row["execution_status"] for row in result["outcomes"]] == [
+        "PAPER_ENTRY_CONFIRMED", "BLOCKED_BY_FINAL_ENTRY_GATE", "EXECUTION_UNCONFIRMED"
+    ]
+    assert result["live_orders_enabled"] is False
+    assert result["entry_authorized"] is False
+    assert result["automatic_retry"] is False
+
+
+def test_execution_reconciliation_does_not_flag_watchlist_or_rejected_research_rows():
+    from services.missed_trade_audit import build_execution_reconciliation
+
+    result = build_execution_reconciliation([
+        {"symbol": "SBIN", "status": "WATCHLIST_ONLY"},
+        {"symbol": "HDFCBANK", "status": "REJECTED"},
+        {"symbol": "AXISBANK", "status": "SKIPPED"},
+    ], [], [])
+
+    assert result["status"] == "RECONCILED"
+    assert result["eligible_signal_count"] == 0
+    assert result["execution_unconfirmed"] == 0
+    assert result["execution_gap_rate_pct"] is None
+    assert result["outcomes"] == []
+
+
+def test_execution_reconciliation_never_treats_final_gate_rejection_as_missed_entry():
+    from services.missed_trade_audit import build_execution_reconciliation
+
+    result = build_execution_reconciliation(
+        [{"symbol": "ICICIBANK", "status": "SIGNAL"}],
+        [],
+        [{"symbol": "ICICIBANK", "reason": "RISK_LIMIT_REACHED"}],
+    )
+
+    assert result["status"] == "RECONCILED"
+    assert result["blocked_by_final_entry_gate"] == 1
+    assert result["execution_unconfirmed"] == 0
+    assert result["execution_gap_rate_pct"] == 0.0
