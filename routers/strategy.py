@@ -1106,7 +1106,6 @@ def validate_outcomes_endpoint(req:OutcomeValidationRequest):
     except (ValueError,ArithmeticError) as exc:
         raise HTTPException(400,str(exc))
 
-@router.post("/paper-run")
 def _persist_strategy_scan_cycle(result: dict, started_at: str, completed_at: str) -> dict:
     """Persist per-symbol scanner coverage so later audits can reconcile trigger bars."""
     from core.journal import append_event
@@ -1138,9 +1137,6 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     from core.journal import append_event
     from services.paper_broker import open_position,positions
     from services.paper_performance import paper_performance
-    from services.risk import assess_new_entry,daily_paper_stats
-    from services.strategy_engine import round_target_to_tick
-    from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
     from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MINIMUM_REWARD_RISK
     scan_started_at=datetime.now(timezone.utc).isoformat()
     result=scan(symbols)
@@ -1245,6 +1241,42 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
         "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
         "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
         "note":"Automatic paper execution after objective gates. No per-trade owner approval; cash-funded sizing; no leverage or broker order routing."}
+
+
+@router.post("/paper-run")
+def paper_run_endpoint(symbols: str = Query(default=",".join(WATCHLIST.keys()), max_length=1200)):
+    """Run automatic PAPER entries through the same readiness and single-flight gate."""
+    from services.research_scanner_worker import (
+        _check_market_data_readiness, acquire_scan_slot, release_scan_slot,
+        begin_scan_progress,
+    )
+    readiness = _check_market_data_readiness()
+    if readiness.get("status") != "READY":
+        return {
+            "status": "WAITING_FOR_MARKET_DATA",
+            "reason": readiness.get("reason", "Required market data is not ready."),
+            "data_readiness": readiness,
+            "opened": [],
+            "rejected": [],
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
+    if not acquire_scan_slot():
+        return {
+            "status": "SCAN_ALREADY_RUNNING",
+            "reason": "Another manual or automatic scan is already running; this request was not queued.",
+            "opened": [],
+            "rejected": [],
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
+    begin_scan_progress("STARTING", "Readiness checks passed; initializing guarded paper run.")
+    try:
+        result = run_paper_strategy(symbols)
+        result["data_readiness"] = readiness
+        return result
+    finally:
+        release_scan_slot()
 
 
 @router.post("/portfolio/stress")
