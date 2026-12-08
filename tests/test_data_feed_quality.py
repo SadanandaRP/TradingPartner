@@ -1,0 +1,95 @@
+from routers import api
+
+
+def _socket_state(**overrides):
+    symbols = {
+        "NSE:RELIANCE-EQ": {
+            "quote_seen": True,
+            "quote_age_seconds": 1.2,
+            "last_trade_age_seconds": 2.0,
+            "quote_fresh": True,
+            "last_trade_fresh": True,
+            "candles": {
+                "1m": {"candles": 12, "completed_candles": 10, "latest_completed_timestamp": 100, "latest_completed_age_seconds": 4, "latest_volume_baseline_valid": True},
+                "5m": {"candles": 8, "completed_candles": 7, "latest_completed_timestamp": 90, "latest_completed_age_seconds": 20, "latest_volume_baseline_valid": True},
+                "15m": {"candles": 3, "completed_candles": 2, "latest_completed_timestamp": 60, "latest_completed_age_seconds": 80, "latest_volume_baseline_valid": False},
+            },
+        },
+        "NSE:HDFCBANK-EQ": {
+            "quote_seen": True,
+            "quote_age_seconds": 40.0,
+            "last_trade_age_seconds": 45.0,
+            "quote_fresh": False,
+            "last_trade_fresh": False,
+            "candles": {},
+        },
+    }
+    state = {
+        "status": "CONNECTED",
+        "connected": True,
+        "recovery_required": False,
+        "reconnect_gap_detected": False,
+        "last_message_at": 990,
+        "messages_received": 125,
+        "symbols_expected": 2,
+        "symbols_seen": 2,
+        "symbol_health": symbols,
+        "local_1m_candle_symbols": 1,
+        "local_5m_candle_symbols": 1,
+        "local_15m_candle_symbols": 1,
+    }
+    state.update(overrides)
+    return state
+
+
+def test_data_feed_quality_reports_quote_trade_and_candle_coverage_without_entry_authority():
+    result = api._build_data_feed_quality(_socket_state(), now_epoch=1000)
+
+    assert result["status"] == "PARTIAL"
+    assert result["fresh_quote_symbols"] == 1
+    assert result["fresh_last_trade_symbols"] == 1
+    assert result["quote_coverage_pct"] == 50.0
+    assert result["last_message_age_seconds"] == 10.0
+    assert result["symbols"][0]["candles"]["5m"]["volume_baseline_valid"] is True
+    assert result["symbols"][1]["candles"]["1m"]["candles"] == 0
+    assert result["rest_requests_made"] == 0
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
+def test_data_feed_quality_marks_healthy_only_when_transport_and_coverage_are_healthy():
+    state = _socket_state()
+    state["symbol_health"]["NSE:HDFCBANK-EQ"]["quote_fresh"] = True
+    result = api._build_data_feed_quality(state, now_epoch=1000)
+
+    assert result["status"] == "HEALTHY"
+    assert result["quote_coverage_pct"] == 100.0
+
+
+def test_data_feed_quality_distinguishes_disconnected_and_recovery_states():
+    disconnected = api._build_data_feed_quality(
+        _socket_state(connected=False, status="DISCONNECTED"), now_epoch=1000
+    )
+    recovering = api._build_data_feed_quality(
+        _socket_state(recovery_required=True), now_epoch=1000
+    )
+
+    assert disconnected["status"] == "DISCONNECTED"
+    assert recovering["status"] == "DEGRADED"
+    assert recovering["recovery_required"] is True
+
+
+def test_data_feed_quality_endpoint_uses_socket_snapshot_only(monkeypatch):
+    from services import fyers_data_socket
+
+    monkeypatch.setattr(fyers_data_socket, "snapshot", lambda: _socket_state())
+    monkeypatch.setattr(
+        api, "fetch_live_quotes",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("REST must not be called")),
+    )
+
+    result = api.data_feed_quality()
+
+    assert result["status"] == "PARTIAL"
+    assert result["rest_requests_made"] == 0
+    assert result["live_orders_enabled"] is False
