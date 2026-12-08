@@ -468,7 +468,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     daily_precheck={}
     daily_items=[]
     for symbol,daily in daily_by_symbol.items():
-        precheck,reason=_daily_candidate_prefilter(symbol,daily,index_completed,vix_value)
+        with _measure_symbol_stage(symbol_scan_timings,symbol,"daily_prefilter"):
+            precheck,reason=_daily_candidate_prefilter(symbol,daily,index_completed,vix_value)
         if reason:
             symbol_skip_reasons[symbol]=reason
             continue
