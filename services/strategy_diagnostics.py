@@ -4,7 +4,7 @@ from services.backtest import ENTRY_WINDOWS, simulate_trades
 
 BASELINE = {
     "risk_pct": ".10", "max_slots": 4, "max_daily_losses": 3,
-    "daily_loss_limit_pct": "1.5", "fee_rate": ".0005",
+    "daily_loss_limit_pct": "1.5",
     "fixed_cost": "0", "slippage_per_share": "0",
 }
 
