@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
 from services.fyers_history import fetch_history, fetch_strategy_history
-from services.strategy_engine import evaluate_setup, aggregate_15m
+from services.strategy_engine import evaluate_setup
+from services.fyers_data_socket import strategy_15m_snapshot
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth
 from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime,time_of_day_relative_volume
@@ -306,7 +307,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     try:
         progress("INDEX_CONTEXT", "Loading completed NIFTY 5m/15m candles; unavailable regime data will not stop stock research.")
         index5=_completed(fetch_strategy_history("NSE:NIFTY50-INDEX","5",20,now=now),5,now)
-        index15=_completed(aggregate_15m(index5),15,now)
+        index15=_completed(strategy_15m_snapshot("NSE:NIFTY50-INDEX",index5,now=now),15,now)
         index_context_ready=bool(_bar_feed_fresh(index5,5,now,360)
                                  and _bar_feed_fresh(index15,15,now,960))
         if not index_context_ready:
@@ -578,7 +579,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     continue
                 # Aggregate 15m bars once; independent validation reuses this exact
                 # immutable series rather than repeating the same candle work.
-                m15=_completed(aggregate_15m(m5),15,now)
+                m15=_completed(strategy_15m_snapshot(WATCHLIST[symbol],m5,now=now),15,now)
                 tod_rvol=time_of_day_relative_volume(m5,lookback=20)
                 if tod_rvol is None:
                     reason="TIME_OF_DAY_RVOL_UNAVAILABLE_OR_INCOMPLETE_SESSION_PREFIX"
