@@ -35,7 +35,7 @@ def _close_with_verified_depth(position,quote,reason):
     if current["valid"]:
         snapshot = quote
     else:
-        depth=fetch_live_depth(symbol)
+        depth=fetch_live_depth(symbol,force_refresh=True)
         snapshot=attach_market_depth(quote,depth)
     verified = validate_executable_exit_quote(
         snapshot, symbol=symbol, side=position["side"],
