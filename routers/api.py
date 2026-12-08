@@ -264,6 +264,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    "quote_fresh": bool(item.get("quote_fresh")),
    "last_trade_age_seconds": item.get("last_trade_age_seconds"),
    "last_trade_fresh": bool(item.get("last_trade_fresh")),
+   "candle_trace": dict(item.get("candle_trace") or {}),
    "candles": {
     interval: {
      "candles": int((frames.get(interval) or {}).get("candles") or 0),
@@ -305,6 +306,10 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   "local_1m_candle_symbols": int(socket_state.get("local_1m_candle_symbols") or 0),
   "local_5m_candle_symbols": int(socket_state.get("local_5m_candle_symbols") or 0),
   "local_15m_candle_symbols": int(socket_state.get("local_15m_candle_symbols") or 0),
+  "local_1m_completed_symbols": int(socket_state.get("local_1m_completed_symbols") or 0),
+  "local_5m_completed_symbols": int(socket_state.get("local_5m_completed_symbols") or 0),
+  "local_15m_completed_symbols": int(socket_state.get("local_15m_completed_symbols") or 0),
+  "candle_diagnostics": dict(socket_state.get("candle_diagnostics") or {}),
   "symbols": rows,
   "rest_requests_made": 0,
   "entry_authorized": False,
