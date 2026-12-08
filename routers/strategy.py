@@ -188,35 +188,47 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if not session_live:
         return {"status":"OBSERVE_ONLY","reason":policy["activity"],"source":"FYERS","signals":[]}
     expected_previous_session=previous_nse_session(local.date(),calendar["holidays"])
+    # NIFTY intraday context is an execution prerequisite, not a prerequisite
+    # for researching individual equities. At the open, the first completed
+    # 5m/15m bars do not exist yet; retain this as an explicit execution blocker.
+    index5=[];index15=[];index_context_ready=False;index_context_issue=None
+    vix5=[];vix_intraday_fresh=False
     try:
-        progress("INDEX_CONTEXT", "Loading completed NIFTY 5m/15m candles and India VIX context.")
+        progress("INDEX_CONTEXT", "Loading completed NIFTY 5m/15m candles; unavailable regime data will not stop stock research.")
         index5=_completed(fetch_strategy_history("NSE:NIFTY50-INDEX","5",20,now=now),5,now)
         index15=_completed(aggregate_15m(index5),15,now)
-        # A completed candle remains the latest valid observation until the
-        # next candle completes. Allow one full interval plus 60s transport
-        # grace; the former 60s/120s limits incorrectly rejected normal 5m
-        # and 15m bars for most of each interval.
-        if not _bar_feed_fresh(index5,5,now,360) or not _bar_feed_fresh(index15,15,now,960):
-            raise ValueError("NIFTY completed 5m/15m candle feed is older than its interval freshness window.")
-        # Index quotes have no executable order book. Use the latest fully
-        # completed FYERS 5-minute India VIX candle as the freshness-checked input.
-        progress("VIX_CONTEXT", "Validating the latest completed India VIX 5-minute candle.")
+        index_context_ready=bool(_bar_feed_fresh(index5,5,now,360)
+                                 and _bar_feed_fresh(index15,15,now,960))
+        if not index_context_ready:
+            index_context_issue="NIFTY_COMPLETED_5M_15M_CONTEXT_NOT_FRESH"
+    except (MarketDataUnavailable,ValueError,TypeError) as exc:
+        index_context_issue="NIFTY_INTRADAY_CONTEXT_UNAVAILABLE: "+str(exc)[:160]
+    try:
+        progress("VIX_CONTEXT", "Checking completed India VIX candles; previous completed daily close is research-only fallback.")
         vix5=_completed(fetch_strategy_history("NSE:INDIAVIX-INDEX","5",20,now=now),5,now)
-        if not _bar_feed_fresh(vix5,5,now,360):
-            raise ValueError("Fresh completed India VIX 5-minute candle unavailable within its interval freshness window.")
-        vix_value=float(vix5[-1]["close"])
-        # Quotes API tt is not last-trade time. Validate each candidate's
-        # two-sided prices and freshness against matching Depth API ltt.
-        progress("LIVE_BREADTH", "Collecting fresh WebSocket LTP breadth observations; executable depth remains a separate entry gate.")
-        quotes=fetch_live_quotes_with_depth(requested)
-        quote_map={q["symbol"]:q for q in quotes}
-        progress("INDEX_DAILY", "Loading previous-session NIFTY daily context.")
-        index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35,budget_wait_seconds=1.5)
-        index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
-        if not index_daily or epoch_ist_date(index_daily[-1]["timestamp"])!=expected_previous_session:
-            raise ValueError("STALE_OR_MISSING_INDEX_DAILY_CANDLE")
-    except (MarketDataUnavailable,ValueError) as exc:
-        return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE","detail":str(exc),"entry_authorized":False,"signals":[]}
+        vix_intraday_fresh=_bar_feed_fresh(vix5,5,now,360)
+    except (MarketDataUnavailable,ValueError,TypeError):
+        vix5=[]
+    # A daily VIX close can support conservative research filters, but never
+    # substitutes for fresh intraday context when authorizing an entry.
+    vix_daily_raw=fetch_history("NSE:INDIAVIX-INDEX","D",35,budget_wait_seconds=1.5)
+    vix_daily=[x for x in vix_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
+    if not vix_intraday_fresh and (not vix_daily or epoch_ist_date(vix_daily[-1]["timestamp"])!=expected_previous_session):
+        return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE",
+            "detail":"No fresh completed India VIX 5m candle or validated previous-session daily close is available.",
+            "entry_authorized":False,"signals":[]}
+    vix_value=float(vix5[-1]["close"] if vix_intraday_fresh else vix_daily[-1]["close"])
+    # Quotes API tt is not last-trade time. Breadth uses fresh received LTP;
+    # executable entry still requires the separate matching FYERS L2 depth.
+    progress("LIVE_BREADTH", "Collecting fresh WebSocket LTP breadth observations; executable depth remains a separate entry gate.")
+    quotes=fetch_live_quotes_with_depth(requested)
+    quote_map={q["symbol"]:q for q in quotes}
+    progress("INDEX_DAILY", "Loading previous-session NIFTY daily context.")
+    index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35,budget_wait_seconds=1.5)
+    index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
+    if not index_daily or epoch_ist_date(index_daily[-1]["timestamp"])!=expected_previous_session:
+        return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE",
+            "detail":"STALE_OR_MISSING_INDEX_DAILY_CANDLE","entry_authorized":False,"signals":[]}
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[];symbol_skip_reasons={}
     daily_history_failures=[]
     validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_replay_checked":0,"decision_replay_failed":0}
@@ -268,11 +280,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     progress("MARKET_REGIME", f"Daily history loaded for {len(daily_by_symbol)}/{len(requested)} symbols; fresh breadth observations {breadth_observations}/{len(requested)}.")
     coverage_degraded = len(daily_by_symbol)<20 or breadth_observations<20
     progress("CANDIDATE_RANKING", "Calculating market regime and ranking eligible stock setups.")
-    if breadth_observations>0:
+    if breadth_observations>0 and index_context_ready and vix_intraday_fresh:
         regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,breadth_observations)
     else:
+        unavailable=[]
+        if not index_context_ready:unavailable.append(index_context_issue or "NIFTY_INTRADAY_CONTEXT_NOT_FRESH")
+        if not vix_intraday_fresh:unavailable.append("FRESH_COMPLETED_VIX_5M_REQUIRED")
+        if breadth_observations<=0:unavailable.append("INSUFFICIENT_LIVE_BREADTH_COVERAGE")
         regime={"regime":"ABNORMAL_MARKET","entries_allowed":False,
-            "reason":"INSUFFICIENT_LIVE_BREADTH_COVERAGE","classification_reasons":[]}
+            "reason":"MARKET_CONTEXT_INCOMPLETE","classification_reasons":unavailable}
     current_session_15m=[x for x in index15 if epoch_ist_date(x["timestamp"])==local.date()]
     if coverage_degraded:
         regime["observed_regime"]=regime.get("regime")
@@ -300,6 +316,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     execution_blockers=[]
     if coverage_degraded:
         execution_blockers.append("INSUFFICIENT_LIVE_BREADTH_COVERAGE")
+    if not index_context_ready:
+        execution_blockers.append(index_context_issue or "NIFTY_INTRADAY_CONTEXT_NOT_FRESH")
+    if not vix_intraday_fresh:
+        execution_blockers.append("FRESH_COMPLETED_VIX_5M_REQUIRED")
     if not current_session_15m:
         execution_blockers.append("COMPLETED_CURRENT_SESSION_15M_BAR_REQUIRED")
     if not policy["new_entries_allowed_by_clock"]:
