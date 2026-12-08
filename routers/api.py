@@ -245,7 +245,13 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   reason = "Scanner feed audit failed: " + (", ".join(issues) or "transport/recovery validation failed") + "."
  last_message = socket_state.get("last_message_at")
  try:
-  last_message_age = round(max(0.0, now - float(last_message)), 1) if last_message is not None else None
+  if isinstance(last_message, (int, float)) and not isinstance(last_message, bool):
+   last_message_epoch = float(last_message)
+  elif isinstance(last_message, str) and last_message.strip():
+   last_message_epoch = datetime.fromisoformat(last_message.replace("Z", "+00:00")).timestamp()
+  else:
+   last_message_epoch = None
+  last_message_age = round(max(0.0, now - last_message_epoch), 1) if last_message_epoch is not None else None
  except (TypeError, ValueError, OverflowError):
   last_message_age = None
  rows = []
