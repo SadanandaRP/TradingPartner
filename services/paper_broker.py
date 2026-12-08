@@ -1,6 +1,7 @@
 from decimal import Decimal, InvalidOperation
 from datetime import datetime,timezone
 import uuid
+import json
 from core.database import connect
 from core.journal import append_event_in_transaction
 from core.config import settings
@@ -183,7 +184,7 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
             costs=Decimal(charge_breakdown["total_charges"]);net=gross-costs
             closed_at=datetime.now(timezone.utc).isoformat()
             updated=db.execute("UPDATE positions SET status='CLOSED',closed_at=?,exit_price=?,gross_pnl=?,net_pnl=?,costs_json=? WHERE position_id=? AND status='OPEN'",
-              (closed_at,str(exitp),str(gross),str(net),__import__("json").dumps(charge_breakdown,sort_keys=True),pid))
+              (closed_at,str(exitp),str(gross),str(net),json.dumps(charge_breakdown,sort_keys=True),pid))
             if updated.rowcount!=1:raise ValueError("Position close lost a concurrent state race")
             ev=append_event_in_transaction(db,"PAPER_POSITION_CLOSED",{
                 "position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),
