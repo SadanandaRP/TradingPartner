@@ -1,3 +1,4 @@
+from decimal import Decimal
 from services.execution_management_policy import evaluate_protective_management
 
 
