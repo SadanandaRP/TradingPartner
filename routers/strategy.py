@@ -469,8 +469,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     ranking_validation_started=time.monotonic()
     ranked=rank_candidates(candidates,sector_cap=5,limit=25)
     results=[]
-    for row in ranked:
+    for candidate_index,row in enumerate(ranked,start=1):
         symbol=row["symbol"];ctx=inputs[symbol]
+        progress("CANDIDATE_RANKING",
+            f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: checking completed candles and 20-session integrity.")
         try:
             m5=ctx["m5"]
             m15=_completed(aggregate_15m(m5),15,now)
@@ -509,6 +511,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             day_range=max(float(x["high"]) for x in today)-min(float(x["low"]) for x in today)
             ctx["obstacles"].extend([max(float(x["high"]) for x in today),min(float(x["low"]) for x in today)])
             minimum_score=82 if regime["regime"] in {"WEAK_BULLISH","WEAK_BEARISH"} else 75
+            progress("CANDIDATE_RANKING",
+                f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: comparing EMA20, ATR14, VWAP and ADX14.")
             indicator_validation=verify_indicators(m5,m15)
             validation_counts["indicator_checked"]+=1
             for indicator_name, indicator_check in indicator_validation.get("checks",{}).items():
@@ -524,6 +528,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
               "relative_strength":str(ctx["relative_strength"]),"liquidity":str(ctx["liquidity"]),
               "minimum_score":minimum_score,"session_candles":today,"time_of_day_rvol":ctx["tod_rvol"],
               "day_open":today[0]["open"],"spread_pct":str(ctx["research_quote"]["spread_pct"])}
+            progress("CANDIDATE_RANKING",
+                f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: evaluating and replaying setup decision.")
             result=evaluate_setup(symbol,m5,m15,**setup_args)
             replay=evaluate_setup(symbol,m5,m15,**setup_args)
             replay_validation=verify_decision_replay(result,replay)
@@ -590,8 +596,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
               "validation":{"status":"PASS","daily_candles":"PASS","intraday_candles":"PASS",
                 "indicators":indicator_validation,"decision_replay":replay_validation,"decision":decision_validation}})
             results.append(result)
+            progress("CANDIDATE_RANKING",
+                f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: completed ({result.get('status', 'DECIDED')}).")
         except (MarketDataUnavailable,ValueError) as exc:
             results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
+            progress("CANDIDATE_RANKING",
+                f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: rejected ({str(exc)[:100]}).")
     ranked_symbols={row["symbol"] for row in ranked}
     result_symbols={row.get("symbol") for row in results}
     for symbol in requested:
