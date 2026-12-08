@@ -269,6 +269,18 @@
   <div class="section-top"><div><div class="section-kicker">PERFORMANCE INTELLIGENCE</div><h2>Quant analytics</h2></div><span class="range-pill">REALIZED RESULTS</span></div>
   <div class="metric-grid"><article class="metric-card"><div class="metric-label">Attributed trades</div><div class="metric-value" id="analytics-trades">—</div></article><article class="metric-card"><div class="metric-label">Realized net P&amp;L</div><div class="metric-value" id="analytics-pnl">—</div></article><article class="metric-card"><div class="metric-label">Profit factor</div><div class="metric-value" id="analytics-pf">—</div></article><article class="metric-card"><div class="metric-label">Expectancy / trade</div><div class="metric-value" id="analytics-expectancy">—</div></article></div>
   <div class="content-grid analytics-grid"><article class="panel"><div class="panel-header"><div><div class="section-kicker">OUTCOME DISTRIBUTION</div><h3>Trade outcomes</h3></div></div><div class="outcome-visual" id="outcome-visual"><div class="empty-state">No attributed outcomes yet.</div></div><div id="outcome-legend" class="legend-list"></div></article><article class="panel"><div class="panel-header"><div><div class="section-kicker">MODULE ATTRIBUTION</div><h3>Strategy modules</h3></div></div><div class="table-scroll"><table><thead><tr><th>MODULE</th><th>SAMPLES</th><th>WIN RATE</th><th>AVG SCORE</th></tr></thead><tbody id="module-table"><tr><td colspan="4" class="empty-cell">No module data.</td></tr></tbody></table></div></article></div>
+  <article class="panel">
+   <div class="panel-header"><div><div class="section-kicker">TRADE EXCURSIONS</div><h3>MFE · MAE · realised R · giveback</h3></div><span class="mini-badge" id="excursion-sample-count">0 measured</span></div>
+   <div class="metric-grid">
+    <article class="metric-card"><div class="metric-label">Average MFE</div><div class="metric-value" id="excursion-mfe">—</div></article>
+    <article class="metric-card"><div class="metric-label">Average MAE</div><div class="metric-value" id="excursion-mae">—</div></article>
+    <article class="metric-card"><div class="metric-label">Average realised R</div><div class="metric-value" id="excursion-realised">—</div></article>
+    <article class="metric-card"><div class="metric-label">Average profit given back</div><div class="metric-value" id="excursion-giveback">—</div></article>
+   </div>
+   <div class="regime-diagnostic-foot" id="excursion-buckets">Time in R ranges will appear as paper trades are observed.</div>
+   <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>STATUS</th><th>MFE</th><th>MAE</th><th>REALISED R</th><th>GIVEBACK</th><th>TIME IN R</th></tr></thead><tbody id="excursion-trades-table"><tr><td colspan="7" class="empty-cell">No excursion samples yet.</td></tr></tbody></table></div>
+   <div class="regime-diagnostic-foot">Paper values use sampled executable bid/ask prices. Historical replay uses 5-minute OHLC observations. Legacy trades are not backfilled.</div>
+  </article>
   <div class="panel"><div class="panel-header"><div><div class="section-kicker">REALIZED PERFORMANCE</div><h3>Strategy trade history</h3></div></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>DIRECTION</th><th>RESULT</th><th>NET P&amp;L</th><th>EXIT REASON</th><th>TRADE TYPE</th></tr></thead><tbody id="analytics-trades-table"><tr><td colspan="6" class="empty-cell">No attributed strategy trades.</td></tr></tbody></table></div></div>
  </section>
  <section class="page-view" id="page-system">
