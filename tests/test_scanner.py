@@ -218,3 +218,30 @@ def test_ranking_covers_all_26_configured_symbols_without_sector_cap_loss():
 
     assert len(ranked) == 26
     assert {row["symbol"] for row in ranked} == {row["symbol"] for row in rows}
+
+
+
+def test_daily_prefilter_prepares_reusable_turnover_and_adr_features():
+    from routers.strategy import _daily_candidate_prefilter
+
+    daily = [
+        {"open": "100", "high": "102", "low": "98", "close": "100", "volume": "1000000"}
+        for _ in range(25)
+    ]
+
+    features, reason = _daily_candidate_prefilter(
+        "RELIANCE", daily, daily, 15
+    )
+
+    assert reason is None
+    assert features["average_turnover"] == 100000000
+    assert features["adr_pct"] == 4
+    assert features["adr_score"] == 100
+    assert features["relative_strength"] == 50
+
+
+def test_research_liquidity_score_uses_precomputed_turnover_without_changing_weights():
+    from routers.strategy import _research_liquidity_score
+
+    # ₹5 crore turnover earns 100 points; a 0.04% spread earns 50.
+    assert _research_liquidity_score("50000000", "0.04") == 85
