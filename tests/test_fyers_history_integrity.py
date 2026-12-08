@@ -259,7 +259,7 @@ def test_scanner_history_windows_are_contiguous_and_non_overlapping(monkeypatch)
         end = kwargs["end_date"]
         start = end - __import__("datetime").timedelta(days=days * 2)
         requested.append((start, end))
-        hour, minute = (9, 55) if not requested else (9, 15)
+        hour, minute = (9, 55) if len(requested) == 1 else (9, 15)
         return [{"timestamp": int(datetime(end.year, end.month, end.day,
                     hour, minute, tzinfo=IST).timestamp()),
                  "open": "100", "high": "102", "low": "99",
