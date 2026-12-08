@@ -116,6 +116,17 @@ def manage_strategy_positions(quotes_by_symbol):
             quantity=p["quantity"],mark=mark,observed_at=observed_at,
             interval_cap_seconds=60,
         )
+        # Persist the latest observed excursion before evaluating exits, so the
+        # final stop/EOD sample is included even when this cycle closes the trade.
+        excursion_json=json.dumps(excursion_state,sort_keys=True)
+        with connect() as db:
+            saved=db.execute(
+                "UPDATE positions SET mfe_r=?,mae_r=?,excursion_json=? WHERE position_id=? AND status='OPEN'",
+                (excursion_state["mfe_r"],excursion_state["mae_r"],excursion_json,p["position_id"]),
+            )
+        if saved.rowcount!=1:
+            continue
+        prior_excursion=excursion_state
         new_stop=target_stop_r(peak,entry,one_r,side,friction_per_share=friction)
         stop=Decimal(p["stop_loss"])
         now_ist=datetime.now(timezone.utc).astimezone(IST)
