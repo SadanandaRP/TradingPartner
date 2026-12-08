@@ -5,6 +5,7 @@ uses the executable side of the quote and an estimated round-trip cost buffer.
 Time buckets are observation-based, not tick-perfect.
 """
 from decimal import Decimal, InvalidOperation
+from services.trading_costs import round_trip_cost_per_share
 
 R_BUCKETS = (
     ("BELOW_MINUS_1R", None, Decimal("-1")),
@@ -35,17 +36,20 @@ def bucket_for_r(value):
     return "5R_PLUS"
 
 
-def net_r_at_mark(side, entry, mark, one_r, quantity, *, fee_rate="0.0005", fixed_cost="40"):
+def net_r_at_mark(side, entry, mark, one_r, quantity):
+    """Calculate executable net R using itemised NSE round-trip charges."""
     if side not in {"LONG", "SHORT"}:
         raise ValueError("side must be LONG or SHORT")
     entry, mark, one_r = dec(entry), dec(mark), dec(one_r)
-    quantity = int(quantity)
-    if entry <= 0 or mark <= 0 or one_r <= 0 or quantity <= 0:
-        raise ValueError("Excursion prices, risk and quantity must be positive")
+    if entry <= 0 or mark <= 0 or one_r <= 0:
+        raise ValueError("Excursion prices and risk must be positive")
+    if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0:
+        raise ValueError("Excursion quantity must be a positive integer")
     gross_per_share = mark - entry if side == "LONG" else entry - mark
-    friction_per_share = (entry + mark) * dec(fee_rate) + dec(fixed_cost) / Decimal(quantity)
+    friction_per_share = round_trip_cost_per_share(
+        entry_price=entry, exit_price=mark, quantity=quantity, side=side
+    )
     return (gross_per_share - friction_per_share) / one_r
-
 
 def update_excursion_state(state, *, side, entry, initial_stop, quantity, mark,
                            observed_at, interval_cap_seconds=60):
