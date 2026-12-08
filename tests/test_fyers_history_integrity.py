@@ -187,9 +187,9 @@ def test_strategy_history_uses_short_wait_for_intraday_and_long_wait_for_daily(m
     history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 20, now=now)
     history.fetch_strategy_history("NSE:RELIANCE-EQ", "15", 30, now=now)
     history.fetch_strategy_history("NSE:RELIANCE-EQ", "D", 35, now=now)
-    assert len(calls) == 5
-    assert [call["budget_wait_seconds"] for call in calls] == [1.5] * 5
-    assert all(call["end_date"] == now.date() for call in calls[:4])
+    assert len(calls) == 4
+    assert [call["budget_wait_seconds"] for call in calls] == [1.5] * 4
+    assert all(call["end_date"] == now.date() for call in calls[:3])
 
 
 def test_strategy_history_uses_latest_completed_5m_socket_bar_through_scanner_freshness_window(monkeypatch):
