@@ -144,6 +144,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         session_high = None
         session_low = None
         for i, candle in enumerate(rows):
+            trigger = candle
             prefix.append(candle)
             session_date = epoch_ist_date(candle["timestamp"])
             if session_date != active_session:
