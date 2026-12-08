@@ -261,9 +261,8 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
                 if day >= local_date:
                     continue
                 local_stamp=datetime.fromtimestamp(stamp,ZoneInfo("Asia/Kolkata"))
-                clock=local_stamp.time().replace(tzinfo=None)
-                if not (datetime.strptime("09:15","%H:%M").time()
-                        <= clock <= datetime.strptime("15:25","%H:%M").time()):
+                clock=(local_stamp.hour,local_stamp.minute)
+                if not ((9,15) <= clock <= (15,25)) or local_stamp.second or local_stamp.microsecond:
                     continue
                 by_day.setdefault(day,[]).append(stamp)
             except (KeyError,TypeError,ValueError,OverflowError,OSError):
