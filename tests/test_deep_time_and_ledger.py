@@ -315,3 +315,20 @@ def test_final_paper_commit_rejects_quantity_above_best_ask_depth(tmp_path,monke
     with pytest.raises(ValueError,match="TOP_OF_BOOK_DEPTH_BELOW"):
         open_position("NSE:ABC-EQ","LONG",20,"99.95","100.00","99.00","102.00",
             strategy_managed=True,tick_size=".05",quote_snapshot=quote,require_market_session=True)
+
+
+
+def test_database_context_closes_connection_after_transaction(tmp_path, monkeypatch):
+    import sqlite3
+
+    monkeypatch.setattr(
+        database, "settings",
+        type("S", (), {"database_path": str(tmp_path / "closed-context.db")})(),
+    )
+    initialize_database()
+    connection = None
+    with connect() as db:
+        connection = db
+        db.execute("INSERT INTO app_state(key,value) VALUES('context-close','ok')")
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        connection.execute("SELECT 1")
