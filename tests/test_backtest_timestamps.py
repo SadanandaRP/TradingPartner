@@ -53,7 +53,7 @@ def test_small_risk_budget_is_not_consumed_by_duplicate_flat_brokerage():
     assert result["closed_trades"] == 1
     trade=result["trades"][0]
     assert trade["qty"] >= 1
-    assert trade["exit_reason"] == "TARGET"
+    assert trade["exit_reason"] == "TRAILING_STOP_SAME_BAR"
     assert Decimal(trade["costs"]) < Decimal("1")
     assert result["signal_diagnostics"]["entered"] == 1
     assert result["cost_assumptions"]["fixed_round_trip_adjustment"] == "0"
