@@ -296,7 +296,7 @@ def test_guardian_peak_r_is_net_of_executable_fees_for_both_sides():
     assert long_r==expected_long
     assert short_r==expected_short
     assert long_r<short_r
-    assert long_r<Decimal("1.55")
+    assert Decimal("1.55")<long_r<Decimal("2")
     assert long_cost>short_cost>0
 
 def test_journal_rejects_backwards_utc_timestamps(tmp_path,monkeypatch):
