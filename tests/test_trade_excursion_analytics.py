@@ -9,8 +9,8 @@ from services.trade_excursion_analytics import (
 
 
 def test_executable_net_r_uses_side_correct_mark_and_costs():
-    long_r = net_r_at_mark("LONG", "100", "102", "1", 10, fixed_cost="0")
-    short_r = net_r_at_mark("SHORT", "100", "98", "1", 10, fixed_cost="0")
+    long_r = net_r_at_mark("LONG", "100", "102", "1", 10)
+    short_r = net_r_at_mark("SHORT", "100", "98", "1", 10)
     # The notional-based exchange/tax friction differs with the executable
     # exit price, even when gross movement is the same in R terms.
     assert long_r < short_r
@@ -48,3 +48,13 @@ def test_final_metrics_compute_net_realised_r_and_profit_given_back():
     assert Decimal(result["realised_r"]) == Decimal("1")
     assert Decimal(result["profit_given_back_r"]) == Decimal("2.5")
     assert result["mae_r"] == "-0.8"
+
+
+
+def test_small_quantity_excursion_cost_uses_brokerage_cap_not_flat_forty_rupees():
+    from services.trading_costs import round_trip_cost_per_share
+
+    cost = round_trip_cost_per_share(
+        entry_price="100", exit_price="101", quantity=1, side="LONG"
+    )
+    assert Decimal("0") < cost < Decimal("1")
