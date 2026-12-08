@@ -38,7 +38,6 @@ async function api(path,options={},timeout=20000){
 function navigate(page){if(!pages[page])return;state.page=page;document.body.classList.toggle('overview-active',page==='overview');document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='missedaudit')setTimeout(refreshMissedAudit,0);if(page==='historical')setTimeout(refreshHistorical,0);if(page==='datafeed')setTimeout(refreshDataFeedQuality,0);if(page==='markets'){setTimeout(startMarketStream,0);}else{stopMarketStream();}}
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
-document.querySelectorAll('[data-action="refresh"]').forEach(el=>el.addEventListener('click',refreshAll));
 function updateLocalClock(){const now=new Date();const timeText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(now);const dateText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'2-digit',month:'short',year:'numeric'}).format(now);set('local-clock-time',timeText+' IST');set('local-clock-date',dateText+' · INDIA');}
 
 let clockSyncBusy=false,clockOffsetSamples=[];
@@ -577,7 +576,6 @@ $('confirm-cancel').addEventListener('click',closeModal);$('confirm-modal').addE
 $('confirm-accept').addEventListener('click',async()=>{const action=modalResolve;closeModal();if(action){try{await action()}catch(e){toast(e.message||'Action failed.')}}});
 $('freeze-button').addEventListener('click',()=>confirmAction('Freeze all new entries','This activates the account-level kill switch. New paper entries will be blocked. This does not place or close broker orders.',async()=>{await api('/api/kill-switch',{method:'POST'});toast('Entry freeze activated.');await refreshAll()}));
 $('run-scan').addEventListener('click',async()=>{const b=$('run-scan');b.disabled=true;b.textContent='Scanning…';try{const r=await api('/api/strategy/scan/research',{method:'POST'},120000);state.scanResult=r;renderScanResult(r);renderScanValidation(r.scan_validation||null);toast('Research scan completed.')}catch(e){toast(e.message||'Research scan unavailable.')}finally{b.disabled=false;b.innerHTML='Run research scan <span>↗</span>'}});
-$('run-premarket').addEventListener('click',async()=>{const b=$('run-premarket');b.disabled=true;b.textContent='Queuing…';try{const r=await api('/api/premarket/run',{method:'POST'});renderPremarket(r);toast('Pre-market analysis queued. It will process instruments within the FYERS REST budget.')}catch(e){toast(e.message||'Pre-market request failed.')}finally{b.disabled=false;b.innerHTML='<span class="scanner-button-icon">◷</span>Refresh analysis <span>↗</span>'}});
 
 function renderScanResult(r){
  const signals=Array.isArray(r?.signals)?r.signals:[];
@@ -826,18 +824,6 @@ async function refreshDataFeedQuality(){
  try{renderDataFeedQuality(await api('/api/data-feed/quality',{},10000));}
  catch(error){set('datafeed-reason','Feed quality endpoint unavailable: '+error.message);}
 }
-const refreshDataFeedButton=$('refresh-data-feed');
-if(refreshDataFeedButton)refreshDataFeedButton.addEventListener('click',refreshDataFeedQuality);
-const startDataFeedButton=$('start-data-feed-check');
-if(startDataFeedButton)startDataFeedButton.addEventListener('click',async()=>{
- startDataFeedButton.disabled=true;
- try{
-  const result=await api('/api/data-feed/quality/start',{method:'POST'},10000);
-  toast(result.message||'Fresh data-feed check started.');
-  await refreshDataFeedQuality();
- }catch(error){toast('Unable to start fresh data-feed check: '+error.message);}
- finally{startDataFeedButton.disabled=false;}
-});
 
 function renderHistorical(payload){
  state.historical=payload||{};
@@ -929,8 +915,7 @@ if(historicalButton)historicalButton.addEventListener('click',async()=>{
 async function refreshAll(){
  if(state.busy)return;
  state.busy=true;
- const refreshButton=$('refresh-button');
- if(refreshButton){refreshButton.classList.add('spinning');refreshButton.disabled=true;refreshButton.setAttribute('aria-busy','true');}
+
  try{
   const tasks=await Promise.allSettled([
    api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
@@ -965,11 +950,10 @@ async function refreshAll(){
   toast('Dashboard refresh failed: '+(error?.message||'Unknown error'));
  }finally{
   state.busy=false;
-  if(refreshButton){refreshButton.classList.remove('spinning');refreshButton.disabled=false;refreshButton.removeAttribute('aria-busy');}
+
  }
 }
-const globalRefreshButton=$('refresh-button');
-if(globalRefreshButton)globalRefreshButton.addEventListener('click',refreshAll);
+
 const freezeButton=$('freeze-button');
 async function initial(){
  updateLocalClock();setInterval(updateLocalClock,1000);syncClockOffset();setInterval(syncClockOffset,1000);
