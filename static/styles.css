@@ -534,3 +534,19 @@ td{color:#b8c4ce}
  .overview-check-row .text-action{grid-column:1/-1;justify-self:start;padding:2px 0}
  .overview-detail-list .detail-row{gap:8px}
 }
+
+
+/* Keep the full left navigation reachable on shorter screens */
+.sidebar{
+ overflow-y:auto;
+ overflow-x:hidden;
+ overscroll-behavior:contain;
+ scrollbar-width:thin;
+ scrollbar-color:#40566d #0d1722;
+}
+.sidebar::-webkit-scrollbar{width:7px}
+.sidebar::-webkit-scrollbar-track{background:#0d1722}
+.sidebar::-webkit-scrollbar-thumb{background:#40566d;border:2px solid #0d1722;border-radius:8px}
+.sidebar::-webkit-scrollbar-thumb:hover{background:#58738e}
+.sidebar>.brand,.sidebar>.environment,.sidebar>.nav-caption,.sidebar>.nav-item,.sidebar>.sidebar-bottom{flex-shrink:0}
+.sidebar>.sidebar-bottom{margin-top:auto}
