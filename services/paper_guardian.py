@@ -139,7 +139,7 @@ def manage_strategy_positions(quotes_by_symbol):
                 cooldown_ok=(datetime.now(timezone.utc)-last_managed).total_seconds()>=3
             except (TypeError,ValueError,OverflowError):
                 cooldown_ok=False
-        update_stop=improves and improvement>=minimum_step and cooldown_ok
+        update_stop=improves and improvement>=management["minimum_step"] and cooldown_ok
         if peak>previous_peak or update_stop:
             with connect() as db:
                 db.execute("BEGIN IMMEDIATE")
