@@ -5,7 +5,8 @@ from zoneinfo import ZoneInfo
 import sqlite3
 from core.database import connect
 from core.time_utils import require_aware,parse_utc_datetime
-from services.paper_performance import STARTING_CAPITAL, paper_performance
+from services.paper_performance import paper_performance
+from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MAX_STOP_DISTANCE_PCT, MINIMUM_REWARD_RISK)
 from recovery.kill_switch import entries_blocked
 
 IST=ZoneInfo("Asia/Kolkata")
@@ -60,7 +61,7 @@ def active_position_stop_risk(positions):
 
 def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None,
                      symbol=None,sector=None,liquidity_positions=None,observed_spread_bps=None,
-                     correlation_matrix=None,max_open_positions=2):
+                     correlation_matrix=None,max_open_positions=MAX_OPEN_POSITIONS):
     if equity is not None:eq=_decimal(equity,"equity")
     else:
         try:eq=_decimal(paper_performance()["balance"],"equity")
@@ -109,12 +110,12 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
     risk_pct=(risk/eq*100) if eq>0 else Decimal("999")
     active_risk,active_risk_issues=active_position_stop_risk(positions)
     total_active_risk=active_risk+risk
-    global_active_risk_cap=eq*Decimal("2.50")/100
+    global_active_risk_cap=eq*GLOBAL_ACTIVE_STOP_RISK_PCT/100
     if active_risk_issues:reasons.append("OPEN_POSITION_RISK_DATA_MISSING")
     if total_active_risk>global_active_risk_cap:reasons.append("GLOBAL_ACTIVE_STOP_RISK_LIMIT")
-    if risk_pct>Decimal("0.50"):reasons.append("PHASE_1_RISK_PER_TRADE")
+    if risk_pct>RISK_PER_TRADE_PCT:reasons.append("PHASE_1_RISK_PER_TRADE")
     stop_pct=(abs(e-sl)/e*100) if e>0 else Decimal("999")
-    if stop_pct>Decimal("1.00"):reasons.append("PHASE_1_STOP_DISTANCE")
+    if stop_pct>MAX_STOP_DISTANCE_PCT:reasons.append("PHASE_1_STOP_DISTANCE")
     rr=Decimal("0")
     if side is not None and side not in {"LONG","SHORT"}:reasons.append("INVALID_SIDE")
     if target_price is None:reasons.append("TARGET_REQUIRED")
@@ -125,12 +126,12 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
         if not direction_valid:reasons.append("INVALID_STOP_OR_TARGET_DIRECTION")
         reward=abs(target-e)
         rr=reward/abs(e-sl) if e!=sl else Decimal("0")
-        if rr<Decimal("2.00"):reasons.append("MINIMUM_2R_REWARD")
+        if rr<MINIMUM_REWARD_RISK:reasons.append("MINIMUM_2R_REWARD")
     daily=daily_paper_stats(now)
     if not daily.get("journal_available",False):reasons.append("DATABASE_UNAVAILABLE")
     day_start_equity=max(Decimal("0"),eq-daily["realized_net_pnl"])
-    daily_cap=day_start_equity*Decimal("1.50")/100
-    if daily["losing_trades"]>=3:reasons.append("THREE_LOSSES_DAILY_HALT")
+    daily_cap=day_start_equity*DAILY_LOSS_LIMIT_PCT/100
+    if daily['losing_trades']>=MAX_DAILY_LOSSES:reasons.append("THREE_LOSSES_DAILY_HALT")
     if daily["realized_net_pnl"]<=-daily_cap:reasons.append("DAILY_LOSS_LIMIT")
     try:
         with connect() as db:
