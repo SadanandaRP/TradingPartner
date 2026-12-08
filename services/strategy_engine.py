@@ -395,7 +395,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 "entry_reference":str(entry),"stop_loss":str(levels["stop"]),
                 "target_price":str(round_target_to_tick(
                     entry+(levels["one_r"]*levels["r_available"]
-                    if side=="LONG" else -levels["one_r"]*min(levels["r_available"],D(10))),
+                    if side=="LONG" else -levels["one_r"]*levels["r_available"]),
                     tick_size,side)),
                 "one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),
                 "indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),
