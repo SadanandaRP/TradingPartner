@@ -99,7 +99,8 @@ def active_position_stop_risk(positions):
 
 def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None,
                      symbol=None,sector=None,liquidity_positions=None,observed_spread_bps=None,
-                     correlation_matrix=None,max_open_positions=MAX_OPEN_POSITIONS):
+                     correlation_matrix=None,max_open_positions=MAX_OPEN_POSITIONS,
+                     daily_stats_override=None):
     if equity is not None:eq=_decimal(equity,"equity")
     else:
         try:eq=_decimal(paper_performance()["balance"],"equity")
@@ -174,7 +175,11 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
             net_economics=None
             rr=Decimal("0")
         if rr<MINIMUM_REWARD_RISK:reasons.append("MINIMUM_2R_NET_REWARD_AFTER_CHARGES")
-    daily=daily_paper_stats(now)
+    daily=daily_stats_override if daily_stats_override is not None else daily_paper_stats(now)
+    required_daily_fields={"journal_available","realized_net_pnl","unrealized_net_pnl","losing_trades"}
+    if not isinstance(daily,dict) or not required_daily_fields.issubset(daily):
+        daily={"journal_available":False,"realized_net_pnl":Decimal("0"),
+               "unrealized_net_pnl":Decimal("0"),"losing_trades":0}
     if not daily.get("journal_available",False):reasons.append("DATABASE_UNAVAILABLE")
     day_start_equity=max(Decimal("0"),eq-daily["realized_net_pnl"])
     daily_cap=day_start_equity*DAILY_LOSS_LIMIT_PCT/100
