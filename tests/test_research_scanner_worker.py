@@ -38,3 +38,39 @@ def test_research_decisions_surfaces_missing_symbol_rows_as_explicit_skips(monke
     assert result[1]["reason"] == "NO_PER_SYMBOL_OUTCOME_RETURNED_BY_SCAN"
     assert [row["status"] for row in result] == ["SKIPPED", "DIAGNOSTIC_ONLY"]
     assert all(row["entry_authorized"] is False for row in result)
+
+
+
+def test_scanner_data_quality_gate_requires_explicit_fresh_valid_check():
+    from services.research_scanner_worker import _data_quality_readiness
+
+    for fresh_status in ("NOT_STARTED", "RUNNING", "DEGRADED", "DISCONNECTED"):
+        result = _data_quality_readiness({
+            "status": "HEALTHY", "scanner_feed_status": "VALID",
+            "fresh_check_status": fresh_status,
+        })
+        assert result["status"] == "WAITING_FOR_DATA_QUALITY"
+        assert result["entry_authorized"] is False
+
+
+def test_scanner_data_quality_gate_blocks_currently_degraded_feed_after_fresh_check():
+    from services.research_scanner_worker import _data_quality_readiness
+
+    result = _data_quality_readiness({
+        "status": "DEGRADED", "scanner_feed_status": "DEGRADED",
+        "fresh_check_status": "VALID",
+    })
+    assert result["status"] == "WAITING_FOR_DATA_QUALITY"
+    assert result["entry_authorized"] is False
+
+
+def test_scanner_data_quality_gate_allows_only_current_healthy_valid_feed():
+    from services.research_scanner_worker import _data_quality_readiness
+
+    result = _data_quality_readiness({
+        "status": "HEALTHY", "scanner_feed_status": "VALID",
+        "fresh_check_status": "VALID",
+    })
+    assert result["status"] == "READY"
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
