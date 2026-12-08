@@ -261,6 +261,71 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
         "entry_rejection_reasons": list(dict.fromkeys(entry_reasons)),
     }
 
+def validate_executable_exit_quote(snapshot: dict, *, symbol: str, side: str,
+                                   quantity: int, require_depth: bool = False,
+                                   max_age_seconds: float = MAX_QUOTE_AGE_SECONDS,
+                                   now=None) -> dict:
+    """Validate a fresh executable book without requiring a recent last trade.
+
+    Last-trade time is a research/entry freshness signal. An existing position
+    can still be exited from a newly received two-sided quote or fresh L2 book
+    when no trade has occurred recently. The final close commit always requires
+    matching, fresh L2 depth.
+    """
+    reasons = []
+    if not isinstance(snapshot, dict):
+        return {"valid": False, "reasons": ["EXIT_SNAPSHOT_NOT_OBJECT"]}
+    if side not in {"LONG", "SHORT"}:
+        reasons.append("EXIT_SIDE_INVALID")
+    if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0:
+        reasons.append("EXIT_QUANTITY_INVALID")
+    try:
+        if snapshot.get("fyers_symbol") != canonical_symbol(symbol):
+            reasons.append("EXIT_SYMBOL_MISMATCH")
+        if snapshot.get("source") not in {"FYERS", "FYERS_DATA_SOCKET"}:
+            reasons.append("EXIT_SOURCE_NOT_FYERS")
+        bid = Decimal(str(snapshot.get("bid")))
+        ask = Decimal(str(snapshot.get("ask")))
+        if not bid.is_finite() or not ask.is_finite() or bid <= 0 or ask <= 0:
+            reasons.append("EXIT_BID_ASK_INVALID")
+        elif bid > ask:
+            reasons.append("EXIT_MARKET_CROSSED")
+    except (InvalidOperation, TypeError, ValueError):
+        bid = ask = Decimal("0")
+        reasons.append("EXIT_BID_ASK_INVALID")
+
+    depth_valid = snapshot.get("depth_valid") is True
+    depth_source = snapshot.get("depth_source")
+    if require_depth and not depth_valid:
+        reasons.append("EXIT_VERIFIED_DEPTH_REQUIRED")
+    if depth_valid:
+        if depth_source not in {"FYERS_DEPTH", "FYERS_DEPTH_SOCKET"}:
+            reasons.append("EXIT_DEPTH_SOURCE_INVALID")
+        received_at = (snapshot.get("depth_snapshot_received_at")
+                       or snapshot.get("snapshot_received_at")
+                       or snapshot.get("response_received_at")
+                       or snapshot.get("received_at"))
+        top = (snapshot.get("bid_top_qty") if side == "LONG"
+               else snapshot.get("ask_top_qty"))
+        if not isinstance(top, int) or isinstance(top, bool) or top < quantity:
+            reasons.append("EXIT_TOP_OF_BOOK_DEPTH_INSUFFICIENT")
+    else:
+        received_at = snapshot.get("response_received_at", snapshot.get("received_at"))
+        top = None
+    age = quote_age_seconds(received_at, now=now)
+    if age is None:
+        reasons.append("EXIT_SNAPSHOT_TIME_INVALID")
+    elif age < 0:
+        reasons.append("EXIT_SNAPSHOT_FROM_FUTURE")
+    elif age > max_age_seconds:
+        reasons.append("EXIT_SNAPSHOT_STALE")
+    return {
+        "valid": not reasons, "reasons": list(dict.fromkeys(reasons)),
+        "bid": bid, "ask": ask, "snapshot_age_seconds": age,
+        "depth_valid": depth_valid, "top_quantity": top,
+    }
+
+
 def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     client = get_fyers_client()
     if client is None:
