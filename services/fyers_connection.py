@@ -128,6 +128,7 @@ def fyers_status():
             ) if not connected else "FYERS read-only market data connected",
             "data_socket": __import__("services.fyers_data_socket", fromlist=["snapshot"]).snapshot(),
             "rest_budget": __import__("services.market_data", fromlist=["fyers_rest_budget_snapshot"]).fyers_rest_budget_snapshot(),
+            "rest_usage": __import__("services.fyers_rest_telemetry", fromlist=["snapshot"]).snapshot(),
         }
 
 
