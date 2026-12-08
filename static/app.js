@@ -99,6 +99,69 @@ function renderDashboard(d){
  const session=d?.market_session||{};set('session-state',first(session,['status','activity','session'],'Status unavailable'));
  set('last-updated','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
 }
+function renderOverviewCommandCenter(){
+ const d=state.dashboard||{},h=state.health||{},f=state.fyers||{},s=state.scanner||{},p=state.premarket||{},hist=state.historical||{},feed=state.dataFeedQuality||d.data_quality||{};
+ const healthStatus=String(first(h,['status'],'UNKNOWN')).toUpperCase();
+ const fyersConnected=f.connected===true;
+ const feedStatus=String(first(feed,['scanner_startup_status','scanner_feed_status','live_feed_status','status'],'UNKNOWN')).toUpperCase();
+ const scannerStatus=String(first(s,['last_status','status'],'UNKNOWN')).toUpperCase();
+ const scannerReady=String(first(feed,['scanner_startup_status'],'UNKNOWN')).toUpperCase()==='READY';
+ const appGood=/HEALTHY|OK|READY/.test(healthStatus);
+ const fyersLabel=fyersConnected?'CONNECTED':'NOT CONNECTED';
+ const feedLabel=feedStatus.replaceAll('_',' ');
+ const scannerLabel=scannerReady?'READY':scannerStatus.replaceAll('_',' ');
+ const setStatus=(id,value,tone)=>{const el=$(id);if(!el)return;el.textContent=value;el.dataset.state=tone||'unknown';};
+ setStatus('overview-app-status',healthStatus,appGood?'good':'bad');
+ set('overview-app-detail',first(h,['message','detail'],'Application health endpoint'));
+ setStatus('overview-fyers-status',fyersLabel,fyersConnected?'good':'bad');
+ set('overview-fyers-detail',first(f,['data_access'],'READ-ONLY FEED')+' · Live orders '+(f.live_orders_enabled?'enabled':'disabled'));
+ const feedGood=['VALID','HEALTHY'].includes(feedStatus);
+ setStatus('overview-feed-status',feedLabel,feedGood?'good':feedStatus.includes('WAITING')?'warn':'bad');
+ set('overview-feed-detail',(feed.fresh_check_status||'Fresh check not started').toString().replaceAll('_',' ')+' · '+String(feed.fresh_check_quotes??feed.fresh_quote_symbols??0)+' / '+String(feed.fresh_check_expected_symbols??feed.symbols_expected??'—')+' fresh');
+ setStatus('overview-scanner-status',scannerLabel,scannerReady?'good':/SCANNING|RUNNING/.test(scannerStatus)?'warn':'bad');
+ set('overview-scanner-detail',first(s,['last_reason','data_readiness.reason'],'Automatic paper-only research worker'));
+ const session=d.market_session||{};
+ set('overview-session-value',String(first(session,['status','session','state'],'UNKNOWN')).replaceAll('_',' '));
+ set('overview-session-detail',first(session,['reason','description'],'NSE session status'));
+ const quotes=Array.isArray(state.quotes)?state.quotes:[];
+ const findQuote=(terms)=>quotes.find(q=>{const key=String(q.fyers_symbol||q.symbol||q.display_symbol||'').toUpperCase().replaceAll(':','');return terms.some(t=>key.includes(t));});
+ const nifty=findQuote(['NIFTY50','NIFTY 50']),vix=findQuote(['INDIAVIX','INDIA VIX']);
+ const quoteValue=q=>q?money(first(q,['ltp','last_price','price'])):'—';
+ const quoteChange=q=>{const v=num(first(q,['change_pct','change_percent','percent_change','chp']));return v===null?'Change unavailable':(v>0?'+':'')+v.toFixed(2)+'%';};
+ set('overview-nifty-value',quoteValue(nifty));set('overview-nifty-change',quoteChange(nifty));
+ set('overview-vix-value',quoteValue(vix));set('overview-vix-change',quoteChange(vix));
+ const equityQuotes=quotes.filter(q=>!String(q.fyers_symbol||'').endsWith('-INDEX'));
+ const freshEquities=equityQuotes.filter(q=>q.quote_fresh===true||q.socket_live===true).length;
+ set('overview-universe-value',String(equityQuotes.length||'—')+' / 26');
+ set('overview-universe-detail',freshEquities+' equity quotes currently fresh · indices shown separately');
+ setStatus('overview-check-app',appGood?'HEALTHY':healthStatus,appGood?'good':'bad');
+ setStatus('overview-check-fyers',fyersLabel,fyersConnected?'good':'bad');
+ const preStatus=String(first(p,['status'],'NOT RUN')).toUpperCase();
+ setStatus('overview-check-premarket',preStatus.replaceAll('_',' '),preStatus==='COMPLETE'||preStatus==='READY'?'good':preStatus==='RUNNING'?'warn':'unknown');
+ setStatus('overview-check-market',quotes.length?freshEquities+' / '+equityQuotes.length+' FRESH':'NO QUOTES',freshEquities?'good':'bad');
+ setStatus('overview-check-feed',feedLabel,feedGood?'good':'bad');
+ const histStatus=String(first(hist,['status'],'NOT RUN')).toUpperCase();
+ setStatus('overview-check-history',histStatus.replaceAll('_',' '),histStatus==='COMPLETE'||histStatus==='VALID'?'good':histStatus==='RUNNING'||histStatus==='QUEUED'?'warn':'unknown');
+ const checks=['overview-check-app','overview-check-fyers','overview-check-premarket','overview-check-market','overview-check-feed','overview-check-history'];
+ const goodCount=checks.filter(id=>$(id)?.dataset.state==='good').length;
+ set('overview-readiness-badge',goodCount+' / '+checks.length+' CHECKS PASSED');
+ set('overview-scan-engine',scannerStatus.replaceAll('_',' '));
+ set('overview-scan-last',time(first(s,['last_scan_at','last_heartbeat_at'])));
+ const duration=num(first(s,['last_scan_duration_seconds']));
+ set('overview-scan-duration',duration===null?'—':duration.toFixed(2)+' sec');
+ set('overview-scan-ranked',compact(first(s,['last_universe_ranked'],s.last_scan_coverage?.ranked_candidates)));
+ const signals=Array.isArray(s.last_signals)?s.last_signals:[];
+ set('overview-scan-signals',signals.filter(x=>String(x.status||'').toUpperCase()==='SIGNAL').length);
+ set('overview-scan-next',time(s.next_scan_at));
+ set('overview-scan-blocker',first(s,['last_reason','data_readiness.reason'],scannerReady?'None reported':'Waiting for readiness details'));
+ set('overview-safety-mode',first(d,['mode'],'UNKNOWN'));
+ set('overview-safety-paper',String(d.mode||'').includes('PAPER')?'ENABLED':'NOT CONFIRMED');
+ set('overview-safety-live',d.live_orders_enabled===false&&f.live_orders_enabled===false?'DISABLED':'NOT CONFIRMED');
+ set('overview-safety-entry',d.entry_authorized===true?'AUTHORIZED':'NOT AUTHORIZED');
+ const events=Array.isArray(state.gold?.recent_events)?state.gold.recent_events.slice().reverse().slice(0,6):[];
+ const activity=$('overview-recent-activity');
+ if(activity)activity.innerHTML=events.map(e=>'<div class="overview-activity-row"><div><b>'+esc(String(e.event_type||'EVENT').replaceAll('_',' '))+'</b><small>'+esc(e.symbol||e.reason||'System event')+'</small></div><time>'+esc(time(e.created_at))+'</time></div>').join('')||'<div class="empty-state">No recent journal events returned.</div>';
+}
 function renderQuotes(rows){
  const list=Array.isArray(rows)?rows:[];
  const now=Date.now();
@@ -804,7 +867,7 @@ async function refreshAll(){
  try{
   const tasks=await Promise.allSettled([
    api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
-   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),api('/api/strategy/scan/research/status'),api('/api/premarket/status'),api('/api/strategy/historical-validation/status')
+   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),api('/api/strategy/scan/research/status'),api('/api/premarket/status'),api('/api/strategy/historical-validation/status'),api('/api/data-feed/quality')
   ]);
   const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
   const successCount=tasks.filter(t=>t.status==='fulfilled').length;
@@ -818,6 +881,8 @@ async function refreshAll(){
   if(val(6))renderScanner(val(6));
   if(val(7))renderPremarket(val(7));
   if(val(8))renderHistorical(val(8));
+  if(val(9))state.dataFeedQuality=val(9);
+  renderOverviewCommandCenter();
   if(successCount){
    set('last-updated','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
    if(successCount<tasks.length)toast('Refresh partially completed. Some services did not respond.');
