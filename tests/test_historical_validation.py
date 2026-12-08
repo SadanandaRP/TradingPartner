@@ -231,3 +231,31 @@ def test_historical_replay_aggregates_only_new_three_bar_windows(monkeypatch):
 
     assert observed_lengths
     assert max(observed_lengths) <= 3
+
+
+def test_parallel_symbol_replay_matches_individual_replays():
+    daily_a = _daily()
+    daily_b = _daily(3)
+    candles_a = _intraday()
+    candles_b = _intraday()
+    for row in candles_b:
+        row["close"] = str(float(row["close"]) + 3)
+        row["open"] = str(float(row["open"]) + 3)
+        row["high"] = str(float(row["high"]) + 3)
+        row["low"] = str(float(row["low"]) + 3)
+    index_daily = _daily(-5)
+    combined = generate_point_in_time_signals(
+        {"TCS": candles_a, "INFY": candles_b},
+        {"TCS": daily_a, "INFY": daily_b},
+        {"TCS": ".05", "INFY": ".05"}, index_daily)
+    expected = []
+    for symbol, candles, daily in (
+        ("TCS", candles_a, daily_a), ("INFY", candles_b, daily_b)):
+        part = generate_point_in_time_signals(
+            {symbol: candles}, {symbol: daily}, {symbol: ".05"}, index_daily)
+        expected.extend(part["signals"])
+    expected.sort(key=lambda row: (row["timestamp"], row["symbol"]))
+    assert combined["signals"] == expected
+    assert combined["diagnostics"]["symbols_requested"] == 2
+    assert combined["diagnostics"]["symbols_valid"] == 2
+    assert combined["diagnostics"]["bars_evaluated"] > 0
