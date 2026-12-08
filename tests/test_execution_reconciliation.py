@@ -31,7 +31,7 @@ def test_live_adapter_fails_closed():
         adapter.submit_entry({})
 
 
-def test_live_preflight_uses_shared_policy_without_submitting(monkeypatch):
+def test_live_preflight_requires_broker_risk_snapshot_and_uses_shared_policy(monkeypatch):
     from services import live_execution_adapter
     observed = {}
     def fake_policy(**kwargs):
@@ -39,7 +39,16 @@ def test_live_preflight_uses_shared_policy_without_submitting(monkeypatch):
         return {"approved": True, "quantity": 3}
     monkeypatch.setattr(live_execution_adapter, "evaluate_entry_policy", fake_policy)
     adapter = LiveExecutionAdapter()
-    result = adapter.prepare_entry(signal={"symbol": "TCS"})
+    with pytest.raises(LiveExecutionDisabled, match="BROKER_DAILY_RISK"):
+        adapter.prepare_entry(signal={"symbol": "TCS"})
+    daily = {
+        "source": "BROKER_ACCOUNT", "journal_available": True,
+        "realized_net_pnl": "0", "unrealized_net_pnl": "0", "losing_trades": 0,
+    }
+    result = adapter.prepare_entry(
+        signal={"symbol": "TCS"}, equity="100000", positions=[], daily_stats=daily
+    )
     assert result == {"approved": True, "quantity": 3}
     assert observed["signal"]["symbol"] == "TCS"
+    assert observed["daily_stats"]["source"] == "BROKER_ACCOUNT"
     assert adapter.status()["enabled"] is False
