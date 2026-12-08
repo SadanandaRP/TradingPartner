@@ -52,7 +52,8 @@ def test_data_feed_quality_reports_quote_trade_and_candle_coverage_without_entry
     assert result["fresh_quote_symbols"] == 1
     assert result["fresh_last_trade_symbols"] == 1
     assert result["equity_fresh_last_trade_symbols"] == 1
-    assert result["equity_expected_trade_symbols"] == 1
+    # Both explicitly expected symbols are equities; index diagnostics are separate.
+    assert result["equity_expected_trade_symbols"] == 2
     assert result["index_fresh_last_trade_symbols"] == 0
     assert result["index_expected_trade_symbols"] == 1
     assert result["index_missing_last_trade_symbols"] == ["NSE:INDIAVIX-INDEX"]
