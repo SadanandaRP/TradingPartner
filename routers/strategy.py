@@ -1228,6 +1228,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             tick_size=Decimal(order_terms["tick_size"])
             qty=policy["quantity"]
             executable_economics=policy["economics"]
+            portfolio_risk=policy["risk"]
             # Final central authority runs after quote, active-bar, sizing,
             # concentration, correlation and liquidity checks have been computed.
             authority=authorize_paper_entry(quote=q,phase="PHASE_1_VALIDATION",
@@ -1241,7 +1242,8 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 quote_snapshot=q,require_market_session=True,max_open_positions=MAX_OPEN_POSITIONS,
                 entry_metadata={"score":signal["score"],"module_scores":signal.get("module_scores",{}),
                     "indicators":signal.get("indicators",{}),"risk_checks":signal.get("risk_checks",{}),
-                    "runway_r":signal.get("runway_r"),"cost_economics":executable_economics,"execution_contract":order_terms})
+                    "runway_r":signal.get("runway_r"),"cost_economics":executable_economics,
+                    "portfolio_risk":portfolio_risk,"execution_contract":order_terms})
             opened.append(position)
         except Exception as exc:
             reason=str(exc)
