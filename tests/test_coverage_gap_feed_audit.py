@@ -55,9 +55,14 @@ def test_socket_audit_degraded_conditions(snapshot, expected):
 
 def test_socket_audit_empty_universe_and_missing_frames():
     assert audit_socket_feed({}, expected_symbols=[], now_epoch=0)["reason"] == "EMPTY_EXPECTED_UNIVERSE"
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    after_first_15m_close = datetime(
+        2026, 12, 8, 9, 31, tzinfo=ZoneInfo("Asia/Kolkata")
+    ).timestamp()
     result = audit_socket_feed(
         {"connected": True, "symbol_health": {"A": {"quote_fresh": True, "quote_age_seconds": 1}}},
-        expected_symbols=["A"], required_15m_symbols=["A"], now_epoch=0,
+        expected_symbols=["A"], required_15m_symbols=["A"], now_epoch=after_first_15m_close,
     )
     assert result["symbols_missing_5m"] == ["A"]
     assert result["symbols_missing_15m"] == ["A"]
