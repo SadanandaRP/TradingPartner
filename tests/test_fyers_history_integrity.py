@@ -357,10 +357,14 @@ def test_stale_socket_refresh_preserves_cached_current_session_opening_prefix(mo
     by_time = {row["timestamp"]: row for row in rows}
 
     assert calls == [(1, None), (2, 45.0)]
+    # At 09:47, a 5-minute candle ending at 09:40 is 7 minutes old
+    # and outside the 6-minute provider-tail freshness limit. The 09:40
+    # candle ends at 09:45 and is fresh; preserve the cached opening prefix.
     assert [by_time[stamp(h, m)]["close"] for h, m in
-            [(9, 15), (9, 20), (9, 35), (9, 40)]] == [
-                "100", "101", "102", "103"
+            [(9, 15), (9, 20), (9, 40)]] == [
+                "100", "101", "103"
             ]
+    assert stamp(9, 35) not in by_time
 
 
 
