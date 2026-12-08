@@ -77,25 +77,40 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
     evaluated = 0
     decision_reasons = {}
     skipped_reasons = {}
-    for index, candle in enumerate(session_rows):
-        cutoff = normalize_epoch_seconds(candle["timestamp"])
-        prefix = [x for x in m5 if normalize_epoch_seconds(x["timestamp"]) <= cutoff]
-        prefix15 = aggregate_15m(prefix)
-        session_prefix = [x for x in prefix if epoch_ist_date(x["timestamp"]) == target_day]
+    # Build the prior-session prefix once. Append each completed current-session
+    # candle and only aggregate the newly completed 15m bucket.
+    prefix = [x for x in m5 if epoch_ist_date(x["timestamp"]) < target_day]
+    prefix15 = aggregate_15m(prefix)
+    session_prefix = []
+    session_contiguous = True
+    day_high = None
+    day_low = None
+    previous_session_stamp = None
+    for candle in session_rows:
+        stamp = normalize_epoch_seconds(candle["timestamp"])
+        prefix.append(candle)
+        session_prefix.append(candle)
+        if previous_session_stamp is not None and stamp - previous_session_stamp != 300:
+            session_contiguous = False
+        previous_session_stamp = stamp
+        high = float(candle["high"])
+        low = float(candle["low"])
+        day_high = high if day_high is None else max(day_high, high)
+        day_low = low if day_low is None else min(day_low, low)
+        if len(prefix) >= 3:
+            prefix15.extend(aggregate_15m(prefix[-3:]))
         if len(prefix) < 40 or len(prefix15) < 30 or len(session_prefix) < 5:
             skipped_reasons["INDICATOR_WARMUP_OR_MINIMUM_SESSION_BARS"] = skipped_reasons.get("INDICATOR_WARMUP_OR_MINIMUM_SESSION_BARS", 0) + 1
             continue
-        if not validate_candles(session_prefix, interval_seconds=300, require_contiguous=True)["valid"]:
+        if not session_contiguous:
             skipped_reasons["SESSION_CANDLE_GAP_OR_INTEGRITY"] = skipped_reasons.get("SESSION_CANDLE_GAP_OR_INTEGRITY", 0) + 1
             continue
         evaluated += 1
-        highs = [float(x["high"]) for x in session_prefix]
-        lows = [float(x["low"]) for x in session_prefix]
         args = {
             "tick_size": str(tick_size),
-            "obstacles": obstacles + [max(highs), min(lows)],
+            "obstacles": obstacles + [day_high, day_low],
             "adr_abs": str(adr_abs),
-            "day_range": str(max(highs) - min(lows)),
+            "day_range": str(day_high - day_low),
             "relative_strength": "50",
             "liquidity": "50",
             "minimum_score": 75,
