@@ -279,3 +279,45 @@ def test_stale_socket_session_uses_short_fresh_provider_tail(monkeypatch):
     assert calls == [(1, None), (2, 45.0)]
     assert rows[-1]["timestamp"] == fresh_today
     assert rows[-1]["close"] == "102"
+
+
+
+def test_strategy_history_preserves_provider_opening_prefix_and_overlays_socket_bars(monkeypatch):
+    from datetime import datetime
+    from services import fyers_data_socket as socket
+
+    now = datetime(2026, 12, 8, 9, 42, tzinfo=IST)
+    def stamp(hour, minute):
+        return int(datetime(2026, 12, 8, hour, minute, tzinfo=IST).timestamp())
+
+    prior = {"timestamp": int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp()),
+             "open": "99", "high": "101", "low": "98", "close": "100", "volume": "900"}
+    provider_session = [
+        {"timestamp": stamp(9, 15), "open": "100", "high": "101", "low": "99", "close": "100", "volume": "100"},
+        {"timestamp": stamp(9, 20), "open": "100", "high": "102", "low": "99", "close": "101", "volume": "120"},
+        {"timestamp": stamp(9, 25), "open": "101", "high": "103", "low": "100", "close": "102", "volume": "130"},
+        {"timestamp": stamp(9, 30), "open": "102", "high": "104", "low": "101", "close": "103", "volume": "140"},
+    ]
+    local_bars = [
+        {"timestamp": stamp(9, 30), "open": 102, "high": 105, "low": 101,
+         "close": 104, "volume": 50, "complete": True,
+         "volume_baseline_valid": True, "ticks": 2},
+        {"timestamp": stamp(9, 35), "open": 104, "high": 106, "low": 103,
+         "close": 105, "volume": 60, "complete": True,
+         "volume_baseline_valid": True, "ticks": 3},
+    ]
+
+    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: [prior] + provider_session)
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": False
+    })
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: local_bars)
+
+    rows = history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 1, now=now)
+    by_time = {row["timestamp"]: row for row in rows}
+
+    assert [by_time[stamp(h, m)]["close"] for h, m in
+            [(9, 15), (9, 20), (9, 25), (9, 30), (9, 35)]] == [
+                "100", "101", "102", "104", "105"
+            ]
+    assert len(rows) == 6
