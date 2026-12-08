@@ -294,7 +294,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             if remaining_wait<=0:
                 raise MarketDataUnavailable("Scanner-wide history wait deadline exhausted.")
         cached_history = fetch_history(
-            symbol, resolution, days, use_cache=True,
+            symbol, resolution, days, end_date=local_date, use_cache=True,
             budget_wait_seconds=remaining_wait,
             cache_ttl_seconds=45.0 if is_market_index and resolution in {"5", "15"} else None,
         )
