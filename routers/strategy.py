@@ -677,6 +677,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     ranking_validation_started=time.monotonic()
     ranked=rank_candidates(candidates,sector_cap=5,limit=len(requested))
     results=[]
+    ranked_validation_items=[(row["symbol"], inputs[row["symbol"]]["m5"], inputs[row["symbol"]]["m15"])
+        for row in ranked]
+    with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(ranked_validation_items)) or 1,
+                            thread_name_prefix="tp-independent-validation") as pool:
+        ranked_validation_results=list(pool.map(
+            lambda item: (item[0], _validate_ranked_candidate_inputs(
+                item[0], item[1], item[2], local.date(), expected_sessions)),
+            ranked_validation_items))
+    ranked_validation_by_symbol=dict(ranked_validation_results)
     for candidate_index,row in enumerate(ranked,start=1):
         symbol=row["symbol"]
         with _measure_symbol_stage(symbol_scan_timings, symbol, "independent_validation"):
@@ -686,20 +695,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             try:
                 m5=ctx["m5"]
                 m15=ctx["m15"]
-                today=[x for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date()==local.date()]
-                completed_days=sorted({epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat() for x in m5
-                    if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()})
-                counts={};timestamps_by_day={}
-                for x in m5:
-                    stamp=normalize_epoch_seconds(x["timestamp"])
-                    day=epoch_datetime(stamp).astimezone(IST).date().isoformat()
-                    counts[day]=counts.get(day,0)+1
-                    timestamps_by_day.setdefault(day,[]).append(stamp)
-                integrity=validate_trailing_20_sessions(sessions=completed_days,
-                    bars_by_symbol={symbol:counts},
-                    timestamps_by_symbol={symbol:timestamps_by_day},
-                    expected_sessions=expected_sessions)
-                today_validation=validate_candles(today,interval_seconds=300,require_contiguous=True)
+                prepared_validation=ranked_validation_by_symbol[symbol]
+                today=prepared_validation["today"]
+                integrity=prepared_validation["integrity"]
+                today_validation=prepared_validation["today_validation"]
                 if len(m15)<30 or not today or not integrity["valid"]:
                     if not integrity["valid"]:
                         validation_counts["history_integrity_failed"]+=1
@@ -713,12 +712,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     validation_failures.append({"symbol":symbol,"stage":"CURRENT_SESSION_CANDLES","details":today_validation["errors"]})
                     results.append({"symbol":symbol,"status":"REJECTED","reason":"CURRENT_SESSION_CANDLE_INTEGRITY_FAILED","validation":today_validation})
                     continue
-                day_range=max(float(x["high"]) for x in today)-min(float(x["low"]) for x in today)
-                ctx["obstacles"].extend([max(float(x["high"]) for x in today),min(float(x["low"]) for x in today)])
+                day_range=prepared_validation["day_range"]
+                ctx["obstacles"].extend([prepared_validation["day_high"],prepared_validation["day_low"]])
                 minimum_score=82 if regime["regime"] in {"WEAK_BULLISH","WEAK_BEARISH"} else 75
                 progress("CANDIDATE_RANKING",
                     f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: comparing EMA20, ATR14, VWAP and ADX14.")
-                indicator_validation=verify_indicators(m5,m15)
+                indicator_validation=prepared_validation["indicator_validation"]
                 validation_counts["indicator_checked"]+=1
                 for indicator_name, indicator_check in indicator_validation.get("checks",{}).items():
                     quality=indicator_quality.setdefault(indicator_name,{"pass":0,"fail":0,"unavailable":0})
