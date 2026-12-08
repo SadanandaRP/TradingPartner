@@ -343,6 +343,12 @@ def _run_job(job_id, symbols):
                     _JOB["symbols_done"] = min(len(symbols), _JOB["symbols_done"] + 1)
 
     with _LOCK:
+        # Process completion order is nondeterministic; publish a stable symbol/time order.
+        _JOB["results"].sort(key=lambda row: str(row.get("symbol") or ""))
+        _JOB["potential_setups"].sort(key=lambda row: (
+            str(row.get("symbol") or ""), row.get("trigger_bar_timestamp") or 0))
+        _JOB["failures"].sort(key=lambda row: (
+            str(row.get("symbol") or ""), str(row.get("reason") or "")))
         audit_session_date = (_JOB.get("results") or [{}])[0].get("session_date") or str(_JOB.get("started_at") or "")[:10]
         current_setups = list(_JOB["potential_setups"])
     scanner_read_error = None
