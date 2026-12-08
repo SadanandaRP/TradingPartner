@@ -1,4 +1,5 @@
 from decimal import Decimal
+import json
 from core.database import connect
 from services.paper_risk_config import STARTING_CAPITAL
 
@@ -28,11 +29,22 @@ def summarize_trades(trades):
     total_loss = sum((-p for p in net_values if p < 0), Decimal("0"))
     net_pnl = total_profit - total_loss
     winning_trades = sum(1 for p in net_values if p > 0)
+    cost_rows=[]
+    unknown_cost_rows=0
+    for trade in closed:
+        try:
+            details=json.loads(trade.get("costs_json") or "")
+            cost_rows.append(Decimal(str(details["total_charges"])))
+        except (TypeError,ValueError,KeyError):
+            unknown_cost_rows+=1
     win_rate = (Decimal(winning_trades) / Decimal(len(closed)) * 100) if closed else Decimal("0")
     return {
         "starting_capital": str(STARTING_CAPITAL),
         "balance": str(STARTING_CAPITAL + net_pnl),
         "net_pnl": str(net_pnl),
+        "recorded_total_charges": str(sum(cost_rows, Decimal("0"))),
+        "closed_trades_with_itemised_costs": len(cost_rows),
+        "closed_trades_with_legacy_or_unknown_costs": unknown_cost_rows,
         "total_profit": str(total_profit),
         "total_loss": str(total_loss),
         "total_trades": len(account_trades),
@@ -51,5 +63,5 @@ def summarize_trades(trades):
 
 def paper_performance():
     with connect() as db:
-        rows = db.execute("SELECT symbol, status, net_pnl FROM positions ORDER BY opened_at").fetchall()
+        rows = db.execute("SELECT symbol, status, net_pnl, costs_json FROM positions ORDER BY opened_at").fetchall()
     return summarize_trades([dict(row) for row in rows])
