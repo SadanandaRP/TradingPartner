@@ -124,23 +124,23 @@
   <article class="panel scanner-results-panel">
    <div class="panel-header"><div><div class="section-kicker">PER-SYMBOL PERFORMANCE</div><h3>How long each stock scan took</h3></div><span class="mini-badge">SECONDS</span></div>
    <div class="table-scroll"><table class="wide-table scanner-table"><thead><tr><th>STOCK</th><th>DAILY HISTORY</th><th>DAILY FILTER</th><th>5M HISTORY</th><th>CANDIDATE EVALUATION</th><th>INDEPENDENT VALIDATION</th><th>TOTAL WORK</th></tr></thead><tbody id="symbol-scan-timing-table"><tr><td colspan="7" class="empty-cell">Timing appears after scan.</td></tr></tbody></table></div>
-   <div class="scanner-table-foot"><span>Parallel history-stage times can overlap; total work is not end-to-end elapsed time</span><span>Not a prediction of execution speed</span></div>
+   <div class="scanner-table-foot"><span>Stage times may overlap</span><span></span></div>
   </article>
   <article class="panel regime-diagnostics-panel">
    <div class="panel-header"><div><div class="section-kicker">MARKET REGIME / DECISION INPUTS</div><h3>Market regime diagnostics</h3></div><span class="mini-badge" id="regime-diagnostic-status">AWAITING SCAN</span></div>
    <div class="regime-diagnostic-grid" id="regime-diagnostic-grid"><div class="empty-cell">Awaiting scan.</div></div>
    <div class="regime-blockers" id="regime-blockers"><span>BLOCK REASONS</span><b>Awaiting regime calculation</b></div>
-   <div class="regime-diagnostic-foot">Research diagnostics only · No entry authorization</div>
+   <div class="regime-diagnostic-foot">Research only</div>
   </article>
   <article class="panel scan-validation-panel">
    <div class="panel-header"><div><div class="section-kicker">SCAN ACCURACY / INTEGRITY</div><h3>Independent validation</h3></div><span class="mini-badge" id="scan-validation-status">NOT RUN</span></div>
    <div class="regime-diagnostic-grid" id="scan-validation-grid"><div class="empty-cell">Awaiting validation.</div></div>
-   <div class="regime-diagnostic-foot" id="scan-validation-foot">Validation does not predict profitability or grant entry authorization.</div>
+   <div class="regime-diagnostic-foot" id="scan-validation-foot">Independent checks</div>
   </article>
   <article class="panel scanner-results-panel">
    <div class="panel-header scanner-results-header"><div><div class="section-kicker">SCAN OUTPUT</div><h3>Research decisions</h3></div><span class="mini-badge" id="scan-result-badge">Awaiting scan</span></div>
    <div class="table-scroll"><table class="wide-table scanner-table"><thead><tr><th>INSTRUMENT</th><th>DIRECTION</th><th>DECISION</th><th>QUALITY SCORE</th><th>RESEARCH RATIONALE</th></tr></thead><tbody id="scan-table"><tr><td colspan="5" class="empty-cell">No scan results.</td></tr></tbody></table></div>
-   <div class="scanner-table-foot"><span>Research / watchlist only</span><span>Market and risk gates remain mandatory for every paper entry</span></div>
+   <div class="scanner-table-foot"><span>Research only</span><span>Risk checks apply</span></div>
   </article>
  </section>
  <section class="page-view premarket-page" id="page-premarket">
@@ -167,7 +167,7 @@
   <article class="panel scanner-results-panel">
    <div class="panel-header scanner-results-header"><div><div class="section-kicker">26-INSTRUMENT UNIVERSE</div><h3>Pre-market watchlist</h3></div><span class="mini-badge" id="premarket-asof">Awaiting analysis</span></div>
    <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>BIAS</th><th>PREV CLOSE</th><th>5D CHANGE</th><th>20D CHANGE</th><th>ATR 14</th><th>VOL / 20D AVG</th><th>20D HIGH / LOW</th><th>REFERENCE RANGE</th><th>GAP STATUS</th></tr></thead><tbody id="premarket-table"><tr><td colspan="10" class="empty-cell">Scheduled for 08:30 IST.</td></tr></tbody></table></div>
-   <div class="scanner-table-foot"><span id="premarket-reason">Uses completed FYERS daily candles only.</span><span>NO SYNTHETIC DATA · NO ENTRY AUTHORITY</span></div>
+   <div class="scanner-table-foot"><span id="premarket-reason">Completed daily data</span><span>No synthetic data</span></div>
   </article>
  </section>
  <section class="page-view" id="page-historical">
@@ -181,7 +181,7 @@
    <article class="scanner-stat"><span>SYMBOLS LOADED</span><b id="historical-symbols">0 / 26</b></article>
    <article class="scanner-stat scanner-stat-guard"><span>EXECUTION</span><b>DISABLED</b><small>Cannot open paper positions</small></article>
   </div></div>
-  <article class="panel scan-progress-panel"><div class="panel-header"><div><div class="section-kicker">REPLAY PIPELINE</div><h3 id="historical-stage">Waiting to start</h3><p class="scanner-panel-copy" id="historical-detail">Loads completed FYERS daily and intraday candles under the shared REST quota.</p></div><span class="range-pill" id="historical-journal">NOT PERSISTED</span></div><div class="scan-progress-track"><div class="scan-progress-fill" id="historical-progress-bar" style="width:0%"></div></div><div class="panel-foot"><span>POINT-IN-TIME PREFIX REPLAY</span><span class="panel-foot-spacer"></span><span>NO SYNTHETIC CANDLES</span></div></article>
+  <article class="panel scan-progress-panel"><div class="panel-header"><div><div class="section-kicker">REPLAY PIPELINE</div><h3 id="historical-stage">Waiting to start</h3><p class="scanner-panel-copy" id="historical-detail">Loads completed FYERS daily and intraday candles under the shared REST quota.</p></div><span class="range-pill" id="historical-journal">NOT PERSISTED</span></div><div class="scan-progress-track"><div class="scan-progress-fill" id="historical-progress-bar" style="width:0%"></div></div><div class="panel-foot"><span>Point-in-time replay</span><span class="panel-foot-spacer"></span><span>No synthetic candles</span></div></article>
   <div class="metric-grid">
    <article class="metric-card"><div class="metric-label">Generated signals</div><div class="metric-value" id="historical-signals">—</div></article>
    <article class="metric-card"><div class="metric-label">Closed replay trades</div><div class="metric-value" id="historical-trades">—</div></article>
@@ -225,11 +225,9 @@
   <article class="panel">
    <div class="panel-header"><div><div class="section-kicker">PER-INSTRUMENT FEED AUDIT</div><h3>Quote, trade-time and candle integrity</h3><p class="scanner-panel-copy" id="datafeed-reason">Waiting for feed.</p><p class="scanner-panel-copy" id="datafeed-check-reason">Fresh check not started.</p></div><span class="range-pill" id="datafeed-asof">NOT CHECKED</span></div>
    <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>QUOTE</th><th>QUOTE AGE</th><th>LAST TRADE</th><th>TRADE AGE</th><th>1M BARS</th><th>5M BARS</th><th>15M BARS</th></tr></thead><tbody id="datafeed-symbols"><tr><td colspan="8" class="empty-cell">Waiting for data…</td></tr></tbody></table></div>
-   <div class="scanner-table-foot"><span id="datafeed-error">No data.</span><span>REST REQUESTS: 0 · NO ENTRY AUTHORITY</span></div>
+   <div class="scanner-table-foot"><span id="datafeed-error">No data.</span><span>No REST requests</span></div>
   </article>
-  <article class="panel"><div class="panel-header"><div><div class="section-kicker">INTERPRETATION</div><h3>Feed-quality rules</h3></div><span class="range-pill">READ ONLY</span></div><ul class="audit-list"><li>Live-feed health requires a connected socket, a recent socket message and fresh expected-symbol quotes. Quiet last-trade timestamps are diagnostic and do not alone degrade the live feed.</li><li>Scanner readiness independently checks last-trade freshness and completed candle coverage. Historical bootstrap may warm up scanner data but never counts as proof of a healthy live stream.</li>
-    <li>Local 1m, 5m and 15m candle counts reflect bars actually built from observed ticks. Gaps are not filled with synthetic candles.</li><li>A candle is not considered volume-baseline-valid merely because it exists.</li><li>Healthy transport or feed coverage never grants paper-entry authorization. Existing quote, depth, session, risk and execution gates remain independent.</li><li>This page does not call FYERS REST APIs, perform history backfills or modify trading state.</li></ul>
-  </article>
+  
  </section>
  <section class="page-view" id="page-missedaudit">
   <div class="scanner-heading">
@@ -252,7 +250,7 @@
   <article class="panel scanner-results-panel">
    <div class="panel-header scanner-results-header"><div><div class="section-kicker">POTENTIAL SETUPS</div><h3>Chronological findings</h3></div><span class="mini-badge" id="missed-audit-result-badge">Awaiting audit</span></div>
    <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>DIRECTION</th><th>TRIGGER BAR CLOSE</th><th>SCORE</th><th>ENTRY REF</th><th>STOP</th><th>TARGET</th><th>R MULTIPLE</th><th>CLASSIFICATION</th></tr></thead><tbody id="missed-audit-table"><tr><td colspan="9" class="empty-cell">No audit results.</td></tr></tbody></table></div>
-   <div class="regime-diagnostic-foot" id="missed-audit-foot">No live orders or paper positions are created by this audit. Missing historical data is reported, never fabricated.</div>
+   <div class="regime-diagnostic-foot" id="missed-audit-foot">Audit only · Missing data is not filled</div>
   </article>
   <article class="panel">
    <div class="panel-header"><div><div class="section-kicker">SCANNER RECONCILIATION</div><h3>Did the scanner evaluate this trigger?</h3></div><span class="mini-badge" id="missed-audit-scanner-status">NOT RUN</span></div>
