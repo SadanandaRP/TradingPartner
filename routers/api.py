@@ -307,7 +307,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   "rest_requests_made": 0,
   "entry_authorized": False,
   "live_orders_enabled": False,
-  "note": "Overall HEALTHY requires the same quote and completed-candle checks as the scanner feed audit. Diagnostics use socket cache only; no REST calls, candle synthesis, or entry authorization.",
+  "note": "Scanner candle coverage may use fresh validated FYERS history bootstrap or locally aggregated socket bars; provenance remains separate. This endpoint reads in-memory caches only and makes no REST calls, synthesizes no candles, and grants no entry authority.",
  }
 
 
