@@ -102,11 +102,12 @@ def _historical_symbol_worker(payload):
     symbol, candles, daily, tick_size, index_daily, minimum_score = payload
     return generate_point_in_time_signals(
         {symbol: candles}, {symbol: daily}, {symbol: tick_size}, index_daily,
-        minimum_score=minimum_score, progress_callback=None)
+        minimum_score=minimum_score, progress_callback=None, _allow_process_pool=False)
 
 
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
-                                   index_daily, *, minimum_score=75, progress_callback=None):
+                                   index_daily, *, minimum_score=75, progress_callback=None,
+                                   _allow_process_pool=True):
     """Replay the existing setup engine at each completed 5m close, without look-ahead.
 
     Historical spread/depth, live breadth, VIX and production regime are not
@@ -122,26 +123,34 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     # Historical symbol replays are independent. Use a small process pool for
     # CPU-bound Python work (threads would contend on the GIL); merge results
     # in the parent process so diagnostics/progress remain race-free.
-    if len(candles_by_symbol) > 1:
+    if _allow_process_pool and len(candles_by_symbol) > 1:
         items = list(candles_by_symbol.items())
         tasks = [(symbol, raw5, daily_by_symbol.get(symbol, []),
                   tick_sizes.get(symbol), index_daily, minimum_score)
                  for symbol, raw5 in items]
         completed = 0
         combined = []
-        with ProcessPoolExecutor(max_workers=min(2, len(tasks))) as pool:
-            futures = {pool.submit(_historical_symbol_worker, task): task[0] for task in tasks}
-            for future in as_completed(futures):
-                symbol = futures[future]
-                result = future.result()
-                combined.append(result)
-                completed += 1
-                if progress_callback:
-                    part = result["diagnostics"]
-                    progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": symbol,
-                        "symbols_completed": completed, "symbols_total": total_symbols,
-                        "bars_evaluated": sum(x["diagnostics"]["bars_evaluated"] for x in combined),
-                        "detail": f"Completed {symbol} ({completed}/{total_symbols})"})
+        try:
+            with ProcessPoolExecutor(max_workers=min(2, len(tasks))) as pool:
+                futures = {pool.submit(_historical_symbol_worker, task): task[0] for task in tasks}
+                for future in as_completed(futures):
+                    symbol = futures[future]
+                    result = future.result()
+                    combined.append(result)
+                    completed += 1
+                    if progress_callback:
+                        part = result["diagnostics"]
+                        progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": symbol,
+                            "symbols_completed": completed, "symbols_total": total_symbols,
+                            "bars_evaluated": sum(x["diagnostics"]["bars_evaluated"] for x in combined),
+                            "detail": f"Completed {symbol} ({completed}/{total_symbols})"})
+        except (OSError, RuntimeError):
+            # Process startup is platform-dependent (notably Windows spawn).
+            # Fall back to the exact sequential implementation, not a partial result.
+            return generate_point_in_time_signals(
+                candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
+                minimum_score=minimum_score, progress_callback=progress_callback,
+                _allow_process_pool=False)
         for part in combined:
             signals.extend(part["signals"])
             diag = part["diagnostics"]
