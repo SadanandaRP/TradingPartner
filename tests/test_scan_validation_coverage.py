@@ -145,7 +145,7 @@ def test_decision_validation_rejects_invalid_side_and_short_series(signal, rows,
     ("one_r", "2", "ONE_R_DOES_NOT_MATCH_STOP_DISTANCE"),
     ("runway_r", "1.9", "RUNWAY_BELOW_TWO_R"),
     ("stop_loss", "108", "LONG_STOP_ENTRY_TARGET_ORDER_INVALID"),
-    ("target_price", "108", "LONG_STOP_ENTRY_TARGET_ORDER_INVALID"),
+    ("target_price", "107.4", "LONG_STOP_ENTRY_TARGET_ORDER_INVALID"),
     ("tick_size", "0", "PRICE_NOT_ALIGNED_TO_INSTRUMENT_TICK"),
     ("tick_size", "0.03", "PRICE_NOT_ALIGNED_TO_INSTRUMENT_TICK"),
 ])
