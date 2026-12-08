@@ -532,16 +532,19 @@ function renderScanResult(r){
  const signals=Array.isArray(r?.signals)?r.signals:[];
  const timings=r?.symbol_scan_timings||r?.last_symbol_scan_timings||{};
  const timingRows=Object.entries(timings).sort((a,b)=>
-  ((b[1]?.candidate_evaluation||0)+(b[1]?.independent_validation||0))-
-  ((a[1]?.candidate_evaluation||0)+(a[1]?.independent_validation||0)));
+  ['daily_history_fetch','daily_prefilter','intraday_history_fetch','candidate_evaluation','independent_validation']
+   .reduce((sum,key)=>sum+(b[1]?.[key]||0),0)-
+  ['daily_history_fetch','daily_prefilter','intraday_history_fetch','candidate_evaluation','independent_validation']
+   .reduce((sum,key)=>sum+(a[1]?.[key]||0),0));
  const timingBody=$('symbol-scan-timing-table');
  if(timingBody){
   timingBody.innerHTML=timingRows.map(([symbol,t])=>{
-   const daily=Number(t?.daily_history_fetch||0),intraday=Number(t?.intraday_history_fetch||0);
+   const daily=Number(t?.daily_history_fetch||0),prefilter=Number(t?.daily_prefilter||0);
+   const intraday=Number(t?.intraday_history_fetch||0);
    const candidate=Number(t?.candidate_evaluation||0),validation=Number(t?.independent_validation||0);
-   const total=daily+intraday+candidate+validation;
-   return '<tr><td>'+esc(symbol)+'</td><td>'+daily.toFixed(4)+' s</td><td>'+intraday.toFixed(4)+' s</td><td>'+candidate.toFixed(4)+' s</td><td>'+validation.toFixed(4)+' s</td><td><b>'+total.toFixed(4)+' s</b></td></tr>';
-  }).join('')||'<tr><td colspan="6" class="empty-cell">Per-stock timings will appear after the next completed scan.</td></tr>';
+   const total=daily+prefilter+intraday+candidate+validation;
+   return '<tr><td>'+esc(symbol)+'</td><td>'+daily.toFixed(4)+' s</td><td>'+prefilter.toFixed(4)+' s</td><td>'+intraday.toFixed(4)+' s</td><td>'+candidate.toFixed(4)+' s</td><td>'+validation.toFixed(4)+' s</td><td><b>'+total.toFixed(4)+' s</b></td></tr>';
+  }).join('')||'<tr><td colspan="7" class="empty-cell">Per-stock timings will appear after the next completed scan.</td></tr>';
  }
  const ranked=r?.universe_ranked??r?.last_universe_ranked;
  if(ranked!==undefined&&ranked!==null)set('scanner-candidates',ranked);
