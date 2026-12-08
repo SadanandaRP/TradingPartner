@@ -716,7 +716,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         symbol=row["symbol"]
         prepared=ranked_validation_by_symbol[symbol]
         if (len(inputs[symbol]["m15"]) >= 30 and prepared["today"] and prepared["integrity"]["valid"]
-                and prepared["today_validation"]["valid"]):
+                and prepared["today_validation"]["valid"] and prepared["indicator_validation"]
+                and prepared["indicator_validation"]["valid"]):
             decision_items.append((symbol, inputs[symbol]["m5"], inputs[symbol]["m15"], prepared,
                                    inputs[symbol], master["tick_sizes"][symbol], regime))
     with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(decision_items)) or 1,
@@ -912,6 +913,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     performance["ranking_and_validation_seconds"]=round(time.monotonic()-ranking_validation_started,3)
     performance["total_scan_seconds"]=round(time.monotonic()-scan_started_monotonic,3)
     performance["history_fetch_concurrency"]={"daily_max_workers":min(4,len(requested)),"intraday_max_workers":min(2,len(daily_items)) or 1}
+    performance["symbol_processing_concurrency"]={"max_workers":min(SCANNER_SYMBOL_WORKERS,max(len(candidate_prep_items),len(ranked_validation_items),len(decision_items))) or 1,
+        "candidate_preparation_workers":min(SCANNER_SYMBOL_WORKERS,len(candidate_prep_items)) or 1,
+        "independent_validation_workers":min(SCANNER_SYMBOL_WORKERS,len(ranked_validation_items)) or 1,
+        "strategy_evaluation_workers":min(SCANNER_SYMBOL_WORKERS,len(decision_items)) or 1,
+        "execution_checks":"SEQUENTIAL"}
+    performance["parallelism_model"]="BOUNDED_PER_SYMBOL_WORKERS_WITH_ORDERED_RESULTS"
     # Capture the exact point-in-time inputs and decisions used by this scan.
     # The append-only store is best-effort and never participates in any gate.
     try:
