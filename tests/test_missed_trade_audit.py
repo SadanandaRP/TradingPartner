@@ -128,3 +128,31 @@ def test_replay_supplies_point_in_time_tod_rvol_to_strategy(monkeypatch):
     audit.replay_symbol("TCS", daily, prior_intraday + current, tick_size="0.05",
                         now=datetime(2026, 12, 7, 9, 42, tzinfo=IST))
     assert captured == [1.37]
+
+
+
+def test_audit_reuses_prefix_and_aggregates_only_new_three_bar_windows(monkeypatch):
+    from services import missed_trade_audit as module
+    from services.strategy_engine import aggregate_15m as original
+
+    day = datetime(2026, 12, 7, 9, 15, tzinfo=IST)
+    previous = datetime(2026, 12, 4, 9, 15, tzinfo=IST)
+    daily = [_candle(datetime(2026, 11, 2, 15, 30, tzinfo=IST) + timedelta(days=i), 90 + i)
+             for i in range(25)]
+    prior_intraday = [_candle(previous + timedelta(minutes=5 * i), 100) for i in range(40)]
+    current = [_candle(day + timedelta(minutes=5 * i), 110) for i in range(6)]
+    observed_lengths = []
+
+    def tracked(rows):
+        observed_lengths.append(len(rows))
+        return original(rows)
+
+    monkeypatch.setattr(module, "aggregate_15m", tracked)
+    monkeypatch.setattr(module, "evaluate_setup", lambda *args, **kwargs: {
+        "status": "NO_SIGNAL", "reason": "ADX_BELOW_18"})
+    module.replay_symbol(
+        "TCS", daily, prior_intraday + current, tick_size="0.05",
+        now=datetime(2026, 12, 7, 9, 42, tzinfo=IST))
+
+    assert observed_lengths[0] == len(prior_intraday)
+    assert all(length <= 3 for length in observed_lengths[1:])
