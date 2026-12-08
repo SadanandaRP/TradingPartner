@@ -5,8 +5,21 @@ from services.trading_costs import calculate_equity_intraday_charges
 D = Decimal
 
 
-def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantity, side):
-    """Calculate net reward/risk after round-trip charges at stop and target."""
+def _execution_prices(entry, stop, target, side, spread_pct, entry_price_is_executable):
+    spread = D(str(spread_pct))
+    if not spread.is_finite() or spread < 0 or spread > D("1"):
+        raise ValueError("Spread percentage must be finite and between 0 and 1")
+    half_spread = entry * spread / D(200)
+    entry_slip = D(0) if entry_price_is_executable else half_spread
+    exit_slip = half_spread
+    if side == "LONG":
+        return entry + entry_slip, stop - exit_slip, target - exit_slip, entry_slip, exit_slip
+    return entry - entry_slip, stop + exit_slip, target + exit_slip, entry_slip, exit_slip
+
+
+def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantity, side,
+                               spread_pct="0", entry_price_is_executable=False):
+    """Calculate net reward/risk after itemised charges and observed-spread slippage."""
     entry, stop, target = (D(str(v)) for v in (entry_price, stop_price, target_price))
     if min(entry, stop, target) <= 0 or not all(v.is_finite() for v in (entry, stop, target)):
         raise ValueError("Entry, stop and target must be finite and positive")
@@ -16,23 +29,32 @@ def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantit
     valid = (side == "LONG" and stop < entry < target) or (side == "SHORT" and target < entry < stop)
     if not valid:
         raise ValueError("Stop/target direction does not match trade side")
-    stop_costs = calculate_equity_intraday_charges(entry_price=entry, exit_price=stop, quantity=quantity, side=side)
-    target_costs = calculate_equity_intraday_charges(entry_price=entry, exit_price=target, quantity=quantity, side=side)
-    gross_risk, gross_reward = abs(entry-stop)*quantity, abs(target-entry)*quantity
+    entry_fill, stop_fill, target_fill, entry_slip, exit_slip = _execution_prices(
+        entry, stop, target, side, spread_pct, entry_price_is_executable)
+    if min(entry_fill, stop_fill, target_fill) <= 0:
+        raise ValueError("Slippage-adjusted execution price must remain positive")
+    stop_costs = calculate_equity_intraday_charges(entry_price=entry_fill, exit_price=stop_fill, quantity=quantity, side=side)
+    target_costs = calculate_equity_intraday_charges(entry_price=entry_fill, exit_price=target_fill, quantity=quantity, side=side)
+    gross_risk, gross_reward = abs(entry_fill-stop_fill)*quantity, abs(target_fill-entry_fill)*quantity
     net_risk = gross_risk + D(stop_costs["total_charges"])
     net_reward = gross_reward - D(target_costs["total_charges"])
     net_rr = net_reward/net_risk if net_risk > 0 and net_reward > 0 else D(0)
+    slippage_rupees = (entry_slip + exit_slip) * quantity
     return {"quantity":quantity, "gross_reward_rupees":str(gross_reward), "gross_risk_rupees":str(gross_risk),
         "stop_exit_charges_rupees":stop_costs["total_charges"], "target_exit_charges_rupees":target_costs["total_charges"],
+        "slippage_allowance_rupees":str(slippage_rupees), "spread_pct_assumption":str(D(str(spread_pct))),
+        "entry_fill_price":str(entry_fill), "stop_fill_price":str(stop_fill), "target_fill_price":str(target_fill),
         "net_reward_rupees":str(net_reward), "net_risk_rupees":str(net_risk),
         "gross_reward_risk":str(gross_reward/gross_risk) if gross_risk else "0",
         "net_reward_risk":str(net_rr), "minimum_net_reward_risk":"2.00",
-        "cost_model":"FYERS_NSE_EQUITY_INTRADAY_PUBLISHED_RATES"}
+        "entry_price_is_executable":bool(entry_price_is_executable),
+        "cost_model":"FYERS_NSE_EQUITY_INTRADAY_PUBLISHED_RATES_PLUS_OBSERVED_SPREAD_SLIPPAGE"}
 
 
 def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="0.50",
-                           available_funds=None, participation_cap_pct=None, bar_volume=None):
-    """Size using Phase-1 risk budget including itemised charges at the stop."""
+                           available_funds=None, participation_cap_pct=None, bar_volume=None,
+                           spread_pct="0", entry_price_is_executable=False):
+    """Size using Phase-1 risk budget including stop charges and spread slippage."""
     eq, entry, stop = (D(str(v)) for v in (equity, entry_price, stop_price))
     if min(eq, entry, stop) <= 0 or not all(v.is_finite() for v in (eq, entry, stop)):
         raise ValueError("Equity and prices must be finite and positive")
@@ -50,10 +72,13 @@ def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="0
         qty = min(qty, int((D(str(bar_volume))*D(str(participation_cap_pct))/100).to_integral_value(rounding=ROUND_FLOOR)))
     qty = max(0, qty)
     while qty > 0:
-        costs = calculate_equity_intraday_charges(entry_price=entry, exit_price=stop, quantity=qty, side=side)
-        total_risk = distance*qty + D(costs["total_charges"])
+        entry_fill, stop_fill, _, entry_slip, exit_slip = _execution_prices(
+            entry, stop, stop, side, spread_pct, entry_price_is_executable)
+        costs = calculate_equity_intraday_charges(entry_price=entry_fill, exit_price=stop_fill, quantity=qty, side=side)
+        total_risk = abs(entry_fill-stop_fill)*qty + D(costs["total_charges"])
         if total_risk <= budget:
             return {"quantity":qty, "risk_budget_rupees":str(budget),
-                "estimated_stop_risk_rupees":str(total_risk), "estimated_stop_charges_rupees":costs["total_charges"], "reason":None}
+                "estimated_stop_risk_rupees":str(total_risk), "estimated_stop_charges_rupees":costs["total_charges"],
+                "slippage_allowance_rupees":str((entry_slip+exit_slip)*qty), "reason":None}
         qty -= 1
     return {"quantity":0, "risk_budget_rupees":str(budget), "reason":"QUANTITY_ZERO_AFTER_COST_AND_CAPS"}
