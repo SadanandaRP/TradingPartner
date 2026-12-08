@@ -247,15 +247,55 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     # completed-bar freshness gate meaningful. Equity bootstrap history keeps
     # its longer cache to protect the shared REST quota.
     is_market_index = canonical in {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}
-    # FYERS history responses are capped by candle count. A single broad
-    # 5m request can silently return fewer than the 20 complete NSE sessions
-    # required by scanner integrity (20 * 72-75 bars). Fetch bounded,
-    # non-overlapping date windows and merge only provider-returned candles.
-    # Eight request-days span 16 calendar days (~8-11 NSE sessions), staying
-    # below the provider's intraday response cap. Scanner asks for 16 request
-    # days, giving two windows and >20 prior sessions including holidays.
+    # Prefer one broad request for the scanner's 23-day bootstrap. When FYERS
+    # returns the full 20-session requirement (72-75 real bars on each of 20
+    # prior sessions), this avoids three sequential REST slots per symbol.
+    # Provider candle caps vary, so only accept the broad response after
+    # checking coverage; otherwise fall back to the established bounded windows.
+    def has_twenty_complete_sessions(rows):
+        by_day={}
+        for row in rows:
+            try:
+                stamp=int(row["timestamp"])
+                day=epoch_ist_date(stamp)
+                if day >= local_date:
+                    continue
+                local_stamp=datetime.fromtimestamp(stamp,ZoneInfo("Asia/Kolkata"))
+                clock=local_stamp.time().replace(tzinfo=None)
+                if not (datetime.strptime("09:15","%H:%M").time()
+                        <= clock <= datetime.strptime("15:25","%H:%M").time()):
+                    continue
+                by_day.setdefault(day,[]).append(stamp)
+            except (KeyError,TypeError,ValueError,OverflowError,OSError):
+                continue
+        complete=[day for day,stamps in by_day.items()
+                  if 72 <= len(stamps) <= 75 and len(stamps)==len(set(stamps))]
+        return len(complete) >= 20
+
     history_windows=[]
-    if resolution == "5" and not is_market_index and days >= 16:
+    if resolution == "5" and not is_market_index and days >= 23:
+        broad_history=fetch_history(
+            symbol,resolution,days,end_date=local_date,use_cache=True,
+            budget_wait_seconds=budget_wait_seconds,
+        )
+        if has_twenty_complete_sessions(broad_history):
+            cached_history=broad_history
+        else:
+            window_end=local_date
+            remaining_calendar_days=days*2
+            while remaining_calendar_days>0:
+                window_days=min(8,(remaining_calendar_days+1)//2)
+                window=fetch_history(
+                    symbol,resolution,window_days,end_date=window_end,use_cache=True,
+                    budget_wait_seconds=budget_wait_seconds,
+                )
+                history_windows.extend(window)
+                window_start=window_end-timedelta(days=window_days*2)
+                window_end=window_start-timedelta(days=1)
+                remaining_calendar_days-=window_days*2
+            unique={row["timestamp"]:row for row in history_windows}
+            cached_history=sorted(unique.values(),key=lambda row:row["timestamp"])
+    elif resolution == "5" and not is_market_index and days >= 16:
         window_end=local_date
         remaining_calendar_days=days*2
         while remaining_calendar_days>0:
