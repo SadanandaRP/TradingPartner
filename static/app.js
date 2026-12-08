@@ -249,32 +249,52 @@ function renderHealthOverview(h){
 function candleChartSvg(candles,position){
  const bars=(Array.isArray(candles)?candles:[]).filter(b=>[b.open,b.high,b.low,b.close].every(v=>Number.isFinite(Number(v))&&Number(v)>0)).slice(-100);
  if(!bars.length)return '<div class="trade-chart-empty">Waiting for genuine FYERS WebSocket ticks. No synthetic candles are shown.</div>';
- const W=1000,H=280,L=18,R=88,T=14,B=28,plotW=W-L-R,plotH=H-T-B;
- const levels=[['ENTRY',num(position.entry_price),'#9bb8d2'],['STOP',num(position.stop_loss),'#cb8d94'],['TARGET',num(position.target_price),'#80b99f']];
+ const W=1000,H=390,L=18,R=92,T=16,priceBottom=238,volumeTop=270,volumeBottom=344,plotW=W-L-R,plotH=priceBottom-T;
+ const levels=[['ENTRY',num(position.entry_price),'#24b47e'],['INITIAL SL',num(position.initial_stop_loss),'#ef5350'],['TRAILING SL',num(position.stop_loss),'#579bff']];
  let lo=Math.min(...bars.map(b=>Number(b.low))),hi=Math.max(...bars.map(b=>Number(b.high)));
- const vals=levels.map(x=>x[1]).filter(v=>v!==null&&v>0&&v>=lo-(hi-lo)*.25&&v<=hi+(hi-lo)*.25);
+ const vals=levels.map(x=>x[1]).filter(v=>v!==null&&v>0&&v>=lo-(hi-lo)*.35&&v<=hi+(hi-lo)*.35);
  if(vals.length){lo=Math.min(lo,...vals);hi=Math.max(hi,...vals)}
  const pad=Math.max((hi-lo)*.08,hi*.0005);lo-=pad;hi+=pad;
  const y=v=>T+(hi-v)/(hi-lo)*plotH,step=plotW/bars.length,cw=Math.max(3,Math.min(11,step*.58));
- let svg='<svg class="trade-candle-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="One minute FYERS candlestick chart for '+esc(position.symbol)+'">';
+ const maxVolume=Math.max(1,...bars.map(b=>num(b.volume)||0));
+ let svg='<svg class="trade-candle-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="FYERS '+esc(position.chart_interval||'1m')+' candlestick chart for '+esc(position.symbol)+'">';
  for(let i=0;i<4;i++){const yy=T+i*plotH/3,price=hi-i*(hi-lo)/3;svg+='<line x1="'+L+'" y1="'+yy.toFixed(1)+'" x2="'+(W-R+4)+'" y2="'+yy.toFixed(1)+'" class="chart-grid-line"/><text x="'+(W-R+9)+'" y="'+(yy+4).toFixed(1)+'" class="chart-axis-label">'+price.toFixed(2)+'</text>'}
- for(let i=0;i<bars.length;i++){const b=bars[i],x=L+i*step+step/2,up=Number(b.close)>=Number(b.open),color=up?'#75bda5':'#d28d96',top=y(Math.max(Number(b.open),Number(b.close))),bottom=y(Math.min(Number(b.open),Number(b.close))),height=Math.max(2,bottom-top);svg+='<line x1="'+x.toFixed(1)+'" y1="'+y(Number(b.high)).toFixed(1)+'" x2="'+x.toFixed(1)+'" y2="'+y(Number(b.low)).toFixed(1)+'" stroke="'+color+'" stroke-width="1.6"/><rect x="'+(x-cw/2).toFixed(1)+'" y="'+top.toFixed(1)+'" width="'+cw.toFixed(1)+'" height="'+height.toFixed(1)+'" rx="1" fill="'+color+'"/>'}
- for(const [label,value,color] of levels){if(value!==null&&value>=lo&&value<=hi){const yy=y(value);svg+='<line x1="'+L+'" y1="'+yy.toFixed(1)+'" x2="'+(W-R+3)+'" y2="'+yy.toFixed(1)+'" stroke="'+color+'" stroke-width="1.4" stroke-dasharray="7 5"/><text x="'+(W-R+9)+'" y="'+(yy-5).toFixed(1)+'" fill="'+color+'" class="chart-level-label">'+label+'</text>'}}
+ svg+='<line x1="'+L+'" y1="'+volumeTop+'" x2="'+(W-R+4)+'" y2="'+volumeTop+'" class="chart-grid-line"/><text x="'+L+'" y="'+(volumeTop-7)+'" class="chart-volume-label">VOLUME</text>';
+ for(let i=0;i<bars.length;i++){const b=bars[i],x=L+i*step+step/2,up=Number(b.close)>=Number(b.open),color=up?'#20b889':'#e45e68',top=y(Math.max(Number(b.open),Number(b.close))),bottom=y(Math.min(Number(b.open),Number(b.close))),height=Math.max(2,bottom-top),vol=Math.max(0,num(b.volume)||0),vh=vol/maxVolume*(volumeBottom-volumeTop);svg+='<line x1="'+x.toFixed(1)+'" y1="'+y(Number(b.high)).toFixed(1)+'" x2="'+x.toFixed(1)+'" y2="'+y(Number(b.low)).toFixed(1)+'" stroke="'+color+'" stroke-width="1.6"/><rect x="'+(x-cw/2).toFixed(1)+'" y="'+top.toFixed(1)+'" width="'+cw.toFixed(1)+'" height="'+height.toFixed(1)+'" rx="1" fill="'+color+'"/><rect x="'+(x-cw/2).toFixed(1)+'" y="'+(volumeBottom-vh).toFixed(1)+'" width="'+cw.toFixed(1)+'" height="'+vh.toFixed(1)+'" fill="'+color+'" opacity=".68"/>'}
+ for(const [label,value,color] of levels){if(value!==null&&value>=lo&&value<=hi){const yy=y(value);svg+='<line x1="'+L+'" y1="'+yy.toFixed(1)+'" x2="'+(W-R+3)+'" y2="'+yy.toFixed(1)+'" stroke="'+color+'" stroke-width="1.5" stroke-dasharray="7 5"/><text x="'+(W-R+9)+'" y="'+(yy-5).toFixed(1)+'" fill="'+color+'" class="chart-level-label">'+label+'</text>'}}
  const last=bars[bars.length-1],lastX=L+(bars.length-.5)*step;
- svg+='<circle cx="'+lastX.toFixed(1)+'" cy="'+y(Number(last.close)).toFixed(1)+'" r="3" fill="#b6cbdc"/><text x="'+L+'" y="'+(H-7)+'" class="chart-axis-label">'+time(bars[0].timestamp)+'</text><text x="'+(W-R-4)+'" y="'+(H-7)+'" text-anchor="end" class="chart-axis-label">'+time(last.timestamp)+'</text></svg>';
+ svg+='<circle cx="'+lastX.toFixed(1)+'" cy="'+y(Number(last.close)).toFixed(1)+'" r="3" fill="#d5e5f2"/><text x="'+L+'" y="374" class="chart-axis-label">'+time(bars[0].timestamp)+'</text><text x="'+(W-R-4)+'" y="374" text-anchor="end" class="chart-axis-label">'+time(last.timestamp)+'</text></svg>';
  return svg;
 }
+function renderOverviewPositionChart(){
+ const host=$('overview-position-chart');if(!host)return;
+ const positions=(Array.isArray(state.monitor?.positions)?state.monitor.positions:[]).filter(p=>p.status==='OPEN');
+ if(!positions.length){host.innerHTML='<div class="trade-chart-empty">No active paper position. The chart will appear automatically when a position opens.</div>';set('overview-chart-status','AWAITING TRADE');return;}
+ const p=positions[0],pid=String(p.position_id),interval=state.overviewChartInterval||1;
+ const levels=[['ENTRY PRICE',p.entry_price,'entry'],['INITIAL STOP LOSS',p.initial_stop_loss,'initial'],['TRAILING STOP LOSS',p.stop_loss,'trailing']];
+ host.innerHTML='<div class="overview-chart-toolbar"><div><b>'+esc(p.symbol)+'</b><small>'+esc(p.side)+' · '+esc(p.quantity)+' units · '+interval+'m · FYERS WebSocket</small></div><div class="chart-timeframes">'+[1,5,15].map(n=>'<button type="button" data-chart-interval="'+n+'" class="'+(interval===n?'active':'')+'">'+n+'m</button>').join('')+'</div></div><div class="overview-chart-layout"><div class="overview-chart-main"><div class="overview-chart-plot" id="overview-chart-plot"><div class="trade-chart-empty">Loading market candles…</div></div><div class="trade-chart-legend"><span><i class="entry"></i>Entry</span><span><i class="stop"></i>Initial SL</span><span><i class="trailing"></i>Trailing SL</span><span class="chart-note">Volume · actual FYERS ticks</span></div></div><aside class="overview-chart-levels">'+levels.map(([label,value,kind])=>'<div class="chart-level-card '+kind+'"><span>'+label+'</span><b>'+esc(money(value))+'</b></div>').join('')+'</aside></div>';
+ set('overview-chart-status',p.chart_status||'WAITING');
+ host.querySelectorAll('[data-chart-interval]').forEach(button=>button.addEventListener('click',()=>{state.overviewChartInterval=Number(button.dataset.chartInterval);refreshCandleCharts();}));
+ host.dataset.positionId=pid;
+}
 async function refreshCandleCharts(){
- if(state.page!=='positions'||document.hidden)return;
+ if(document.hidden||!['overview','positions'].includes(state.page))return;
  try{
-  const data=await api('/api/paper/candles',{},8000),rows=data?.positions||{};
+  const interval=state.page==='overview'?(state.overviewChartInterval||1):1;
+  const data=await api('/api/paper/candles?interval='+interval,{},8000),rows=data?.positions||{};
+  if(state.page==='overview'){
+   renderOverviewPositionChart();
+   const host=$('overview-position-chart'),pid=host?.dataset.positionId,row=pid?rows[pid]:null;
+   const plot=$('overview-chart-plot');
+   if(plot&&row)plot.innerHTML=candleChartSvg(row.candles,{...row.position,chart_interval:interval+'m'});
+  }
   document.querySelectorAll('.trade-chart-wrap[data-chart-id]').forEach(w=>{
    const row=rows[w.dataset.chartId];if(!row)return;
    const plot=w.querySelector('.trade-chart-plot'),status=w.querySelector('.trade-chart-status');
-   if(plot)plot.innerHTML=candleChartSvg(row.candles,w._position||{symbol:'',entry_price:null,stop_loss:null,target_price:null});
+   if(plot)plot.innerHTML=candleChartSvg(row.candles,w._position||{symbol:'',entry_price:null,initial_stop_loss:null,stop_loss:null});
    if(status){status.textContent=row.status||'WAITING';status.className='trade-chart-status '+String(row.status||'WAITING').toLowerCase()}
   });
- }catch(e){document.querySelectorAll('.trade-chart-status').forEach(x=>{x.textContent='FEED UNAVAILABLE';x.className='trade-chart-status stale'})}
+ }catch(e){const status=$('overview-chart-status');if(status)status.textContent='FEED UNAVAILABLE';document.querySelectorAll('.trade-chart-status').forEach(x=>{x.textContent='FEED UNAVAILABLE';x.className='trade-chart-status stale'})}
 }
 function renderMonitor(m,gold){
  state.monitor=m||{};const positions=Array.isArray(m?.positions)?m.positions:[];
@@ -283,7 +303,7 @@ function renderMonitor(m,gold){
  state.openPositionIds=currentIds;state.monitorSeen=true;
  const unreal=positions.reduce((s,p)=>s+(num(p.unrealized_net_pnl)||0),0);
  const costs=positions.reduce((s,p)=>s+(num(p.estimated_exit_costs)||0),0);
- set('position-count',positions.length+' OPEN');set('position-open-count',positions.length);set('position-unrealized',money(unreal));$('position-unrealized').className='metric-value '+cls(unreal);set('position-costs',money(costs));set('position-feed',m?.chart_feed?.connected?'CONNECTED':'WAITING');
+ renderOverviewPositionChart();set('position-count',positions.length+' OPEN');set('position-open-count',positions.length);set('position-unrealized',money(unreal));$('position-unrealized').className='metric-value '+cls(unreal);set('position-costs',money(costs));set('position-feed',m?.chart_feed?.connected?'CONNECTED':'WAITING');
  $('position-cards').innerHTML=positions.map(p=>{
   const pnl=num(p.unrealized_net_pnl),chart=p.chart_status||'WAITING',pid=esc(p.position_id);
   return '<article class="position-card"><div class="position-card-head"><div><b>'+esc(p.symbol)+'</b><div class="table-sub">'+pid+'</div></div><span class="side-pill '+(p.side==='SHORT'?'short':'')+'">'+esc(p.side)+'</span></div><div class="position-numbers"><div><span>QUANTITY</span><b>'+esc(p.quantity)+'</b></div><div><span>ENTRY PRICE</span><b>'+esc(money(p.entry_price))+'</b></div><div><span>MARK PRICE</span><b>'+esc(money(p.current_price))+'</b></div></div><div class="position-numbers"><div><span>STOP LOSS</span><b>'+esc(money(p.stop_loss))+'</b></div><div><span>TARGET</span><b>'+esc(money(p.target_price))+'</b></div><div><span>NET P&amp;L</span><b class="'+cls(pnl)+'">'+esc(money(pnl))+'</b></div></div><section class="trade-chart-wrap" data-chart-id="'+pid+'"><div class="trade-chart-head"><div><b>PRICE ACTION</b><small>1 MIN · FYERS WEBSOCKET · '+esc(Array.isArray(p.chart_candles)?p.chart_candles.length:0)+' BARS</small></div><span class="trade-chart-status '+String(chart).toLowerCase()+'">'+esc(chart)+'</span></div><div class="trade-chart-plot">'+candleChartSvg(p.chart_candles,p)+'</div><div class="trade-chart-legend"><span><i class="entry"></i>Entry</span><span><i class="stop"></i>Stop loss</span><span><i class="target"></i>Target</span><span class="chart-note">Actual FYERS ticks only</span></div></section><div class="position-card-foot"><small>'+esc(p.chart_source||'FYERS_WEBSOCKET')+' · '+esc(p.chart_interval||'1m')+'</small><button class="small-danger" data-close-position="'+pid+'">Close paper position</button></div></article>';
@@ -973,7 +993,7 @@ async function initial(){
  setInterval(()=>{if(!document.hidden&&state.page==='datafeed')refreshDataFeedQuality()},5000);
  setInterval(()=>{if(!document.hidden&&state.page==='missedaudit')refreshMissedAudit()},2500);
  setInterval(()=>{if(!document.hidden&&state.page==='historical'&&['QUEUED','RUNNING'].includes(String(state.historical?.status||'')))refreshHistorical()},2500);
- setInterval(()=>{if(!document.hidden&&state.page==='positions')refreshCandleCharts()},5000);
+ setInterval(()=>{if(!document.hidden&&['overview','positions'].includes(state.page))refreshCandleCharts()},5000);
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshAll();if(state.page==='markets')startMarketStream();}else{stopMarketStream();}});
 initial();
