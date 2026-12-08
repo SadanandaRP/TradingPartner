@@ -445,6 +445,20 @@ def socket_quotes():
             bids = (depth or {}).get("bids") or []
             asks = (depth or {}).get("asks") or []
             depth_valid = bool(depth and depth.get("valid") and bids and asks)
+            # Publish spread with every live socket row. The browser replaces
+            # its quote snapshot on each socket update, so omitting this field
+            # caused a valid bid/ask pair to render with a blank spread.
+            bid = (depth or {}).get("bid") if depth_valid else quote.get("bid")
+            ask = (depth or {}).get("ask") if depth_valid else quote.get("ask")
+            try:
+                bid_value, ask_value = float(bid), float(ask)
+                midpoint = (bid_value + ask_value) / 2.0
+                spread_pct = (
+                    round((ask_value - bid_value) / midpoint * 100.0, 4)
+                    if midpoint > 0 and ask_value >= bid_value else None
+                )
+            except (TypeError, ValueError, OverflowError):
+                spread_pct = None
             depth_checked_at = (
                 datetime.fromtimestamp(depth["received_at"], timezone.utc).isoformat()
                 if depth else None
@@ -455,8 +469,9 @@ def socket_quotes():
                 "ltp": quote.get("ltp"),
                 # FYERS SymbolUpdate best bid/ask are Level-1 only. They are
                 # exposed for display, never represented as five-level depth.
-                "bid": (depth or {}).get("bid") if depth_valid else quote.get("bid"),
-                "ask": (depth or {}).get("ask") if depth_valid else quote.get("ask"),
+                "bid": bid,
+                "ask": ask,
+                "spread_pct": spread_pct,
                 "bid_depth_qty": (depth or {}).get("bid_size") if depth_valid else None,
                 "ask_depth_qty": (depth or {}).get("ask_size") if depth_valid else None,
                 "bid_levels": bids if depth_valid else [],
