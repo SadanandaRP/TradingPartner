@@ -165,8 +165,8 @@ def composite_score(*, liquidity_score: str, adr_score: str) -> Decimal:
 
 def rank_candidates(rows: list[dict], *, sector_cap: int = 5, limit: int = 25) -> list[dict]:
     """Rank globally first, then apply deterministic per-sector caps."""
-    if not 1 <= sector_cap <= 25 or not 1 <= limit <= 25:
-        raise ValueError("sector_cap and limit must be 1..25")
+    if not 1 <= sector_cap <= 26 or not 1 <= limit <= 26:
+        raise ValueError("sector_cap and limit must be 1..26")
     ranked=[]
     for row in rows:
         score=composite_score(liquidity_score=row["liquidity_score"],adr_score=row["adr_score"])
