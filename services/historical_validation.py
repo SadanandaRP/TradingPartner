@@ -144,8 +144,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                             "symbols_completed": completed, "symbols_total": total_symbols,
                             "bars_evaluated": sum(x["diagnostics"]["bars_evaluated"] for x in combined),
                             "detail": f"Completed {symbol} ({completed}/{total_symbols})"})
-        except (OSError, RuntimeError):
-            # Process startup is platform-dependent (notably Windows spawn).
+        except Exception:
+            # Process startup, serialization and worker failures are platform-
+            # dependent (notably Windows spawn); retry the complete replay in
+            # process so no partially merged result escapes.
             # Fall back to the exact sequential implementation, not a partial result.
             return generate_point_in_time_signals(
                 candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
