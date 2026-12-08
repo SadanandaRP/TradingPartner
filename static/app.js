@@ -424,6 +424,17 @@ function renderScanner(s){
  set('scanner-status',first(s,['last_status','status'],'UNKNOWN'));
  set('scanner-last',time(first(s,['last_scan_at','last_heartbeat_at'])));
  set('scanner-candidates',first(s,['last_universe_ranked','last_candidate_count','candidate_count'],'—'));
+ const opened=Number(s?.last_paper_entries_opened||0);
+ const rejected=Number(s?.last_paper_entries_rejected||0);
+ const paperStatus=$('scanner-paper-execution');
+ const paperDetail=$('scanner-paper-execution-detail');
+ if(paperStatus) paperStatus.textContent='AUTOMATIC';
+ if(paperDetail){
+  const lastScan=String(s?.last_status||s?.status||'').toUpperCase();
+  if(/SCANNING|RUNNING/.test(lastScan)) paperDetail.textContent='Evaluating candidates · automatic risk checks';
+  else if(s?.last_scan_at) paperDetail.textContent=opened+' opened · '+rejected+' blocked in last cycle';
+  else paperDetail.textContent='No manual approval · risk gates enforced';
+ }
  const status=String(s?.last_status||s?.status||'UNKNOWN').toUpperCase();
  const explicitDetail=s?.last_scan_error_detail||s?.last_reason;
  const outcomes=Array.isArray(s?.last_signals)?s.last_signals:[];
