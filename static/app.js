@@ -214,7 +214,7 @@ function renderQuotes(rows){
  };
  const parsed=list.map(row);
  const overview=parsed.slice(0,7).map(x=>'<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td><span class="depth-pill '+depthTone(x.q)+'" title="'+esc(depthReason(x.q))+'">'+esc(x.quality)+'</span></td></tr>').join('');
- $('overview-quotes').innerHTML=overview||'<tr><td colspan="4" class="empty-cell">No quote data returned. Connect FYERS or check the market feed.</td></tr>';
+ const overviewQuotes=$('overview-quotes');if(overviewQuotes)overviewQuotes.innerHTML=overview||'<tr><td colspan="4" class="empty-cell">No quote data returned. Connect FYERS or check the market feed.</td></tr>';
  $('market-table').innerHTML=parsed.map(x=>{const q=x.q,hasDepth=q.depth_valid===true,hasFreshDepth=hasDepth&&q.depth_fresh===true,useSocketL1=q.socket_live===true&&num(q.socket_bid)>0&&num(q.socket_ask)>0&&!hasFreshDepth,shownBid=useSocketL1?q.socket_bid:hasDepth?q.bid:null,shownAsk=useSocketL1?q.socket_ask:hasDepth?q.ask:null,shownSpread=useSocketL1?q.socket_spread_pct:hasDepth?q.spread_pct:null;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span><span class="table-sub">'+(q.socket_live?'LIVE SOCKET · '+esc(q.socket_age_seconds)+'s':q.socket_seen?'LAST SOCKET TICK · '+esc(q.socket_age_seconds)+'s':'WAITING FOR SOCKET TICK')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(shownBid))+'</td><td class="mono">'+esc(money(shownAsk))+'</td><td class="mono">'+esc(pct(shownSpread))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>';
  set('market-count',parsed.length+' instruments');set('quote-source','Source: '+first(state.dashboard,['market_intelligence_source'],'FYERS read-only feed'));
  const quality=state.dashboard?.data_quality||{};
@@ -232,12 +232,12 @@ function renderQuotes(rows){
 }
 function renderCompactPositions(rows){
  const open=(Array.isArray(rows)?rows:[]).filter(p=>p.status==='OPEN');
- $('overview-positions').innerHTML=open.slice(0,5).map(p=>'<div class="compact-position"><div class="compact-symbol"><b>'+esc(p.symbol)+'</b><small>'+esc(p.side)+' · '+esc(p.quantity)+' units</small></div><span class="compact-price">'+esc(money(p.entry_price))+'</span><span class="compact-pnl neutral">OPEN</span></div>').join('')||'<div class="empty-state">No open positions recorded.</div>';
+ const target=$('overview-positions');if(target)target.innerHTML=open.slice(0,5).map(p=>'<div class="compact-position"><div class="compact-symbol"><b>'+esc(p.symbol)+'</b><small>'+esc(p.side)+' · '+esc(p.quantity)+' units</small></div><span class="compact-price">'+esc(money(p.entry_price))+'</span><span class="compact-pnl neutral">OPEN</span></div>').join('')||'<div class="empty-state">No open positions recorded.</div>';
 }
 function statusClass(s){const v=String(s||'').toUpperCase();return /OK|HEALTHY|CONNECTED|RUNNING|VALID|LIVE/.test(v)?'':/WARN|STALE|RECOVER|PENDING|UNKNOWN|NOT_CONNECTED/.test(v)?'warn':'bad'}
 function renderHealthOverview(h){
  const entries=Object.entries(h||{}).filter(([k,v])=>typeof v!=='object'&&v!==null).slice(0,4);
- $('overview-health').innerHTML=entries.map(([k,v])=>'<div class="health-item"><span>'+esc(k.replaceAll('_',' '))+'</span><span class="health-state '+statusClass(v)+'"><i></i>'+esc(v)+'</span></div>').join('')||'<div class="health-item"><span>Application</span><span class="health-state warn"><i></i>Checking</span></div>';
+ const target=$('overview-health');if(target)target.innerHTML=entries.map(([k,v])=>'<div class="health-item"><span>'+esc(k.replaceAll('_',' '))+'</span><span class="health-state '+statusClass(v)+'"><i></i>'+esc(v)+'</span></div>').join('')||'<div class="health-item"><span>Application</span><span class="health-state warn"><i></i>Checking</span></div>';
 }
 function candleChartSvg(candles,position){
  const bars=(Array.isArray(candles)?candles:[]).filter(b=>[b.open,b.high,b.low,b.close].every(v=>Number.isFinite(Number(v))&&Number(v)>0)).slice(-100);
