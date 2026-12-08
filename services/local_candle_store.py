@@ -85,7 +85,7 @@ def save_completed_candles(symbol: str, rows) -> int:
     try:
         with _LOCK, _connect() as connection:
             connection.executemany("""
-                INSERT INTO socket_candles VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO socket_candles VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(symbol, minutes, timestamp) DO UPDATE SET
                     open=excluded.open, high=excluded.high, low=excluded.low,
                     close=excluded.close, volume=excluded.volume, ticks=excluded.ticks,
