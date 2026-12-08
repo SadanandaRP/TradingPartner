@@ -614,7 +614,7 @@ function formatAge(value){
 function renderDataFeedQuality(payload){
  state.dataFeedQuality=payload||{};
  const p=payload||{};
- set('datafeed-status',String(p.status||'UNKNOWN').replaceAll('_',' '));
+ set('datafeed-status',String(p.live_feed_status||p.status||'UNKNOWN').replaceAll('_',' '));
  set('datafeed-scanner-status',String(p.scanner_feed_status||'UNKNOWN').replaceAll('_',' '));
  set('datafeed-scanner-universe',String(p.scanner_fresh_quotes??0)+' / '+String(p.scanner_expected_symbols??0));
  set('datafeed-missing-5m',String((p.scanner_missing_5m_symbols||[]).length));
@@ -633,7 +633,7 @@ function renderDataFeedQuality(payload){
   +' | Overall: '+String(p.fresh_last_trade_symbols??0)+' / '+String(p.symbols_expected??0));
  set('datafeed-1m-symbols',String(p.local_1m_completed_symbols??0)+' completed / '+String(p.local_1m_candle_symbols??0)+' observed');
  set('datafeed-5m-symbols',String(p.local_5m_completed_symbols??0)+' completed / '+String(p.local_5m_candle_symbols??0)+' observed');
- set('datafeed-reason',p.reason||'No feed-quality explanation returned.');
+ set('datafeed-reason',(p.reason||'No live-feed explanation returned.')+' '+(p.scanner_feed_reason||''));
  set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
  set('datafeed-error',p.last_error||'No socket error reported.');
  const body=$('datafeed-symbols');

@@ -109,6 +109,7 @@ def test_data_feed_quality_marks_healthy_only_when_transport_and_coverage_are_he
     )
 
     assert result["status"] == "HEALTHY"
+    assert result["live_feed_status"] == "HEALTHY"
     assert result["scanner_feed_status"] == "VALID"
     assert result["scanner_missing_5m_symbols"] == []
     assert result["scanner_missing_15m_symbols"] == []
@@ -143,3 +144,64 @@ def test_data_feed_quality_endpoint_uses_socket_snapshot_only(monkeypatch):
     assert result["scanner_feed_status"] == "DEGRADED"
     assert result["rest_requests_made"] == 0
     assert result["live_orders_enabled"] is False
+
+
+
+def test_quiet_last_trade_does_not_degrade_healthy_live_feed_but_scanner_stays_strict():
+    state = _socket_state()
+    for row in state["symbol_health"].values():
+        row["quote_fresh"] = True
+        row["quote_age_seconds"] = 1.0
+        row["last_trade_fresh"] = False
+        row["last_trade_age_seconds"] = 90.0
+        row["candles"] = {
+            "1m": {"candles": 3, "completed_candles": 2, "latest_completed_age_seconds": 30, "latest_volume_baseline_valid": True},
+            "5m": {"candles": 2, "completed_candles": 1, "latest_completed_age_seconds": 30, "latest_volume_baseline_valid": True},
+            "15m": {"candles": 2, "completed_candles": 1, "latest_completed_age_seconds": 90},
+        }
+    result = api._build_data_feed_quality(
+        state, now_epoch=1000,
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
+    )
+
+    assert result["status"] == "HEALTHY"
+    assert result["live_feed_status"] == "HEALTHY"
+    assert result["live_feed_audit"]["last_message_fresh"] is True
+    assert result["scanner_feed_status"] == "DEGRADED"
+    assert result["scanner_feed_audit"]["stale_or_missing_last_trades"] == [
+        "NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"
+    ]
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
+def test_live_feed_degrades_when_socket_messages_stop_even_if_cached_quotes_are_fresh():
+    result = api._build_data_feed_quality(
+        _socket_state(last_message_at=900), now_epoch=1000,
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
+    )
+    assert result["status"] == "DEGRADED"
+    assert result["live_feed_status"] == "DEGRADED"
+    assert result["live_feed_audit"]["last_message_fresh"] is False
+    assert "no recent WebSocket message" in result["reason"]
+
+
+def test_live_feed_status_is_independent_of_history_bootstrap_and_trade_activity():
+    state = _socket_state()
+    for row in state["symbol_health"].values():
+        row["quote_fresh"] = True
+        row["quote_age_seconds"] = 1.0
+        row["last_trade_fresh"] = False
+        row["last_trade_age_seconds"] = 120.0
+        row["candles"] = {
+            "5m": {"completed_candles": 0, "latest_completed_age_seconds": None,
+                   "history_bootstrap": {"completed_candles": 8, "latest_completed_age_seconds": 30,
+                                         "source": "FYERS_HISTORY_BOOTSTRAP"}}
+        }
+    result = api._build_data_feed_quality(
+        state, now_epoch=1000,
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
+    )
+    assert result["status"] == "HEALTHY"
+    assert result["scanner_feed_status"] == "DEGRADED"
+    assert result["live_feed_audit"]["stale_or_missing_quotes"] == []

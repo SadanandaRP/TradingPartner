@@ -170,11 +170,12 @@
  </section>
  <section class="page-view" id="page-datafeed">
   <div class="scanner-heading">
-   <div class="scanner-heading-copy"><div class="section-kicker">LIVE MARKET DATA / QUALITY CONTROL</div><h2>Data feed quality</h2><p class="section-description">Inspect FYERS WebSocket freshness, exchange last-trade timestamps and locally aggregated candle coverage. This diagnostic reads existing in-memory observations only; it does not spend REST quota.</p></div>
+   <div class="scanner-heading-copy"><div class="section-kicker">LIVE MARKET DATA / QUALITY CONTROL</div><h2>Data feed quality</h2><p class="section-description">Inspect actual FYERS WebSocket and live-quote health separately from scanner trade and candle readiness. This diagnostic reads existing in-memory observations only; it does not spend REST quota.</p></div>
    <button class="button button-primary" id="refresh-data-feed">Refresh feed diagnostics ↻</button>
   </div>
   <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>FYERS read-only stream</b><small>Transport, quote freshness and candle coverage</small></div></div><div class="scanner-status-items">
-   <article class="scanner-stat"><span>SCANNER FEED AUDIT</span><b id="datafeed-scanner-status">CHECKING</b></article>
+   <article class="scanner-stat"><span>LIVE FEED STATUS</span><b id="datafeed-status">CHECKING</b></article>
+    <article class="scanner-stat"><span>SCANNER READINESS</span><b id="datafeed-scanner-status">CHECKING</b></article>
    <article class="scanner-stat"><span>FRESH / REQUIRED</span><b id="datafeed-scanner-universe">—</b></article>
    <article class="scanner-stat"><span>SYMBOLS MISSING 5M / 15M</span><b><span id="datafeed-missing-5m">—</span> / <span id="datafeed-missing-15m">—</span></b></article>
    <article class="scanner-stat"><span>TRANSPORT</span><b id="datafeed-transport">—</b></article>
@@ -192,7 +193,8 @@
    <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>QUOTE</th><th>QUOTE AGE</th><th>LAST TRADE</th><th>TRADE AGE</th><th>1M BARS</th><th>5M BARS</th><th>15M BARS</th></tr></thead><tbody id="datafeed-symbols"><tr><td colspan="8" class="empty-cell">Waiting for feed diagnostics…</td></tr></tbody></table></div>
    <div class="scanner-table-foot"><span id="datafeed-error">No diagnostics received yet.</span><span>REST REQUESTS: 0 · NO ENTRY AUTHORITY</span></div>
   </article>
-  <article class="panel"><div class="panel-header"><div><div class="section-kicker">INTERPRETATION</div><h3>Feed-quality rules</h3></div><span class="range-pill">READ ONLY</span></div><ul class="audit-list"><li>Quote and last-trade freshness are measured separately; a recent socket message does not prove a recent trade.</li><li>Local 1m, 5m and 15m candle counts reflect bars actually built from observed ticks. Gaps are not filled with synthetic candles.</li><li>A candle is not considered volume-baseline-valid merely because it exists.</li><li>Healthy transport or feed coverage never grants paper-entry authorization. Existing quote, depth, session, risk and execution gates remain independent.</li><li>This page does not call FYERS REST APIs, perform history backfills or modify trading state.</li></ul>
+  <article class="panel"><div class="panel-header"><div><div class="section-kicker">INTERPRETATION</div><h3>Feed-quality rules</h3></div><span class="range-pill">READ ONLY</span></div><ul class="audit-list"><li>Live-feed health requires a connected socket, a recent socket message and fresh expected-symbol quotes. Quiet last-trade timestamps are diagnostic and do not alone degrade the live feed.</li><li>Scanner readiness independently checks last-trade freshness and completed candle coverage. Historical bootstrap may warm up scanner data but never counts as proof of a healthy live stream.</li>
+    <li>Local 1m, 5m and 15m candle counts reflect bars actually built from observed ticks. Gaps are not filled with synthetic candles.</li><li>A candle is not considered volume-baseline-valid merely because it exists.</li><li>Healthy transport or feed coverage never grants paper-entry authorization. Existing quote, depth, session, risk and execution gates remain independent.</li><li>This page does not call FYERS REST APIs, perform history backfills or modify trading state.</li></ul>
   </article>
  </section>
  <section class="page-view" id="page-missedaudit">

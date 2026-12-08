@@ -236,25 +236,6 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
                           if (symbols.get(s) or {}).get("last_trade_fresh") is True)
  connected = bool(socket_state.get("connected"))
  recovery = bool(socket_state.get("recovery_required") or socket_state.get("reconnect_gap_detected"))
- if not connected:
-  status = "DISCONNECTED"
-  reason = "FYERS WebSocket is disconnected; scanner feed is not ready."
- elif recovery:
-  status = "DEGRADED"
-  reason = "FYERS WebSocket recovery or reconnect gap is unresolved; scanner feed is not ready."
- elif scanner_audit.get("status") == "VALID":
-  status = "HEALTHY"
-  reason = "Transport, fresh quotes, completed 5m candles and required 15m candles pass the scanner feed audit."
- else:
-  status = "DEGRADED"
-  issues = []
-  if scanner_audit.get("stale_or_missing_quotes"):
-   issues.append(f"{len(scanner_audit['stale_or_missing_quotes'])} stale/missing quotes")
-  if scanner_audit.get("symbols_missing_5m"):
-   issues.append(f"{len(scanner_audit['symbols_missing_5m'])} symbols missing recent completed 5m candles")
-  if scanner_audit.get("symbols_missing_15m"):
-   issues.append(f"{len(scanner_audit['symbols_missing_15m'])} symbols missing recent completed 15m candles")
-  reason = "Scanner feed audit failed: " + (", ".join(issues) or "transport/recovery validation failed") + "."
  last_message = socket_state.get("last_message_at")
  try:
   if isinstance(last_message, (int, float)) and not isinstance(last_message, bool):
@@ -266,6 +247,41 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   last_message_age = round(max(0.0, now - last_message_epoch), 1) if last_message_epoch is not None else None
  except (TypeError, ValueError, OverflowError):
   last_message_age = None
+
+ # Live-feed health is independent of trade activity and historical bootstrap
+ # candles. A quiet instrument is not a failed WebSocket connection.
+ stale_live_quotes = list(scanner_audit.get("stale_or_missing_quotes") or [])
+ message_fresh = last_message_age is not None and last_message_age <= 15.0
+ live_issues = []
+ if not scanner_symbols:
+  live_issues.append("no expected symbols configured")
+ if not connected:
+  status = "DISCONNECTED"
+  live_issues.append("FYERS WebSocket is disconnected")
+ elif recovery:
+  status = "DEGRADED"
+  live_issues.append("WebSocket recovery/reconnect gap is unresolved")
+ else:
+  if not message_fresh:
+   live_issues.append("no recent WebSocket message (15-second limit)")
+  if stale_live_quotes:
+   live_issues.append(f"{len(stale_live_quotes)} expected symbols have stale/missing live quotes")
+  status = "DEGRADED" if live_issues else "HEALTHY"
+ reason = ("Live FYERS stream is healthy: transport, recent socket messages and expected-symbol quote freshness pass. "
+           "Trade activity and candle/scanner coverage are reported separately."
+           if status == "HEALTHY" else "Live feed check failed: " + "; ".join(live_issues) + ".")
+
+ scanner_issues = []
+ if scanner_audit.get("stale_or_missing_quotes"):
+  scanner_issues.append(f"{len(scanner_audit['stale_or_missing_quotes'])} stale/missing quotes")
+ if scanner_audit.get("stale_or_missing_last_trades"):
+  scanner_issues.append(f"{len(scanner_audit['stale_or_missing_last_trades'])} symbols without a fresh last trade")
+ if scanner_audit.get("symbols_missing_5m"):
+  scanner_issues.append(f"{len(scanner_audit['symbols_missing_5m'])} symbols missing recent completed 5m candles")
+ if scanner_audit.get("symbols_missing_15m"):
+  scanner_issues.append(f"{len(scanner_audit['symbols_missing_15m'])} symbols missing recent completed 15m candles")
+ scanner_reason = ("Scanner data requirements pass." if scanner_audit.get("status") == "VALID"
+                   else "Scanner readiness is not valid: " + (", ".join(scanner_issues) or "transport/recovery validation failed") + ".")
  rows = []
  for symbol, item in sorted(symbols.items()):
   frames = item.get("candles") or {}
@@ -302,7 +318,18 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   "connected": connected,
   "recovery_required": bool(socket_state.get("recovery_required")),
   "reconnect_gap_detected": bool(socket_state.get("reconnect_gap_detected")),
+  "live_feed_status": status,
+  "live_feed_audit": {
+   "status": status,
+   "connected": connected,
+   "recovery_required": recovery,
+   "last_message_age_seconds": last_message_age,
+   "last_message_fresh": message_fresh,
+   "stale_or_missing_quotes": stale_live_quotes,
+   "entry_authorized": False,
+  },
   "scanner_feed_status": scanner_audit.get("status", "DEGRADED"),
+  "scanner_feed_reason": scanner_reason,
   "scanner_feed_audit": scanner_audit,
   "scanner_expected_symbols": len(scanner_symbols),
   "scanner_fresh_quotes": scanner_audit.get("fresh_quotes", 0),
