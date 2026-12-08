@@ -8,6 +8,7 @@ from core.time_utils import require_aware,parse_utc_datetime
 from services.paper_performance import paper_performance
 from services.paper_risk_config import (STARTING_CAPITAL, RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MAX_STOP_DISTANCE_PCT, MINIMUM_REWARD_RISK)
 from recovery.kill_switch import entries_blocked
+from services.trading_costs import calculate_equity_intraday_charges
 
 IST=ZoneInfo("Asia/Kolkata")
 
@@ -53,7 +54,7 @@ def active_position_stop_risk(positions):
             if initial_r<=0:raise ValueError("initial stop distance unavailable")
             residual=max(Decimal("0"),entry-stop) if side=="LONG" else max(Decimal("0"),stop-entry)
             if residual<=0:residual=initial_r*Decimal(".35")
-            costs=(entry+stop)*qty*Decimal(".0005")+Decimal("40")
+            costs=Decimal(calculate_equity_intraday_charges(entry_price=entry,exit_price=stop,quantity=int(qty),side=side)["total_charges"])
             total+=residual*qty+costs
         except (KeyError,TypeError,ValueError,ArithmeticError):
             issues.append(str(p.get("symbol","UNKNOWN")))
@@ -105,7 +106,7 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
             liquidity=portfolio_liquidity_check(liquidity_positions,observed_spread_bps=str(observed_spread_bps))
             if not liquidity.get("entries_allowed"):
                 reasons.append("PORTFOLIO_LIQUIDITY_STRESS_FAILED")
-    estimated_exit_costs=(e+sl)*q*Decimal("0.0005")+Decimal("40")
+    estimated_exit_costs=Decimal(calculate_equity_intraday_charges(entry_price=e,exit_price=sl,quantity=int(q),side=side or "LONG")["total_charges"])
     risk=abs(e-sl)*q+estimated_exit_costs
     risk_pct=(risk/eq*100) if eq>0 else Decimal("999")
     active_risk,active_risk_issues=active_position_stop_risk(positions)
