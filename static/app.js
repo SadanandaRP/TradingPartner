@@ -551,6 +551,12 @@ function renderScanResult(r){
   const validation=s.validation?.status?' · VALIDATION '+String(s.validation.status):'';
   const quoteBasis=s.research_spread_basis==='CONSERVATIVE_MAX_ALLOWED'
    ?' · RESEARCH ONLY · MAX ALLOWED SPREAD ASSUMED (0.08%)':'';
+  const economics=s.cost_economics||null;
+  const costText=economics
+   ?' · NET R:R '+(Number.isFinite(Number(economics.net_reward_risk))?Number(economics.net_reward_risk).toFixed(2):'—')
+    +' · EST. CHARGES '+money((Number(economics.stop_exit_charges_rupees)||0)+(Number(economics.target_exit_charges_rupees)||0))
+    +' · SLIPPAGE '+money(economics.slippage_allowance_rupees)+' · QTY '+esc(economics.estimated_quantity??economics.quantity??'—')
+   :'';
   const d=s.setup_diagnostics||{};
   let setup='';
   if(d.windows_tested!==undefined){
@@ -569,7 +575,7 @@ function renderScanResult(r){
    }
    setup=' · '+(d.windows_tested||0)+' windows / '+(d.pullbacks_in_range||0)+' pullbacks / '+(d.valid_triggers||0)+' valid triggers'+(explanation?' — '+explanation:'');
   }
-  return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc((s.reason||s.message||'—')+blockers+validation+quoteBasis+setup)+'</td></tr>';
+  return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc((s.reason||s.message||'—')+blockers+validation+quoteBasis+costText+setup)+'</td></tr>';
  }).join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No qualifying stock setups returned. Check market-data and candidate filters.')+'</td></tr>';
 }
 
