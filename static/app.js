@@ -3,17 +3,17 @@
 const $=id=>document.getElementById(id);
 const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,historical:null,dataFeedQuality:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set()};
 const pages={
- overview:['Portfolio overview','Your trading activity and market conditions at a glance.'],
- markets:['Market watch','Live market prices and quote-quality information.'],
- scanner:['Strategy scanner','Research candidates and governed paper execution.'],
- positions:['Positions','Open exposure, validated marks and realized trade history.'],
- analytics:['Quant analytics','Performance attribution from persisted strategy trades.'],
- system:['System health','Application, broker connectivity and background worker status.'],
- premarket:['Pre-market intelligence','Pre-open research from completed FYERS daily candles.'],
- missedaudit:['Missed trade audit','Chronological review of completed intraday candles for potential setup patterns.'],
- historical:['Historical validation','Point-in-time strategy replay, outcome analysis and out-of-sample research.'],
- datafeed:['Data feed quality','Live FYERS quote freshness, exchange timestamps and local candle integrity.'],
- audit:['Audit journal','Recent events and local journal integrity.']
+ overview:['Portfolio overview',''],
+ markets:['Market watch',''],
+ scanner:['Strategy scanner',''],
+ positions:['Positions',''],
+ analytics:['Quant analytics',''],
+ system:['System health',''],
+ premarket:['Pre-market',''],
+ missedaudit:['Missed trade audit',''],
+ historical:['Historical validation',''],
+ datafeed:['Data feed quality',''],
+ audit:['Audit journal','']
 };
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=v=>{if(v===null||v===undefined||v==='')return null;const n=Number(v);return Number.isFinite(n)?n:null};
