@@ -554,7 +554,7 @@ function renderScanResult(r){
   const economics=s.cost_economics||null;
   const costText=economics
    ?' · NET R:R '+(Number.isFinite(Number(economics.net_reward_risk))?Number(economics.net_reward_risk).toFixed(2):'—')
-    +' · EST. CHARGES '+money((Number(economics.stop_exit_charges_rupees)||0)+(Number(economics.target_exit_charges_rupees)||0))
+    +' · STOP/TARGET CHARGES '+money(economics.stop_exit_charges_rupees)+' / '+money(economics.target_exit_charges_rupees)
     +' · SLIPPAGE '+money(economics.slippage_allowance_rupees)+' · QTY '+esc(economics.estimated_quantity??economics.quantity??'—')
    :'';
   const d=s.setup_diagnostics||{};
