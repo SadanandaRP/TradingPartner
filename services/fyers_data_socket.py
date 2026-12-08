@@ -422,6 +422,46 @@ def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = Tru
     return rows
 
 
+def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
+    """Return historical 15m bars plus Data Feed-owned current-session 15m bars.
+
+    Historical 5m bars are aggregated only for prior sessions. Current-session
+    15m bars are consumed from the canonical socket candle engine, avoiding a
+    second scanner-side reconstruction of bars already built by the Data Feed.
+    """
+    from core.time_utils import IST, epoch_ist_date
+    from services.strategy_engine import aggregate_15m
+
+    observed_at = now or datetime.now(timezone.utc)
+    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    session_date = observed_at.astimezone(IST).date()
+    historical = [
+        row for row in (five_minute_history or [])
+        if epoch_ist_date(row.get("timestamp")) < session_date
+    ]
+    historical_15m = aggregate_15m(historical) if historical else []
+    current_15m = candle_snapshot(symbol, 15, completed_only=True)
+    is_index = symbol in _INDEX_SYMBOLS
+    accepted_current = []
+    for row in current_15m:
+        try:
+            if epoch_ist_date(row["timestamp"]) != session_date:
+                continue
+            if row.get("complete") is not True:
+                continue
+            if row.get("volume_integrity_invalidated") is True:
+                continue
+            if not is_index and row.get("volume_baseline_valid") is not True:
+                continue
+            accepted_current.append(dict(row))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    combined = historical_15m + accepted_current
+    combined.sort(key=lambda row: int(row["timestamp"]))
+    return combined
+
+
 def snapshot():
     with _LOCK:
         now = time.time()
