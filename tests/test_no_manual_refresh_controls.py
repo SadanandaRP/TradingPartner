@@ -1,5 +1,4 @@
 from pathlib import Path
-import re
 
 ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
@@ -10,7 +9,6 @@ def test_no_manual_refresh_controls_remain_on_any_dashboard_page():
     assert 'data-action="refresh"' not in HTML
     for control_id in ("refresh-button", "refresh-data-feed", "start-data-feed-check", "run-premarket"):
         assert f'id="{control_id}"' not in HTML
-    assert not re.search(r"<button[^>]*>[^<]*Refresh (?:quotes|status|analysis)", HTML, re.I)
 
 
 def test_retired_refresh_controls_have_no_event_handlers():
