@@ -361,11 +361,20 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     # cannot supply a fresh completed candle. This avoids stale 8-hour cache
     # rows without adding REST calls for symbols with healthy socket candles.
     if age is None or age < 0 or age > max_age:
+        tail_wait = budget_wait_seconds
+        if wait_deadline_monotonic is not None:
+            tail_wait = min(
+                tail_wait,
+                max(0.0, wait_deadline_monotonic - time.monotonic()),
+            )
         try:
-            tail = fetch_history(
-                symbol, resolution, 2, use_cache=True,
-                budget_wait_seconds=budget_wait_seconds,
-                cache_ttl_seconds=45.0,
+            tail = (
+                fetch_history(
+                    symbol, resolution, 2, use_cache=True,
+                    budget_wait_seconds=tail_wait,
+                    cache_ttl_seconds=45.0,
+                )
+                if tail_wait > 0 else []
             )
         except MarketDataUnavailable:
             tail = []
