@@ -231,9 +231,6 @@ def _run_scan():
     reason = scan_detail or scan_reason
     if scan_reason and scan_detail:
         reason = f"{scan_reason}: {scan_detail}"
-    signals = [row for row in all_decisions if row.get("status") == "SIGNAL"]
-    watchlist_only = [row for row in all_decisions if row.get("status") == "WATCHLIST_ONLY"]
-    rejected = execution.get("rejected") or []
     if opened:
         status = "PAPER_ENTRIES_OPENED"
     elif rejected:
