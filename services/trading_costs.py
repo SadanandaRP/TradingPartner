@@ -49,10 +49,10 @@ def calculate_equity_intraday_charges(*, entry_price, exit_price, quantity, side
     ipft = turnover * IPFT_RATE
     stt = sell_turnover * STT_SELL_RATE
     stamp_duty = buy_turnover * STAMP_BUY_RATE
-    gst = (brokerage + exchange + sebi + ipft) * GST_RATE
+    clearing = Decimal("0")  # FYERS published NSE cash-equity clearing charge\n    gst = (brokerage + exchange + clearing + sebi + ipft) * GST_RATE
     raw = {
         "brokerage": brokerage,
-        "exchange_transaction_charges": exchange,
+        "exchange_transaction_charges": exchange,\n        "clearing_charges": clearing,
         "sebi_turnover_fee": sebi,
         "nse_ipft": ipft,
         "stt": stt,
@@ -60,7 +60,7 @@ def calculate_equity_intraday_charges(*, entry_price, exit_price, quantity, side
         "gst": gst,
     }
     rounded = {name: _money(value) for name, value in raw.items()}
-    rounded["total_charges"] = _money(sum(raw.values(), Decimal("0")))
+    rounded["total_charges"] = _money(sum(rounded.values(), Decimal("0")))
     rounded["buy_turnover"] = _money(buy_turnover)
     rounded["sell_turnover"] = _money(sell_turnover)
     rounded["total_turnover"] = _money(turnover)
