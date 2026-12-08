@@ -346,3 +346,71 @@ def test_database_context_closes_connection_after_transaction(tmp_path, monkeypa
         db.execute("INSERT INTO app_state(key,value) VALUES('context-close','ok')")
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         connection.execute("SELECT 1")
+
+
+
+def test_final_paper_exit_uses_fresh_l2_receive_time_without_recent_last_trade(tmp_path, monkeypatch):
+    import time
+    import services.market_session as market_session
+    monkeypatch.setattr(
+        database, "settings",
+        type("S", (), {"database_path": str(tmp_path / "exit-depth-freshness.db")})(),
+    )
+    initialize_database()
+    monkeypatch.setattr(market_session, "market_session_status", lambda: {
+        "calendar_verified": True, "is_trading_day": True,
+        "market_open": True, "clock_verified": True,
+    })
+    from services.paper_broker import open_position, close_position, positions
+    position = open_position(
+        "NSE:ABC-EQ", "LONG", 1, "99.95", "100.00", "98.00", "104.00",
+        tick_size="0.05",
+    )
+    now = time.time()
+    snapshot = {
+        "source": "FYERS", "fyers_symbol": "NSE:ABC-EQ",
+        "bid": "99.95", "ask": "100.00", "ltp": None, "volume": 0,
+        "timestamp": None, "last_trade_timestamp": None,
+        "response_received_at": now, "depth_snapshot_received_at": now,
+        "depth_valid": True, "depth_source": "FYERS_DEPTH_SOCKET",
+        "bid_top_qty": 10, "ask_top_qty": 10,
+    }
+    result = close_position(
+        position["position_id"], "99.95", "100.00", "TEST_EXIT",
+        quote_snapshot=snapshot,
+    )
+    assert result["position_id"] == position["position_id"]
+    assert next(row for row in positions() if row["position_id"] == position["position_id"])["status"] == "CLOSED"
+
+
+def test_final_paper_exit_rejects_stale_depth_even_if_quote_fields_are_present(tmp_path, monkeypatch):
+    import time
+    import services.market_session as market_session
+    monkeypatch.setattr(
+        database, "settings",
+        type("S", (), {"database_path": str(tmp_path / "exit-depth-stale.db")})(),
+    )
+    initialize_database()
+    monkeypatch.setattr(market_session, "market_session_status", lambda: {
+        "calendar_verified": True, "is_trading_day": True,
+        "market_open": True, "clock_verified": True,
+    })
+    from services.paper_broker import open_position, close_position
+    position = open_position(
+        "NSE:ABC-EQ", "LONG", 1, "99.95", "100.00", "98.00", "104.00",
+        tick_size="0.05",
+    )
+    now = time.time()
+    snapshot = {
+        "source": "FYERS", "fyers_symbol": "NSE:ABC-EQ",
+        "bid": "99.95", "ask": "100.00", "ltp": None, "volume": 0,
+        "timestamp": None, "last_trade_timestamp": None,
+        "response_received_at": now, "depth_snapshot_received_at": now - 30,
+        "depth_valid": True, "depth_source": "FYERS_DEPTH_SOCKET",
+        "bid_top_qty": 10, "ask_top_qty": 10,
+    }
+    with pytest.raises(ValueError, match="EXIT_SNAPSHOT_STALE"):
+        close_position(
+            position["position_id"], "99.95", "100.00", "TEST_EXIT",
+            quote_snapshot=snapshot,
+        )
