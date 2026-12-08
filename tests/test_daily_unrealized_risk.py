@@ -75,3 +75,32 @@ def test_daily_paper_stats_fails_closed_when_open_position_mark_is_missing(monke
 
     assert result["journal_available"] is False
     assert result["mark_available"] is False
+
+
+
+def test_assess_new_entry_blocks_when_realized_plus_unrealized_loss_hits_daily_cap(monkeypatch):
+    class _StateDB:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, *args):
+            return type("_Row", (), {"fetchone": lambda self: None})()
+
+    monkeypatch.setattr(risk, "connect", lambda: _StateDB())
+    monkeypatch.setattr(risk, "entries_blocked", lambda db: False)
+    monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
+        "closed_trades": 0, "losing_trades": 0,
+        "realized_net_pnl": 0, "unrealized_net_pnl": -1500,
+        "journal_available": True, "mark_available": True,
+    })
+
+    result = risk.assess_new_entry(
+        1, "100", "99.5", [], equity="100000",
+        target_price="102", side="LONG",
+    )
+
+    assert result["approved"] is False
+    assert "DAILY_LOSS_LIMIT" in result["reasons"]
