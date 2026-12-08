@@ -56,7 +56,7 @@ def test_small_risk_budget_is_not_consumed_by_duplicate_flat_brokerage():
     assert trade["exit_reason"] == "TARGET"
     assert Decimal(trade["costs"]) < Decimal("1")
     assert result["signal_diagnostics"]["entered"] == 1
-    assert result["cost_assumptions"]["fixed_round_trip_cost"] == "0"
+    assert result["cost_assumptions"]["fixed_round_trip_adjustment"] == "0"
 
 
 def test_historical_replay_explains_signals_rejected_outside_entry_window():
