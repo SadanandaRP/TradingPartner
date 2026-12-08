@@ -87,6 +87,6 @@ def finalize_excursion_metrics(state, *, realised_net_pnl, one_r, quantity):
         "mfe_r": str(mfe),
         "mae_r": str(dec((state or {}).get("mae_r", "0"))),
         "realised_r": str(realised_r),
-        "profit_given_back_r": str(max(Decimal("0"), mfe - realised_r)),
+        "profit_given_back_r": str(max(Decimal("0"), mfe - max(Decimal("0"), realised_r))),
         "time_in_r_buckets": dict((state or {}).get("time_in_r_buckets") or {}),
     }
