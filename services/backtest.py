@@ -168,9 +168,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                     # then test the same bar's adverse extreme against it.
                     trailing_stop_hit = lo<=candidate if p["side"]=="LONG" else hi>=candidate
                     if trailing_stop_hit:
-                        raw_open=dec(c["open"])
-                        exit_price = (min(candidate,raw_open) if p["side"]=="LONG"
-                                      else max(candidate,raw_open))
+                        # The trailing stop is created only after the bar's
+                        # favorable extreme; the opening price predates that stop.
+                        exit_price = candidate
                         gross=(exit_price-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
                         costs, charge_breakdown = _round_trip_cost(entry,exit_price,p["qty"],p["side"],fixed,slippage)
                         net=gross-costs;equity+=net;daily_net[day]+=net
