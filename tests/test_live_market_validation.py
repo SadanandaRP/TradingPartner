@@ -293,9 +293,13 @@ def test_auto_scanner_invokes_governed_paper_strategy_for_full_watchlist(monkeyp
             frames["5m"]["latest_volume_baseline_valid"] = True
         if not symbol.endswith("INDIAVIX-INDEX"):
             frames["15m"] = {"completed_candles": 8, "latest_completed_age_seconds": 300}
-        symbol_health[symbol] = {
+        health = {
             "quote_fresh": True, "quote_age_seconds": 1, "candles": frames,
         }
+        # Equities require a fresh last-trade timestamp; indices are exempt.
+        if not symbol.endswith("-INDEX"):
+            health.update(last_trade_fresh=True, last_trade_age_seconds=1)
+        symbol_health[symbol] = health
     monkeypatch.setattr(fyers_data_socket, "snapshot", lambda: {
         "connected": True, "recovery_required": False, "symbol_health": symbol_health,
     })
