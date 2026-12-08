@@ -174,11 +174,13 @@ def test_strategy_history_uses_short_wait_for_intraday_and_long_wait_for_daily(m
     def fake_fetch(symbol, resolution, days, **kwargs):
         calls.append(kwargs)
         if resolution == "5":
-            stamp = int(datetime(2026, 12, 8, 9, 55, tzinfo=IST).timestamp())
+            stamp = int(datetime(kwargs["end_date"].year, kwargs["end_date"].month,
+                                 kwargs["end_date"].day, 9, 55, tzinfo=IST).timestamp())
             return [{"timestamp": stamp, "open": "100", "high": "102",
                      "low": "99", "close": "101", "volume": "1000"}]
         if resolution == "15":
-            stamp = int(datetime(2026, 12, 8, 9, 45, tzinfo=IST).timestamp())
+            stamp = int(datetime(kwargs["end_date"].year, kwargs["end_date"].month,
+                                 kwargs["end_date"].day, 9, 45, tzinfo=IST).timestamp())
             return [{"timestamp": stamp, "open": "100", "high": "102",
                      "low": "99", "close": "101", "volume": "1000"}]
         return []
@@ -191,9 +193,13 @@ def test_strategy_history_uses_short_wait_for_intraday_and_long_wait_for_daily(m
     history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 20, now=now)
     history.fetch_strategy_history("NSE:RELIANCE-EQ", "15", 30, now=now)
     history.fetch_strategy_history("NSE:RELIANCE-EQ", "D", 35, now=now)
-    assert len(calls) == 4
-    assert [call["budget_wait_seconds"] for call in calls] == [1.5] * 4
-    assert all(call["end_date"] == now.date() for call in calls[:3])
+    assert len(calls) == 5  # 3 bounded 5m windows, one 15m request, one daily request
+    assert [call["budget_wait_seconds"] for call in calls] == [1.5] * 5
+    assert calls[0]["end_date"] == now.date()
+    assert calls[1]["end_date"] < calls[0]["end_date"]
+    assert calls[2]["end_date"] < calls[1]["end_date"]
+    assert calls[3]["end_date"] == now.date()
+    assert calls[4]["end_date"] == now.date()
 
 
 def test_strategy_history_uses_latest_completed_5m_socket_bar_through_scanner_freshness_window(monkeypatch):
@@ -224,8 +230,9 @@ def test_scanner_5m_history_is_loaded_in_two_bounded_windows(monkeypatch):
     calls = []
     def fake_fetch(symbol, resolution, days, **kwargs):
         calls.append((symbol, resolution, days, kwargs["end_date"]))
+        hour, minute = (9, 55) if not calls[:-1] else (9, 15)
         stamp = int(datetime(kwargs["end_date"].year, kwargs["end_date"].month,
-                             kwargs["end_date"].day, 9, 15, tzinfo=IST).timestamp())
+                             kwargs["end_date"].day, hour, minute, tzinfo=IST).timestamp())
         return [{"timestamp": stamp, "open": "100", "high": "102",
                  "low": "99", "close": "101", "volume": "1000"}]
 
@@ -252,8 +259,9 @@ def test_scanner_history_windows_are_contiguous_and_non_overlapping(monkeypatch)
         end = kwargs["end_date"]
         start = end - __import__("datetime").timedelta(days=days * 2)
         requested.append((start, end))
+        hour, minute = (9, 55) if not requested else (9, 15)
         return [{"timestamp": int(datetime(end.year, end.month, end.day,
-                    9, 15, tzinfo=IST).timestamp()),
+                    hour, minute, tzinfo=IST).timestamp()),
                  "open": "100", "high": "102", "low": "99",
                  "close": "101", "volume": "1000"}]
 
