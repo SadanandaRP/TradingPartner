@@ -5,7 +5,7 @@ from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds
 from services.strategy_engine import dec,target_stop_r
-from services.paper_risk_config import (STARTING_CAPITAL, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT)
+from services.paper_risk_config import (STARTING_CAPITAL, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_STOP_DISTANCE_PCT)
 
 IST=ZoneInfo("Asia/Kolkata")
 ENTRY_WINDOWS=((datetime.strptime("09:45","%H:%M").time(),datetime.strptime("11:30","%H:%M").time()),
@@ -169,6 +169,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                 reject(signal,"GAP_ERODED_MINIMUM_REWARD_RISK",execution_timestamp=ts,
                        actual_reward_r=str(abs(target-entry)/abs(entry-stop)))
                 continue
+            stop_distance_pct=abs(entry-stop)/entry*100
+            if stop_distance_pct>MAX_STOP_DISTANCE_PCT:
+                reject(signal,"PHASE_1_STOP_DISTANCE",execution_timestamp=ts,
+                       stop_distance_pct=str(stop_distance_pct),
+                       maximum_stop_distance_pct=str(MAX_STOP_DISTANCE_PCT))
+                continue
             risk_budget=equity*risk_fraction
             cost_inclusive_per_share=abs(entry-stop)+(entry+stop)*fee+(Decimal(2)*slippage)
             available_risk=risk_budget-fixed
@@ -182,6 +188,22 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                 reject(signal,"POSITION_SIZE_ZERO_AFTER_RISK_AND_CASH_CAPS",execution_timestamp=ts,
                        risk_budget=str(risk_budget),cash_equity=str(equity),entry_price=str(entry),
                        cost_inclusive_per_share=str(cost_inclusive_per_share))
+                continue
+            proposed_stop_risk=cost_inclusive_per_share*qty+fixed
+            existing_stop_risk=Decimal(0)
+            for position in open_trades:
+                p_entry=dec(position["entry"]); p_stop=dec(position["stop"])
+                p_qty=Decimal(position["qty"])
+                residual=max(Decimal(0),p_entry-p_stop) if position["side"]=="LONG" else max(Decimal(0),p_stop-p_entry)
+                if residual<=0:
+                    residual=dec(position["one_r"])*Decimal(".35")
+                existing_stop_risk += residual*p_qty+(p_entry+p_stop)*p_qty*fee+fixed+slippage*p_qty
+            active_stop_risk_cap=equity*GLOBAL_ACTIVE_STOP_RISK_PCT/100
+            if existing_stop_risk+proposed_stop_risk>active_stop_risk_cap:
+                reject(signal,"GLOBAL_ACTIVE_STOP_RISK_LIMIT",execution_timestamp=ts,
+                       existing_active_stop_risk=str(existing_stop_risk),
+                       proposed_stop_risk=str(proposed_stop_risk),
+                       active_stop_risk_cap=str(active_stop_risk_cap))
                 continue
             open_trades.append({"symbol":symbol,"side":side,"entry":str(entry),"stop":str(stop),
                 "initial_stop":str(stop),"target":str(target),"one_r":str(abs(entry-stop)),
