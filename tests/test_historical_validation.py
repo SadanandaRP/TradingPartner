@@ -211,3 +211,23 @@ def test_phase_one_historical_risk_configuration_matches_paper_account():
     assert kwargs["max_slots"] == signature.parameters["max_slots"].default
     assert kwargs["max_daily_losses"] == signature.parameters["max_daily_losses"].default
     assert kwargs["daily_loss_limit_pct"] == signature.parameters["daily_loss_limit_pct"].default
+
+
+
+def test_historical_replay_aggregates_only_new_three_bar_windows(monkeypatch):
+    from services import historical_validation as hv
+
+    original = hv.aggregate_15m
+    observed_lengths = []
+
+    def tracked(rows):
+        observed_lengths.append(len(rows))
+        return original(rows)
+
+    monkeypatch.setattr(hv, "aggregate_15m", tracked)
+    hv.generate_point_in_time_signals(
+        {"TCS": _intraday()}, {"TCS": _daily()}, {"TCS": ".05"}, _daily(-5)
+    )
+
+    assert observed_lengths
+    assert max(observed_lengths) <= 3
