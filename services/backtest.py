@@ -5,14 +5,17 @@ from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds
 from services.strategy_engine import dec,target_stop_r
+from services.paper_risk_config import (STARTING_CAPITAL, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT)
 
 IST=ZoneInfo("Asia/Kolkata")
 ENTRY_WINDOWS=((datetime.strptime("09:45","%H:%M").time(),datetime.strptime("11:30","%H:%M").time()),
                (datetime.strptime("13:30","%H:%M").time(),datetime.strptime("14:45","%H:%M").time()))
 EOD_CUTOFF=datetime.strptime("15:12","%H:%M").time()
 
-def simulate_trades(candles_by_symbol,signals,*,starting_equity="5000",risk_pct=".5",
-                    max_slots=2,max_daily_losses=3,daily_loss_limit_pct="1.5",fee_rate=".0005",fixed_cost="0",
+def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAPITAL),
+                    risk_pct=str(RISK_PER_TRADE_PCT), max_slots=MAX_OPEN_POSITIONS,
+                    max_daily_losses=MAX_DAILY_LOSSES,
+                    daily_loss_limit_pct=str(DAILY_LOSS_LIMIT_PCT),fee_rate=".0005",fixed_cost="0",
                     slippage_per_share="0", entry_windows=None):
     equity=dec(starting_equity);risk_fraction=dec(risk_pct)/100
     fee=dec(fee_rate);fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
