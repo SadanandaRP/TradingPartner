@@ -48,3 +48,28 @@ def test_signal_proposal_with_invalid_final_quote_is_rejected_without_position(
     assert "FYERS_ENTRY_QUALITY_BLOCKED" in result["rejected"][0]["reason"]
     assert positions() == []
     assert result["live_orders_enabled"] is False
+
+
+
+def test_paper_run_api_is_guarded_and_routes_to_execution_function(monkeypatch):
+    import routers.strategy as strategy
+    import services.research_scanner_worker as worker
+
+    route = next(
+        item for item in strategy.router.routes
+        if getattr(item, "path", None) == "/paper-run"
+    )
+    assert route.endpoint is strategy.paper_run_endpoint
+
+    monkeypatch.setattr(worker, "_check_market_data_readiness", lambda: {
+        "status": "WAITING_FOR_FYERS",
+        "reason": "FYERS read-only authorization is not connected.",
+    })
+    monkeypatch.setattr(
+        strategy, "run_paper_strategy",
+        lambda symbols: (_ for _ in ()).throw(AssertionError("paper run must not start")),
+    )
+    result = strategy.paper_run_endpoint("RELIANCE")
+    assert result["status"] == "WAITING_FOR_MARKET_DATA"
+    assert result["opened"] == []
+    assert result["live_orders_enabled"] is False
