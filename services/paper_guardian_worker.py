@@ -38,37 +38,53 @@ def _update(**values):
 
 
 def _build_position_quote_map(active):
-    """Use the read-only FYERS socket for routine monitoring; REST/depth is fallback only."""
-    from services.market_data import (
-        canonical_symbol, display_symbol, validate_quote, fetch_live_quotes,
-        fetch_live_depth, attach_market_depth,
-    )
-    from services.fyers_data_socket import quote_snapshot
+    """Use fresh socket L2/quotes for monitoring; REST depth is exit-only fallback."""
+    from services.market_data import canonical_symbol, display_symbol, fetch_live_quotes, fetch_live_depth, attach_market_depth
+    from services.fyers_data_socket import quote_snapshot, depth_snapshot
+
     mapping = {}
     fallback = []
     for position in active:
         original = position["symbol"]
         symbol = canonical_symbol(original)
-        item = quote_snapshot(symbol)
-        if item:
-            check = validate_quote(
-                bid=item.get("bid"), ask=item.get("ask"), ltp=item.get("ltp"),
-                volume=item.get("volume"), timestamp=item.get("last_trade_timestamp"),
-                received_at=item.get("received_at"), max_age_seconds=15,
-            )
-            if check.get("quote_valid"):
-                mapping[original] = {
-                    "symbol": display_symbol(symbol), "fyers_symbol": symbol,
-                    "bid": item.get("bid"), "ask": item.get("ask"), "ltp": item.get("ltp"),
-                    "volume": item.get("volume"), "timestamp": item.get("last_trade_timestamp"),
-                    "last_trade_timestamp": item.get("last_trade_timestamp"),
-                    "response_received_at": item.get("received_at"),
-                    "received_at": item.get("received_at"),
-                    "source": "FYERS_DATA_SOCKET", "quote_valid": True,
-                    "quote_fresh": check.get("quote_fresh"),
-                }
-                continue
+        depth = depth_snapshot(symbol, max_age_seconds=15)
+        quote = quote_snapshot(symbol)
+
+        if depth and depth.get("valid"):
+            bids = depth.get("bids") or []
+            asks = depth.get("asks") or []
+            mapping[original] = {
+                "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+                "source": "FYERS", "quote_source": "FYERS_DATA_SOCKET",
+                "bid": depth.get("bid"), "ask": depth.get("ask"),
+                "ltp": (quote or {}).get("ltp") or depth.get("ltp"),
+                "volume": (quote or {}).get("volume") or depth.get("volume") or 0,
+                "response_received_at": depth.get("received_at"),
+                "received_at": depth.get("received_at"),
+                "depth_snapshot_received_at": depth.get("received_at"),
+                "depth_valid": True, "depth_source": "FYERS_DEPTH_SOCKET",
+                "bid_top_qty": depth.get("bid_size"), "ask_top_qty": depth.get("ask_size"),
+                "bid_depth_qty": sum(int(row.get("size") or 0) for row in bids),
+                "ask_depth_qty": sum(int(row.get("size") or 0) for row in asks),
+                "bid_levels": bids, "ask_levels": asks,
+            }
+            continue
+
+        if quote:
+            mapping[original] = {
+                "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+                "source": "FYERS_DATA_SOCKET",
+                "bid": quote.get("bid"), "ask": quote.get("ask"),
+                "ltp": quote.get("ltp"), "volume": quote.get("volume"),
+                "timestamp": quote.get("last_trade_timestamp"),
+                "last_trade_timestamp": quote.get("last_trade_timestamp"),
+                "response_received_at": quote.get("received_at"),
+                "received_at": quote.get("received_at"),
+                "quote_valid": True,
+            }
+            continue
         fallback.append(position)
+
     if fallback:
         rows = fetch_live_quotes([p["symbol"] for p in fallback])
         by_symbol = {row.get("fyers_symbol"): row for row in rows}
@@ -80,7 +96,6 @@ def _build_position_quote_map(active):
             depth = fetch_live_depth(symbol)
             mapping[position["symbol"]] = attach_market_depth(quote, depth)
     return mapping
-
 
 def _run():
     global _last_clock_warning, _last_data_warning, _last_unexpected_warning
