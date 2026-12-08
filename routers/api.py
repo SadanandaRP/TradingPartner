@@ -556,14 +556,7 @@ def _manage_strategy_position_stop(position, quote):
  peak=max(Decimal(str(position.get("peak_r") or "0")),
           max(Decimal("0"),(favorable-friction)/one_r))
  trail=target_stop_r(peak,entry,one_r,side,friction_per_share=friction)
- if trail is None:
-  return {"position_id":position["position_id"],"status":"TRACKING",
-          "peak_r":str(peak),"stop_updated":False}
  rounding=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
- candidate=(Decimal(str(trail["stop_price"]))/tick).to_integral_value(rounding=rounding)*tick
- current=Decimal(str(position["stop_loss"]))
- improves=candidate>current if side=="LONG" else candidate<current
- remains_protective=candidate<mark if side=="LONG" else candidate>mark
  with connect() as db:
   db.execute("BEGIN IMMEDIATE")
   try:
@@ -580,12 +573,29 @@ def _manage_strategy_position_stop(position, quote):
    candidate=(Decimal(str(trail["stop_price"]))/tick).to_integral_value(rounding=rounding)*tick if trail else latest_stop
    improves=candidate>latest_stop if side=="LONG" else candidate<latest_stop
    remains_protective=candidate<mark if side=="LONG" else candidate>mark
-   new_stop=candidate if improves and remains_protective else latest_stop
+   improvement=(candidate-latest_stop) if side=="LONG" else (latest_stop-candidate)
+   minimum_step=max(one_r*Decimal("0.25"),Decimal("0.15"))
+   update_key="position_stop_last_update:"+position["position_id"]
+   last_update=db.execute("SELECT value FROM app_state WHERE key=?",(update_key,)).fetchone()
+   cooldown_ok=True
+   if last_update:
+    try:
+     last_dt=datetime.fromisoformat(str(last_update["value"]))
+     if last_dt.tzinfo is None:last_dt=last_dt.replace(tzinfo=timezone.utc)
+     cooldown_ok=(datetime.now(timezone.utc)-last_dt).total_seconds()>=3
+    except (TypeError,ValueError):
+     cooldown_ok=False
+   allow_update=(trail is not None and improves and remains_protective
+                 and improvement>=minimum_step and cooldown_ok)
+   new_stop=candidate if allow_update else latest_stop
    changed=(peak>latest_peak) or (new_stop!=latest_stop)
    if changed:
     db.execute("UPDATE positions SET peak_r=?,stop_loss=? WHERE position_id=? AND status='OPEN'",
                (str(peak),str(new_stop),position["position_id"]))
    if new_stop!=latest_stop:
+    updated_at=datetime.now(timezone.utc).isoformat()
+    db.execute("INSERT INTO app_state(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (update_key,updated_at))
     append_event_in_transaction(db,"PAPER_PROTECTIVE_STOP_TIGHTENED",{
      "position_id":position["position_id"],"symbol":position["symbol"],
      "side":side,"previous_stop":str(latest_stop),"new_stop":str(new_stop),
