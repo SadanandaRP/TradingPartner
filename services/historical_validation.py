@@ -254,6 +254,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
     signals avoids replaying every candle three additional times.
     """
     from services.backtest import simulate_trades
+    from services.paper_risk_config import historical_simulation_kwargs
     def replay_progress(info):
         if progress_callback:
             progress_callback({**info, "threshold": 70, "threshold_index": 1,
@@ -274,10 +275,8 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         selected = [row for row in base_signals
                     if dec(row.get("score", 0)) >= Decimal(threshold)]
         backtest = simulate_trades(
-            candles_by_symbol, selected, starting_equity="5000",
-            risk_pct=".10", max_slots=4, max_daily_losses=3,
-            daily_loss_limit_pct="1.5", fee_rate=".0005", fixed_cost="0",
-            slippage_per_share="0")
+            candles_by_symbol, selected, **historical_simulation_kwargs(),
+            fee_rate=".0005", fixed_cost="0", slippage_per_share="0")
         runs[str(threshold)] = {
             "signals": len(selected),
             "bars_evaluated": replay["diagnostics"]["bars_evaluated"],
