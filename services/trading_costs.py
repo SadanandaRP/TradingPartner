@@ -49,10 +49,12 @@ def calculate_equity_intraday_charges(*, entry_price, exit_price, quantity, side
     ipft = turnover * IPFT_RATE
     stt = sell_turnover * STT_SELL_RATE
     stamp_duty = buy_turnover * STAMP_BUY_RATE
-    clearing = Decimal("0")  # FYERS published NSE cash-equity clearing charge\n    gst = (brokerage + exchange + clearing + sebi + ipft) * GST_RATE
+    clearing = Decimal("0")  # FYERS published NSE cash-equity clearing charge
+    gst = (brokerage + exchange + clearing + sebi + ipft) * GST_RATE
     raw = {
         "brokerage": brokerage,
-        "exchange_transaction_charges": exchange,\n        "clearing_charges": clearing,
+        "exchange_transaction_charges": exchange,
+        "clearing_charges": clearing,
         "sebi_turnover_fee": sebi,
         "nse_ipft": ipft,
         "stt": stt,
