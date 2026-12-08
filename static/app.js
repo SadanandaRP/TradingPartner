@@ -390,7 +390,8 @@ function renderScanner(s){
   signals:Array.isArray(s?.last_signals)?s.last_signals:[],
   reason:s?.last_reason||'No automatic research decisions yet.',
   last_universe_ranked:s?.last_universe_ranked,
-  last_watchlist_only_count:s?.last_watchlist_only_count});
+  last_watchlist_only_count:s?.last_watchlist_only_count,
+  symbol_scan_timings:s?.last_symbol_scan_timings});
 }
 
 function renderScanProgress(p){
@@ -464,6 +465,17 @@ $('run-premarket').addEventListener('click',async()=>{const b=$('run-premarket')
 
 function renderScanResult(r){
  const signals=Array.isArray(r?.signals)?r.signals:[];
+ const timings=r?.symbol_scan_timings||r?.last_symbol_scan_timings||{};
+ const timingRows=Object.entries(timings).sort((a,b)=>
+  ((b[1]?.candidate_evaluation||0)+(b[1]?.independent_validation||0))-
+  ((a[1]?.candidate_evaluation||0)+(a[1]?.independent_validation||0)));
+ const timingBody=$('symbol-scan-timing-table');
+ if(timingBody){
+  timingBody.innerHTML=timingRows.map(([symbol,t])=>{
+   const candidate=Number(t?.candidate_evaluation||0),validation=Number(t?.independent_validation||0);
+   return '<tr><td>'+esc(symbol)+'</td><td>'+candidate.toFixed(4)+' s</td><td>'+validation.toFixed(4)+' s</td><td><b>'+(candidate+validation).toFixed(4)+' s</b></td></tr>';
+  }).join('')||'<tr><td colspan="4" class="empty-cell">Per-stock timings will appear after the next completed scan.</td></tr>';
+ }
  const ranked=r?.universe_ranked??r?.last_universe_ranked;
  if(ranked!==undefined&&ranked!==null)set('scanner-candidates',ranked);
  else set('scanner-candidates',signals.length);
