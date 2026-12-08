@@ -450,3 +450,60 @@ def test_depth_update_rejects_invalid_crossed_or_empty_top_of_book(monkeypatch):
     }
     assert stream.handle_message(message) is True
     assert stream.depth_snapshot("NSE:RELIANCE-EQ")["valid"] is False
+
+
+
+def test_socket_trace_exposes_rejected_tick_reason_and_does_not_count_empty_cache_keys(monkeypatch):
+    stamp = int(datetime(2026, 12, 8, 12, 0, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 2)
+    with stream._LOCK:
+        stream._quotes.clear()
+        stream._candles.clear()
+        stream._candle_trace.update(
+            messages_by_type={}, accepted_ticks=0, rejected_ticks=0,
+            rejections_by_reason={}, bars_created=0, last_event_at=None, symbols={}
+        )
+        stream._state.update(connected=True, recovery_required=False)
+        # Empty cache entries must not inflate the summary counts.
+        stream._candles[("NSE:RELIANCE-EQ", 5)] = {}
+    assert stream.handle_message({
+        "type": "sf", "symbol": "NSE:RELIANCE-EQ", "ltp": 100,
+        "vol_traded_today": 1000,
+    }) is False
+    state = stream.snapshot()
+    assert state["local_5m_candle_symbols"] == 0
+    assert state["local_5m_completed_symbols"] == 0
+    assert state["candle_diagnostics"]["rejected_ticks"] == 1
+    assert state["candle_diagnostics"]["rejections_by_reason"]["MISSING_OR_INVALID_LAST_TRADE_TIME"] == 1
+    assert state["symbol_health"]["NSE:RELIANCE-EQ"]["candle_trace"]["last_reason"] == "MISSING_OR_INVALID_LAST_TRADE_TIME"
+
+
+def test_socket_trace_distinguishes_forming_from_completed_local_bars(monkeypatch):
+    stamp = int(datetime(2026, 12, 8, 12, 0, 10, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 2)
+    with stream._LOCK:
+        stream._quotes.clear()
+        stream._candles.clear()
+        stream._last_day_volume.clear()
+        stream._last_volume_date.clear()
+        stream._last_volume_timestamp.clear()
+        stream._last_trade_timestamp.clear()
+        stream._candle_trace.update(
+            messages_by_type={}, accepted_ticks=0, rejected_ticks=0,
+            rejections_by_reason={}, bars_created=0, last_event_at=None, symbols={}
+        )
+        stream._state.update(connected=True, recovery_required=False)
+    assert stream.handle_message({
+        "type": "sf", "symbol": "NSE:RELIANCE-EQ", "ltp": 100,
+        "last_traded_time": stamp, "vol_traded_today": 1000,
+    }) is True
+    state = stream.snapshot()
+    health = state["symbol_health"]["NSE:RELIANCE-EQ"]
+    assert health["candles"]["5m"]["candles"] == 1
+    assert health["candles"]["5m"]["completed_candles"] == 0
+    assert health["candles"]["5m"]["in_progress_candles"] == 1
+    assert health["candle_trace"]["last_event"] == "accepted"
+    assert state["local_5m_candle_symbols"] == 1
+    assert state["local_5m_completed_symbols"] == 0
+    assert state["candle_diagnostics"]["accepted_ticks"] == 1
+    assert state["candle_diagnostics"]["bars_created"] == 3
