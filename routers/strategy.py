@@ -702,11 +702,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     estimate = size_quantity_for_risk(
                         equity=STARTING_CAPITAL, entry_price=result["entry_reference"],
                         stop_price=result["stop_loss"], side=result["side"],
-                        risk_pct=RISK_PER_TRADE_PCT, available_funds=STARTING_CAPITAL)
+                        risk_pct=RISK_PER_TRADE_PCT, available_funds=STARTING_CAPITAL,
+                        spread_pct=ctx["research_quote"]["spread_pct"], entry_price_is_executable=False)
                     if estimate["quantity"] > 0:
                         economics = round_trip_net_reward_risk(
                             entry_price=result["entry_reference"], stop_price=result["stop_loss"],
-                            target_price=result["target_price"], quantity=estimate["quantity"], side=result["side"])
+                            target_price=result["target_price"], quantity=estimate["quantity"], side=result["side"],
+                            spread_pct=ctx["research_quote"]["spread_pct"], entry_price_is_executable=False)
                         result["cost_economics"] = {**economics, "estimated_quantity":estimate["quantity"],
                             "sizing_risk_budget_rupees":estimate["risk_budget_rupees"],
                             "estimated_stop_risk_rupees":estimate["estimated_stop_risk_rupees"],
@@ -1086,14 +1088,16 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             if bar_volume<=0:raise ValueError("MISSING_CURRENT_5M_BAR_VOLUME_PARTICIPATION_BLOCK")
             sized=size_quantity_for_risk(equity=equity,entry_price=entry,stop_price=stop,side=side,
                 risk_pct=RISK_PER_TRADE_PCT,available_funds=available_cash,
-                participation_cap_pct="2",bar_volume=bar_volume)
+                participation_cap_pct="2",bar_volume=bar_volume,
+                spread_pct=q["spread_pct"],entry_price_is_executable=True)
             entry_top_depth=q.get("ask_top_qty") if side=="LONG" else q.get("bid_top_qty")
             if not isinstance(entry_top_depth,int) or isinstance(entry_top_depth,bool) or entry_top_depth<=0:
                 raise ValueError("NO_VERIFIED_ENTRY_TOP_OF_BOOK_DEPTH")
             qty=min(1000,int(sized["quantity"]),entry_top_depth)
             if qty<1:raise ValueError(sized.get("reason") or "QUANTITY_ZERO_AFTER_COST_AND_CAPS")
             executable_economics=round_trip_net_reward_risk(
-                entry_price=entry,stop_price=stop,target_price=target,quantity=qty,side=side)
+                entry_price=entry,stop_price=stop,target_price=target,quantity=qty,side=side,
+                spread_pct=q["spread_pct"],entry_price_is_executable=True)
             if Decimal(executable_economics["net_reward_risk"]) < MINIMUM_REWARD_RISK:
                 raise ValueError("NET_REWARD_RISK_BELOW_PHASE_1_MINIMUM:"+executable_economics["net_reward_risk"])
             current_positions=positions()
