@@ -711,7 +711,16 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "vix_5m": vix5,
             "index_daily": index_daily,
             "daily_history_by_symbol": daily_by_symbol,
-            "intraday_history_by_symbol": {symbol: ctx["m5"] for symbol, ctx in inputs.items()},
+            "intraday_history_by_symbol": {
+                symbol: history_result[0]
+                for (symbol, _daily), history_result in zip(daily_items, intraday_history_results)
+                if history_result[1] is None and history_result[0] is not None
+            },
+            "intraday_history_errors": {
+                symbol: str(history_result[1])[:200]
+                for (symbol, _daily), history_result in zip(daily_items, intraday_history_results)
+                if history_result[1] is not None
+            },
             "candidate_features": {
                 symbol: {key: value for key, value in ctx.items()
                          if key not in {"daily", "m5", "quote"}}
