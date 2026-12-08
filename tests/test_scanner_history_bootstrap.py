@@ -97,3 +97,25 @@ def test_non_scanner_short_history_keeps_existing_window_behavior(monkeypatch):
     )
 
     assert calls == [8, 8]
+
+
+def test_full_26_symbol_bootstrap_uses_at_most_26_history_requests(monkeypatch):
+    calls = []
+    rows = _complete_twenty_session_history()
+
+    def fake_fetch(symbol, resolution, days, **kwargs):
+        calls.append(symbol)
+        return rows
+
+    monkeypatch.setattr(history, "fetch_history", fake_fetch)
+    _disconnected_socket(monkeypatch)
+
+    for index in range(26):
+        result = history.fetch_strategy_history(
+            f"NSE:STOCK{index:02d}-EQ", "5", 23,
+            now=datetime(2026, 12, 8, 10, 0, tzinfo=IST),
+        )
+        assert len(result) == 20 * 75
+
+    assert len(calls) == 26
+    assert len(set(calls)) == 26
