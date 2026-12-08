@@ -86,10 +86,13 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
 
     def unrealized_net_pnl(session_date=None):
         total = Decimal(0)
-        for position in open_trades:
+        marked_positions = [(position, last_close_by_symbol.get(position["symbol"]))
+                            for position in open_trades]
+        marked_positions.extend((position, position.get("mark_price"))
+                                for position in unresolved_overnight)
+        for position, mark in marked_positions:
             if session_date is not None and position["session_date"] != session_date:
                 continue
-            mark = last_close_by_symbol.get(position["symbol"])
             if mark is None:
                 continue
             entry_price = dec(position["entry"])
@@ -112,7 +115,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
         # Do not carry an unresolved position into a later exchange session.
         for p in list(open_trades):
             if p["session_date"]<day:
-                unresolved_overnight.append({**p,"reason":"NO_VERIFIED_EOD_EXIT_CANDLE"})
+                unresolved_overnight.append({**p,"mark_price":last_close_by_symbol.get(p["symbol"]),
+                    "reason":"NO_VERIFIED_EOD_EXIT_CANDLE"})
                 open_trades.remove(p)
         # Existing exits are evaluated before new signals at the same bar close.
         for p in list(open_trades):
