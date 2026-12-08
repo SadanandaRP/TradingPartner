@@ -61,6 +61,8 @@ def test_socket_feed_audit_accepts_fresh_validated_history_bootstrap_when_local_
 
 def test_socket_feed_audit_does_not_accept_stale_history_bootstrap():
     row = _symbol_health()
+    row["candles"]["5m"].update(completed_candles=0, latest_completed_age_seconds=None)
+    row["candles"]["15m"].update(completed_candles=0, latest_completed_age_seconds=None)
     row["candles"]["5m"]["history_bootstrap"] = {
         "completed_candles": 12, "latest_completed_age_seconds": 900,
         "source": "FYERS_HISTORY_BOOTSTRAP",
