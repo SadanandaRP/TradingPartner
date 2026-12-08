@@ -228,6 +228,12 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
  )
  fresh_quotes = sum(1 for row in symbols.values() if row.get("quote_fresh") is True)
  fresh_trades = sum(1 for row in symbols.values() if row.get("last_trade_fresh") is True)
+ equity_trade_symbols = [s for s in scanner_symbols if not s.endswith("-INDEX")]
+ index_symbols = [s for s in scanner_symbols if s.endswith("-INDEX")]
+ equity_fresh_trades = sum(1 for s in equity_trade_symbols
+                           if (symbols.get(s) or {}).get("last_trade_fresh") is True)
+ index_fresh_trades = sum(1 for s in index_symbols
+                          if (symbols.get(s) or {}).get("last_trade_fresh") is True)
  connected = bool(socket_state.get("connected"))
  recovery = bool(socket_state.get("recovery_required") or socket_state.get("reconnect_gap_detected"))
  if not connected:
@@ -310,6 +316,13 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   "symbols_seen": int(socket_state.get("symbols_seen") or 0),
   "fresh_quote_symbols": fresh_quotes,
   "fresh_last_trade_symbols": fresh_trades,
+  "equity_fresh_last_trade_symbols": equity_fresh_trades,
+  "equity_expected_trade_symbols": len(equity_trade_symbols),
+  "index_fresh_last_trade_symbols": index_fresh_trades,
+  "index_expected_trade_symbols": len(index_symbols),
+  "index_missing_last_trade_symbols": [
+   s for s in index_symbols if (symbols.get(s) or {}).get("last_trade_fresh") is not True
+  ],
   "quote_coverage_pct": round(fresh_quotes / expected * 100, 1) if expected else 0.0,
   "last_trade_coverage_pct": round(fresh_trades / expected * 100, 1) if expected else 0.0,
   "local_1m_candle_symbols": int(socket_state.get("local_1m_candle_symbols") or 0),
