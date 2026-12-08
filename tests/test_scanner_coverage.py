@@ -304,3 +304,56 @@ def test_load_instrument_tick_sizes_refreshes_and_reports_network_failure(monkey
     result = scanner.load_instrument_tick_sizes()
     assert result["valid"] is False
     assert result["reason"] == "INSTRUMENT_MASTER_REFRESH_OR_VALIDATION_FAILED"
+
+
+def test_validate_instrument_master_empty_csv_and_duplicate_symbols():
+    empty = scanner.validate_instrument_master(b"", session_date="2026-12-08",
+        rolling_20_session_baseline=1)
+    assert empty["reason"] == "SCHEMA_MISMATCH"
+    duplicate = _csv([
+        "ABC,NSE,NSE_CM,EQUITY,0.05,1,ISIN,Name",
+        "abc,NSE,NSE_CM,EQUITY,0.05,1,ISIN,Name",
+    ])
+    result = scanner.validate_instrument_master(duplicate, session_date="2026-12-08",
+        rolling_20_session_baseline=1)
+    assert result["reason"] == "DUPLICATE_INSTRUMENT_SYMBOL"
+
+
+def test_trailing_session_validation_checks_regular_session_time_and_date():
+    days, stamps = _sessions()
+    counts = {day:72 for day in days}
+    cases = [
+        [int(datetime.fromisoformat(days[-1]).replace(hour=8, minute=55, tzinfo=IST).timestamp())] * 72,
+        [int(datetime.fromisoformat(days[-1]).replace(hour=9, minute=16, tzinfo=IST).timestamp())] * 72,
+        [int(datetime.fromisoformat(days[-1]).replace(hour=9, minute=15, tzinfo=IST).timestamp()) + 86400] * 72,
+    ]
+    for bad in cases:
+        result = scanner.validate_trailing_20_sessions(sessions=days,
+            bars_by_symbol={"ABC":counts},
+            timestamps_by_symbol={"ABC":{**stamps, days[-1]:bad}},
+            expected_sessions=days)
+        assert not result["valid"]
+        assert "ABC" in result["timestamp_errors"]
+
+
+def test_fyers_master_rejects_universe_with_fewer_than_500_active_equities():
+    payload = _valid_master_payload()
+    for key in list(payload):
+        payload[key]["segment"] = 20
+    with pytest.raises(ValueError, match="too few active"):
+        scanner._parse_fyers_json_master(json.dumps(payload).encode(),
+            session_date="2026-12-08")
+
+
+def test_load_instrument_tick_sizes_recovers_from_corrupt_same_day_cache(monkeypatch, tmp_path):
+    path = tmp_path / "master.json"
+    path.write_text("{broken", encoding="utf-8")
+    monkeypatch.setenv("FYERS_INSTRUMENT_MASTER_JSON_FILE", str(path))
+    monkeypatch.delenv("NSE_ACTIVE_EQUITY_BASELINE", raising=False)
+    monkeypatch.setattr(scanner, "fetch_instrument_master",
+        lambda url: json.dumps(_valid_master_payload()).encode())
+    result = scanner.load_instrument_tick_sizes()
+    assert result["valid"] is True
+    assert json.loads(path.read_text(encoding="utf-8"))
+
+
