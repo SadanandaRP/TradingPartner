@@ -20,6 +20,8 @@ from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date, 
 from core.database import connect
 from recovery.kill_switch import entries_blocked
 from services.scan_validation import validate_candles, verify_indicators, validate_setup_decision, verify_decision_replay
+from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
+from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MINIMUM_REWARD_RISK, STARTING_CAPITAL
 
 router=APIRouter()
 
@@ -693,6 +695,29 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
                         "target_price":result.get("target_price"),"one_r":result.get("one_r"),
                         "runway_r":result.get("runway_r"),"setup_diagnostics":result.get("setup_diagnostics",{})}
+                # Estimate net economics before promoting a setup to a scanner signal.
+                if result.get("status") in {"SIGNAL", "WATCHLIST_ONLY"} and all(
+                        result.get(k) is not None for k in ("entry_reference", "stop_loss", "target_price")):
+                    estimate = size_quantity_for_risk(
+                        equity=STARTING_CAPITAL, entry_price=result["entry_reference"],
+                        stop_price=result["stop_loss"], side=result["side"],
+                        risk_pct=RISK_PER_TRADE_PCT, available_funds=STARTING_CAPITAL)
+                    if estimate["quantity"] > 0:
+                        economics = round_trip_net_reward_risk(
+                            entry_price=result["entry_reference"], stop_price=result["stop_loss"],
+                            target_price=result["target_price"], quantity=estimate["quantity"], side=result["side"])
+                        result["cost_economics"] = {**economics, "estimated_quantity":estimate["quantity"],
+                            "sizing_risk_budget_rupees":estimate["risk_budget_rupees"],
+                            "estimated_stop_risk_rupees":estimate["estimated_stop_risk_rupees"],
+                            "entry_price_basis":"COMPLETED_5M_CANDLE_CLOSE", "slippage_included":False}
+                        if result.get("status") == "SIGNAL" and Decimal(economics["net_reward_risk"]) < MINIMUM_REWARD_RISK:
+                            result = {"symbol":symbol, "side":result["side"], "status":"REJECTED",
+                                "reason":"NET_REWARD_RISK_BELOW_PHASE_1_MINIMUM",
+                                "cost_economics":result["cost_economics"], "score":result.get("score"),
+                                "trigger_bar_timestamp":result.get("trigger_bar_timestamp")}
+                    elif result.get("status") == "SIGNAL":
+                        result = {"symbol":symbol, "side":result.get("side"), "status":"REJECTED",
+                            "reason":"COST_INCLUSIVE_RISK_SIZING_RETURNED_ZERO", "cost_economics":estimate}
                 result.update({"scan_observed_bar_timestamp":m5[-1]["timestamp"] if m5 else None,
                   "research_spread_basis":ctx["research_quote"]["spread_basis"],
                   "execution_quote_ready":ctx["research_quote"]["execution_quote_ready"],
@@ -980,7 +1005,9 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     from services.paper_broker import open_position,positions
     from services.paper_performance import paper_performance
     from services.risk import assess_new_entry,daily_paper_stats
-    from services.strategy_engine import size_position,round_target_to_tick
+    from services.strategy_engine import round_target_to_tick
+    from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
+    from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MINIMUM_REWARD_RISK
     scan_started_at=datetime.now(timezone.utc).isoformat()
     result=scan(symbols)
     scan_completed_at=datetime.now(timezone.utc).isoformat()
@@ -1054,17 +1081,20 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             committed=sum((Decimal(str(p["entry_price"]))*Decimal(str(p["quantity"]))
                 for p in positions() if p["status"]=="OPEN"),Decimal("0"))
             available_cash=max(Decimal("0"),equity-committed)
-            daily_risk=daily_paper_stats()
-            risk_pct=".10"
             bar_volume=Decimal(active_bar["volume"])
             if bar_volume<=0:raise ValueError("MISSING_CURRENT_5M_BAR_VOLUME_PARTICIPATION_BLOCK")
-            sized=size_position(equity,entry,stop,risk_pct=risk_pct,available_funds=available_cash,
-                margin_per_share=entry,participation_cap="2",volume=bar_volume,fee_rate=".0005",fixed_cost="40")
+            sized=size_quantity_for_risk(equity=equity,entry_price=entry,stop_price=stop,side=side,
+                risk_pct=RISK_PER_TRADE_PCT,available_funds=available_cash,
+                participation_cap_pct="2",bar_volume=bar_volume)
             entry_top_depth=q.get("ask_top_qty") if side=="LONG" else q.get("bid_top_qty")
             if not isinstance(entry_top_depth,int) or isinstance(entry_top_depth,bool) or entry_top_depth<=0:
                 raise ValueError("NO_VERIFIED_ENTRY_TOP_OF_BOOK_DEPTH")
             qty=min(1000,int(sized["quantity"]),entry_top_depth)
-            if qty<1:raise ValueError(sized.get("reason") or "QUANTITY_ZERO_AFTER_CASH_AND_RISK_CAPS")
+            if qty<1:raise ValueError(sized.get("reason") or "QUANTITY_ZERO_AFTER_COST_AND_CAPS")
+            executable_economics=round_trip_net_reward_risk(
+                entry_price=entry,stop_price=stop,target_price=target,quantity=qty,side=side)
+            if Decimal(executable_economics["net_reward_risk"]) < MINIMUM_REWARD_RISK:
+                raise ValueError("NET_REWARD_RISK_BELOW_PHASE_1_MINIMUM:"+executable_economics["net_reward_risk"])
             current_positions=positions()
             if any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions):
                 raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")
@@ -1076,7 +1106,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             risk=assess_new_entry(qty,str(entry),str(stop),current_positions,
                 equity=str(equity),target_price=str(target),side=side,symbol=symbol,sector=SECTOR_MAP.get(symbol),
                 liquidity_positions=liquidity_book,observed_spread_bps=observed_spread_bps,
-                correlation_matrix=correlation_matrix,max_open_positions=4)
+                correlation_matrix=correlation_matrix,max_open_positions=MAX_OPEN_POSITIONS)
             if not risk["approved"]:raise ValueError(",".join(risk["reasons"]))
             # Final central authority runs after quote, active-bar, sizing,
             # concentration, correlation and liquidity checks have been computed.
@@ -1088,10 +1118,10 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 raise ValueError("AUTOMATIC_PAPER_MODE_NOT_CONFIRMED")
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key,tick_size=str(tick_size),
-                quote_snapshot=q,require_market_session=True,max_open_positions=4,
+                quote_snapshot=q,require_market_session=True,max_open_positions=MAX_OPEN_POSITIONS,
                 entry_metadata={"score":signal["score"],"module_scores":signal.get("module_scores",{}),
                     "indicators":signal.get("indicators",{}),"risk_checks":signal.get("risk_checks",{}),
-                    "runway_r":signal.get("runway_r")})
+                    "runway_r":signal.get("runway_r"),"cost_economics":executable_economics})
             opened.append(position)
         except Exception as exc:
             reason=str(exc)
@@ -1099,7 +1129,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 "reason":reason,"score":signal.get("score"),"module_scores":signal.get("module_scores",{}),
                 "source":"FYERS","mode":"PAPER"})
             rejected.append({"symbol":symbol,"reason":reason})
-        if sum(1 for p in positions() if p['status']=='OPEN')>=4:break
+        if sum(1 for p in positions() if p['status']=='OPEN')>=MAX_OPEN_POSITIONS:break
     return {"status":"PAPER_RUN_COMPLETE","scan":result,"opened":opened,"rejected":rejected,
         "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
         "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
