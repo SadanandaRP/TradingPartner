@@ -1,7 +1,6 @@
 from decimal import Decimal
 from core.database import connect
-
-STARTING_CAPITAL = Decimal("100000.00")
+from services.paper_risk_config import STARTING_CAPITAL
 
 
 def is_test_or_demo_trade(trade):
