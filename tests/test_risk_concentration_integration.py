@@ -1,3 +1,4 @@
+from decimal import Decimal
 from types import SimpleNamespace
 import core.database as database
 from core.database import initialize_database
