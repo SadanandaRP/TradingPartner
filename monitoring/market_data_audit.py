@@ -6,14 +6,19 @@ permission to trade and never claim an opportunity was missed without a signal.
 from __future__ import annotations
 
 import math
-from typing import Any
+from datetime import datetime, time as local_time
+from zoneinfo import ZoneInfo
+
+_IST = ZoneInfo("Asia/Kolkata")
 
 
 def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str, ...],
                       now_epoch: float, required_15m_symbols: list[str] | tuple[str, ...] = (),
                       max_quote_age_seconds: float = 15.0,
                       max_5m_age_seconds: float = 360.0,
-                      max_15m_age_seconds: float = 1200.0) -> dict:
+                      max_15m_age_seconds: float = 1200.0,
+                      required_trade_symbols: list[str] | tuple[str, ...] | None = None,
+                      max_trade_age_seconds: float = 15.0) -> dict:
     if not isinstance(snapshot, dict):
         snapshot = {}
     health = snapshot.get("symbol_health")
@@ -21,6 +26,13 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         health = {}
     expected = list(dict.fromkeys(str(s) for s in expected_symbols))
     required_15m = set(str(s) for s in required_15m_symbols) & set(expected)
+    required_trade = ({s for s in expected if not s.endswith("-INDEX")} if required_trade_symbols is None
+                      else set(str(s) for s in required_trade_symbols) & set(expected))
+    try:
+        local_now = datetime.fromtimestamp(float(now_epoch), _IST)
+        fifteen_due = local_now.weekday() < 5 and local_now.time().replace(tzinfo=None) >= local_time(9, 30)
+    except (TypeError, ValueError, OverflowError, OSError):
+        fifteen_due = True
     if not expected:
         return {"status": "DEGRADED", "reason": "EMPTY_EXPECTED_UNIVERSE",
                 "expected_symbols": 0, "fresh_quotes": 0, "stale_or_missing_quotes": [],
@@ -28,6 +40,8 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
     stale_quotes = []
     missing_5m = []
     missing_15m = []
+    not_yet_due_15m = []
+    stale_trades = []
     quote_ages = {}
     for symbol in expected:
         row = health.get(symbol) if isinstance(health.get(symbol), dict) else {}
@@ -39,6 +53,12 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
             stale_quotes.append(symbol)
         else:
             quote_ages[symbol] = round(float(age), 2)
+        trade_age = row.get("last_trade_age_seconds")
+        trade_fresh = (row.get("last_trade_fresh") is True
+                       and isinstance(trade_age, (int, float)) and not isinstance(trade_age, bool)
+                       and math.isfinite(trade_age) and 0 <= trade_age <= max_trade_age_seconds)
+        if symbol in required_trade and not trade_fresh:
+            stale_trades.append(symbol)
         frames = row.get("candles") if isinstance(row.get("candles"), dict) else {}
         five = frames.get("5m") if isinstance(frames.get("5m"), dict) else {}
         five_history = five.get("history_bootstrap") if isinstance(five.get("history_bootstrap"), dict) else {}
@@ -63,7 +83,9 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         if not (local_5m_valid or history_5m_valid):
             missing_5m.append(symbol)
         # India VIX is deliberately 5m-only in the socket recovery contract.
-        if symbol in required_15m:
+        if symbol in required_15m and not fifteen_due:
+            not_yet_due_15m.append(symbol)
+        elif symbol in required_15m:
             fifteen = frames.get("15m") if isinstance(frames.get("15m"), dict) else {}
             fifteen_history = fifteen.get("history_bootstrap") if isinstance(fifteen.get("history_bootstrap"), dict) else {}
             age15 = fifteen.get("latest_completed_age_seconds")
@@ -82,7 +104,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 missing_15m.append(symbol)
     fresh_count = len(expected) - len(stale_quotes)
     healthy = (snapshot.get("connected") is True and snapshot.get("recovery_required") is not True
-               and not stale_quotes and not missing_5m and not missing_15m)
+               and not stale_quotes and not stale_trades and not missing_5m and not missing_15m)
     return {
         "status": "VALID" if healthy else "DEGRADED",
         "connected": snapshot.get("connected") is True,
@@ -90,8 +112,10 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         "expected_symbols": len(expected),
         "fresh_quotes": fresh_count,
         "stale_or_missing_quotes": stale_quotes,
+        "stale_or_missing_last_trades": stale_trades,
         "symbols_missing_5m": missing_5m,
         "symbols_missing_15m": missing_15m,
+        "symbols_15m_not_yet_due": not_yet_due_15m,
         "quote_age_seconds": quote_ages,
         "entry_authorized": False,
         "live_orders_enabled": False,
