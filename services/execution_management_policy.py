@@ -2,20 +2,23 @@
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
 
 from services.strategy_engine import target_stop_r
+from services.trading_costs import round_trip_cost_per_share
 
 
-def executable_net_peak_r(side, entry, mark, one_r, quantity, *, fee_rate="0.0005", fixed_cost="40"):
+def executable_net_peak_r(side, entry, mark, one_r, quantity):
+    """Measure net peak R using the same itemised charges as the paper ledger."""
     if side not in {"LONG", "SHORT"}:
         raise ValueError("side must be LONG or SHORT")
     e, m, r = Decimal(str(entry)), Decimal(str(mark)), Decimal(str(one_r))
-    qty = int(quantity)
-    fee, fixed = Decimal(str(fee_rate)), Decimal(str(fixed_cost))
-    if not all(x.is_finite() for x in (e, m, r, fee, fixed)) or min(e, m, r, fee) < 0 or r <= 0 or qty <= 0 or fixed < 0:
+    if not all(x.is_finite() for x in (e, m, r)) or min(e, m, r) <= 0:
         raise ValueError("invalid executable peak inputs")
-    gross = m - e if side == "LONG" else e - m
-    friction = (e + m) * fee + fixed / Decimal(qty)
-    return max(Decimal(0), (gross - friction) / r), friction
-
+    if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0:
+        raise ValueError("quantity must be a positive integer")
+    gross_per_share = m - e if side == "LONG" else e - m
+    friction = round_trip_cost_per_share(
+        entry_price=e, exit_price=m, quantity=quantity, side=side
+    )
+    return max(Decimal(0), (gross_per_share - friction) / r), friction
 
 def round_protective_stop(price, tick_size, side):
     if side not in {"LONG", "SHORT"}:
@@ -54,10 +57,31 @@ def evaluate_protective_management(
     one_r = abs(e - initial)
     if one_r <= 0:
         raise ValueError("INITIAL_R_DISTANCE_INVALID")
-    net_peak, friction = executable_net_peak_r(side, e, executable_mark, one_r, quantity)
+    net_peak, mark_friction = executable_net_peak_r(side, e, executable_mark, one_r, quantity)
     peak = max(Decimal(str(prior_peak_r or "0")), net_peak)
-    trailing = target_stop_r(peak, e, one_r, side, friction_per_share=friction)
-    candidate = round_protective_stop(trailing["stop_price"], tick_size, side) if trailing and tick_size else stop
+
+    # Solve the stop's own transaction costs, not the costs at the current
+    # market peak. The exit price affects STT, stamp duty, brokerage and GST.
+    trailing = target_stop_r(peak, e, one_r, side, friction_per_share=0)
+    stop_friction = Decimal("0")
+    candidate = stop
+    if trailing:
+        for _ in range(8):
+            candidate = round_protective_stop(trailing["stop_price"], tick_size, side) if tick_size else trailing["stop_price"]
+            stop_friction = round_trip_cost_per_share(
+                entry_price=e, exit_price=candidate, quantity=int(quantity), side=side
+            )
+            revised = target_stop_r(peak, e, one_r, side, friction_per_share=stop_friction)
+            if revised["stop_price"] == trailing["stop_price"]:
+                trailing = revised
+                break
+            trailing = revised
+        candidate = round_protective_stop(trailing["stop_price"], tick_size, side) if tick_size else trailing["stop_price"]
+        # Recalculate once at the final tick-aligned stop so the reported
+        # friction corresponds to the executable protective level.
+        stop_friction = round_trip_cost_per_share(
+            entry_price=e, exit_price=candidate, quantity=int(quantity), side=side
+        )
     hard_stop = fixed_percentage_stop(e, tick_size, side, hard_stop_pct)
     candidate = max(candidate, hard_stop) if side == "LONG" else min(candidate, hard_stop)
     improves = candidate > stop if side == "LONG" else candidate < stop
@@ -67,7 +91,7 @@ def evaluate_protective_management(
     minimum_step = max(one_r * Decimal(str(minimum_improvement_r)), Decimal(str(minimum_improvement_abs)))
     return {
         "one_r": one_r, "net_peak_r": net_peak, "peak_r": peak,
-        "friction_per_share": friction, "candidate_stop": candidate,
+        "friction_per_share": mark_friction, "protective_stop_friction_per_share": stop_friction, "candidate_stop": candidate,
         "improves": improves, "improvement": improvement,
         "minimum_step": minimum_step, "stop_hit": stop_hit,
         "tightened_stop_hit": tightened_stop_hit,
