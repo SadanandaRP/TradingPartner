@@ -26,6 +26,7 @@ _state = {
     "last_paper_rejection_reasons": [],
     "last_scan_cycle_id": None,
     "last_scan_duration_seconds": None,
+    "last_symbol_scan_timings": {},
     "last_scan_signal_count": 0,
     "last_watchlist_only_count": 0,
     "last_scan_audit_status": "NOT_RUN",
@@ -244,7 +245,7 @@ def _run_scan():
     duration = round(max(0.0, time.monotonic() - started), 3)
     _last_scan_completed_epoch = time.time()
     _set(last_scan_at=now.isoformat(), last_scan_cycle_id=cycle_id,
-        last_scan_duration_seconds=duration, last_scan_signal_count=len(signals),
+        last_scan_duration_seconds=duration, last_symbol_scan_timings=result.get("symbol_scan_timings") or {}, last_scan_signal_count=len(signals),
         last_watchlist_only_count=len(watchlist_only),
         last_scan_audit_status=audit_status,
         last_market_data_audit_status=feed_audit.get("status", "DEGRADED"),
