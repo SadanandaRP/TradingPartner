@@ -250,3 +250,32 @@ def test_scanner_history_windows_are_contiguous_and_non_overlapping(monkeypatch)
     assert len(requested) == 2
     newer, older = requested
     assert older[1] == newer[0] - __import__("datetime").timedelta(days=1)
+
+
+def test_stale_socket_session_uses_short_fresh_provider_tail(monkeypatch):
+    from datetime import datetime
+    import services.fyers_data_socket as socket
+
+    now = datetime(2026, 12, 8, 9, 42, tzinfo=IST)
+    old_day = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
+    fresh_today = int(datetime(2026, 12, 8, 9, 35, tzinfo=IST).timestamp())
+    historical = {"timestamp": old_day, "open": "100", "high": "102",
+                  "low": "99", "close": "101", "volume": "1000"}
+    fresh = {"timestamp": fresh_today, "open": "101", "high": "103",
+             "low": "100", "close": "102", "volume": "1200"}
+    calls = []
+
+    def fake_fetch(symbol, resolution, days, **kwargs):
+        calls.append((days, kwargs.get("cache_ttl_seconds")))
+        return [historical] if days == 1 else [fresh]
+
+    monkeypatch.setattr(history, "fetch_history", fake_fetch)
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": False
+    })
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *a, **k: [])
+    rows = history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 1, now=now)
+
+    assert calls == [(1, None), (2, 45.0)]
+    assert rows[-1]["timestamp"] == fresh_today
+    assert rows[-1]["close"] == "102"
