@@ -42,6 +42,17 @@ SCANNER_HISTORY_SLOT_WAIT_SECONDS=65.0
 def _scanner_history_wait_seconds(deadline):
     return max(0.0,min(SCANNER_HISTORY_SLOT_WAIT_SECONDS,deadline-time.monotonic()))
 
+
+def _expected_trailing_sessions(previous_session, holidays, count=20):
+    """Build the chronological exchange-session window once per scan."""
+    sessions=[]
+    cursor=previous_session
+    while len(sessions)<count:
+        sessions.append(cursor.isoformat())
+        cursor=previous_nse_session(cursor,holidays)
+    sessions.reverse()
+    return sessions
+
 class BacktestReplayRequest(BaseModel):
     candles_by_symbol:dict[str,list[dict]]={}
     signals:list[dict]=Field(max_length=10000)
@@ -417,6 +428,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         execution_blockers.extend(regime.get("classification_reasons") or ["MARKET_REGIME_FILTER"])
     if not confirmation["confirmed"]:
         execution_blockers.append("REGIME_REQUIRES_TWO_CONFIRMATIONS")
+    # Reuse immutable scan-wide context instead of rebuilding it for every ranked symbol.
+    expected_sessions=_expected_trailing_sessions(expected_previous_session,calendar["holidays"])
+    index_completed=[x for x in index_daily if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
     candidates=[];inputs={}
     intraday_history_started=time.monotonic()
     intraday_history_deadline=time.monotonic()+SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS
@@ -535,7 +549,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 if gap>max(3.5,2*adr_pct):
                     symbol_skip_reasons[symbol]="OPENING_GAP_EXCEEDS_CONFIGURED_LIMIT"
                     continue
-                index_completed=[x for x in index_daily if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
                 rs20=relative_strength_score(daily,index_completed,lookback=20)
                 rs5=relative_strength_score(daily,index_completed,lookback=5)
                 if rs20 is None or rs5 is None:
@@ -580,11 +593,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     day=epoch_datetime(stamp).astimezone(IST).date().isoformat()
                     counts[day]=counts.get(day,0)+1
                     timestamps_by_day.setdefault(day,[]).append(stamp)
-                expected_sessions=[];cursor=expected_previous_session
-                while len(expected_sessions)<20:
-                    expected_sessions.append(cursor.isoformat())
-                    cursor=previous_nse_session(cursor,calendar["holidays"])
-                expected_sessions.reverse()
                 integrity=validate_trailing_20_sessions(sessions=completed_days,
                     bars_by_symbol={symbol:counts},
                     timestamps_by_symbol={symbol:timestamps_by_day},
