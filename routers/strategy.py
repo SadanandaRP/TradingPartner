@@ -13,7 +13,7 @@ from services.strategy_engine import evaluate_setup
 from services.fyers_data_socket import strategy_15m_snapshot
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth
 from services.session_guard import session_policy,is_nse_trading_day
-from services.market_context import relative_strength_score,liquidity_score,adr_score,market_regime,time_of_day_relative_volume
+from services.market_context import relative_strength_score,market_regime,time_of_day_relative_volume
 from services.scanner import rank_candidates
 from services.exchange_calendar import load_nse_holidays, previous_nse_session
 from services.scanner import validate_trailing_20_sessions,load_instrument_tick_sizes
@@ -170,11 +170,9 @@ def _research_quote_context(quote,candles):
         return None,"INVALID_RESEARCH_PRICE_OPEN_OR_SPREAD"
 
 
-def _research_liquidity_score(daily,spread_pct):
-    """Apply existing turnover/spread weights; missing spread receives zero credit."""
-    from decimal import Decimal
-    turnovers=[Decimal(str(x["close"]))*Decimal(str(x["volume"])) for x in daily[-20:]]
-    average=sum(turnovers,Decimal(0))/Decimal(len(turnovers))
+def _research_liquidity_score(average_turnover,spread_pct):
+    """Score spread against the already-prepared 20-session turnover average."""
+    average=Decimal(str(average_turnover))
     spread=Decimal(str(spread_pct))
     turnover_component=min(Decimal(100),average/Decimal("50000000")*100)
     spread_component=max(Decimal(0),Decimal(100)-spread/Decimal(".08")*100)
@@ -200,6 +198,7 @@ def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value):
         "adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
         "relative_strength":(rs20+rs5)/2,"sector":SECTOR_MAP[symbol],
         "average_turnover":average_turnover,
+        "adr_score":max(Decimal(0),min(Decimal(100),(Decimal(str(adr_pct))-Decimal("1"))*Decimal(40))),
     },None
 
 
@@ -605,7 +604,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     symbol_skip_reasons[symbol]="OPENING_GAP_EXCEEDS_CONFIGURED_LIMIT"
                     continue
                 rs=precheck["relative_strength"]
-                liq=_research_liquidity_score(daily,spread);adr=adr_score(daily)
+                liq=_research_liquidity_score(precheck["average_turnover"],spread);adr=precheck["adr_score"]
                 if liq is None or adr is None:
                     symbol_skip_reasons[symbol]="LIQUIDITY_OR_ADR_SCORE_UNAVAILABLE"
                     continue
