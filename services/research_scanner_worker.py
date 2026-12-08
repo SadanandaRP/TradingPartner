@@ -23,6 +23,7 @@ _state = {
     "last_audit_persisted": 0,
     "last_paper_entries_opened": 0,
     "last_paper_entries_rejected": 0,
+    "last_missed_trade_protection": {"status": "NOT_RUN", "eligible_signal_count": 0, "paper_entry_confirmed": 0, "blocked_by_final_entry_gate": 0, "execution_unconfirmed": 0, "execution_gap_rate_pct": None, "live_orders_enabled": False},
     "last_paper_rejection_reasons": [],
     "last_scan_cycle_id": None,
     "last_scan_duration_seconds": None,
@@ -197,6 +198,13 @@ def _run_scan():
     watchlist_only = [row for row in all_decisions if row.get("status") == "WATCHLIST_ONLY"]
     opened = list(execution.get("opened") or [])
     rejected = list(execution.get("rejected") or [])
+    from services.missed_trade_audit import build_execution_reconciliation
+    protection = build_execution_reconciliation(all_decisions, opened, rejected)
+    protection["scan_cycle_id"] = cycle_id
+    protection["scan_validation_status"] = (result.get("scan_validation") or {}).get("status", "NOT_AVAILABLE")
+    protection["market_data_status"] = feed_audit.get("status", "UNKNOWN")
+    protection["scan_coverage"] = scan_coverage
+    _set(last_missed_trade_protection={k: v for k, v in protection.items() if k != "outcomes"})
     # Per-symbol outcomes are already journaled by run_paper_strategy and
     # open_position. Add one truthful cycle summary; do not duplicate those
     # events as RESEARCH_ONLY decisions.
@@ -224,6 +232,29 @@ def _run_scan():
     except Exception:
         audit_status = "FAILED"
         _logger.exception("Automatic paper scan summary could not be journaled.")
+    try:
+        append_event("MISSED_TRADE_PROTECTION_CYCLE", {
+            **protection,
+            "scan_started_at": datetime.fromtimestamp(cycle_started_epoch, timezone.utc).isoformat(),
+            "scan_completed_at": datetime.now(timezone.utc).isoformat(),
+            "scanner_decision_count": len(all_decisions),
+            "scanner_outcomes": [{"symbol": row.get("symbol"), "status": row.get("status"),
+                "reason": row.get("reason"), "trigger_bar_timestamp": row.get("trigger_bar_timestamp")}
+                for row in all_decisions],
+            "market_data_audit": feed_audit,
+            "scan_cadence_audit": cadence_audit,
+            "fyers_rest_budget": rest_budget,
+        })
+        _set(last_missed_trade_protection={
+            **{k: v for k, v in protection.items() if k != "outcomes"},
+            "audit_persisted": True,
+        })
+    except Exception:
+        _set(last_missed_trade_protection={
+            **{k: v for k, v in protection.items() if k != "outcomes"},
+            "status": "AUDIT_PERSISTENCE_FAILED", "audit_persisted": False,
+        })
+        _logger.exception("Missed-trade protection reconciliation could not be journaled.")
     now = datetime.now(_ist)
     status = result.get("status", execution.get("status", "UNKNOWN"))
     scan_reason = result.get("reason")
