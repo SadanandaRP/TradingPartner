@@ -322,11 +322,12 @@ def test_validate_instrument_master_empty_csv_and_duplicate_symbols():
 def test_trailing_session_validation_checks_regular_session_time_and_date():
     days, stamps = _sessions()
     counts = {day:72 for day in days}
-    cases = [
-        [int(datetime.fromisoformat(days[-1]).replace(hour=8, minute=55, tzinfo=IST).timestamp())] * 72,
-        [int(datetime.fromisoformat(days[-1]).replace(hour=9, minute=16, tzinfo=IST).timestamp())] * 72,
-        [int(datetime.fromisoformat(days[-1]).replace(hour=9, minute=15, tzinfo=IST).timestamp()) + 86400] * 72,
-    ]
+    from datetime import timedelta
+    cases = []
+    for hour, minute, day_offset in ((8, 55, 0), (9, 15, 1), (9, 16, 0)):
+        start = datetime.fromisoformat(days[-1]).replace(
+            hour=hour, minute=minute, tzinfo=IST) + timedelta(days=day_offset)
+        cases.append([int((start + timedelta(minutes=5*i)).timestamp()) for i in range(72)])
     for bad in cases:
         result = scanner.validate_trailing_20_sessions(sessions=days,
             bars_by_symbol={"ABC":counts},
