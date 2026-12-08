@@ -24,6 +24,10 @@ class LiveExecutionAdapter:
             "reason": "LIVE_EXECUTION_DISABLED_UNTIL_BROKER_FILL_AND_RECONCILIATION_VALIDATION",
         }
 
+    def prepare_entry(self, **policy_inputs):
+        """Run the identical shared pre-trade policy without placing an order."""
+        return evaluate_entry_policy(**policy_inputs)
+
     def submit_entry(self, *args, **kwargs):
         raise LiveExecutionDisabled("LIVE_ORDER_PLACEMENT_DISABLED")
 
@@ -39,6 +43,7 @@ def execution_parity_contract():
     return {
         "strategy_engine": "services.strategy_engine.evaluate_setup",
         "entry_policy": "services.execution_policy.evaluate_entry_policy",
+        "risk_checks": "services.risk.assess_new_entry (account daily PnL supplied by adapter)",
         "order_terms": "services.execution_contract.build_executable_order_terms",
         "position_reconciliation": "services.position_reconciliation.reconcile_position_books",
         "paper_adapter": "services.paper_broker",
