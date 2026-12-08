@@ -230,7 +230,14 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
 
 
 def _capture_history_sample(symbol, resolution, candles, *, source, requested_days):
-    """Best-effort local research capture; storage failure never blocks market data."""
+    """Capture validated history for research and feed diagnostics, best effort."""
+    if resolution in {"5", "15"}:
+        try:
+            from services.fyers_data_socket import record_history_bootstrap
+            record_history_bootstrap(canonical_symbol(symbol), int(resolution), candles)
+        except Exception:
+            # Diagnostics must never interrupt validated broker data delivery.
+            pass
     try:
         from services.market_sample_store import capture_history_sample
         capture_history_sample(symbol, resolution, candles, source=source,
