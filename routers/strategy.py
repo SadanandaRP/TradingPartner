@@ -521,6 +521,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 if research_quote is None:
                     symbol_skip_reasons[symbol]=quote_issue
                     continue
+                # Aggregate 15m bars once; independent validation reuses this exact
+                # immutable series rather than repeating the same candle work.
+                m15=_completed(aggregate_15m(m5),15,now)
                 tod_rvol=time_of_day_relative_volume(m5,lookback=20)
                 if tod_rvol is None:
                     symbol_skip_reasons[symbol]="TIME_OF_DAY_RVOL_UNAVAILABLE_OR_INCOMPLETE_SESSION_PREFIX"
@@ -566,7 +569,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 candidates.append({"symbol":symbol,"sector":sector,"liquidity_score":str(liq),
                   "adr_score":str(adr),"tod_rvol":str(tod_rvol),
                   "spread_pct":str(spread),"price":str(price)})
-                inputs[symbol]={"daily":daily,"quote":quote,"research_quote":research_quote,"m5":m5,"tod_rvol":tod_rvol,
+                inputs[symbol]={"daily":daily,"quote":quote,"research_quote":research_quote,"m5":m5,"m15":m15,"tod_rvol":tod_rvol,
                   "adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
                   "relative_strength":rs,"liquidity":liq,"gap_pct":gap}
             except (MarketDataUnavailable,ValueError,TypeError,ZeroDivisionError) as exc:
@@ -583,7 +586,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: checking completed candles and 20-session integrity.")
             try:
                 m5=ctx["m5"]
-                m15=_completed(aggregate_15m(m5),15,now)
+                m15=ctx["m15"]
                 today=[x for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date()==local.date()]
                 completed_days=sorted({epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat() for x in m5
                     if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()})
