@@ -86,10 +86,10 @@ function renderDashboard(d){
  const open=first(gold.positions,['open'],Array.isArray(d?.positions)?d.positions.filter(x=>x.status==='OPEN').length:null);
  const cap=first(gold.positions,['capacity'],4);
  const pnl=first(p,['realized_net_pnl','net_pnl','total_net_pnl','realized_pnl']);
- set('metric-balance',money(balance));set('metric-capital','Starting capital '+money(starting));set('metric-pnl',money(pnl));$('metric-pnl').className='metric-value '+cls(pnl);
- set('metric-pnl-note','Closed paper trades');set('metric-open',open===null?'—':String(open));set('metric-capacity','Capacity '+(open===null?'—':open+' / '+cap));
+ set('metric-balance',money(balance));set('metric-capital','Capital '+money(starting));set('metric-pnl',money(pnl));$('metric-pnl').className='metric-value '+cls(pnl);
+ set('metric-pnl-note','Closed trades');set('metric-open',open===null?'—':String(open));set('metric-capacity',open===null?'—':open+' / '+cap+' slots');
  const winRate=first(p,['win_rate','win_rate_pct']);set('metric-winrate',pct(winRate));
- set('metric-trades',first(p,['closed_trades','total_trades','trade_count'],'Based on attributed trades')+'');
+ set('metric-trades',String(first(p,['closed_trades','total_trades','trade_count'],0))+' closed');
  const regime=first(reg,['regime','name'],'UNKNOWN');set('regime-value',String(regime).replaceAll('_',' '));set('regime-badge',regime);
  set('regime-copy',first(reg,['reason','description'],'Market context is provided by the market-intelligence service.'));
  set('regime-entry',reg.entries_allowed?'Allowed by regime':'Restricted / not authorized');
@@ -112,28 +112,28 @@ function renderOverviewCommandCenter(){
  const scannerLabel=scannerReady?'READY':scannerStatus.replaceAll('_',' ');
  const setStatus=(id,value,tone)=>{const el=$(id);if(!el)return;el.textContent=value;el.dataset.state=tone||'unknown';};
  setStatus('overview-app-status',healthStatus,appGood?'good':'bad');
- set('overview-app-detail',first(h,['message','detail'],'Application health endpoint'));
+ set('overview-app-detail','Local service');
  setStatus('overview-fyers-status',fyersLabel,fyersConnected?'good':'bad');
- set('overview-fyers-detail',first(f,['data_access'],'READ-ONLY FEED')+' · Live orders '+(f.live_orders_enabled?'enabled':'disabled'));
+ set('overview-fyers-detail','Read-only');
  const feedGood=['VALID','HEALTHY','READY'].includes(feedStatus);
  setStatus('overview-feed-status',feedLabel,feedGood?'good':feedStatus.includes('WAITING')?'warn':'bad');
- set('overview-feed-detail',(feed.fresh_check_status||'Fresh check not started').toString().replaceAll('_',' ')+' · '+String(feed.fresh_check_quotes??feed.fresh_quote_symbols??0)+' / '+String(feed.fresh_check_expected_symbols??feed.symbols_expected??'—')+' fresh');
+ const freshCount=Number(feed.fresh_check_quotes??feed.fresh_quote_symbols??0);const expectedCount=Number(feed.fresh_check_expected_symbols??feed.symbols_expected??0);const checkState=String(feed.fresh_check_status||'').toUpperCase();set('overview-feed-detail',!checkState||/NOT_STARTED|WAITING/.test(checkState)?'Fresh check pending':freshCount+' / '+(expectedCount||'—')+' fresh');
  setStatus('overview-scanner-status',scannerLabel,scannerReady?'good':/SCANNING|RUNNING/.test(scannerStatus)?'warn':'bad');
- set('overview-scanner-detail',first(s,['last_reason','data_readiness.reason'],'Automatic paper-only research worker'));
+ const sessionRaw=String(first(session,['status','session','state'],'UNKNOWN')).toUpperCase();const marketClosed=/CLOSED|POST_SESSION/.test(sessionRaw);set('overview-scanner-detail',marketClosed?'Paused · market closed':scannerReady?'Ready to scan':'Awaiting readiness');
  const session=d.market_session||{};
- set('overview-session-value',String(first(session,['status','session','state'],'UNKNOWN')).replaceAll('_',' '));
- set('overview-session-detail',first(session,['reason','description'],'NSE session status'));
+ const sessionShort=/CLOSED|POST_SESSION/.test(sessionRaw)?'CLOSED':/PRE/.test(sessionRaw)?'PRE-MARKET':/OPEN|REGULAR/.test(sessionRaw)?'OPEN':sessionRaw.replaceAll('_',' ');set('overview-session-value',sessionShort);
+ set('overview-session-detail',sessionShort==='CLOSED'?'Market closed':sessionShort==='OPEN'?'Market open':sessionShort);
  const quotes=Array.isArray(state.quotes)?state.quotes:[];
  const findQuote=(terms)=>quotes.find(q=>{const key=String(q.fyers_symbol||q.symbol||q.display_symbol||'').toUpperCase().replaceAll(':','');return terms.some(t=>key.includes(t));});
  const nifty=findQuote(['NIFTY50','NIFTY 50']),vix=findQuote(['INDIAVIX','INDIA VIX']);
  const quoteValue=q=>q?money(first(q,['ltp','last_price','price'])):'—';
- const quoteChange=q=>{const v=num(first(q,['change_pct','change_percent','percent_change','chp']));return v===null?'Change unavailable':(v>0?'+':'')+v.toFixed(2)+'%';};
+ const quoteChange=q=>{const v=num(first(q,['change_pct','change_percent','percent_change','chp']));return v===null?'—':(v>0?'+':'')+v.toFixed(2)+'%';};
  set('overview-nifty-value',quoteValue(nifty));set('overview-nifty-change',quoteChange(nifty));
  set('overview-vix-value',quoteValue(vix));set('overview-vix-change',quoteChange(vix));
  const equityQuotes=quotes.filter(q=>!String(q.fyers_symbol||'').endsWith('-INDEX'));
  const freshEquities=equityQuotes.filter(q=>q.quote_fresh===true||q.socket_live===true).length;
  set('overview-universe-value',String(equityQuotes.length||'—')+' / 26');
- set('overview-universe-detail',freshEquities+' equity quotes currently fresh · indices shown separately');
+ set('overview-universe-detail',freshEquities+' fresh');
  setStatus('overview-check-app',appGood?'HEALTHY':healthStatus,appGood?'good':'bad');
  setStatus('overview-check-fyers',fyersLabel,fyersConnected?'good':'bad');
  const preStatus=String(first(p,['status'],'NOT RUN')).toUpperCase();
@@ -145,7 +145,7 @@ function renderOverviewCommandCenter(){
  const checks=['overview-check-app','overview-check-fyers','overview-check-premarket','overview-check-market','overview-check-feed','overview-check-history'];
  const goodCount=checks.filter(id=>$(id)?.dataset.state==='good').length;
  set('overview-readiness-badge',goodCount+' / '+checks.length+' CHECKS PASSED');
- set('overview-scan-engine',scannerStatus.replaceAll('_',' '));
+ set('overview-scan-engine',marketClosed?'PAUSED':scannerStatus.replaceAll('_',' '));
  set('overview-scan-last',time(first(s,['last_scan_at','last_heartbeat_at'])));
  const duration=num(first(s,['last_scan_duration_seconds']));
  set('overview-scan-duration',duration===null?'—':duration.toFixed(2)+' sec');
@@ -153,7 +153,7 @@ function renderOverviewCommandCenter(){
  const signals=Array.isArray(s.last_signals)?s.last_signals:[];
  set('overview-scan-signals',signals.filter(x=>String(x.status||'').toUpperCase()==='SIGNAL').length);
  set('overview-scan-next',time(s.next_scan_at));
- set('overview-scan-blocker',first(s,['last_reason','data_readiness.reason'],scannerReady?'None reported':'Waiting for readiness details'));
+ set('overview-scan-blocker',marketClosed?'Paused · market closed':scannerReady?'No blocker':'Awaiting readiness');
  set('overview-safety-mode',first(d,['mode'],'UNKNOWN'));
  set('overview-safety-paper',String(d.mode||'').includes('PAPER')?'ENABLED':'NOT CONFIRMED');
  set('overview-safety-live',d.live_orders_enabled===false&&f.live_orders_enabled===false?'DISABLED':'NOT CONFIRMED');
@@ -232,7 +232,7 @@ function renderQuotes(rows){
 }
 function renderCompactPositions(rows){
  const open=(Array.isArray(rows)?rows:[]).filter(p=>p.status==='OPEN');
- const target=$('overview-positions');if(target)target.innerHTML=open.slice(0,5).map(p=>'<div class="compact-position"><div class="compact-symbol"><b>'+esc(p.symbol)+'</b><small>'+esc(p.side)+' · '+esc(p.quantity)+' units</small></div><span class="compact-price">'+esc(money(p.entry_price))+'</span><span class="compact-pnl neutral">OPEN</span></div>').join('')||'<div class="empty-state">No open positions recorded.</div>';
+ const target=$('overview-positions');if(target)target.innerHTML=open.slice(0,5).map(p=>'<div class="compact-position"><div class="compact-symbol"><b>'+esc(p.symbol)+'</b><small>'+esc(p.side)+' · '+esc(p.quantity)+' units</small></div><span class="compact-price">'+esc(money(p.entry_price))+'</span><span class="compact-pnl neutral">OPEN</span></div>').join('')||'<div class="empty-state">No open positions.</div>';
 }
 function statusClass(s){const v=String(s||'').toUpperCase();return /OK|HEALTHY|CONNECTED|RUNNING|VALID|LIVE/.test(v)?'':/WARN|STALE|RECOVER|PENDING|UNKNOWN|NOT_CONNECTED/.test(v)?'warn':'bad'}
 function renderHealthOverview(h){
