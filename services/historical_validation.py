@@ -276,7 +276,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                     if dec(row.get("score", 0)) >= Decimal(threshold)]
         backtest = simulate_trades(
             candles_by_symbol, selected, **historical_simulation_kwargs(),
-            fee_rate=".0005", fixed_cost="0", slippage_per_share="0")
+            fixed_cost="0", slippage_per_share="0")
         runs[str(threshold)] = {
             "signals": len(selected),
             "bars_evaluated": replay["diagnostics"]["bars_evaluated"],
