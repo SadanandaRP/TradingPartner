@@ -20,7 +20,7 @@ def _round_trip_cost(entry, exit_price, qty, side, fixed=Decimal("0"), slippage=
 def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAPITAL),
                     risk_pct=str(RISK_PER_TRADE_PCT), max_slots=MAX_OPEN_POSITIONS,
                     max_daily_losses=MAX_DAILY_LOSSES,
-                    daily_loss_limit_pct=str(DAILY_LOSS_LIMIT_PCT),fee_rate=None,fixed_cost="0",
+                    daily_loss_limit_pct=str(DAILY_LOSS_LIMIT_PCT),fixed_cost="0",
                     slippage_per_share="0", entry_windows=None):
     equity=dec(starting_equity);risk_fraction=dec(risk_pct)/100
     fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
