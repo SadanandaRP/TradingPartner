@@ -20,6 +20,12 @@ from services.health import system_health
 from services.market_intelligence import market_intelligence_snapshot
 from services.release import gates
 router=APIRouter()
+
+# A fresh check observes post-start WebSocket quotes without restarting the socket.
+_DATA_FEED_CHECK_LOCK=threading.Lock()
+_DATA_FEED_CHECK=None
+_DATA_FEED_CHECK_TIMEOUT_SECONDS=60.0
+
 class Trade(BaseModel):
  symbol:str=Field(min_length=1,max_length=40);side:str;quantity:int=Field(ge=1,le=1000);stop_loss:str;target_price:str;strategy_managed:bool=False
 class Experiment(BaseModel):
@@ -367,11 +373,126 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
  }
 
 
+def _start_data_feed_quality_check(socket_state, *, now_epoch=None, expected_symbols=None):
+ """Begin a fresh observation window without touching the existing socket."""
+ import time
+ now = time.time() if now_epoch is None else float(now_epoch)
+ scanner_symbols = list(expected_symbols) if expected_symbols is not None else (
+  list(WATCHLIST.values()) + ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"]
+ )
+ with _DATA_FEED_CHECK_LOCK:
+  global _DATA_FEED_CHECK
+  _DATA_FEED_CHECK = {
+   "started_at": now,
+   "deadline": now + _DATA_FEED_CHECK_TIMEOUT_SECONDS,
+   "expected_symbols": scanner_symbols,
+   "baseline_messages_received": int(socket_state.get("messages_received") or 0),
+  }
+  return {
+   "status": "RUNNING" if socket_state.get("connected") else "DISCONNECTED",
+   "started_at": now, "timeout_seconds": int(_DATA_FEED_CHECK_TIMEOUT_SECONDS),
+   "expected_symbols": len(scanner_symbols), "connected": bool(socket_state.get("connected")),
+   "socket_restarted": False, "rest_requests_made": 0,
+   "entry_authorized": False, "live_orders_enabled": False,
+  }
+
+
+def _apply_fresh_data_feed_check(payload, socket_state, *, now_epoch=None):
+ """Evaluate only live quotes received after the explicit start action."""
+ import time
+ now = time.time() if now_epoch is None else float(now_epoch)
+ with _DATA_FEED_CHECK_LOCK:
+  check = dict(_DATA_FEED_CHECK) if _DATA_FEED_CHECK else None
+ if not check:
+  payload.update({
+   "fresh_check_status": "NOT_STARTED", "fresh_check_progress_pct": 0,
+   "fresh_check_quotes": 0, "fresh_check_expected_symbols": 0,
+   "fresh_check_missing_symbols": [], "fresh_check_started_at": None,
+   "fresh_check_elapsed_seconds": None,
+   "fresh_check_reason": "Press Start fresh check to begin a new live-observation window.",
+  })
+  return payload
+ if check.get("final_result"):
+  payload.update(check["final_result"])
+  return payload
+ started = float(check["started_at"])
+ expected = list(check["expected_symbols"])
+ health = socket_state.get("symbol_health") or {}
+ fresh_after_start, missing = [], []
+ for symbol in expected:
+  row = health.get(symbol) or {}
+  received = row.get("quote_received_at")
+  try:
+   received = float(received) if received is not None else None
+  except (TypeError, ValueError, OverflowError):
+   received = None
+  if received is not None and received > started and 0 <= now-received <= 15.0:
+   fresh_after_start.append(symbol)
+  else:
+   missing.append(symbol)
+ message_at = socket_state.get("last_message_at")
+ try:
+  if isinstance(message_at, str):
+   message_at = datetime.fromisoformat(message_at.replace("Z","+00:00")).timestamp()
+  message_at = float(message_at) if message_at is not None else None
+ except (TypeError, ValueError, OverflowError):
+  message_at = None
+ message_after_start = (
+  message_at is not None and message_at > started and 0 <= now-message_at <= 15.0
+  and int(socket_state.get("messages_received") or 0) > int(check.get("baseline_messages_received") or 0)
+ )
+ connected = bool(socket_state.get("connected"))
+ recovery = bool(socket_state.get("recovery_required") or socket_state.get("reconnect_gap_detected"))
+ elapsed = max(0.0, now-started)
+ if not connected:
+  status, reason = "DISCONNECTED", "FYERS WebSocket is disconnected; this check did not restart it."
+ elif recovery:
+  status, reason = "DEGRADED", "WebSocket recovery/reconnect gap is unresolved."
+ elif not missing and message_after_start:
+  status, reason = "VALID", "Every expected symbol produced a fresh live quote after this check started."
+ elif now >= float(check["deadline"]):
+  status, reason = "DEGRADED", f"Timed out after {int(_DATA_FEED_CHECK_TIMEOUT_SECONDS)} seconds; {len(missing)} expected symbols did not produce a fresh post-start quote."
+ else:
+  status, reason = "RUNNING", f"Waiting for fresh post-start quotes: {len(fresh_after_start)} / {len(expected)} symbols observed."
+ result = {
+  "fresh_check_status": status,
+  "fresh_check_progress_pct": round(len(fresh_after_start)/len(expected)*100,1) if expected else 0.0,
+  "fresh_check_quotes": len(fresh_after_start),
+  "fresh_check_expected_symbols": len(expected),
+  "fresh_check_missing_symbols": missing,
+  "fresh_check_started_at": started,
+  "fresh_check_elapsed_seconds": round(elapsed,1),
+  "fresh_check_message_after_start": message_after_start,
+  "fresh_check_reason": reason,
+  "fresh_check_socket_restarted": False,
+ }
+ payload.update(result)
+ if status in ("VALID", "DEGRADED", "DISCONNECTED"):
+  with _DATA_FEED_CHECK_LOCK:
+   if _DATA_FEED_CHECK and _DATA_FEED_CHECK.get("started_at") == started:
+    _DATA_FEED_CHECK["final_result"] = result
+ return payload
+
+
+@router.post('/data-feed/quality/start')
+def start_data_feed_quality_check():
+ """Start a fresh live-data check without disconnecting FYERS."""
+ from services.fyers_data_socket import snapshot as socket_snapshot
+ result = _start_data_feed_quality_check(socket_snapshot())
+ result["message"] = (
+  "Fresh check started against the existing FYERS WebSocket; no reconnect was attempted."
+  if result["connected"] else
+  "FYERS is disconnected. The check is marked DISCONNECTED; no reconnect was attempted."
+ )
+ return result
+
+
 @router.get('/data-feed/quality')
 def data_feed_quality():
- """Inspect scanner feed readiness from existing socket observations without REST usage."""
+ """Inspect feed health and any active fresh-observation run without REST usage."""
  from services.fyers_data_socket import snapshot as socket_snapshot
- return _build_data_feed_quality(socket_snapshot())
+ state = socket_snapshot()
+ return _apply_fresh_data_feed_check(_build_data_feed_quality(state), state)
 
 
 @router.get('/dashboard')

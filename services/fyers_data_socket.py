@@ -471,6 +471,7 @@ def snapshot():
             symbol_health[symbol] = {
                 "candle_trace": trace,
                 "quote_seen": bool(quote),
+                "quote_received_at": quote.get("received_at") if quote else None,
                 "quote_age_seconds": round(received_age, 1) if received_age is not None else None,
                 "last_trade_age_seconds": round(trade_age, 1) if trade_age is not None else None,
                 "quote_fresh": bool(received_age is not None and 0 <= received_age <= 15),

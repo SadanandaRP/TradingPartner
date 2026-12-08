@@ -205,3 +205,74 @@ def test_live_feed_status_is_independent_of_history_bootstrap_and_trade_activity
     assert result["status"] == "HEALTHY"
     assert result["scanner_feed_status"] == "DEGRADED"
     assert result["live_feed_audit"]["stale_or_missing_quotes"] == []
+
+
+def test_fresh_check_requires_quotes_received_after_start_and_completes_valid():
+    expected = ["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"]
+    baseline = _socket_state(messages_received=125)
+    for row in baseline["symbol_health"].values():
+        row["quote_received_at"] = 999.0
+
+    started = api._start_data_feed_quality_check(
+        baseline, now_epoch=1000, expected_symbols=expected
+    )
+    assert started["status"] == "RUNNING"
+    assert started["socket_restarted"] is False
+    assert started["rest_requests_made"] == 0
+
+    waiting = api._apply_fresh_data_feed_check(
+        {"entry_authorized": False, "live_orders_enabled": False},
+        {**baseline, "last_message_at": 1001.0, "messages_received": 126},
+        now_epoch=1002,
+    )
+    assert waiting["fresh_check_status"] == "RUNNING"
+    assert waiting["fresh_check_quotes"] == 0
+    assert waiting["fresh_check_expected_symbols"] == 2
+
+    fresh = _socket_state(messages_received=127, last_message_at=1003.0)
+    for row in fresh["symbol_health"].values():
+        row["quote_received_at"] = 1003.0
+        row["quote_fresh"] = True
+        row["quote_age_seconds"] = 0.0
+    result = api._apply_fresh_data_feed_check(
+        {"entry_authorized": False, "live_orders_enabled": False},
+        fresh, now_epoch=1004,
+    )
+    assert result["fresh_check_status"] == "VALID"
+    assert result["fresh_check_quotes"] == 2
+    assert result["fresh_check_progress_pct"] == 100.0
+    assert result["fresh_check_socket_restarted"] is False
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+    api._DATA_FEED_CHECK = None
+
+
+def test_fresh_check_times_out_with_missing_symbols_and_latches_result():
+    expected = ["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"]
+    state = _socket_state(messages_received=10)
+    api._start_data_feed_quality_check(state, now_epoch=1000, expected_symbols=expected)
+    state["last_message_at"] = 1061.0
+    state["messages_received"] = 11
+    state["symbol_health"]["NSE:RELIANCE-EQ"]["quote_received_at"] = 1061.0
+    result = api._apply_fresh_data_feed_check({}, state, now_epoch=1061)
+    assert result["fresh_check_status"] == "DEGRADED"
+    assert result["fresh_check_missing_symbols"] == ["NSE:HDFCBANK-EQ"]
+
+    later = api._apply_fresh_data_feed_check(
+        {}, _socket_state(messages_received=12), now_epoch=1100,
+    )
+    assert later["fresh_check_status"] == "DEGRADED"
+    assert later["fresh_check_missing_symbols"] == ["NSE:HDFCBANK-EQ"]
+    api._DATA_FEED_CHECK = None
+
+
+def test_fresh_check_marks_disconnected_without_attempting_reconnect():
+    state = _socket_state(connected=False, status="DISCONNECTED")
+    started = api._start_data_feed_quality_check(
+        state, now_epoch=1000, expected_symbols=["NSE:RELIANCE-EQ"]
+    )
+    result = api._apply_fresh_data_feed_check({}, state, now_epoch=1001)
+    assert started["status"] == "DISCONNECTED"
+    assert result["fresh_check_status"] == "DISCONNECTED"
+    assert result["fresh_check_socket_restarted"] is False
+    api._DATA_FEED_CHECK = None

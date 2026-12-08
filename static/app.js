@@ -615,6 +615,10 @@ function renderDataFeedQuality(payload){
  state.dataFeedQuality=payload||{};
  const p=payload||{};
  set('datafeed-status',String(p.live_feed_status||p.status||'UNKNOWN').replaceAll('_',' '));
+ set('datafeed-check-status',String(p.fresh_check_status||'NOT_STARTED').replaceAll('_',' '));
+ set('datafeed-check-progress',String(p.fresh_check_quotes??0)+' / '+String(p.fresh_check_expected_symbols??0)
+  +(p.fresh_check_elapsed_seconds!==null&&p.fresh_check_elapsed_seconds!==undefined?' · '+p.fresh_check_elapsed_seconds+'s':''));
+ set('datafeed-check-reason',p.fresh_check_reason||'No fresh check has been started.');
  set('datafeed-scanner-status',String(p.scanner_feed_status||'UNKNOWN').replaceAll('_',' '));
  set('datafeed-scanner-universe',String(p.scanner_fresh_quotes??0)+' / '+String(p.scanner_expected_symbols??0));
  set('datafeed-missing-5m',String((p.scanner_missing_5m_symbols||[]).length));
@@ -683,6 +687,16 @@ async function refreshDataFeedQuality(){
 }
 const refreshDataFeedButton=$('refresh-data-feed');
 if(refreshDataFeedButton)refreshDataFeedButton.addEventListener('click',refreshDataFeedQuality);
+const startDataFeedButton=$('start-data-feed-check');
+if(startDataFeedButton)startDataFeedButton.addEventListener('click',async()=>{
+ startDataFeedButton.disabled=true;
+ try{
+  const result=await api('/api/data-feed/quality/start',{method:'POST'},10000);
+  toast(result.message||'Fresh data-feed check started.');
+  await refreshDataFeedQuality();
+ }catch(error){toast('Unable to start fresh data-feed check: '+error.message);}
+ finally{startDataFeedButton.disabled=false;}
+});
 
 function renderHistorical(payload){
  state.historical=payload||{};
