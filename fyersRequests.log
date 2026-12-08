@@ -1,4 +1,0 @@
-{"level":"DEBUG","location":"[get_call:174] fyersModel","message":{"Status Code":200,"API":"/profile"},"timestamp":"2026-12-05 12:31:50,633+0530","service":"FyersAPIRequest"}
-{"level":"DEBUG","location":"[get_call:174] fyersModel","message":{"Status Code":200,"API":"/quotes"},"timestamp":"2026-12-05 12:33:27,386+0530","service":"FyersAPIRequest"}
-{"level":"DEBUG","location":"[get_call:174] fyersModel","message":{"Status Code":200,"API":"/quotes"},"timestamp":"2026-12-05 12:33:38,438+0530","service":"FyersAPIRequest"}
-{"level":"DEBUG","location":"[get_call:174] fyersModel","message":{"Status Code":200,"API":"/quotes"},"timestamp":"2026-12-05 12:35:42,427+0530","service":"FyersAPIRequest"}
