@@ -236,8 +236,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
     eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
     r_values=[dec(x["net_pnl"])/dec(x["estimated_stop_risk"]) for x in closed if dec(x.get("estimated_stop_risk",0))>0]
     expectancy_r=sum(r_values,Decimal(0))/Decimal(len(r_values)) if r_values else Decimal(0)
+    gross_pnl_total=sum((dec(x.get("gross_pnl",0)) for x in closed),Decimal(0))
+    total_charges=sum((dec(x.get("costs",0)) for x in closed),Decimal(0))
+    charge_fields=("brokerage","exchange_transaction_charges","clearing_charges",
+                   "sebi_turnover_fee","nse_ipft","stt","stamp_duty","gst")
+    charge_breakdown_totals={
+        name:str(sum((dec(x.get("charge_breakdown",{}).get(name,0)) for x in closed),Decimal(0)))
+        for name in charge_fields
+    }
     return {"mode":"HISTORICAL_RESEARCH_ONLY","starting_equity":str(starting_equity),"ending_equity":str(equity),
-      "closed_trades":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),
+      "closed_trades":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),\n      "gross_pnl_total":str(gross_pnl_total),"total_charges":str(total_charges),\n      "net_pnl_total":str(gross_pnl_total-total_charges),"charge_breakdown_totals":charge_breakdown_totals,
       "unresolved_overnight":unresolved_overnight,"rejected_signals":rejected_signals,"wins":wins,"losses":losses,
       "win_rate_pct":str(Decimal(wins)/len(closed)*100 if closed else Decimal(0)),
       "profit_factor":str(gross_profit/gross_loss if gross_loss else Decimal("Infinity") if gross_profit else Decimal(0)),
