@@ -144,9 +144,15 @@ def manage_strategy_positions(quotes_by_symbol):
             with connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 try:
-                    managed_at=datetime.now(timezone.utc).isoformat()
                     excursion_json=json.dumps(excursion_state,sort_keys=True)
+                    managed_at=None
                     if update_stop:
+                        # Let the journal choose a monotonic UTC timestamp; use
+                        # that same timestamp for the position's cooldown state.
+                        event=append_event_in_transaction(db,"PAPER_PROTECTIVE_STOP_RAISED",{
+                          "position_id":p["position_id"],"old_stop":str(stop),
+                          "new_stop":str(candidate),"peak_r":str(peak)})
+                        managed_at=event["created_at"]
                         updated=db.execute("UPDATE positions SET stop_loss=?,peak_r=?,last_managed_at=?,mfe_r=?,mae_r=?,excursion_json=? WHERE position_id=? AND status='OPEN'",
                           (str(candidate),str(peak),managed_at,excursion_state["mfe_r"],excursion_state["mae_r"],excursion_json,p["position_id"]))
                     else:
@@ -155,10 +161,6 @@ def manage_strategy_positions(quotes_by_symbol):
                     if updated.rowcount!=1:
                         db.execute("ROLLBACK")
                         continue
-                    if update_stop:
-                        append_event_in_transaction(db,"PAPER_PROTECTIVE_STOP_RAISED",{
-                          "position_id":p["position_id"],"old_stop":str(stop),
-                          "new_stop":str(candidate),"peak_r":str(peak)},created_at=managed_at)
                     db.execute("COMMIT")
                 except Exception:
                     db.execute("ROLLBACK")
