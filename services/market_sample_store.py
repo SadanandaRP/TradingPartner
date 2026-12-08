@@ -54,7 +54,13 @@ def _write_sample(kind: str, payload: dict, *, observed_at=None) -> dict:
     clean_payload = _json_value(payload)
     # Stable content hash makes retries idempotent. Scan callers include a
     # scan_started_at value so two genuinely separate scans remain distinct.
-    canonical = json.dumps(clean_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    identity_payload = dict(clean_payload)
+    if kind == "history":
+        # Source/cache provenance can differ while the underlying candle sample
+        # is identical. Store that candle set once per day, retaining first source.
+        identity_payload.pop("source", None)
+        identity_payload.pop("requested_days", None)
+    canonical = json.dumps(identity_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     sample_id = sha256((kind + "\n" + canonical).encode("utf-8")).hexdigest()
     captured_at = observed.astimezone(timezone.utc).isoformat()
     day = observed.astimezone(timezone.utc).date().isoformat()
