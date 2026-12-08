@@ -218,14 +218,23 @@ def test_strategy_entry_metadata_is_written_in_same_fill_transaction(tmp_path,mo
     initialize_database()
     from services.paper_broker import open_position
     import json
+    metadata={
+        "score":"80","module_scores":{"momentum":"90"},
+        "cost_economics":{"net_reward_risk":"2.1"},
+        "portfolio_risk":{"approved":True,"risk_pct":"0.45"},
+        "execution_contract":{"entry_price":"100","stop_loss":"95","target_price":"110"},
+    }
     pos=open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",
-        strategy_managed=True,entry_metadata={"score":"80","module_scores":{"momentum":"90"}})
+        strategy_managed=True,entry_metadata=metadata)
     with connect() as db:
         events=db.execute("SELECT event_type,payload FROM journal ORDER BY seq").fetchall()
     assert [x["event_type"] for x in events]==["PAPER_ORDER_FILLED","STRATEGY_PAPER_ENTRY"]
     payload=json.loads(events[1]["payload"])
     assert payload["position_id"]==pos["position_id"]
     assert payload["module_scores"]["momentum"]=="90"
+    assert payload["cost_economics"]["net_reward_risk"]=="2.1"
+    assert payload["portfolio_risk"]["approved"] is True
+    assert payload["execution_contract"]["entry_price"]=="100"
 
 def test_final_paper_commit_rechecks_fresh_quote_depth_and_exchange_session(tmp_path,monkeypatch):
     import time
