@@ -97,10 +97,15 @@ def _update_candles(symbol: str, price: float, volume_total: int, stamp: int, la
             # market-context inputs without a volume baseline; equity candles
             # still require a trustworthy cumulative-volume delta or last qty.
             index_without_volume = symbol in _INDEX_SYMBOLS
-            volume_baseline_valid = index_without_volume or previous_total is not None or last_qty > 0
+            # A single last-trade quantity is not a volume baseline. For
+            # equities, baseline validity begins only after two ordered
+            # cumulative-volume observations establish an in-session delta.
+            # Index OHLC is valid context, but indexes do not have an equity
+            # traded-volume baseline.
+            volume_baseline_valid = index_without_volume or previous_total is not None
             volume_source = ("INDEX_NO_TRADED_VOLUME" if index_without_volume else
                 "FYERS_CUMULATIVE_DELTA" if previous_total is not None else
-                "FYERS_LAST_TRADE_QTY" if last_qty > 0 else "PARTIAL_BASELINE")
+                "FYERS_LAST_TRADE_QTY_PARTIAL" if last_qty > 0 else "PARTIAL_BASELINE")
             bar = {
                 "timestamp": start, "open": price, "high": price, "low": price,
                 "close": price, "volume": 0, "ticks": 0,
@@ -270,7 +275,11 @@ def record_history_bootstrap(symbol: str, minutes: int, rows) -> int:
         accepted[stamp] = {
             "timestamp": stamp, "open": op, "high": high, "low": low,
             "close": close, "volume": volume, "complete": True,
-            "volume_baseline_valid": True, "source": "FYERS_HISTORY_BOOTSTRAP",
+            # Provider OHLCV volume is useful strategy history, but a single
+            # bar does not establish a time-of-day volume baseline.
+            "volume_baseline_valid": False,
+            "volume_source": "FYERS_HISTORY_VOLUME_NOT_TOD_BASELINE",
+            "source": "FYERS_HISTORY_BOOTSTRAP",
         }
     key = (str(symbol), minutes)
     with _LOCK:
