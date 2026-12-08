@@ -6,6 +6,7 @@ require the existing REST depth, risk, session, instrument and release gates.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from datetime import datetime, timezone
@@ -23,6 +24,9 @@ _thread = None
 _quotes: dict[str, dict] = {}
 _depth_quotes: dict[str, dict] = {}
 _candles: dict[tuple[str, int], dict[int, dict]] = {}
+# Validated provider candles are tracked separately from tick-built local bars.
+# They are a read-only bootstrap/fallback, never mislabeled as socket-built data.
+_history_candles: dict[tuple[str, int], dict[int, dict]] = {}
 _last_day_volume: dict[str, int] = {}
 _last_volume_date: dict[str, str] = {}
 _last_trade_timestamp: dict[str, int] = {}
@@ -234,6 +238,67 @@ def depth_snapshot(symbol: str, *, max_age_seconds: float = 30.0):
 
 
 
+
+def record_history_bootstrap(symbol: str, minutes: int, rows) -> int:
+    """Cache validated, completed same-session FYERS history without REST calls.
+
+    Provider bars remain separate from locally aggregated tick bars so feed
+    diagnostics can report provenance and never imply that history was built
+    from observed WebSocket ticks.
+    """
+    if minutes not in (5, 15) or not isinstance(rows, (list, tuple)):
+        return 0
+    now = time.time()
+    today = datetime.fromtimestamp(now, timezone.utc).astimezone(_IST).date()
+    interval = minutes * 60
+    accepted = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            stamp = int(row["timestamp"])
+            values = [float(row[key]) for key in ("open", "high", "low", "close", "volume")]
+            op, high, low, close, volume = values
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if (stamp <= 0 or stamp % interval or stamp + interval > now
+                or datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date() != today
+                or not all(math.isfinite(value) for value in values)
+                or min(op, high, low, close) <= 0 or volume < 0
+                or high < max(op, close, low) or low > min(op, close, high)):
+            continue
+        accepted[stamp] = {
+            "timestamp": stamp, "open": op, "high": high, "low": low,
+            "close": close, "volume": volume, "complete": True,
+            "volume_baseline_valid": True, "source": "FYERS_HISTORY_BOOTSTRAP",
+        }
+    key = (str(symbol), minutes)
+    with _LOCK:
+        target = _history_candles.setdefault(key, {})
+        target.update(accepted)
+        if len(target) > 1200:
+            for old in sorted(target)[:-1000]:
+                target.pop(old, None)
+    return len(accepted)
+
+
+def history_bootstrap_snapshot(symbol: str, minutes: int = 5):
+    if minutes not in (5, 15):
+        raise ValueError("Only 5-minute and 15-minute history bootstrap is supported.")
+    now = time.time()
+    with _LOCK:
+        rows = [dict(row) for row in _history_candles.get((symbol, minutes), {}).values()]
+    rows.sort(key=lambda row: row["timestamp"])
+    rows = [row for row in rows if row["timestamp"] + minutes * 60 <= now]
+    latest = rows[-1] if rows else None
+    return {
+        "completed_candles": len(rows),
+        "latest_completed_timestamp": latest["timestamp"] if latest else None,
+        "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
+        "source": "FYERS_HISTORY_BOOTSTRAP" if latest else None,
+    }
+
+
 def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = True):
     if minutes not in (1, 5, 15):
         raise ValueError("Only local 1-minute, 5-minute and 15-minute candles are supported.")
@@ -262,12 +327,27 @@ def snapshot():
                               key=lambda row: row["timestamp"])
                 completed = [bar for bar in bars if bar["timestamp"] + minutes * 60 <= now]
                 latest = completed[-1] if completed else None
+                history_rows = sorted(
+                    _history_candles.get((symbol, minutes), {}).values(),
+                    key=lambda row: row["timestamp"],
+                )
+                history_completed = [
+                    bar for bar in history_rows
+                    if bar["timestamp"] + minutes * 60 <= now
+                ]
+                history_latest = history_completed[-1] if history_completed else None
                 frames[f"{minutes}m"] = {
                     "candles": len(bars),
                     "completed_candles": len(completed),
                     "latest_completed_timestamp": latest["timestamp"] if latest else None,
                     "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
                     "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
+                    "history_bootstrap": {
+                        "completed_candles": len(history_completed),
+                        "latest_completed_timestamp": history_latest["timestamp"] if history_latest else None,
+                        "latest_completed_age_seconds": round(now - (history_latest["timestamp"] + minutes * 60), 1) if history_latest else None,
+                        "source": "FYERS_HISTORY_BOOTSTRAP" if history_latest else None,
+                    },
                 }
             symbol_health[symbol] = {
                 "quote_seen": bool(quote),
