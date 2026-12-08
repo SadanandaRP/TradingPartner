@@ -39,7 +39,7 @@
 </aside>
 <main class="main-area">
  <header class="topbar">
-  <div class="page-heading"><div class="breadcrumb">TRADING DESK <span>/</span> <b id="breadcrumb-current">OVERVIEW</b></div><h1 id="page-title">Portfolio overview</h1><p id="page-subtitle">Your trading activity and market conditions at a glance.</p></div>
+  <div class="page-heading"><div class="breadcrumb">TRADING DESK <span>/</span> <b id="breadcrumb-current">OVERVIEW</b></div><h1 id="page-title">Overview</h1><p id="page-subtitle">Account and market status.</p></div>
   <div class="top-actions">
    <div class="market-clock"><span class="clock-indicator"></span><div><b id="session-label">NSE SESSION</b><small id="session-state">Checking market status</small></div></div>
    <div class="local-clock"><span class="local-clock-icon">◷</span><div><b id="local-clock-time">--:--:-- IST</b><small id="local-clock-date">Loading date</small></div></div>
@@ -51,10 +51,10 @@
   </div>
  </header>
  <section class="page-view active" id="page-overview">
-  <div class="section-top"><div><div class="section-kicker">ACCOUNT PERFORMANCE</div><h2>Portfolio snapshot</h2></div><div class="range-pill">PAPER LEDGER <span class="tiny-dot"></span></div></div>
+  <div class="section-top"><div><div class="section-kicker">ACCOUNT</div><h2>Portfolio snapshot</h2></div></div>
   <div class="metric-grid">
    <article class="metric-card metric-primary"><div class="metric-label">Net liquidation value <span class="metric-icon">◈</span></div><div class="metric-value" id="metric-balance">—</div><div class="metric-foot"><span id="metric-capital">Starting capital —</span><span class="metric-foot-right">INR</span></div><div class="metric-glow"></div></article>
-   <article class="metric-card"><div class="metric-label">Realized net P&amp;L <span class="metric-icon positive">↗</span></div><div class="metric-value" id="metric-pnl">—</div><div class="metric-foot"><span id="metric-pnl-note">Closed paper trades</span></div></article>
+   <article class="metric-card"><div class="metric-label">Realized net P&amp;L <span class="metric-icon positive">↗</span></div><div class="metric-value" id="metric-pnl">—</div><div class="metric-foot"><span id="metric-pnl-note">Closed trades</span></div></article>
    <article class="metric-card"><div class="metric-label">Open positions <span class="metric-icon">▤</span></div><div class="metric-value" id="metric-open">—</div><div class="metric-foot"><span id="metric-capacity">Capacity —</span></div></article>
    <article class="metric-card"><div class="metric-label">Strategy win rate <span class="metric-icon">◎</span></div><div class="metric-value" id="metric-winrate">—</div><div class="metric-foot"><span id="metric-trades">Based on attributed trades</span></div></article>
   </div>
@@ -82,16 +82,16 @@
     <div><span>ENGINE</span><b id="overview-scan-engine">—</b></div>
     <div><span>LAST SCAN</span><b id="overview-scan-last">—</b></div>
     <div><span>DURATION</span><b id="overview-scan-duration">—</b></div>
-    <div><span>RANKED CANDIDATES</span><b id="overview-scan-ranked">—</b></div>
-    <div><span>RESEARCH SIGNALS</span><b id="overview-scan-signals">—</b></div>
-    <div><span>NEXT SCAN</span><b id="overview-scan-next">—</b></div>
+    <div><span>RANKED</span><b id="overview-scan-ranked">—</b></div>
+    <div><span>SIGNALS</span><b id="overview-scan-signals">—</b></div>
+    <div><span>NEXT</span><b id="overview-scan-next">—</b></div>
    </div>
-   <div class="overview-blocker"><span>BLOCKER</span><b id="overview-scan-blocker">—</b></div>
+   <div class="overview-blocker"><span>STATUS</span><b id="overview-scan-blocker">—</b></div>
   </article>
 
   <article class="panel overview-positions-panel">
    <div class="panel-header"><div><div class="section-kicker">PORTFOLIO</div><h3>Open positions</h3></div><button class="text-action" data-goto="positions">View positions →</button></div>
-   <div id="overview-positions" class="compact-list"><div class="empty-state">Loading open positions…</div></div>
+   <div id="overview-positions" class="compact-list"><div class="empty-state">Loading…</div></div>
   </article>
   </section>
  <section class="page-view" id="page-markets">
