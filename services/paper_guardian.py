@@ -114,7 +114,7 @@ def manage_strategy_positions(quotes_by_symbol):
             prior_excursion={}
         # Preserve the already-recorded peak for positions opened before this
         # analytics migration; their earlier MAE/time history remains unknown.
-        prior_excursion.setdefault("mfe_r",p.get("mfe_r") or p.get("peak_r") or "0")
+        prior_excursion.setdefault("mfe_r",str(max(Decimal(p.get("mfe_r") or "0"),Decimal(p.get("peak_r") or "0"))))
         prior_excursion.setdefault("mae_r",p.get("mae_r") or "0")
         prior_excursion.setdefault("time_in_r_buckets",{})
         observed_at=datetime.now(timezone.utc).isoformat()
