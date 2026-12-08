@@ -7,6 +7,7 @@ from core.journal import append_event_in_transaction
 from core.config import settings
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
+from services.trade_excursion_analytics import finalize_excursion_metrics
 
 def positions():
     with connect() as db:return [dict(r) for r in db.execute("SELECT * FROM positions ORDER BY opened_at DESC")]
@@ -183,12 +184,25 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
             charge_breakdown=calculate_equity_intraday_charges(entry_price=entry,exit_price=exitp,quantity=qty,side=p["side"])
             costs=Decimal(charge_breakdown["total_charges"]);net=gross-costs
             closed_at=datetime.now(timezone.utc).isoformat()
-            updated=db.execute("UPDATE positions SET status='CLOSED',closed_at=?,exit_price=?,gross_pnl=?,net_pnl=?,costs_json=? WHERE position_id=? AND status='OPEN'",
-              (closed_at,str(exitp),str(gross),str(net),json.dumps(charge_breakdown,sort_keys=True),pid))
+            try:
+                excursion_state=json.loads(p["excursion_json"] or "{}")
+            except (TypeError,ValueError):
+                excursion_state={}
+            one_r=abs(entry-Decimal(p["initial_stop_loss"] or p["stop_loss"]))
+            excursion=finalize_excursion_metrics(
+                excursion_state,realised_net_pnl=net,one_r=one_r,quantity=qty
+            )
+            updated=db.execute("""UPDATE positions SET status='CLOSED',closed_at=?,exit_price=?,
+              gross_pnl=?,net_pnl=?,costs_json=?,mfe_r=?,mae_r=?,realised_r=?,
+              profit_given_back_r=?,excursion_json=?
+              WHERE position_id=? AND status='OPEN'""",
+              (closed_at,str(exitp),str(gross),str(net),json.dumps(charge_breakdown,sort_keys=True),
+               excursion["mfe_r"],excursion["mae_r"],excursion["realised_r"],
+               excursion["profit_given_back_r"],json.dumps(excursion_state,sort_keys=True),pid))
             if updated.rowcount!=1:raise ValueError("Position close lost a concurrent state race")
             ev=append_event_in_transaction(db,"PAPER_POSITION_CLOSED",{
                 "position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),
-                "estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"reason":reason},created_at=closed_at)
+                "estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"reason":reason,\n                "excursion_metrics":excursion},created_at=closed_at)
             db.execute("COMMIT")
         except Exception:
             db.execute("ROLLBACK")
