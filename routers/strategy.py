@@ -79,6 +79,31 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at):
         return {"status": "ERROR", "reason": str(exc)[:140]}
 
 
+
+
+def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_size, regime):
+    """Evaluate and independently replay one immutable candidate in isolation."""
+    today = prepared["today"]
+    obstacles = list(ctx["obstacles"]) + [prepared["day_high"], prepared["day_low"]]
+    minimum_score = 82 if regime["regime"] in {"WEAK_BULLISH", "WEAK_BEARISH"} else 75
+    setup_args = {"tick_size": tick_size, "obstacles": obstacles,
+        "adr_abs": str(ctx["adr_abs"]), "day_range": str(prepared["day_range"]),
+        "relative_strength": str(ctx["relative_strength"]), "liquidity": str(ctx["liquidity"]),
+        "minimum_score": minimum_score, "session_candles": today,
+        "time_of_day_rvol": ctx["tod_rvol"], "day_open": today[0]["open"],
+        "spread_pct": str(ctx["research_quote"]["spread_pct"])}
+    try:
+        result = evaluate_setup(symbol, m5, m15, **setup_args)
+        replay = evaluate_setup(symbol, m5, m15, **setup_args)
+        replay_validation = verify_decision_replay(result, replay)
+        decision_validation = validate_setup_decision(result, m5,
+            minimum_score=minimum_score, tick_size=tick_size)
+        return {"setup_args": setup_args, "result": result,
+                "replay_validation": replay_validation,
+                "decision_validation": decision_validation}
+    except (MarketDataUnavailable, ValueError, TypeError, KeyError) as exc:
+        return {"error": str(exc)[:160]}
+
 def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions):
     """Run independent, read-only per-symbol history and indicator checks."""
     today = [x for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date() == local_date]
@@ -686,6 +711,19 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 item[0], item[1], item[2], local.date(), expected_sessions)),
             ranked_validation_items))
     ranked_validation_by_symbol=dict(ranked_validation_results)
+    decision_items=[]
+    for row in ranked:
+        symbol=row["symbol"]
+        prepared=ranked_validation_by_symbol[symbol]
+        if (len(inputs[symbol]["m15"]) >= 30 and prepared["today"] and prepared["integrity"]["valid"]
+                and prepared["today_validation"]["valid"]):
+            decision_items.append((symbol, inputs[symbol]["m5"], inputs[symbol]["m15"], prepared,
+                                   inputs[symbol], master["tick_sizes"][symbol], regime))
+    with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(decision_items)) or 1,
+                            thread_name_prefix="tp-strategy-evaluation") as pool:
+        decision_results=list(pool.map(
+            lambda item: (item[0], _evaluate_ranked_candidate_decision(*item)), decision_items))
+    decisions_by_symbol=dict(decision_results)
     for candidate_index,row in enumerate(ranked,start=1):
         symbol=row["symbol"]
         with _measure_symbol_stage(symbol_scan_timings, symbol, "independent_validation"):
@@ -712,11 +750,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     validation_failures.append({"symbol":symbol,"stage":"CURRENT_SESSION_CANDLES","details":today_validation["errors"]})
                     results.append({"symbol":symbol,"status":"REJECTED","reason":"CURRENT_SESSION_CANDLE_INTEGRITY_FAILED","validation":today_validation})
                     continue
-                day_range=prepared_validation["day_range"]
-                ctx["obstacles"].extend([prepared_validation["day_high"],prepared_validation["day_low"]])
-                minimum_score=82 if regime["regime"] in {"WEAK_BULLISH","WEAK_BEARISH"} else 75
-                progress("CANDIDATE_RANKING",
-                    f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: comparing EMA20, ATR14, VWAP and ADX14.")
                 indicator_validation=prepared_validation["indicator_validation"]
                 validation_counts["indicator_checked"]+=1
                 for indicator_name, indicator_check in indicator_validation.get("checks",{}).items():
@@ -727,16 +760,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     validation_failures.append({"symbol":symbol,"stage":"INDICATORS","details":indicator_validation["checks"]})
                     results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_INDICATOR_VALIDATION_FAILED","validation":indicator_validation})
                     continue
-                setup_args={"tick_size":master["tick_sizes"][symbol],"obstacles":ctx["obstacles"],
-                  "adr_abs":str(ctx["adr_abs"]),"day_range":str(day_range),
-                  "relative_strength":str(ctx["relative_strength"]),"liquidity":str(ctx["liquidity"]),
-                  "minimum_score":minimum_score,"session_candles":today,"time_of_day_rvol":ctx["tod_rvol"],
-                  "day_open":today[0]["open"],"spread_pct":str(ctx["research_quote"]["spread_pct"])}
-                progress("CANDIDATE_RANKING",
-                    f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: evaluating and replaying setup decision.")
-                result=evaluate_setup(symbol,m5,m15,**setup_args)
-                replay=evaluate_setup(symbol,m5,m15,**setup_args)
-                replay_validation=verify_decision_replay(result,replay)
+                decision=decisions_by_symbol.get(symbol,{"error":"PARALLEL_DECISION_RESULT_MISSING"})
+                if decision.get("error"):
+                    raise ValueError(decision["error"])
+                setup_args=decision["setup_args"]
+                result=decision["result"]
+                replay_validation=decision["replay_validation"]
+                decision_validation=decision["decision_validation"]
                 validation_counts["decision_replay_checked"]+=1
                 if not replay_validation["valid"]:
                     validation_counts["decision_replay_failed"]+=1
@@ -744,8 +774,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_DECISION_REPLAY_MISMATCH",
                         "validation":{"status":"FAIL","decision_replay":replay_validation}})
                     continue
-                decision_validation=validate_setup_decision(result,m5,
-                    minimum_score=minimum_score,tick_size=master["tick_sizes"][symbol])
                 if result.get("status")=="SIGNAL":
                     validation_counts["decision_checked"]+=1
                     if not decision_validation["valid"]:
