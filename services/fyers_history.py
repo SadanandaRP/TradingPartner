@@ -128,6 +128,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     if use_cache:
         cached = _cached_history(key, start, end, ttl)
         if cached is not None:
+            _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE", requested_days=days)
             return cached
 
     # Single-flight per symbol/resolution/range. Scanner, dashboard and audit
@@ -138,6 +139,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         if use_cache:
             cached = _cached_history(key, start, end, ttl)
             if cached is not None:
+                _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE", requested_days=days)
                 return cached
         client=get_fyers_client()
         if client is None:raise MarketDataUnavailable("FYERS disconnected; historical candles unavailable.")
@@ -222,7 +224,21 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 "duplicate_rows_collapsed": duplicate_rows_collapsed,
             }
         _write_daily_disk_cache(key,candles)
+        _capture_history_sample(key[0], resolution, candles, source="FYERS_REST",
+                                requested_days=days)
         return [dict(x) for x in candles]
+
+
+def _capture_history_sample(symbol, resolution, candles, *, source, requested_days):
+    """Best-effort local research capture; storage failure never blocks market data."""
+    try:
+        from services.market_sample_store import capture_history_sample
+        capture_history_sample(symbol, resolution, candles, source=source,
+                               requested_days=requested_days)
+    except Exception:
+        # Research evidence must never interrupt validated broker data delivery.
+        return
+
 
 def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None):
     """Return session history with validated local stream bars preferred for today.
