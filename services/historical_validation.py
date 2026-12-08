@@ -141,14 +141,22 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         prefix15 = []
         session_rows = []
         active_session = None
+        session_high = None
+        session_low = None
         for i, candle in enumerate(rows):
             prefix.append(candle)
             session_date = epoch_ist_date(candle["timestamp"])
             if session_date != active_session:
                 active_session = session_date
                 session_rows = []
+                session_high = None
+                session_low = None
                 session_context.setdefault(session_date, None)
             session_rows.append(candle)
+            candle_high = dec(candle["high"])
+            candle_low = dec(candle["low"])
+            session_high = candle_high if session_high is None else max(session_high, candle_high)
+            session_low = candle_low if session_low is None else min(session_low, candle_low)
             if len(prefix) >= 3:
                 completed_15m = aggregate_15m(prefix[-3:])
                 if completed_15m:
@@ -188,9 +196,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if len(prefix15) < 30:
                 continue
             current_close = dec(candle["close"])
-            day_high = max(dec(x["high"]) for x in session_rows)
-            day_low = min(dec(x["low"]) for x in session_rows)
-            day_range = day_high - day_low
+            day_range = session_high - session_low
             if not Decimal("150") <= current_close <= Decimal("3500"):
                 continue
             if context["average_turnover"] < Decimal("50000000"):
