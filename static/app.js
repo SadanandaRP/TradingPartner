@@ -968,7 +968,8 @@ async function refreshAll(){
   if(refreshButton){refreshButton.classList.remove('spinning');refreshButton.disabled=false;refreshButton.removeAttribute('aria-busy');}
  }
 }
-$('refresh-button').addEventListener('click',refreshAll);
+const globalRefreshButton=$('refresh-button');
+if(globalRefreshButton)globalRefreshButton.addEventListener('click',refreshAll);
 const freezeButton=$('freeze-button');
 async function initial(){
  updateLocalClock();setInterval(updateLocalClock,1000);syncClockOffset();setInterval(syncClockOffset,1000);
