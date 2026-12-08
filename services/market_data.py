@@ -533,8 +533,8 @@ def _fetch_live_depth_uncached(symbol: str) -> dict:
     }
 
 
-def fetch_live_depth(symbol: str) -> dict:
-    """Reuse short-lived provider snapshots to prevent dashboard rerun bursts.
+def fetch_live_depth(symbol: str, *, force_refresh: bool = False) -> dict:
+    """Reuse short-lived provider snapshots unless an exit requires a fresh book.
 
     Successful books are reused for 35 seconds. Their original timestamps remain
     authoritative, so they become display-only/stale when the 15-second entry
@@ -545,7 +545,7 @@ def fetch_live_depth(symbol: str) -> dict:
     requested = canonical_symbol(symbol)
     now = time.monotonic()
     with _DEPTH_CACHE_LOCK:
-        cached = _DEPTH_CACHE.get(requested)
+        cached = None if force_refresh else _DEPTH_CACHE.get(requested)
         if cached is not None:
             cached_at, value, error = cached
             ttl = (_DEPTH_RATE_LIMIT_COOLDOWN_SECONDS if error and ("code=-360" in error or "code=-429" in error or "429" in error.lower())
