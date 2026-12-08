@@ -269,6 +269,9 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     interval: {
      "candles": int((frames.get(interval) or {}).get("candles") or 0),
      "completed_candles": int((frames.get(interval) or {}).get("completed_candles") or 0),
+     "in_progress_candles": int((frames.get(interval) or {}).get("in_progress_candles") or 0),
+     "latest_observed_timestamp": (frames.get(interval) or {}).get("latest_observed_timestamp"),
+     "latest_observed_age_seconds": (frames.get(interval) or {}).get("latest_observed_age_seconds"),
      "latest_completed_timestamp": (frames.get(interval) or {}).get("latest_completed_timestamp"),
      "latest_completed_age_seconds": (frames.get(interval) or {}).get("latest_completed_age_seconds"),
      "volume_baseline_valid": bool((frames.get(interval) or {}).get("latest_volume_baseline_valid")),
