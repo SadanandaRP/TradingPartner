@@ -52,6 +52,13 @@
  </header>
  <div class="notice-strip"><span class="notice-lock">◆</span><span>SIMULATED EXECUTION</span><span class="notice-divider"></span><span>Broker order routing is disabled. Market data is read-only.</span></div>
  <section class="page-view active" id="page-overview">
+  <div class="section-top"><div><div class="section-kicker">ACCOUNT PERFORMANCE</div><h2>Portfolio snapshot</h2></div><div class="range-pill">PAPER LEDGER <span class="tiny-dot"></span></div></div>
+  <div class="metric-grid">
+   <article class="metric-card metric-primary"><div class="metric-label">Net liquidation value <span class="metric-icon">◈</span></div><div class="metric-value" id="metric-balance">—</div><div class="metric-foot"><span id="metric-capital">Starting capital —</span><span class="metric-foot-right">INR</span></div><div class="metric-glow"></div></article>
+   <article class="metric-card"><div class="metric-label">Realized net P&amp;L <span class="metric-icon positive">↗</span></div><div class="metric-value" id="metric-pnl">—</div><div class="metric-foot"><span id="metric-pnl-note">Closed paper trades</span></div></article>
+   <article class="metric-card"><div class="metric-label">Open positions <span class="metric-icon">▤</span></div><div class="metric-value" id="metric-open">—</div><div class="metric-foot"><span id="metric-capacity">Capacity —</span></div></article>
+   <article class="metric-card"><div class="metric-label">Strategy win rate <span class="metric-icon">◎</span></div><div class="metric-value" id="metric-winrate">—</div><div class="metric-foot"><span id="metric-trades">Based on attributed trades</span></div></article>
+  </div>
   <div class="overview-command-grid">
    <article class="panel overview-command-card"><div class="section-kicker">APPLICATION</div><b class="overview-command-value" id="overview-app-status">CHECKING</b><small id="overview-app-detail">Waiting for health check</small></article>
    <article class="panel overview-command-card"><div class="section-kicker">FYERS CONNECTION</div><b class="overview-command-value" id="overview-fyers-status">CHECKING</b><small id="overview-fyers-detail">Read-only market data</small></article>
@@ -103,13 +110,7 @@
     <p class="overview-safety-note">Overview is read-only. Research status does not grant entry authorization; all paper entries remain subject to independent data and risk gates.</p>
    </article>
   </div>
-  <div class="section-top"><div><div class="section-kicker">ACCOUNT PERFORMANCE</div><h2>Portfolio snapshot</h2></div><div class="range-pill">PAPER LEDGER <span class="tiny-dot"></span></div></div>
-  <div class="metric-grid">
-   <article class="metric-card metric-primary"><div class="metric-label">Net liquidation value <span class="metric-icon">◈</span></div><div class="metric-value" id="metric-balance">—</div><div class="metric-foot"><span id="metric-capital">Starting capital —</span><span class="metric-foot-right">INR</span></div><div class="metric-glow"></div></article>
-   <article class="metric-card"><div class="metric-label">Realized net P&amp;L <span class="metric-icon positive">↗</span></div><div class="metric-value" id="metric-pnl">—</div><div class="metric-foot"><span id="metric-pnl-note">Closed paper trades</span></div></article>
-   <article class="metric-card"><div class="metric-label">Open positions <span class="metric-icon">▤</span></div><div class="metric-value" id="metric-open">—</div><div class="metric-foot"><span id="metric-capacity">Capacity —</span></div></article>
-   <article class="metric-card"><div class="metric-label">Strategy win rate <span class="metric-icon">◎</span></div><div class="metric-value" id="metric-winrate">—</div><div class="metric-foot"><span id="metric-trades">Based on attributed trades</span></div></article>
-  </div>
+
   <div class="content-grid overview-main-grid">
    <article class="panel market-panel">
     <div class="panel-header"><div><div class="section-kicker">LIVE MARKET DATA</div><h3>Market watch</h3></div><button class="text-action" data-goto="markets">View all <span>→</span></button></div>
