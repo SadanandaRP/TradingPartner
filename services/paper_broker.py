@@ -5,6 +5,7 @@ from core.database import connect
 from core.journal import append_event_in_transaction
 from core.config import settings
 from recovery.kill_switch import entries_blocked
+from services.trading_costs import calculate_equity_intraday_charges
 
 def positions():
     with connect() as db:return [dict(r) for r in db.execute("SELECT * FROM positions ORDER BY opened_at DESC")]
@@ -178,16 +179,17 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
                 raise ValueError("POSITION_CHANGED_DURING_EXIT_VALIDATION")
             exitp=bid_d if p["side"]=="LONG" else ask_d;entry=Decimal(p["entry_price"]);qty=int(p["quantity"])
             gross=(exitp-entry)*qty if p["side"]=="LONG" else (entry-exitp)*qty
-            costs=(entry+exitp)*qty*Decimal("0.0005")+Decimal("40");net=gross-costs
+            charge_breakdown=calculate_equity_intraday_charges(entry_price=entry,exit_price=exitp,quantity=qty,side=p["side"])
+            costs=Decimal(charge_breakdown["total_charges"]);net=gross-costs
             closed_at=datetime.now(timezone.utc).isoformat()
-            updated=db.execute("UPDATE positions SET status='CLOSED',closed_at=?,exit_price=?,gross_pnl=?,net_pnl=? WHERE position_id=? AND status='OPEN'",
-              (closed_at,str(exitp),str(gross),str(net),pid))
+            updated=db.execute("UPDATE positions SET status='CLOSED',closed_at=?,exit_price=?,gross_pnl=?,net_pnl=?,costs_json=? WHERE position_id=? AND status='OPEN'",
+              (closed_at,str(exitp),str(gross),str(net),__import__("json").dumps(charge_breakdown,sort_keys=True),pid))
             if updated.rowcount!=1:raise ValueError("Position close lost a concurrent state race")
             ev=append_event_in_transaction(db,"PAPER_POSITION_CLOSED",{
                 "position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),
-                "estimated_costs":str(costs),"net_pnl":str(net),"reason":reason},created_at=closed_at)
+                "estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"reason":reason},created_at=closed_at)
             db.execute("COMMIT")
         except Exception:
             db.execute("ROLLBACK")
             raise
-    return {"position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),"estimated_costs":str(costs),"net_pnl":str(net),"journal":ev}
+    return {"position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),"estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"journal":ev}
