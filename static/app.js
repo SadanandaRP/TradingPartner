@@ -103,6 +103,11 @@ function renderOverviewCommandCenter(){
  const d=state.dashboard||{},h=state.health||{},f=state.fyers||{},s=state.scanner||{},p=state.premarket||{},hist=state.historical||{},feed=state.dataFeedQuality||d.data_quality||{};
  const healthStatus=String(first(h,['status'],'UNKNOWN')).toUpperCase();
  const fyersConnected=f.connected===true;
+ const rest=f.rest_usage||{};
+ set('overview-rest-requests',String(rest.rest_requests??'—'));
+ set('overview-rest-history',String(rest.history_requests??'—'));
+ set('overview-rest-saved',String(rest.estimated_requests_avoided??'—'));
+ set('overview-rest-period',rest.period==='SINCE_APP_START'?'Since app start · '+(rest.date_ist||''):'Waiting for usage counters');
  const feedStatus=String(first(feed,['scanner_startup_status','scanner_feed_status','live_feed_status','status'],'UNKNOWN')).toUpperCase();
  const scannerStatus=String(first(s,['last_status','status'],'UNKNOWN')).toUpperCase();
  const scannerReady=String(first(feed,['scanner_startup_status'],'UNKNOWN')).toUpperCase()==='READY';
@@ -887,6 +892,7 @@ async function refreshAll(){
   if(val(0))renderDashboard(val(0));else showError('Dashboard');
   if(val(2))renderMonitor(val(2),state.gold);
   if(val(3))renderAnalytics(val(3));
+  if(val(5))state.fyers=val(5);
   if(val(4)||val(5)||val(6))renderSystem(val(4),val(5),val(6));
   if(state.gold||val(0))renderAudit(state.gold,val(0));
   if(val(6))renderScanner(val(6));
