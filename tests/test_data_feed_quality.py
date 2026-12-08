@@ -50,8 +50,10 @@ def test_data_feed_quality_reports_quote_trade_and_candle_coverage_without_entry
     assert result["fresh_last_trade_symbols"] == 1
     assert result["quote_coverage_pct"] == 50.0
     assert result["last_message_age_seconds"] == 10.0
-    assert result["symbols"][0]["candles"]["5m"]["volume_baseline_valid"] is True
-    assert result["symbols"][1]["candles"]["1m"]["candles"] == 0
+    reliance = next(row for row in result["symbols"] if row["symbol"] == "NSE:RELIANCE-EQ")
+    hdfcbank = next(row for row in result["symbols"] if row["symbol"] == "NSE:HDFCBANK-EQ")
+    assert reliance["candles"]["5m"]["volume_baseline_valid"] is True
+    assert hdfcbank["candles"]["1m"]["candles"] == 0
     assert result["rest_requests_made"] == 0
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
