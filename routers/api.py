@@ -205,28 +205,44 @@ def next_dashboard_depth():
   },"next_check_seconds":_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS,
    "entry_authorized":False}
 
-def _build_data_feed_quality(socket_state, *, now_epoch=None):
- """Summarize existing FYERS socket observations without making REST calls."""
+def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=None):
+ """Report transport, quote and scanner-ready feed health from socket cache only."""
  import time
+ from monitoring.market_data_audit import audit_socket_feed
+ from services.market_data import WATCHLIST
+
  now = time.time() if now_epoch is None else float(now_epoch)
  symbols = socket_state.get("symbol_health") or {}
  expected = int(socket_state.get("symbols_expected") or len(symbols) or 0)
+ scanner_symbols = list(expected_symbols) if expected_symbols is not None else (
+  list(WATCHLIST.values()) + ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"]
+ )
+ scanner_audit = audit_socket_feed(
+  socket_state, expected_symbols=scanner_symbols, now_epoch=now
+ )
  fresh_quotes = sum(1 for row in symbols.values() if row.get("quote_fresh") is True)
  fresh_trades = sum(1 for row in symbols.values() if row.get("last_trade_fresh") is True)
  connected = bool(socket_state.get("connected"))
  recovery = bool(socket_state.get("recovery_required") or socket_state.get("reconnect_gap_detected"))
  if not connected:
   status = "DISCONNECTED"
-  reason = "FYERS WebSocket is not connected; no new live observations can be trusted."
+  reason = "FYERS WebSocket is disconnected; scanner feed is not ready."
  elif recovery:
   status = "DEGRADED"
-  reason = "The socket is connected but recovery or a reconnect gap is unresolved."
- elif expected and fresh_quotes >= max(1, int(expected * 0.8 + 0.999)):
+  reason = "FYERS WebSocket recovery or reconnect gap is unresolved; scanner feed is not ready."
+ elif scanner_audit.get("status") == "VALID":
   status = "HEALTHY"
-  reason = "Transport is connected and at least 80% of expected symbols have fresh socket observations."
+  reason = "Transport, fresh quotes, completed 5m candles and required 15m candles pass the scanner feed audit."
  else:
-  status = "PARTIAL"
-  reason = "Transport is connected, but fresh quote coverage is below 80% of the expected universe."
+  status = "DEGRADED"
+  issues = []
+  if scanner_audit.get("stale_or_missing_quotes"):
+   issues.append(f"{len(scanner_audit['stale_or_missing_quotes'])} stale/missing quotes")
+  if scanner_audit.get("symbols_missing_5m"):
+   issues.append(f"{len(scanner_audit['symbols_missing_5m'])} symbols missing recent completed 5m candles")
+  if scanner_audit.get("symbols_missing_15m"):
+   issues.append(f"{len(scanner_audit['symbols_missing_15m'])} symbols missing recent completed 15m candles")
+  reason = "Scanner feed audit failed: " + (", ".join(issues) or "transport/recovery validation failed") + "."
  last_message = socket_state.get("last_message_at")
  try:
   last_message_age = round(max(0.0, now - float(last_message)), 1) if last_message is not None else None
@@ -256,10 +272,17 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None):
  return {
   "status": status,
   "reason": reason,
+  "transport_status": socket_state.get("status") or "UNKNOWN",
+  "transport_connected": connected,
   "connected": connected,
   "recovery_required": bool(socket_state.get("recovery_required")),
   "reconnect_gap_detected": bool(socket_state.get("reconnect_gap_detected")),
-  "transport_status": socket_state.get("status") or "UNKNOWN",
+  "scanner_feed_status": scanner_audit.get("status", "DEGRADED"),
+  "scanner_feed_audit": scanner_audit,
+  "scanner_expected_symbols": len(scanner_symbols),
+  "scanner_fresh_quotes": scanner_audit.get("fresh_quotes", 0),
+  "scanner_missing_5m_symbols": scanner_audit.get("symbols_missing_5m", []),
+  "scanner_missing_15m_symbols": scanner_audit.get("symbols_missing_15m", []),
   "last_message_at": last_message,
   "last_message_age_seconds": last_message_age,
   "last_error": socket_state.get("last_error"),
@@ -277,13 +300,13 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None):
   "rest_requests_made": 0,
   "entry_authorized": False,
   "live_orders_enabled": False,
-  "note": "Diagnostics use existing in-memory WebSocket observations only. This page does not call FYERS REST, backfill candles, synthesize missing bars, or authorize paper/live entries.",
+  "note": "Overall HEALTHY requires the same quote and completed-candle checks as the scanner feed audit. Diagnostics use socket cache only; no REST calls, candle synthesis, or entry authorization.",
  }
 
 
 @router.get('/data-feed/quality')
 def data_feed_quality():
- """Inspect live feed freshness and local candle coverage without REST usage."""
+ """Inspect scanner feed readiness from existing socket observations without REST usage."""
  from services.fyers_data_socket import snapshot as socket_snapshot
  return _build_data_feed_quality(socket_snapshot())
 
