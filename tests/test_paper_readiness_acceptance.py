@@ -155,21 +155,19 @@ def test_net_peak_r_calculation_respects_trade_direction(
     from services.paper_guardian import executable_net_peak_r
 
     peak_r, friction = executable_net_peak_r(
-        side, entry, mark, "2", 10, fee_rate="0", fixed_cost="0"
+        side, entry, mark, "2", 10
     )
     assert (peak_r > 0) is expected_positive
-    assert friction == Decimal("0")
+    assert friction > Decimal("0")
 
 
 def test_costs_reduce_profit_lock_peak_r():
     from services.paper_guardian import executable_net_peak_r
 
-    gross_peak, _ = executable_net_peak_r(
-        "LONG", "100", "104", "2", 10, fee_rate="0", fixed_cost="0"
-    )
     net_peak, friction = executable_net_peak_r(
-        "LONG", "100", "104", "2", 10, fee_rate="0.0005", fixed_cost="40"
+        "LONG", "100", "104", "2", 10
     )
+    gross_peak = Decimal("2")
     assert friction > 0
     assert net_peak < gross_peak
 
