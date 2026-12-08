@@ -138,22 +138,15 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
     return {"position_id":pid,"symbol":symbol,"side":side,"quantity":qty,"entry_price":str(entry),"stop_loss":str(sl),"target_price":str(tp),"status":"OPEN","strategy_managed":bool(strategy_managed),"journal":ev,"strategy_journal":strategy_ev}
 
 def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot):
-    from services.market_data import canonical_symbol,validate_quote
-    if quote_snapshot.get("source")!="FYERS" or quote_snapshot.get("fyers_symbol")!=canonical_symbol(position["symbol"]):
-        raise ValueError("FINAL_EXIT_QUOTE_SOURCE_OR_SYMBOL_MISMATCH")
-    check=validate_quote(bid=quote_snapshot.get("bid"),ask=quote_snapshot.get("ask"),
-        ltp=quote_snapshot.get("ltp"),volume=quote_snapshot.get("volume"),
-        timestamp=quote_snapshot.get("timestamp"),
-        received_at=quote_snapshot.get("response_received_at"),max_age_seconds=15)
-    if not check["quote_valid"]:
-        raise ValueError("FINAL_EXIT_FYERS_QUOTE_INVALID_OR_STALE")
-    if Decimal(str(quote_snapshot.get("bid")))!=bid_d or Decimal(str(quote_snapshot.get("ask")))!=ask_d:
+    from services.market_data import validate_executable_exit_quote
+    check=validate_executable_exit_quote(
+        quote_snapshot, symbol=position["symbol"], side=position["side"],
+        quantity=int(position["quantity"]), require_depth=True, max_age_seconds=15,
+    )
+    if quote_snapshot.get("source")!="FYERS" or not check["valid"]:
+        raise ValueError("FINAL_EXIT_FYERS_EXECUTABLE_BOOK_INVALID:" + ",".join(check["reasons"]))
+    if check["bid"]!=bid_d or check["ask"]!=ask_d:
         raise ValueError("FINAL_EXIT_QUOTE_CHANGED_BEFORE_COMMIT")
-    if not (quote_snapshot.get("depth_valid") is True and quote_snapshot.get("depth_source")=="FYERS_DEPTH"):
-        raise ValueError("FINAL_EXIT_VERIFIED_FYERS_DEPTH_REQUIRED")
-    exit_top=quote_snapshot.get("bid_top_qty") if position["side"]=="LONG" else quote_snapshot.get("ask_top_qty")
-    if not isinstance(exit_top,int) or isinstance(exit_top,bool) or exit_top<int(position["quantity"]):
-        raise ValueError("FINAL_EXIT_TOP_OF_BOOK_DEPTH_INSUFFICIENT")
     exit_price=bid_d if position["side"]=="LONG" else ask_d
     if position["tick_size"] and exit_price%Decimal(position["tick_size"])!=0:
         raise ValueError("FINAL_EXIT_PRICE_NOT_TICK_ALIGNED")
