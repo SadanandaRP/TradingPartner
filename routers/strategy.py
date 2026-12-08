@@ -353,8 +353,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     performance["market_context_seconds"]=round(time.monotonic()-market_context_started,3)
     daily_history_started=time.monotonic()
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[];symbol_skip_reasons={}
+    breadth_missing_symbols=[]
     daily_history_failures=[]
-    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_replay_checked":0,"decision_replay_failed":0}
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0}
     validation_failures=[]
     indicator_quality={}
     # Fetch independent daily series concurrently. The shared FYERS limiter and
@@ -407,7 +408,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 if live_price>previous_close:breadth_up+=1
                 elif live_price<previous_close:breadth_down+=1
             else:
-                symbol_skip_reasons[symbol]="FRESH_WEBSOCKET_LTP_BREADTH_UNAVAILABLE"
+                breadth_missing_symbols.append(symbol)
                 daily_history_failures.append(f"{symbol}: no fresh positive WebSocket LTP breadth observation")
         except (MarketDataUnavailable,ValueError,TypeError,ZeroDivisionError) as exc:
             symbol_skip_reasons[symbol]=type(exc).__name__+": "+str(exc)[:140]
@@ -472,6 +473,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             precheck,reason=_daily_candidate_prefilter(symbol,daily,index_completed,vix_value)
         if reason:
             symbol_skip_reasons[symbol]=reason
+            if reason in {"RELATIVE_STRENGTH_HISTORY_UNAVAILABLE","SECTOR_CLASSIFICATION_MISSING"}:
+                validation_counts["daily_prefilter_data_failed"]+=1
+                validation_failures.append({"symbol":symbol,"stage":"DAILY_PREFILTER","details":[{"reason":reason}]})
             continue
         daily_precheck[symbol]=precheck
         daily_items.append((symbol,daily))
@@ -566,13 +570,21 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 research_quote,quote_issue=_research_quote_context(quote,m5)
                 if research_quote is None:
                     symbol_skip_reasons[symbol]=quote_issue
+                    if quote_issue in {"NO_CURRENT_SESSION_COMPLETED_CANDLE_FOR_RESEARCH",
+                                       "POSITIVE_RESEARCH_PRICE_OR_SESSION_OPEN_UNAVAILABLE",
+                                       "INVALID_RESEARCH_PRICE_OPEN_OR_SPREAD"}:
+                        validation_counts["research_quote_unavailable"]+=1
+                        validation_failures.append({"symbol":symbol,"stage":"RESEARCH_QUOTE","details":[{"reason":quote_issue}]})
                     continue
                 # Aggregate 15m bars once; independent validation reuses this exact
                 # immutable series rather than repeating the same candle work.
                 m15=_completed(aggregate_15m(m5),15,now)
                 tod_rvol=time_of_day_relative_volume(m5,lookback=20)
                 if tod_rvol is None:
-                    symbol_skip_reasons[symbol]="TIME_OF_DAY_RVOL_UNAVAILABLE_OR_INCOMPLETE_SESSION_PREFIX"
+                    reason="TIME_OF_DAY_RVOL_UNAVAILABLE_OR_INCOMPLETE_SESSION_PREFIX"
+                    symbol_skip_reasons[symbol]=reason
+                    validation_counts["rvol_unavailable"]+=1
+                    validation_failures.append({"symbol":symbol,"stage":"TIME_OF_DAY_RVOL","details":[{"reason":reason}]})
                     continue
                 precheck=daily_precheck[symbol]
                 adr_abs,adr_pct,obstacles=precheck["adr_abs"],precheck["adr_pct"],list(precheck["obstacles"])
@@ -793,7 +805,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if validation_counts["indicator_not_checked"]:
         validation_failures.append({"stage":"INDICATOR_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_INDICATORS_VERIFIED","ranked":len(ranked),"checked":validation_counts["indicator_checked"]}]})
     validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_replay_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_replay_failed"]+validation_counts["decision_replay_not_checked"]+validation_counts["indicator_not_checked"]+(1 if coverage_degraded else 0)
+    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_replay_failed"]+validation_counts["decision_replay_not_checked"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+(1 if coverage_degraded else 0)
     coverage_complete=(not coverage_degraded
         and validation_counts["daily_checked"]==len(requested)
         and validation_counts["intraday_checked"]==len(daily_items)
@@ -885,6 +897,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "universe_requested":len(requested),"universe_ranked":len(ranked),
       "scan_coverage":{"requested":len(requested),"daily_valid":len(daily_by_symbol),"daily_validated":validation_counts["daily_checked"],
         "fresh_breadth":breadth_observations,"breadth_required":20,
+        "breadth_missing_symbols":breadth_missing_symbols,
         "breadth_status":"READY" if not coverage_degraded else "DEGRADED",
         "current_session_index_15m_available":bool(current_session_15m),
         "intraday_checked":validation_counts["intraday_checked"],
