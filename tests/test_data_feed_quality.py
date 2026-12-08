@@ -43,9 +43,12 @@ def _socket_state(**overrides):
 
 
 def test_data_feed_quality_reports_quote_trade_and_candle_coverage_without_entry_authority():
-    result = api._build_data_feed_quality(_socket_state(), now_epoch=1000)
+    result = api._build_data_feed_quality(_socket_state(), now_epoch=1000, expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"])
 
-    assert result["status"] == "PARTIAL"
+    assert result["status"] == "DEGRADED"
+    assert result["scanner_feed_status"] == "DEGRADED"
+    assert result["scanner_missing_5m_symbols"] == ["NSE:HDFCBANK-EQ"]
+    assert result["scanner_missing_15m_symbols"] == ["NSE:HDFCBANK-EQ"]
     assert result["fresh_quote_symbols"] == 1
     assert result["fresh_last_trade_symbols"] == 1
     assert result["quote_coverage_pct"] == 50.0
@@ -61,10 +64,22 @@ def test_data_feed_quality_reports_quote_trade_and_candle_coverage_without_entry
 
 def test_data_feed_quality_marks_healthy_only_when_transport_and_coverage_are_healthy():
     state = _socket_state()
-    state["symbol_health"]["NSE:HDFCBANK-EQ"]["quote_fresh"] = True
-    result = api._build_data_feed_quality(state, now_epoch=1000)
+    hdfc = state["symbol_health"]["NSE:HDFCBANK-EQ"]
+    hdfc["quote_fresh"] = True
+    hdfc["quote_age_seconds"] = 1.0
+    hdfc["candles"] = {
+        "5m": {"candles": 2, "completed_candles": 1, "latest_completed_age_seconds": 30},
+        "15m": {"candles": 2, "completed_candles": 1, "latest_completed_age_seconds": 90},
+    }
+    result = api._build_data_feed_quality(
+        state, now_epoch=1000,
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
+    )
 
     assert result["status"] == "HEALTHY"
+    assert result["scanner_feed_status"] == "VALID"
+    assert result["scanner_missing_5m_symbols"] == []
+    assert result["scanner_missing_15m_symbols"] == []
     assert result["quote_coverage_pct"] == 100.0
 
 
@@ -92,6 +107,7 @@ def test_data_feed_quality_endpoint_uses_socket_snapshot_only(monkeypatch):
 
     result = api.data_feed_quality()
 
-    assert result["status"] == "PARTIAL"
+    assert result["status"] == "DEGRADED"
+    assert result["scanner_feed_status"] == "DEGRADED"
     assert result["rest_requests_made"] == 0
     assert result["live_orders_enabled"] is False
