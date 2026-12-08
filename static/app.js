@@ -836,8 +836,13 @@ function renderHistorical(payload){
  set('historical-pnl',money(net));set('historical-drawdown',pct(bt.max_drawdown_pct));
  set('historical-journal',result.journal_persisted?'JOURNAL PERSISTED':'JOURNAL NOT CONFIRMED');
  const outcome=$('historical-outcomes');
- if(outcome){const rows=[
+ if(outcome){const excursion=bt.excursion_summary||{},bucketLabels={'BELOW_MINUS_1R':'< -1R','MINUS_1_TO_0R':'-1 to 0R','0_TO_1R':'0 to 1R','1_TO_2R':'1 to 2R','2_TO_3R':'2 to 3R','3_TO_5R':'3 to 5R','5R_PLUS':'5R+'};
+ const bucketText=Object.entries(excursion.time_in_r_buckets_seconds||{}).map(([k,v])=>(bucketLabels[k]||k)+' '+Math.round(Number(v)/60)+'m').join(' · ')||'—';
+ const rows=[
   ['Starting equity',money(bt.starting_equity)],['Ending equity',money(bt.ending_equity)],
+  ['Average MFE / MAE',String(excursion.average_mfe_r??'—')+'R / '+String(excursion.average_mae_r??'—')+'R'],
+  ['Average realised R / giveback',String(excursion.average_realised_r??'—')+'R / '+String(excursion.average_profit_given_back_r??'—')+'R'],
+  ['Time in R ranges',bucketText],
   ['Win rate',pct(bt.win_rate_pct)],['Profit factor',String(bt.profit_factor??'—')],
   ['Expectancy / trade',money(bt.expectancy_net_per_trade)],['Expectancy (R)',String(bt.expectancy_r??'—')],
   ['Average win / loss',money(bt.average_win_net)+' / '+money(bt.average_loss_net)],
