@@ -623,8 +623,14 @@ function renderDataFeedQuality(payload){
  set('datafeed-last-message',formatAge(p.last_message_age_seconds));
  set('datafeed-fresh-quotes',String(p.fresh_quote_symbols??0)+' / '+String(p.symbols_expected??0));
  set('datafeed-quote-coverage',compact(p.quote_coverage_pct)+'% of expected symbols');
- set('datafeed-fresh-trades',String(p.fresh_last_trade_symbols??0)+' / '+String(p.symbols_expected??0));
- set('datafeed-trade-coverage',compact(p.last_trade_coverage_pct)+'% of expected symbols');
+ const equityFresh=Number(p.equity_fresh_last_trade_symbols??0);
+ const equityExpected=Number(p.equity_expected_trade_symbols??0);
+ const indexFresh=Number(p.index_fresh_last_trade_symbols??0);
+ const indexExpected=Number(p.index_expected_trade_symbols??0);
+ set('datafeed-fresh-trades',equityFresh+' / '+equityExpected);
+ set('datafeed-trade-coverage',
+  'Equities · ≤ 15s | Index timestamps: '+indexFresh+' / '+indexExpected+' (diagnostic only)'
+  +' | Overall: '+String(p.fresh_last_trade_symbols??0)+' / '+String(p.symbols_expected??0));
  set('datafeed-1m-symbols',String(p.local_1m_completed_symbols??0)+' completed / '+String(p.local_1m_candle_symbols??0)+' observed');
  set('datafeed-5m-symbols',String(p.local_5m_completed_symbols??0)+' completed / '+String(p.local_5m_candle_symbols??0)+' observed');
  set('datafeed-reason',p.reason||'No feed-quality explanation returned.');
