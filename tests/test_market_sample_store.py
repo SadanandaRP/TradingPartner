@@ -18,8 +18,8 @@ def test_history_sample_is_written_once_for_identical_candles(tmp_path, monkeypa
         requested_days=23, observed_at=observed,
     )
     second = store.capture_history_sample(
-        "NSE:RELIANCE-EQ", "5", candles, source="FYERS_REST",
-        requested_days=23, observed_at=observed,
+        "NSE:RELIANCE-EQ", "5", candles, source="VALIDATED_CACHE",
+        requested_days=16, observed_at=observed,
     )
 
     assert first["stored"] is True
