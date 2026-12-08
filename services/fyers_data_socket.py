@@ -41,7 +41,7 @@ def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
     now = time.time()
     with _LOCK:
         if message_type:
-            key = str(message_type)
+            key = str(message_type) if message_type in ("sf", "if", "dp") else "OTHER"
             _candle_trace["messages_by_type"][key] = int(_candle_trace["messages_by_type"].get(key, 0)) + 1
         if event == "accepted":
             _candle_trace["accepted_ticks"] += 1
@@ -50,7 +50,8 @@ def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
             reason = reason or "UNSPECIFIED"
             counts = _candle_trace["rejections_by_reason"]
             counts[reason] = int(counts.get(reason, 0)) + 1
-        row = _candle_trace["symbols"].setdefault(str(symbol or "UNKNOWN"), {})
+        symbol_key = symbol if isinstance(symbol, str) and symbol in _SYMBOLS else "UNKNOWN"
+        row = _candle_trace["symbols"].setdefault(symbol_key, {})
         row.update({
             "last_event": event, "last_reason": reason,
             "last_event_at": now, "last_exchange_timestamp": stamp,
