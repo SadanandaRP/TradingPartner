@@ -115,7 +115,7 @@ function renderOverviewCommandCenter(){
  set('overview-app-detail',first(h,['message','detail'],'Application health endpoint'));
  setStatus('overview-fyers-status',fyersLabel,fyersConnected?'good':'bad');
  set('overview-fyers-detail',first(f,['data_access'],'READ-ONLY FEED')+' · Live orders '+(f.live_orders_enabled?'enabled':'disabled'));
- const feedGood=['VALID','HEALTHY'].includes(feedStatus);
+ const feedGood=['VALID','HEALTHY','READY'].includes(feedStatus);
  setStatus('overview-feed-status',feedLabel,feedGood?'good':feedStatus.includes('WAITING')?'warn':'bad');
  set('overview-feed-detail',(feed.fresh_check_status||'Fresh check not started').toString().replaceAll('_',' ')+' · '+String(feed.fresh_check_quotes??feed.fresh_quote_symbols??0)+' / '+String(feed.fresh_check_expected_symbols??feed.symbols_expected??'—')+' fresh');
  setStatus('overview-scanner-status',scannerLabel,scannerReady?'good':/SCANNING|RUNNING/.test(scannerStatus)?'warn':'bad');
