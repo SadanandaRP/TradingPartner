@@ -258,7 +258,7 @@ def test_stale_socket_session_uses_short_fresh_provider_tail(monkeypatch):
 
     now = datetime(2026, 12, 8, 9, 47, tzinfo=IST)
     old_day = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
-    fresh_today = int(datetime(2026, 12, 8, 9, 35, tzinfo=IST).timestamp())
+    fresh_today = int(datetime(2026, 12, 8, 9, 40, tzinfo=IST).timestamp())
     historical = {"timestamp": old_day, "open": "100", "high": "102",
                   "low": "99", "close": "101", "volume": "1000"}
     fresh = {"timestamp": fresh_today, "open": "101", "high": "103",
@@ -328,7 +328,7 @@ def test_stale_socket_refresh_preserves_cached_current_session_opening_prefix(mo
     from datetime import datetime
     import services.fyers_data_socket as socket
 
-    now = datetime(2026, 12, 8, 9, 42, tzinfo=IST)
+    now = datetime(2026, 12, 8, 9, 47, tzinfo=IST)
     def stamp(hour, minute):
         return int(datetime(2026, 12, 8, hour, minute, tzinfo=IST).timestamp())
 
