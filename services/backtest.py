@@ -329,7 +329,18 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
     }
     ending_unrealized = unrealized_net_pnl()
     ending_marked_equity = equity + ending_unrealized
-    return {"mode":"HISTORICAL_RESEARCH_ONLY","starting_equity":str(starting_equity),"ending_equity":str(equity),
+    excursion_fields=("mfe_r","mae_r","realised_r","profit_given_back_r")
+    excursion_summary={}
+    for field in excursion_fields:
+        values=[dec(trade[field]) for trade in closed if trade.get(field) is not None]
+        excursion_summary["average_"+field]=str(sum(values,Decimal(0))/Decimal(len(values))) if values else None
+    time_bucket_totals=defaultdict(float)
+    for trade in closed:
+        for name,seconds in (trade.get("time_in_r_buckets") or {}).items():
+            time_bucket_totals[name]+=float(seconds)
+    excursion_summary["time_in_r_buckets_seconds"]={k:round(v,3) for k,v in sorted(time_bucket_totals.items())}
+    excursion_summary["measured_trades"]=sum(1 for trade in closed if trade.get("realised_r") is not None)
+    return {"mode":"HISTORICAL_RESEARCH_ONLY","excursion_summary":excursion_summary,"starting_equity":str(starting_equity),"ending_equity":str(equity),
       "ending_equity_mark_to_market":str(ending_marked_equity),
       "ending_unrealized_net_pnl":str(ending_unrealized),
       "closed_trades":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),
