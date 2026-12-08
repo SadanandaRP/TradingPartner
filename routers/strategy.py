@@ -211,8 +211,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         vix5=[]
     # A daily VIX close can support conservative research filters, but never
     # substitutes for fresh intraday context when authorizing an entry.
-    vix_daily_raw=fetch_history("NSE:INDIAVIX-INDEX","D",35,budget_wait_seconds=1.5)
-    vix_daily=[x for x in vix_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
+    vix_daily=[]
+    if not vix_intraday_fresh:
+        try:
+            vix_daily_raw=fetch_history("NSE:INDIAVIX-INDEX","D",35,budget_wait_seconds=1.5)
+            vix_daily=[x for x in vix_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
+        except (MarketDataUnavailable,ValueError,TypeError) as exc:
+            return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE",
+                "detail":"India VIX intraday and daily context unavailable: "+str(exc)[:160],
+                "entry_authorized":False,"signals":[]}
     if not vix_intraday_fresh and (not vix_daily or epoch_ist_date(vix_daily[-1]["timestamp"])!=expected_previous_session):
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE",
             "detail":"No fresh completed India VIX 5m candle or validated previous-session daily close is available.",
@@ -224,8 +231,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     quotes=fetch_live_quotes_with_depth(requested)
     quote_map={q["symbol"]:q for q in quotes}
     progress("INDEX_DAILY", "Loading previous-session NIFTY daily context.")
-    index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35,budget_wait_seconds=1.5)
-    index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
+    try:
+        index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35,budget_wait_seconds=1.5)
+        index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
+    except (MarketDataUnavailable,ValueError,TypeError) as exc:
+        return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE",
+            "detail":"NIFTY daily context unavailable: "+str(exc)[:160],"entry_authorized":False,"signals":[]}
     if not index_daily or epoch_ist_date(index_daily[-1]["timestamp"])!=expected_previous_session:
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE",
             "detail":"STALE_OR_MISSING_INDEX_DAILY_CANDLE","entry_authorized":False,"signals":[]}
