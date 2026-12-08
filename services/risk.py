@@ -179,7 +179,8 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
     day_start_equity=max(Decimal("0"),eq-daily["realized_net_pnl"])
     daily_cap=day_start_equity*DAILY_LOSS_LIMIT_PCT/100
     if daily['losing_trades']>=MAX_DAILY_LOSSES:reasons.append("THREE_LOSSES_DAILY_HALT")
-    if daily["realized_net_pnl"]<=-daily_cap:reasons.append("DAILY_LOSS_LIMIT")
+    if (daily["realized_net_pnl"]+daily["unrealized_net_pnl"])<=-daily_cap:
+        reasons.append("DAILY_LOSS_LIMIT")
     try:
         with connect() as db:
             frozen=entries_blocked(db)
