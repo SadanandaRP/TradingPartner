@@ -27,16 +27,22 @@ def executable_net_peak_r(side,entry,mark,one_r,quantity):
 def _close_with_verified_depth(position,quote,reason):
     from services.market_data import attach_market_depth,fetch_live_depth
     symbol=position["symbol"]
-    if quote.get("depth_valid") is True and quote.get("depth_source") == "FYERS_DEPTH":
+    from services.market_data import validate_executable_exit_quote
+    current = validate_executable_exit_quote(
+        quote, symbol=symbol, side=position["side"],
+        quantity=int(position["quantity"]), require_depth=True,
+    )
+    if current["valid"]:
         snapshot = quote
     else:
         depth=fetch_live_depth(symbol)
         snapshot=attach_market_depth(quote,depth)
-    if not snapshot.get("depth_valid"):
-        raise ValueError("EXIT_MATCHED_FYERS_DEPTH_UNAVAILABLE")
-    top=snapshot.get("bid_top_qty") if position["side"]=="LONG" else snapshot.get("ask_top_qty")
-    if not isinstance(top,int) or isinstance(top,bool) or top<int(position["quantity"]):
-        raise ValueError("EXIT_TOP_OF_BOOK_DEPTH_INSUFFICIENT")
+    verified = validate_executable_exit_quote(
+        snapshot, symbol=symbol, side=position["side"],
+        quantity=int(position["quantity"]), require_depth=True,
+    )
+    if not verified["valid"]:
+        raise ValueError("EXIT_MATCHED_FYERS_DEPTH_UNAVAILABLE:" + ",".join(verified["reasons"]))
     return close_position(position["position_id"],str(snapshot["bid"]),str(snapshot["ask"]),
         reason=reason,quote_snapshot=snapshot)
 
@@ -53,18 +59,14 @@ def manage_strategy_positions(quotes_by_symbol):
                 "reason":"FYERS_QUOTE_MISSING"})
             continue
         try:
-            from services.market_data import validate_quote, canonical_symbol
-            if q.get("fyers_symbol") != canonical_symbol(p["symbol"]):
-                raise ValueError("POSITION_QUOTE_SYMBOL_MISMATCH")
-            check=validate_quote(
-                bid=q.get("bid"), ask=q.get("ask"), ltp=q.get("ltp"),
-                volume=q.get("volume"), timestamp=q.get("last_trade_timestamp", q.get("timestamp")),
-                received_at=q.get("response_received_at", q.get("received_at")),
+            from services.market_data import validate_executable_exit_quote
+            check=validate_executable_exit_quote(
+                q, symbol=p["symbol"], side=p["side"],
+                quantity=int(p["quantity"]), require_depth=False,
                 max_age_seconds=15,
             )
-            if not check.get("quote_valid"):
-                raise ValueError("POSITION_QUOTE_STALE_OR_INVALID")
-            q={**q,"quote_valid":True,"last_trade_age_seconds":check.get("last_trade_age_seconds")}
+            if not check["valid"]:
+                raise ValueError("POSITION_EXIT_BOOK_STALE_OR_INVALID:" + ",".join(check["reasons"]))
         except (ValueError,KeyError,TypeError) as exc:
             actions.append({"position_id":p["position_id"],"action":"EXIT_DATA_UNAVAILABLE",
                 "reason":"FRESH_FYERS_SOCKET_OR_DEPTH_QUOTE_REQUIRED","detail":str(exc)[:160]})
