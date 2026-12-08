@@ -13,6 +13,7 @@ from pathlib import Path
 import threading
 
 _LOCK = threading.RLock()
+_SEEN_IDS = {}
 _DEFAULT_ROOT = Path("data") / "market_samples"
 
 
@@ -76,24 +77,26 @@ def _write_sample(kind: str, payload: dict, *, observed_at=None) -> dict:
     try:
         with _LOCK:
             path.parent.mkdir(parents=True, exist_ok=True)
-            existing_ids = set()
-            if path.exists():
-                with path.open("r", encoding="utf-8") as stream:
-                    for line in stream:
-                        try:
-                            existing_ids.add(json.loads(line).get("sample_id"))
-                        except (json.JSONDecodeError, AttributeError):
-                            # Preserve malformed prior evidence; never rewrite it.
-                            continue
+            existing_ids = _SEEN_IDS.get(path)
+            if existing_ids is None:
+                existing_ids = set()
+                if path.exists():
+                    with path.open("r", encoding="utf-8") as stream:
+                        for line in stream:
+                            try:
+                                existing_ids.add(json.loads(line).get("sample_id"))
+                            except (json.JSONDecodeError, AttributeError):
+                                # Preserve malformed prior evidence; never rewrite it.
+                                continue
+                _SEEN_IDS[path] = existing_ids
             if sample_id in existing_ids:
                 return {"stored": False, "duplicate": True, "sample_id": sample_id, "path": str(path)}
-            # O_APPEND keeps each record append-only; the process lock prevents
-            # duplicate writes from the scanner's concurrent history workers.
-            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            try:
-                os.write(descriptor, encoded)
-            finally:
-                os.close(descriptor)
+            # Append one complete record; the process lock prevents duplicate
+            # writes from concurrent scanner history workers.
+            with path.open("ab") as stream:
+                stream.write(encoded)
+                stream.flush()
+            existing_ids.add(sample_id)
         return {"stored": True, "duplicate": False, "sample_id": sample_id, "path": str(path)}
     except OSError as exc:
         return {"stored": False, "duplicate": False, "sample_id": sample_id,
