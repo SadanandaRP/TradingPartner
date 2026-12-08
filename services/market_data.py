@@ -275,6 +275,8 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     request_started_at = datetime.now(timezone.utc).timestamp()
     request_started_monotonic = time.monotonic()
     try:
+        from services.fyers_rest_telemetry import record_request
+        record_request("quotes")
         response = client.quotes({"symbols": ",".join(requested)})
     except Exception as exc:
         record_fyers_rate_limit({"message": str(exc)})
@@ -376,6 +378,8 @@ def _fetch_live_depth_uncached(symbol: str) -> dict:
     started=time.monotonic()
     received_at=datetime.now(timezone.utc).timestamp()
     try:
+        from services.fyers_rest_telemetry import record_request
+        record_request("depth")
         response=client.depth(data={"symbol":requested,"ohlcv_flag":"1"})
     except Exception as exc:
         record_fyers_rate_limit({"message": str(exc)})
