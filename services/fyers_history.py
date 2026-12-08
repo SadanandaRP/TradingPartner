@@ -313,13 +313,27 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             )
         except MarketDataUnavailable:
             tail = []
-        provider_session = [
+        fresh_provider_session = [
             row for row in tail
             if epoch_ist_date(row["timestamp"]) == local_date
             and 0 <= moment.timestamp() - (row["timestamp"] + minutes * 60) <= max_age
         ]
-        if provider_session:
-            merged = historical + provider_session
+        if fresh_provider_session:
+            # Preserve the completed opening prefix from the original provider
+            # history while refreshing the live tail. Returning only the small
+            # two-day tail here used to discard older same-day candles (for
+            # example 09:15–09:30) whenever the socket was absent or stale.
+            cached_provider_session = [
+                row for row in cached_history
+                if epoch_ist_date(row["timestamp"]) == local_date
+                and row["timestamp"] + minutes * 60 <= moment.timestamp()
+            ]
+            session_by_timestamp = {
+                row["timestamp"]: dict(row) for row in cached_provider_session
+            }
+            for row in fresh_provider_session:
+                session_by_timestamp[row["timestamp"]] = dict(row)
+            merged = historical + list(session_by_timestamp.values())
             merged.sort(key=lambda row: row["timestamp"])
             unique = {row["timestamp"]: row for row in merged}
             return sorted(unique.values(), key=lambda row: row["timestamp"])
