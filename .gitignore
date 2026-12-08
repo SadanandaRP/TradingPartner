@@ -9,3 +9,6 @@ data/*.sqlite*
 data/*.jsonl
 data/*.enc
 .pytest_cache/
+
+# Local-only point-in-time market samples (FYERS data; do not commit)
+data/market_samples/
