@@ -95,14 +95,14 @@ def test_intraday_history_waits_for_shared_rest_slot(monkeypatch):
 
 def test_strategy_history_uses_quota_aware_wait(monkeypatch):
     calls = []
+    now = datetime(2026, 12, 8, 10, 0, tzinfo=IST)
+    fresh = {"timestamp": int(datetime(2026, 12, 8, 9, 55, tzinfo=IST).timestamp()),
+             "open": "100", "high": "102", "low": "99", "close": "101", "volume": "1000"}
     monkeypatch.setattr(history, "fetch_history",
-                        lambda *args, **kwargs: calls.append(kwargs) or [])
-    import services.fyers_data_socket as socket
-    monkeypatch.setattr(socket, "snapshot", lambda: {
-        "connected": False, "recovery_required": False, "reconnect_gap_detected": False
-    })
-    history.fetch_strategy_history("NSE:NIFTY50-INDEX", "5", 20)
-    assert calls == [{"use_cache": True, "budget_wait_seconds": 1.5, "cache_ttl_seconds": 45.0}]
+                        lambda *args, **kwargs: calls.append(kwargs) or [fresh])
+    history.fetch_strategy_history("NSE:NIFTY50-INDEX", "5", 20, now=now)
+    assert calls == [{"use_cache": True, "budget_wait_seconds": 1.5,
+                      "cache_ttl_seconds": 45.0}]
 
 
 def test_index_intraday_history_cache_expires_quickly_but_equity_cache_is_session_long(monkeypatch):
@@ -165,16 +165,31 @@ def test_daily_disk_cache_rejects_corrupt_or_wrong_session_file(monkeypatch, tmp
 
 def test_strategy_history_uses_short_wait_for_intraday_and_long_wait_for_daily(monkeypatch):
     calls = []
-    monkeypatch.setattr(history, "fetch_history",
-                        lambda *args, **kwargs: calls.append(kwargs) or [])
+    now = datetime(2026, 12, 8, 10, 0, tzinfo=IST)
+
+    def fake_fetch(symbol, resolution, days, **kwargs):
+        calls.append(kwargs)
+        if resolution == "5":
+            stamp = int(datetime(2026, 12, 8, 9, 55, tzinfo=IST).timestamp())
+            return [{"timestamp": stamp, "open": "100", "high": "102",
+                     "low": "99", "close": "101", "volume": "1000"}]
+        if resolution == "15":
+            stamp = int(datetime(2026, 12, 8, 9, 45, tzinfo=IST).timestamp())
+            return [{"timestamp": stamp, "open": "100", "high": "102",
+                     "low": "99", "close": "101", "volume": "1000"}]
+        return []
+
+    monkeypatch.setattr(history, "fetch_history", fake_fetch)
     import services.fyers_data_socket as socket
     monkeypatch.setattr(socket, "snapshot", lambda: {
         "connected": False, "recovery_required": False, "reconnect_gap_detected": False
     })
-    history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 20)
-    history.fetch_strategy_history("NSE:RELIANCE-EQ", "15", 30)
-    history.fetch_strategy_history("NSE:RELIANCE-EQ", "D", 35)
-    assert [call["budget_wait_seconds"] for call in calls] == [1.5, 1.5, 1.5, 1.5, 1.5]
+    history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 20, now=now)
+    history.fetch_strategy_history("NSE:RELIANCE-EQ", "15", 30, now=now)
+    history.fetch_strategy_history("NSE:RELIANCE-EQ", "D", 35, now=now)
+    assert len(calls) == 5
+    assert [call["budget_wait_seconds"] for call in calls] == [1.5] * 5
+    assert all(call["end_date"] == now.date() for call in calls[:4])
 
 
 def test_strategy_history_uses_latest_completed_5m_socket_bar_through_scanner_freshness_window(monkeypatch):
