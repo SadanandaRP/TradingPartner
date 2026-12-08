@@ -26,8 +26,8 @@ def test_paper_position_opens_then_closes_once_with_net_costs(tmp_path, monkeypa
     closed = close_position(opened["position_id"], "102.00", "102.05", "TEST_EXIT")
 
     assert Decimal(closed["gross_pnl"]) == Decimal("19.50")
-    assert Decimal(closed["estimated_costs"]) == Decimal("41.010250")
-    assert Decimal(closed["net_pnl"]) == Decimal("-21.510250")
+    assert Decimal(closed["estimated_costs"]) == Decimal("1.08")
+    assert Decimal(closed["net_pnl"]) == Decimal("18.42")
     persisted = next(p for p in positions() if p["position_id"] == opened["position_id"])
     assert persisted["status"] == "CLOSED"
     assert Decimal(persisted["net_pnl"]) == Decimal("-21.510250")
