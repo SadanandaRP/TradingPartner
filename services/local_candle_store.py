@@ -13,14 +13,11 @@ from pathlib import Path
 import sqlite3
 import threading
 from zoneinfo import ZoneInfo
+from core.database import ClosingSQLiteConnection
 
 _IST = ZoneInfo("Asia/Kolkata")
 _LOCK = threading.RLock()
 _DEFAULT_PATH = Path("data") / "local_socket_candles.sqlite3"
-_FIELDS = ("timestamp", "open", "high", "low", "close", "volume", "ticks",
-           "volume_baseline_valid", "volume_integrity_invalidated",
-           "contiguous_from_previous", "volume_source", "timestamp_source")
-
 
 def _path() -> Path:
     configured = os.getenv("TRADINGPARTNER_CANDLE_DB", "").strip()
@@ -30,7 +27,7 @@ def _path() -> Path:
 def _connect():
     path = _path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(str(path), timeout=2.0)
+    connection = sqlite3.connect(str(path), timeout=2.0, factory=ClosingSQLiteConnection)
     connection.execute("""
         CREATE TABLE IF NOT EXISTS socket_candles (
             symbol TEXT NOT NULL, minutes INTEGER NOT NULL, timestamp INTEGER NOT NULL,
@@ -106,6 +103,8 @@ def load_session_candles(*, now_epoch: float | None = None) -> dict:
     now = datetime.now(timezone.utc).timestamp() if now_epoch is None else float(now_epoch)
     today = datetime.fromtimestamp(now, timezone.utc).astimezone(_IST).date().isoformat()
     restored = {}
+    from services.market_data import WATCHLIST
+    allowed_symbols = set(WATCHLIST.values()) | {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}
     try:
         with _LOCK, _connect() as connection:
             rows = connection.execute("""
@@ -118,8 +117,7 @@ def load_session_candles(*, now_epoch: float | None = None) -> dict:
         for row in rows:
             symbol, minutes, stamp, op, high, low, close, volume, ticks, baseline, invalidated, contiguous, volume_source, timestamp_source = row
             local = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST)
-            if (symbol not in __import__("services.market_data", fromlist=["WATCHLIST"]).WATCHLIST.values()
-                    and symbol not in ("NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX")):
+            if symbol not in allowed_symbols:
                 continue
             if minutes not in (1, 5, 15) or stamp + minutes * 60 > now or local.date().isoformat() != today:
                 continue
