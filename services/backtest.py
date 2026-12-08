@@ -13,7 +13,11 @@ ENTRY_WINDOWS=((datetime.strptime("09:45","%H:%M").time(),datetime.strptime("11:
                (datetime.strptime("13:30","%H:%M").time(),datetime.strptime("14:45","%H:%M").time()))
 EOD_CUTOFF=datetime.strptime("15:12","%H:%M").time()
 
-def _round_trip_cost(entry, exit_price, qty, side, fixed=Decimal("0"), slippage=Decimal("0")):\n    charge = calculate_equity_intraday_charges(entry_price=entry, exit_price=exit_price, quantity=int(qty), side=side)\n    return Decimal(charge["total_charges"]) + fixed + slippage * Decimal(qty), charge\n\ndef simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAPITAL),
+def _round_trip_cost(entry, exit_price, qty, side, fixed=Decimal("0"), slippage=Decimal("0")):
+    charge = calculate_equity_intraday_charges(entry_price=entry, exit_price=exit_price, quantity=int(qty), side=side)
+    return Decimal(charge["total_charges"]) + fixed + slippage * Decimal(qty), charge
+
+def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAPITAL),
                     risk_pct=str(RISK_PER_TRADE_PCT), max_slots=MAX_OPEN_POSITIONS,
                     max_daily_losses=MAX_DAILY_LOSSES,
                     daily_loss_limit_pct=str(DAILY_LOSS_LIMIT_PCT),fee_rate=None,fixed_cost="0",
@@ -177,7 +181,8 @@ def _round_trip_cost(entry, exit_price, qty, side, fixed=Decimal("0"), slippage=
                        maximum_stop_distance_pct=str(MAX_STOP_DISTANCE_PCT))
                 continue
             risk_budget=equity*risk_fraction
-            stop_cost_per_share=_round_trip_cost(entry,stop,1,side,fixed,slippage)[0]\n            cost_inclusive_per_share=abs(entry-stop)+stop_cost_per_share
+            stop_cost_per_share=_round_trip_cost(entry,stop,1,side,fixed,slippage)[0]
+            cost_inclusive_per_share=abs(entry-stop)+stop_cost_per_share
             available_risk=risk_budget-fixed
             if available_risk<=0 or cost_inclusive_per_share<=0:
                 reject(signal,"FIXED_COST_EXCEEDS_RISK_BUDGET",execution_timestamp=ts,
