@@ -1,7 +1,7 @@
 from decimal import Decimal
 from core.database import connect
 
-STARTING_CAPITAL = Decimal("5000.00")
+STARTING_CAPITAL = Decimal("100000.00")
 
 
 def is_test_or_demo_trade(trade):
