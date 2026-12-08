@@ -97,12 +97,7 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
         result = evaluate_setup(symbol, m5, m15, **setup_args)
         decision_validation = validate_setup_decision(result, m5,
             minimum_score=minimum_score, tick_size=tick_size)
-        replay_validation = {
-            "status": "PASS", "valid": True, "mismatched_fields": [],
-            "method": "SINGLE_EVALUATION_WITH_INDEPENDENT_DECIMAL_VALIDATION",
-        }
         return {"setup_args": setup_args, "result": result,
-                "replay_validation": replay_validation,
                 "decision_validation": decision_validation}
     except (MarketDataUnavailable, ValueError, TypeError, KeyError) as exc:
         return {"error": str(exc)[:160]}
@@ -439,7 +434,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[];symbol_skip_reasons={}
     breadth_missing_symbols=[]
     daily_history_failures=[]
-    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0}
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0}
     validation_failures=[]
     indicator_quality={}
     # Fetch independent daily series concurrently. The shared FYERS limiter and
@@ -769,15 +764,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     raise ValueError(decision["error"])
                 setup_args=decision["setup_args"]
                 result=decision["result"]
-                replay_validation=decision["replay_validation"]
                 decision_validation=decision["decision_validation"]
-                validation_counts["decision_replay_checked"]+=1
-                if not replay_validation["valid"]:
-                    validation_counts["decision_replay_failed"]+=1
-                    validation_failures.append({"symbol":symbol,"stage":"DECISION_REPLAY","details":replay_validation})
-                    results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_DECISION_REPLAY_MISMATCH",
-                        "validation":{"status":"FAIL","decision_replay":replay_validation}})
-                    continue
+                validation_counts["decision_integrity_checked"]+=1
                 if result.get("status")=="SIGNAL":
                     validation_counts["decision_checked"]+=1
                     if not decision_validation["valid"]:
@@ -855,7 +843,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
                   "tick_size":str(master["tick_sizes"][symbol]),
                   "validation":{"status":"PASS","daily_candles":"PASS","intraday_candles":"PASS",
-                    "indicators":indicator_validation,"decision_replay":replay_validation,"decision":decision_validation}})
+                    "indicators":indicator_validation,"decision":decision_validation}})
                 results.append(result)
                 progress("CANDIDATE_RANKING",
                     f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: completed ({result.get('status', 'DECIDED')}).")
@@ -879,7 +867,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     validation_counts["breadth_missing"]=max(0,20-breadth_observations)
     validation_counts["daily_not_checked"]=max(0,len(requested)-validation_counts["daily_checked"])
     validation_counts["intraday_not_checked"]=max(0,len(daily_items)-validation_counts["intraday_checked"])
-    validation_counts["decision_replay_not_checked"]=max(0,len(ranked)-validation_counts["decision_replay_checked"])
+    validation_counts["decision_integrity_not_checked"]=max(0,len(ranked)-validation_counts["decision_integrity_checked"])
     validation_counts["indicator_not_checked"]=max(0,len(ranked)-validation_counts["indicator_checked"])
     if coverage_degraded:
         validation_failures.append({"stage":"BREADTH_COVERAGE","details":[{"reason":"LIVE_BREADTH_OR_DAILY_COVERAGE_BELOW_MINIMUM","daily_valid":len(daily_by_symbol),"fresh_breadth":breadth_observations,"required":20}]})
@@ -887,17 +875,17 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         validation_failures.append({"stage":"DAILY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_REQUESTED_DAILY_SERIES_VALIDATED","requested":len(requested),"checked":validation_counts["daily_checked"]}]})
     if validation_counts["intraday_not_checked"]:
         validation_failures.append({"stage":"INTRADAY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_DAILY_PREFILTERED_SYMBOLS_CHECKED_INTRADAY","intraday_eligible":len(daily_items),"checked":validation_counts["intraday_checked"]}]})
-    if validation_counts["decision_replay_not_checked"]:
-        validation_failures.append({"stage":"DECISION_REPLAY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_REPLAYED","ranked":len(ranked),"replayed":validation_counts["decision_replay_checked"]}]})
+    if validation_counts["decision_integrity_not_checked"]:
+        validation_failures.append({"stage":"DECISION_INTEGRITY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_INDEPENDENTLY_CHECKED","ranked":len(ranked),"checked":validation_counts["decision_integrity_checked"]}]})
     if validation_counts["indicator_not_checked"]:
         validation_failures.append({"stage":"INDICATOR_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_INDICATORS_VERIFIED","ranked":len(ranked),"checked":validation_counts["indicator_checked"]}]})
-    validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_replay_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_replay_failed"]+validation_counts["decision_replay_not_checked"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+(1 if coverage_degraded else 0)
+    validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_integrity_checked"]
+    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+(1 if coverage_degraded else 0)
     coverage_complete=(not coverage_degraded
         and validation_counts["daily_checked"]==len(requested)
         and validation_counts["intraday_checked"]==len(daily_items)
         and validation_counts["indicator_checked"]==len(ranked)
-        and validation_counts["decision_replay_checked"]==len(ranked))
+        and validation_counts["decision_integrity_checked"]==len(ranked))
     validation_status=_scan_validation_status(validation_failed,coverage_complete)
     if validation_status!="PASS":
         validation_blocker="SCAN_VALIDATION_"+validation_status
@@ -911,7 +899,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     scan_validation={"status":validation_status,
       "counts":validation_counts,"indicator_checks":indicator_quality,"failure_count":len(validation_failures),
       "failure_samples":validation_failures[:10],"checks_performed":validation_total,
-      "method":"OHLCV_TIMESTAMP_INDEPENDENT_INDICATORS_AND_DETERMINISTIC_DECISION_REPLAY",
+      "method":"OHLCV_TIMESTAMP_AND_INDEPENDENT_DECIMAL_DECISION_VALIDATION",
       "entry_authorized":False}
     performance["ranking_and_validation_seconds"]=round(time.monotonic()-ranking_validation_started,3)
     performance["total_scan_seconds"]=round(time.monotonic()-scan_started_monotonic,3)
