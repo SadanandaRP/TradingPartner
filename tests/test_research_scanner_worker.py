@@ -123,3 +123,17 @@ def test_manual_research_scan_rejects_when_another_scan_owns_slot(monkeypatch):
     assert result["signals"] == []
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
+
+
+def test_symbol_scan_timing_context_records_elapsed_time_even_when_stage_exits_early():
+    from routers.strategy import _measure_symbol_stage
+
+    timings = {}
+    try:
+        with _measure_symbol_stage(timings, "RELIANCE", "candidate_evaluation"):
+            raise ValueError("synthetic early exit")
+    except ValueError:
+        pass
+
+    assert "RELIANCE" in timings
+    assert timings["RELIANCE"]["candidate_evaluation"] >= 0
