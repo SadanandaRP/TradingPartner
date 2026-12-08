@@ -14,7 +14,7 @@ NSE_EQUITY_RATE = Decimal("0.000030699") # 0.0030699% of turnover
 STT_SELL_RATE = Decimal("0.00025")       # 0.025% sell side, intraday
 STAMP_BUY_RATE = Decimal("0.00003")      # 0.003% buy side, intraday
 SEBI_RATE = Decimal("0.000001")          # Rs 10 per crore
-IPFT_RATE = Decimal("0.000001")          # Rs 10 per crore, NSE
+IPFT_RATE = Decimal("0.000000001")      # Rs 0.01 per crore, NSE
 GST_RATE = Decimal("0.18")
 
 
