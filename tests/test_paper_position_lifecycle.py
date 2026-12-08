@@ -30,7 +30,7 @@ def test_paper_position_opens_then_closes_once_with_net_costs(tmp_path, monkeypa
     assert Decimal(closed["net_pnl"]) == Decimal("18.42")
     persisted = next(p for p in positions() if p["position_id"] == opened["position_id"])
     assert persisted["status"] == "CLOSED"
-    assert Decimal(persisted["net_pnl"]) == Decimal("-21.510250")
+    assert Decimal(persisted["net_pnl"]) == Decimal("18.42")
 
 
 def test_closed_position_cannot_be_closed_a_second_time(tmp_path, monkeypatch):
