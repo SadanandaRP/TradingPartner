@@ -619,7 +619,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 symbol_skip_reasons[symbol]="INTRADAY_OR_CANDIDATE_EVALUATION_FAILED: "+str(exc)[:140]
     performance["candidate_evaluation_seconds"]=round(time.monotonic()-candidate_evaluation_started,3)
     ranking_validation_started=time.monotonic()
-    ranked=rank_candidates(candidates,sector_cap=5,limit=25)
+    ranked=rank_candidates(candidates,sector_cap=5,limit=len(requested))
     results=[]
     for candidate_index,row in enumerate(ranked,start=1):
         symbol=row["symbol"]
