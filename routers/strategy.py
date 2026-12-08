@@ -1,6 +1,7 @@
 """FYERS-only 26-equity scanner and research signal API."""
 from datetime import datetime,timezone,timedelta
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import time
 import threading
 from zoneinfo import ZoneInfo
@@ -21,6 +22,16 @@ from recovery.kill_switch import entries_blocked
 from services.scan_validation import validate_candles, verify_indicators, validate_setup_decision, verify_decision_replay
 
 router=APIRouter()
+
+@contextmanager
+def _measure_symbol_stage(timings: dict, symbol: str, stage: str):
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        stages = timings.setdefault(symbol, {})
+        stages[stage] = round(max(0.0, time.monotonic() - started), 4)
+
 
 # Cold intraday history bootstrap is paced by the shared FYERS REST limiter.
 # Bound total waiting so one scan cannot run indefinitely.
@@ -452,234 +463,237 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         intraday_history_results=list(pool.map(_intraday_history_result,daily_items))
     performance["intraday_history_fetch_seconds"]=round(time.monotonic()-intraday_history_started,3)
     candidate_evaluation_started=time.monotonic()
+    symbol_scan_timings={}
     for symbol_index,((symbol,daily),history_result) in enumerate(zip(daily_items,intraday_history_results),start=1):
-        progress("CANDIDATE_RANKING",f"Evaluating completed 5m setup data {symbol_index}/{len(daily_items)} · {symbol}.")
-        try:
-            quote=quote_map.get(symbol)
-            m5,history_error=history_result
-            if history_error is not None:
-                if history_error=="SCANNER_INTRADAY_HISTORY_BUDGET_EXHAUSTED":
-                    symbol_skip_reasons[symbol]=history_error
+        with _measure_symbol_stage(symbol_scan_timings, symbol, "candidate_evaluation"):
+            progress("CANDIDATE_RANKING",f"Evaluating completed 5m setup data {symbol_index}/{len(daily_items)} · {symbol}.")
+            try:
+                quote=quote_map.get(symbol)
+                m5,history_error=history_result
+                if history_error is not None:
+                    if history_error=="SCANNER_INTRADAY_HISTORY_BUDGET_EXHAUSTED":
+                        symbol_skip_reasons[symbol]=history_error
+                        continue
+                    raise MarketDataUnavailable("Intraday history unavailable: "+str(history_error)[:160]) from history_error
+                validation_counts["intraday_checked"]+=1
+                m5_validation=validate_candles(m5)
+                if not m5_validation["valid"]:
+                    validation_counts["intraday_failed"]+=1
+                    validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_CANDLES","details":m5_validation["errors"]})
+                    symbol_skip_reasons[symbol]="FIVE_MINUTE_CANDLE_INTEGRITY_FAILED"
                     continue
-                raise MarketDataUnavailable("Intraday history unavailable: "+str(history_error)[:160]) from history_error
-            validation_counts["intraday_checked"]+=1
-            m5_validation=validate_candles(m5)
-            if not m5_validation["valid"]:
-                validation_counts["intraday_failed"]+=1
-                validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_CANDLES","details":m5_validation["errors"]})
-                symbol_skip_reasons[symbol]="FIVE_MINUTE_CANDLE_INTEGRITY_FAILED"
-                continue
-            freshness_reference=intraday_observed_at.get(symbol,datetime.now(timezone.utc))
-            if not _bar_feed_fresh(m5,5,freshness_reference,360):
-                validation_counts["intraday_stale"]+=1
-                latest=m5[-1] if m5 else {}
-                try:
-                    latest_end=epoch_datetime(latest["timestamp"])+timedelta(minutes=5)
-                    latest_age=round((freshness_reference-latest_end).total_seconds(),2)
-                    latest_timestamp=latest.get("timestamp")
-                except (KeyError,TypeError,ValueError,OverflowError):
-                    latest_age=None
-                    latest_timestamp=latest.get("timestamp") if isinstance(latest,dict) else None
-                validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_FRESHNESS",
-                    "details":[{"reason":"COMPLETED_5M_FEED_STALE",
-                        "latest_completed_timestamp":latest_timestamp,
-                        "latest_completed_age_seconds":latest_age,
-                        "checked_at":freshness_reference.isoformat(),
-                        "maximum_age_seconds":360}]})
-                symbol_skip_reasons[symbol]="COMPLETED_5M_FEED_STALE"
-                continue
-            research_quote,quote_issue=_research_quote_context(quote,m5)
-            if research_quote is None:
-                symbol_skip_reasons[symbol]=quote_issue
-                continue
-            tod_rvol=time_of_day_relative_volume(m5,lookback=20)
-            if tod_rvol is None:
-                symbol_skip_reasons[symbol]="TIME_OF_DAY_RVOL_UNAVAILABLE_OR_INCOMPLETE_SESSION_PREFIX"
-                continue
-            adr_abs,adr_pct,obstacles=_daily_context(daily)
-            price=research_quote["price"];prev=float(daily[-1]["close"]);opening=research_quote["open"]
-            if prev<=0:
-                symbol_skip_reasons[symbol]="INVALID_PREVIOUS_CLOSE"
-                continue
-            gap=abs(opening-prev)/prev*100
-            spread=research_quote["spread_pct"]
-            avg_turnover=sum(float(x["close"])*float(x["volume"]) for x in daily[-20:])/20
-            adr_floor=1.2 if float(vix_value)<11.5 else 1.5
-            if not 150<=price<=3500:
-                symbol_skip_reasons[symbol]="PRICE_OUTSIDE_CONFIGURED_UNIVERSE_RANGE"
-                continue
-            if avg_turnover<50000000:
-                symbol_skip_reasons[symbol]="AVERAGE_DAILY_TURNOVER_BELOW_5_CRORE"
-                continue
-            if spread>.08:
-                symbol_skip_reasons[symbol]="OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
-                continue
-            if adr_pct<adr_floor:
-                symbol_skip_reasons[symbol]="AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR"
-                continue
-            if gap>max(3.5,2*adr_pct):
-                symbol_skip_reasons[symbol]="OPENING_GAP_EXCEEDS_CONFIGURED_LIMIT"
-                continue
-            index_completed=[x for x in index_daily if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
-            rs20=relative_strength_score(daily,index_completed,lookback=20)
-            rs5=relative_strength_score(daily,index_completed,lookback=5)
-            if rs20 is None or rs5 is None:
-                symbol_skip_reasons[symbol]="RELATIVE_STRENGTH_HISTORY_UNAVAILABLE"
-                continue
-            rs=(rs20+rs5)/2
-            liq=_research_liquidity_score(daily,spread);adr=adr_score(daily)
-            if liq is None or adr is None:
-                symbol_skip_reasons[symbol]="LIQUIDITY_OR_ADR_SCORE_UNAVAILABLE"
-                continue
-            sector=SECTOR_MAP.get(symbol)
-            if not sector:
-                symbol_skip_reasons[symbol]="SECTOR_CLASSIFICATION_MISSING"
-                continue
-            candidates.append({"symbol":symbol,"sector":sector,"liquidity_score":str(liq),
-              "adr_score":str(adr),"tod_rvol":str(tod_rvol),
-              "spread_pct":str(spread),"price":str(price)})
-            inputs[symbol]={"daily":daily,"quote":quote,"research_quote":research_quote,"m5":m5,"tod_rvol":tod_rvol,
-              "adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
-              "relative_strength":rs,"liquidity":liq,"gap_pct":gap}
-        except (MarketDataUnavailable,ValueError,TypeError,ZeroDivisionError) as exc:
-            symbol_skip_reasons[symbol]="INTRADAY_OR_CANDIDATE_EVALUATION_FAILED: "+str(exc)[:140]
+                freshness_reference=intraday_observed_at.get(symbol,datetime.now(timezone.utc))
+                if not _bar_feed_fresh(m5,5,freshness_reference,360):
+                    validation_counts["intraday_stale"]+=1
+                    latest=m5[-1] if m5 else {}
+                    try:
+                        latest_end=epoch_datetime(latest["timestamp"])+timedelta(minutes=5)
+                        latest_age=round((freshness_reference-latest_end).total_seconds(),2)
+                        latest_timestamp=latest.get("timestamp")
+                    except (KeyError,TypeError,ValueError,OverflowError):
+                        latest_age=None
+                        latest_timestamp=latest.get("timestamp") if isinstance(latest,dict) else None
+                    validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_FRESHNESS",
+                        "details":[{"reason":"COMPLETED_5M_FEED_STALE",
+                            "latest_completed_timestamp":latest_timestamp,
+                            "latest_completed_age_seconds":latest_age,
+                            "checked_at":freshness_reference.isoformat(),
+                            "maximum_age_seconds":360}]})
+                    symbol_skip_reasons[symbol]="COMPLETED_5M_FEED_STALE"
+                    continue
+                research_quote,quote_issue=_research_quote_context(quote,m5)
+                if research_quote is None:
+                    symbol_skip_reasons[symbol]=quote_issue
+                    continue
+                tod_rvol=time_of_day_relative_volume(m5,lookback=20)
+                if tod_rvol is None:
+                    symbol_skip_reasons[symbol]="TIME_OF_DAY_RVOL_UNAVAILABLE_OR_INCOMPLETE_SESSION_PREFIX"
+                    continue
+                adr_abs,adr_pct,obstacles=_daily_context(daily)
+                price=research_quote["price"];prev=float(daily[-1]["close"]);opening=research_quote["open"]
+                if prev<=0:
+                    symbol_skip_reasons[symbol]="INVALID_PREVIOUS_CLOSE"
+                    continue
+                gap=abs(opening-prev)/prev*100
+                spread=research_quote["spread_pct"]
+                avg_turnover=sum(float(x["close"])*float(x["volume"]) for x in daily[-20:])/20
+                adr_floor=1.2 if float(vix_value)<11.5 else 1.5
+                if not 150<=price<=3500:
+                    symbol_skip_reasons[symbol]="PRICE_OUTSIDE_CONFIGURED_UNIVERSE_RANGE"
+                    continue
+                if avg_turnover<50000000:
+                    symbol_skip_reasons[symbol]="AVERAGE_DAILY_TURNOVER_BELOW_5_CRORE"
+                    continue
+                if spread>.08:
+                    symbol_skip_reasons[symbol]="OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
+                    continue
+                if adr_pct<adr_floor:
+                    symbol_skip_reasons[symbol]="AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR"
+                    continue
+                if gap>max(3.5,2*adr_pct):
+                    symbol_skip_reasons[symbol]="OPENING_GAP_EXCEEDS_CONFIGURED_LIMIT"
+                    continue
+                index_completed=[x for x in index_daily if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
+                rs20=relative_strength_score(daily,index_completed,lookback=20)
+                rs5=relative_strength_score(daily,index_completed,lookback=5)
+                if rs20 is None or rs5 is None:
+                    symbol_skip_reasons[symbol]="RELATIVE_STRENGTH_HISTORY_UNAVAILABLE"
+                    continue
+                rs=(rs20+rs5)/2
+                liq=_research_liquidity_score(daily,spread);adr=adr_score(daily)
+                if liq is None or adr is None:
+                    symbol_skip_reasons[symbol]="LIQUIDITY_OR_ADR_SCORE_UNAVAILABLE"
+                    continue
+                sector=SECTOR_MAP.get(symbol)
+                if not sector:
+                    symbol_skip_reasons[symbol]="SECTOR_CLASSIFICATION_MISSING"
+                    continue
+                candidates.append({"symbol":symbol,"sector":sector,"liquidity_score":str(liq),
+                  "adr_score":str(adr),"tod_rvol":str(tod_rvol),
+                  "spread_pct":str(spread),"price":str(price)})
+                inputs[symbol]={"daily":daily,"quote":quote,"research_quote":research_quote,"m5":m5,"tod_rvol":tod_rvol,
+                  "adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
+                  "relative_strength":rs,"liquidity":liq,"gap_pct":gap}
+            except (MarketDataUnavailable,ValueError,TypeError,ZeroDivisionError) as exc:
+                symbol_skip_reasons[symbol]="INTRADAY_OR_CANDIDATE_EVALUATION_FAILED: "+str(exc)[:140]
     performance["candidate_evaluation_seconds"]=round(time.monotonic()-candidate_evaluation_started,3)
     ranking_validation_started=time.monotonic()
     ranked=rank_candidates(candidates,sector_cap=5,limit=25)
     results=[]
     for candidate_index,row in enumerate(ranked,start=1):
-        symbol=row["symbol"];ctx=inputs[symbol]
-        progress("CANDIDATE_RANKING",
-            f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: checking completed candles and 20-session integrity.")
-        try:
-            m5=ctx["m5"]
-            m15=_completed(aggregate_15m(m5),15,now)
-            today=[x for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date()==local.date()]
-            completed_days=sorted({epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat() for x in m5
-                if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()})
-            counts={};timestamps_by_day={}
-            for x in m5:
-                stamp=normalize_epoch_seconds(x["timestamp"])
-                day=epoch_datetime(stamp).astimezone(IST).date().isoformat()
-                counts[day]=counts.get(day,0)+1
-                timestamps_by_day.setdefault(day,[]).append(stamp)
-            expected_sessions=[];cursor=expected_previous_session
-            while len(expected_sessions)<20:
-                expected_sessions.append(cursor.isoformat())
-                cursor=previous_nse_session(cursor,calendar["holidays"])
-            expected_sessions.reverse()
-            integrity=validate_trailing_20_sessions(sessions=completed_days,
-                bars_by_symbol={symbol:counts},
-                timestamps_by_symbol={symbol:timestamps_by_day},
-                expected_sessions=expected_sessions)
-            today_validation=validate_candles(today,interval_seconds=300,require_contiguous=True)
-            if len(m15)<30 or not today or not integrity["valid"]:
-                if not integrity["valid"]:
-                    validation_counts["history_integrity_failed"]+=1
-                    validation_failures.append({"symbol":symbol,"stage":"TRAILING_20_SESSION_INTEGRITY",
-                        "details":{"missing_expected_sessions":integrity.get("missing_expected_sessions",[]),
-                            "rejected_sessions":integrity.get("rejected_symbols",{}).get(symbol,[]),
-                            "timestamp_errors":integrity.get("timestamp_errors",{}).get(symbol,{})}})
-                results.append({"symbol":symbol,"status":"REJECTED","reason":"HISTORICAL_20_SESSION_INTEGRITY_FAILED","integrity":integrity});continue
-            if not today_validation["valid"]:
-                validation_counts["intraday_failed"]+=1
-                validation_failures.append({"symbol":symbol,"stage":"CURRENT_SESSION_CANDLES","details":today_validation["errors"]})
-                results.append({"symbol":symbol,"status":"REJECTED","reason":"CURRENT_SESSION_CANDLE_INTEGRITY_FAILED","validation":today_validation})
-                continue
-            day_range=max(float(x["high"]) for x in today)-min(float(x["low"]) for x in today)
-            ctx["obstacles"].extend([max(float(x["high"]) for x in today),min(float(x["low"]) for x in today)])
-            minimum_score=82 if regime["regime"] in {"WEAK_BULLISH","WEAK_BEARISH"} else 75
+        with _measure_symbol_stage(symbol_scan_timings, symbol, "independent_validation"):
+            symbol=row["symbol"];ctx=inputs[symbol]
             progress("CANDIDATE_RANKING",
-                f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: comparing EMA20, ATR14, VWAP and ADX14.")
-            indicator_validation=verify_indicators(m5,m15)
-            validation_counts["indicator_checked"]+=1
-            for indicator_name, indicator_check in indicator_validation.get("checks",{}).items():
-                quality=indicator_quality.setdefault(indicator_name,{"pass":0,"fail":0,"unavailable":0})
-                quality[str(indicator_check.get("status","unavailable")).lower()]=quality.get(str(indicator_check.get("status","unavailable")).lower(),0)+1
-            if not indicator_validation["valid"]:
-                validation_counts["indicator_failed"]+=1
-                validation_failures.append({"symbol":symbol,"stage":"INDICATORS","details":indicator_validation["checks"]})
-                results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_INDICATOR_VALIDATION_FAILED","validation":indicator_validation})
-                continue
-            setup_args={"tick_size":master["tick_sizes"][symbol],"obstacles":ctx["obstacles"],
-              "adr_abs":str(ctx["adr_abs"]),"day_range":str(day_range),
-              "relative_strength":str(ctx["relative_strength"]),"liquidity":str(ctx["liquidity"]),
-              "minimum_score":minimum_score,"session_candles":today,"time_of_day_rvol":ctx["tod_rvol"],
-              "day_open":today[0]["open"],"spread_pct":str(ctx["research_quote"]["spread_pct"])}
-            progress("CANDIDATE_RANKING",
-                f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: evaluating and replaying setup decision.")
-            result=evaluate_setup(symbol,m5,m15,**setup_args)
-            replay=evaluate_setup(symbol,m5,m15,**setup_args)
-            replay_validation=verify_decision_replay(result,replay)
-            validation_counts["decision_replay_checked"]+=1
-            if not replay_validation["valid"]:
-                validation_counts["decision_replay_failed"]+=1
-                validation_failures.append({"symbol":symbol,"stage":"DECISION_REPLAY","details":replay_validation})
-                results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_DECISION_REPLAY_MISMATCH",
-                    "validation":{"status":"FAIL","decision_replay":replay_validation}})
-                continue
-            decision_validation=validate_setup_decision(result,m5,
-                minimum_score=minimum_score,tick_size=master["tick_sizes"][symbol])
-            if result.get("status")=="SIGNAL":
-                validation_counts["decision_checked"]+=1
-                if not decision_validation["valid"]:
-                    validation_counts["decision_failed"]+=1
-                    validation_failures.append({"symbol":symbol,"stage":"SIGNAL_DECISION","details":decision_validation})
-                    results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_SIGNAL_DECISION_VALIDATION_FAILED",
-                        "validation":decision_validation})
+                f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: checking completed candles and 20-session integrity.")
+            try:
+                m5=ctx["m5"]
+                m15=_completed(aggregate_15m(m5),15,now)
+                today=[x for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date()==local.date()]
+                completed_days=sorted({epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat() for x in m5
+                    if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()})
+                counts={};timestamps_by_day={}
+                for x in m5:
+                    stamp=normalize_epoch_seconds(x["timestamp"])
+                    day=epoch_datetime(stamp).astimezone(IST).date().isoformat()
+                    counts[day]=counts.get(day,0)+1
+                    timestamps_by_day.setdefault(day,[]).append(stamp)
+                expected_sessions=[];cursor=expected_previous_session
+                while len(expected_sessions)<20:
+                    expected_sessions.append(cursor.isoformat())
+                    cursor=previous_nse_session(cursor,calendar["holidays"])
+                expected_sessions.reverse()
+                integrity=validate_trailing_20_sessions(sessions=completed_days,
+                    bars_by_symbol={symbol:counts},
+                    timestamps_by_symbol={symbol:timestamps_by_day},
+                    expected_sessions=expected_sessions)
+                today_validation=validate_candles(today,interval_seconds=300,require_contiguous=True)
+                if len(m15)<30 or not today or not integrity["valid"]:
+                    if not integrity["valid"]:
+                        validation_counts["history_integrity_failed"]+=1
+                        validation_failures.append({"symbol":symbol,"stage":"TRAILING_20_SESSION_INTEGRITY",
+                            "details":{"missing_expected_sessions":integrity.get("missing_expected_sessions",[]),
+                                "rejected_sessions":integrity.get("rejected_symbols",{}).get(symbol,[]),
+                                "timestamp_errors":integrity.get("timestamp_errors",{}).get(symbol,{})}})
+                    results.append({"symbol":symbol,"status":"REJECTED","reason":"HISTORICAL_20_SESSION_INTEGRITY_FAILED","integrity":integrity});continue
+                if not today_validation["valid"]:
+                    validation_counts["intraday_failed"]+=1
+                    validation_failures.append({"symbol":symbol,"stage":"CURRENT_SESSION_CANDLES","details":today_validation["errors"]})
+                    results.append({"symbol":symbol,"status":"REJECTED","reason":"CURRENT_SESSION_CANDLE_INTEGRITY_FAILED","validation":today_validation})
                     continue
-                trigger_close=epoch_datetime(result["trigger_bar_timestamp"])+timedelta(minutes=5)
-                trigger_window_open = session_policy(trigger_close)["new_entries_allowed_by_clock"]
-                if not trigger_window_open or execution_blockers:
-                    blockers=list(execution_blockers)
-                    if not trigger_window_open:
-                        blockers.append("TRIGGER_BAR_CLOSE_OUTSIDE_ENTRY_WINDOW")
+                day_range=max(float(x["high"]) for x in today)-min(float(x["low"]) for x in today)
+                ctx["obstacles"].extend([max(float(x["high"]) for x in today),min(float(x["low"]) for x in today)])
+                minimum_score=82 if regime["regime"] in {"WEAK_BULLISH","WEAK_BEARISH"} else 75
+                progress("CANDIDATE_RANKING",
+                    f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: comparing EMA20, ATR14, VWAP and ADX14.")
+                indicator_validation=verify_indicators(m5,m15)
+                validation_counts["indicator_checked"]+=1
+                for indicator_name, indicator_check in indicator_validation.get("checks",{}).items():
+                    quality=indicator_quality.setdefault(indicator_name,{"pass":0,"fail":0,"unavailable":0})
+                    quality[str(indicator_check.get("status","unavailable")).lower()]=quality.get(str(indicator_check.get("status","unavailable")).lower(),0)+1
+                if not indicator_validation["valid"]:
+                    validation_counts["indicator_failed"]+=1
+                    validation_failures.append({"symbol":symbol,"stage":"INDICATORS","details":indicator_validation["checks"]})
+                    results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_INDICATOR_VALIDATION_FAILED","validation":indicator_validation})
+                    continue
+                setup_args={"tick_size":master["tick_sizes"][symbol],"obstacles":ctx["obstacles"],
+                  "adr_abs":str(ctx["adr_abs"]),"day_range":str(day_range),
+                  "relative_strength":str(ctx["relative_strength"]),"liquidity":str(ctx["liquidity"]),
+                  "minimum_score":minimum_score,"session_candles":today,"time_of_day_rvol":ctx["tod_rvol"],
+                  "day_open":today[0]["open"],"spread_pct":str(ctx["research_quote"]["spread_pct"])}
+                progress("CANDIDATE_RANKING",
+                    f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: evaluating and replaying setup decision.")
+                result=evaluate_setup(symbol,m5,m15,**setup_args)
+                replay=evaluate_setup(symbol,m5,m15,**setup_args)
+                replay_validation=verify_decision_replay(result,replay)
+                validation_counts["decision_replay_checked"]+=1
+                if not replay_validation["valid"]:
+                    validation_counts["decision_replay_failed"]+=1
+                    validation_failures.append({"symbol":symbol,"stage":"DECISION_REPLAY","details":replay_validation})
+                    results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_DECISION_REPLAY_MISMATCH",
+                        "validation":{"status":"FAIL","decision_replay":replay_validation}})
+                    continue
+                decision_validation=validate_setup_decision(result,m5,
+                    minimum_score=minimum_score,tick_size=master["tick_sizes"][symbol])
+                if result.get("status")=="SIGNAL":
+                    validation_counts["decision_checked"]+=1
+                    if not decision_validation["valid"]:
+                        validation_counts["decision_failed"]+=1
+                        validation_failures.append({"symbol":symbol,"stage":"SIGNAL_DECISION","details":decision_validation})
+                        results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_SIGNAL_DECISION_VALIDATION_FAILED",
+                            "validation":decision_validation})
+                        continue
+                    trigger_close=epoch_datetime(result["trigger_bar_timestamp"])+timedelta(minutes=5)
+                    trigger_window_open = session_policy(trigger_close)["new_entries_allowed_by_clock"]
+                    if not trigger_window_open or execution_blockers:
+                        blockers=list(execution_blockers)
+                        if not trigger_window_open:
+                            blockers.append("TRIGGER_BAR_CLOSE_OUTSIDE_ENTRY_WINDOW")
+                        result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
+                            "reason":"Setup retained for research; entry timing or market confirmation blocks execution.",
+                            "execution_blockers":blockers,"score":result.get("score"),
+                            "module_scores":result.get("module_scores",{}),"indicators":result.get("indicators",{}),
+                            "risk_checks":result.get("risk_checks",{}),"trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
+                            "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
+                            "target_price":result.get("target_price"),"one_r":result.get("one_r"),
+                            "runway_r":result.get("runway_r")}
+                    elif regime["regime"] in {"STRONG_BULLISH","WEAK_BULLISH"} and result["side"]!="LONG":
+                        result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
+                    elif regime["regime"] in {"STRONG_BEARISH","WEAK_BEARISH"} and result["side"]!="SHORT":
+                        result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
+                    elif execution_blockers:
+                        result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
+                            "reason":"Setup retained for research; market-regime or confirmation gate blocks execution.",
+                            "execution_blockers":execution_blockers,"score":result.get("score"),
+                            "module_scores":result.get("module_scores",{}),"indicators":result.get("indicators",{}),
+                            "risk_checks":result.get("risk_checks",{}),"trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
+                            "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
+                            "target_price":result.get("target_price"),"one_r":result.get("one_r"),
+                            "runway_r":result.get("runway_r")}
+                if result.get("status")=="SIGNAL" and not ctx["research_quote"]["execution_quote_ready"]:
                     result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
-                        "reason":"Setup retained for research; entry timing or market confirmation blocks execution.",
-                        "execution_blockers":blockers,"score":result.get("score"),
-                        "module_scores":result.get("module_scores",{}),"indicators":result.get("indicators",{}),
-                        "risk_checks":result.get("risk_checks",{}),"trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
+                        "reason":"Research setup passed, but a fresh executable two-sided quote was not validated.",
+                        "execution_blockers":["EXECUTABLE_TWO_SIDED_QUOTE_NOT_VALIDATED"],
+                        "score":result.get("score"),"module_scores":result.get("module_scores",{}),
+                        "indicators":result.get("indicators",{}),"risk_checks":result.get("risk_checks",{}),
+                        "trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
                         "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
                         "target_price":result.get("target_price"),"one_r":result.get("one_r"),
-                        "runway_r":result.get("runway_r")}
-                elif regime["regime"] in {"STRONG_BULLISH","WEAK_BULLISH"} and result["side"]!="LONG":
-                    result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
-                elif regime["regime"] in {"STRONG_BEARISH","WEAK_BEARISH"} and result["side"]!="SHORT":
-                    result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
-                elif execution_blockers:
-                    result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
-                        "reason":"Setup retained for research; market-regime or confirmation gate blocks execution.",
-                        "execution_blockers":execution_blockers,"score":result.get("score"),
-                        "module_scores":result.get("module_scores",{}),"indicators":result.get("indicators",{}),
-                        "risk_checks":result.get("risk_checks",{}),"trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
-                        "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
-                        "target_price":result.get("target_price"),"one_r":result.get("one_r"),
-                        "runway_r":result.get("runway_r")}
-            if result.get("status")=="SIGNAL" and not ctx["research_quote"]["execution_quote_ready"]:
-                result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
-                    "reason":"Research setup passed, but a fresh executable two-sided quote was not validated.",
-                    "execution_blockers":["EXECUTABLE_TWO_SIDED_QUOTE_NOT_VALIDATED"],
-                    "score":result.get("score"),"module_scores":result.get("module_scores",{}),
-                    "indicators":result.get("indicators",{}),"risk_checks":result.get("risk_checks",{}),
-                    "trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
-                    "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
-                    "target_price":result.get("target_price"),"one_r":result.get("one_r"),
-                    "runway_r":result.get("runway_r"),"setup_diagnostics":result.get("setup_diagnostics",{})}
-            result.update({"scan_observed_bar_timestamp":m5[-1]["timestamp"] if m5 else None,
-              "research_spread_basis":ctx["research_quote"]["spread_basis"],
-              "execution_quote_ready":ctx["research_quote"]["execution_quote_ready"],
-              "source":"FYERS_HISTORICAL","sector":row["sector"],
-              "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
-              "tick_size":str(master["tick_sizes"][symbol]),
-              "validation":{"status":"PASS","daily_candles":"PASS","intraday_candles":"PASS",
-                "indicators":indicator_validation,"decision_replay":replay_validation,"decision":decision_validation}})
-            results.append(result)
-            progress("CANDIDATE_RANKING",
-                f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: completed ({result.get('status', 'DECIDED')}).")
-        except (MarketDataUnavailable,ValueError) as exc:
-            results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
-            progress("CANDIDATE_RANKING",
-                f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: rejected ({str(exc)[:100]}).")
+                        "runway_r":result.get("runway_r"),"setup_diagnostics":result.get("setup_diagnostics",{})}
+                result.update({"scan_observed_bar_timestamp":m5[-1]["timestamp"] if m5 else None,
+                  "research_spread_basis":ctx["research_quote"]["spread_basis"],
+                  "execution_quote_ready":ctx["research_quote"]["execution_quote_ready"],
+                  "source":"FYERS_HISTORICAL","sector":row["sector"],
+                  "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
+                  "tick_size":str(master["tick_sizes"][symbol]),
+                  "validation":{"status":"PASS","daily_candles":"PASS","intraday_candles":"PASS",
+                    "indicators":indicator_validation,"decision_replay":replay_validation,"decision":decision_validation}})
+                results.append(result)
+                progress("CANDIDATE_RANKING",
+                    f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: completed ({result.get('status', 'DECIDED')}).")
+            except (MarketDataUnavailable,ValueError) as exc:
+                results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
+                progress("CANDIDATE_RANKING",
+                    f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: rejected ({str(exc)[:100]}).")
     ranked_symbols={row["symbol"] for row in ranked}
     result_symbols={row.get("symbol") for row in results}
     for symbol in requested:
@@ -793,6 +807,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         pass
     return {"status":"RESEARCH_ONLY","source":"FYERS_HISTORICAL_AND_QUOTES","market_regime":regime,
       "scan_performance":performance,
+      "symbol_scan_timings":symbol_scan_timings,
       "scan_validation":scan_validation,
       "execution_gate":{"status":"BLOCKED" if execution_blockers else "REGIME_CONFIRMED",
         "blockers":execution_blockers,"entry_authorized":False,"live_orders_enabled":False},
