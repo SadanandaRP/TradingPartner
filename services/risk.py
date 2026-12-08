@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 import sqlite3
 from core.database import connect
 from core.time_utils import require_aware,parse_utc_datetime
-from services.paper_performance import paper_performance
+from services.paper_performance import STARTING_CAPITAL, paper_performance
 from recovery.kill_switch import entries_blocked
 
 IST=ZoneInfo("Asia/Kolkata")
@@ -64,7 +64,7 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
     if equity is not None:eq=_decimal(equity,"equity")
     else:
         try:eq=_decimal(paper_performance()["balance"],"equity")
-        except sqlite3.OperationalError:eq=Decimal("5000.00")
+        except sqlite3.OperationalError:eq=STARTING_CAPITAL
     e,sl,q=_decimal(entry,"entry"),_decimal(stop,"stop"),_decimal(qty,"quantity")
     reasons=[]
     if eq<=0 or e<=0 or sl<=0 or q<=0:reasons.append("INVALID_EQUITY_OR_ORDER")
