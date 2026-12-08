@@ -721,6 +721,59 @@ def strategy_analytics():
       "by_exit_reason":group_stats("exit_reason"),"trades":strategy_trades[-100:],"excluded_trades":excluded_trades[-100:],"scan_decisions":decisions[-100:],
       "interpretation":"Strategy metrics include only strategy-managed trades with persisted module-score evidence. Manual, legacy, and TEST/DEMO trades are excluded from these metrics but retained in the audit history. Module averages are descriptive associations, not proof of causation."}
 
+@router.get('/analytics/excursions')
+def trade_excursion_analytics():
+    """Return persisted MFE/MAE, net R, giveback and observed R-bucket duration."""
+    from collections import defaultdict
+    with connect() as db:
+        rows=[dict(r) for r in db.execute(
+            "SELECT position_id,symbol,side,quantity,entry_price,initial_stop_loss,status,opened_at,closed_at,net_pnl,mfe_r,mae_r,realised_r,profit_given_back_r,excursion_json FROM positions WHERE strategy_managed=1 ORDER BY opened_at"
+        )]
+    trades=[]
+    bucket_totals=defaultdict(float)
+    completed=[]
+    for row in rows:
+        try:
+            state=json.loads(row.get("excursion_json") or "{}")
+        except (TypeError,ValueError):
+            state={}
+        buckets=state.get("time_in_r_buckets") or {}
+        for name,seconds in buckets.items():
+            try: bucket_totals[name]+=max(0.0,float(seconds))
+            except (TypeError,ValueError,OverflowError): pass
+        trade={
+            "position_id":row["position_id"],"symbol":row["symbol"],"side":row["side"],
+            "status":row["status"],"opened_at":row["opened_at"],"closed_at":row["closed_at"],
+            "mfe_r":row.get("mfe_r"),"mae_r":row.get("mae_r"),
+            "realised_r":row.get("realised_r"),"profit_given_back_r":row.get("profit_given_back_r"),
+            "time_in_r_buckets":buckets,
+            "observation_basis":"LIVE_GUARDIAN_EXECUTABLE_BID_ASK_SAMPLES",
+        }
+        trades.append(trade)
+        if row["status"]=="CLOSED" and row.get("realised_r") is not None:
+            completed.append(trade)
+    def average(field):
+        values=[]
+        for trade in completed:
+            try:
+                value=float(trade.get(field))
+                if value==value and abs(value)!=float("inf"): values.append(value)
+            except (TypeError,ValueError,OverflowError): pass
+        return round(sum(values)/len(values),4) if values else None
+    return {
+        "trade_count":len(trades),"closed_trade_count":len(completed),
+        "open_trade_count":sum(1 for row in trades if row["status"]=="OPEN"),
+        "measured_closed_trade_count":len(completed),
+        "average_mfe_r":average("mfe_r"),"average_mae_r":average("mae_r"),
+        "average_realised_r":average("realised_r"),
+        "average_profit_given_back_r":average("profit_given_back_r"),
+        "time_in_r_buckets_seconds":{k:round(v,1) for k,v in sorted(bucket_totals.items())},
+        "trades":trades[-100:],
+        "measurement_note":"Paper measurements use guardian-observed executable bid/ask samples; elapsed bucket time is capped at 60 seconds per sample. Missing legacy history is not reconstructed.",
+        "live_orders_enabled":False,
+    }
+
+
 @router.get('/paper/performance')
 def paper_performance_summary():return paper_performance()
 @router.get('/quotes')
