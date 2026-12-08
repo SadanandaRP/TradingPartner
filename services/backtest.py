@@ -113,7 +113,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
             if bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
                 px=dec(c["close"])
                 gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                costs=(dec(p["entry"])+px)*p["qty"]*fee+fixed+slippage*p["qty"]
+                costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
                 closed.append({**p,"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
