@@ -22,7 +22,7 @@ router=APIRouter()
 
 # Cold intraday history bootstrap is paced by the shared FYERS REST limiter.
 # Bound total waiting so one scan cannot run indefinitely.
-SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS=210.0
+SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS=300.0
 SCANNER_HISTORY_SLOT_WAIT_SECONDS=65.0
 
 
@@ -359,10 +359,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             if history_wait<=0:
                 symbol_skip_reasons[symbol]="SCANNER_INTRADAY_HISTORY_BUDGET_EXHAUSTED"
                 continue
-            # Time-of-day RVOL needs 20 prior trading sessions at the same
-            # session clock, plus today's complete prefix. A 20-calendar-day
-            # request cannot supply 20 NSE sessions; load 45 calendar days.
-            m5=_completed(fetch_strategy_history(symbol,"5",16,now=now,
+            # The integrity gate needs 20 prior NSE sessions (up to 30+ calendar
+            # days after weekends/holidays), plus today's completed prefix.
+            # Request 46 calendar days; the history adapter splits this into
+            # bounded, non-overlapping FYERS windows and merges real candles only.
+            m5=_completed(fetch_strategy_history(symbol,"5",23,now=now,
                 budget_wait_seconds=history_wait),5,now)
             validation_counts["intraday_checked"]+=1
             m5_validation=validate_candles(m5)
