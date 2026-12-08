@@ -20,9 +20,9 @@ def fixed_percentage_stop(entry,tick_size,side,stop_pct=MAX_LOSS_STOP_PCT):
     from services.execution_management_policy import fixed_percentage_stop as shared
     return shared(entry,tick_size,side,stop_pct)
 
-def executable_net_peak_r(side,entry,mark,one_r,quantity,*,fee_rate="0.0005",fixed_cost="40"):
+def executable_net_peak_r(side,entry,mark,one_r,quantity):
     from services.execution_management_policy import executable_net_peak_r as shared
-    return shared(side,entry,mark,one_r,quantity,fee_rate=fee_rate,fixed_cost=fixed_cost)
+    return shared(side,entry,mark,one_r,quantity)
 
 def _close_with_verified_depth(position,quote,reason):
     from services.market_data import attach_market_depth,fetch_live_depth
