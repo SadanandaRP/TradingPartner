@@ -1,8 +1,8 @@
 """Trade excursion measurements shared by replay and paper-position monitoring.
 
 R is measured against the original entry-to-initial-stop distance. Net excursion
-uses the executable side of the quote and an estimated round-trip cost buffer.
-Time buckets are observation-based, not tick-perfect.
+uses the executable side of the quote and the shared itemised NSE intraday
+charge model. Time buckets are observation-based, not tick-perfect.
 """
 from decimal import Decimal, InvalidOperation
 from services.trading_costs import round_trip_cost_per_share
@@ -84,8 +84,13 @@ def update_excursion_state(state, *, side, entry, initial_stop, quantity, mark,
 
 
 def finalize_excursion_metrics(state, *, realised_net_pnl, one_r, quantity):
-    one_r_cash = dec(one_r) * Decimal(int(quantity))
-    realised_r = dec(realised_net_pnl) / one_r_cash if one_r_cash > 0 else Decimal("0")
+    if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0:
+        raise ValueError("Excursion quantity must be a positive integer")
+    risk_per_share = dec(one_r)
+    if risk_per_share <= 0:
+        raise ValueError("Initial risk per share must be positive")
+    one_r_cash = risk_per_share * Decimal(quantity)
+    realised_r = dec(realised_net_pnl) / one_r_cash
     mfe = dec((state or {}).get("mfe_r", "0"))
     return {
         "mfe_r": str(mfe),
