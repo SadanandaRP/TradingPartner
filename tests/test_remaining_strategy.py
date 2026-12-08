@@ -21,7 +21,7 @@ def test_backtest_uses_next_bar_open_and_never_fills_at_trigger_close():
     bars={"ABC":[
         {"timestamp":ts,"open":"100","high":"103","low":"97","close":"100"},
         {"timestamp":next_ts,"open":"100","high":"101","low":"99","close":"100.5"}]}
-    signals=[{"timestamp":ts,"symbol":"ABC","side":"LONG","entry":"100","stop":"98","target":"104","status":"SIGNAL"}]
+    signals=[{"timestamp":ts,"symbol":"ABC","side":"LONG","entry":"100","stop":"99","target":"104","status":"SIGNAL"}]
     result=simulate_trades(bars,signals,fixed_cost="0")
     assert result["closed_trades"]==0
     assert result["open_at_end"]==1
