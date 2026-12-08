@@ -1,3 +1,6 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from monitoring.market_data_audit import audit_scan_cadence, audit_socket_feed
 
 
@@ -103,9 +106,19 @@ def test_stock_15m_is_diagnostic_unless_explicitly_required():
     row["candles"]["15m"] = {"completed_candles": 0, "latest_completed_age_seconds": None}
     snapshot = {"connected": True, "recovery_required": False,
                 "symbol_health": {"NSE:RELIANCE-EQ": row}}
-    normal = audit_socket_feed(snapshot, expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000)
-    strict = audit_socket_feed(snapshot, expected_symbols=["NSE:RELIANCE-EQ"],
-        required_15m_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000)
+    # Exercise the audit after the first 15-minute interval is due in the NSE
+    # session. Before 09:30 IST, the production audit correctly treats 15m as
+    # not-yet-due, even when the symbol is explicitly configured as required.
+    after_first_15m_close = datetime(
+        2026, 12, 8, 9, 31, tzinfo=ZoneInfo("Asia/Kolkata")
+    ).timestamp()
+    normal = audit_socket_feed(
+        snapshot, expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=after_first_15m_close
+    )
+    strict = audit_socket_feed(
+        snapshot, expected_symbols=["NSE:RELIANCE-EQ"],
+        required_15m_symbols=["NSE:RELIANCE-EQ"], now_epoch=after_first_15m_close
+    )
     assert normal["status"] == "VALID"
     assert normal["symbols_missing_15m"] == []
     assert strict["status"] == "DEGRADED"
