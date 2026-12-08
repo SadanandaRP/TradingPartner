@@ -1064,3 +1064,17 @@ def csv_report():
 def audit_report():
  with connect() as db:data={k:[dict(x) for x in db.execute('SELECT * FROM '+t)] for k,t in {'positions':'positions','experiments':'experiments','journal':'journal'}.items()}
  return Response(json.dumps({'mode':'PAPER_ONLY',**data},indent=2),media_type='application/json',headers={'Content-Disposition':'attachment; filename=tradingpartner_audit.json'})
+
+
+@router.get("/execution/parity")
+def execution_parity_status():
+    """Expose shared paper/live decision contract and fail-closed live adapter state."""
+    from services.live_execution_adapter import LiveExecutionAdapter, execution_parity_contract
+    adapter = LiveExecutionAdapter()
+    return {
+        "status": "SHARED_POLICY_WITH_LIVE_EXECUTION_DISABLED",
+        "contract": execution_parity_contract(),
+        "live_adapter": adapter.status(),
+        "paper_mode": True,
+        "live_orders_enabled": False,
+    }
