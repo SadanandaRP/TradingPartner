@@ -140,16 +140,23 @@ def test_guardian_trails_past_ten_r_and_does_not_exit_at_reference_target(tmp_pa
 
     monkeypatch.setattr(database, "settings", SimpleNamespace(database_path=str(tmp_path / "uncapped-guardian.db")))
     initialize_database()
-    opened = open_position(
-        "NSE:AAA-EQ", "LONG", 100, "100.00", "100.05", "98.50", "104.00",
-        strategy_managed=True, tick_size="0.05",
-    )
     class DaytimeDateTime(RealDateTime):
         @classmethod
         def now(cls, tz=None):
             base = RealDateTime.now(timezone.utc).replace(hour=4, minute=0, second=0, microsecond=0)
             return base if tz is None else base.astimezone(tz)
+    # Keep the position's creation and subsequent guardian journal events on
+    # the same deterministic test clock; otherwise the fake market-session
+    # clock moves backwards relative to the real-time opening event.
+    import services.paper_broker as paper_broker
+    import core.journal as journal
     monkeypatch.setattr(guardian, "datetime", DaytimeDateTime)
+    monkeypatch.setattr(paper_broker, "datetime", DaytimeDateTime)
+    monkeypatch.setattr(journal, "datetime", DaytimeDateTime)
+    opened = open_position(
+        "NSE:AAA-EQ", "LONG", 100, "100.00", "100.05", "98.50", "104.00",
+        strategy_managed=True, tick_size="0.05",
+    )
     monkeypatch.setattr(guardian, "get_clock_health", lambda: {"status": "VALID"})
     monkeypatch.setattr(guardian, "_close_with_verified_depth",
                         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("reference target must not close the trade")))
