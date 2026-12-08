@@ -25,7 +25,14 @@ class LiveExecutionAdapter:
         }
 
     def prepare_entry(self, **policy_inputs):
-        """Run the identical shared pre-trade policy without placing an order."""
+        """Run shared pre-trade policy against broker-sourced account state only."""
+        daily = policy_inputs.get("daily_stats")
+        if not isinstance(daily, dict) or daily.get("source") != "BROKER_ACCOUNT":
+            raise LiveExecutionDisabled("LIVE_BROKER_DAILY_RISK_SNAPSHOT_REQUIRED")
+        if daily.get("journal_available") is not True:
+            raise LiveExecutionDisabled("LIVE_BROKER_DAILY_RISK_SNAPSHOT_INVALID")
+        if "equity" not in policy_inputs or "positions" not in policy_inputs:
+            raise LiveExecutionDisabled("LIVE_BROKER_EQUITY_AND_POSITION_SNAPSHOT_REQUIRED")
         return evaluate_entry_policy(**policy_inputs)
 
     def submit_entry(self, *args, **kwargs):
