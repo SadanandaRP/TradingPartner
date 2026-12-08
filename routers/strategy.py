@@ -1191,51 +1191,28 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 reasons=(q or {}).get("entry_rejection_reasons",[])
                 raise ValueError("FYERS_ENTRY_QUALITY_BLOCKED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
             from services.entry_authority import authorize_paper_entry
-            from services.portfolio_observations import (current_5m_bar_observation,
-                build_portfolio_liquidity_book,build_pairwise_correlation_matrix)
+            from services.portfolio_observations import current_5m_bar_observation
             active_bar=current_5m_bar_observation(symbol)
             if normalize_epoch_seconds(signal["trigger_bar_timestamp"])!=active_bar["bar_start"]-300:
                 raise ValueError("STALE_SIGNAL_TRIGGER_BAR_NOT_LAST_COMPLETED_CANDLE")
-            from services.execution_contract import build_executable_order_terms
-            order_terms=build_executable_order_terms(signal,q)
-            entry=Decimal(order_terms["entry_price"])
-            stop=Decimal(order_terms["stop_loss"])
-            target=Decimal(order_terms["target_price"])
-            actual_one_r=Decimal(order_terms["one_r"])
-            tick_size=Decimal(order_terms["tick_size"])
-            # Reserve cash already committed to other open paper positions.
-            committed=sum((Decimal(str(p["entry_price"]))*Decimal(str(p["quantity"]))
-                for p in positions() if p["status"]=="OPEN"),Decimal("0"))
-            available_cash=max(Decimal("0"),equity-committed)
-            bar_volume=Decimal(active_bar["volume"])
-            if bar_volume<=0:raise ValueError("MISSING_CURRENT_5M_BAR_VOLUME_PARTICIPATION_BLOCK")
-            sized=size_quantity_for_risk(equity=equity,entry_price=entry,stop_price=stop,side=side,
-                risk_pct=RISK_PER_TRADE_PCT,available_funds=available_cash,
-                participation_cap_pct="2",bar_volume=bar_volume,
-                spread_pct=q["spread_pct"],entry_price_is_executable=True)
-            entry_top_depth=q.get("ask_top_qty") if side=="LONG" else q.get("bid_top_qty")
-            if not isinstance(entry_top_depth,int) or isinstance(entry_top_depth,bool) or entry_top_depth<=0:
-                raise ValueError("NO_VERIFIED_ENTRY_TOP_OF_BOOK_DEPTH")
-            qty=min(1000,int(sized["quantity"]),entry_top_depth)
-            if qty<1:raise ValueError(sized.get("reason") or "QUANTITY_ZERO_AFTER_COST_AND_CAPS")
-            executable_economics=round_trip_net_reward_risk(
-                entry_price=entry,stop_price=stop,target_price=target,quantity=qty,side=side,
-                spread_pct=q["spread_pct"],entry_price_is_executable=True)
-            if Decimal(executable_economics["net_reward_risk"]) < MINIMUM_REWARD_RISK:
-                raise ValueError("NET_REWARD_RISK_BELOW_PHASE_1_MINIMUM:"+executable_economics["net_reward_risk"])
             current_positions=positions()
             if any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions):
                 raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")
-            liquidity_book=build_portfolio_liquidity_book(current_positions,{"symbol":symbol,
-                "side":side,"quantity":qty,"quote":q,"active_bar":active_bar})
-            correlation_matrix=build_pairwise_correlation_matrix(
-                [p["symbol"] for p in current_positions if p["status"]=="OPEN"]+[symbol])
-            observed_spread_bps=str(Decimal(str(q["spread_pct"]))*Decimal("100"))
-            risk=assess_new_entry(qty,str(entry),str(stop),current_positions,
-                equity=str(equity),target_price=str(target),side=side,symbol=symbol,sector=SECTOR_MAP.get(symbol),
-                liquidity_positions=liquidity_book,observed_spread_bps=observed_spread_bps,
-                correlation_matrix=correlation_matrix,max_open_positions=MAX_OPEN_POSITIONS)
-            if not risk["approved"]:raise ValueError(",".join(risk["reasons"]))
+            from services.execution_policy import evaluate_entry_policy
+            policy=evaluate_entry_policy(
+                signal=signal,quote=q,equity=equity,positions=current_positions,
+                active_bar=active_bar,sector_map=SECTOR_MAP,
+                risk_pct=RISK_PER_TRADE_PCT,minimum_reward_risk=MINIMUM_REWARD_RISK,
+                max_open_positions=MAX_OPEN_POSITIONS,
+            )
+            order_terms=policy["order_terms"]
+            entry=Decimal(order_terms["entry_price"])
+            stop=Decimal(order_terms["stop_loss"])
+            target=Decimal(order_terms["target_price"])
+            tick_size=Decimal(order_terms["tick_size"])
+            qty=policy["quantity"]
+            executable_economics=policy["economics"]
+            risk=policy["risk"]
             # Final central authority runs after quote, active-bar, sizing,
             # concentration, correlation and liquidity checks have been computed.
             authority=authorize_paper_entry(quote=q,phase="PHASE_1_VALIDATION",
