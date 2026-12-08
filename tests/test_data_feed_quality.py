@@ -62,6 +62,27 @@ def test_data_feed_quality_reports_quote_trade_and_candle_coverage_without_entry
     assert result["live_orders_enabled"] is False
 
 
+
+def test_data_feed_quality_parses_iso_socket_message_timestamp_and_exposes_history_provenance():
+    from datetime import datetime, timezone
+
+    state = _socket_state(
+        last_message_at=datetime.fromtimestamp(990, timezone.utc).isoformat()
+    )
+    state["symbol_health"]["NSE:RELIANCE-EQ"]["candles"]["5m"]["history_bootstrap"] = {
+        "completed_candles": 8,
+        "latest_completed_timestamp": 900,
+        "latest_completed_age_seconds": 60,
+        "source": "FYERS_HISTORY_BOOTSTRAP",
+    }
+    result = api._build_data_feed_quality(
+        state, now_epoch=1000,
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
+    )
+    assert result["last_message_age_seconds"] == 10.0
+    reliance = next(row for row in result["symbols"] if row["symbol"] == "NSE:RELIANCE-EQ")
+    assert reliance["candles"]["5m"]["history_bootstrap"]["source"] == "FYERS_HISTORY_BOOTSTRAP"
+
 def test_data_feed_quality_marks_healthy_only_when_transport_and_coverage_are_healthy():
     state = _socket_state()
     hdfc = state["symbol_health"]["NSE:HDFCBANK-EQ"]
