@@ -74,3 +74,52 @@ def test_scanner_data_quality_gate_allows_only_current_healthy_valid_feed():
     assert result["status"] == "READY"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
+
+
+def test_scanner_slot_rejects_overlapping_cycles_and_can_be_released():
+    from services.research_scanner_worker import acquire_scan_slot, release_scan_slot
+
+    assert acquire_scan_slot() is True
+    try:
+        assert acquire_scan_slot() is False
+    finally:
+        release_scan_slot()
+    assert acquire_scan_slot() is True
+    release_scan_slot()
+
+
+def test_manual_research_scan_waits_for_data_quality_before_calling_scanner(monkeypatch):
+    from routers import strategy
+    from services import research_scanner_worker as worker
+
+    monkeypatch.setattr(worker, "_check_market_data_readiness", lambda: {
+        "status": "WAITING_FOR_DATA_QUALITY",
+        "reason": "Fresh Data Feed Quality check must be VALID.",
+    })
+    monkeypatch.setattr(strategy, "scan", lambda _symbols: (_ for _ in ()).throw(
+        AssertionError("scanner must not run before data quality is valid")
+    ))
+
+    result = strategy._guarded_research_scan("RELIANCE")
+
+    assert result["status"] == "WAITING_FOR_MARKET_DATA"
+    assert result["signals"] == []
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
+def test_manual_research_scan_rejects_when_another_scan_owns_slot(monkeypatch):
+    from routers import strategy
+    from services import research_scanner_worker as worker
+
+    monkeypatch.setattr(worker, "_check_market_data_readiness", lambda: {"status": "READY"})
+    assert worker.acquire_scan_slot() is True
+    try:
+        result = strategy._guarded_research_scan("RELIANCE")
+    finally:
+        worker.release_scan_slot()
+
+    assert result["status"] == "SCAN_ALREADY_RUNNING"
+    assert result["signals"] == []
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
