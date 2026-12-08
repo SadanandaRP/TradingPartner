@@ -126,21 +126,18 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
             stop=dec(p["stop"]);target=dec(p["target"])
             stop_hit=lo<=stop if p["side"]=="LONG" else hi>=stop
             target_hit=hi>=target if p["side"]=="LONG" else lo<=target
-            if stop_hit or target_hit:
-                if stop_hit:
-                    raw_open=dec(c["open"])
-                    px=min(stop,raw_open) if p["side"]=="LONG" else max(stop,raw_open)
-                else:
-                    px=target
+            if stop_hit:
+                raw_open=dec(c["open"])
+                px=min(stop,raw_open) if p["side"]=="LONG" else max(stop,raw_open)
                 gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
                 costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
                 closed.append({**p,"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
-                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP" if stop_hit else "TARGET"})
+                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
                 open_trades.remove(p)
                 continue
-            if bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
+            if not target_hit and bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
                 px=dec(c["close"])
                 gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
                 costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
@@ -180,6 +177,19 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                             "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                             "exit_reason":"TRAILING_STOP_SAME_BAR"})
                         open_trades.remove(p)
+            if target_hit and p in open_trades:
+                # If both target and a newly tightened trail are touched in one
+                # OHLC bar, the trailing stop above wins under the conservative
+                # no-intrabar-sequence assumption.
+                px=target
+                gross=(px-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                costs, charge_breakdown = _round_trip_cost(entry,px,p["qty"],p["side"],fixed,slippage)
+                net=gross-costs;equity+=net;daily_net[day]+=net
+                if net<0:daily_losses[day]+=1
+                closed.append({**p,"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
+                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
+                    "exit_reason":"TARGET"})
+                open_trades.remove(p)
         for signal in by_time.get(ts,[]):
             if len(open_trades)>=max_slots:
                 reject(signal,"MAX_OPEN_POSITIONS")
