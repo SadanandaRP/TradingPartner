@@ -24,8 +24,8 @@ def round_protective_stop(price, tick_size, side):
     if side not in {"LONG", "SHORT"}:
         raise ValueError("side must be LONG or SHORT")
     value, tick = Decimal(str(price)), Decimal(str(tick_size))
-    if not value.is_finite() or not tick.is_finite() or tick <= 0:
-        raise ValueError("price and tick_size must be finite; tick_size must be positive")
+    if not value.is_finite() or value <= 0 or not tick.is_finite() or tick <= 0:
+        raise ValueError("price and tick_size must be finite and positive")
     rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
     return (value / tick).to_integral_value(rounding=rounding) * tick
 
@@ -52,8 +52,14 @@ def evaluate_protective_management(
     minimum_improvement_abs="0.15", hard_stop_pct="2.0",
 ):
     """Calculate peak, cost-aware trailing stop and stop-trigger decisions."""
+    if side not in {"LONG", "SHORT"}:
+        raise ValueError("side must be LONG or SHORT")
     e, initial = Decimal(str(entry)), Decimal(str(initial_stop))
     stop, executable_mark = Decimal(str(current_stop)), Decimal(str(mark))
+    if not all(value.is_finite() and value > 0 for value in (e, initial, stop, executable_mark)):
+        raise ValueError("PROTECTIVE_MANAGEMENT_PRICES_MUST_BE_FINITE_AND_POSITIVE")
+    if (side == "LONG" and initial >= e) or (side == "SHORT" and initial <= e):
+        raise ValueError("INITIAL_STOP_ON_WRONG_SIDE_OF_ENTRY")
     one_r = abs(e - initial)
     if one_r <= 0:
         raise ValueError("INITIAL_R_DISTANCE_INVALID")
@@ -84,6 +90,9 @@ def evaluate_protective_management(
         )
     hard_stop = fixed_percentage_stop(e, tick_size, side, hard_stop_pct)
     candidate = max(candidate, hard_stop) if side == "LONG" else min(candidate, hard_stop)
+    stop_friction = round_trip_cost_per_share(
+        entry_price=e, exit_price=candidate, quantity=int(quantity), side=side
+    )
     improves = candidate > stop if side == "LONG" else candidate < stop
     stop_hit = executable_mark <= stop if side == "LONG" else executable_mark >= stop
     tightened_stop_hit = (executable_mark <= candidate if side == "LONG" else executable_mark >= candidate) if improves else False
