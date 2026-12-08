@@ -88,6 +88,23 @@ def _bar_feed_fresh(candles,minutes,now,max_age_seconds):
     except (KeyError,TypeError,ValueError,OverflowError):
         return False
 
+def _research_market_regime(index5, index15, vix_value, vix_intraday_fresh,
+                            breadth_up, breadth_down, breadth_observations,
+                            index_context_ready, index_context_issue=None):
+    """Classify regime only from fresh intraday context; otherwise retain research-only state."""
+    if breadth_observations > 0 and index_context_ready and vix_intraday_fresh:
+        return market_regime(index5, index15, vix_value, breadth_up, breadth_down, breadth_observations)
+    unavailable=[]
+    if not index_context_ready:
+        unavailable.append(index_context_issue or "NIFTY_INTRADAY_CONTEXT_NOT_FRESH")
+    if not vix_intraday_fresh:
+        unavailable.append("FRESH_COMPLETED_VIX_5M_REQUIRED")
+    if breadth_observations <= 0:
+        unavailable.append("INSUFFICIENT_LIVE_BREADTH_COVERAGE")
+    return {"regime":"ABNORMAL_MARKET","entries_allowed":False,
+            "reason":"MARKET_CONTEXT_INCOMPLETE","classification_reasons":unavailable}
+
+
 def _daily_context(daily):
     if len(daily)<20:raise ValueError("At least 20 daily FYERS candles required.")
     recent=daily[-14:]
@@ -291,15 +308,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     progress("MARKET_REGIME", f"Daily history loaded for {len(daily_by_symbol)}/{len(requested)} symbols; fresh breadth observations {breadth_observations}/{len(requested)}.")
     coverage_degraded = len(daily_by_symbol)<20 or breadth_observations<20
     progress("CANDIDATE_RANKING", "Calculating market regime and ranking eligible stock setups.")
-    if breadth_observations>0 and index_context_ready and vix_intraday_fresh:
-        regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,breadth_observations)
-    else:
-        unavailable=[]
-        if not index_context_ready:unavailable.append(index_context_issue or "NIFTY_INTRADAY_CONTEXT_NOT_FRESH")
-        if not vix_intraday_fresh:unavailable.append("FRESH_COMPLETED_VIX_5M_REQUIRED")
-        if breadth_observations<=0:unavailable.append("INSUFFICIENT_LIVE_BREADTH_COVERAGE")
-        regime={"regime":"ABNORMAL_MARKET","entries_allowed":False,
-            "reason":"MARKET_CONTEXT_INCOMPLETE","classification_reasons":unavailable}
+    regime=_research_market_regime(index5,index15,vix_value,vix_intraday_fresh,
+        breadth_up,breadth_down,breadth_observations,index_context_ready,index_context_issue)
     current_session_15m=[x for x in index15 if epoch_ist_date(x["timestamp"])==local.date()]
     if coverage_degraded:
         regime["observed_regime"]=regime.get("regime")
