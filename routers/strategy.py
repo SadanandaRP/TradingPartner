@@ -858,7 +858,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
                   "tick_size":str(master["tick_sizes"][symbol]),
                   "validation":{"status":"PASS","daily_candles":"PASS","intraday_candles":"PASS",
-                    "indicators":indicator_validation,"decision":decision_validation}})
+                    "indicators":indicator_validation,"decision":decision_validation,
+                    "decision_replay":replay_validation}})
                 results.append(result)
                 progress("CANDIDATE_RANKING",
                     f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: completed ({result.get('status', 'DECIDED')}).")
