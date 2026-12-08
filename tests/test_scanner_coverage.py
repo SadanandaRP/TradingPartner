@@ -339,8 +339,11 @@ def test_trailing_session_validation_checks_regular_session_time_and_date():
 
 def test_fyers_master_rejects_universe_with_fewer_than_500_active_equities():
     payload = _valid_master_payload()
+    from services.market_data import WATCHLIST
+    watchlist = {ticker.upper() for ticker in WATCHLIST.values()}
     for key in list(payload):
-        payload[key]["segment"] = 20
+        if key.upper() not in watchlist:
+            payload[key]["segment"] = 20
     with pytest.raises(ValueError, match="too few active"):
         scanner._parse_fyers_json_master(json.dumps(payload).encode(),
             session_date="2026-12-08")
@@ -358,3 +361,16 @@ def test_load_instrument_tick_sizes_recovers_from_corrupt_same_day_cache(monkeyp
     assert json.loads(path.read_text(encoding="utf-8"))
 
 
+
+
+
+def test_fyers_json_master_rejects_universe_with_500_records_but_too_few_active_equities():
+    payload = _valid_master_payload()
+    from services.market_data import WATCHLIST
+    watchlist = {ticker.upper() for ticker in WATCHLIST.values()}
+    for key in list(payload):
+        if key.upper() not in watchlist:
+            payload[key]["tradeStatus"] = 0
+    with pytest.raises(ValueError, match="too few active"):
+        scanner._parse_fyers_json_master(json.dumps(payload).encode(),
+            session_date="2026-12-08")
