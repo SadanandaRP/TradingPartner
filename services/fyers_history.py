@@ -247,12 +247,36 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     # completed-bar freshness gate meaningful. Equity bootstrap history keeps
     # its longer cache to protect the shared REST quota.
     is_market_index = canonical in {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}
-    cached_history = fetch_history(
-        symbol, resolution, days, use_cache=True,
-        # Keep intraday scans bounded; daily bootstrap may wait for the shared REST slot.
-        budget_wait_seconds=budget_wait_seconds,
-        cache_ttl_seconds=45.0 if is_market_index and resolution in {"5", "15"} else None,
-    )
+    # FYERS history responses are capped by candle count. A single broad
+    # 5m request can silently return fewer than the 20 complete NSE sessions
+    # required by scanner integrity (20 * 72-75 bars). Fetch bounded,
+    # non-overlapping date windows and merge only provider-returned candles.
+    # Eight request-days span 16 calendar days (~8-11 NSE sessions), staying
+    # below the provider's intraday response cap. Scanner asks for 16 request
+    # days, giving two windows and >20 prior sessions including holidays.
+    history_windows=[]
+    if resolution == "5" and not is_market_index and days >= 16:
+        window_end=local_date
+        remaining_calendar_days=days*2
+        while remaining_calendar_days>0:
+            window_days=min(8,(remaining_calendar_days+1)//2)
+            window=fetch_history(
+                symbol,resolution,window_days,end_date=window_end,use_cache=True,
+                budget_wait_seconds=budget_wait_seconds,
+            )
+            history_windows.extend(window)
+            window_start=window_end-timedelta(days=window_days*2)
+            window_end=window_start-timedelta(days=1)
+            remaining_calendar_days-=window_days*2
+        unique={row["timestamp"]:row for row in history_windows}
+        cached_history=sorted(unique.values(),key=lambda row:row["timestamp"])
+    else:
+        cached_history = fetch_history(
+            symbol, resolution, days, use_cache=True,
+            # Keep intraday scans bounded; daily bootstrap may wait for the shared REST slot.
+            budget_wait_seconds=budget_wait_seconds,
+            cache_ttl_seconds=45.0 if is_market_index and resolution in {"5", "15"} else None,
+        )
     historical = [row for row in cached_history if epoch_ist_date(row["timestamp"]) < local_date]
     state = socket_snapshot()
     if (not state.get("connected") or state.get("recovery_required")
