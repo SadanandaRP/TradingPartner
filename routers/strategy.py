@@ -768,7 +768,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 decision=decisions_by_symbol.get(symbol,{"error":"PARALLEL_DECISION_RESULT_MISSING"})
                 if decision.get("error"):
                     raise ValueError(decision["error"])
-                setup_args=decision["setup_args"]
                 result=decision["result"]
                 replay_validation=decision.get("replay_validation") or {}
                 validation_counts["decision_integrity_checked"]+=1
@@ -1229,7 +1228,6 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             tick_size=Decimal(order_terms["tick_size"])
             qty=policy["quantity"]
             executable_economics=policy["economics"]
-            risk=policy["risk"]
             # Final central authority runs after quote, active-bar, sizing,
             # concentration, correlation and liquidity checks have been computed.
             authority=authorize_paper_entry(quote=q,phase="PHASE_1_VALIDATION",
