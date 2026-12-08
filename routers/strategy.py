@@ -698,6 +698,38 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     performance["ranking_and_validation_seconds"]=round(time.monotonic()-ranking_validation_started,3)
     performance["total_scan_seconds"]=round(time.monotonic()-scan_started_monotonic,3)
     performance["history_fetch_concurrency"]={"daily_max_workers":min(4,len(requested)),"intraday_max_workers":min(2,len(daily_items)) or 1}
+    # Capture the exact point-in-time inputs and decisions used by this scan.
+    # The append-only store is best-effort and never participates in any gate.
+    try:
+        from services.market_sample_store import capture_scan_sample
+        capture_scan_sample({
+            "scan_started_at": now.isoformat(),
+            "symbols_requested": requested,
+            "quotes": quote_map,
+            "index_5m": index5,
+            "index_15m": index15,
+            "vix_5m": vix5,
+            "index_daily": index_daily,
+            "daily_history_by_symbol": daily_by_symbol,
+            "intraday_history_by_symbol": {symbol: ctx["m5"] for symbol, ctx in inputs.items()},
+            "candidate_features": {
+                symbol: {key: value for key, value in ctx.items()
+                         if key not in {"daily", "m5", "quote"}}
+                for symbol, ctx in inputs.items()
+            },
+            "market_regime": regime,
+            "scan_validation": scan_validation,
+            "validation_failures": validation_failures,
+            "symbol_skip_reasons": symbol_skip_reasons,
+            "decisions": results,
+            "performance": performance,
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }, observed_at=datetime.now(timezone.utc))
+    except Exception:
+        # Evidence capture is intentionally fail-open for research availability;
+        # it cannot authorize, block, or alter a paper decision.
+        pass
     return {"status":"RESEARCH_ONLY","source":"FYERS_HISTORICAL_AND_QUOTES","market_regime":regime,
       "scan_performance":performance,
       "scan_validation":scan_validation,
