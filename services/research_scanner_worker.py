@@ -204,7 +204,7 @@ def _run_scan():
     protection["scan_validation_status"] = (result.get("scan_validation") or {}).get("status", "NOT_AVAILABLE")
     protection["market_data_status"] = feed_audit.get("status", "UNKNOWN")
     protection["scan_coverage"] = scan_coverage
-    _set(last_missed_trade_protection={k: v for k, v in protection.items() if k != "outcomes"})
+    _set(last_missed_trade_protection=protection)
     # Per-symbol outcomes are already journaled by run_paper_strategy and
     # open_position. Add one truthful cycle summary; do not duplicate those
     # events as RESEARCH_ONLY decisions.
@@ -246,12 +246,12 @@ def _run_scan():
             "fyers_rest_budget": rest_budget,
         })
         _set(last_missed_trade_protection={
-            **{k: v for k, v in protection.items() if k != "outcomes"},
+            **protection,
             "audit_persisted": True,
         })
     except Exception:
         _set(last_missed_trade_protection={
-            **{k: v for k, v in protection.items() if k != "outcomes"},
+            **protection,
             "status": "AUDIT_PERSISTENCE_FAILED", "audit_persisted": False,
         })
         _logger.exception("Missed-trade protection reconciliation could not be journaled.")
