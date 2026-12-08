@@ -40,6 +40,49 @@ def snapshot():
                 "entry_authorized": False, "live_orders_enabled": False}
 
 
+
+def build_execution_reconciliation(decisions, opened, rejected):
+    """Reconcile final scanner SIGNAL decisions with confirmed paper outcomes."""
+    opened_by_symbol = {}
+    for row in opened or []:
+        if isinstance(row, dict) and row.get("symbol"):
+            opened_by_symbol.setdefault(str(row["symbol"]).upper(), []).append(row)
+    rejected_by_symbol = {}
+    for row in rejected or []:
+        if isinstance(row, dict) and row.get("symbol"):
+            rejected_by_symbol.setdefault(str(row["symbol"]).upper(), []).append(row)
+    outcomes = []
+    for decision in decisions or []:
+        if not isinstance(decision, dict):
+            continue
+        symbol = str(decision.get("symbol") or "").upper()
+        if not symbol or str(decision.get("status") or "UNKNOWN").upper() != "SIGNAL":
+            continue
+        if opened_by_symbol.get(symbol):
+            status, reason = "PAPER_ENTRY_CONFIRMED", None
+        elif rejected_by_symbol.get(symbol):
+            status = "BLOCKED_BY_FINAL_ENTRY_GATE"
+            reason = str(rejected_by_symbol[symbol][-1].get("reason") or "FINAL_ENTRY_GATE_REJECTED")
+        else:
+            status, reason = "EXECUTION_UNCONFIRMED", "NO_MATCHING_PAPER_OPEN_OR_REJECTION_RECORD"
+        outcomes.append({"symbol": symbol, "side": decision.get("side"),
+            "trigger_bar_timestamp": decision.get("trigger_bar_timestamp"),
+            "execution_status": status, "reason": reason})
+    counts = {
+        "PAPER_ENTRY_CONFIRMED": sum(x["execution_status"] == "PAPER_ENTRY_CONFIRMED" for x in outcomes),
+        "BLOCKED_BY_FINAL_ENTRY_GATE": sum(x["execution_status"] == "BLOCKED_BY_FINAL_ENTRY_GATE" for x in outcomes),
+        "EXECUTION_UNCONFIRMED": sum(x["execution_status"] == "EXECUTION_UNCONFIRMED" for x in outcomes),
+    }
+    eligible = len(outcomes)
+    unconfirmed = counts["EXECUTION_UNCONFIRMED"]
+    return {"status": "RECONCILED" if not unconfirmed else "ATTENTION_REQUIRED",
+        "eligible_signal_count": eligible, "paper_entry_confirmed": counts["PAPER_ENTRY_CONFIRMED"],
+        "blocked_by_final_entry_gate": counts["BLOCKED_BY_FINAL_ENTRY_GATE"],
+        "execution_unconfirmed": unconfirmed,
+        "execution_gap_rate_pct": round(unconfirmed / eligible * 100, 2) if eligible else None,
+        "counts_by_status": counts, "outcomes": outcomes,
+        "entry_authorized": False, "live_orders_enabled": False, "automatic_retry": False}
+
 def _daily_context(daily, target_day):
     completed = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
     if len(completed) < 20:
