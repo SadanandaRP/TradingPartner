@@ -177,7 +177,42 @@ def automatic_research_status():
     return current
 
 
+def _guarded_research_scan(symbols: str):
+    """Apply the same readiness and single-scan gate to every HTTP scan entry point."""
+    from services.research_scanner_worker import (
+        _check_market_data_readiness, acquire_scan_slot, release_scan_slot,
+        begin_scan_progress,
+    )
+    readiness = _check_market_data_readiness()
+    if readiness.get("status") != "READY":
+        return {
+            "status": "WAITING_FOR_MARKET_DATA",
+            "reason": readiness.get("reason", "Required market data is not ready."),
+            "data_readiness": readiness,
+            "signals": [],
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
+    if not acquire_scan_slot():
+        return {
+            "status": "SCAN_ALREADY_RUNNING",
+            "reason": "Another manual or automatic scan is already running; this request was not queued.",
+            "signals": [],
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
+    begin_scan_progress("STARTING", "Readiness checks passed; initializing guarded research scan.")
+    try:
+        return scan(symbols)
+    finally:
+        release_scan_slot()
+
+
 @router.get("/scan")
+def scan_endpoint(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
+    return _guarded_research_scan(symbols)
+
+
 def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     def progress(stage, detail):
         try:
@@ -847,10 +882,12 @@ def start_missed_trade_audit():
 
 @router.post("/scan/research")
 def run_research_scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
-    """Run the research-only scanner and append auditable candidate decisions."""
+    """Run a quality-gated, single-flight research scan and append its audit evidence."""
     scan_started_at=datetime.now(timezone.utc).isoformat()
-    result=scan(symbols)
+    result=_guarded_research_scan(symbols)
     scan_completed_at=datetime.now(timezone.utc).isoformat()
+    if result.get("status") in {"WAITING_FOR_MARKET_DATA", "SCAN_ALREADY_RUNNING"}:
+        return {**result, "audit_persistence": {"persisted": False, "reason": result["status"]}}
     try:
         scanner_cycle_event=_persist_strategy_scan_cycle(result,scan_started_at,scan_completed_at)
         result["scanner_cycle_journaled"]=True
