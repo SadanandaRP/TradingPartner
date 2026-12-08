@@ -105,7 +105,6 @@ def manage_strategy_positions(quotes_by_symbol):
         net_peak,friction=executable_net_peak_r(side,entry,mark,one_r,p["quantity"])
         peak=max(Decimal(p["peak_r"] or "0"),net_peak)
         new_stop=target_stop_r(peak,entry,one_r,side,friction_per_share=friction)
-        target=Decimal(p["target_price"])
         stop=Decimal(p["stop_loss"])
         now_ist=datetime.now(timezone.utc).astimezone(IST)
         timestamp_error=False
@@ -117,7 +116,6 @@ def manage_strategy_positions(quotes_by_symbol):
             prior_session=False
         eod_freeze=(now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time())
         stop_hit=mark<=stop if side=="LONG" else mark>=stop
-        target_hit=mark>=target if side=="LONG" else mark<=target
         if new_stop and p.get("tick_size"):
             candidate=round_protective_stop(new_stop["stop_price"],p["tick_size"],side)
         else:
@@ -129,30 +127,49 @@ def manage_strategy_positions(quotes_by_symbol):
         improves=candidate>stop if side=="LONG" else candidate<stop
         tightened_stop_hit=(mark<=candidate if side=="LONG" else mark>=candidate) if improves else False
         time_exit_allowed=clock_ok and not timestamp_error
-        if not time_exit_allowed and not (stop_hit or target_hit or tightened_stop_hit):
+        if not time_exit_allowed and not (stop_hit or tightened_stop_hit):
             actions.append({"position_id":p["position_id"],"action":"TIME_BASED_EXIT_UNAVAILABLE",
                 "reason":"CLOCK_SYNC_UNVERIFIED" if not clock_ok else "OPENED_AT_TIMESTAMP_INVALID"})
-        if stop_hit or target_hit or tightened_stop_hit or (time_exit_allowed and (eod_freeze or prior_session)):
-            reason="AUTO_STOP" if stop_hit or tightened_stop_hit else "AUTO_TARGET" if target_hit else "RECOVERY_PRIOR_SESSION" if prior_session else "EOD_SQUARE_OFF"
+        if stop_hit or tightened_stop_hit or (time_exit_allowed and (eod_freeze or prior_session)):
+            reason="AUTO_STOP" if stop_hit or tightened_stop_hit else "RECOVERY_PRIOR_SESSION" if prior_session else "EOD_SQUARE_OFF"
             result=_close_with_verified_depth(p,q,reason)
             actions.append({"position_id":p["position_id"],"action":"CLOSED","reason":reason,"result":result})
             continue
-        if improves:
+        previous_peak=Decimal(p["peak_r"] or "0")
+        improvement=(candidate-stop) if side=="LONG" else (stop-candidate)
+        minimum_step=max(one_r*Decimal("0.25"),Decimal("0.15"))
+        cooldown_ok=True
+        if p.get("last_managed_at"):
+            try:
+                last_managed=parse_utc_datetime(p["last_managed_at"])
+                cooldown_ok=(datetime.now(timezone.utc)-last_managed).total_seconds()>=3
+            except (TypeError,ValueError,OverflowError):
+                cooldown_ok=False
+        update_stop=improves and improvement>=minimum_step and cooldown_ok
+        if peak>previous_peak or update_stop:
             with connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 try:
                     managed_at=datetime.now(timezone.utc).isoformat()
-                    updated=db.execute("UPDATE positions SET stop_loss=?,peak_r=?,last_managed_at=? WHERE position_id=? AND status='OPEN'",
-                      (str(candidate),str(peak),managed_at,p["position_id"]))
+                    if update_stop:
+                        updated=db.execute("UPDATE positions SET stop_loss=?,peak_r=?,last_managed_at=? WHERE position_id=? AND status='OPEN'",
+                          (str(candidate),str(peak),managed_at,p["position_id"]))
+                    else:
+                        updated=db.execute("UPDATE positions SET peak_r=? WHERE position_id=? AND status='OPEN'",
+                          (str(peak),p["position_id"]))
                     if updated.rowcount!=1:
                         db.execute("ROLLBACK")
                         continue
-                    append_event_in_transaction(db,"PAPER_PROTECTIVE_STOP_RAISED",{
-                      "position_id":p["position_id"],"old_stop":str(stop),
-                      "new_stop":str(candidate),"peak_r":str(peak)},created_at=managed_at)
+                    if update_stop:
+                        append_event_in_transaction(db,"PAPER_PROTECTIVE_STOP_RAISED",{
+                          "position_id":p["position_id"],"old_stop":str(stop),
+                          "new_stop":str(candidate),"peak_r":str(peak)},created_at=managed_at)
                     db.execute("COMMIT")
                 except Exception:
                     db.execute("ROLLBACK")
                     raise
+        if update_stop:
             actions.append({"position_id":p["position_id"],"action":"STOP_RAISED","stop_loss":str(candidate),"peak_r":str(peak)})
+        elif peak>previous_peak:
+            actions.append({"position_id":p["position_id"],"action":"PEAK_UPDATED","peak_r":str(peak)})
     return actions
