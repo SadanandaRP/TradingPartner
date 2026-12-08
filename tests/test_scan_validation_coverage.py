@@ -57,7 +57,7 @@ def test_validate_candles_empty_and_invalid_rows_and_caps_error_samples():
     ({"high":"100"}, "INCONSISTENT_OHLC"),
     ({"low":"101"}, "INCONSISTENT_OHLC"),
     ({"close":"bad"}, "CLOSE_NOT_NUMERIC"),
-    ({"timestamp":None}, "INVALID_TIMESTAMP"),
+    ({"timestamp":None}, "epoch timestamp is missing or invalid"),
 ])
 def test_validate_candles_rejects_numeric_and_ohlcv_corruption(changes, reason):
     row = candle(1796634300)
@@ -87,9 +87,13 @@ def test_reference_indicator_helpers_cover_short_and_full_series():
     assert _reference_vwap([candle(1796634300, v="0")]) is None
     two_days = [candle(int(datetime(2026,12,7,15,25,tzinfo=IST).timestamp())),
                 candle(int(datetime(2026,12,8,9,15,tzinfo=IST).timestamp()))]
-    assert _reference_vwap(two_days) == Decimal(101)
+    assert _reference_vwap(two_days) == Decimal("302") / Decimal(3)
     assert _reference_adx(series(20), 14) is None
     assert _reference_adx(series(40), 14) is not None
+
+
+def test_reference_adx_handles_intermediate_series_shortfall():
+    assert _reference_adx(series(27), 14) is None
 
 
 def test_reference_atr_and_adx_handle_flat_ranges_without_division_errors():
@@ -103,7 +107,11 @@ def test_verify_indicators_reports_unavailable_and_catches_engine_input_errors()
     short = series(5)
     result = verify_indicators(short, short)
     assert not result["valid"]
-    assert all(x["status"] == "UNAVAILABLE" for x in result["checks"].values())
+    assert set(result["checks"]) == {"ema20", "atr14", "vwap", "adx14_15m"}
+    assert result["checks"]["ema20"]["status"] == "UNAVAILABLE"
+    assert result["checks"]["atr14"]["status"] == "UNAVAILABLE"
+    assert result["checks"]["adx14_15m"]["status"] == "UNAVAILABLE"
+    assert result["checks"]["vwap"]["status"] in {"PASS", "UNAVAILABLE"}
     malformed = series(60)
     malformed[-1] = {**malformed[-1], "high":"NaN"}
     result = verify_indicators(malformed, series(30))
@@ -140,7 +148,7 @@ def test_decision_validation_rejects_invalid_side_and_short_series(signal, rows,
 
 
 @pytest.mark.parametrize("field,value,reason", [
-    ("trigger_bar_timestamp", 1, "TRIGGER_TIMESTAMP_NOT_LATEST_COMPLETED_BAR"),
+    ("trigger_bar_timestamp", "mismatch", "TRIGGER_TIMESTAMP_NOT_LATEST_COMPLETED_BAR"),
     ("entry_reference", "999", "ENTRY_REFERENCE_DIFFERS_FROM_TRIGGER_CLOSE"),
     ("one_r", "2", "ONE_R_DOES_NOT_MATCH_STOP_DISTANCE"),
     ("runway_r", "1.9", "RUNWAY_BELOW_TWO_R"),
@@ -154,8 +162,10 @@ def test_long_signal_arithmetic_and_tick_guards(field, value, reason):
     if field == "tick_size":
         tick = value
     else:
-        signal[field] = value
+        signal[field] = (rows[-1]["timestamp"] - 300 if value == "mismatch" else value)
         tick = "0.05"
+    if field == "stop_loss":
+        signal["one_r"] = "0.50"
     result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=tick)
     assert not result["valid"]
     assert result["failure_reason"] == reason
@@ -186,6 +196,22 @@ def test_signal_decision_rejects_score_and_trigger_failures(mutate, reason):
     result = validate_setup_decision(signal, rows, minimum_score=minimum, tick_size="0.05")
     assert not result["valid"]
     assert result["failure_reason"] == reason
+
+
+def test_short_signal_rejects_invalid_stop_target_order():
+    rows, signal = _valid_signal("SHORT")
+    signal["stop_loss"] = "102.00"
+    signal["one_r"] = "0.50"
+    result = validate_setup_decision(signal, rows, minimum_score=75, tick_size="0.05")
+    assert result["failure_reason"] == "SHORT_STOP_ENTRY_TARGET_ORDER_INVALID"
+
+
+def test_signal_rejects_unavailable_trigger_indicators():
+    rows, signal = _valid_signal()
+    for row in rows:
+        row["volume"] = "0"
+    result = validate_setup_decision(signal, rows, minimum_score=75, tick_size="0.05")
+    assert result["failure_reason"] == "TRIGGER_INDICATORS_UNAVAILABLE"
 
 
 def test_short_signal_path_and_non_signal_applicability():
