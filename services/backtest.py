@@ -191,6 +191,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                     "exit_reason":"TARGET"})
                 open_trades.remove(p)
         for signal in by_time.get(ts,[]):
+            if unresolved_overnight:
+                reject(signal,"UNRESOLVED_PRIOR_SESSION_POSITION")
+                continue
             if len(open_trades)>=max_slots:
                 reject(signal,"MAX_OPEN_POSITIONS")
                 continue
