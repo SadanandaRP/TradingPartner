@@ -5,6 +5,7 @@ from a prefix ending at the trigger candle; future candles are used only by the
 execution simulator after a signal has been timestamped.
 """
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -96,6 +97,14 @@ def _classify_daily_regime(index_daily):
     return "SIDEWAYS_DAILY_PROXY"
 
 
+def _historical_symbol_worker(payload):
+    """Process-isolated replay for one symbol; returns data only."""
+    symbol, candles, daily, tick_size, index_daily, minimum_score = payload
+    return generate_point_in_time_signals(
+        {symbol: candles}, {symbol: daily}, {symbol: tick_size}, index_daily,
+        minimum_score=minimum_score, progress_callback=None)
+
+
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
                                    index_daily, *, minimum_score=75, progress_callback=None):
     """Replay the existing setup engine at each completed 5m close, without look-ahead.
@@ -110,6 +119,52 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     if len(candles_by_symbol) > 26:
         raise ValueError("Historical replay is limited to 26 symbols.")
     total_symbols = max(1, len(candles_by_symbol))
+    # Historical symbol replays are independent. Use a small process pool for
+    # CPU-bound Python work (threads would contend on the GIL); merge results
+    # in the parent process so diagnostics/progress remain race-free.
+    if len(candles_by_symbol) > 1:
+        items = list(candles_by_symbol.items())
+        tasks = [(symbol, raw5, daily_by_symbol.get(symbol, []),
+                  tick_sizes.get(symbol), index_daily, minimum_score)
+                 for symbol, raw5 in items]
+        completed = 0
+        combined = []
+        with ProcessPoolExecutor(max_workers=min(2, len(tasks))) as pool:
+            futures = {pool.submit(_historical_symbol_worker, task): task[0] for task in tasks}
+            for future in as_completed(futures):
+                symbol = futures[future]
+                result = future.result()
+                combined.append(result)
+                completed += 1
+                if progress_callback:
+                    part = result["diagnostics"]
+                    progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": symbol,
+                        "symbols_completed": completed, "symbols_total": total_symbols,
+                        "bars_evaluated": sum(x["diagnostics"]["bars_evaluated"] for x in combined),
+                        "detail": f"Completed {symbol} ({completed}/{total_symbols})"})
+        for part in combined:
+            signals.extend(part["signals"])
+            diag = part["diagnostics"]
+            diagnostics["symbols_valid"] += diag["symbols_valid"]
+            diagnostics["bars_evaluated"] += diag["bars_evaluated"]
+            diagnostics["symbols_skipped"].update(diag["symbols_skipped"])
+        signals.sort(key=lambda x: (x["timestamp"], x["symbol"]))
+        diagnostics["signals"] = len(signals)
+        if progress_callback:
+            progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": None,
+                "symbols_completed": total_symbols, "symbols_total": total_symbols,
+                "bars_evaluated": diagnostics["bars_evaluated"],
+                "detail": f"Point-in-time replay complete · {diagnostics['bars_evaluated']} evaluated bars"})
+        return {"signals": signals, "diagnostics": diagnostics,
+                "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
+                "limitations": [
+                    "Historical bid/ask, L2 depth and executable liquidity are unavailable; the 0.08% maximum spread is used as a conservative score input, not as an observed spread.",
+                    "Historical live breadth, India VIX intraday regime, production regime hysteresis and historical portfolio risk observations are not reconstructed.",
+                    "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL filters are evaluated point-in-time, but sector-cap ranking is not replayed as a synchronized cross-sectional rank at every historical bar.",
+                    "The replay uses the 75-point baseline threshold; production's weak-regime adaptive 82-point threshold is not historically reconstructed.",
+                    "The daily regime label is a simple 20-session NIFTY proxy, not the production intraday regime filter.",
+                ],
+                "entry_authorized": False, "live_orders_enabled": False}
     for symbol_index, (symbol, raw5) in enumerate(candles_by_symbol.items(), start=1):
         if progress_callback:
             progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": symbol,
