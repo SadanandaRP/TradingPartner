@@ -103,6 +103,30 @@ def test_validated_history_bootstrap_is_separate_from_tick_built_candles(monkeyp
     assert cached["volume_source"] == "FYERS_HISTORY_VOLUME_NOT_TOD_BASELINE"
     assert stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=False) == []
 
+def test_single_last_trade_quantity_does_not_claim_volume_baseline(monkeypatch):
+    stamp = int(datetime(2026, 12, 4, 9, 15, 10, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 1)
+    with stream._LOCK:
+        stream._candles.clear()
+        stream._last_day_volume.clear()
+        stream._last_volume_date.clear()
+        stream._last_trade_timestamp.clear()
+        stream._state["connected"] = True
+        stream._state["recovery_required"] = False
+
+    assert stream.handle_message({
+        "type": "sf", "symbol": "NSE:RELIANCE-EQ", "ltp": 100,
+        "last_traded_time": stamp, "vol_traded_today": 5000,
+        "last_traded_qty": 25,
+    }) is True
+    bar = stream.candle_snapshot(
+        "NSE:RELIANCE-EQ", 5, completed_only=False
+    )[0]
+    assert bar["volume"] == 25
+    assert bar["volume_baseline_valid"] is False
+    assert bar["volume_source"] == "FYERS_LAST_TRADE_QTY_PARTIAL"
+
+
 def test_unknown_or_malformed_socket_messages_are_ignored():
     assert stream.handle_message({"type": "cn", "symbol": "NSE:RELIANCE-EQ"}) is False
     assert stream.handle_message({
