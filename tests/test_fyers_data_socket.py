@@ -57,6 +57,10 @@ def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
     assert bars[0]["high"] == 100.2
     assert bars[0]["close"] == 100.2
     assert bars[0]["volume"] == 200
+    # First cumulative-volume observation is only a starting point; the
+    # second ordered observation establishes a real in-session delta.
+    assert bars[0]["volume_baseline_valid"] is True
+    assert bars[0]["volume_source"] == "FYERS_CUMULATIVE_DELTA"
 
     fifteen = stream.candle_snapshot("NSE:RELIANCE-EQ", 15, completed_only=False)
     assert len(fifteen) == 1
@@ -94,6 +98,9 @@ def test_validated_history_bootstrap_is_separate_from_tick_built_candles(monkeyp
     assert bootstrap["completed_candles"] == 1
     assert bootstrap["latest_completed_age_seconds"] == 300.0
     assert bootstrap["source"] == "FYERS_HISTORY_BOOTSTRAP"
+    cached = stream._history_candles[key][int(datetime(2026, 12, 8, 12, 0, tzinfo=IST).timestamp())]
+    assert cached["volume_baseline_valid"] is False
+    assert cached["volume_source"] == "FYERS_HISTORY_VOLUME_NOT_TOD_BASELINE"
     assert stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=False) == []
 
 def test_unknown_or_malformed_socket_messages_are_ignored():
