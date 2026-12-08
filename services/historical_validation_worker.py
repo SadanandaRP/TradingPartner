@@ -144,7 +144,7 @@ def _run():
                 detail="Simulating next-bar entries, costs, stop/target and EOD exits")
         backtest = simulate_trades(
             candles_by_symbol, replay["signals"], **historical_simulation_kwargs(),
-            fee_rate=".0005", fixed_cost="0", slippage_per_share="0",
+            fixed_cost="0", slippage_per_share="0",
         )
         regime = regime_breakdown(backtest.get("trades", []))
         strategy_diagnostics = run_strategy_diagnostics(
