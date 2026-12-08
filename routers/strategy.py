@@ -701,21 +701,38 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # Capture the exact point-in-time inputs and decisions used by this scan.
     # The append-only store is best-effort and never participates in any gate.
     try:
-        from services.market_sample_store import capture_scan_sample
+        from services.market_sample_store import capture_history_sample, capture_scan_sample
+        sample_observed_at = datetime.now(timezone.utc)
+        history_sample_refs = []
+
+        def _record_history_ref(symbol, resolution, candles, source, requested_days):
+            if not candles:
+                return
+            reference = capture_history_sample(
+                symbol, resolution, candles, source=source,
+                requested_days=requested_days, observed_at=sample_observed_at)
+            if reference.get("sample_id"):
+                history_sample_refs.append({
+                    "symbol": symbol, "resolution": resolution,
+                    "sample_id": reference["sample_id"],
+                    "stored": reference.get("stored", False),
+                })
+
+        for symbol, daily_rows in daily_by_symbol.items():
+            _record_history_ref(symbol, "D", daily_rows, "SCANNER_INPUT", 35)
+        for (symbol, _daily), history_result in zip(daily_items, intraday_history_results):
+            if history_result[1] is None:
+                _record_history_ref(symbol, "5", history_result[0], "SCANNER_INPUT", 23)
+        _record_history_ref("NSE:NIFTY50-INDEX", "5", index5, "SCANNER_INPUT", 20)
+        _record_history_ref("NSE:NIFTY50-INDEX", "15", index15, "AGGREGATED_FROM_5M", 20)
+        _record_history_ref("NSE:INDIAVIX-INDEX", "5", vix5, "SCANNER_INPUT", 20)
+        _record_history_ref("NSE:NIFTY50-INDEX", "D", index_daily, "SCANNER_INPUT", 35)
+        _record_history_ref("NSE:INDIAVIX-INDEX", "D", vix_daily, "SCANNER_INPUT", 35)
         capture_scan_sample({
             "scan_started_at": now.isoformat(),
             "symbols_requested": requested,
+            "history_sample_refs": history_sample_refs,
             "quotes": quote_map,
-            "index_5m": index5,
-            "index_15m": index15,
-            "vix_5m": vix5,
-            "index_daily": index_daily,
-            "daily_history_by_symbol": daily_by_symbol,
-            "intraday_history_by_symbol": {
-                symbol: history_result[0]
-                for (symbol, _daily), history_result in zip(daily_items, intraday_history_results)
-                if history_result[1] is None and history_result[0] is not None
-            },
             "intraday_history_errors": {
                 symbol: str(history_result[1])[:200]
                 for (symbol, _daily), history_result in zip(daily_items, intraday_history_results)
