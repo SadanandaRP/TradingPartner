@@ -383,8 +383,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             # The full-universe scan can take several minutes under the shared
             # FYERS REST limiter; using the scan-start timestamp here would
             # make late-arriving completed candles appear future-dated or stale.
+            request_started_at=datetime.now(timezone.utc)
+            rows=fetch_strategy_history(symbol,"5",23,now=request_started_at,budget_wait_seconds=history_wait)
+            # Validate against retrieval time, not request-start time: a paced
+            # provider call can wait long enough for the latest candle to age.
             observed_at=datetime.now(timezone.utc)
-            rows=fetch_strategy_history(symbol,"5",23,now=observed_at,budget_wait_seconds=history_wait)
             intraday_observed_at[symbol]=observed_at
             return _completed(rows,5,observed_at),None
         except Exception as exc:
