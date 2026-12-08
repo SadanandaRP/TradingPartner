@@ -11,7 +11,7 @@ from pydantic import BaseModel,Field
 from services.fyers_history import fetch_history, fetch_strategy_history
 from services.strategy_engine import evaluate_setup
 from services.fyers_data_socket import strategy_15m_snapshot
-from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth
+from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth
 from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import relative_strength_score,market_regime,time_of_day_relative_volume
 from services.scanner import rank_candidates
@@ -437,7 +437,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "detail":"STALE_OR_MISSING_INDEX_DAILY_CANDLE","entry_authorized":False,"signals":[]}
     performance["market_context_seconds"]=round(time.monotonic()-market_context_started,3)
     daily_history_started=time.monotonic()
-    daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[];symbol_skip_reasons={}
+    daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;symbol_skip_reasons={}
     breadth_missing_symbols=[]
     daily_history_failures=[]
     validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0}
