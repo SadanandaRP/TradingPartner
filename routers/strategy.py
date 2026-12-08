@@ -179,6 +179,33 @@ def _research_liquidity_score(daily,spread_pct):
     spread_component=max(Decimal(0),Decimal(100)-spread/Decimal(".08")*100)
     return turnover_component*Decimal(".70")+spread_component*Decimal(".30")
 
+def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value):
+    """Reject daily-ineligible symbols before spending time/quota on 5m history."""
+    if symbol not in SECTOR_MAP:
+        return None,"SECTOR_CLASSIFICATION_MISSING"
+    turnovers=[Decimal(str(row["close"]))*Decimal(str(row["volume"])) for row in daily[-20:]]
+    average_turnover=sum(turnovers,Decimal(0))/Decimal(len(turnovers))
+    if average_turnover<Decimal("50000000"):
+        return None,"AVERAGE_DAILY_TURNOVER_BELOW_5_CRORE"
+    adr_abs,adr_pct,obstacles=_daily_context(daily)
+    adr_floor=Decimal("1.2") if Decimal(str(vix_value))<Decimal("11.5") else Decimal("1.5")
+    if Decimal(str(adr_pct))<adr_floor:
+        return None,"AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR"
+    rs20=relative_strength_score(daily,index_daily,lookback=20)
+    rs5=relative_strength_score(daily,index_daily,lookback=5)
+    if rs20 is None or rs5 is None:
+        return None,"RELATIVE_STRENGTH_HISTORY_UNAVAILABLE"
+    return {
+        "adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
+        "relative_strength":(rs20+rs5)/2,"sector":SECTOR_MAP[symbol],
+        "average_turnover":average_turnover,
+    },None
+
+
+def _scan_validation_status(validation_failed,coverage_complete):
+    """A fully covered scan with zero candidates is valid, not degraded."""
+    return "PASS" if validation_failed==0 and coverage_complete else "DEGRADED"
+
 def _validated_scan_symbols(symbols: str) -> list[str]:
     """Validate against the actual configured universe, including its full default set."""
     requested=list(dict.fromkeys(x.strip().upper() for x in symbols.split(",") if x.strip()))
@@ -434,10 +461,25 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # Reuse immutable scan-wide context instead of rebuilding it for every ranked symbol.
     expected_sessions=_expected_trailing_sessions(expected_previous_session,calendar["holidays"])
     index_completed=[x for x in index_daily if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
+    # Cheap daily-only gates run before any per-symbol 5m history request. This
+    # preserves every strategy gate while avoiding expensive history work for
+    # symbols that cannot enter the candidate pool.
+    daily_prefilter_started=time.monotonic()
+    daily_precheck={}
+    daily_items=[]
+    for symbol,daily in daily_by_symbol.items():
+        precheck,reason=_daily_candidate_prefilter(symbol,daily,index_completed,vix_value)
+        if reason:
+            symbol_skip_reasons[symbol]=reason
+            continue
+        daily_precheck[symbol]=precheck
+        daily_items.append((symbol,daily))
+    performance["daily_prefilter_seconds"]=round(time.monotonic()-daily_prefilter_started,3)
+    performance["daily_prefiltered_symbols"]=len(daily_by_symbol)-len(daily_items)
+    performance["intraday_eligible_symbols"]=len(daily_items)
     candidates=[];inputs={}
     intraday_history_started=time.monotonic()
     intraday_history_deadline=time.monotonic()+SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS
-    daily_items=list(daily_by_symbol.items())
     intraday_observed_at={}
     intraday_progress_lock=threading.Lock()
     intraday_progress={"started":0,"completed":0}
@@ -531,44 +573,29 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 if tod_rvol is None:
                     symbol_skip_reasons[symbol]="TIME_OF_DAY_RVOL_UNAVAILABLE_OR_INCOMPLETE_SESSION_PREFIX"
                     continue
-                adr_abs,adr_pct,obstacles=_daily_context(daily)
+                precheck=daily_precheck[symbol]
+                adr_abs,adr_pct,obstacles=precheck["adr_abs"],precheck["adr_pct"],list(precheck["obstacles"])
                 price=research_quote["price"];prev=float(daily[-1]["close"]);opening=research_quote["open"]
                 if prev<=0:
                     symbol_skip_reasons[symbol]="INVALID_PREVIOUS_CLOSE"
                     continue
                 gap=abs(opening-prev)/prev*100
                 spread=research_quote["spread_pct"]
-                avg_turnover=sum(float(x["close"])*float(x["volume"]) for x in daily[-20:])/20
-                adr_floor=1.2 if float(vix_value)<11.5 else 1.5
                 if not 150<=price<=3500:
                     symbol_skip_reasons[symbol]="PRICE_OUTSIDE_CONFIGURED_UNIVERSE_RANGE"
-                    continue
-                if avg_turnover<50000000:
-                    symbol_skip_reasons[symbol]="AVERAGE_DAILY_TURNOVER_BELOW_5_CRORE"
                     continue
                 if spread>.08:
                     symbol_skip_reasons[symbol]="OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
                     continue
-                if adr_pct<adr_floor:
-                    symbol_skip_reasons[symbol]="AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR"
-                    continue
                 if gap>max(3.5,2*adr_pct):
                     symbol_skip_reasons[symbol]="OPENING_GAP_EXCEEDS_CONFIGURED_LIMIT"
                     continue
-                rs20=relative_strength_score(daily,index_completed,lookback=20)
-                rs5=relative_strength_score(daily,index_completed,lookback=5)
-                if rs20 is None or rs5 is None:
-                    symbol_skip_reasons[symbol]="RELATIVE_STRENGTH_HISTORY_UNAVAILABLE"
-                    continue
-                rs=(rs20+rs5)/2
+                rs=precheck["relative_strength"]
                 liq=_research_liquidity_score(daily,spread);adr=adr_score(daily)
                 if liq is None or adr is None:
                     symbol_skip_reasons[symbol]="LIQUIDITY_OR_ADR_SCORE_UNAVAILABLE"
                     continue
-                sector=SECTOR_MAP.get(symbol)
-                if not sector:
-                    symbol_skip_reasons[symbol]="SECTOR_CLASSIFICATION_MISSING"
-                    continue
+                sector=precheck["sector"]
                 candidates.append({"symbol":symbol,"sector":sector,"liquidity_score":str(liq),
                   "adr_score":str(adr),"tod_rvol":str(tod_rvol),
                   "spread_pct":str(spread),"price":str(price)})
@@ -751,7 +778,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     validation_counts["ranked_candidates"]=len(ranked)
     validation_counts["breadth_missing"]=max(0,20-breadth_observations)
     validation_counts["daily_not_checked"]=max(0,len(requested)-validation_counts["daily_checked"])
-    validation_counts["intraday_not_checked"]=max(0,len(daily_by_symbol)-validation_counts["intraday_checked"])
+    validation_counts["intraday_not_checked"]=max(0,len(daily_items)-validation_counts["intraday_checked"])
     validation_counts["decision_replay_not_checked"]=max(0,len(ranked)-validation_counts["decision_replay_checked"])
     validation_counts["indicator_not_checked"]=max(0,len(ranked)-validation_counts["indicator_checked"])
     if coverage_degraded:
@@ -759,7 +786,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if validation_counts["daily_not_checked"]:
         validation_failures.append({"stage":"DAILY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_REQUESTED_DAILY_SERIES_VALIDATED","requested":len(requested),"checked":validation_counts["daily_checked"]}]})
     if validation_counts["intraday_not_checked"]:
-        validation_failures.append({"stage":"INTRADAY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_DAILY_VALID_SYMBOLS_CHECKED_INTRADAY","daily_valid":len(daily_by_symbol),"checked":validation_counts["intraday_checked"]}]})
+        validation_failures.append({"stage":"INTRADAY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_DAILY_PREFILTERED_SYMBOLS_CHECKED_INTRADAY","intraday_eligible":len(daily_items),"checked":validation_counts["intraday_checked"]}]})
     if validation_counts["decision_replay_not_checked"]:
         validation_failures.append({"stage":"DECISION_REPLAY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_REPLAYED","ranked":len(ranked),"replayed":validation_counts["decision_replay_checked"]}]})
     if validation_counts["indicator_not_checked"]:
@@ -768,10 +795,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_replay_failed"]+validation_counts["decision_replay_not_checked"]+validation_counts["indicator_not_checked"]+(1 if coverage_degraded else 0)
     coverage_complete=(not coverage_degraded
         and validation_counts["daily_checked"]==len(requested)
-        and validation_counts["intraday_checked"]==len(daily_by_symbol)
+        and validation_counts["intraday_checked"]==len(daily_items)
         and validation_counts["indicator_checked"]==len(ranked)
         and validation_counts["decision_replay_checked"]==len(ranked))
-    validation_status=("DEGRADED" if not ranked or validation_counts["indicator_checked"]==0 else "PASS" if validation_failed==0 and coverage_complete else "DEGRADED")
+    validation_status=_scan_validation_status(validation_failed,coverage_complete)
     if validation_status!="PASS":
         validation_blocker="SCAN_VALIDATION_"+validation_status
         if validation_blocker not in execution_blockers:
@@ -859,7 +886,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "fresh_breadth":breadth_observations,"breadth_required":20,
         "breadth_status":"READY" if not coverage_degraded else "DEGRADED",
         "current_session_index_15m_available":bool(current_session_15m),
-        "intraday_checked":validation_counts["intraday_checked"],"candidate_pool":len(candidates),
+        "intraday_checked":validation_counts["intraday_checked"],
+        "intraday_eligible":len(daily_items),
+        "intraday_prefiltered":performance.get("daily_prefiltered_symbols",0),
+        "candidate_pool":len(candidates),
         "ranked_candidates":len(ranked),"final_symbol_outcomes":len(results),
         "skipped_symbols":sum(1 for row in results if row.get("status")=="SKIPPED"),
         "research_only_quote_assumptions":sum(1 for ctx in inputs.values() if not ctx["research_quote"]["execution_quote_ready"]),
