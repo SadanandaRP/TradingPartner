@@ -289,6 +289,8 @@ def test_auto_scanner_invokes_governed_paper_strategy_for_full_watchlist(monkeyp
         frames = {
             "5m": {"completed_candles": 20, "latest_completed_age_seconds": 30},
         }
+        if not symbol.endswith("-INDEX"):
+            frames["5m"]["latest_volume_baseline_valid"] = True
         if not symbol.endswith("INDIAVIX-INDEX"):
             frames["15m"] = {"completed_candles": 8, "latest_completed_age_seconds": 300}
         symbol_health[symbol] = {

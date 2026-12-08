@@ -12,7 +12,7 @@ def _healthy_row(age=2):
         "quote_fresh": True,
         "quote_age_seconds": age,
         "candles": {
-            "5m": {"latest_completed_age_seconds": 30, "completed_candles": 3},
+            "5m": {"latest_completed_age_seconds": 30, "completed_candles": 3, "latest_volume_baseline_valid": True},
             "15m": {"latest_completed_age_seconds": 60, "completed_candles": 2},
         },
     }
@@ -55,7 +55,7 @@ def test_socket_audit_empty_universe_and_missing_frames():
     assert audit_socket_feed({}, expected_symbols=[], now_epoch=0)["reason"] == "EMPTY_EXPECTED_UNIVERSE"
     result = audit_socket_feed(
         {"connected": True, "symbol_health": {"A": {"quote_fresh": True, "quote_age_seconds": 1}}},
-        expected_symbols=["A"], now_epoch=0,
+        expected_symbols=["A"], required_15m_symbols=["A"], now_epoch=0,
     )
     assert result["symbols_missing_5m"] == ["A"]
     assert result["symbols_missing_15m"] == ["A"]

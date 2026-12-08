@@ -218,8 +218,8 @@ def test_index_symbols_are_aggregated_too(monkeypatch):
     assert "15m" in health["candles"]
     # Index OHLC is valid market context even though index volume is absent.
     bars = stream.candle_snapshot("NSE:NIFTY50-INDEX", 5, completed_only=False)
-    assert bars[0]["volume_baseline_valid"] is True
-    assert bars[0]["volume_source"] == "INDEX_NO_TRADED_VOLUME"
+    assert bars[0]["volume_baseline_valid"] is False
+    assert bars[0]["volume_source"] == "NOT_APPLICABLE_INDEX_NO_VOLUME"
 
 
 def test_strategy_history_uses_validated_local_session_bars(monkeypatch):

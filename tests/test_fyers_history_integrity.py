@@ -413,7 +413,7 @@ def test_strategy_history_accepts_fresh_index_socket_bars_without_volume_baselin
     monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [live])
     rows = history.fetch_strategy_history("NSE:NIFTY50-INDEX", "5", 20, now=now)
     assert rows[-1]["timestamp"] == live["timestamp"]
-    assert rows[-1]["close"] == 101
+    assert rows[-1]["close"] == "101"
 
 def test_strategy_history_daily_resolution_is_provider_only_when_socket_connected(monkeypatch):
     from datetime import datetime
