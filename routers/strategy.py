@@ -234,6 +234,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     requested=_validated_scan_symbols(symbols)
     scan_started_monotonic=time.monotonic()
     performance={}
+    symbol_scan_timings={}
     active_kill_levels=_active_kill_levels()
     if active_kill_levels:
         return {"status":"BLOCKED","reason":"HIERARCHICAL_KILL_SWITCH_ACTIVE",
@@ -319,10 +320,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # history adapter single-flight cache still govern provider traffic; only
     # local cache/validation work is allowed to fan out, with a small bound.
     def _daily_history_result(symbol):
-        try:
-            return fetch_history(symbol,"D",35,budget_wait_seconds=1.5),None
-        except Exception as exc:
-            return None,exc
+        with _measure_symbol_stage(symbol_scan_timings, symbol, "daily_history_fetch"):
+            try:
+                return fetch_history(symbol,"D",35,budget_wait_seconds=1.5),None
+            except Exception as exc:
+                return None,exc
     with ThreadPoolExecutor(max_workers=min(4,len(requested)),thread_name_prefix="tp-daily-history") as pool:
         daily_history_results=list(pool.map(_daily_history_result,requested))
     for symbol_index, (symbol, history_result) in enumerate(zip(requested,daily_history_results), start=1):
@@ -424,46 +426,46 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     intraday_progress={"started":0,"completed":0}
     def _intraday_history_result(item):
         symbol,_daily=item
-        with intraday_progress_lock:
-            intraday_progress["started"]+=1
-            started_count=intraday_progress["started"]
-        history_wait=_scanner_history_wait_seconds(intraday_history_deadline)
-        progress("CANDIDATE_RANKING",
-            f"Fetching completed 5m history {started_count}/{len(daily_items)} · {symbol}; bounded FYERS REST slot wait.")
-        if history_wait<=0:
+        with _measure_symbol_stage(symbol_scan_timings, symbol, "intraday_history_fetch"):
+            with intraday_progress_lock:
+                intraday_progress["started"]+=1
+                started_count=intraday_progress["started"]
+            history_wait=_scanner_history_wait_seconds(intraday_history_deadline)
+            progress("CANDIDATE_RANKING",
+                f"Fetching completed 5m history {started_count}/{len(daily_items)} · {symbol}; bounded FYERS REST slot wait.")
+            if history_wait<=0:
+                with intraday_progress_lock:
+                    intraday_progress["completed"]+=1
+                    completed_count=intraday_progress["completed"]
+                progress("CANDIDATE_RANKING",
+                    f"Intraday history completed {completed_count}/{len(daily_items)} · {symbol}: history budget exhausted.")
+                return None,"SCANNER_INTRADAY_HISTORY_BUDGET_EXHAUSTED"
+            try:
+                # Capture time when this symbol's history is actually retrieved.
+                # The full-universe scan can take several minutes under the shared
+                # FYERS REST limiter; using the scan-start timestamp here would
+                # make late-arriving completed candles appear future-dated or stale.
+                request_started_at=datetime.now(timezone.utc)
+                rows=fetch_strategy_history(symbol,"5",23,now=request_started_at,budget_wait_seconds=history_wait,wait_deadline_monotonic=intraday_history_deadline)
+                # Validate against retrieval time, not request-start time: a paced
+                # provider call can wait long enough for the latest candle to age.
+                observed_at=datetime.now(timezone.utc)
+                intraday_observed_at[symbol]=observed_at
+                outcome=(_completed(rows,5,observed_at),None)
+            except Exception as exc:
+                intraday_observed_at[symbol]=datetime.now(timezone.utc)
+                outcome=(None,exc)
             with intraday_progress_lock:
                 intraday_progress["completed"]+=1
                 completed_count=intraday_progress["completed"]
+            status="OK" if outcome[1] is None else "UNAVAILABLE"
             progress("CANDIDATE_RANKING",
-                f"Intraday history completed {completed_count}/{len(daily_items)} · {symbol}: history budget exhausted.")
-            return None,"SCANNER_INTRADAY_HISTORY_BUDGET_EXHAUSTED"
-        try:
-            # Capture time when this symbol's history is actually retrieved.
-            # The full-universe scan can take several minutes under the shared
-            # FYERS REST limiter; using the scan-start timestamp here would
-            # make late-arriving completed candles appear future-dated or stale.
-            request_started_at=datetime.now(timezone.utc)
-            rows=fetch_strategy_history(symbol,"5",23,now=request_started_at,budget_wait_seconds=history_wait,wait_deadline_monotonic=intraday_history_deadline)
-            # Validate against retrieval time, not request-start time: a paced
-            # provider call can wait long enough for the latest candle to age.
-            observed_at=datetime.now(timezone.utc)
-            intraday_observed_at[symbol]=observed_at
-            outcome=(_completed(rows,5,observed_at),None)
-        except Exception as exc:
-            intraday_observed_at[symbol]=datetime.now(timezone.utc)
-            outcome=(None,exc)
-        with intraday_progress_lock:
-            intraday_progress["completed"]+=1
-            completed_count=intraday_progress["completed"]
-        status="OK" if outcome[1] is None else "UNAVAILABLE"
-        progress("CANDIDATE_RANKING",
-            f"Intraday history returned {completed_count}/{len(daily_items)} · {symbol}: {status}.")
-        return outcome
+                f"Intraday history returned {completed_count}/{len(daily_items)} · {symbol}: {status}.")
+            return outcome
     with ThreadPoolExecutor(max_workers=min(2,len(daily_items)) or 1,thread_name_prefix="tp-intraday-history") as pool:
         intraday_history_results=list(pool.map(_intraday_history_result,daily_items))
     performance["intraday_history_fetch_seconds"]=round(time.monotonic()-intraday_history_started,3)
     candidate_evaluation_started=time.monotonic()
-    symbol_scan_timings={}
     for symbol_index,((symbol,daily),history_result) in enumerate(zip(daily_items,intraday_history_results),start=1):
         with _measure_symbol_stage(symbol_scan_timings, symbol, "candidate_evaluation"):
             progress("CANDIDATE_RANKING",f"Evaluating completed 5m setup data {symbol_index}/{len(daily_items)} · {symbol}.")
