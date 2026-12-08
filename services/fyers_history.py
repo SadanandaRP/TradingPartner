@@ -282,7 +282,6 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     if (not state.get("connected") or state.get("recovery_required")
             or state.get("reconnect_gap_detected")):
         # A reconnect gap is never bridged with locally aggregated bars.
-        # Use provider history until a clean process/session baseline exists.
         return cached_history
     minutes = int(resolution)
     if minutes not in (5, 15):
@@ -295,19 +294,37 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         and row.get("volume_baseline_valid")
         and row.get("ticks", 0) > 0
     ]
-    if not session_bars:
-        return cached_history
-    latest = session_bars[-1]
-    bar_end = latest["timestamp"] + minutes * 60
-    age = moment.timestamp() - bar_end
-    # Keep the socket-overlay acceptance window aligned with the scanner's
-    # completed-bar freshness gate. A completed 5m candle remains the latest
-    # valid bar until the next 5m candle closes; rejecting it after 60s caused
-    # the adapter to fall back to an 8-hour REST cache for most of that period.
-    # This does not relax the scanner gate: the scanner independently rejects
-    # 5m bars older than 360s and execution still requires fresh quotes/depth.
     max_age = 360 if minutes == 5 else 960
-    if age < 0 or age > max_age:
+    age = None
+    if session_bars:
+        latest = session_bars[-1]
+        age = moment.timestamp() - (latest["timestamp"] + minutes * 60)
+
+    # Long-lived history is the historical base, not a reliable live-session
+    # tail. Refresh a small two-day provider window only when the local stream
+    # cannot supply a fresh completed candle. This avoids stale 8-hour cache
+    # rows without adding REST calls for symbols with healthy socket candles.
+    if age is None or age < 0 or age > max_age:
+        try:
+            tail = fetch_history(
+                symbol, resolution, 2, use_cache=True,
+                budget_wait_seconds=budget_wait_seconds,
+                cache_ttl_seconds=45.0,
+            )
+        except MarketDataUnavailable:
+            tail = []
+        provider_session = [
+            row for row in tail
+            if epoch_ist_date(row["timestamp"]) == local_date
+            and 0 <= moment.timestamp() - (row["timestamp"] + minutes * 60) <= max_age
+        ]
+        if provider_session:
+            merged = historical + provider_session
+            merged.sort(key=lambda row: row["timestamp"])
+            unique = {row["timestamp"]: row for row in merged}
+            return sorted(unique.values(), key=lambda row: row["timestamp"])
+
+    if not session_bars or age is None or age < 0 or age > max_age:
         return cached_history
     normalized = [
         {"timestamp": row["timestamp"], "open": str(row["open"]),
@@ -317,4 +334,5 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     ]
     merged = historical + normalized
     merged.sort(key=lambda row: row["timestamp"])
-    return merged
+    unique = {row["timestamp"]: row for row in merged}
+    return sorted(unique.values(), key=lambda row: row["timestamp"])
