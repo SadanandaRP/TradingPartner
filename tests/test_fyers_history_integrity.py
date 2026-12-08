@@ -256,7 +256,7 @@ def test_stale_socket_session_uses_short_fresh_provider_tail(monkeypatch):
     from datetime import datetime
     import services.fyers_data_socket as socket
 
-    now = datetime(2026, 12, 8, 9, 42, tzinfo=IST)
+    now = datetime(2026, 12, 8, 9, 47, tzinfo=IST)
     old_day = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
     fresh_today = int(datetime(2026, 12, 8, 9, 35, tzinfo=IST).timestamp())
     historical = {"timestamp": old_day, "open": "100", "high": "102",
