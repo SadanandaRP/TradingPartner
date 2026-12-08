@@ -584,3 +584,28 @@ body.overview-active #refresh-button{display:none}
 .overview-priority-grid{align-items:stretch}
 .overview-priority-grid .overview-command-card{height:100%;display:flex;flex-direction:column;align-items:flex-start}
 .overview-priority-grid .overview-command-card small{margin-top:auto;padding-top:5px}
+
+/* Overview live position chart — trading-terminal layout */
+.overview-live-chart-panel{margin-top:18px;padding:16px;background:#111b27;border-color:#304152}
+.overview-live-chart-panel .position-empty-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+.overview-live-chart-panel .position-empty-head h3{margin:5px 0 0;color:#e0e8ef;font-size:17px}
+.overview-chart-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 12px;background:#172331;border:1px solid #2e4051;border-radius:7px 7px 0 0}
+.overview-chart-toolbar b{display:block;color:#e0e8ef;font:700 13px Manrope,sans-serif}
+.overview-chart-toolbar small{display:block;margin-top:4px;color:#8fa2b4;font:9px var(--mono)}
+.chart-timeframes{display:flex;gap:5px}
+.chart-timeframes button{border:1px solid #405267;background:#1d2b3a;color:#b8c7d4;padding:6px 10px;border-radius:5px;font:10px var(--mono);cursor:pointer}
+.chart-timeframes button.active{background:#244c78;border-color:#4b8bc8;color:#fff}
+.overview-chart-layout{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:12px;padding:12px;background:#0d1723;border:1px solid #2e4051;border-top:0;border-radius:0 0 7px 7px}
+.overview-chart-main{min-width:0}
+.overview-chart-plot{min-width:0;overflow:hidden}
+.overview-chart-levels{display:flex;flex-direction:column;gap:10px}
+.chart-level-card{padding:15px 13px;border:1px solid #34465a;border-radius:7px;background:#172331}
+.chart-level-card span{display:block;color:#a9b9c8;font:700 9px Manrope,sans-serif;letter-spacing:.06em}
+.chart-level-card b{display:block;margin-top:9px;font:700 22px Manrope,sans-serif}
+.chart-level-card.entry b{color:#20b889}.chart-level-card.initial b{color:#ef5350}.chart-level-card.trailing b{color:#579bff}
+.trade-candle-svg{width:100%;max-height:none;min-height:230px}
+.chart-volume-label{fill:#8b9eaf;font:9px 'DM Mono',monospace;letter-spacing:.1em}
+.chart-level-label{font-size:10px}
+.trade-chart-legend i.entry{background:#24b47e}.trade-chart-legend i.stop{background:#ef5350}.trade-chart-legend i.trailing{background:#579bff}
+@media(max-width:760px){.overview-chart-layout{grid-template-columns:1fr}.overview-chart-levels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.chart-level-card{padding:10px 8px}.chart-level-card b{font-size:15px}.overview-chart-toolbar{align-items:flex-start;flex-direction:column}}
+@media(max-width:480px){.overview-chart-levels{grid-template-columns:1fr}.overview-chart-toolbar{gap:10px}.trade-candle-svg{min-height:190px}}
