@@ -6,19 +6,20 @@ from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds
 from services.strategy_engine import dec,target_stop_r
 from services.paper_risk_config import (STARTING_CAPITAL, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_STOP_DISTANCE_PCT)
+from services.trading_costs import calculate_equity_intraday_charges
 
 IST=ZoneInfo("Asia/Kolkata")
 ENTRY_WINDOWS=((datetime.strptime("09:45","%H:%M").time(),datetime.strptime("11:30","%H:%M").time()),
                (datetime.strptime("13:30","%H:%M").time(),datetime.strptime("14:45","%H:%M").time()))
 EOD_CUTOFF=datetime.strptime("15:12","%H:%M").time()
 
-def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAPITAL),
+def _round_trip_cost(entry, exit_price, qty, side, fixed=Decimal("0"), slippage=Decimal("0")):\n    charge = calculate_equity_intraday_charges(entry_price=entry, exit_price=exit_price, quantity=int(qty), side=side)\n    return Decimal(charge["total_charges"]) + fixed + slippage * Decimal(qty), charge\n\ndef simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAPITAL),
                     risk_pct=str(RISK_PER_TRADE_PCT), max_slots=MAX_OPEN_POSITIONS,
                     max_daily_losses=MAX_DAILY_LOSSES,
-                    daily_loss_limit_pct=str(DAILY_LOSS_LIMIT_PCT),fee_rate=".0005",fixed_cost="0",
+                    daily_loss_limit_pct=str(DAILY_LOSS_LIMIT_PCT),fee_rate=None,fixed_cost="0",
                     slippage_per_share="0", entry_windows=None):
     equity=dec(starting_equity);risk_fraction=dec(risk_pct)/100
-    fee=dec(fee_rate);fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
+    fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
     daily_loss_fraction=dec(daily_loss_limit_pct)/100
     active_entry_windows = ENTRY_WINDOWS if entry_windows is None else tuple(entry_windows)
     if not active_entry_windows or any(start >= end for start, end in active_entry_windows):
@@ -98,11 +99,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
             if stop_hit or target_hit:
                 px=stop if stop_hit else target
                 gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                costs=(dec(p["entry"])+px)*p["qty"]*fee+fixed+slippage*p["qty"]
+                costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
                 closed.append({**p,"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
-                    "costs":str(costs),"net_pnl":str(net),"exit_reason":"STOP" if stop_hit else "TARGET"})
+                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP" if stop_hit else "TARGET"})
                 open_trades.remove(p)
                 continue
             if bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
@@ -112,13 +113,13 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
                 closed.append({**p,"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
-                    "costs":str(costs),"net_pnl":str(net),"exit_reason":"EOD_SQUARE_OFF"})
+                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"EOD_SQUARE_OFF"})
                 open_trades.remove(p)
                 continue
             entry=dec(p["entry"]);one_r=dec(p["one_r"])
             favorable=hi if p["side"]=="LONG" else lo
             move=favorable-entry if p["side"]=="LONG" else entry-favorable
-            friction=(entry+favorable)*fee+fixed/Decimal(p["qty"])+slippage
+            friction=(_round_trip_cost(entry,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
             net_peak=max(Decimal(0),(move-friction)/one_r)
             p["peak_r"]=max(dec(p["peak_r"]),net_peak)
             trailing=target_stop_r(p["peak_r"],entry,one_r,p["side"],friction_per_share=friction)
@@ -176,7 +177,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                        maximum_stop_distance_pct=str(MAX_STOP_DISTANCE_PCT))
                 continue
             risk_budget=equity*risk_fraction
-            cost_inclusive_per_share=abs(entry-stop)+(entry+stop)*fee+(Decimal(2)*slippage)
+            stop_cost_per_share=_round_trip_cost(entry,stop,1,side,fixed,slippage)[0]\n            cost_inclusive_per_share=abs(entry-stop)+stop_cost_per_share
             available_risk=risk_budget-fixed
             if available_risk<=0 or cost_inclusive_per_share<=0:
                 reject(signal,"FIXED_COST_EXCEEDS_RISK_BUDGET",execution_timestamp=ts,
@@ -197,7 +198,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                 residual=max(Decimal(0),p_entry-p_stop) if position["side"]=="LONG" else max(Decimal(0),p_stop-p_entry)
                 if residual<=0:
                     residual=dec(position["one_r"])*Decimal(".35")
-                existing_stop_risk += residual*p_qty+(p_entry+p_stop)*p_qty*fee+fixed+slippage*p_qty
+                existing_stop_risk += residual*p_qty+_round_trip_cost(p_entry,p_stop,int(p_qty),position["side"],fixed,slippage)[0]
             active_stop_risk_cap=equity*GLOBAL_ACTIVE_STOP_RISK_PCT/100
             if existing_stop_risk+proposed_stop_risk>active_stop_risk_cap:
                 reject(signal,"GLOBAL_ACTIVE_STOP_RISK_LIMIT",execution_timestamp=ts,
