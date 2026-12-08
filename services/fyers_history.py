@@ -370,7 +370,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         try:
             tail = (
                 fetch_history(
-                    symbol, resolution, 2, use_cache=True,
+                    symbol, resolution, 2, end_date=local_date, use_cache=True,
                     budget_wait_seconds=tail_wait,
                     cache_ttl_seconds=45.0,
                 )
