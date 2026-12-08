@@ -563,8 +563,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     ranked=rank_candidates(candidates,sector_cap=5,limit=25)
     results=[]
     for candidate_index,row in enumerate(ranked,start=1):
+        symbol=row["symbol"]
         with _measure_symbol_stage(symbol_scan_timings, symbol, "independent_validation"):
-            symbol=row["symbol"];ctx=inputs[symbol]
+            ctx=inputs[symbol]
             progress("CANDIDATE_RANKING",
                 f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: checking completed candles and 20-session integrity.")
             try:
