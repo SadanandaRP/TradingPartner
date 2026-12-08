@@ -329,6 +329,21 @@ function renderAnalytics(a){
  $('module-table').innerHTML=(a?.modules||[]).map(m=>'<tr><td>'+esc(m.module)+'</td><td>'+esc(m.samples)+'</td><td>'+esc(pct(m.win_rate))+'</td><td>'+esc(compact(m.average_score))+'</td></tr>').join('')||'<tr><td colspan="4" class="empty-cell">No module attribution data.</td></tr>';
  $('analytics-trades-table').innerHTML=(a?.trades||[]).slice().reverse().map(t=>'<tr><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.outcome)+'</td><td class="'+cls(t.net_pnl)+'">'+esc(money(t.net_pnl))+'</td><td>'+esc(t.exit_reason)+'</td><td>'+esc(t.trade_class)+'</td></tr>').join('')||'<tr><td colspan="6" class="empty-cell">No attributed strategy trades.</td></tr>';
 }
+function renderExcursionAnalytics(v){
+ const fmtR=x=>x===null||x===undefined?'—':Number(x).toFixed(2)+'R';
+ set('excursion-sample-count',(v?.measured_closed_trade_count??0)+' measured');
+ set('excursion-mfe',fmtR(v?.average_mfe_r));set('excursion-mae',fmtR(v?.average_mae_r));
+ set('excursion-realised',fmtR(v?.average_realised_r));set('excursion-giveback',fmtR(v?.average_profit_given_back_r));
+ const buckets=v?.time_in_r_buckets_seconds||{};
+ const labels={'BELOW_MINUS_1R':'< -1R','MINUS_1_TO_0R':'-1 to 0R','0_TO_1R':'0 to 1R','1_TO_2R':'1 to 2R','2_TO_3R':'2 to 3R','3_TO_5R':'3 to 5R','5R_PLUS':'5R+'};
+ const bucketText=Object.entries(buckets).map(([k,seconds])=>(labels[k]||k)+' '+Math.round(Number(seconds)/60)+'m').join(' · ');
+ set('excursion-buckets',bucketText||'No time-in-R observations yet.');
+ const rows=(v?.trades||[]).slice().reverse();
+ $('excursion-trades-table').innerHTML=rows.map(t=>{
+  const time=Object.entries(t.time_in_r_buckets||{}).map(([k,s])=>(labels[k]||k)+' '+Math.round(Number(s)/60)+'m').join(' · ')||'—';
+  return '<tr><td>'+esc(t.symbol)+'</td><td>'+esc(t.status)+'</td><td>'+esc(fmtR(t.mfe_r))+'</td><td>'+esc(fmtR(t.mae_r))+'</td><td>'+esc(fmtR(t.realised_r))+'</td><td>'+esc(fmtR(t.profit_given_back_r))+'</td><td>'+esc(time)+'</td></tr>';
+ }).join('')||'<tr><td colspan="7" class="empty-cell">No excursion samples yet.</td></tr>';
+}
 function renderSystem(h,f,s){
  state.health=h||{};state.fyers=f||{};state.scanner=s||{};
  const workers=h?.workers||{},workerScanner=workers.research_scanner||{},guardian=workers.paper_guardian||{};
@@ -894,7 +909,7 @@ async function refreshAll(){
  try{
   const tasks=await Promise.allSettled([
    api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
-   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),api('/api/strategy/scan/research/status'),api('/api/premarket/status'),api('/api/strategy/historical-validation/status'),api('/api/data-feed/quality')
+   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),api('/api/strategy/scan/research/status'),api('/api/premarket/status'),api('/api/strategy/historical-validation/status'),api('/api/data-feed/quality'),api('/api/analytics/excursions')
   ]);
   const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
   const successCount=tasks.filter(t=>t.status==='fulfilled').length;
@@ -910,6 +925,7 @@ async function refreshAll(){
   if(val(7))renderPremarket(val(7));
   if(val(8))renderHistorical(val(8));
   if(val(9))state.dataFeedQuality=val(9);
+  if(val(10))renderExcursionAnalytics(val(10));
   renderOverviewCommandCenter();
   if(successCount){
    set('last-updated','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
