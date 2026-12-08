@@ -1,11 +1,13 @@
 """Persisted, fail-closed paper trade guardian for strategy-managed positions."""
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
+import json
 from datetime import datetime,timezone
 from services.clock_health import get_clock_health
 from core.database import connect
 from core.journal import append_event_in_transaction
 from services.paper_broker import close_position
 from services.strategy_engine import target_stop_r
+from services.trade_excursion_analytics import update_excursion_state
 from zoneinfo import ZoneInfo
 from core.time_utils import parse_utc_datetime
 IST=ZoneInfo("Asia/Kolkata")
@@ -104,6 +106,16 @@ def manage_strategy_positions(quotes_by_symbol):
         if one_r<=0:continue
         net_peak,friction=executable_net_peak_r(side,entry,mark,one_r,p["quantity"])
         peak=max(Decimal(p["peak_r"] or "0"),net_peak)
+        try:
+            prior_excursion=json.loads(p.get("excursion_json") or "{}")
+        except (TypeError,ValueError):
+            prior_excursion={}
+        observed_at=datetime.now(timezone.utc).isoformat()
+        excursion_state=update_excursion_state(
+            prior_excursion,side=side,entry=entry,initial_stop=initial,
+            quantity=p["quantity"],mark=mark,observed_at=observed_at,
+            interval_cap_seconds=60,
+        )
         new_stop=target_stop_r(peak,entry,one_r,side,friction_per_share=friction)
         stop=Decimal(p["stop_loss"])
         now_ist=datetime.now(timezone.utc).astimezone(IST)
@@ -146,17 +158,18 @@ def manage_strategy_positions(quotes_by_symbol):
             except (TypeError,ValueError,OverflowError):
                 cooldown_ok=False
         update_stop=improves and improvement>=minimum_step and cooldown_ok
-        if peak>previous_peak or update_stop:
+        if peak>previous_peak or update_stop or excursion_state != prior_excursion:
             with connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 try:
                     managed_at=datetime.now(timezone.utc).isoformat()
+                    excursion_json=json.dumps(excursion_state,sort_keys=True)
                     if update_stop:
-                        updated=db.execute("UPDATE positions SET stop_loss=?,peak_r=?,last_managed_at=? WHERE position_id=? AND status='OPEN'",
-                          (str(candidate),str(peak),managed_at,p["position_id"]))
+                        updated=db.execute("UPDATE positions SET stop_loss=?,peak_r=?,last_managed_at=?,mfe_r=?,mae_r=?,excursion_json=? WHERE position_id=? AND status='OPEN'",
+                          (str(candidate),str(peak),managed_at,excursion_state["mfe_r"],excursion_state["mae_r"],excursion_json,p["position_id"]))
                     else:
-                        updated=db.execute("UPDATE positions SET peak_r=? WHERE position_id=? AND status='OPEN'",
-                          (str(peak),p["position_id"]))
+                        updated=db.execute("UPDATE positions SET peak_r=?,mfe_r=?,mae_r=?,excursion_json=? WHERE position_id=? AND status='OPEN'",
+                          (str(peak),excursion_state["mfe_r"],excursion_state["mae_r"],excursion_json,p["position_id"]))
                     if updated.rowcount!=1:
                         db.execute("ROLLBACK")
                         continue
