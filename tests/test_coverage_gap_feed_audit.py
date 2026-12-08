@@ -97,3 +97,54 @@ def test_fhs_risk_evidence_rejects_missing_or_malformed_numeric_metrics(metrics)
             tail_metrics=metrics,
             holdout_diagnostics={"status": "REQUIRES_REVIEW"},
         )
+
+
+def test_socket_audit_requires_fresh_equity_last_trade_but_exempts_index():
+    equity = _healthy_row()
+    equity.update(last_trade_fresh=False, last_trade_age_seconds=None)
+    index = _healthy_row()
+    index.update(last_trade_fresh=False, last_trade_age_seconds=None)
+    result = audit_socket_feed(
+        {"connected": True, "recovery_required": False, "symbol_health": {
+            "NSE:ABC-EQ": equity, "NSE:NIFTY50-INDEX": index,
+        }},
+        expected_symbols=["NSE:ABC-EQ", "NSE:NIFTY50-INDEX"],
+        required_15m_symbols=["NSE:ABC-EQ"], now_epoch=1000,
+    )
+    assert result["status"] == "DEGRADED"
+    assert result["stale_or_missing_last_trades"] == ["NSE:ABC-EQ"]
+
+
+def test_socket_audit_requires_15m_after_first_interval_and_reports_not_yet_due():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    ist = ZoneInfo("Asia/Kolkata")
+    healthy = _healthy_row()
+    healthy["candles"]["15m"] = {"completed_candles": 0}
+    before = datetime(2026, 12, 8, 9, 29, tzinfo=ist).timestamp()
+    after = datetime(2026, 12, 8, 9, 31, tzinfo=ist).timestamp()
+    early = audit_socket_feed(
+        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:ABC-EQ": healthy}},
+        expected_symbols=["NSE:ABC-EQ"], required_15m_symbols=["NSE:ABC-EQ"], now_epoch=before,
+    )
+    assert early["status"] == "VALID"
+    assert early["symbols_missing_15m"] == []
+    assert early["symbols_15m_not_yet_due"] == ["NSE:ABC-EQ"]
+    due = audit_socket_feed(
+        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:ABC-EQ": healthy}},
+        expected_symbols=["NSE:ABC-EQ"], required_15m_symbols=["NSE:ABC-EQ"], now_epoch=after,
+    )
+    assert due["status"] == "DEGRADED"
+    assert due["symbols_missing_15m"] == ["NSE:ABC-EQ"]
+    assert due["symbols_15m_not_yet_due"] == []
+
+
+def test_socket_audit_rejects_nonfinite_last_trade_age():
+    row = _healthy_row()
+    row.update(last_trade_fresh=True, last_trade_age_seconds=float("nan"))
+    result = audit_socket_feed(
+        {"connected": True, "symbol_health": {"NSE:ABC-EQ": row}},
+        expected_symbols=["NSE:ABC-EQ"], now_epoch=1000,
+    )
+    assert result["status"] == "DEGRADED"
+    assert result["stale_or_missing_last_trades"] == ["NSE:ABC-EQ"]
