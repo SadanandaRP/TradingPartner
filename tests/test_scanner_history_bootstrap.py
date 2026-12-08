@@ -98,4 +98,63 @@ def test_16_day_history_retains_two_window_behavior_without_scanner_deadline(mon
         now=datetime(2026, 12, 8, 10, 0, tzinfo=IST),
     )
 
-    assert calls == [(8, 1.5), (8, 1.5)]
+    # The two bootstrap windows are followed by one small tail check because
+    # no current-session candle exists in either cache or socket.
+    assert calls == [(8, 1.5), (8, 1.5), (2, 1.5)]
+
+
+@pytest.mark.parametrize("socket_state", [
+    {"connected": False, "recovery_required": False, "reconnect_gap_detected": False},
+    {"connected": True, "recovery_required": True, "reconnect_gap_detected": True},
+])
+def test_unavailable_or_recovering_socket_refreshes_stale_provider_tail(monkeypatch, socket_state):
+    from core.time_utils import normalize_epoch_seconds
+
+    now = datetime(2026, 12, 8, 11, 6, tzinfo=IST)
+    stale_ts = normalize_epoch_seconds(datetime(2026, 12, 8, 10, 45, tzinfo=IST).timestamp())
+    fresh_ts = normalize_epoch_seconds(datetime(2026, 12, 8, 11, 0, tzinfo=IST).timestamp())
+    stale = {"timestamp": stale_ts, "open": "100", "high": "101", "low": "99",
+             "close": "100", "volume": "1000"}
+    fresh = {"timestamp": fresh_ts, "open": "101", "high": "102", "low": "100",
+             "close": "101", "volume": "1200"}
+    calls = []
+
+    def fake_fetch(symbol, resolution, days, **kwargs):
+        calls.append(days)
+        return [stale] if days >= 7 else [fresh]
+
+    monkeypatch.setattr(history, "fetch_history", fake_fetch)
+    monkeypatch.setattr(socket, "snapshot", lambda: socket_state)
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [])
+
+    result = history.fetch_strategy_history(
+        "NSE:RELIANCE-EQ", "5", 23, now=now,
+    )
+
+    assert calls == [8, 8, 7, 2]
+    assert result[-1]["timestamp"] == fresh_ts
+
+
+def test_fresh_provider_tail_is_used_without_extra_rest_refresh_when_socket_is_down(monkeypatch):
+    from core.time_utils import normalize_epoch_seconds
+
+    now = datetime(2026, 12, 8, 11, 6, tzinfo=IST)
+    fresh_ts = normalize_epoch_seconds(datetime(2026, 12, 8, 11, 0, tzinfo=IST).timestamp())
+    fresh = {"timestamp": fresh_ts, "open": "101", "high": "102", "low": "100",
+             "close": "101", "volume": "1200"}
+    calls = []
+
+    def fake_fetch(symbol, resolution, days, **kwargs):
+        calls.append(days)
+        return [fresh]
+
+    monkeypatch.setattr(history, "fetch_history", fake_fetch)
+    _disconnected_socket(monkeypatch)
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [])
+
+    result = history.fetch_strategy_history(
+        "NSE:RELIANCE-EQ", "5", 23, now=now,
+    )
+
+    assert result[-1]["timestamp"] == fresh_ts
+    assert calls == [8, 8, 7]
