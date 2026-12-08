@@ -625,8 +625,8 @@ function renderDataFeedQuality(payload){
  set('datafeed-quote-coverage',compact(p.quote_coverage_pct)+'% of expected symbols');
  set('datafeed-fresh-trades',String(p.fresh_last_trade_symbols??0)+' / '+String(p.symbols_expected??0));
  set('datafeed-trade-coverage',compact(p.last_trade_coverage_pct)+'% of expected symbols');
- set('datafeed-1m-symbols',String(p.local_1m_candle_symbols??0));
- set('datafeed-5m-symbols',String(p.local_5m_candle_symbols??0));
+ set('datafeed-1m-symbols',String(p.local_1m_completed_symbols??0)+' completed / '+String(p.local_1m_candle_symbols??0)+' observed');
+ set('datafeed-5m-symbols',String(p.local_5m_completed_symbols??0)+' completed / '+String(p.local_5m_candle_symbols??0)+' observed');
  set('datafeed-reason',p.reason||'No feed-quality explanation returned.');
  set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
  set('datafeed-error',p.last_error||'No socket error reported.');
@@ -647,9 +647,15 @@ function renderDataFeedQuality(payload){
     const timeLabel=x.timestamp_source==='SOCKET_RECEIVE_TIME'
      ?' · TIME RX'
      :x.timestamp_source==='EXCHANGE_LAST_TRADE_TIME'?' · TIME EXCH':'';
+    const trace=row.candle_trace||{};
+    const traceLabel=trace.last_event==='rejected'
+     ?' · TRACE '+String(trace.last_reason||'REJECTED')
+     :trace.last_event==='accepted'?' · TRACE TICK OK'
+     :trace.last_event==='received'?' · TRACE WAITING':'';
+    const forming=Number(x.in_progress_candles||0)>0?' · FORMING '+String(x.in_progress_candles):'';
     return 'LOCAL '+String(x.completed_candles??0)+' / '+String(x.candles??0)
      +' · '+formatAge(x.latest_completed_age_seconds)
-     +volumeLabel+timeLabel+historyLabel;
+     +forming+volumeLabel+timeLabel+historyLabel+traceLabel;
    };
    const quote=row.quote_fresh===true?'FRESH':row.quote_seen?'STALE':'MISSING';
    const trade=row.last_trade_fresh===true?'FRESH':row.last_trade_age_seconds!==null?'STALE':'MISSING';
