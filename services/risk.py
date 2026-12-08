@@ -9,6 +9,7 @@ from services.paper_performance import paper_performance
 from services.paper_risk_config import (STARTING_CAPITAL, RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MAX_STOP_DISTANCE_PCT, MINIMUM_REWARD_RISK)
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
+from services.candidate_economics import round_trip_net_reward_risk
 
 IST=ZoneInfo("Asia/Kolkata")
 
@@ -126,8 +127,15 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
                         (side=="SHORT" and target<e<sl))
         if not direction_valid:reasons.append("INVALID_STOP_OR_TARGET_DIRECTION")
         reward=abs(target-e)
-        rr=reward/abs(e-sl) if e!=sl else Decimal("0")
-        if rr<MINIMUM_REWARD_RISK:reasons.append("MINIMUM_2R_REWARD")
+        gross_rr=reward/abs(e-sl) if e!=sl else Decimal("0")
+        try:
+            net_economics=round_trip_net_reward_risk(
+                entry_price=e,stop_price=sl,target_price=target,quantity=int(q),side=side or "LONG")
+            rr=Decimal(net_economics["net_reward_risk"])
+        except (ValueError,ArithmeticError):
+            net_economics=None
+            rr=Decimal("0")
+        if rr<MINIMUM_REWARD_RISK:reasons.append("MINIMUM_2R_NET_REWARD_AFTER_CHARGES")
     daily=daily_paper_stats(now)
     if not daily.get("journal_available",False):reasons.append("DATABASE_UNAVAILABLE")
     day_start_equity=max(Decimal("0"),eq-daily["realized_net_pnl"])
@@ -150,5 +158,5 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
       "proposed_plus_existing_stop_risk_rupees":str(total_active_risk),
       "global_active_stop_risk_limit_rupees":str(global_active_risk_cap),
       "active_risk_data_issues":active_risk_issues,
-      "reward_risk":str(rr),"concentration":concentration,"portfolio_liquidity":liquidity,"phase":"PHASE_1_VALIDATION","reasons":list(dict.fromkeys(reasons)),
+      "reward_risk":str(rr),"gross_reward_risk":str(gross_rr) if target_price is not None else "0","net_cost_economics":net_economics if target_price is not None else None,"concentration":concentration,"portfolio_liquidity":liquidity,"phase":"PHASE_1_VALIDATION","reasons":list(dict.fromkeys(reasons)),
       "note":"Paper equity is starting capital plus realized paper P&L; FYERS cash is not used."}
