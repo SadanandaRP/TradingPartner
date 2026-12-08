@@ -23,19 +23,55 @@ def daily_paper_stats(now=None):
     current=(datetime.now(timezone.utc) if now is None else require_aware(now,field="now")).astimezone(IST)
     try:
         with connect() as db:
-            rows=db.execute("SELECT net_pnl,closed_at FROM positions WHERE status='CLOSED' AND closed_at IS NOT NULL ORDER BY closed_at").fetchall()
+            closed_rows=db.execute("SELECT net_pnl,closed_at FROM positions WHERE status='CLOSED' AND closed_at IS NOT NULL ORDER BY closed_at").fetchall()
+            open_rows=db.execute("SELECT symbol,side,quantity,entry_price,opened_at FROM positions WHERE status='OPEN'").fetchall()
     except sqlite3.OperationalError:
-        return {"closed_trades":0,"losing_trades":0,"realized_net_pnl":Decimal("0"),"journal_available":False}
+        return {"closed_trades":0,"losing_trades":0,"realized_net_pnl":Decimal("0"),
+                "unrealized_net_pnl":Decimal("0"),"journal_available":False}
     selected=[]
-    for row in rows:
+    for row in closed_rows:
         try:
             closed=parse_utc_datetime(row["closed_at"])
             if closed.astimezone(IST).date()==current.date():
                 selected.append(_decimal(row["net_pnl"] or "0","net_pnl"))
         except (TypeError,ValueError):
-            return {"closed_trades":0,"losing_trades":0,"realized_net_pnl":Decimal("0"),"journal_available":False}
+            return {"closed_trades":0,"losing_trades":0,"realized_net_pnl":Decimal("0"),
+                    "unrealized_net_pnl":Decimal("0"),"journal_available":False}
+    unrealized=Decimal("0")
+    try:
+        from services.fyers_data_socket import quote_snapshot
+        from services.market_data import canonical_symbol,validate_quote
+        for position in open_rows:
+            opened=parse_utc_datetime(position["opened_at"])
+            if opened.astimezone(IST).date()!=current.date():
+                continue
+            symbol=canonical_symbol(position["symbol"])
+            quote=quote_snapshot(symbol)
+            if not quote:
+                raise ValueError("OPEN_POSITION_MARK_UNAVAILABLE")
+            check=validate_quote(bid=quote.get("bid"),ask=quote.get("ask"),
+                ltp=quote.get("ltp"),volume=quote.get("volume"),
+                timestamp=quote.get("last_trade_timestamp"),
+                received_at=quote.get("received_at"),max_age_seconds=15)
+            if not check.get("quote_valid"):
+                raise ValueError("OPEN_POSITION_MARK_STALE_OR_INVALID")
+            entry=_decimal(position["entry_price"],"open_entry")
+            mark=_decimal(quote["bid"] if position["side"]=="LONG" else quote["ask"],"open_mark")
+            quantity=int(position["quantity"])
+            gross=(mark-entry)*quantity*(1 if position["side"]=="LONG" else -1)
+            charges=Decimal(calculate_equity_intraday_charges(
+                entry_price=entry,exit_price=mark,quantity=quantity,side=position["side"]
+            )["total_charges"])
+            unrealized+=gross-charges
+    except (ImportError,KeyError,TypeError,ValueError,ArithmeticError,OverflowError):
+        return {"closed_trades":len(selected),"losing_trades":sum(1 for x in selected if x<0),
+                "realized_net_pnl":sum(selected,Decimal("0")),
+                "unrealized_net_pnl":Decimal("0"),"journal_available":False,
+                "mark_available":False,"session_date":current.date().isoformat()}
     return {"closed_trades":len(selected),"losing_trades":sum(1 for x in selected if x<0),
-      "realized_net_pnl":sum(selected,Decimal("0")),"journal_available":True,
+      "realized_net_pnl":sum(selected,Decimal("0")),"unrealized_net_pnl":unrealized,
+      "session_net_pnl":sum(selected,Decimal("0"))+unrealized,
+      "mark_available":True,"journal_available":True,
       "session_date":current.date().isoformat()}
 
 def active_position_stop_risk(positions):
