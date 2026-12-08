@@ -108,6 +108,8 @@ def test_stock_15m_is_diagnostic_unless_explicitly_required():
     assert strict["status"] == "DEGRADED"
     assert strict["symbols_missing_15m"] == ["NSE:RELIANCE-EQ"]
 
+
+def test_socket_feed_audit_reports_each_missing_or_stale_symbol():
     expected = ["NSE:RELIANCE-EQ", "NSE:TCS-EQ"]
     snapshot = {
         "connected": False,
