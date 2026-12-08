@@ -613,8 +613,10 @@ def paper_trade_monitor():
           'live_orders_enabled':False}}
  
 @router.get('/paper/candles')
-def paper_candle_monitor():
- """Return cached FYERS WebSocket candles without making any REST requests."""
+def paper_candle_monitor(interval: int = 1):
+ """Return cached FYERS WebSocket candles without REST requests."""
+ if interval not in (1, 5, 15):
+  interval = 1
  from services.fyers_data_socket import candle_snapshot, snapshot as socket_snapshot
  state=socket_snapshot()
  connected=bool(state.get("connected") and not state.get("recovery_required"))
@@ -624,7 +626,7 @@ def paper_candle_monitor():
    continue
   try:
    symbol=canonical_symbol(p["symbol"])
-   candles=candle_snapshot(symbol,1,completed_only=False)[-120:]
+   candles=candle_snapshot(symbol,interval,completed_only=False)[-120:]
   except (KeyError,TypeError,ValueError):
    symbol=None
    candles=[]
@@ -647,7 +649,7 @@ def paper_candle_monitor():
             "RECOVERING" if state.get("recovery_required") else "WAITING",
    "last_tick_age_seconds":health.get("last_trade_age_seconds"),
   }
- return {"source":"FYERS_WEBSOCKET","interval":"1m","data_access":"LOCAL_SOCKET_CACHE",
+ return {"source":"FYERS_WEBSOCKET","interval":str(interval)+"m","interval_minutes":interval,"data_access":"LOCAL_SOCKET_CACHE",
          "connected":connected,"live_orders_enabled":False,"positions":rows}
 
 
