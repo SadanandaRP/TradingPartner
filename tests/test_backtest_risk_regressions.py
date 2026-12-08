@@ -25,7 +25,7 @@ def test_trailing_stop_activated_and_hit_in_same_ohlc_bar_exits_conservatively()
         {"ABC": [
             _candle(t0, 102, 102.2, 101.8, 102),
             _candle(t1, 102, 102.2, 101.8, 102.1),
-            _candle(t2, 102.1, 105.5, 103.5, 104),
+            _candle(t2, 104, 105.5, 103.5, 104),
         ]},
         [{"status": "SIGNAL", "symbol": "ABC", "side": "LONG",
           "timestamp": t0, "entry": "102", "stop": "101.5", "target": "110"}],
