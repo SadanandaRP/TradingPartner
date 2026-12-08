@@ -524,92 +524,6 @@ def dashboard():
  return {'mode':'LOCAL_DEV_ONLY / PAPER','live_orders_enabled':False,'quotes':quotes,'data_quality':data_quality,'positions':positions(),'performance':paper_performance(),'regime':regime,'market_session':intelligence.get("market_session"),'market_intelligence_source':intelligence.get("source"),'entry_authorized':False,'health':system_health(quotes),'journal':verify_chain(),'config_hash':canonical_hash(DEFAULT_PARAMETERS)}
 
 @router.get('/paper/monitor')
-def _manage_strategy_position_stop(position, quote):
- """Persist a cost-aware, uncapped trailing stop from a fresh FYERS L1/L2 mark."""
- if not position.get("strategy_managed"):
-  return None
- if not (quote.get("quote_valid") and quote.get("depth_valid") is True
-         and quote.get("depth_source") == "FYERS_DEPTH"):
-  return {"position_id":position["position_id"],"status":"SKIPPED",
-          "reason":"FRESH_VALID_FYERS_QUOTE_AND_DEPTH_REQUIRED"}
- from decimal import ROUND_FLOOR, ROUND_CEILING
- from services.strategy_engine import target_stop_r
- from services.trading_costs import calculate_equity_intraday_charges
- side=position["side"]
- qty=int(position["quantity"])
- entry=Decimal(str(position["entry_price"]))
- mark=Decimal(str(quote["bid"] if side=="LONG" else quote["ask"]))
- initial=Decimal(str(position.get("initial_stop_loss") or position["stop_loss"]))
- tick_value=position.get("tick_size")
- if not tick_value:
-  return {"position_id":position["position_id"],"status":"SKIPPED",
-          "reason":"INSTRUMENT_TICK_SIZE_UNAVAILABLE"}
- tick=Decimal(str(tick_value))
- one_r=abs(entry-initial)
- if qty<=0 or one_r<=0 or tick<=0:
-  return {"position_id":position["position_id"],"status":"SKIPPED",
-          "reason":"POSITION_RISK_OR_TICK_INVALID"}
- charges=calculate_equity_intraday_charges(
-  entry_price=entry,exit_price=mark,quantity=qty,side=side)
- friction=Decimal(str(charges["total_charges"]))/Decimal(qty)
- favorable=mark-entry if side=="LONG" else entry-mark
- peak=max(Decimal(str(position.get("peak_r") or "0")),
-          max(Decimal("0"),(favorable-friction)/one_r))
- trail=target_stop_r(peak,entry,one_r,side,friction_per_share=friction)
- rounding=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
- with connect() as db:
-  db.execute("BEGIN IMMEDIATE")
-  try:
-   latest=db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",
-                     (position["position_id"],)).fetchone()
-   if not latest:
-    db.execute("ROLLBACK")
-    return {"position_id":position["position_id"],"status":"SKIPPED",
-            "reason":"POSITION_NO_LONGER_OPEN"}
-   latest_stop=Decimal(str(latest["stop_loss"]))
-   latest_peak=Decimal(str(latest["peak_r"] or "0"))
-   peak=max(peak,latest_peak)
-   trail=target_stop_r(peak,entry,one_r,side,friction_per_share=friction)
-   candidate=(Decimal(str(trail["stop_price"]))/tick).to_integral_value(rounding=rounding)*tick if trail else latest_stop
-   improves=candidate>latest_stop if side=="LONG" else candidate<latest_stop
-   remains_protective=candidate<mark if side=="LONG" else candidate>mark
-   improvement=(candidate-latest_stop) if side=="LONG" else (latest_stop-candidate)
-   minimum_step=max(one_r*Decimal("0.25"),Decimal("0.15"))
-   update_key="position_stop_last_update:"+position["position_id"]
-   last_update=db.execute("SELECT value FROM app_state WHERE key=?",(update_key,)).fetchone()
-   cooldown_ok=True
-   if last_update:
-    try:
-     last_dt=datetime.fromisoformat(str(last_update["value"]))
-     if last_dt.tzinfo is None:last_dt=last_dt.replace(tzinfo=timezone.utc)
-     cooldown_ok=(datetime.now(timezone.utc)-last_dt).total_seconds()>=3
-    except (TypeError,ValueError):
-     cooldown_ok=False
-   allow_update=(trail is not None and improves and remains_protective
-                 and improvement>=minimum_step and cooldown_ok)
-   new_stop=candidate if allow_update else latest_stop
-   changed=(peak>latest_peak) or (new_stop!=latest_stop)
-   if changed:
-    db.execute("UPDATE positions SET peak_r=?,stop_loss=? WHERE position_id=? AND status='OPEN'",
-               (str(peak),str(new_stop),position["position_id"]))
-   if new_stop!=latest_stop:
-    updated_at=datetime.now(timezone.utc).isoformat()
-    db.execute("INSERT INTO app_state(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-               (update_key,updated_at))
-    append_event_in_transaction(db,"PAPER_PROTECTIVE_STOP_TIGHTENED",{
-     "position_id":position["position_id"],"symbol":position["symbol"],
-     "side":side,"previous_stop":str(latest_stop),"new_stop":str(new_stop),
-     "peak_r":str(peak),"locked_r":str(trail["locked_r"]),
-     "source":"FYERS","mode":"PAPER"})
-   db.execute("COMMIT")
-  except Exception:
-   db.execute("ROLLBACK")
-   raise
- return {"position_id":position["position_id"],
-         "status":"UPDATED" if new_stop!=latest_stop else "TRACKING",
-         "peak_r":str(peak),"stop_loss":str(new_stop),
-         "stop_updated":new_stop!=latest_stop}
-
 def paper_trade_monitor():
  now=datetime.now(timezone.utc)
  opened=[p for p in positions() if p['status']=='OPEN']
@@ -669,11 +583,6 @@ def paper_trade_monitor():
     "chart_source":"FYERS_WEBSOCKET","chart_status":chart_status,
     "chart_last_tick_age_seconds":health.get("last_trade_age_seconds")})
    continue
-  action=_manage_strategy_position_stop(p,q)
-  if action is not None: management_actions.append(action)
-  if action and action.get("status") in {"UPDATED","TRACKING"}:
-   refreshed=next((row for row in positions() if row["position_id"]==p["position_id"]),None)
-   if refreshed: p=refreshed
   side=p['side']; qty=int(p['quantity']); entry=Decimal(str(p['entry_price']))
   mark=Decimal(str(q['bid'] if side=='LONG' else q['ask']))
   gross=(mark-entry)*qty if side=='LONG' else (entry-mark)*qty
