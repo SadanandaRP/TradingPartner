@@ -414,3 +414,26 @@ def test_final_paper_exit_rejects_stale_depth_even_if_quote_fields_are_present(t
             position["position_id"], "99.95", "100.00", "TEST_EXIT",
             quote_snapshot=snapshot,
         )
+
+
+
+def test_generated_journal_timestamp_is_clamped_after_clock_moves_backwards(tmp_path, monkeypatch):
+    from datetime import datetime, timezone, timedelta
+    from core.journal import append_event_in_transaction
+    monkeypatch.setattr(
+        database, "settings",
+        type("S", (), {"database_path": str(tmp_path / "journal-clock-regression.db")})(),
+    )
+    initialize_database()
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    with connect() as db:
+        append_event_in_transaction(db, "FIRST", {}, created_at=future)
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        second = append_event_in_transaction(db, "SECOND", {})
+    assert second["created_at"] == future.isoformat()
+    with connect() as db:
+        times = [row["created_at"] for row in db.execute(
+            "SELECT created_at FROM journal ORDER BY seq"
+        )]
+    assert times == [future.isoformat(), future.isoformat()]
