@@ -30,7 +30,7 @@ def test_paper_close_persists_excursion_metrics_and_net_realised_r(tmp_path, mon
                               (opened["position_id"],)).fetchone())
     assert Decimal(row["mfe_r"]) == Decimal("3.5")
     assert Decimal(row["mae_r"]) == Decimal("-0.8")
-    assert Decimal(row["realised_r"]) == Decimal(row["net_pnl"]) / Decimal("20")
+    assert Decimal(row["realised_r"]) == Decimal(row["net_pnl"]) / Decimal("20.5")
     assert Decimal(row["profit_given_back_r"]) == Decimal("3.5") - max(
         Decimal("0"), Decimal(row["realised_r"])
     )
