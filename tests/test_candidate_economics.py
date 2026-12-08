@@ -21,3 +21,18 @@ def test_phase_one_sizing_includes_stop_charges_and_half_percent_budget():
 def test_net_reward_risk_rejects_wrong_stop_direction():
     with pytest.raises(ValueError):
         round_trip_net_reward_risk(entry_price="100", stop_price="101", target_price="103", quantity=10, side="LONG")
+
+
+def test_observed_spread_adds_adverse_slippage_to_both_research_legs():
+    mid = round_trip_net_reward_risk(entry_price="100", stop_price="99", target_price="103",
+        quantity=100, side="LONG", spread_pct="0")
+    spread = round_trip_net_reward_risk(entry_price="100", stop_price="99", target_price="103",
+        quantity=100, side="LONG", spread_pct="0.08")
+    assert Decimal(spread["slippage_allowance_rupees"]) > Decimal(mid["slippage_allowance_rupees"])
+    assert Decimal(spread["net_reward_risk"]) < Decimal(mid["net_reward_risk"])
+
+
+def test_executable_entry_does_not_double_count_entry_half_spread():
+    result = round_trip_net_reward_risk(entry_price="100.04", stop_price="99", target_price="103",
+        quantity=100, side="LONG", spread_pct="0.08", entry_price_is_executable=True)
+    assert Decimal(result["slippage_allowance_rupees"]) == Decimal("2.0000")
