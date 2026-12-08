@@ -10,8 +10,9 @@ from typing import Any
 
 
 def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str, ...],
-                      now_epoch: float, max_quote_age_seconds: float = 15.0,
-                      max_5m_age_seconds: float = 600.0,
+                      now_epoch: float, required_15m_symbols: list[str] | tuple[str, ...] = (),
+                      max_quote_age_seconds: float = 15.0,
+                      max_5m_age_seconds: float = 360.0,
                       max_15m_age_seconds: float = 1200.0) -> dict:
     if not isinstance(snapshot, dict):
         snapshot = {}
@@ -19,6 +20,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
     if not isinstance(health, dict):
         health = {}
     expected = list(dict.fromkeys(str(s) for s in expected_symbols))
+    required_15m = set(str(s) for s in required_15m_symbols) & set(expected)
     if not expected:
         return {"status": "DEGRADED", "reason": "EMPTY_EXPECTED_UNIVERSE",
                 "expected_symbols": 0, "fresh_quotes": 0, "stale_or_missing_quotes": [],
@@ -42,20 +44,26 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         five_history = five.get("history_bootstrap") if isinstance(five.get("history_bootstrap"), dict) else {}
         age5 = five.get("latest_completed_age_seconds")
         history_age5 = five_history.get("latest_completed_age_seconds")
+        local_5m_count = five.get("completed_candles", 0)
+        history_5m_count = five_history.get("completed_candles", 0)
         local_5m_valid = (
-            isinstance(age5, (int, float)) and not isinstance(age5, bool)
+            isinstance(local_5m_count, int) and not isinstance(local_5m_count, bool)
+            and local_5m_count >= 1
+            and (symbol.endswith("-INDEX") or five.get("latest_volume_baseline_valid") is True)
+            and isinstance(age5, (int, float)) and not isinstance(age5, bool)
             and math.isfinite(age5) and 0 <= age5 <= max_5m_age_seconds
-            and five.get("completed_candles", 0) >= 1
         )
         history_5m_valid = (
-            isinstance(history_age5, (int, float)) and not isinstance(history_age5, bool)
+            isinstance(history_5m_count, int) and not isinstance(history_5m_count, bool)
+            and history_5m_count >= 1
+            and five_history.get("source") == "FYERS_HISTORY_BOOTSTRAP"
+            and isinstance(history_age5, (int, float)) and not isinstance(history_age5, bool)
             and math.isfinite(history_age5) and 0 <= history_age5 <= max_5m_age_seconds
-            and five_history.get("completed_candles", 0) >= 1
         )
         if not (local_5m_valid or history_5m_valid):
             missing_5m.append(symbol)
         # India VIX is deliberately 5m-only in the socket recovery contract.
-        if not symbol.endswith("INDIAVIX-INDEX"):
+        if symbol in required_15m:
             fifteen = frames.get("15m") if isinstance(frames.get("15m"), dict) else {}
             fifteen_history = fifteen.get("history_bootstrap") if isinstance(fifteen.get("history_bootstrap"), dict) else {}
             age15 = fifteen.get("latest_completed_age_seconds")

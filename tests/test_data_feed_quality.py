@@ -48,7 +48,7 @@ def test_data_feed_quality_reports_quote_trade_and_candle_coverage_without_entry
     assert result["status"] == "DEGRADED"
     assert result["scanner_feed_status"] == "DEGRADED"
     assert result["scanner_missing_5m_symbols"] == ["NSE:HDFCBANK-EQ"]
-    assert result["scanner_missing_15m_symbols"] == ["NSE:HDFCBANK-EQ"]
+    assert result["scanner_missing_15m_symbols"] == []
     assert result["fresh_quote_symbols"] == 1
     assert result["fresh_last_trade_symbols"] == 1
     assert result["quote_coverage_pct"] == 50.0
@@ -69,6 +69,8 @@ def test_data_feed_quality_parses_iso_socket_message_timestamp_and_exposes_histo
     state = _socket_state(
         last_message_at=datetime.fromtimestamp(990, timezone.utc).isoformat()
     )
+    state["symbol_health"]["NSE:RELIANCE-EQ"]["candles"]["5m"]["latest_timestamp_source"] = "EXCHANGE_LAST_TRADE_TIME"
+    state["symbol_health"]["NSE:RELIANCE-EQ"]["candles"]["5m"]["latest_volume_source"] = "FYERS_CUMULATIVE_DELTA"
     state["symbol_health"]["NSE:RELIANCE-EQ"]["candles"]["5m"]["history_bootstrap"] = {
         "completed_candles": 8,
         "latest_completed_timestamp": 900,
@@ -82,6 +84,8 @@ def test_data_feed_quality_parses_iso_socket_message_timestamp_and_exposes_histo
     assert result["last_message_age_seconds"] == 10.0
     reliance = next(row for row in result["symbols"] if row["symbol"] == "NSE:RELIANCE-EQ")
     assert reliance["candles"]["5m"]["history_bootstrap"]["source"] == "FYERS_HISTORY_BOOTSTRAP"
+    assert reliance["candles"]["5m"]["timestamp_source"] == "EXCHANGE_LAST_TRADE_TIME"
+    assert reliance["candles"]["5m"]["volume_source"] == "FYERS_CUMULATIVE_DELTA"
 
 def test_data_feed_quality_marks_healthy_only_when_transport_and_coverage_are_healthy():
     state = _socket_state()
@@ -89,7 +93,7 @@ def test_data_feed_quality_marks_healthy_only_when_transport_and_coverage_are_he
     hdfc["quote_fresh"] = True
     hdfc["quote_age_seconds"] = 1.0
     hdfc["candles"] = {
-        "5m": {"candles": 2, "completed_candles": 1, "latest_completed_age_seconds": 30},
+        "5m": {"candles": 2, "completed_candles": 1, "latest_completed_age_seconds": 30, "latest_volume_baseline_valid": True},
         "15m": {"candles": 2, "completed_candles": 1, "latest_completed_age_seconds": 90},
     }
     result = api._build_data_feed_quality(

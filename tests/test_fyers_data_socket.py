@@ -103,6 +103,23 @@ def test_validated_history_bootstrap_is_separate_from_tick_built_candles(monkeyp
     assert cached["volume_source"] == "FYERS_HISTORY_VOLUME_NOT_TOD_BASELINE"
     assert stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=False) == []
 
+
+def test_history_bootstrap_rejects_out_of_session_and_unknown_symbols(monkeypatch):
+    now = datetime(2026, 12, 8, 12, 10, tzinfo=IST).timestamp()
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    before_open = int(datetime(2026, 12, 8, 8, 55, tzinfo=IST).timestamp())
+    after_close = int(datetime(2026, 12, 8, 15, 30, tzinfo=IST).timestamp())
+    rows = [
+        {"timestamp": before_open, "open": 100, "high": 101, "low": 99, "close": 100, "volume": 10},
+        {"timestamp": after_close, "open": 100, "high": 101, "low": 99, "close": 100, "volume": 10},
+    ]
+    assert stream.record_history_bootstrap("NSE:RELIANCE-EQ", 5, rows) == 0
+    assert stream.record_history_bootstrap("NSE:UNKNOWN-EQ", 5, [{
+        "timestamp": int(datetime(2026, 12, 8, 12, 0, tzinfo=IST).timestamp()),
+        "open": 100, "high": 101, "low": 99, "close": 100, "volume": 10,
+    }]) == 0
+
+
 def test_single_last_trade_quantity_does_not_claim_volume_baseline(monkeypatch):
     stamp = int(datetime(2026, 12, 4, 9, 15, 10, tzinfo=IST).timestamp())
     monkeypatch.setattr(stream.time, "time", lambda: stamp + 1)

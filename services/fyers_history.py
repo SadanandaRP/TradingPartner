@@ -250,10 +250,10 @@ def _capture_history_sample(symbol, resolution, candles, *, source, requested_da
 def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None):
     """Return session history with validated local stream bars preferred for today.
 
-    Historical REST candles remain the bootstrap and recovery source. Current
-    session bars are replaced only when the socket is connected, has no
-    unresolved reconnect gap, and the latest local candle has a trustworthy
-    volume baseline. No missing candles are synthesized.
+    Historical REST candles remain the bootstrap and recovery source. Equity
+    socket bars require verified in-interval volume deltas; index bars have no
+    traded-volume field and use explicitly labelled exchange-feed or receive
+    timestamps. No missing candles are synthesized.
     """
     from datetime import datetime, timezone
     from zoneinfo import ZoneInfo
@@ -325,11 +325,12 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         candle_snapshot(canonical_symbol(symbol), minutes, completed_only=True)
         if socket_usable else []
     )
+    index_without_traded_volume = canonical in {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}
     session_bars = [
         row for row in local_bars
         if epoch_ist_date(row["timestamp"]) == local_date
         and row.get("complete")
-        and row.get("volume_baseline_valid")
+        and (row.get("volume_baseline_valid") or index_without_traded_volume)
         and row.get("ticks", 0) > 0
     ]
     max_age = 360 if minutes == 5 else 960

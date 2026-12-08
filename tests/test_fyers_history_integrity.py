@@ -395,6 +395,26 @@ def test_stale_socket_refresh_preserves_cached_current_session_opening_prefix(mo
 
 
 
+def test_strategy_history_accepts_fresh_index_socket_bars_without_volume_baseline(monkeypatch):
+    from datetime import datetime
+    from services import fyers_data_socket as socket
+    now = datetime(2026, 12, 8, 10, 0, tzinfo=IST)
+    prior = {"timestamp": int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp()),
+             "open": "99", "high": "101", "low": "98", "close": "100", "volume": "900"}
+    live = {"timestamp": int(datetime(2026, 12, 8, 9, 55, tzinfo=IST).timestamp()),
+            "open": 100, "high": 102, "low": 99, "close": 101,
+            "volume": 0, "complete": True, "volume_baseline_valid": False,
+            "volume_source": "NOT_APPLICABLE_INDEX_NO_VOLUME",
+            "timestamp_source": "SOCKET_RECEIVE_TIME", "ticks": 2}
+    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: [prior])
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": False
+    })
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [live])
+    rows = history.fetch_strategy_history("NSE:NIFTY50-INDEX", "5", 20, now=now)
+    assert rows[-1]["timestamp"] == live["timestamp"]
+    assert rows[-1]["close"] == 101
+
 def test_strategy_history_daily_resolution_is_provider_only_when_socket_connected(monkeypatch):
     from datetime import datetime
     from services import fyers_data_socket as socket

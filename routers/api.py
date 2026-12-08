@@ -271,6 +271,8 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
      "latest_completed_timestamp": (frames.get(interval) or {}).get("latest_completed_timestamp"),
      "latest_completed_age_seconds": (frames.get(interval) or {}).get("latest_completed_age_seconds"),
      "volume_baseline_valid": bool((frames.get(interval) or {}).get("latest_volume_baseline_valid")),
+     "volume_source": (frames.get(interval) or {}).get("latest_volume_source"),
+     "timestamp_source": (frames.get(interval) or {}).get("latest_timestamp_source"),
      "history_bootstrap": dict((frames.get(interval) or {}).get("history_bootstrap") or {}),
     }
     for interval in ("1m", "5m", "15m")

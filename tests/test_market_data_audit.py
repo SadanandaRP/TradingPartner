@@ -6,8 +6,8 @@ def _symbol_health(age=2, age5=60, age15=300):
         "quote_fresh": True,
         "quote_age_seconds": age,
         "candles": {
-            "5m": {"completed_candles": 10, "latest_completed_age_seconds": age5},
-            "15m": {"completed_candles": 5, "latest_completed_age_seconds": age15},
+            "5m": {"completed_candles": 10, "latest_completed_age_seconds": age5, "latest_volume_baseline_valid": True},
+            "15m": {"completed_candles": 5, "latest_completed_age_seconds": age15, "latest_volume_baseline_valid": True},
         },
     }
 
@@ -77,9 +77,37 @@ def test_socket_feed_audit_does_not_accept_stale_history_bootstrap():
     )
     assert result["status"] == "DEGRADED"
     assert result["symbols_missing_5m"] == ["NSE:RELIANCE-EQ"]
-    assert result["symbols_missing_15m"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_missing_15m"] == []
 
-def test_socket_feed_audit_reports_each_missing_or_stale_symbol():
+def test_equity_local_5m_requires_a_valid_volume_delta_but_index_does_not():
+    equity = _symbol_health()
+    equity["candles"]["5m"]["latest_volume_baseline_valid"] = False
+    index = _symbol_health()
+    index["candles"]["5m"]["latest_volume_baseline_valid"] = False
+    result = audit_socket_feed(
+        {"connected": True, "recovery_required": False, "symbol_health": {
+            "NSE:RELIANCE-EQ": equity, "NSE:NIFTY50-INDEX": index,
+        }},
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:NIFTY50-INDEX"],
+        now_epoch=1000,
+    )
+    assert result["status"] == "DEGRADED"
+    assert result["symbols_missing_5m"] == ["NSE:RELIANCE-EQ"]
+
+
+def test_stock_15m_is_diagnostic_unless_explicitly_required():
+    row = _symbol_health()
+    row["candles"]["15m"] = {"completed_candles": 0, "latest_completed_age_seconds": None}
+    snapshot = {"connected": True, "recovery_required": False,
+                "symbol_health": {"NSE:RELIANCE-EQ": row}}
+    normal = audit_socket_feed(snapshot, expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000)
+    strict = audit_socket_feed(snapshot, expected_symbols=["NSE:RELIANCE-EQ"],
+        required_15m_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000)
+    assert normal["status"] == "VALID"
+    assert normal["symbols_missing_15m"] == []
+    assert strict["status"] == "DEGRADED"
+    assert strict["symbols_missing_15m"] == ["NSE:RELIANCE-EQ"]
+
     expected = ["NSE:RELIANCE-EQ", "NSE:TCS-EQ"]
     snapshot = {
         "connected": False,
@@ -90,8 +118,19 @@ def test_socket_feed_audit_reports_each_missing_or_stale_symbol():
     assert result["status"] == "DEGRADED"
     assert result["stale_or_missing_quotes"] == expected
     assert result["symbols_missing_5m"] == expected
-    assert result["symbols_missing_15m"] == expected
+    assert result["symbols_missing_15m"] == []
     assert result["entry_authorized"] is False
+
+
+
+def test_socket_feed_audit_uses_scanner_six_minute_completed_bar_limit():
+    result = audit_socket_feed(
+        {"connected": True, "recovery_required": False,
+         "symbol_health": {"NSE:RELIANCE-EQ": _symbol_health(age5=361)}},
+        expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
+    )
+    assert result["status"] == "DEGRADED"
+    assert result["symbols_missing_5m"] == ["NSE:RELIANCE-EQ"]
 
 
 def test_socket_feed_audit_rejects_non_finite_and_negative_ages():

@@ -29,6 +29,7 @@ _candles: dict[tuple[str, int], dict[int, dict]] = {}
 _history_candles: dict[tuple[str, int], dict[int, dict]] = {}
 _last_day_volume: dict[str, int] = {}
 _last_volume_date: dict[str, str] = {}
+_last_volume_timestamp: dict[str, int] = {}
 _last_trade_timestamp: dict[str, int] = {}
 _recovery_cancel = threading.Event()
 _stopping = threading.Event()
@@ -63,86 +64,105 @@ def _epoch(value):
         return None
 
 
-def _update_candles(symbol: str, price: float, volume_total: int, stamp: int, last_qty: int = 0):
-    """Build 1m/5m OHLCV from exchange-time ticks; never synthesize missing bars."""
+def _update_candles(
+    symbol: str, price: float, volume_total: int, stamp: int,
+    last_qty: int = 0, *, timestamp_source: str = "EXCHANGE_LAST_TRADE_TIME",
+):
+    """Build observed 1m/5m/15m bars without assigning cross-interval volume."""
     local = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST)
     if local.weekday() >= 5 or not (local.hour > 9 or (local.hour == 9 and local.minute >= 15)):
         return
     if local.hour > 15 or (local.hour == 15 and local.minute >= 30):
         return
     session_date = local.date().isoformat()
+    index_without_volume = symbol in _INDEX_SYMBOLS
     with _LOCK:
         previous_total = _last_day_volume.get(symbol)
+        previous_stamp = _last_volume_timestamp.get(symbol)
         previous_date = _last_volume_date.get(symbol)
+        volume_reset = False
         if previous_date != session_date:
             previous_total = None
-            _last_volume_date[symbol] = session_date
+            previous_stamp = None
         if previous_total is not None and volume_total < previous_total:
-            # A cumulative-volume reset inside one session invalidates the
-            # baseline; restart from this observation without inventing volume.
             previous_total = None
-        delta_volume = max(0, volume_total - previous_total) if previous_total is not None else max(0, last_qty)
-        _last_day_volume[symbol] = volume_total
-    for minutes in (1, 5, 15):
-        interval = minutes * 60
-        start = stamp - (stamp % interval)
-        key = (symbol, minutes)
-        current = _candles.setdefault(key, {})
-        bar = current.get(start)
-        if bar is None:
-            previous = current[max(current)] if current else None
-            contiguous = previous is None or start == previous["timestamp"] + interval
-            # Broad-market indices (NIFTY and India VIX) do not provide
-            # traded volume like equities. Their OHLC candles remain valid
-            # market-context inputs without a volume baseline; equity candles
-            # still require a trustworthy cumulative-volume delta or last qty.
-            index_without_volume = symbol in _INDEX_SYMBOLS
-            # A single last-trade quantity is not a volume baseline. For
-            # equities, baseline validity begins only after two ordered
-            # cumulative-volume observations establish an in-session delta.
-            # Index OHLC is valid context, but indexes do not have an equity
-            # traded-volume baseline.
-            volume_baseline_valid = index_without_volume or previous_total is not None
-            volume_source = ("INDEX_NO_TRADED_VOLUME" if index_without_volume else
-                "FYERS_CUMULATIVE_DELTA" if previous_total is not None else
-                "FYERS_LAST_TRADE_QTY_PARTIAL" if last_qty > 0 else "PARTIAL_BASELINE")
-            bar = {
-                "timestamp": start, "open": price, "high": price, "low": price,
-                "close": price, "volume": 0, "ticks": 0,
-                "complete": False, "contiguous_from_previous": contiguous,
-                "volume_baseline_valid": volume_baseline_valid,
-                "volume_source": volume_source,
-            }
-            current[start] = bar
-        bar["high"] = max(bar["high"], price)
-        bar["low"] = min(bar["low"], price)
-        bar["close"] = price
-        bar["ticks"] += 1
-        # The FYERS field is cumulative day volume. Count only positive deltas.
-        bar["volume"] += delta_volume
-        # A candle is complete only after its exchange-time interval has ended.
-        if stamp >= start + interval:
-            bar["complete"] = True
-        if len(current) > 1200:
-            for old in sorted(current)[:-1000]:
-                current.pop(old, None)
+            previous_stamp = None
+            volume_reset = True
+        for minutes in (1, 5, 15):
+            interval = minutes * 60
+            start = stamp - (stamp % interval)
+            key = (symbol, minutes)
+            current = _candles.setdefault(key, {})
+            same_interval_observation = bool(
+                not index_without_volume and previous_total is not None
+                and previous_stamp is not None
+                and previous_stamp - (previous_stamp % interval) == start
+            )
+            if index_without_volume:
+                bar_delta = 0
+            elif same_interval_observation:
+                bar_delta = max(0, volume_total - previous_total)
+            else:
+                # The cumulative delta spans more than one candle interval.
+                # Only last-trade quantity is attributable to this new bar.
+                bar_delta = max(0, last_qty)
+            bar = current.get(start)
+            if bar is None:
+                previous = current[max(current)] if current else None
+                contiguous = previous is None or start == previous["timestamp"] + interval
+                if index_without_volume:
+                    volume_source = "NOT_APPLICABLE_INDEX_NO_VOLUME"
+                elif same_interval_observation:
+                    volume_source = "FYERS_CUMULATIVE_DELTA"
+                elif last_qty > 0:
+                    volume_source = "FYERS_LAST_TRADE_QTY_PARTIAL"
+                else:
+                    volume_source = "PARTIAL_BASELINE"
+                bar = {
+                    "timestamp": start, "open": price, "high": price, "low": price,
+                    "close": price, "volume": 0, "ticks": 0,
+                    "complete": False, "contiguous_from_previous": contiguous,
+                    "volume_baseline_valid": False,
+                    "volume_integrity_invalidated": volume_reset,
+                    "volume_source": volume_source,
+                    "timestamp_source": timestamp_source,
+                }
+                current[start] = bar
+            elif volume_reset:
+                bar["volume_integrity_invalidated"] = True
+                bar["volume_baseline_valid"] = False
+                bar["volume_source"] = "CUMULATIVE_VOLUME_RESET"
+            elif same_interval_observation and not bar.get("volume_integrity_invalidated"):
+                bar["volume_baseline_valid"] = True
+                bar["volume_source"] = "FYERS_CUMULATIVE_DELTA"
+            bar["high"] = max(bar["high"], price)
+            bar["low"] = min(bar["low"], price)
+            bar["close"] = price
+            bar["ticks"] += 1
+            bar["volume"] += bar_delta
+            bar["complete"] = time.time() >= start + interval
+            if len(current) > 1200:
+                for old in sorted(current)[:-1000]:
+                    current.pop(old, None)
+        if not index_without_volume:
+            _last_day_volume[symbol] = volume_total
+            _last_volume_date[symbol] = session_date
+            _last_volume_timestamp[symbol] = stamp
 
 
 def handle_message(message):
-    """Normalize documented FYERS SymbolUpdate fields without logging payloads."""
-    if _stopping.is_set():
-        return False
-    if not isinstance(message, dict):
+    """Normalize documented FYERS SymbolUpdate messages without fabricating index trade times."""
+    if _stopping.is_set() or not isinstance(message, dict):
         return False
     message_type = message.get("type")
     symbol = message.get("symbol")
     if not isinstance(symbol, str) or symbol not in _SYMBOLS:
         return False
+    is_index = symbol in _INDEX_SYMBOLS
     if message_type == "dp":
-        if symbol not in WATCHLIST.values():
+        if is_index or symbol not in WATCHLIST.values():
             return False
-        bids = []
-        asks = []
+        bids, asks = [], []
         for level in range(1, 6):
             bid_price = _number(message.get(f"bid_price{level}"))
             ask_price = _number(message.get(f"ask_price{level}"))
@@ -156,9 +176,8 @@ def handle_message(message):
             bids.append({"price": bid_price, "size": bid_size, "orders": bid_orders})
             asks.append({"price": ask_price, "size": ask_size, "orders": ask_orders})
         received_at = time.time()
-        top_valid = bool(bids[0]["price"] and asks[0]["price"] and
-                         bids[0]["size"] > 0 and asks[0]["size"] > 0 and
-                         bids[0]["price"] <= asks[0]["price"])
+        top_valid = bool(bids[0]["price"] and asks[0]["price"] and bids[0]["size"] > 0
+                         and asks[0]["size"] > 0 and bids[0]["price"] <= asks[0]["price"])
         with _LOCK:
             _depth_quotes[symbol] = {
                 "symbol": symbol, "bids": bids, "asks": asks,
@@ -169,43 +188,56 @@ def handle_message(message):
             }
             _state["depth_messages_received"] = int(_state.get("depth_messages_received") or 0) + 1
         return True
-    if message_type not in {"sf", "if"}:
+    # FYERS sends equity updates as sf, but index updates as if. The index
+    # payload has no last_traded_time or traded-volume field.
+    if (is_index and message_type != "if") or (not is_index and message_type != "sf"):
         return False
     ltp = _number(message.get("ltp"))
-    traded_at = _epoch(message.get("last_traded_time"))
-    if ltp is None or traded_at is None:
+    if ltp is None:
         return False
     received_at = time.time()
-    volume = message.get("vol_traded_today", 0)
-    try:
-        volume = max(0, int(volume))
-    except (TypeError, ValueError, OverflowError):
-        volume = 0
-    bid = _number(message.get("bid_price"))
-    ask = _number(message.get("ask_price"))
-    snapshot = {
+    if is_index:
+        traded_at = None
+        exchange_feed_time = _epoch(message.get("exch_feed_time"))
+        observation_at = exchange_feed_time or int(received_at)
+        timestamp_source = "EXCHANGE_FEED_TIME" if exchange_feed_time else "SOCKET_RECEIVE_TIME"
+        volume = last_qty = 0
+    else:
+        traded_at = _epoch(message.get("last_traded_time"))
+        if traded_at is None:
+            return False
+        observation_at = traded_at
+        timestamp_source = "EXCHANGE_LAST_TRADE_TIME"
+        try:
+            volume = max(0, int(message.get("vol_traded_today", 0) or 0))
+        except (TypeError, ValueError, OverflowError):
+            volume = 0
+        try:
+            last_qty = max(0, int(message.get("last_traded_qty") or 0))
+        except (TypeError, ValueError, OverflowError):
+            last_qty = 0
+    bid = _number(message.get("bid_price")) if not is_index else None
+    ask = _number(message.get("ask_price")) if not is_index else None
+    quote = {
         "symbol": symbol, "ltp": ltp, "bid": bid, "ask": ask,
         "volume": volume, "last_trade_timestamp": traded_at,
+        "observation_timestamp": observation_at, "timestamp_source": timestamp_source,
         "received_at": received_at, "exchange_feed_time": _epoch(message.get("exch_feed_time")),
-        "open": _number(message.get("open_price")),
-        "high": _number(message.get("high_price")),
-        "low": _number(message.get("low_price")),
-        "previous_close": _number(message.get("prev_close_price")),
+        "open": _number(message.get("open_price")), "high": _number(message.get("high_price")),
+        "low": _number(message.get("low_price")), "previous_close": _number(message.get("prev_close_price")),
         "change": message.get("ch"), "change_pct": message.get("chp"),
         "source": "FYERS_DATA_SOCKET",
     }
-    try:
-        last_qty = max(0, int(message.get("last_traded_qty") or 0))
-    except (TypeError, ValueError, OverflowError):
-        last_qty = 0
     with _LOCK:
         previous_trade = _last_trade_timestamp.get(symbol)
-        if previous_trade is not None and traded_at < previous_trade:
+        if traded_at is not None and previous_trade is not None and traded_at < previous_trade:
             return False
-        _last_trade_timestamp[symbol] = traded_at
-        _quotes[symbol] = snapshot
-        if 0 <= received_at - traded_at <= 15:
-            _update_candles(symbol, ltp, volume, traded_at, last_qty)
+        if traded_at is not None:
+            _last_trade_timestamp[symbol] = traded_at
+        _quotes[symbol] = quote
+        if is_index or 0 <= received_at - traded_at <= 15:
+            _update_candles(symbol, ltp, volume, observation_at, last_qty,
+                            timestamp_source=timestamp_source)
         _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()
         _state["messages_received"] += 1
         _state["symbols_seen"] = len(_quotes)
@@ -251,7 +283,7 @@ def record_history_bootstrap(symbol: str, minutes: int, rows) -> int:
     diagnostics can report provenance and never imply that history was built
     from observed WebSocket ticks.
     """
-    if minutes not in (5, 15) or not isinstance(rows, (list, tuple)):
+    if minutes not in (5, 15) or not isinstance(rows, (list, tuple)) or symbol not in _SYMBOLS:
         return 0
     now = time.time()
     today = datetime.fromtimestamp(now, timezone.utc).astimezone(_IST).date()
@@ -266,8 +298,12 @@ def record_history_bootstrap(symbol: str, minutes: int, rows) -> int:
             op, high, low, close, volume = values
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
+        local_stamp = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST) if stamp > 0 else None
         if (stamp <= 0 or stamp % interval or stamp + interval > now
-                or datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date() != today
+                or local_stamp is None or local_stamp.weekday() >= 5
+                or (local_stamp.hour, local_stamp.minute) < (9, 15)
+                or (local_stamp.hour, local_stamp.minute) >= (15, 30)
+                or local_stamp.date() != today
                 or not all(math.isfinite(value) for value in values)
                 or min(op, high, low, close) <= 0 or volume < 0
                 or high < max(op, close, low) or low > min(op, close, high)):
@@ -279,6 +315,7 @@ def record_history_bootstrap(symbol: str, minutes: int, rows) -> int:
             # bar does not establish a time-of-day volume baseline.
             "volume_baseline_valid": False,
             "volume_source": "FYERS_HISTORY_VOLUME_NOT_TOD_BASELINE",
+            "timestamp_source": "FYERS_HISTORY_CANDLE_TIMESTAMP",
             "source": "FYERS_HISTORY_BOOTSTRAP",
         }
     key = (str(symbol), minutes)
@@ -329,7 +366,8 @@ def snapshot():
         for symbol in _SYMBOLS:
             quote = _quotes.get(symbol)
             received_age = (now - quote["received_at"]) if quote else None
-            trade_age = (now - quote["last_trade_timestamp"]) if quote else None
+            trade_stamp = quote.get("last_trade_timestamp") if quote else None
+            trade_age = (now - trade_stamp) if isinstance(trade_stamp, (int, float)) and not isinstance(trade_stamp, bool) else None
             frames = {}
             for minutes in (1, 5, 15):
                 bars = sorted(_candles.get((symbol, minutes), {}).values(),
@@ -351,11 +389,14 @@ def snapshot():
                     "latest_completed_timestamp": latest["timestamp"] if latest else None,
                     "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
                     "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
+                    "latest_volume_source": latest.get("volume_source") if latest else None,
+                    "latest_timestamp_source": latest.get("timestamp_source") if latest else None,
                     "history_bootstrap": {
                         "completed_candles": len(history_completed),
                         "latest_completed_timestamp": history_latest["timestamp"] if history_latest else None,
                         "latest_completed_age_seconds": round(now - (history_latest["timestamp"] + minutes * 60), 1) if history_latest else None,
                         "source": "FYERS_HISTORY_BOOTSTRAP" if history_latest else None,
+                        "timestamp_source": history_latest.get("timestamp_source") if history_latest else None,
                     },
                 }
             symbol_health[symbol] = {
@@ -405,6 +446,8 @@ def _recover_history_after_connect():
             if 0 <= now_epoch - received <= 15 and traded_day == today:
                 _last_day_volume[symbol] = int(quote.get("volume") or 0)
                 _last_volume_date[symbol] = today.isoformat()
+                if traded_at:
+                    _last_volume_timestamp[symbol] = int(traded_at)
         # Do not trust an in-progress bar across a reconnect. Subsequent bars
         # become eligible only after a new live volume baseline is observed.
         for (symbol, minutes), rows in _candles.items():
@@ -539,6 +582,7 @@ def stop_fyers_data_socket():
             _candles.clear()
             _last_day_volume.clear()
             _last_volume_date.clear()
+            _last_volume_timestamp.clear()
             _last_trade_timestamp.clear()
             _state.update(status="STOPPED", connected=False, symbols_seen=0,
                           reconnect_gap_detected=False, recovery_required=False)

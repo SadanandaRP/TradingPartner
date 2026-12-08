@@ -641,10 +641,15 @@ function renderDataFeedQuality(payload){
     const historyLabel=Number(history.completed_candles)>0
      ?' · HIST '+String(history.completed_candles)+' / '+formatAge(history.latest_completed_age_seconds)
      :'';
+    const volumeLabel=x.volume_source==='NOT_APPLICABLE_INDEX_NO_VOLUME'
+     ?' · VOLUME N/A'
+     :(x.volume_baseline_valid?' · BASELINE OK':' · BASELINE —');
+    const timeLabel=x.timestamp_source==='SOCKET_RECEIVE_TIME'
+     ?' · TIME RX'
+     :x.timestamp_source==='EXCHANGE_LAST_TRADE_TIME'?' · TIME EXCH':'';
     return 'LOCAL '+String(x.completed_candles??0)+' / '+String(x.candles??0)
      +' · '+formatAge(x.latest_completed_age_seconds)
-     +(x.volume_baseline_valid?' · BASELINE OK':' · BASELINE —')
-     +historyLabel;
+     +volumeLabel+timeLabel+historyLabel;
    };
    const quote=row.quote_fresh===true?'FRESH':row.quote_seen?'STALE':'MISSING';
    const trade=row.last_trade_fresh===true?'FRESH':row.last_trade_age_seconds!==null?'STALE':'MISSING';
