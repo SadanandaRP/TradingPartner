@@ -39,18 +39,38 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
             quote_ages[symbol] = round(float(age), 2)
         frames = row.get("candles") if isinstance(row.get("candles"), dict) else {}
         five = frames.get("5m") if isinstance(frames.get("5m"), dict) else {}
+        five_history = five.get("history_bootstrap") if isinstance(five.get("history_bootstrap"), dict) else {}
         age5 = five.get("latest_completed_age_seconds")
-        if (not isinstance(age5, (int, float)) or isinstance(age5, bool)
-                or not math.isfinite(age5) or age5 < 0 or age5 > max_5m_age_seconds
-                or five.get("completed_candles", 0) < 1):
+        history_age5 = five_history.get("latest_completed_age_seconds")
+        local_5m_valid = (
+            isinstance(age5, (int, float)) and not isinstance(age5, bool)
+            and math.isfinite(age5) and 0 <= age5 <= max_5m_age_seconds
+            and five.get("completed_candles", 0) >= 1
+        )
+        history_5m_valid = (
+            isinstance(history_age5, (int, float)) and not isinstance(history_age5, bool)
+            and math.isfinite(history_age5) and 0 <= history_age5 <= max_5m_age_seconds
+            and five_history.get("completed_candles", 0) >= 1
+        )
+        if not (local_5m_valid or history_5m_valid):
             missing_5m.append(symbol)
         # India VIX is deliberately 5m-only in the socket recovery contract.
         if not symbol.endswith("INDIAVIX-INDEX"):
             fifteen = frames.get("15m") if isinstance(frames.get("15m"), dict) else {}
+            fifteen_history = fifteen.get("history_bootstrap") if isinstance(fifteen.get("history_bootstrap"), dict) else {}
             age15 = fifteen.get("latest_completed_age_seconds")
-            if (not isinstance(age15, (int, float)) or isinstance(age15, bool)
-                    or not math.isfinite(age15) or age15 < 0 or age15 > max_15m_age_seconds
-                    or fifteen.get("completed_candles", 0) < 1):
+            history_age15 = fifteen_history.get("latest_completed_age_seconds")
+            local_15m_valid = (
+                isinstance(age15, (int, float)) and not isinstance(age15, bool)
+                and math.isfinite(age15) and 0 <= age15 <= max_15m_age_seconds
+                and fifteen.get("completed_candles", 0) >= 1
+            )
+            history_15m_valid = (
+                isinstance(history_age15, (int, float)) and not isinstance(history_age15, bool)
+                and math.isfinite(history_age15) and 0 <= history_age15 <= max_15m_age_seconds
+                and fifteen_history.get("completed_candles", 0) >= 1
+            )
+            if not (local_15m_valid or history_15m_valid):
                 missing_15m.append(symbol)
     fresh_count = len(expected) - len(stale_quotes)
     healthy = (snapshot.get("connected") is True and snapshot.get("recovery_required") is not True
