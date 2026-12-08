@@ -11,6 +11,8 @@ def _healthy_row(age=2):
     return {
         "quote_fresh": True,
         "quote_age_seconds": age,
+        "last_trade_fresh": True,
+        "last_trade_age_seconds": age,
         "candles": {
             "5m": {"latest_completed_age_seconds": 30, "completed_candles": 3, "latest_volume_baseline_valid": True},
             "15m": {"latest_completed_age_seconds": 60, "completed_candles": 2},
