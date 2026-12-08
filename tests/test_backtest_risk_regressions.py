@@ -56,3 +56,34 @@ def test_open_position_is_marked_to_market_for_equity_and_drawdown():
     assert float(result["ending_unrealized_net_pnl"]) < 0
     assert float(result["max_drawdown_pct"]) > 0
     assert result["drawdown_basis"] == "MARK_TO_MARKET_NET_OF_ESTIMATED_EXIT_CHARGES"
+
+
+
+def test_unresolved_prior_session_position_blocks_later_replay_entries():
+    day_one_signal = _epoch(9, 40)
+    day_one_entry = _epoch(9, 45)
+    day_two_signal = int(datetime(2026, 12, 8, 9, 40, tzinfo=IST).timestamp())
+    day_two_entry = int(datetime(2026, 12, 8, 9, 45, tzinfo=IST).timestamp())
+    result = simulate_trades(
+        {
+            "AAA": [
+                _candle(day_one_signal, 100, 100.2, 99.8, 100),
+                _candle(day_one_entry, 100, 100.2, 99.8, 100.1),
+            ],
+            "BBB": [
+                _candle(day_two_signal, 100, 100.2, 99.8, 100),
+                _candle(day_two_entry, 100, 100.2, 99.8, 100.1),
+            ],
+        },
+        [
+            {"status": "SIGNAL", "symbol": "AAA", "side": "LONG",
+             "timestamp": day_one_signal, "entry": "100", "stop": "99.5", "target": "103.5"},
+            {"status": "SIGNAL", "symbol": "BBB", "side": "LONG",
+             "timestamp": day_two_signal, "entry": "100", "stop": "99.5", "target": "103.5"},
+        ],
+        starting_equity="100000", risk_pct=".5",
+    )
+    assert result["open_at_end"] == 1
+    assert result["unresolved_overnight"]
+    assert any(row["reason"] == "UNRESOLVED_PRIOR_SESSION_POSITION"
+               for row in result["rejected_signals"])
