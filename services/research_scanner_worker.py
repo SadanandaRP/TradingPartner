@@ -14,6 +14,7 @@ _stop = threading.Event()
 _thread = None
 _lock = threading.Lock()
 _lifecycle_lock = threading.RLock()
+_scan_execution_lock = threading.Lock()
 _state = {
     "last_market_regime": None,
     "last_market_regime_details": {},
@@ -104,6 +105,28 @@ def _research_decisions(result):
              "source": "SCANNER_COVERAGE_DIAGNOSTIC",
              "entry_authorized": False, "live_orders_enabled": False}
             for symbol in symbols]
+
+
+def acquire_scan_slot() -> bool:
+    """Acquire the single-process scanner slot without waiting."""
+    return _scan_execution_lock.acquire(blocking=False)
+
+
+def release_scan_slot() -> None:
+    """Release the scanner slot after a scan path completes."""
+    if _scan_execution_lock.locked():
+        _scan_execution_lock.release()
+
+
+def begin_scan_progress(stage, detail=""):
+    """Initialize progress timing consistently for manual and automatic scans."""
+    now = datetime.now(timezone.utc).isoformat()
+    with _lock:
+        _state["scan_progress"] = {
+            "stage": str(stage), "detail": str(detail or ""),
+            "started_at": now, "updated_at": now,
+        }
+        _state["last_heartbeat_at"] = now
 
 
 def update_scan_progress(stage, detail=""):
@@ -416,13 +439,18 @@ def _run():
                     # completion, so a quota-paced full-universe scan does not
                     # silently add its runtime to the next interval.
                     last_scan_monotonic = time.monotonic()
-                    try:
-                        _run_scan()
-                    finally:
-                        _startup_scan_pending = False
-                    new_count = int(snapshot().get("scans_today", 0)) + 1
-                    _set(scans_today=new_count, startup_scan_pending=False)
-                    _save_budget(date_key, new_count, time.time(), snapshot().get("quota_paused_date") == date_key)
+                    if not acquire_scan_slot():
+                        _set(last_status="SCAN_ALREADY_RUNNING",
+                             last_reason="Another manual or automatic scanner cycle is already running; this cycle was skipped.")
+                    else:
+                        try:
+                            _run_scan()
+                        finally:
+                            release_scan_slot()
+                            _startup_scan_pending = False
+                        new_count = int(snapshot().get("scans_today", 0)) + 1
+                        _set(scans_today=new_count, startup_scan_pending=False)
+                        _save_budget(date_key, new_count, time.time(), snapshot().get("quota_paused_date") == date_key)
                 else:
                     remaining = max(1, int(_INTERVAL - (time.monotonic() - last_scan_monotonic)))
                     _set(next_scan_at=(now.timestamp() + remaining))
