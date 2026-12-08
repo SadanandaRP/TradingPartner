@@ -1,5 +1,6 @@
 """FYERS-only 26-equity scanner and research signal API."""
 from datetime import datetime,timezone,timedelta
+from concurrent.futures import ThreadPoolExecutor
 import time
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter,HTTPException,Query
@@ -184,6 +185,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         except Exception:
             pass
     requested=_validated_scan_symbols(symbols)
+    scan_started_monotonic=time.monotonic()
+    performance={}
     active_kill_levels=_active_kill_levels()
     if active_kill_levels:
         return {"status":"BLOCKED","reason":"HIERARCHICAL_KILL_SWITCH_ACTIVE",
@@ -208,6 +211,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # NIFTY intraday context is an execution prerequisite, not a prerequisite
     # for researching individual equities. At the open, the first completed
     # 5m/15m bars do not exist yet; retain this as an explicit execution blocker.
+    market_context_started=time.monotonic()
     index5=[];index15=[];index_context_ready=False;index_context_issue=None
     vix5=[];vix_intraday_fresh=False
     try:
@@ -257,15 +261,29 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if not index_daily or epoch_ist_date(index_daily[-1]["timestamp"])!=expected_previous_session:
         return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE",
             "detail":"STALE_OR_MISSING_INDEX_DAILY_CANDLE","entry_authorized":False,"signals":[]}
+    performance["market_context_seconds"]=round(time.monotonic()-market_context_started,3)
+    daily_history_started=time.monotonic()
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;preliminary=[];symbol_skip_reasons={}
     daily_history_failures=[]
     validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_replay_checked":0,"decision_replay_failed":0}
     validation_failures=[]
     indicator_quality={}
-    for symbol_index, symbol in enumerate(requested, start=1):
-        progress("DAILY_HISTORY", f"Loading daily history {symbol_index}/{len(requested)} · {symbol}. Validated session cache is reused when available.")
+    # Fetch independent daily series concurrently. The shared FYERS limiter and
+    # history adapter single-flight cache still govern provider traffic; only
+    # local cache/validation work is allowed to fan out, with a small bound.
+    def _daily_history_result(symbol):
         try:
-            daily_raw=fetch_history(symbol,"D",35,budget_wait_seconds=1.5)
+            return fetch_history(symbol,"D",35,budget_wait_seconds=1.5),None
+        except Exception as exc:
+            return None,exc
+    with ThreadPoolExecutor(max_workers=min(4,len(requested)),thread_name_prefix="tp-daily-history") as pool:
+        daily_history_results=list(pool.map(_daily_history_result,requested))
+    for symbol_index, (symbol, history_result) in enumerate(zip(requested,daily_history_results), start=1):
+        progress("DAILY_HISTORY", f"Validating daily history {symbol_index}/{len(requested)} · {symbol}. Bounded history prefetch is complete.")
+        try:
+            daily_raw,history_error=history_result
+            if history_error is not None:
+                raise MarketDataUnavailable("Daily history unavailable: "+str(history_error)[:160]) from history_error
             daily=[x for x in daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
             if len(daily)<21:
                 symbol_skip_reasons[symbol]="INSUFFICIENT_COMPLETED_DAILY_CANDLES"
@@ -305,6 +323,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             symbol_skip_reasons[symbol]=type(exc).__name__+": "+str(exc)[:140]
             daily_history_failures.append(f"{symbol}: {type(exc).__name__}: {str(exc)[:180]}")
             continue
+    performance["daily_history_and_validation_seconds"]=round(time.monotonic()-daily_history_started,3)
     progress("MARKET_REGIME", f"Daily history loaded for {len(daily_by_symbol)}/{len(requested)} symbols; fresh breadth observations {breadth_observations}/{len(requested)}.")
     coverage_degraded = len(daily_by_symbol)<20 or breadth_observations<20
     progress("CANDIDATE_RANKING", "Calculating market regime and ranking eligible stock setups.")
@@ -350,21 +369,35 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if not confirmation["confirmed"]:
         execution_blockers.append("REGIME_REQUIRES_TWO_CONFIRMATIONS")
     candidates=[];inputs={}
+    intraday_history_started=time.monotonic()
     intraday_history_deadline=time.monotonic()+SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS
-    for symbol_index,(symbol,daily) in enumerate(daily_by_symbol.items(),start=1):
-        progress("CANDIDATE_RANKING",f"Researching completed 5m setup data {symbol_index}/{len(daily_by_symbol)} · {symbol}.")
+    daily_items=list(daily_by_symbol.items())
+    def _intraday_history_result(item):
+        symbol,_daily=item
+        history_wait=_scanner_history_wait_seconds(intraday_history_deadline)
+        if history_wait<=0:
+            return None,"SCANNER_INTRADAY_HISTORY_BUDGET_EXHAUSTED"
+        try:
+            # Two workers overlap local socket/cache work without creating an
+            # uncontrolled FYERS REST fan-out. The shared limiter remains authoritative.
+            rows=fetch_strategy_history(symbol,"5",23,now=now,budget_wait_seconds=history_wait)
+            return _completed(rows,5,now),None
+        except Exception as exc:
+            return None,exc
+    with ThreadPoolExecutor(max_workers=min(2,len(daily_items)) or 1,thread_name_prefix="tp-intraday-history") as pool:
+        intraday_history_results=list(pool.map(_intraday_history_result,daily_items))
+    performance["intraday_history_fetch_seconds"]=round(time.monotonic()-intraday_history_started,3)
+    candidate_evaluation_started=time.monotonic()
+    for symbol_index,((symbol,daily),history_result) in enumerate(zip(daily_items,intraday_history_results),start=1):
+        progress("CANDIDATE_RANKING",f"Evaluating completed 5m setup data {symbol_index}/{len(daily_items)} · {symbol}.")
         try:
             quote=quote_map.get(symbol)
-            history_wait=_scanner_history_wait_seconds(intraday_history_deadline)
-            if history_wait<=0:
-                symbol_skip_reasons[symbol]="SCANNER_INTRADAY_HISTORY_BUDGET_EXHAUSTED"
-                continue
-            # The integrity gate needs 20 prior NSE sessions (up to 30+ calendar
-            # days after weekends/holidays), plus today's completed prefix.
-            # Request 46 calendar days; the history adapter splits this into
-            # bounded, non-overlapping FYERS windows and merges real candles only.
-            m5=_completed(fetch_strategy_history(symbol,"5",23,now=now,
-                budget_wait_seconds=history_wait),5,now)
+            m5,history_error=history_result
+            if history_error is not None:
+                if history_error=="SCANNER_INTRADAY_HISTORY_BUDGET_EXHAUSTED":
+                    symbol_skip_reasons[symbol]=history_error
+                    continue
+                raise MarketDataUnavailable("Intraday history unavailable: "+str(history_error)[:160]) from history_error
             validation_counts["intraday_checked"]+=1
             m5_validation=validate_candles(m5)
             if not m5_validation["valid"]:
@@ -432,6 +465,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
               "relative_strength":rs,"liquidity":liq,"gap_pct":gap}
         except (MarketDataUnavailable,ValueError,TypeError,ZeroDivisionError) as exc:
             symbol_skip_reasons[symbol]="INTRADAY_OR_CANDIDATE_EVALUATION_FAILED: "+str(exc)[:140]
+    performance["candidate_evaluation_seconds"]=round(time.monotonic()-candidate_evaluation_started,3)
+    ranking_validation_started=time.monotonic()
     ranked=rank_candidates(candidates,sector_cap=5,limit=25)
     results=[]
     for row in ranked:
@@ -607,7 +642,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "failure_samples":validation_failures[:10],"checks_performed":validation_total,
       "method":"OHLCV_TIMESTAMP_INDEPENDENT_INDICATORS_AND_DETERMINISTIC_DECISION_REPLAY",
       "entry_authorized":False}
+    performance["ranking_and_validation_seconds"]=round(time.monotonic()-ranking_validation_started,3)
+    performance["total_scan_seconds"]=round(time.monotonic()-scan_started_monotonic,3)
+    performance["history_fetch_concurrency"]={"daily_max_workers":min(4,len(requested)),"intraday_max_workers":min(2,len(daily_items)) or 1}
     return {"status":"RESEARCH_ONLY","source":"FYERS_HISTORICAL_AND_QUOTES","market_regime":regime,
+      "scan_performance":performance,
       "scan_validation":scan_validation,
       "execution_gate":{"status":"BLOCKED" if execution_blockers else "REGIME_CONFIRMED",
         "blockers":execution_blockers,"entry_authorized":False,"live_orders_enabled":False},
