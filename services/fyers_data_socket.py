@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from services.market_data import WATCHLIST
+from services.local_candle_store import load_session_candles, save_completed_candles
 
 _logger = logging.getLogger("tradingpartner.fyers_socket")
 _IST = ZoneInfo("Asia/Kolkata")
@@ -185,6 +186,19 @@ def _update_candles(
             _last_day_volume[symbol] = volume_total
             _last_volume_date[symbol] = session_date
             _last_volume_timestamp[symbol] = stamp
+    # Persist only completed, validated tick-built candles. Disk I/O is best-effort
+    # and isolated from the socket lock; provider history is never mixed in.
+    completed_rows = []
+    now_epoch = time.time()
+    with _LOCK:
+        for minutes in (1, 5, 15):
+            for bar in _candles.get((symbol, minutes), {}).values():
+                is_complete = bar["timestamp"] + minutes * 60 <= now_epoch
+                bar["complete"] = is_complete
+                if is_complete and (index_without_volume or bar.get("volume_baseline_valid") is True):
+                    completed_rows.append((minutes, dict(bar)))
+    if completed_rows:
+        save_completed_candles(symbol, completed_rows)
     _trace_candle(symbol, "accepted", stamp=stamp)
 
 
@@ -572,6 +586,18 @@ def start_fyers_data_socket():
         with _LOCK:
             _state.update(status="WAITING_FOR_FYERS_AUTH", connected=False)
         return snapshot()
+    # Restore today's previously observed completed bars before the socket can
+    # report feed coverage. Old sessions and incomplete bars are discarded.
+    try:
+        restored = load_session_candles()
+        with _LOCK:
+            for (symbol, minutes), rows in restored.items():
+                target = _candles.setdefault((symbol, minutes), {})
+                target.update(rows)
+        _state["persisted_candles_restored"] = sum(len(rows) for rows in restored.values())
+    except Exception:
+        _logger.exception("Local completed-candle recovery failed; feed remains governed by freshness checks.")
+
     try:
         from fyers_apiv3.FyersWebsocket import data_ws
 
@@ -649,7 +675,7 @@ def stop_fyers_data_socket():
         _thread = None
         if acquired:
             _quotes.clear()
-            _candles.clear()
+            # Keep in-process candle cache; completed bars are also durable in SQLite.
             _last_day_volume.clear()
             _last_volume_date.clear()
             _last_volume_timestamp.clear()
