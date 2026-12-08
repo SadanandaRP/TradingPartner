@@ -322,25 +322,48 @@ def _run_job(job_id, symbols):
             sleep(5.1)
 
     if replay_tasks:
-        with ProcessPoolExecutor(max_workers=min(2, len(replay_tasks))) as pool:
-            futures = {pool.submit(_audit_replay_worker, task): task[0] for task in replay_tasks}
-            completed_replays = 0
-            for future in as_completed(futures):
-                symbol = futures[future]
+        completed_symbols = set()
+        def publish_replay(symbol, result):
+            with _LOCK:
+                _JOB["results"].append({k: v for k, v in result.items() if k != "potential_setups"})
+                _JOB["potential_setups"].extend(result["potential_setups"])
+                _JOB["symbols_done"] = min(len(symbols), _JOB["symbols_done"] + 1)
+            completed_symbols.add(symbol)
+
+        def record_replay_failure(symbol, exc):
+            with _LOCK:
+                _JOB["failures"].append({"symbol": symbol,
+                    "reason": (str(exc)[:220] if isinstance(exc, (MarketDataUnavailable, ValueError, TypeError, KeyError))
+                               else type(exc).__name__)})
+
+        try:
+            with ProcessPoolExecutor(max_workers=min(2, len(replay_tasks))) as pool:
+                futures = {pool.submit(_audit_replay_worker, task): task[0] for task in replay_tasks}
+                for future in as_completed(futures):
+                    symbol = futures[future]
+                    try:
+                        publish_replay(symbol, future.result())
+                    except Exception as exc:
+                        record_replay_failure(symbol, exc)
+                        with _LOCK:
+                            _JOB["symbols_done"] = min(len(symbols), _JOB["symbols_done"] + 1)
+                        completed_symbols.add(symbol)
+        except (OSError, RuntimeError) as exc:
+            # Windows spawn restrictions or a broken process pool must not leave
+            # the audit stuck in RUNNING. Retry unfinished CPU work in this process.
+            with _LOCK:
+                _JOB["failures"].append({"reason": "PARALLEL_REPLAY_FALLBACK:" + type(exc).__name__})
+            for task in replay_tasks:
+                symbol = task[0]
+                if symbol in completed_symbols:
+                    continue
                 try:
-                    result = future.result()
+                    publish_replay(symbol, _audit_replay_worker(task))
+                except Exception as replay_exc:
+                    record_replay_failure(symbol, replay_exc)
                     with _LOCK:
-                        _JOB["results"].append({k: v for k, v in result.items() if k != "potential_setups"})
-                        _JOB["potential_setups"].extend(result["potential_setups"])
-                except (MarketDataUnavailable, ValueError, TypeError, KeyError) as exc:
-                    with _LOCK:
-                        _JOB["failures"].append({"symbol": symbol, "reason": str(exc)[:220]})
-                except Exception as exc:
-                    with _LOCK:
-                        _JOB["failures"].append({"symbol": symbol, "reason": type(exc).__name__})
-                completed_replays += 1
-                with _LOCK:
-                    _JOB["symbols_done"] = min(len(symbols), _JOB["symbols_done"] + 1)
+                        _JOB["symbols_done"] = min(len(symbols), _JOB["symbols_done"] + 1)
+                    completed_symbols.add(symbol)
 
     with _LOCK:
         # Process completion order is nondeterministic; publish a stable symbol/time order.
