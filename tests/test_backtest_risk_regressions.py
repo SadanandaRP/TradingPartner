@@ -87,3 +87,27 @@ def test_unresolved_prior_session_position_blocks_later_replay_entries():
     assert result["unresolved_overnight"]
     assert any(row["reason"] == "UNRESOLVED_PRIOR_SESSION_POSITION"
                for row in result["rejected_signals"])
+
+
+def test_trailing_stop_continues_beyond_ten_r_without_fixed_target_exit():
+    t0, t1, t2, t3 = (_epoch(9, 40), _epoch(9, 45),
+                      _epoch(9, 50), _epoch(9, 55))
+    result = simulate_trades(
+        {"ABC": [
+            _candle(t0, 100, 100.1, 99.9, 100),
+            _candle(t1, 100, 100.1, 99.9, 100),
+            # Price clears the supplied 2R reference target and advances >10R.
+            # The bar low remains above the newly calculated trailing stop.
+            _candle(t2, 106.2, 106.5, 106.2, 106.4),
+            # The next bar hits the already-active uncapped trailing stop.
+            _candle(t3, 106.3, 106.4, 105.8, 106.0),
+        ]},
+        [{"status": "SIGNAL", "symbol": "ABC", "side": "LONG",
+          "timestamp": t0, "entry": "100", "stop": "99.5", "target": "101"}],
+        starting_equity="100000", risk_pct=".5",
+    )
+    assert result["closed_trades"] == 1
+    trade = result["trades"][0]
+    assert trade["exit_reason"] == "STOP"
+    assert Decimal(trade["peak_r"]) > Decimal("10")
+    assert Decimal(trade["exit"]) > Decimal("106")
