@@ -487,12 +487,33 @@ def start_data_feed_quality_check():
  return result
 
 
+def _apply_scanner_startup_readiness(payload):
+ """Expose the complete automatic-scanner gate separately from feed/candle health."""
+ fresh = str(payload.get("fresh_check_status") or "NOT_STARTED").upper()
+ scanner = str(payload.get("scanner_feed_status") or "UNKNOWN").upper()
+ live = str(payload.get("live_feed_status") or payload.get("status") or "UNKNOWN").upper()
+ if fresh != "VALID":
+  status = "WAITING_FOR_FRESH_CHECK"
+  reason = f"Fresh observation must be VALID before automatic scanning; current status is {fresh}."
+ elif scanner != "VALID" or live not in {"HEALTHY", "VALID"}:
+  status = "WAITING_FOR_DATA_QUALITY"
+  reason = f"Feed/candle readiness is not valid (live={live}, scanner={scanner})."
+ else:
+  status = "READY"
+  reason = "Fresh observation, live feed and scanner trade/candle requirements are VALID."
+ payload["scanner_startup_status"] = status
+ payload["scanner_startup_reason"] = reason
+ payload["scanner_startup_entry_authorized"] = False
+ payload["live_orders_enabled"] = False
+ return payload
+
+
 @router.get('/data-feed/quality')
 def data_feed_quality():
  """Inspect feed health and any active fresh-observation run without REST usage."""
  from services.fyers_data_socket import snapshot as socket_snapshot
  state = socket_snapshot()
- return _apply_fresh_data_feed_check(_build_data_feed_quality(state), state)
+ return _apply_scanner_startup_readiness(_apply_fresh_data_feed_check(_build_data_feed_quality(state), state))
 
 
 @router.get('/dashboard')
