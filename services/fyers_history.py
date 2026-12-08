@@ -128,6 +128,8 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     if use_cache:
         cached = _cached_history(key, start, end, ttl)
         if cached is not None:
+            from services.fyers_rest_telemetry import record_cache_hit
+            record_cache_hit("history")
             _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE", requested_days=days)
             return cached
 
@@ -139,6 +141,8 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         if use_cache:
             cached = _cached_history(key, start, end, ttl)
             if cached is not None:
+                from services.fyers_rest_telemetry import record_cache_hit
+                record_cache_hit("history")
                 _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE", requested_days=days)
                 return cached
         client=get_fyers_client()
@@ -150,6 +154,8 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         if wait_seconds is None:
             wait_seconds = 65.0 if resolution == "D" else 1.5
         _wait_for_depth_rate_slot(max_wait_seconds=wait_seconds)
+        from services.fyers_rest_telemetry import record_request
+        record_request("history")
         try:response=client.history(payload)
         except Exception as exc:
             record_fyers_rate_limit({"message": str(exc)})
