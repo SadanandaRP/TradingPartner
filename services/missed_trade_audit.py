@@ -27,7 +27,8 @@ _JOB = {"status": "NOT_RUN", "job_id": None, "started_at": None,
         "results": [], "potential_setups": [], "failures": [],
         "scanner_reconciliation": {"status": "NOT_RUN", "scan_cycles_found": 0, "records_found": 0,
                                    "patterns_compared": 0, "counts_by_status": {}},
-        "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False}
+        "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False,
+        "parallel_fallback": None}
 
 
 def snapshot():
@@ -284,7 +285,8 @@ def _run_job(job_id, symbols):
                      "symbols_done": 0, "results": [], "potential_setups": [],
                      "failures": [], "scanner_reconciliation": {"status": "PENDING", "scan_cycles_found": 0,
                          "records_found": 0, "patterns_compared": 0, "counts_by_status": {}},
-                     "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False})
+                     "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False,
+                     "parallel_fallback": None})
     try:
         from services.scanner import load_instrument_tick_sizes
         master = load_instrument_tick_sizes()
@@ -346,7 +348,7 @@ def _run_job(job_id, symbols):
             # Windows spawn restrictions or a broken process pool must not leave
             # the audit stuck in RUNNING. Retry unfinished CPU work in this process.
             with _LOCK:
-                _JOB["failures"].append({"reason": "PARALLEL_REPLAY_FALLBACK:" + type(exc).__name__})
+                _JOB["parallel_fallback"] = type(exc).__name__
             for task in replay_tasks:
                 symbol = task[0]
                 if symbol in completed_symbols:
