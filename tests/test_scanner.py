@@ -199,3 +199,22 @@ def test_scan_symbol_validation_accepts_entire_configured_watchlist():
         _validated_scan_symbols(",".join(list(WATCHLIST.keys()) + ["UNKNOWN"]))
     assert exc.value.status_code == 400
 
+
+
+def test_ranking_covers_all_26_configured_symbols_without_sector_cap_loss():
+    rows = [
+        {
+            "symbol": f"STOCK{i:02d}",
+            "sector": f"SECTOR{i % 6}",
+            "liquidity_score": "80",
+            "adr_score": "70",
+            "tod_rvol": "1.5",
+            "spread_pct": "0.03",
+        }
+        for i in range(26)
+    ]
+
+    ranked = rank_candidates(rows, sector_cap=5, limit=26)
+
+    assert len(ranked) == 26
+    assert {row["symbol"] for row in ranked} == {row["symbol"] for row in rows}
