@@ -507,3 +507,66 @@ def test_socket_trace_distinguishes_forming_from_completed_local_bars(monkeypatc
     assert state["local_5m_completed_symbols"] == 0
     assert state["candle_diagnostics"]["accepted_ticks"] == 1
     assert state["candle_diagnostics"]["bars_created"] == 3
+
+
+def test_scanner_15m_snapshot_reuses_data_feed_current_session_bars(monkeypatch):
+    from datetime import timedelta
+    from services import strategy_engine
+
+    now = datetime(2026, 12, 8, 12, 20, tzinfo=IST)
+    previous_day = datetime(2026, 12, 7, 9, 15, tzinfo=IST)
+    historical = [
+        {"timestamp": int((previous_day + timedelta(minutes=5 * i)).timestamp()),
+         "open": 100 + i, "high": 102 + i, "low": 99 + i,
+         "close": 101 + i, "volume": 100}
+        for i in range(3)
+    ]
+    # Deliberately include today's provider 5m bars: the Data Feed's canonical
+    # 15m candle must replace them, not be aggregated a second time.
+    today_five_minute = [
+        {"timestamp": int((now.replace(hour=12, minute=0) + timedelta(minutes=5 * i)).timestamp()),
+         "open": 110 + i, "high": 112 + i, "low": 109 + i,
+         "close": 111 + i, "volume": 200}
+        for i in range(3)
+    ]
+    current_15m = {
+        "timestamp": int(now.replace(hour=12, minute=0).timestamp()),
+        "open": 110, "high": 114, "low": 109, "close": 113,
+        "volume": 600, "complete": True, "volume_baseline_valid": True,
+        "volume_integrity_invalidated": False,
+    }
+    monkeypatch.setattr(stream, "candle_snapshot", lambda symbol, minutes, completed_only=True:
+                        [dict(current_15m)] if symbol == "NSE:RELIANCE-EQ" and minutes == 15 else [])
+    aggregated_inputs = []
+    original = strategy_engine.aggregate_15m
+
+    def record_aggregate(rows):
+        rows = list(rows)
+        aggregated_inputs.append(rows)
+        return original(rows)
+
+    monkeypatch.setattr(strategy_engine, "aggregate_15m", record_aggregate)
+    result = stream.strategy_15m_snapshot(
+        "NSE:RELIANCE-EQ", historical + today_five_minute, now=now
+    )
+
+    assert len(aggregated_inputs) == 1
+    assert len(aggregated_inputs[0]) == 3
+    assert all(row["timestamp"] < int(datetime(2026, 12, 8, 0, 0, tzinfo=IST).timestamp())
+               for row in aggregated_inputs[0])
+    assert len(result) == 2
+    assert result[-1]["timestamp"] == current_15m["timestamp"]
+    assert result[-1]["close"] == 113
+    assert result[-1]["volume"] == 600
+
+
+def test_scanner_15m_snapshot_rejects_equity_candles_without_valid_volume_baseline(monkeypatch):
+    now = datetime(2026, 12, 8, 12, 20, tzinfo=IST)
+    partial = {
+        "timestamp": int(now.replace(hour=12, minute=0).timestamp()),
+        "open": 100, "high": 101, "low": 99, "close": 100, "volume": 10,
+        "complete": True, "volume_baseline_valid": False,
+        "volume_integrity_invalidated": False,
+    }
+    monkeypatch.setattr(stream, "candle_snapshot", lambda *a, **k: [partial])
+    assert stream.strategy_15m_snapshot("NSE:RELIANCE-EQ", [], now=now) == []
