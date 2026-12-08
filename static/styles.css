@@ -550,3 +550,31 @@ td{color:#b8c4ce}
 .sidebar::-webkit-scrollbar-thumb:hover{background:#58738e}
 .sidebar>.brand,.sidebar>.environment,.sidebar>.nav-caption,.sidebar>.nav-item,.sidebar>.sidebar-bottom{flex-shrink:0}
 .sidebar>.sidebar-bottom{margin-top:auto}
+
+
+/* Crisp, decision-first Overview hierarchy */
+.overview-priority-grid{margin:5px 0 12px}
+.overview-priority-grid .overview-command-card{min-height:82px;padding:11px 13px}
+.overview-priority-grid .overview-command-value{margin-top:7px;font-size:14px}
+.overview-priority-grid .overview-command-card small{font-size:8px;line-height:1.35}
+.overview-scanner-panel{margin:0 0 13px;padding:0 15px 12px}
+.overview-scanner-panel .panel-header{padding:13px 0 10px}
+.overview-scanner-stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.overview-scanner-stats>div{min-width:0;padding:9px 10px;border:1px solid #344653;border-radius:6px;background:#1b2933}
+.overview-scanner-stats span,.overview-blocker>span{display:block;color:#8fa2af;font:8px var(--mono);letter-spacing:.07em}
+.overview-scanner-stats b{display:block;margin-top:6px;color:#d0dbe2;font:600 11px var(--mono);overflow-wrap:anywhere}
+.overview-blocker{display:flex;align-items:flex-start;gap:12px;margin-top:9px;padding:8px 10px;border:1px solid #514735;border-radius:6px;background:#29271f}
+.overview-blocker>span{flex:0 0 auto;color:#c7ae83}
+.overview-blocker>b{color:#d8c9ac;font-size:9px;font-weight:500;line-height:1.45;overflow-wrap:anywhere}
+.overview-main-grid{margin-bottom:12px}
+.overview-market-strip{margin-bottom:12px;gap:9px}
+.overview-index-card{min-height:78px;padding:10px 12px}
+.overview-index-card>b{margin-top:6px;font-size:16px}
+.overview-index-card small{margin-top:3px;font-size:8px}
+.overview-readiness-grid{margin-bottom:12px}
+.overview-check-row{padding:7px 0;font-size:9px}
+.overview-check-row .text-action{font-size:9px}
+.overview-lower-grid{margin-bottom:12px}
+.overview-activity-row{padding:7px 0}
+@media(max-width:1100px){.overview-scanner-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:620px){.overview-scanner-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.overview-blocker{flex-direction:column;gap:5px}.overview-priority-grid .overview-command-card{min-height:88px}}
