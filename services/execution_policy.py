@@ -19,7 +19,7 @@ def evaluate_entry_policy(
     *, signal: dict, quote: dict, equity, positions: list[dict],
     active_bar: dict, sector_map: dict, risk_pct="0.50",
     minimum_reward_risk="2.00", max_open_positions=2,
-    participation_cap_pct="2", max_quantity=1000,
+    participation_cap_pct="2", max_quantity=1000, daily_stats=None,
 ) -> dict:
     """Return shared order sizing/economics/risk decision; never submits an order."""
     if not isinstance(positions, list):
@@ -77,6 +77,7 @@ def evaluate_entry_policy(
         sector=sector_map.get(signal["symbol"]), liquidity_positions=liquidity_book,
         observed_spread_bps=observed_spread_bps,
         correlation_matrix=correlation_matrix, max_open_positions=max_open_positions,
+        daily_stats_override=daily_stats,
     )
     if not risk["approved"]:
         raise ValueError(",".join(risk["reasons"]))
