@@ -9,7 +9,7 @@ def _setup(tmp_path,monkeypatch):
 
 def test_phase_one_entry_uses_account_equity_concentration_denominator(tmp_path,monkeypatch):
     _setup(tmp_path,monkeypatch)
-    result=assess_new_entry(1,"100","99",[],equity="20000",target_price="102",
+    result=assess_new_entry(1,"100","99",[],equity="20000",target_price="103",
         side="LONG",symbol="RELIANCE",sector="ENERGY",
         liquidity_positions=[{"symbol":"RELIANCE","side":"LONG","quantity":1,
             "exit_depth_quantity":100,"observed_5m_volume":"1000"}],observed_spread_bps="5")
@@ -57,3 +57,15 @@ def test_liquidity_capacity_never_rounds_sub_share_participation_up():
     assert result["entries_allowed"] is False
     assert result["positions"][0]["status"]=="PARTICIPATION_CAP_BELOW_ONE_SHARE"
     assert result["positions"][0]["maximum_shares_per_5m"]=="0.1000"
+
+
+def test_gross_two_to_one_setup_is_rejected_when_net_ratio_falls_below_two(tmp_path,monkeypatch):
+    _setup(tmp_path,monkeypatch)
+    result=assess_new_entry(1,"100","99",[],equity="20000",target_price="102",
+        side="LONG",symbol="RELIANCE",sector="ENERGY",
+        liquidity_positions=[{"symbol":"RELIANCE","side":"LONG","quantity":1,
+            "exit_depth_quantity":100,"observed_5m_volume":"1000"}],observed_spread_bps="5")
+    assert result["approved"] is False
+    assert "MINIMUM_2R_NET_REWARD_AFTER_CHARGES" in result["reasons"]
+    assert Decimal(result["gross_reward_risk"]) == Decimal("2")
+    assert Decimal(result["reward_risk"]) < Decimal("2")
