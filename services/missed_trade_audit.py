@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 from threading import RLock, Thread
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from time import sleep
 from zoneinfo import ZoneInfo
 
@@ -151,6 +152,12 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
             "potential_setups": found}
 
 
+def _audit_replay_worker(payload):
+    """Run one symbol's CPU-heavy audit replay in an isolated process."""
+    symbol, daily, intraday, tick_size, now = payload
+    return replay_symbol(symbol, daily, intraday, tick_size=tick_size, now=now)
+
+
 def reconcile_scanner_pattern(setup, scan_records):
     """Compare an audit pattern with persisted scanner observations; never infer missing evidence."""
     symbol = str(setup.get("symbol") or "").upper()
@@ -289,6 +296,10 @@ def _run_job(job_id, symbols):
             _JOB["failures"] = [{"reason": str(exc)[:220] or "INSTRUMENT_MASTER_UNAVAILABLE"}]
             _JOB["completed_at"] = datetime.now(IST).isoformat()
         return
+    replay_tasks = []
+    # Keep broker history retrieval serial and quota-governed. Only the
+    # independent CPU replay stage is parallelized after validated inputs
+    # have been collected.
     for index, symbol in enumerate(symbols):
         try:
             if symbol not in master.get("tick_sizes", {}):
@@ -296,21 +307,41 @@ def _run_job(job_id, symbols):
             now = datetime.now(timezone.utc)
             daily = fetch_history(symbol, "D", 35, budget_wait_seconds=1.5)
             intraday = fetch_strategy_history(symbol, "5", 20, now=now, budget_wait_seconds=5.5)
-            result = replay_symbol(symbol, daily, intraday, tick_size=master["tick_sizes"][symbol], now=now)
-            with _LOCK:
-                _JOB["results"].append({k: v for k, v in result.items() if k != "potential_setups"})
-                _JOB["potential_setups"].extend(result["potential_setups"])
+            replay_tasks.append((symbol, daily, intraday, master["tick_sizes"][symbol], now))
         except (MarketDataUnavailable, ValueError, TypeError, KeyError) as exc:
             with _LOCK:
                 _JOB["failures"].append({"symbol": symbol, "reason": str(exc)[:220]})
+                _JOB["symbols_done"] = index + 1
         except Exception as exc:
             with _LOCK:
                 _JOB["failures"].append({"symbol": symbol, "reason": type(exc).__name__})
-        with _LOCK:
-            _JOB["symbols_done"] = index + 1
-        # Respect FYERS' shared REST quota when cold cache requires history calls.
+                _JOB["symbols_done"] = index + 1
+        # Preserve the existing FYERS request pacing; parallel workers never
+        # issue broker requests.
         if index < len(symbols) - 1:
             sleep(5.1)
+
+    if replay_tasks:
+        with ProcessPoolExecutor(max_workers=min(2, len(replay_tasks))) as pool:
+            futures = {pool.submit(_audit_replay_worker, task): task[0] for task in replay_tasks}
+            completed_replays = 0
+            for future in as_completed(futures):
+                symbol = futures[future]
+                try:
+                    result = future.result()
+                    with _LOCK:
+                        _JOB["results"].append({k: v for k, v in result.items() if k != "potential_setups"})
+                        _JOB["potential_setups"].extend(result["potential_setups"])
+                except (MarketDataUnavailable, ValueError, TypeError, KeyError) as exc:
+                    with _LOCK:
+                        _JOB["failures"].append({"symbol": symbol, "reason": str(exc)[:220]})
+                except Exception as exc:
+                    with _LOCK:
+                        _JOB["failures"].append({"symbol": symbol, "reason": type(exc).__name__})
+                completed_replays += 1
+                with _LOCK:
+                    _JOB["symbols_done"] = min(len(symbols), _JOB["symbols_done"] + 1)
+
     with _LOCK:
         audit_session_date = (_JOB.get("results") or [{}])[0].get("session_date") or str(_JOB.get("started_at") or "")[:10]
         current_setups = list(_JOB["potential_setups"])
