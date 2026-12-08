@@ -31,6 +31,52 @@ def test_socket_feed_audit_requires_fresh_quotes_and_completed_candles():
     assert result["entry_authorized"] is False
 
 
+
+def test_socket_feed_audit_accepts_fresh_validated_history_bootstrap_when_local_bars_are_warming():
+    row = _symbol_health()
+    row["candles"] = {
+        "5m": {
+            "completed_candles": 0, "latest_completed_age_seconds": None,
+            "history_bootstrap": {
+                "completed_candles": 12, "latest_completed_age_seconds": 120,
+                "source": "FYERS_HISTORY_BOOTSTRAP",
+            },
+        },
+        "15m": {
+            "completed_candles": 0, "latest_completed_age_seconds": None,
+            "history_bootstrap": {
+                "completed_candles": 4, "latest_completed_age_seconds": 300,
+                "source": "FYERS_HISTORY_BOOTSTRAP",
+            },
+        },
+    }
+    result = audit_socket_feed(
+        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
+        expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
+    )
+    assert result["status"] == "VALID"
+    assert result["symbols_missing_5m"] == []
+    assert result["symbols_missing_15m"] == []
+
+
+def test_socket_feed_audit_does_not_accept_stale_history_bootstrap():
+    row = _symbol_health()
+    row["candles"]["5m"]["history_bootstrap"] = {
+        "completed_candles": 12, "latest_completed_age_seconds": 900,
+        "source": "FYERS_HISTORY_BOOTSTRAP",
+    }
+    row["candles"]["15m"]["history_bootstrap"] = {
+        "completed_candles": 4, "latest_completed_age_seconds": 1500,
+        "source": "FYERS_HISTORY_BOOTSTRAP",
+    }
+    result = audit_socket_feed(
+        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
+        expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
+    )
+    assert result["status"] == "DEGRADED"
+    assert result["symbols_missing_5m"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_missing_15m"] == ["NSE:RELIANCE-EQ"]
+
 def test_socket_feed_audit_reports_each_missing_or_stale_symbol():
     expected = ["NSE:RELIANCE-EQ", "NSE:TCS-EQ"]
     snapshot = {
