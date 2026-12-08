@@ -332,7 +332,20 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
          "close": str(row["close"]), "volume": str(row["volume"])}
         for row in session_bars
     ]
-    merged = historical + normalized
+    # Keep the provider's completed opening prefix for the current session.
+    # A WebSocket may connect after 09:15, so replacing the entire session with
+    # locally collected bars would silently erase valid earlier candles and
+    # make time-of-day RVOL / first-session index context unavailable. Overlay
+    # socket bars by timestamp; they take precedence only for matching bars.
+    provider_session = [
+        row for row in cached_history
+        if epoch_ist_date(row["timestamp"]) == local_date
+        and row["timestamp"] + minutes * 60 <= moment.timestamp()
+    ]
+    session_by_timestamp = {row["timestamp"]: dict(row) for row in provider_session}
+    for row in normalized:
+        session_by_timestamp[row["timestamp"]] = row
+    merged = historical + list(session_by_timestamp.values())
     merged.sort(key=lambda row: row["timestamp"])
     unique = {row["timestamp"]: row for row in merged}
     return sorted(unique.values(), key=lambda row: row["timestamp"])
