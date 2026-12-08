@@ -305,12 +305,19 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     if resolution not in {"5", "15"}:
         return cached_history
     state = socket_snapshot()
-    if (not state.get("connected") or state.get("recovery_required")
-            or state.get("reconnect_gap_detected")):
-        # A reconnect gap is never bridged with locally aggregated bars.
-        return cached_history
+    socket_usable = bool(
+        state.get("connected")
+        and not state.get("recovery_required")
+        and not state.get("reconnect_gap_detected")
+    )
+    # A reconnect gap is never bridged with locally aggregated bars. However,
+    # an unavailable socket must not bypass the provider freshness check below:
+    # the historical cache can be hours old even while FYERS REST is available.
     minutes = int(resolution)
-    local_bars = candle_snapshot(canonical_symbol(symbol), minutes, completed_only=True)
+    local_bars = (
+        candle_snapshot(canonical_symbol(symbol), minutes, completed_only=True)
+        if socket_usable else []
+    )
     session_bars = [
         row for row in local_bars
         if epoch_ist_date(row["timestamp"]) == local_date
@@ -319,10 +326,35 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         and row.get("ticks", 0) > 0
     ]
     max_age = 360 if minutes == 5 else 960
-    age = None
+    local_age = None
     if session_bars:
         latest = session_bars[-1]
-        age = moment.timestamp() - (latest["timestamp"] + minutes * 60)
+        local_age = moment.timestamp() - (latest["timestamp"] + minutes * 60)
+
+    # A fresh provider candle is a valid read-only fallback when the socket is
+    # unavailable or its local candle is stale. Prefer fresh local bars when
+    # available; otherwise retain a fresh provider tail without spending REST
+    # quota. Only request the two-day refresh when neither source is fresh.
+    provider_session = [
+        row for row in cached_history
+        if epoch_ist_date(row["timestamp"]) == local_date
+        and row["timestamp"] + minutes * 60 <= moment.timestamp()
+    ]
+    provider_age = None
+    if provider_session:
+        latest_provider = max(provider_session, key=lambda row: row["timestamp"])
+        provider_age = moment.timestamp() - (latest_provider["timestamp"] + minutes * 60)
+
+    local_fresh = local_age is not None and 0 <= local_age <= max_age
+    provider_fresh = provider_age is not None and 0 <= provider_age <= max_age
+    if local_fresh:
+        age = local_age
+    elif provider_fresh:
+        session_bars = []
+        age = provider_age
+    else:
+        session_bars = []
+        age = None
 
     # Long-lived history is the historical base, not a reliable live-session
     # tail. Refresh a small two-day provider window only when the local stream
