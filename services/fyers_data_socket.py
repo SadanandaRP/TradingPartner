@@ -88,12 +88,21 @@ def _update_candles(symbol: str, price: float, volume_total: int, stamp: int, la
         if bar is None:
             previous = current[max(current)] if current else None
             contiguous = previous is None or start == previous["timestamp"] + interval
+            # Broad-market indices (NIFTY and India VIX) do not provide
+            # traded volume like equities. Their OHLC candles remain valid
+            # market-context inputs without a volume baseline; equity candles
+            # still require a trustworthy cumulative-volume delta or last qty.
+            index_without_volume = symbol in _INDEX_SYMBOLS
+            volume_baseline_valid = index_without_volume or previous_total is not None or last_qty > 0
+            volume_source = ("INDEX_NO_TRADED_VOLUME" if index_without_volume else
+                "FYERS_CUMULATIVE_DELTA" if previous_total is not None else
+                "FYERS_LAST_TRADE_QTY" if last_qty > 0 else "PARTIAL_BASELINE")
             bar = {
                 "timestamp": start, "open": price, "high": price, "low": price,
                 "close": price, "volume": 0, "ticks": 0,
                 "complete": False, "contiguous_from_previous": contiguous,
-                "volume_baseline_valid": previous_total is not None or last_qty > 0,
-                "volume_source": "FYERS_CUMULATIVE_DELTA" if previous_total is not None else ("FYERS_LAST_TRADE_QTY" if last_qty > 0 else "PARTIAL_BASELINE"),
+                "volume_baseline_valid": volume_baseline_valid,
+                "volume_source": volume_source,
             }
             current[start] = bar
         bar["high"] = max(bar["high"], price)
