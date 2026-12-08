@@ -123,7 +123,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
             stop_hit=lo<=stop if p["side"]=="LONG" else hi>=stop
             target_hit=hi>=target if p["side"]=="LONG" else lo<=target
             if stop_hit or target_hit:
-                px=stop if stop_hit else target
+                if stop_hit:
+                    raw_open=dec(c["open"])
+                    px=min(stop,raw_open) if p["side"]=="LONG" else max(stop,raw_open)
+                else:
+                    px=target
                 gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
                 costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
                 net=gross-costs;equity+=net;daily_net[day]+=net
@@ -151,7 +155,27 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
             trailing=target_stop_r(p["peak_r"],entry,one_r,p["side"],friction_per_share=friction)
             if trailing:
                 candidate=dec(trailing["stop_price"]);old=dec(p["stop"])
-                if (candidate>old if p["side"]=="LONG" else candidate<old):p["stop"]=str(candidate)
+                tightened = candidate>old if p["side"]=="LONG" else candidate<old
+                if tightened:
+                    p["stop"]=str(candidate)
+                    # OHLC bars do not reveal whether the favorable or adverse
+                    # extreme happened first. Use the conservative ordering:
+                    # assume the favorable extreme activates the trail first,
+                    # then test the same bar's adverse extreme against it.
+                    trailing_stop_hit = lo<=candidate if p["side"]=="LONG" else hi>=candidate
+                    if trailing_stop_hit:
+                        raw_open=dec(c["open"])
+                        exit_price = (min(candidate,raw_open) if p["side"]=="LONG"
+                                      else max(candidate,raw_open))
+                        gross=(exit_price-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                        costs, charge_breakdown = _round_trip_cost(entry,exit_price,p["qty"],p["side"],fixed,slippage)
+                        net=gross-costs;equity+=net;daily_net[day]+=net
+                        if net<0:daily_losses[day]+=1
+                        closed.append({**p,"exit":str(exit_price),"exit_timestamp":ts,
+                            "gross_pnl":str(gross),"costs":str(costs),
+                            "charge_breakdown":charge_breakdown,"net_pnl":str(net),
+                            "exit_reason":"TRAILING_STOP_SAME_BAR"})
+                        open_trades.remove(p)
         for signal in by_time.get(ts,[]):
             if len(open_trades)>=max_slots:
                 reject(signal,"MAX_OPEN_POSITIONS")
@@ -260,7 +284,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
     avg_win=gross_profit/Decimal(wins) if wins else Decimal(0)
     avg_loss=gross_loss/Decimal(losses) if losses else Decimal(0)
     expectancy=sum((dec(x["net_pnl"]) for x in closed),Decimal(0))/Decimal(len(closed)) if closed else Decimal(0)
-    stop_exits=sum(1 for x in closed if x.get("exit_reason")=="STOP")
+    stop_exits=sum(1 for x in closed if x.get("exit_reason") in {"STOP","TRAILING_STOP_SAME_BAR"})
+    trailing_stop_exits=sum(1 for x in closed if x.get("exit_reason")=="TRAILING_STOP_SAME_BAR")
     target_exits=sum(1 for x in closed if x.get("exit_reason")=="TARGET")
     eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
     r_values=[dec(x["net_pnl"])/dec(x["estimated_stop_risk"]) for x in closed if dec(x.get("estimated_stop_risk",0))>0]
@@ -286,7 +311,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
       "profit_factor":str(gross_profit/gross_loss if gross_loss else Decimal("Infinity") if gross_profit else Decimal(0)),
       "average_win_net":str(avg_win),"average_loss_net":str(avg_loss),
       "expectancy_net_per_trade":str(expectancy),"expectancy_r":str(expectancy_r),
-      "stop_exits":stop_exits,"target_exits":target_exits,"eod_exits":eod_exits,
+      "stop_exits":stop_exits,"trailing_stop_exits":trailing_stop_exits,
+      "target_exits":target_exits,"eod_exits":eod_exits,
       "max_drawdown_pct":str(max_dd),"drawdown_basis":"MARK_TO_MARKET_NET_OF_ESTIMATED_EXIT_CHARGES",
       "trades":closed,"equity_curve":equity_curve,
       "signal_diagnostics":{
