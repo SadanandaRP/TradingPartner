@@ -106,7 +106,7 @@ function renderOverviewCommandCenter(){
  const feedStatus=String(first(feed,['scanner_startup_status','scanner_feed_status','live_feed_status','status'],'UNKNOWN')).toUpperCase();
  const scannerStatus=String(first(s,['last_status','status'],'UNKNOWN')).toUpperCase();
  const scannerReady=String(first(feed,['scanner_startup_status'],'UNKNOWN')).toUpperCase()==='READY';
- const appGood=/HEALTHY|OK|READY/.test(healthStatus);
+ const appGood=['HEALTHY','OK','READY','UP'].includes(healthStatus);
  const fyersLabel=fyersConnected?'CONNECTED':'NOT CONNECTED';
  const feedLabel=feedStatus.replaceAll('_',' ');
  const scannerLabel=scannerReady?'READY':scannerStatus.replaceAll('_',' ');
