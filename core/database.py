@@ -2,9 +2,21 @@ import sqlite3
 from pathlib import Path
 from core.config import settings
 
+
+class ClosingSQLiteConnection(sqlite3.Connection):
+    """Preserve sqlite transaction semantics and close on context exit."""
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
+
 def connect():
     Path(settings.database_path).parent.mkdir(parents=True,exist_ok=True)
-    db=sqlite3.connect(settings.database_path,timeout=10,isolation_level=None)
+    db=sqlite3.connect(settings.database_path,timeout=10,isolation_level=None,
+                      factory=ClosingSQLiteConnection)
     db.row_factory=sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=FULL")
