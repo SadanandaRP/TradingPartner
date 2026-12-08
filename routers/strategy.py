@@ -21,7 +21,8 @@ from services.regime_guard import confirm_regime
 from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date, normalize_epoch_seconds
 from core.database import connect
 from recovery.kill_switch import entries_blocked
-from services.scan_validation import validate_candles, verify_indicators, validate_setup_decision
+from services.scan_validation import (validate_candles, verify_indicators,
+    validate_setup_decision, verify_decision_replay)
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
 from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MINIMUM_REWARD_RISK, STARTING_CAPITAL
 
@@ -93,11 +94,16 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
         "time_of_day_rvol": ctx["tod_rvol"], "day_open": today[0]["open"],
         "spread_pct": str(ctx["research_quote"]["spread_pct"])}
     try:
-        # Evaluate once; independent Decimal checks provide the second control.
+        # Replay the identical immutable inputs to detect nondeterministic setup
+        # decisions; the separate Decimal validator remains the independent
+        # arithmetic/trigger control for any generated signal.
         result = evaluate_setup(symbol, m5, m15, **setup_args)
+        replay = evaluate_setup(symbol, m5, m15, **setup_args)
+        replay_validation = verify_decision_replay(result, replay)
         decision_validation = validate_setup_decision(result, m5,
             minimum_score=minimum_score, tick_size=tick_size)
         return {"setup_args": setup_args, "result": result,
+                "replay_validation": replay_validation,
                 "decision_validation": decision_validation}
     except (MarketDataUnavailable, ValueError, TypeError, KeyError) as exc:
         return {"error": str(exc)[:160]}
