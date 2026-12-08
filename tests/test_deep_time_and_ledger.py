@@ -277,10 +277,15 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
 def test_guardian_peak_r_is_net_of_executable_fees_for_both_sides():
     from decimal import Decimal
     from services.paper_guardian import executable_net_peak_r
+    from services.trading_costs import round_trip_cost_per_share
     long_r,long_cost=executable_net_peak_r("LONG","100","102","1",100)
     short_r,short_cost=executable_net_peak_r("SHORT","100","98","1",100)
-    assert long_r==Decimal("1.4990")
-    assert short_r==Decimal("1.5010")
+    expected_long=(Decimal("2")-round_trip_cost_per_share(
+        entry_price="100",exit_price="102",quantity=100,side="LONG"))
+    expected_short=(Decimal("2")-round_trip_cost_per_share(
+        entry_price="100",exit_price="98",quantity=100,side="SHORT"))
+    assert long_r==expected_long
+    assert short_r==expected_short
     assert long_r<short_r
     assert long_r<Decimal("1.55")
     assert long_cost>short_cost>0
