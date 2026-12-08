@@ -126,3 +126,42 @@ def test_guardian_worker_lifecycle_is_visible_and_stoppable():
     assert stopped["thread_alive"] is False
     assert stopped["status"] == "STOPPED"
     assert stopped["live_orders_enabled"] is False
+
+
+def test_guardian_trails_past_ten_r_and_does_not_exit_at_reference_target(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from datetime import datetime as RealDateTime, timezone
+    import time
+    import core.database as database
+    from core.database import initialize_database
+    import services.paper_guardian as guardian
+    from services.paper_broker import open_position, positions
+
+    monkeypatch.setattr(database, "settings", SimpleNamespace(database_path=str(tmp_path / "uncapped-guardian.db")))
+    initialize_database()
+    opened = open_position(
+        "NSE:AAA-EQ", "LONG", 100, "100.00", "100.05", "98.50", "104.00",
+        strategy_managed=True, tick_size="0.05",
+    )
+    class DaytimeDateTime(RealDateTime):
+        @classmethod
+        def now(cls, tz=None):
+            base = RealDateTime.now(timezone.utc).replace(hour=4, minute=0, second=0, microsecond=0)
+            return base if tz is None else base.astimezone(tz)
+    monkeypatch.setattr(guardian, "datetime", DaytimeDateTime)
+    monkeypatch.setattr(guardian, "get_clock_health", lambda: {"status": "VALID"})
+    monkeypatch.setattr(guardian, "_close_with_verified_depth",
+                        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("reference target must not close the trade")))
+    now = time.time()
+    quote = {
+        "symbol": "AAA", "fyers_symbol": "NSE:AAA-EQ", "source": "FYERS_DATA_SOCKET",
+        "bid": 130.00, "ask": 130.05, "ltp": 130.02, "volume": 100000,
+        "timestamp": int(now), "last_trade_timestamp": int(now),
+        "response_received_at": now, "received_at": now,
+    }
+    actions = guardian.manage_strategy_positions({"NSE:AAA-EQ": quote})
+    persisted = next(p for p in positions() if p["position_id"] == opened["position_id"])
+    assert persisted["status"] == "OPEN"
+    assert Decimal(persisted["peak_r"]) > Decimal("10")
+    assert Decimal(persisted["stop_loss"]) > Decimal("104.00")
+    assert any(a.get("action") == "STOP_RAISED" for a in actions)
