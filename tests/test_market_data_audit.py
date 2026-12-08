@@ -5,6 +5,9 @@ def _symbol_health(age=2, age5=60, age15=300):
     return {
         "quote_fresh": True,
         "quote_age_seconds": age,
+        # Equity fixtures model the independently validated last-trade clock.
+        "last_trade_fresh": True,
+        "last_trade_age_seconds": age,
         "candles": {
             "5m": {"completed_candles": 10, "latest_completed_age_seconds": age5, "latest_volume_baseline_valid": True},
             "15m": {"completed_candles": 5, "latest_completed_age_seconds": age15, "latest_volume_baseline_valid": True},
