@@ -137,16 +137,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                     "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
                 open_trades.remove(p)
                 continue
-            if not target_hit and bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
-                px=dec(c["close"])
-                gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
-                net=gross-costs;equity+=net;daily_net[day]+=net
-                if net<0:daily_losses[day]+=1
-                closed.append({**p,"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
-                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"EOD_SQUARE_OFF"})
-                open_trades.remove(p)
-                continue
             entry=dec(p["entry"]);one_r=dec(p["one_r"])
             favorable=hi if p["side"]=="LONG" else lo
             move=favorable-entry if p["side"]=="LONG" else entry-favorable
@@ -189,6 +179,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                 closed.append({**p,"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
                     "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
                     "exit_reason":"TARGET"})
+                open_trades.remove(p)
+            if p in open_trades and bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
+                px=dec(c["close"])
+                gross=(px-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                costs, charge_breakdown = _round_trip_cost(entry,px,p["qty"],p["side"],fixed,slippage)
+                net=gross-costs;equity+=net;daily_net[day]+=net
+                if net<0:daily_losses[day]+=1
+                closed.append({**p,"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
+                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
+                    "exit_reason":"EOD_SQUARE_OFF"})
                 open_trades.remove(p)
         for signal in by_time.get(ts,[]):
             if unresolved_overnight:
