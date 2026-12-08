@@ -28,6 +28,11 @@ def initialize_database():
           "strategy_managed":"INTEGER NOT NULL DEFAULT 0",
           "tick_size":"TEXT",
           "costs_json":"TEXT",
+          "mfe_r":"TEXT NOT NULL DEFAULT '0'",
+          "mae_r":"TEXT NOT NULL DEFAULT '0'",
+          "realised_r":"TEXT",
+          "profit_given_back_r":"TEXT",
+          "excursion_json":"TEXT NOT NULL DEFAULT '{}'",
         }
         for name,definition in migrations.items():
             if name not in existing:
