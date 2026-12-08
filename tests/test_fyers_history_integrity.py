@@ -361,3 +361,19 @@ def test_stale_socket_refresh_preserves_cached_current_session_opening_prefix(mo
             [(9, 15), (9, 20), (9, 35), (9, 40)]] == [
                 "100", "101", "102", "103"
             ]
+
+
+
+def test_strategy_history_daily_resolution_is_provider_only_when_socket_connected(monkeypatch):
+    from datetime import datetime
+    from services import fyers_data_socket as socket
+
+    now = datetime(2026, 12, 8, 10, 0, tzinfo=IST)
+    daily = [{"timestamp": int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp()),
+              "open": "100", "high": "102", "low": "99", "close": "101", "volume": "1000"}]
+    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: daily)
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": False
+    })
+    rows = history.fetch_strategy_history("NSE:RELIANCE-EQ", "D", 35, now=now)
+    assert rows == daily
