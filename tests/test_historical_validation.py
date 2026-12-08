@@ -259,3 +259,21 @@ def test_parallel_symbol_replay_matches_individual_replays():
     assert combined["diagnostics"]["symbols_requested"] == 2
     assert combined["diagnostics"]["symbols_valid"] == 2
     assert combined["diagnostics"]["bars_evaluated"] > 0
+
+
+
+def test_parallel_replay_falls_back_to_sequential_when_process_pool_cannot_start(monkeypatch):
+    from services import historical_validation as hv
+
+    def unavailable_pool(*args, **kwargs):
+        raise OSError("process creation unavailable")
+
+    monkeypatch.setattr(hv, "ProcessPoolExecutor", unavailable_pool)
+    result = hv.generate_point_in_time_signals(
+        {"TCS": _intraday(), "INFY": _intraday()},
+        {"TCS": _daily(), "INFY": _daily(3)},
+        {"TCS": ".05", "INFY": ".05"}, _daily(-5),
+    )
+
+    assert result["diagnostics"]["symbols_requested"] == 2
+    assert result["diagnostics"]["symbols_valid"] == 2
