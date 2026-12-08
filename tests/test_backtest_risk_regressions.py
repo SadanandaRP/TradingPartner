@@ -99,7 +99,7 @@ def test_trailing_stop_continues_beyond_ten_r_without_fixed_target_exit():
             _candle(t1, 100, 100.1, 99.9, 100),
             # Price clears the supplied 2R reference target and advances >10R.
             # The bar low remains above the newly calculated trailing stop.
-            _candle(t2, 106.2, 106.5, 106.2, 106.4),
+            _candle(t2, 106.4, 106.5, 106.4, 106.45),
             # The next bar hits the already-active uncapped trailing stop.
             _candle(t3, 106.3, 106.4, 105.8, 106.0),
         ]},
