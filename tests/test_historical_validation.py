@@ -181,7 +181,7 @@ def test_parameter_sensitivity_reuses_one_score_70_replay(monkeypatch):
     assert seen_kwargs == [{
         "starting_equity": "100000.00", "risk_pct": "0.50",
         "max_slots": 2, "max_daily_losses": 3, "daily_loss_limit_pct": "1.50",
-        "fee_rate": ".0005", "fixed_cost": "0", "slippage_per_share": "0",
+        "fixed_cost": "0", "slippage_per_share": "0",
     }] * 3
     assert result["replay_passes"] == 1
 
