@@ -34,47 +34,99 @@ def adr_score(daily,lookback=14):
     avg=sum(vals,Decimal(0))/len(vals)
     return max(Decimal(0),min(Decimal(100),(avg-Decimal("1"))*Decimal(40)))
 
-def time_of_day_relative_volume(candles,*,lookback=20):
-    """Current cumulative 5m volume / mean cumulative volume at the same time over 20 prior sessions."""
-    if lookback<20 or not candles:return None
+from bisect import bisect_right
+from functools import lru_cache
+
+
+@lru_cache(maxsize=2048)
+def _session_volume_prefixes(rows):
+    """Cache cumulative volume for a validated, immutable session candle set."""
     try:
-        rows=sorted(candles,key=lambda x:normalize_epoch_seconds(x["timestamp"]))
-        stamps=[normalize_epoch_seconds(x["timestamp"]) for x in rows]
-        if len(stamps)!=len(set(stamps)):return None
-        grouped={}
-        for candle in rows:
-            day=epoch_ist_date(candle["timestamp"])
-            grouped.setdefault(day,[]).append(candle)
-        current_day=epoch_ist_date(stamps[-1])
-        current_clock=epoch_datetime(stamps[-1]).astimezone(IST).time().replace(tzinfo=None)
-        start_minutes=9*60+15
-        current_minutes=current_clock.hour*60+current_clock.minute
-        if current_minutes<start_minutes or (current_minutes-start_minutes)%5:return None
-        expected=(current_minutes-start_minutes)//5+1
-        def valid_prefix(day_rows):
-            selected=[x for x in day_rows if epoch_datetime(x["timestamp"]).astimezone(IST).time().replace(tzinfo=None)<=current_clock]
-            selected.sort(key=lambda x:normalize_epoch_seconds(x["timestamp"]))
-            if len(selected)!=expected:return None
-            local_first=epoch_datetime(selected[0]["timestamp"]).astimezone(IST)
-            if local_first.time().replace(tzinfo=None)!=time(9,15):return None
-            ts=[normalize_epoch_seconds(x["timestamp"]) for x in selected]
-            if any(b-a!=300 for a,b in zip(ts,ts[1:])):return None
-            volumes=[dec(x["volume"]) for x in selected]
-            if any(v<0 for v in volumes):return None
-            return sum(volumes,Decimal(0))
-        current_volume=valid_prefix(grouped.get(current_day,[]))
-        if current_volume is None or current_volume<=0:return None
-        previous_days=sorted(day for day in grouped if day<current_day)
-        valid_volumes=[]
-        for day in reversed(previous_days):
-            volume=valid_prefix(grouped[day])
-            if volume is not None and volume>0:
+        normalized = sorted(
+            (normalize_epoch_seconds(stamp), Decimal(str(volume)))
+            for stamp, volume in rows
+        )
+        if not normalized:
+            return (), ()
+        stamps = tuple(stamp for stamp, _ in normalized)
+        if len(stamps) != len(set(stamps)):
+            return (), ()
+        first_local = epoch_datetime(stamps[0]).astimezone(IST)
+        if first_local.time().replace(tzinfo=None) != time(9, 15):
+            return (), ()
+        cumulative = []
+        total = Decimal(0)
+        previous = None
+        for stamp, volume in normalized:
+            if previous is not None and stamp - previous != 300:
+                break
+            if not volume.is_finite() or volume < 0:
+                break
+            total += volume
+            cumulative.append(total)
+            previous = stamp
+        return stamps[:len(cumulative)], tuple(cumulative)
+    except (TypeError, ValueError, ArithmeticError):
+        return (), ()
+
+
+def time_of_day_relative_volume(candles, *, lookback=20):
+    """Current cumulative 5m volume / same-time mean across 20 complete prior sessions.
+
+    Per-session cumulative volume is memoized by its exact timestamp/volume rows.
+    Repeated scans therefore reuse the unchanged 20-session baseline while only
+    the current session's changing prefix needs to be recalculated.
+    """
+    if lookback < 20 or not candles:
+        return None
+    try:
+        normalized = [
+            (normalize_epoch_seconds(row["timestamp"]), str(row["volume"]))
+            for row in candles
+        ]
+        normalized.sort(key=lambda item: item[0])
+        stamps = [stamp for stamp, _ in normalized]
+        if len(stamps) != len(set(stamps)):
+            return None
+        current_stamp = stamps[-1]
+        current_local = epoch_datetime(current_stamp).astimezone(IST)
+        current_clock = current_local.time().replace(tzinfo=None)
+        current_minutes = current_clock.hour * 60 + current_clock.minute
+        start_minutes = 9 * 60 + 15
+        if current_minutes < start_minutes or (current_minutes - start_minutes) % 5:
+            return None
+        expected = (current_minutes - start_minutes) // 5 + 1
+
+        grouped = {}
+        for stamp, volume in normalized:
+            day = epoch_ist_date(stamp)
+            grouped.setdefault(day, []).append((stamp, volume))
+
+        def prefix_volume(day, day_rows):
+            session_stamps, cumulative = _session_volume_prefixes(tuple(day_rows))
+            cutoff = int(datetime.combine(day, current_clock, tzinfo=IST).timestamp())
+            count = bisect_right(session_stamps, cutoff)
+            if count != expected:
+                return None
+            return cumulative[count - 1]
+
+        current_day = current_local.date()
+        current_volume = prefix_volume(current_day, grouped.get(current_day, ()))
+        if current_volume is None or current_volume <= 0:
+            return None
+
+        valid_volumes = []
+        for day in sorted((day for day in grouped if day < current_day), reverse=True):
+            volume = prefix_volume(day, grouped[day])
+            if volume is not None and volume > 0:
                 valid_volumes.append(volume)
-            if len(valid_volumes)==lookback:break
-        if len(valid_volumes)<lookback:return None
-        average=sum(valid_volumes,Decimal(0))/Decimal(lookback)
-        return current_volume/average if average>0 else None
-    except (KeyError,TypeError,ValueError,ArithmeticError):
+            if len(valid_volumes) == lookback:
+                break
+        if len(valid_volumes) < lookback:
+            return None
+        average = sum(valid_volumes, Decimal(0)) / Decimal(lookback)
+        return current_volume / average if average > 0 else None
+    except (KeyError, TypeError, ValueError, ArithmeticError):
         return None
 
 def breadth_percentage(advancers,decliners,observations=None):
