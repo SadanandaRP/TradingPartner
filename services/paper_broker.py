@@ -202,9 +202,9 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
             if updated.rowcount!=1:raise ValueError("Position close lost a concurrent state race")
             ev=append_event_in_transaction(db,"PAPER_POSITION_CLOSED",{
                 "position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),
-                "estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"reason":reason,\n                "excursion_metrics":excursion},created_at=closed_at)
+                "estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"reason":reason,"excursion_metrics":excursion},created_at=closed_at)
             db.execute("COMMIT")
         except Exception:
             db.execute("ROLLBACK")
             raise
-    return {"position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),"estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"journal":ev}
+    return {"position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),"estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"excursion_metrics":excursion,"journal":ev}
