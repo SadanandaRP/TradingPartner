@@ -14,46 +14,16 @@ IST=ZoneInfo("Asia/Kolkata")
 MAX_LOSS_STOP_PCT=Decimal("2.0")
 
 def round_protective_stop(price,tick_size,side):
-    """Round a protective stop conservatively to the instrument tick."""
-    if side not in {"LONG","SHORT"}:raise ValueError("side must be LONG or SHORT")
-    value=Decimal(str(price));tick=Decimal(str(tick_size))
-    if not value.is_finite() or not tick.is_finite() or tick<=0:
-        raise ValueError("price and tick_size must be finite; tick_size must be positive")
-    rounding=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
-    return (value/tick).to_integral_value(rounding=rounding)*tick
+    from services.execution_management_policy import round_protective_stop as shared
+    return shared(price,tick_size,side)
 
 def fixed_percentage_stop(entry,tick_size,side,stop_pct=MAX_LOSS_STOP_PCT):
-    """Calculate a maximum-loss stop from entry, rounded toward entry.
-
-    This is a 2% protective ceiling, not a guaranteed fill price. Existing
-    tighter strategy stops are never widened by this policy.
-    """
-    if side not in {"LONG","SHORT"}:
-        raise ValueError("side must be LONG or SHORT")
-    e=Decimal(str(entry));pct=Decimal(str(stop_pct))
-    if not e.is_finite() or e<=0 or not pct.is_finite() or not Decimal(0)<pct<Decimal(100):
-        raise ValueError("entry and stop percentage must be finite and positive")
-    raw=e*(Decimal(1)-pct/100 if side=="LONG" else Decimal(1)+pct/100)
-    if tick_size is None:
-        return raw
-    tick=Decimal(str(tick_size))
-    if not tick.is_finite() or tick<=0:
-        raise ValueError("tick_size must be finite and positive")
-    # Round toward entry so the permitted loss never exceeds the configured percentage.
-    rounding=ROUND_CEILING if side=="LONG" else ROUND_FLOOR
-    return (raw/tick).to_integral_value(rounding=rounding)*tick
+    from services.execution_management_policy import fixed_percentage_stop as shared
+    return shared(entry,tick_size,side,stop_pct)
 
 def executable_net_peak_r(side,entry,mark,one_r,quantity,*,fee_rate="0.0005",fixed_cost="40"):
-    """Return executable net-of-cost peak R and friction per share."""
-    if side not in {"LONG","SHORT"}:raise ValueError("side must be LONG or SHORT")
-    e,m,r=Decimal(str(entry)),Decimal(str(mark)),Decimal(str(one_r))
-    qty=int(quantity)
-    fee,fixed=Decimal(str(fee_rate)),Decimal(str(fixed_cost))
-    if not all(x.is_finite() for x in (e,m,r,fee,fixed)) or min(e,m,r,fee)<0 or r<=0 or qty<=0 or fixed<0:
-        raise ValueError("invalid executable peak inputs")
-    gross=m-e if side=="LONG" else e-m
-    friction=(e+m)*fee+fixed/Decimal(qty)
-    return max(Decimal(0),(gross-friction)/r),friction
+    from services.execution_management_policy import executable_net_peak_r as shared
+    return shared(side,entry,mark,one_r,quantity,fee_rate=fee_rate,fixed_cost=fixed_cost)
 
 def _close_with_verified_depth(position,quote,reason):
     from services.market_data import attach_market_depth,fetch_live_depth
@@ -104,8 +74,15 @@ def manage_strategy_positions(quotes_by_symbol):
         entry=Decimal(p["entry_price"]);initial=Decimal(p["initial_stop_loss"] or p["stop_loss"])
         one_r=abs(entry-initial)
         if one_r<=0:continue
-        net_peak,friction=executable_net_peak_r(side,entry,mark,one_r,p["quantity"])
-        peak=max(Decimal(p["peak_r"] or "0"),net_peak)
+        from services.execution_management_policy import evaluate_protective_management
+        management=evaluate_protective_management(
+            side=side,entry=entry,initial_stop=initial,current_stop=p["stop_loss"],
+            mark=mark,quantity=p["quantity"],tick_size=p.get("tick_size"),
+            prior_peak_r=p["peak_r"] or "0",
+        )
+        net_peak=management["net_peak_r"]
+        friction=management["friction_per_share"]
+        peak=management["peak_r"]
         try:
             prior_excursion=json.loads(p.get("excursion_json") or "{}")
             if not isinstance(prior_excursion,dict):
@@ -134,7 +111,7 @@ def manage_strategy_positions(quotes_by_symbol):
         if saved.rowcount!=1:
             continue
         prior_excursion=excursion_state
-        new_stop=target_stop_r(peak,entry,one_r,side,friction_per_share=friction)
+        new_stop=management["trailing_stop"]
         stop=Decimal(p["stop_loss"])
         now_ist=datetime.now(timezone.utc).astimezone(IST)
         timestamp_error=False
@@ -146,16 +123,9 @@ def manage_strategy_positions(quotes_by_symbol):
             prior_session=False
         eod_freeze=(now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time())
         stop_hit=mark<=stop if side=="LONG" else mark>=stop
-        if new_stop and p.get("tick_size"):
-            candidate=round_protective_stop(new_stop["stop_price"],p["tick_size"],side)
-        else:
-            # Legacy positions without persisted tick metadata retain their existing stop.
-            candidate=stop
-        # Enforce a 2% maximum-loss backstop without ever loosening a tighter stop.
-        hard_stop=fixed_percentage_stop(entry,p.get("tick_size"),side)
-        candidate=max(candidate,hard_stop) if side=="LONG" else min(candidate,hard_stop)
-        improves=candidate>stop if side=="LONG" else candidate<stop
-        tightened_stop_hit=(mark<=candidate if side=="LONG" else mark>=candidate) if improves else False
+        candidate=management["candidate_stop"]
+        improves=management["improves"]
+        tightened_stop_hit=management["tightened_stop_hit"]
         time_exit_allowed=clock_ok and not timestamp_error
         if not time_exit_allowed and not (stop_hit or tightened_stop_hit):
             actions.append({"position_id":p["position_id"],"action":"TIME_BASED_EXIT_UNAVAILABLE",
