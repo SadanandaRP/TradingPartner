@@ -29,3 +29,17 @@ def test_live_adapter_fails_closed():
     assert adapter.status()["enabled"] is False
     with pytest.raises(LiveExecutionDisabled):
         adapter.submit_entry({})
+
+
+def test_live_preflight_uses_shared_policy_without_submitting(monkeypatch):
+    from services import live_execution_adapter
+    observed = {}
+    def fake_policy(**kwargs):
+        observed.update(kwargs)
+        return {"approved": True, "quantity": 3}
+    monkeypatch.setattr(live_execution_adapter, "evaluate_entry_policy", fake_policy)
+    adapter = LiveExecutionAdapter()
+    result = adapter.prepare_entry(signal={"symbol": "TCS"})
+    assert result == {"approved": True, "quantity": 3}
+    assert observed["signal"]["symbol"] == "TCS"
+    assert adapter.status()["enabled"] is False
