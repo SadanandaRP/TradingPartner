@@ -42,9 +42,9 @@ def daily_paper_stats(now=None):
         from services.fyers_data_socket import quote_snapshot
         from services.market_data import canonical_symbol,validate_quote
         for position in open_rows:
-            opened=parse_utc_datetime(position["opened_at"])
-            if opened.astimezone(IST).date()!=current.date():
-                continue
+            # Include every open position's executable mark in the daily gate.
+            # A carried position is abnormal, but excluding it could permit new
+            # risk while the existing book is already deeply underwater.
             symbol=canonical_symbol(position["symbol"])
             quote=quote_snapshot(symbol)
             if not quote:
