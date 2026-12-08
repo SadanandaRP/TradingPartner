@@ -205,6 +205,89 @@ def next_dashboard_depth():
   },"next_check_seconds":_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS,
    "entry_authorized":False}
 
+def _build_data_feed_quality(socket_state, *, now_epoch=None):
+ """Summarize existing FYERS socket observations without making REST calls."""
+ import time
+ now = time.time() if now_epoch is None else float(now_epoch)
+ symbols = socket_state.get("symbol_health") or {}
+ expected = int(socket_state.get("symbols_expected") or len(symbols) or 0)
+ fresh_quotes = sum(1 for row in symbols.values() if row.get("quote_fresh") is True)
+ fresh_trades = sum(1 for row in symbols.values() if row.get("last_trade_fresh") is True)
+ connected = bool(socket_state.get("connected"))
+ recovery = bool(socket_state.get("recovery_required") or socket_state.get("reconnect_gap_detected"))
+ if not connected:
+  status = "DISCONNECTED"
+  reason = "FYERS WebSocket is not connected; no new live observations can be trusted."
+ elif recovery:
+  status = "DEGRADED"
+  reason = "The socket is connected but recovery or a reconnect gap is unresolved."
+ elif expected and fresh_quotes >= max(1, int(expected * 0.8 + 0.999)):
+  status = "HEALTHY"
+  reason = "Transport is connected and at least 80% of expected symbols have fresh socket observations."
+ else:
+  status = "PARTIAL"
+  reason = "Transport is connected, but fresh quote coverage is below 80% of the expected universe."
+ last_message = socket_state.get("last_message_at")
+ try:
+  last_message_age = round(max(0.0, now - float(last_message)), 1) if last_message is not None else None
+ except (TypeError, ValueError, OverflowError):
+  last_message_age = None
+ rows = []
+ for symbol, item in sorted(symbols.items()):
+  frames = item.get("candles") or {}
+  rows.append({
+   "symbol": symbol,
+   "quote_seen": bool(item.get("quote_seen")),
+   "quote_age_seconds": item.get("quote_age_seconds"),
+   "quote_fresh": bool(item.get("quote_fresh")),
+   "last_trade_age_seconds": item.get("last_trade_age_seconds"),
+   "last_trade_fresh": bool(item.get("last_trade_fresh")),
+   "candles": {
+    interval: {
+     "candles": int((frames.get(interval) or {}).get("candles") or 0),
+     "completed_candles": int((frames.get(interval) or {}).get("completed_candles") or 0),
+     "latest_completed_timestamp": (frames.get(interval) or {}).get("latest_completed_timestamp"),
+     "latest_completed_age_seconds": (frames.get(interval) or {}).get("latest_completed_age_seconds"),
+     "volume_baseline_valid": bool((frames.get(interval) or {}).get("latest_volume_baseline_valid")),
+    }
+    for interval in ("1m", "5m", "15m")
+   },
+  })
+ return {
+  "status": status,
+  "reason": reason,
+  "connected": connected,
+  "recovery_required": bool(socket_state.get("recovery_required")),
+  "reconnect_gap_detected": bool(socket_state.get("reconnect_gap_detected")),
+  "transport_status": socket_state.get("status") or "UNKNOWN",
+  "last_message_at": last_message,
+  "last_message_age_seconds": last_message_age,
+  "last_error": socket_state.get("last_error"),
+  "messages_received": int(socket_state.get("messages_received") or 0),
+  "symbols_expected": expected,
+  "symbols_seen": int(socket_state.get("symbols_seen") or 0),
+  "fresh_quote_symbols": fresh_quotes,
+  "fresh_last_trade_symbols": fresh_trades,
+  "quote_coverage_pct": round(fresh_quotes / expected * 100, 1) if expected else 0.0,
+  "last_trade_coverage_pct": round(fresh_trades / expected * 100, 1) if expected else 0.0,
+  "local_1m_candle_symbols": int(socket_state.get("local_1m_candle_symbols") or 0),
+  "local_5m_candle_symbols": int(socket_state.get("local_5m_candle_symbols") or 0),
+  "local_15m_candle_symbols": int(socket_state.get("local_15m_candle_symbols") or 0),
+  "symbols": rows,
+  "rest_requests_made": 0,
+  "entry_authorized": False,
+  "live_orders_enabled": False,
+  "note": "Diagnostics use existing in-memory WebSocket observations only. This page does not call FYERS REST, backfill candles, synthesize missing bars, or authorize paper/live entries.",
+ }
+
+
+@router.get('/data-feed/quality')
+def data_feed_quality():
+ """Inspect live feed freshness and local candle coverage without REST usage."""
+ from services.fyers_data_socket import snapshot as socket_snapshot
+ return _build_data_feed_quality(socket_snapshot())
+
+
 @router.get('/dashboard')
 def dashboard():
  quotes,data_quality=_dashboard_quote_snapshot()
