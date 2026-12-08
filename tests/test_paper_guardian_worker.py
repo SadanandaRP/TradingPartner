@@ -173,3 +173,26 @@ def test_guardian_trails_past_ten_r_and_does_not_exit_at_reference_target(tmp_pa
     assert Decimal(persisted["peak_r"]) > Decimal("10")
     assert Decimal(persisted["stop_loss"]) > Decimal("104.00")
     assert any(a.get("action") == "STOP_RAISED" for a in actions)
+
+
+
+def test_guardian_prefers_fresh_socket_depth_when_last_trade_time_is_missing(monkeypatch):
+    now = __import__("time").time()
+    symbol = "NSE:RELIANCE-EQ"
+    monkeypatch.setattr(fyers_data_socket, "quote_snapshot", lambda requested: None)
+    monkeypatch.setattr(fyers_data_socket, "depth_snapshot", lambda requested, max_age_seconds=30: {
+        "valid": True, "bid": 100.00, "ask": 100.05,
+        "bid_size": 500, "ask_size": 450,
+        "bids": [{"price": 100.00, "size": 500}],
+        "asks": [{"price": 100.05, "size": 450}],
+        "received_at": now, "ltp": None, "volume": 0,
+    })
+    monkeypatch.setattr(market_data, "fetch_live_quotes",
+        lambda symbols: (_ for _ in ()).throw(AssertionError("fresh socket depth should be used")))
+    monkeypatch.setattr(market_data, "fetch_live_depth",
+        lambda requested: (_ for _ in ()).throw(AssertionError("routine monitoring must not call REST depth")))
+    result = _build_position_quote_map([{"symbol": symbol}])
+    assert result[symbol]["depth_source"] == "FYERS_DEPTH_SOCKET"
+    assert result[symbol]["depth_valid"] is True
+    assert result[symbol]["bid_top_qty"] == 500
+    assert result[symbol]["last_trade_timestamp"] if "last_trade_timestamp" in result[symbol] else True
