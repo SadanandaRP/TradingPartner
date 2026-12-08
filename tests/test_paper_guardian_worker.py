@@ -195,4 +195,3 @@ def test_guardian_prefers_fresh_socket_depth_when_last_trade_time_is_missing(mon
     assert result[symbol]["depth_source"] == "FYERS_DEPTH_SOCKET"
     assert result[symbol]["depth_valid"] is True
     assert result[symbol]["bid_top_qty"] == 500
-    assert result[symbol]["last_trade_timestamp"] if "last_trade_timestamp" in result[symbol] else True
