@@ -81,3 +81,46 @@ def test_history_wait_budget_helper_never_exceeds_configured_slot_cap():
         SCANNER_HISTORY_SLOT_WAIT_SECONDS
     )
     assert _scanner_history_wait_seconds(perf_counter() - 1) == 0
+
+
+def test_scanner_symbol_parallelism_is_bounded_and_explicit():
+    from routers.strategy import SCANNER_SYMBOL_WORKERS
+
+    # Four isolated symbol workers bound CPU, memory and provider-adjacent work.
+    # FYERS history retrieval and portfolio execution retain their own limits.
+    assert SCANNER_SYMBOL_WORKERS == 4
+
+
+def test_parallel_candidate_decision_replays_the_same_setup(monkeypatch):
+    import routers.strategy as strategy
+
+    calls = []
+    decision = {"status": "NO_SIGNAL", "reason": "NO_MATCHING_TRIGGER"}
+
+    def evaluate(*args, **kwargs):
+        calls.append((args[0], kwargs["minimum_score"]))
+        return dict(decision)
+
+    monkeypatch.setattr(strategy, "evaluate_setup", evaluate)
+    monkeypatch.setattr(strategy, "verify_decision_replay",
+        lambda original, replay: {"valid": original == replay, "status": "PASS"})
+    monkeypatch.setattr(strategy, "validate_setup_decision",
+        lambda result, candles, **kwargs: {"valid": True, "status": "NOT_APPLICABLE"})
+
+    prepared = {
+        "today": [{"open": "100"}], "day_high": 102, "day_low": 98,
+        "day_range": 4,
+    }
+    context = {
+        "obstacles": [105], "adr_abs": 4, "relative_strength": 55,
+        "liquidity": 80, "tod_rvol": 1.4,
+        "research_quote": {"spread_pct": 0.03},
+    }
+    result = strategy._evaluate_ranked_candidate_decision(
+        "RELIANCE", [], [], prepared, context, "0.05", {"regime": "WEAK_BULLISH"}
+    )
+
+    assert len(calls) == 2
+    assert result["replay_validation"]["valid"] is True
+    assert result["decision_validation"]["valid"] is True
+    assert result["setup_args"]["minimum_score"] == 82
