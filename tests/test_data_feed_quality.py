@@ -92,6 +92,8 @@ def test_data_feed_quality_marks_healthy_only_when_transport_and_coverage_are_he
     hdfc = state["symbol_health"]["NSE:HDFCBANK-EQ"]
     hdfc["quote_fresh"] = True
     hdfc["quote_age_seconds"] = 1.0
+    hdfc["last_trade_fresh"] = True
+    hdfc["last_trade_age_seconds"] = 1.0
     hdfc["candles"] = {
         "5m": {"candles": 2, "completed_candles": 1, "latest_completed_age_seconds": 30, "latest_volume_baseline_valid": True},
         "15m": {"candles": 2, "completed_candles": 1, "latest_completed_age_seconds": 90},
