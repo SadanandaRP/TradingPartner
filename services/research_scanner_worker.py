@@ -265,6 +265,39 @@ def _run_scan():
     update_scan_progress("COMPLETE", "Scan completed in " + str(duration) + " seconds · " + str(len(all_decisions)) + " per-symbol outcomes · " + str(len(signals)) + " signals · " + str(len(watchlist_only)) + " watchlist-only.")
     _logger.info("Automatic paper cycle completed cycle=%s status=%s signals=%s opened=%s rejected=%s audit=%s duration_s=%.3f", cycle_id, status, len(signals), len(opened), len(rejected), audit_status, duration)
 
+def _data_quality_readiness(quality: dict) -> dict:
+    """Require an explicitly completed fresh check and currently valid scanner feed."""
+    fresh_status = str(quality.get("fresh_check_status") or "NOT_STARTED").upper()
+    scanner_status = str(quality.get("scanner_feed_status") or "UNKNOWN").upper()
+    overall_status = str(quality.get("status") or "UNKNOWN").upper()
+    if fresh_status != "VALID":
+        return {
+            "status": "WAITING_FOR_DATA_QUALITY",
+            "reason": f"Fresh Data Feed Quality check must be VALID; current status is {fresh_status}.",
+            "fresh_check_status": fresh_status,
+            "scanner_feed_status": scanner_status,
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
+    if scanner_status != "VALID" or overall_status not in {"HEALTHY", "VALID"}:
+        return {
+            "status": "WAITING_FOR_DATA_QUALITY",
+            "reason": f"Current scanner feed quality is not valid (scanner={scanner_status}, overall={overall_status}).",
+            "fresh_check_status": fresh_status,
+            "scanner_feed_status": scanner_status,
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
+    return {
+        "status": "READY",
+        "reason": "Fresh Data Feed Quality check and current scanner feed quality are VALID.",
+        "fresh_check_status": fresh_status,
+        "scanner_feed_status": scanner_status,
+        "entry_authorized": False,
+        "live_orders_enabled": False,
+    }
+
+
 def _check_market_data_readiness():
     """Fail closed until FYERS, the official master and live breadth feed are ready."""
     global _last_readiness_master_check_epoch, _last_readiness_master_result
@@ -278,6 +311,10 @@ def _check_market_data_readiness():
     feed = socket_snapshot()
     if not feed.get("connected") or feed.get("recovery_required"):
         return {"status": "WAITING_FOR_SOCKET", "reason": "FYERS market-data socket is connecting or recovering."}
+    from routers.api import data_feed_quality
+    quality_readiness = _data_quality_readiness(data_feed_quality())
+    if quality_readiness.get("status") != "READY":
+        return quality_readiness
     health = feed.get("symbol_health") or {}
     fresh = sum(1 for symbol in WATCHLIST.values() if (health.get(symbol) or {}).get("quote_fresh"))
     required = min(20, len(WATCHLIST))
