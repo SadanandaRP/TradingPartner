@@ -242,3 +242,22 @@ def test_quality_report_separates_ltp_snapshot_from_depth_validation():
     assert report["valid_two_sided_quotes"] == 0
     assert report["entry_eligible_symbols"] == 0
     assert report["status"] == "DEGRADED"
+
+
+
+def test_forced_exit_depth_refresh_bypasses_success_cache(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    calls = []
+    with market_data._DEPTH_CACHE_LOCK:
+        market_data._DEPTH_CACHE[symbol] = (
+            market_data.time.monotonic(), {"bid": "99.00", "depth_valid": True}, None
+        )
+
+    def fresh_depth(requested):
+        calls.append(requested)
+        return {"bid": "100.00", "depth_valid": True}
+
+    monkeypatch.setattr(market_data, "_fetch_live_depth_uncached", fresh_depth)
+    result = market_data.fetch_live_depth("RELIANCE", force_refresh=True)
+    assert calls == [symbol]
+    assert result["bid"] == "100.00"
