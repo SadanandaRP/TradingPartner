@@ -321,3 +321,43 @@ def test_strategy_history_preserves_provider_opening_prefix_and_overlays_socket_
                 "100", "101", "102", "104", "105"
             ]
     assert len(rows) == 6
+
+
+
+def test_stale_socket_refresh_preserves_cached_current_session_opening_prefix(monkeypatch):
+    from datetime import datetime
+    import services.fyers_data_socket as socket
+
+    now = datetime(2026, 12, 8, 9, 42, tzinfo=IST)
+    def stamp(hour, minute):
+        return int(datetime(2026, 12, 8, hour, minute, tzinfo=IST).timestamp())
+
+    prior = {"timestamp": int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp()),
+             "open": "99", "high": "101", "low": "98", "close": "100", "volume": "900"}
+    cached_opening = [
+        {"timestamp": stamp(9, 15), "open": "100", "high": "101", "low": "99", "close": "100", "volume": "100"},
+        {"timestamp": stamp(9, 20), "open": "100", "high": "102", "low": "99", "close": "101", "volume": "120"},
+    ]
+    fresh_tail = [
+        {"timestamp": stamp(9, 35), "open": "101", "high": "103", "low": "100", "close": "102", "volume": "150"},
+        {"timestamp": stamp(9, 40), "open": "102", "high": "104", "low": "101", "close": "103", "volume": "170"},
+    ]
+    calls = []
+    def fake_fetch(symbol, resolution, days, **kwargs):
+        calls.append((days, kwargs.get("cache_ttl_seconds")))
+        return [prior] + cached_opening if days == 20 else fresh_tail
+
+    monkeypatch.setattr(history, "fetch_history", fake_fetch)
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": False
+    })
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *a, **k: [])
+
+    rows = history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 20, now=now)
+    by_time = {row["timestamp"]: row for row in rows}
+
+    assert calls == [(20, None), (2, 45.0)]
+    assert [by_time[stamp(h, m)]["close"] for h, m in
+            [(9, 15), (9, 20), (9, 35), (9, 40)]] == [
+                "100", "101", "102", "103"
+            ]
