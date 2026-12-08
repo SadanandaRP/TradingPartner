@@ -637,9 +637,14 @@ function renderDataFeedQuality(payload){
    const frame=key=>row.candles?.[key]||{};
    const candle=key=>{
     const x=frame(key);
-    return String(x.completed_candles??0)+' / '+String(x.candles??0)
+    const history=x.history_bootstrap||{};
+    const historyLabel=Number(history.completed_candles)>0
+     ?' · HIST '+String(history.completed_candles)+' / '+formatAge(history.latest_completed_age_seconds)
+     :'';
+    return 'LOCAL '+String(x.completed_candles??0)+' / '+String(x.candles??0)
      +' · '+formatAge(x.latest_completed_age_seconds)
-     +(x.volume_baseline_valid?' · BASELINE OK':' · BASELINE —');
+     +(x.volume_baseline_valid?' · BASELINE OK':' · BASELINE —')
+     +historyLabel;
    };
    const quote=row.quote_fresh===true?'FRESH':row.quote_seen?'STALE':'MISSING';
    const trade=row.last_trade_fresh===true?'FRESH':row.last_trade_age_seconds!==null?'STALE':'MISSING';
