@@ -35,7 +35,7 @@ def test_23_day_scanner_bootstrap_uses_three_bounded_non_overlapping_windows(mon
     )
 
     assert result == []
-    assert [call[0] for call in calls] == [8, 8, 7]
+    assert [call[0] for call in calls] == [8, 8, 7, 2]
     assert calls[1][1] < calls[0][1]
     assert calls[2][1] < calls[1][1]
     assert all(call[2] == 1.5 for call in calls)
@@ -43,7 +43,7 @@ def test_23_day_scanner_bootstrap_uses_three_bounded_non_overlapping_windows(mon
 
 def test_scanner_history_windows_share_one_deadline_instead_of_resetting_wait(monkeypatch):
     calls = []
-    clock_values = iter([0.0, 80.0, 140.0])
+    clock_values = iter([0.0, 80.0, 140.0, 151.0])
     monkeypatch.setattr(history, "time", SimpleNamespace(monotonic=lambda: next(clock_values)))
 
     def fake_fetch(symbol, resolution, days, **kwargs):
