@@ -7,6 +7,7 @@ from core.time_utils import normalize_epoch_seconds
 from services.strategy_engine import dec,target_stop_r
 from services.paper_risk_config import (STARTING_CAPITAL, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_STOP_DISTANCE_PCT)
 from services.trading_costs import calculate_equity_intraday_charges
+from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
 
 IST=ZoneInfo("Asia/Kolkata")
 ENTRY_WINDOWS=((datetime.strptime("09:45","%H:%M").time(),datetime.strptime("11:30","%H:%M").time()),
@@ -84,6 +85,14 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
     daily_start_equity={};traded_symbols=defaultdict(set);equity_curve=[]
     last_close_by_symbol = {}
 
+    def exit_excursion_metrics(position, net_pnl):
+        return finalize_excursion_metrics(
+            {"mfe_r":position.get("mfe_r","0"),
+             "mae_r":position.get("mae_r","0"),
+             "time_in_r_buckets":position.get("time_in_r_buckets",{})},
+            realised_net_pnl=net_pnl,one_r=position["one_r"],quantity=position["qty"],
+        )
+
     def unrealized_net_pnl(session_date=None):
         total = Decimal(0)
         marked_positions = [(position, last_close_by_symbol.get(position["symbol"]))
@@ -123,6 +132,22 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
             c=indexes[p["symbol"]].get(ts)
             if not c:continue
             hi,lo=dec(c["high"]),dec(c["low"])
+            entry_for_excursion=dec(p["entry"]);risk_for_excursion=dec(p["one_r"])
+            favorable_extreme=hi if p["side"]=="LONG" else lo
+            adverse_extreme=lo if p["side"]=="LONG" else hi
+            favorable_move=(favorable_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-favorable_extreme)
+            adverse_move=(adverse_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-adverse_extreme)
+            favorable_cost=_round_trip_cost(entry_for_excursion,favorable_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            adverse_cost=_round_trip_cost(entry_for_excursion,adverse_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            p["mfe_r"]=str(max(dec(p.get("mfe_r","0")),max(Decimal(0),(favorable_move-favorable_cost)/risk_for_excursion)))
+            p["mae_r"]=str(min(dec(p.get("mae_r","0")),min(Decimal(0),(adverse_move-adverse_cost)/risk_for_excursion)))
+            close_price=dec(c["close"])
+            close_move=(close_price-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-close_price)
+            close_cost=_round_trip_cost(entry_for_excursion,close_price,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            close_r=(close_move-close_cost)/risk_for_excursion
+            buckets=p.setdefault("time_in_r_buckets",{})
+            bucket=bucket_for_r(close_r)
+            buckets[bucket]=round(float(buckets.get(bucket,0.0))+300.0,3)
             stop=dec(p["stop"])
             stop_hit=lo<=stop if p["side"]=="LONG" else hi>=stop
             if stop_hit:
@@ -132,7 +157,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                 costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
-                closed.append({**p,"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
+                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
                     "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
                 open_trades.remove(p)
                 continue
@@ -161,7 +186,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                         costs, charge_breakdown = _round_trip_cost(entry,exit_price,p["qty"],p["side"],fixed,slippage)
                         net=gross-costs;equity+=net;daily_net[day]+=net
                         if net<0:daily_losses[day]+=1
-                        closed.append({**p,"exit":str(exit_price),"exit_timestamp":ts,
+                        closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_timestamp":ts,
                             "gross_pnl":str(gross),"costs":str(costs),
                             "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                             "exit_reason":"TRAILING_STOP_SAME_BAR"})
@@ -172,7 +197,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                 costs, charge_breakdown = _round_trip_cost(entry,px,p["qty"],p["side"],fixed,slippage)
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
-                closed.append({**p,"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
+                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
                     "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
                     "exit_reason":"EOD_SQUARE_OFF"})
                 open_trades.remove(p)
@@ -265,7 +290,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                 continue
             open_trades.append({"symbol":symbol,"side":side,"entry":str(entry),"stop":str(stop),
                 "initial_stop":str(stop),"target":str(target),"one_r":str(abs(entry-stop)),
-                "peak_r":"0","qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
+                "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
+                "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
                 "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),"risk_budget":str(risk_budget),
                 "estimated_stop_risk":str(cost_inclusive_per_share*qty+fixed)})
             traded_symbols[day].add(symbol)
