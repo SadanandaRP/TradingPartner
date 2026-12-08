@@ -476,7 +476,7 @@ function renderScanResult(r){
    const candidate=Number(t?.candidate_evaluation||0),validation=Number(t?.independent_validation||0);
    const total=daily+intraday+candidate+validation;
    return '<tr><td>'+esc(symbol)+'</td><td>'+daily.toFixed(4)+' s</td><td>'+intraday.toFixed(4)+' s</td><td>'+candidate.toFixed(4)+' s</td><td>'+validation.toFixed(4)+' s</td><td><b>'+total.toFixed(4)+' s</b></td></tr>';
-  }).join('')||'<tr><td colspan="4" class="empty-cell">Per-stock timings will appear after the next completed scan.</td></tr>';
+  }).join('')||'<tr><td colspan="6" class="empty-cell">Per-stock timings will appear after the next completed scan.</td></tr>';
  }
  const ranked=r?.universe_ranked??r?.last_universe_ranked;
  if(ranked!==undefined&&ranked!==null)set('scanner-candidates',ranked);
