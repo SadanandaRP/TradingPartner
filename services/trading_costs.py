@@ -22,6 +22,21 @@ def _money(value):
     return Decimal(value).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
+def round_trip_cost_per_share(*, entry_price, exit_price, quantity, side="LONG"):
+    """Return the paise-rounded, itemised round-trip charges per share.
+
+    This is the common cost basis for realised R, excursion R and protective
+    stop placement. It uses the same NSE cash-intraday rate card as the ledger.
+    """
+    if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1:
+        raise ValueError("Quantity must be a positive integer")
+    charges = calculate_equity_intraday_charges(
+        entry_price=entry_price, exit_price=exit_price,
+        quantity=quantity, side=side,
+    )
+    return Decimal(charges["total_charges"]) / Decimal(quantity)
+
+
 def calculate_equity_intraday_charges(*, entry_price, exit_price, quantity, side="LONG"):
     """Return paise-rounded itemised charges for one NSE equity intraday round trip."""
     entry = Decimal(str(entry_price))
