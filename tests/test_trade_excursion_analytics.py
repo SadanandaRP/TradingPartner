@@ -25,11 +25,11 @@ def test_bucket_boundaries_are_stable():
 
 def test_live_excursion_state_tracks_mfe_mae_and_observed_time():
     first = update_excursion_state(
-        {}, side="LONG", entry="100", initial_stop="99", quantity=10,
-        mark="101", observed_at="2026-12-08T09:30:00+00:00",
+        {}, side="LONG", entry="100", initial_stop="99", quantity=1000,
+        mark="102", observed_at="2026-12-08T09:30:00+00:00",
     )
     second = update_excursion_state(
-        first, side="LONG", entry="100", initial_stop="99", quantity=10,
+        first, side="LONG", entry="100", initial_stop="99", quantity=1000,
         mark="98.5", observed_at="2026-12-08T09:30:10+00:00",
     )
     assert Decimal(second["mfe_r"]) > 0
