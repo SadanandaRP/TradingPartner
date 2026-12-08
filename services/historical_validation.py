@@ -133,61 +133,85 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             continue
         diagnostics["symbols_valid"] += 1
         symbol_bars_evaluated = 0
-        for i in range(40, len(rows)):
-            prefix = rows[:i + 1]
-            trigger = prefix[-1]
-            session_date = epoch_ist_date(trigger["timestamp"])
-            session = _same_session(prefix, session_date)
-            if len(session) < 5:
+        # Prepare immutable daily/index context once per exchange session.
+        # Keep the 5m prefix and complete 15m bars incrementally rather than
+        # rebuilding/aggregating the entire history for every trigger bar.
+        session_context = {}
+        prefix = []
+        prefix15 = []
+        session_rows = []
+        active_session = None
+        for i, candle in enumerate(rows):
+            prefix.append(candle)
+            session_date = epoch_ist_date(candle["timestamp"])
+            if session_date != active_session:
+                active_session = session_date
+                session_rows = []
+                session_context.setdefault(session_date, None)
+            session_rows.append(candle)
+            if len(prefix) >= 3:
+                completed_15m = aggregate_15m(prefix[-3:])
+                if completed_15m:
+                    prefix15.extend(completed_15m)
+            if i < 40 or len(session_rows) < 5:
                 continue
-            prior_daily = _daily_before(daily, session_date)
-            context = _daily_context(prior_daily, session_date)
+            context = session_context[session_date]
             if context is None:
+                prior_daily = _daily_before(daily, session_date)
+                daily_context = _daily_context(prior_daily, session_date)
+                if daily_context is None:
+                    session_context[session_date] = False
+                    continue
+                adr_abs, obstacles = daily_context
+                index_asof = _daily_before(index_daily, session_date)
+                rs20 = relative_strength_score(prior_daily, index_asof, 20)
+                rs5 = relative_strength_score(prior_daily, index_asof, 5)
+                if rs20 is None or rs5 is None:
+                    session_context[session_date] = False
+                    continue
+                adr_pct = sum(((dec(x["high"]) - dec(x["low"])) / dec(x["close"]) * 100
+                               for x in prior_daily[-14:]), Decimal(0)) / Decimal(14)
+                avg_turnover = sum((dec(x["close"]) * dec(x["volume"])
+                                    for x in prior_daily[-20:]), Decimal(0)) / Decimal(20)
+                prior_close = dec(prior_daily[-1]["close"])
+                day_open = dec(session_rows[0]["open"])
+                gap_pct = abs(day_open - prior_close) / prior_close * 100 if prior_close > 0 else Decimal(100)
+                context = {
+                    "adr_abs": adr_abs, "obstacles": obstacles,
+                    "relative_strength": (rs20 + rs5) / Decimal(2),
+                    "adr_pct": adr_pct, "average_turnover": avg_turnover,
+                    "gap_pct": gap_pct, "day_open": day_open,
+                }
+                session_context[session_date] = context
+            if context is False:
                 continue
-            adr_abs, obstacles = context
-            prefix15 = aggregate_15m(prefix)
             if len(prefix15) < 30:
                 continue
-            current_close = dec(trigger["close"])
-            day_open = dec(session[0]["open"])
-            day_range = max(dec(x["high"]) for x in session) - min(dec(x["low"]) for x in session)
-            prior_close = dec(prior_daily[-1]["close"])
-            adr_pct = sum(((dec(x["high"]) - dec(x["low"])) / dec(x["close"]) * 100
-                           for x in prior_daily[-14:]), Decimal(0)) / Decimal(14)
-            avg_turnover = sum((dec(x["close"]) * dec(x["volume"])
-                                for x in prior_daily[-20:]), Decimal(0)) / Decimal(20)
-            gap_pct = abs(day_open - prior_close) / prior_close * 100 if prior_close > 0 else Decimal(100)
-            # Apply the scanner's observable daily universe filters using only
-            # prior completed daily bars and the current completed 5m prefix.
+            current_close = dec(candle["close"])
+            day_high = max(dec(x["high"]) for x in session_rows)
+            day_low = min(dec(x["low"]) for x in session_rows)
+            day_range = day_high - day_low
             if not Decimal("150") <= current_close <= Decimal("3500"):
                 continue
-            if avg_turnover < Decimal("50000000"):
+            if context["average_turnover"] < Decimal("50000000"):
                 continue
-            if adr_pct < Decimal("1.5"):
+            if context["adr_pct"] < Decimal("1.5"):
                 continue
-            if gap_pct > max(Decimal("3.5"), Decimal("2") * adr_pct):
+            if context["gap_pct"] > max(Decimal("3.5"), Decimal("2") * context["adr_pct"]):
                 continue
-            index_asof = _daily_before(index_daily, session_date)
-            rs20 = relative_strength_score(prior_daily, index_asof, 20)
-            rs5 = relative_strength_score(prior_daily, index_asof, 5)
-            if rs20 is None or rs5 is None:
-                continue
-            rs = (rs20 + rs5) / Decimal(2)
             tod_rvol = time_of_day_relative_volume(prefix, lookback=20)
             if tod_rvol is None:
                 continue
-            # Historical bid/ask is not available; use the maximum permitted
-            # spread as a conservative score input, not as observed liquidity.
             spread = Decimal(".08")
-            turnover_component = min(Decimal(100), avg_turnover / Decimal("50000000") * 100)
+            turnover_component = min(Decimal(100), context["average_turnover"] / Decimal("50000000") * 100)
             spread_component = max(Decimal(0), Decimal(100) - spread / Decimal(".08") * 100)
             liquidity = turnover_component * Decimal(".70") + spread_component * Decimal(".30")
             result = evaluate_setup(
-                symbol, prefix, prefix15, tick_size=tick, obstacles=obstacles,
-                adr_abs=adr_abs, day_range=day_range, day_open=day_open,
-                relative_strength=rs, liquidity=liquidity, spread_pct=str(spread),
-                minimum_score=minimum_score, session_candles=session,
-                time_of_day_rvol=tod_rvol)
+                symbol, prefix, prefix15, tick_size=tick, obstacles=context["obstacles"],
+                adr_abs=context["adr_abs"], day_range=day_range, day_open=context["day_open"],
+                relative_strength=context["relative_strength"], liquidity=liquidity,
+                spread_pct=str(spread), minimum_score=minimum_score,
+                session_candles=session_rows, time_of_day_rvol=tod_rvol)
             diagnostics["bars_evaluated"] += 1
             symbol_bars_evaluated += 1
             if progress_callback and (symbol_bars_evaluated == 1 or symbol_bars_evaluated % 25 == 0):
