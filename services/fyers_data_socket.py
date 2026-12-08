@@ -31,6 +31,34 @@ _last_day_volume: dict[str, int] = {}
 _last_volume_date: dict[str, str] = {}
 _last_volume_timestamp: dict[str, int] = {}
 _last_trade_timestamp: dict[str, int] = {}
+# Bounded, payload-free diagnostics for the tick -> candle pipeline.
+_candle_trace = {
+    "messages_by_type": {}, "accepted_ticks": 0, "rejected_ticks": 0,
+    "rejections_by_reason": {}, "bars_created": 0, "last_event_at": None,
+    "symbols": {},
+}
+def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
+    now = time.time()
+    with _LOCK:
+        if message_type:
+            key = str(message_type)
+            _candle_trace["messages_by_type"][key] = int(_candle_trace["messages_by_type"].get(key, 0)) + 1
+        if event == "accepted":
+            _candle_trace["accepted_ticks"] += 1
+        elif event == "rejected":
+            _candle_trace["rejected_ticks"] += 1
+            reason = reason or "UNSPECIFIED"
+            counts = _candle_trace["rejections_by_reason"]
+            counts[reason] = int(counts.get(reason, 0)) + 1
+        row = _candle_trace["symbols"].setdefault(str(symbol or "UNKNOWN"), {})
+        row.update({
+            "last_event": event, "last_reason": reason,
+            "last_event_at": now, "last_exchange_timestamp": stamp,
+        })
+        row["accepted_ticks"] = int(row.get("accepted_ticks", 0)) + (event == "accepted")
+        row["rejected_ticks"] = int(row.get("rejected_ticks", 0)) + (event == "rejected")
+        _candle_trace["last_event_at"] = now
+
 _recovery_cancel = threading.Event()
 _stopping = threading.Event()
 _recovery_lock = threading.Lock()
@@ -70,9 +98,14 @@ def _update_candles(
 ):
     """Build observed 1m/5m/15m bars without assigning cross-interval volume."""
     local = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST)
-    if local.weekday() >= 5 or not (local.hour > 9 or (local.hour == 9 and local.minute >= 15)):
+    if local.weekday() >= 5:
+        _trace_candle(symbol, "rejected", "NON_TRADING_DAY", stamp=stamp)
+        return
+    if not (local.hour > 9 or (local.hour == 9 and local.minute >= 15)):
+        _trace_candle(symbol, "rejected", "BEFORE_NSE_OPEN", stamp=stamp)
         return
     if local.hour > 15 or (local.hour == 15 and local.minute >= 30):
+        _trace_candle(symbol, "rejected", "AFTER_NSE_CLOSE", stamp=stamp)
         return
     session_date = local.date().isoformat()
     index_without_volume = symbol in _INDEX_SYMBOLS
@@ -93,6 +126,7 @@ def _update_candles(
             start = stamp - (stamp % interval)
             key = (symbol, minutes)
             current = _candles.setdefault(key, {})
+            bar_existed = start in current
             same_interval_observation = bool(
                 not index_without_volume and previous_total is not None
                 and previous_stamp is not None
@@ -144,20 +178,28 @@ def _update_candles(
             if len(current) > 1200:
                 for old in sorted(current)[:-1000]:
                     current.pop(old, None)
+            if not bar_existed:
+                _candle_trace["bars_created"] += 1
         if not index_without_volume:
             _last_day_volume[symbol] = volume_total
             _last_volume_date[symbol] = session_date
             _last_volume_timestamp[symbol] = stamp
+    _trace_candle(symbol, "accepted", stamp=stamp)
 
 
 def handle_message(message):
     """Normalize documented FYERS SymbolUpdate messages without fabricating index trade times."""
-    if _stopping.is_set() or not isinstance(message, dict):
+    if _stopping.is_set():
+        return False
+    if not isinstance(message, dict):
+        _trace_candle("UNKNOWN", "rejected", "MESSAGE_NOT_OBJECT")
         return False
     message_type = message.get("type")
     symbol = message.get("symbol")
     if not isinstance(symbol, str) or symbol not in _SYMBOLS:
+        _trace_candle(symbol, "rejected", "UNKNOWN_OR_INVALID_SYMBOL", message_type=message_type)
         return False
+    _trace_candle(symbol, "received", message_type=message_type)
     is_index = symbol in _INDEX_SYMBOLS
     if message_type == "dp":
         if is_index or symbol not in WATCHLIST.values():
@@ -191,9 +233,11 @@ def handle_message(message):
     # FYERS sends equity updates as sf, but index updates as if. The index
     # payload has no last_traded_time or traded-volume field.
     if (is_index and message_type != "if") or (not is_index and message_type != "sf"):
+        _trace_candle(symbol, "rejected", "UNSUPPORTED_UPDATE_TYPE", stamp=None)
         return False
     ltp = _number(message.get("ltp"))
     if ltp is None:
+        _trace_candle(symbol, "rejected", "INVALID_OR_MISSING_LTP")
         return False
     received_at = time.time()
     if is_index:
@@ -205,6 +249,7 @@ def handle_message(message):
     else:
         traded_at = _epoch(message.get("last_traded_time"))
         if traded_at is None:
+            _trace_candle(symbol, "rejected", "MISSING_OR_INVALID_LAST_TRADE_TIME")
             return False
         observation_at = traded_at
         timestamp_source = "EXCHANGE_LAST_TRADE_TIME"
@@ -231,6 +276,7 @@ def handle_message(message):
     with _LOCK:
         previous_trade = _last_trade_timestamp.get(symbol)
         if traded_at is not None and previous_trade is not None and traded_at < previous_trade:
+            _trace_candle(symbol, "rejected", "OUT_OF_ORDER_EXCHANGE_TRADE", stamp=traded_at)
             return False
         if traded_at is not None:
             _last_trade_timestamp[symbol] = traded_at
@@ -238,6 +284,8 @@ def handle_message(message):
         if is_index or 0 <= received_at - traded_at <= 15:
             _update_candles(symbol, ltp, volume, observation_at, last_qty,
                             timestamp_source=timestamp_source)
+        else:
+            _trace_candle(symbol, "rejected", "STALE_OR_FUTURE_EXCHANGE_TRADE", stamp=traded_at)
         _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()
         _state["messages_received"] += 1
         _state["symbols_seen"] = len(_quotes)
@@ -374,6 +422,8 @@ def snapshot():
                               key=lambda row: row["timestamp"])
                 completed = [bar for bar in bars if bar["timestamp"] + minutes * 60 <= now]
                 latest = completed[-1] if completed else None
+                in_progress = [bar for bar in bars if bar["timestamp"] + minutes * 60 > now]
+                latest_observed = bars[-1] if bars else None
                 history_rows = sorted(
                     _history_candles.get((symbol, minutes), {}).values(),
                     key=lambda row: row["timestamp"],
@@ -386,6 +436,9 @@ def snapshot():
                 frames[f"{minutes}m"] = {
                     "candles": len(bars),
                     "completed_candles": len(completed),
+                    "in_progress_candles": len(in_progress),
+                    "latest_observed_timestamp": latest_observed["timestamp"] if latest_observed else None,
+                    "latest_observed_age_seconds": round(now - latest_observed["timestamp"], 1) if latest_observed else None,
                     "latest_completed_timestamp": latest["timestamp"] if latest else None,
                     "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
                     "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
@@ -399,7 +452,9 @@ def snapshot():
                         "timestamp_source": history_latest.get("timestamp_source") if history_latest else None,
                     },
                 }
+            trace = dict(_candle_trace["symbols"].get(symbol) or {})
             symbol_health[symbol] = {
+                "candle_trace": trace,
                 "quote_seen": bool(quote),
                 "quote_age_seconds": round(received_age, 1) if received_age is not None else None,
                 "last_trade_age_seconds": round(trade_age, 1) if trade_age is not None else None,
@@ -412,10 +467,24 @@ def snapshot():
             "symbols_seen": len(_quotes),
             "fresh_symbols": sum(1 for item in symbol_health.values() if item["quote_fresh"]),
             "symbol_health": symbol_health,
-            "local_1m_candle_symbols": sum(1 for key in _candles if key[1] == 1),
-            "local_5m_candle_symbols": sum(1 for key in _candles if key[1] == 5),
-            "local_15m_candle_symbols": sum(1 for key in _candles if key[1] == 15),
-            "symbols_with_local_candles": sorted({key[0] for key in _candles}),
+            "local_1m_candle_symbols": sum(1 for (symbol, minutes), bars in _candles.items() if minutes == 1 and bars),
+            "local_5m_candle_symbols": sum(1 for (symbol, minutes), bars in _candles.items() if minutes == 5 and bars),
+            "local_15m_candle_symbols": sum(1 for (symbol, minutes), bars in _candles.items() if minutes == 15 and bars),
+            "local_1m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
+                bar["timestamp"] + 60 <= now for bar in _candles.get((symbol, 1), {}).values())),
+            "local_5m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
+                bar["timestamp"] + 300 <= now for bar in _candles.get((symbol, 5), {}).values())),
+            "local_15m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
+                bar["timestamp"] + 900 <= now for bar in _candles.get((symbol, 15), {}).values())),
+            "candle_diagnostics": {
+                "messages_by_type": dict(_candle_trace["messages_by_type"]),
+                "accepted_ticks": _candle_trace["accepted_ticks"],
+                "rejected_ticks": _candle_trace["rejected_ticks"],
+                "rejections_by_reason": dict(_candle_trace["rejections_by_reason"]),
+                "bars_created": _candle_trace["bars_created"],
+                "last_event_at": _candle_trace["last_event_at"],
+            },
+            "symbols_with_local_candles": sorted({key[0] for key, bars in _candles.items() if bars}),
             "rest_fallback_enabled": True,
             "note": "Per-symbol feed freshness and candle coverage are diagnostics. Gaps or invalid volume baselines never authorize entries.",
         }
