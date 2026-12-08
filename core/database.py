@@ -27,6 +27,7 @@ def initialize_database():
           "last_managed_at":"TEXT",
           "strategy_managed":"INTEGER NOT NULL DEFAULT 0",
           "tick_size":"TEXT",
+          "costs_json":"TEXT",
         }
         for name,definition in migrations.items():
             if name not in existing:
