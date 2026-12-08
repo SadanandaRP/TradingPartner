@@ -62,7 +62,6 @@ def test_routine_guardian_monitoring_does_not_request_l2_depth(tmp_path, monkeyp
             return base if tz is None else base.astimezone(tz)
     monkeypatch.setattr(guardian, "datetime", DaytimeDateTime)
     monkeypatch.setattr(guardian, "get_clock_health", lambda: {"status": "VALID"})
-    monkeypatch.setattr(guardian, "target_stop_r", lambda *args, **kwargs: None)
     monkeypatch.setattr(guardian, "_close_with_verified_depth",
                         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no exit should request depth")))
     quote = {
