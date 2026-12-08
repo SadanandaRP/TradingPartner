@@ -51,6 +51,11 @@ def test_data_feed_quality_reports_quote_trade_and_candle_coverage_without_entry
     assert result["scanner_missing_15m_symbols"] == []
     assert result["fresh_quote_symbols"] == 1
     assert result["fresh_last_trade_symbols"] == 1
+    assert result["equity_fresh_last_trade_symbols"] == 1
+    assert result["equity_expected_trade_symbols"] == 1
+    assert result["index_fresh_last_trade_symbols"] == 0
+    assert result["index_expected_trade_symbols"] == 1
+    assert result["index_missing_last_trade_symbols"] == ["NSE:INDIAVIX-INDEX"]
     assert result["quote_coverage_pct"] == 50.0
     assert result["last_message_age_seconds"] == 10.0
     reliance = next(row for row in result["symbols"] if row["symbol"] == "NSE:RELIANCE-EQ")
