@@ -69,3 +69,17 @@ def test_historical_replay_explains_signals_rejected_outside_entry_window():
     )
     assert result["closed_trades"] == 0
     assert result["signal_diagnostics"]["rejections_by_reason"] == {"OUTSIDE_ENTRY_WINDOW": 1}
+
+
+
+def test_phase_one_backtest_rejects_stop_distance_over_one_percent():
+    t0=epoch(9,40);t1=epoch(9,45)
+    result=simulate_trades(
+        {"ABC":[candle(t0,100,100.5,99.5,100),candle(t1,100,100.5,99.5,100)]},
+        [{"status":"SIGNAL","symbol":"ABC","side":"LONG","timestamp":t0,
+          "entry":"100","stop":"98.9","target":"102.2"}],
+        starting_equity="100000",risk_pct=".5",max_slots=2,
+        max_daily_losses=3,daily_loss_limit_pct="1.5",
+    )
+    assert result["closed_trades"] == 0
+    assert result["rejected_signals"][0]["reason"] == "PHASE_1_STOP_DISTANCE"
