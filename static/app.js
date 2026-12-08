@@ -619,7 +619,9 @@ function renderDataFeedQuality(payload){
  set('datafeed-check-progress',String(p.fresh_check_quotes??0)+' / '+String(p.fresh_check_expected_symbols??0)
   +(p.fresh_check_elapsed_seconds!==null&&p.fresh_check_elapsed_seconds!==undefined?' · '+p.fresh_check_elapsed_seconds+'s':''));
  set('datafeed-check-reason',p.fresh_check_reason||'No fresh check has been started.');
+ set('datafeed-check-reason',(p.fresh_check_reason||'No fresh check has been started.')+' '+(p.scanner_startup_reason||''));
  set('datafeed-scanner-status',String(p.scanner_feed_status||'UNKNOWN').replaceAll('_',' '));
+ set('datafeed-scanner-startup-status',String(p.scanner_startup_status||'UNKNOWN').replaceAll('_',' '));
  set('datafeed-scanner-universe',String(p.scanner_fresh_quotes??0)+' / '+String(p.scanner_expected_symbols??0));
  set('datafeed-missing-5m',String((p.scanner_missing_5m_symbols||[]).length));
  set('datafeed-missing-15m',String((p.scanner_missing_15m_symbols||[]).length));
