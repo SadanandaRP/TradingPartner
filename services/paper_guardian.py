@@ -1,12 +1,11 @@
 """Persisted, fail-closed paper trade guardian for strategy-managed positions."""
-from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
+from decimal import Decimal
 import json
 from datetime import datetime,timezone
 from services.clock_health import get_clock_health
 from core.database import connect
 from core.journal import append_event_in_transaction
 from services.paper_broker import close_position
-from services.strategy_engine import target_stop_r
 from services.trade_excursion_analytics import update_excursion_state
 from zoneinfo import ZoneInfo
 from core.time_utils import parse_utc_datetime
@@ -80,8 +79,6 @@ def manage_strategy_positions(quotes_by_symbol):
             mark=mark,quantity=p["quantity"],tick_size=p.get("tick_size"),
             prior_peak_r=p["peak_r"] or "0",
         )
-        net_peak=management["net_peak_r"]
-        friction=management["friction_per_share"]
         peak=management["peak_r"]
         try:
             prior_excursion=json.loads(p.get("excursion_json") or "{}")
@@ -110,8 +107,6 @@ def manage_strategy_positions(quotes_by_symbol):
             )
         if saved.rowcount!=1:
             continue
-        prior_excursion=excursion_state
-        new_stop=management["trailing_stop"]
         stop=Decimal(p["stop_loss"])
         now_ist=datetime.now(timezone.utc).astimezone(IST)
         timestamp_error=False
@@ -137,7 +132,6 @@ def manage_strategy_positions(quotes_by_symbol):
             continue
         previous_peak=Decimal(p["peak_r"] or "0")
         improvement=(candidate-stop) if side=="LONG" else (stop-candidate)
-        minimum_step=max(one_r*Decimal("0.25"),Decimal("0.15"))
         cooldown_ok=True
         if p.get("last_managed_at"):
             try:
@@ -146,7 +140,7 @@ def manage_strategy_positions(quotes_by_symbol):
             except (TypeError,ValueError,OverflowError):
                 cooldown_ok=False
         update_stop=improves and improvement>=minimum_step and cooldown_ok
-        if peak>previous_peak or update_stop or excursion_state != prior_excursion:
+        if peak>previous_peak or update_stop:
             with connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 try:
