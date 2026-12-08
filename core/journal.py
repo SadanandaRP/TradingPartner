@@ -22,7 +22,13 @@ def append_event_in_transaction(db,event_type,payload,*,created_at=None):
   previous_time=parse_utc_datetime(row['created_at'])
   current_time=parse_utc_datetime(created,naive_timezone=None)
   if current_time<previous_time:
-   raise ValueError("Journal created_at must be monotonic non-decreasing in UTC")
+   if created_at is not None:
+    raise ValueError("Journal created_at must be monotonic non-decreasing in UTC")
+   # System clock adjustments or deterministic test clocks must not make
+   # automatically timestamped audit events move backwards. Preserve explicit
+   # caller timestamps as strict input; clamp only generated timestamps.
+   created=previous_time.isoformat()
+   current_time=previous_time
  eid=str(uuid.uuid4())
  digest=hashlib.sha256('|'.join((eid,event_type,body,prev,created)).encode()).hexdigest()
  db.execute('INSERT INTO journal(event_id,event_type,payload,previous_hash,entry_hash,created_at) VALUES(?,?,?,?,?,?)',
