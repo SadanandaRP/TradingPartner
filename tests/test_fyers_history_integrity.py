@@ -345,7 +345,7 @@ def test_stale_socket_refresh_preserves_cached_current_session_opening_prefix(mo
     calls = []
     def fake_fetch(symbol, resolution, days, **kwargs):
         calls.append((days, kwargs.get("cache_ttl_seconds")))
-        return [prior] + cached_opening if days == 20 else fresh_tail
+        return [prior] + cached_opening if days == 1 else fresh_tail
 
     monkeypatch.setattr(history, "fetch_history", fake_fetch)
     monkeypatch.setattr(socket, "snapshot", lambda: {
@@ -353,10 +353,10 @@ def test_stale_socket_refresh_preserves_cached_current_session_opening_prefix(mo
     })
     monkeypatch.setattr(socket, "candle_snapshot", lambda *a, **k: [])
 
-    rows = history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 20, now=now)
+    rows = history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 1, now=now)
     by_time = {row["timestamp"]: row for row in rows}
 
-    assert calls == [(20, None), (2, 45.0)]
+    assert calls == [(1, None), (2, 45.0)]
     assert [by_time[stamp(h, m)]["close"] for h, m in
             [(9, 15), (9, 20), (9, 35), (9, 40)]] == [
                 "100", "101", "102", "103"
