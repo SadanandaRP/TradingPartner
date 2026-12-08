@@ -362,7 +362,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             # Time-of-day RVOL needs 20 prior trading sessions at the same
             # session clock, plus today's complete prefix. A 20-calendar-day
             # request cannot supply 20 NSE sessions; load 45 calendar days.
-            m5=_completed(fetch_strategy_history(symbol,"5",45,now=now,
+            m5=_completed(fetch_strategy_history(symbol,"5",16,now=now,
                 budget_wait_seconds=history_wait),5,now)
             validation_counts["intraday_checked"]+=1
             m5_validation=validate_candles(m5)
