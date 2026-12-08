@@ -123,8 +123,6 @@ def _reference_adx(candles, period=14):
         p = sum(plus[start:i + 1], D(0))
         m = sum(minus[start:i + 1], D(0))
         dx.append(D(0) if tr == 0 or p + m == 0 else abs(p - m) / (p + m) * D(100))
-    if len(dx) < period:
-        return None
     value = sum(dx[:period], D(0)) / D(period)
     for current in dx[period:]:
         value = (value * D(period - 1) + current) / D(period)
