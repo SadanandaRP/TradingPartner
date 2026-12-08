@@ -166,9 +166,11 @@ def test_parameter_sensitivity_reuses_one_score_70_replay(monkeypatch):
         "diagnostics": {"bars_evaluated": 1200, "symbols_valid": 2},
     }
     seen = []
+    seen_kwargs = []
     def fake_simulate(candles, signals, **kwargs):
         seen.append([row["symbol"] for row in signals])
-        return {"closed_trades": 0, "ending_equity": "5000",
+        seen_kwargs.append(kwargs)
+        return {"closed_trades": 0, "ending_equity": "100000.00",
                 "win_rate_pct": "0", "profit_factor": "0",
                 "max_drawdown_pct": "0"}
     monkeypatch.setattr(bt, "simulate_trades", fake_simulate)
@@ -176,4 +178,36 @@ def test_parameter_sensitivity_reuses_one_score_70_replay(monkeypatch):
     result = hv.parameter_sensitivity({}, {}, {}, [], replay_at_70=replay)
 
     assert seen == [["A", "B", "C", "D"], ["C", "D"], ["D"]]
+    assert seen_kwargs == [{
+        "starting_equity": "100000.00", "risk_pct": "0.50",
+        "max_slots": 2, "max_daily_losses": 3, "daily_loss_limit_pct": "1.50",
+        "fee_rate": ".0005", "fixed_cost": "0", "slippage_per_share": "0",
+    }] * 3
     assert result["replay_passes"] == 1
+
+
+
+def test_phase_one_historical_risk_configuration_matches_paper_account():
+    from services.paper_risk_config import (
+        STARTING_CAPITAL, RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT,
+        MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, GLOBAL_ACTIVE_STOP_RISK_PCT,
+        MAX_STOP_DISTANCE_PCT, MINIMUM_REWARD_RISK, historical_simulation_kwargs,
+    )
+    from services.backtest import simulate_trades
+    import inspect
+
+    assert str(STARTING_CAPITAL) == "100000.00"
+    assert str(RISK_PER_TRADE_PCT) == "0.50"
+    assert str(DAILY_LOSS_LIMIT_PCT) == "1.50"
+    assert MAX_OPEN_POSITIONS == 2
+    assert MAX_DAILY_LOSSES == 3
+    assert str(GLOBAL_ACTIVE_STOP_RISK_PCT) == "2.50"
+    assert str(MAX_STOP_DISTANCE_PCT) == "1.00"
+    assert str(MINIMUM_REWARD_RISK) == "2.00"
+    kwargs = historical_simulation_kwargs()
+    signature = inspect.signature(simulate_trades)
+    assert kwargs["starting_equity"] == signature.parameters["starting_equity"].default
+    assert kwargs["risk_pct"] == signature.parameters["risk_pct"].default
+    assert kwargs["max_slots"] == signature.parameters["max_slots"].default
+    assert kwargs["max_daily_losses"] == signature.parameters["max_daily_losses"].default
+    assert kwargs["daily_loss_limit_pct"] == signature.parameters["daily_loss_limit_pct"].default
