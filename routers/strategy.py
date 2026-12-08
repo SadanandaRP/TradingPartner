@@ -1196,15 +1196,13 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             active_bar=current_5m_bar_observation(symbol)
             if normalize_epoch_seconds(signal["trigger_bar_timestamp"])!=active_bar["bar_start"]-300:
                 raise ValueError("STALE_SIGNAL_TRIGGER_BAR_NOT_LAST_COMPLETED_CANDLE")
-            entry=Decimal(str(q["ask"] if side=="LONG" else q["bid"]))
-            reference=Decimal(signal["entry_reference"]);stop=Decimal(signal["stop_loss"])
-            one_r=Decimal(signal["one_r"])
-            target_r=abs(Decimal(signal["target_price"])-reference)/one_r
-            actual_one_r=abs(entry-stop)
-            if actual_one_r<=0:raise ValueError("INVALID_EXECUTABLE_STOP_DISTANCE")
-            tick_size=Decimal(signal["tick_size"])
-            target_raw=entry+(actual_one_r*target_r if side=="LONG" else -actual_one_r*target_r)
-            target=round_target_to_tick(target_raw,tick_size,side)
+            from services.execution_contract import build_executable_order_terms
+            order_terms=build_executable_order_terms(signal,q)
+            entry=Decimal(order_terms["entry_price"])
+            stop=Decimal(order_terms["stop_loss"])
+            target=Decimal(order_terms["target_price"])
+            actual_one_r=Decimal(order_terms["one_r"])
+            tick_size=Decimal(order_terms["tick_size"])
             # Reserve cash already committed to other open paper positions.
             committed=sum((Decimal(str(p["entry_price"]))*Decimal(str(p["quantity"]))
                 for p in positions() if p["status"]=="OPEN"),Decimal("0"))
@@ -1251,7 +1249,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 quote_snapshot=q,require_market_session=True,max_open_positions=MAX_OPEN_POSITIONS,
                 entry_metadata={"score":signal["score"],"module_scores":signal.get("module_scores",{}),
                     "indicators":signal.get("indicators",{}),"risk_checks":signal.get("risk_checks",{}),
-                    "runway_r":signal.get("runway_r"),"cost_economics":executable_economics})
+                    "runway_r":signal.get("runway_r"),"cost_economics":executable_economics,"execution_contract":order_terms})
             opened.append(position)
         except Exception as exc:
             reason=str(exc)
