@@ -11,8 +11,11 @@ from services.trade_excursion_analytics import (
 def test_executable_net_r_uses_side_correct_mark_and_costs():
     long_r = net_r_at_mark("LONG", "100", "102", "1", 10, fixed_cost="0")
     short_r = net_r_at_mark("SHORT", "100", "98", "1", 10, fixed_cost="0")
-    assert long_r == short_r
+    # The notional-based exchange/tax friction differs with the executable
+    # exit price, even when gross movement is the same in R terms.
+    assert long_r < short_r
     assert long_r < Decimal("2")
+    assert short_r < Decimal("2")
 
 
 def test_bucket_boundaries_are_stable():
