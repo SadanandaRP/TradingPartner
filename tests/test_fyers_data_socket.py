@@ -70,6 +70,32 @@ def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
     assert stream.quote_snapshot("NSE:RELIANCE-EQ")["ltp"] == 100.2
 
 
+
+def test_validated_history_bootstrap_is_separate_from_tick_built_candles(monkeypatch):
+    now = datetime(2026, 12, 8, 12, 10, tzinfo=IST).timestamp()
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    key = ("NSE:RELIANCE-EQ", 5)
+    with stream._LOCK:
+        stream._history_candles.pop(key, None)
+        stream._candles.pop(key, None)
+
+    rows = [
+        {"timestamp": int(datetime(2026, 12, 8, 12, 0, tzinfo=IST).timestamp()),
+         "open": "100", "high": "102", "low": "99", "close": "101", "volume": "500"},
+        # This bar has not completed yet and must not count as bootstrap coverage.
+        {"timestamp": int(datetime(2026, 12, 8, 12, 10, tzinfo=IST).timestamp()),
+         "open": "101", "high": "103", "low": "100", "close": "102", "volume": "600"},
+        # Invalid OHLC must be rejected even if the caller is buggy.
+        {"timestamp": int(datetime(2026, 12, 8, 11, 55, tzinfo=IST).timestamp()),
+         "open": "100", "high": "98", "low": "99", "close": "101", "volume": "500"},
+    ]
+    assert stream.record_history_bootstrap("NSE:RELIANCE-EQ", 5, rows) == 1
+    bootstrap = stream.history_bootstrap_snapshot("NSE:RELIANCE-EQ", 5)
+    assert bootstrap["completed_candles"] == 1
+    assert bootstrap["latest_completed_age_seconds"] == 300.0
+    assert bootstrap["source"] == "FYERS_HISTORY_BOOTSTRAP"
+    assert stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=False) == []
+
 def test_unknown_or_malformed_socket_messages_are_ignored():
     assert stream.handle_message({"type": "cn", "symbol": "NSE:RELIANCE-EQ"}) is False
     assert stream.handle_message({
