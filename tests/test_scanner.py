@@ -1,5 +1,24 @@
 from services.scanner import validate_trailing_20_sessions, composite_score, rank_candidates
 
+
+def test_expected_trailing_sessions_returns_chronological_exchange_window(monkeypatch):
+    from datetime import date, timedelta
+    from routers.strategy import _expected_trailing_sessions
+
+    visited=[]
+    def previous_session(day, holidays):
+        visited.append(day)
+        return day-timedelta(days=1)
+
+    monkeypatch.setattr("routers.strategy.previous_nse_session", previous_session)
+    result=_expected_trailing_sessions(date(2026,12,7), [], count=20)
+
+    assert len(result)==20
+    assert result==sorted(result)
+    assert result[0]=="2026-11-18"
+    assert result[-1]=="2026-12-07"
+    assert len(visited)==20
+
 def test_exact_trailing_20_session_integrity():
     sessions=[f"D{i}" for i in range(20)]
     counts={day:72 for day in sessions}
