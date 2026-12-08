@@ -20,16 +20,16 @@
   <button class="nav-item" data-page="overview"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg></span>Overview</button>
   <div class="nav-caption nav-caption-spaced">MARKET READINESS</div>
   <button class="nav-item" data-page="system"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2M4 4l3 1M20 4l-3 1"/></svg></span>System Health</button>
-  <button class="nav-item" data-page="historical"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></span>Historical Validation</button>
-  <button class="nav-item" data-page="datafeed"><span class="nav-icon">◉</span>Data Feed Quality</button>
   <button class="nav-item" data-page="premarket"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></span>Pre-Market</button>
   <button class="nav-item" data-page="markets"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18 8 12l4 3 8-9"/><path d="M15 6h5v5"/></svg></span>Market Watch</button>
-  <div class="nav-caption nav-caption-spaced">TRADE EXECUTION</div>
+  <button class="nav-item" data-page="datafeed"><span class="nav-icon">◉</span>Data Feed Quality</button>
   <button class="nav-item" data-page="scanner"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5M8 10.5h5M10.5 8v5"/></svg></span>Strategy Scanner</button>
   <button class="nav-item" data-page="positions"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4z"/><path d="M8 9h8M8 13h5M8 16h3"/></svg></span>Positions</button>
+  <div class="nav-caption nav-caption-spaced">VALIDATION &amp; AUDIT</div>
+  <button class="nav-item" data-page="historical"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></span>Historical Validation</button>
+  <button class="nav-item" data-page="missedaudit"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6m0 12h16"/><path d="m7 15 4-4 3 2 5-7"/><circle cx="19" cy="6" r="2"/></svg></span>Missed Trade Audit</button>
   <div class="nav-caption nav-caption-spaced">POST-TRADE REVIEW</div>
   <button class="nav-item" data-page="analytics"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5m0 14h16"/><path d="m7 15 4-4 3 2 5-7"/></svg></span>Quant Analytics</button>
-  <button class="nav-item" data-page="missedaudit"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6m0 12h16"/><path d="m7 15 4-4 3 2 5-7"/><circle cx="19" cy="6" r="2"/></svg></span>Missed Trade Audit</button>
   <button class="nav-item" data-page="audit"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8M8 8h8M8 12h5M6 3h12a2 2 0 0 1 2 2v14H4V5a2 2 0 0 1 2-2Z"/><path d="m8 16 2 2 5-5"/></svg></span>Audit Journal</button>
  </nav>
  <div class="sidebar-bottom">
@@ -52,6 +52,57 @@
  </header>
  <div class="notice-strip"><span class="notice-lock">◆</span><span>SIMULATED EXECUTION</span><span class="notice-divider"></span><span>Broker order routing is disabled. Market data is read-only.</span></div>
  <section class="page-view active" id="page-overview">
+  <div class="overview-command-grid">
+   <article class="panel overview-command-card"><div class="section-kicker">APPLICATION</div><b class="overview-command-value" id="overview-app-status">CHECKING</b><small id="overview-app-detail">Waiting for health check</small></article>
+   <article class="panel overview-command-card"><div class="section-kicker">FYERS CONNECTION</div><b class="overview-command-value" id="overview-fyers-status">CHECKING</b><small id="overview-fyers-detail">Read-only market data</small></article>
+   <article class="panel overview-command-card"><div class="section-kicker">DATA FEED</div><b class="overview-command-value" id="overview-feed-status">CHECKING</b><small id="overview-feed-detail">Quote freshness and candle readiness</small></article>
+   <article class="panel overview-command-card"><div class="section-kicker">SCANNER READINESS</div><b class="overview-command-value" id="overview-scanner-status">CHECKING</b><small id="overview-scanner-detail">Automatic research worker</small></article>
+  </div>
+  <div class="overview-market-strip">
+   <article class="panel overview-index-card"><div class="section-kicker">NIFTY 50</div><b id="overview-nifty-value">—</b><small id="overview-nifty-change">Waiting for index quote</small></article>
+   <article class="panel overview-index-card"><div class="section-kicker">INDIA VIX</div><b id="overview-vix-value">—</b><small id="overview-vix-change">Waiting for volatility quote</small></article>
+   <article class="panel overview-index-card"><div class="section-kicker">MARKET SESSION</div><b id="overview-session-value">—</b><small id="overview-session-detail">Exchange session status</small></article>
+   <article class="panel overview-index-card"><div class="section-kicker">LIVE UNIVERSE</div><b id="overview-universe-value">—</b><small id="overview-universe-detail">Approved stocks and index coverage</small></article>
+  </div>
+  <div class="content-grid overview-readiness-grid">
+   <article class="panel">
+    <div class="panel-header"><div><div class="section-kicker">OPERATIONAL CHECKLIST</div><h3>Readiness at a glance</h3></div><span class="mini-badge" id="overview-readiness-badge">CHECKING</span></div>
+    <div class="overview-check-list">
+     <div class="overview-check-row"><span>Application health</span><b id="overview-check-app">CHECKING</b><button class="text-action" data-goto="system">Details →</button></div>
+     <div class="overview-check-row"><span>FYERS connectivity</span><b id="overview-check-fyers">CHECKING</b><button class="text-action" data-goto="system">Details →</button></div>
+     <div class="overview-check-row"><span>Pre-market checks</span><b id="overview-check-premarket">CHECKING</b><button class="text-action" data-goto="premarket">Details →</button></div>
+     <div class="overview-check-row"><span>Market Watch coverage</span><b id="overview-check-market">CHECKING</b><button class="text-action" data-goto="markets">Details →</button></div>
+     <div class="overview-check-row"><span>Data feed and scanner gate</span><b id="overview-check-feed">CHECKING</b><button class="text-action" data-goto="datafeed">Details →</button></div>
+     <div class="overview-check-row"><span>Historical validation</span><b id="overview-check-history">CHECKING</b><button class="text-action" data-goto="historical">Details →</button></div>
+    </div>
+   </article>
+   <article class="panel">
+    <div class="panel-header"><div><div class="section-kicker">SCANNER ACTIVITY</div><h3>Research pipeline</h3></div><button class="text-action" data-goto="scanner">Open scanner →</button></div>
+    <div class="overview-detail-list">
+     <div class="detail-row"><span>Engine status</span><b id="overview-scan-engine">—</b></div>
+     <div class="detail-row"><span>Last scan</span><b id="overview-scan-last">—</b></div>
+     <div class="detail-row"><span>Scan duration</span><b id="overview-scan-duration">—</b></div>
+     <div class="detail-row"><span>Ranked candidates</span><b id="overview-scan-ranked">—</b></div>
+     <div class="detail-row"><span>Research signals</span><b id="overview-scan-signals">—</b></div>
+     <div class="detail-row"><span>Next scheduled scan</span><b id="overview-scan-next">—</b></div>
+     <div class="detail-row"><span>Current blocker</span><b id="overview-scan-blocker">—</b></div>
+    </div>
+   </article>
+  </div>
+  <div class="content-grid overview-readiness-grid">
+   <article class="panel">
+    <div class="panel-header"><div><div class="section-kicker">RECENT EVENTS</div><h3>Latest system and trading activity</h3></div><button class="text-action" data-goto="audit">Audit journal →</button></div>
+    <div id="overview-recent-activity" class="overview-activity-list"><div class="empty-state">Waiting for journal events…</div></div>
+   </article>
+   <article class="panel overview-safety-panel">
+    <div class="panel-header"><div><div class="section-kicker">EXECUTION GOVERNANCE</div><h3>Safety boundary</h3></div><span class="mini-badge badge-green">ENFORCED</span></div>
+    <div class="detail-row"><span>Environment</span><b id="overview-safety-mode">—</b></div>
+    <div class="detail-row"><span>Paper execution</span><b id="overview-safety-paper">—</b></div>
+    <div class="detail-row"><span>Live broker orders</span><b id="overview-safety-live">—</b></div>
+    <div class="detail-row"><span>Entry authorization</span><b id="overview-safety-entry">—</b></div>
+    <p class="overview-safety-note">Overview is read-only. Research status does not grant entry authorization; all paper entries remain subject to independent data and risk gates.</p>
+   </article>
+  </div>
   <div class="section-top"><div><div class="section-kicker">ACCOUNT PERFORMANCE</div><h2>Portfolio snapshot</h2></div><div class="range-pill">PAPER LEDGER <span class="tiny-dot"></span></div></div>
   <div class="metric-grid">
    <article class="metric-card metric-primary"><div class="metric-label">Net liquidation value <span class="metric-icon">◈</span></div><div class="metric-value" id="metric-balance">—</div><div class="metric-foot"><span id="metric-capital">Starting capital —</span><span class="metric-foot-right">INR</span></div><div class="metric-glow"></div></article>
