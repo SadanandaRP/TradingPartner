@@ -47,6 +47,62 @@ def _scanner_history_wait_seconds(deadline):
     return max(0.0,min(SCANNER_HISTORY_SLOT_WAIT_SECONDS,deadline-time.monotonic()))
 
 
+
+
+SCANNER_SYMBOL_WORKERS = 4
+
+def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at):
+    """Prepare immutable per-symbol candle features without mutating scan state."""
+    try:
+        validation = validate_candles(m5)
+        if not validation["valid"]:
+            return {"status": "CANDLE_INVALID", "validation": validation}
+        if not _bar_feed_fresh(m5, 5, observed_at, 360):
+            latest = m5[-1] if m5 else {}
+            try:
+                latest_end = epoch_datetime(latest["timestamp"]) + timedelta(minutes=5)
+                latest_age = round((observed_at - latest_end).total_seconds(), 2)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                latest_age = None
+            return {"status": "STALE", "latest_timestamp": latest.get("timestamp"),
+                    "latest_age_seconds": latest_age, "checked_at": observed_at.isoformat()}
+        research_quote, quote_issue = _research_quote_context(quote, m5)
+        if research_quote is None:
+            return {"status": "QUOTE_UNAVAILABLE", "reason": quote_issue}
+        m15 = _completed(strategy_15m_snapshot(WATCHLIST[symbol], m5, now=now), 15, now)
+        tod_rvol = time_of_day_relative_volume(m5, lookback=20)
+        if tod_rvol is None:
+            return {"status": "RVOL_UNAVAILABLE"}
+        return {"status": "READY", "validation": validation, "research_quote": research_quote,
+                "m15": m15, "tod_rvol": tod_rvol}
+    except (MarketDataUnavailable, ValueError, TypeError, ZeroDivisionError) as exc:
+        return {"status": "ERROR", "reason": str(exc)[:140]}
+
+
+def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions):
+    """Run independent, read-only per-symbol history and indicator checks."""
+    today = [x for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date() == local_date]
+    completed_days = sorted({epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat()
+                             for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date() < local_date})
+    counts = {}
+    timestamps_by_day = {}
+    for candle in m5:
+        stamp = normalize_epoch_seconds(candle["timestamp"])
+        day = epoch_datetime(stamp).astimezone(IST).date().isoformat()
+        counts[day] = counts.get(day, 0) + 1
+        timestamps_by_day.setdefault(day, []).append(stamp)
+    integrity = validate_trailing_20_sessions(
+        sessions=completed_days, bars_by_symbol={symbol: counts},
+        timestamps_by_symbol={symbol: timestamps_by_day}, expected_sessions=expected_sessions)
+    today_validation = validate_candles(today, interval_seconds=300, require_contiguous=True)
+    indicator_validation = verify_indicators(m5, m15) if len(m15) >= 30 and today and integrity["valid"] and today_validation["valid"] else None
+    day_range = (max(float(x["high"]) for x in today) - min(float(x["low"]) for x in today)) if today else None
+    day_high = max(float(x["high"]) for x in today) if today else None
+    day_low = min(float(x["low"]) for x in today) if today else None
+    return {"today": today, "integrity": integrity, "today_validation": today_validation,
+            "indicator_validation": indicator_validation, "day_range": day_range,
+            "day_high": day_high, "day_low": day_low}
+
 def _expected_trailing_sessions(previous_session, holidays, count=20):
     """Build the chronological exchange-session window once per scan."""
     sessions=[]
@@ -530,6 +586,16 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         intraday_history_results=list(pool.map(_intraday_history_result,daily_items))
     performance["intraday_history_fetch_seconds"]=round(time.monotonic()-intraday_history_started,3)
     candidate_evaluation_started=time.monotonic()
+    candidate_prep_items=[]
+    for (symbol, _daily), history_result in zip(daily_items, intraday_history_results):
+        if history_result[1] is None:
+            candidate_prep_items.append((symbol, history_result[0], quote_map.get(symbol),
+                intraday_observed_at.get(symbol, datetime.now(timezone.utc))))
+    with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(candidate_prep_items)) or 1,
+                            thread_name_prefix="tp-candidate-prepare") as pool:
+        candidate_preparations = dict(pool.map(
+            lambda item: (item[0], _prepare_intraday_candidate(item[0], item[1], item[2], now, item[3])),
+            candidate_prep_items))
     for symbol_index,((symbol,daily),history_result) in enumerate(zip(daily_items,intraday_history_results),start=1):
         with _measure_symbol_stage(symbol_scan_timings, symbol, "candidate_evaluation"):
             progress("CANDIDATE_RANKING",f"Evaluating completed 5m setup data {symbol_index}/{len(daily_items)} · {symbol}.")
@@ -542,33 +608,22 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         continue
                     raise MarketDataUnavailable("Intraday history unavailable: "+str(history_error)[:160]) from history_error
                 validation_counts["intraday_checked"]+=1
-                m5_validation=validate_candles(m5)
-                if not m5_validation["valid"]:
+                prepared=candidate_preparations.get(symbol,{"status":"ERROR","reason":"CANDIDATE_PREPARATION_MISSING"})
+                if prepared["status"]=="CANDLE_INVALID":
                     validation_counts["intraday_failed"]+=1
-                    validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_CANDLES","details":m5_validation["errors"]})
+                    validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_CANDLES","details":prepared["validation"]["errors"]})
                     symbol_skip_reasons[symbol]="FIVE_MINUTE_CANDLE_INTEGRITY_FAILED"
                     continue
-                freshness_reference=intraday_observed_at.get(symbol,datetime.now(timezone.utc))
-                if not _bar_feed_fresh(m5,5,freshness_reference,360):
+                if prepared["status"]=="STALE":
                     validation_counts["intraday_stale"]+=1
-                    latest=m5[-1] if m5 else {}
-                    try:
-                        latest_end=epoch_datetime(latest["timestamp"])+timedelta(minutes=5)
-                        latest_age=round((freshness_reference-latest_end).total_seconds(),2)
-                        latest_timestamp=latest.get("timestamp")
-                    except (KeyError,TypeError,ValueError,OverflowError):
-                        latest_age=None
-                        latest_timestamp=latest.get("timestamp") if isinstance(latest,dict) else None
                     validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_FRESHNESS",
-                        "details":[{"reason":"COMPLETED_5M_FEED_STALE",
-                            "latest_completed_timestamp":latest_timestamp,
-                            "latest_completed_age_seconds":latest_age,
-                            "checked_at":freshness_reference.isoformat(),
-                            "maximum_age_seconds":360}]})
+                        "details":[{"reason":"COMPLETED_5M_FEED_STALE","latest_completed_timestamp":prepared.get("latest_timestamp"),
+                            "latest_completed_age_seconds":prepared.get("latest_age_seconds"),
+                            "checked_at":prepared.get("checked_at"),"maximum_age_seconds":360}]})
                     symbol_skip_reasons[symbol]="COMPLETED_5M_FEED_STALE"
                     continue
-                research_quote,quote_issue=_research_quote_context(quote,m5)
-                if research_quote is None:
+                if prepared["status"]=="QUOTE_UNAVAILABLE":
+                    quote_issue=prepared["reason"]
                     symbol_skip_reasons[symbol]=quote_issue
                     if quote_issue in {"NO_CURRENT_SESSION_COMPLETED_CANDLE_FOR_RESEARCH",
                                        "POSITIVE_RESEARCH_PRICE_OR_SESSION_OPEN_UNAVAILABLE",
@@ -576,16 +631,17 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         validation_counts["research_quote_unavailable"]+=1
                         validation_failures.append({"symbol":symbol,"stage":"RESEARCH_QUOTE","details":[{"reason":quote_issue}]})
                     continue
-                # Aggregate 15m bars once; independent validation reuses this exact
-                # immutable series rather than repeating the same candle work.
-                m15=_completed(strategy_15m_snapshot(WATCHLIST[symbol],m5,now=now),15,now)
-                tod_rvol=time_of_day_relative_volume(m5,lookback=20)
-                if tod_rvol is None:
+                if prepared["status"]=="RVOL_UNAVAILABLE":
                     reason="TIME_OF_DAY_RVOL_UNAVAILABLE_OR_INCOMPLETE_SESSION_PREFIX"
                     symbol_skip_reasons[symbol]=reason
                     validation_counts["rvol_unavailable"]+=1
                     validation_failures.append({"symbol":symbol,"stage":"TIME_OF_DAY_RVOL","details":[{"reason":reason}]})
                     continue
+                if prepared["status"]!="READY":
+                    raise MarketDataUnavailable(prepared.get("reason","CANDIDATE_PREPARATION_FAILED"))
+                research_quote=prepared["research_quote"]
+                m15=prepared["m15"]
+                tod_rvol=prepared["tod_rvol"]
                 precheck=daily_precheck[symbol]
                 adr_abs,adr_pct,obstacles=precheck["adr_abs"],precheck["adr_pct"],list(precheck["obstacles"])
                 price=research_quote["price"];prev=float(daily[-1]["close"]);opening=research_quote["open"]
