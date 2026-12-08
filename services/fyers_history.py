@@ -278,14 +278,17 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             cache_ttl_seconds=45.0 if is_market_index and resolution in {"5", "15"} else None,
         )
     historical = [row for row in cached_history if epoch_ist_date(row["timestamp"]) < local_date]
+    # Daily candles and any future supported non-intraday resolutions are
+    # provider-owned; do not parse them as integer minute intervals just
+    # because the WebSocket happens to be connected.
+    if resolution not in {"5", "15"}:
+        return cached_history
     state = socket_snapshot()
     if (not state.get("connected") or state.get("recovery_required")
             or state.get("reconnect_gap_detected")):
         # A reconnect gap is never bridged with locally aggregated bars.
         return cached_history
     minutes = int(resolution)
-    if minutes not in (5, 15):
-        return cached_history
     local_bars = candle_snapshot(canonical_symbol(symbol), minutes, completed_only=True)
     session_bars = [
         row for row in local_bars
@@ -358,7 +361,15 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     ]
     session_by_timestamp = {row["timestamp"]: dict(row) for row in provider_session}
     for row in normalized:
-        session_by_timestamp[row["timestamp"]] = row
+        socket_row = dict(row)
+        provider_row = session_by_timestamp.get(row["timestamp"])
+        if provider_row is not None:
+            # The provider's completed OHLCV bar is authoritative for volume.
+            # Socket OHLC can be fresher, but its cumulative-volume delta may
+            # start mid-interval and undercount the candle. Keep the provider
+            # volume when both sources cover the same completed timestamp.
+            socket_row["volume"] = str(provider_row["volume"])
+        session_by_timestamp[row["timestamp"]] = socket_row
     merged = historical + list(session_by_timestamp.values())
     merged.sort(key=lambda row: row["timestamp"])
     unique = {row["timestamp"]: row for row in merged}
