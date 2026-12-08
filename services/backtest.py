@@ -82,11 +82,33 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
     entered_signals=0
     daily_losses=defaultdict(int);daily_net=defaultdict(lambda:Decimal(0))
     daily_start_equity={};traded_symbols=defaultdict(set);equity_curve=[]
+    last_close_by_symbol = {}
+
+    def unrealized_net_pnl(session_date=None):
+        total = Decimal(0)
+        for position in open_trades:
+            if session_date is not None and position["session_date"] != session_date:
+                continue
+            mark = last_close_by_symbol.get(position["symbol"])
+            if mark is None:
+                continue
+            entry_price = dec(position["entry"])
+            quantity = int(position["qty"])
+            side = position["side"]
+            gross = (mark - entry_price) * quantity * (1 if side == "LONG" else -1)
+            costs, _ = _round_trip_cost(entry_price, mark, quantity, side, fixed, slippage)
+            total += gross - costs
+        return total
+
     for ts in timeline:
         local_dt=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST)
         bar_end=(datetime.fromtimestamp(ts,timezone.utc)+timedelta(minutes=5)).astimezone(IST)
         day=bar_end.date().isoformat()
         daily_start_equity.setdefault(day,equity)
+        for symbol, indexed in indexes.items():
+            candle_at_time = indexed.get(ts)
+            if candle_at_time is not None:
+                last_close_by_symbol[symbol] = dec(candle_at_time["close"])
         # Do not carry an unresolved position into a later exchange session.
         for p in list(open_trades):
             if p["session_date"]<day:
@@ -137,8 +159,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
             if daily_losses[day]>=max_daily_losses:
                 reject(signal,"MAX_DAILY_LOSSES_REACHED")
                 continue
-            if daily_net[day]<=-daily_start_equity[day]*daily_loss_fraction:
-                reject(signal,"DAILY_NET_LOSS_LIMIT_REACHED")
+            session_pnl = daily_net[day] + unrealized_net_pnl(day)
+            if session_pnl<=-daily_start_equity[day]*daily_loss_fraction:
+                reject(signal,"DAILY_NET_LOSS_LIMIT_REACHED",
+                       realized_net_pnl=str(daily_net[day]),
+                       unrealized_net_pnl=str(unrealized_net_pnl(day)))
                 continue
             entry_time=local_dt.time().replace(tzinfo=None)
             if not any(start<=entry_time<end for start,end in active_entry_windows):
@@ -218,8 +243,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
                 "estimated_stop_risk":str(cost_inclusive_per_share*qty+fixed)})
             traded_symbols[day].add(symbol)
             entered_signals+=1
+        open_unrealized = unrealized_net_pnl()
+        marked_equity = equity + open_unrealized
         equity_curve.append({"timestamp":ts,"bar_end_timestamp":int(bar_end.timestamp()),
-            "equity":str(equity),"open_positions":len(open_trades)})
+            "equity":str(marked_equity),"realized_equity":str(equity),
+            "unrealized_net_pnl":str(open_unrealized),
+            "open_positions":len(open_trades)})
     wins=sum(1 for x in closed if dec(x["net_pnl"])>0)
     losses=sum(1 for x in closed if dec(x["net_pnl"])<0)
     gross_profit=sum((dec(x["net_pnl"]) for x in closed if dec(x["net_pnl"])>0),Decimal(0))
@@ -244,7 +273,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
         name:str(sum((dec(x.get("charge_breakdown",{}).get(name,0)) for x in closed),Decimal(0)))
         for name in charge_fields
     }
+    ending_unrealized = unrealized_net_pnl()
+    ending_marked_equity = equity + ending_unrealized
     return {"mode":"HISTORICAL_RESEARCH_ONLY","starting_equity":str(starting_equity),"ending_equity":str(equity),
+      "ending_equity_mark_to_market":str(ending_marked_equity),
+      "ending_unrealized_net_pnl":str(ending_unrealized),
       "closed_trades":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),
       "gross_pnl_total":str(gross_pnl_total),"total_charges":str(total_charges),
       "net_pnl_total":str(gross_pnl_total-total_charges),"charge_breakdown_totals":charge_breakdown_totals,
@@ -254,7 +287,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
       "average_win_net":str(avg_win),"average_loss_net":str(avg_loss),
       "expectancy_net_per_trade":str(expectancy),"expectancy_r":str(expectancy_r),
       "stop_exits":stop_exits,"target_exits":target_exits,"eod_exits":eod_exits,
-      "max_drawdown_pct":str(max_dd),"trades":closed,"equity_curve":equity_curve,
+      "max_drawdown_pct":str(max_dd),"drawdown_basis":"MARK_TO_MARKET_NET_OF_ESTIMATED_EXIT_CHARGES",
+      "trades":closed,"equity_curve":equity_curve,
       "signal_diagnostics":{
         "generated":sum(1 for x in signals if x.get("status")=="SIGNAL"),
         "entered":entered_signals,"rejected":len(rejected_signals),
