@@ -372,17 +372,23 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     intraday_history_started=time.monotonic()
     intraday_history_deadline=time.monotonic()+SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS
     daily_items=list(daily_by_symbol.items())
+    intraday_observed_at={}
     def _intraday_history_result(item):
         symbol,_daily=item
         history_wait=_scanner_history_wait_seconds(intraday_history_deadline)
         if history_wait<=0:
             return None,"SCANNER_INTRADAY_HISTORY_BUDGET_EXHAUSTED"
         try:
-            # Two workers overlap local socket/cache work without creating an
-            # uncontrolled FYERS REST fan-out. The shared limiter remains authoritative.
-            rows=fetch_strategy_history(symbol,"5",23,now=now,budget_wait_seconds=history_wait)
-            return _completed(rows,5,now),None
+            # Capture time when this symbol's history is actually retrieved.
+            # The full-universe scan can take several minutes under the shared
+            # FYERS REST limiter; using the scan-start timestamp here would
+            # make late-arriving completed candles appear future-dated or stale.
+            observed_at=datetime.now(timezone.utc)
+            rows=fetch_strategy_history(symbol,"5",23,now=observed_at,budget_wait_seconds=history_wait)
+            intraday_observed_at[symbol]=observed_at
+            return _completed(rows,5,observed_at),None
         except Exception as exc:
+            intraday_observed_at[symbol]=datetime.now(timezone.utc)
             return None,exc
     with ThreadPoolExecutor(max_workers=min(2,len(daily_items)) or 1,thread_name_prefix="tp-intraday-history") as pool:
         intraday_history_results=list(pool.map(_intraday_history_result,daily_items))
@@ -405,9 +411,23 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_CANDLES","details":m5_validation["errors"]})
                 symbol_skip_reasons[symbol]="FIVE_MINUTE_CANDLE_INTEGRITY_FAILED"
                 continue
-            if not _bar_feed_fresh(m5,5,now,360):
+            freshness_reference=intraday_observed_at.get(symbol,datetime.now(timezone.utc))
+            if not _bar_feed_fresh(m5,5,freshness_reference,360):
                 validation_counts["intraday_stale"]+=1
-                validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_FRESHNESS","details":[{"reason":"COMPLETED_5M_FEED_STALE"}]})
+                latest=m5[-1] if m5 else {}
+                try:
+                    latest_end=epoch_datetime(latest["timestamp"])+timedelta(minutes=5)
+                    latest_age=round((freshness_reference-latest_end).total_seconds(),2)
+                    latest_timestamp=latest.get("timestamp")
+                except (KeyError,TypeError,ValueError,OverflowError):
+                    latest_age=None
+                    latest_timestamp=latest.get("timestamp") if isinstance(latest,dict) else None
+                validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_FRESHNESS",
+                    "details":[{"reason":"COMPLETED_5M_FEED_STALE",
+                        "latest_completed_timestamp":latest_timestamp,
+                        "latest_completed_age_seconds":latest_age,
+                        "checked_at":freshness_reference.isoformat(),
+                        "maximum_age_seconds":360}]})
                 symbol_skip_reasons[symbol]="COMPLETED_5M_FEED_STALE"
                 continue
             research_quote,quote_issue=_research_quote_context(quote,m5)
