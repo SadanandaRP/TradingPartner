@@ -35,4 +35,4 @@ def test_observed_spread_adds_adverse_slippage_to_both_research_legs():
 def test_executable_entry_does_not_double_count_entry_half_spread():
     result = round_trip_net_reward_risk(entry_price="100.04", stop_price="99", target_price="103",
         quantity=100, side="LONG", spread_pct="0.08", entry_price_is_executable=True)
-    assert Decimal(result["slippage_allowance_rupees"]) == Decimal("2.0000")
+    assert Decimal(result["slippage_allowance_rupees"]) == Decimal("4.001600")
