@@ -251,7 +251,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAP
         "closed":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),
         "rejections_by_reason":dict(sorted(rejection_counts.items())),
       },
-      "cost_assumptions":{"variable_fee_rate_per_side":str(fee),
-        "fixed_round_trip_cost":str(fixed),"slippage_per_share_per_side":str(slippage),
-        "note":"The variable rate is a conservative simplified cost estimate. Fixed cost defaults to zero; do not add flat per-order brokerage on top of the variable estimate. Replace with a broker-specific charge calculator when exact contract-note charges are available."},
+      "cost_assumptions":{"model":"FYERS_NSE_EQUITY_INTRADAY_ITEMISED",
+        "brokerage":"0.03% per executed order capped at ₹20",
+        "includes":["brokerage","NSE transaction charges","STT sell side","GST","SEBI turnover fee","stamp duty buy side","NSE IPFT"],
+        "fixed_round_trip_adjustment":str(fixed),"slippage_per_share_per_side":str(slippage),
+        "note":"Estimated from FYERS published NSE equity intraday rates. Paise rounding and contract-note clearing adjustments may differ; reconcile actual broker charges against the FYERS contract note."},
       "warning":"Replay uses supplied timestamped signals. Entries execute on the next 5-minute bar open with adverse entry slippage; 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop/target ambiguity assumes stop first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit."}
