@@ -578,3 +578,9 @@ td{color:#b8c4ce}
 .overview-activity-row{padding:7px 0}
 @media(max-width:1100px){.overview-scanner-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:620px){.overview-scanner-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.overview-blocker{flex-direction:column;gap:5px}.overview-priority-grid .overview-command-card{min-height:88px}}
+
+/* Overview: keep the header clean and align the four status cards */
+body.overview-active #refresh-button{display:none}
+.overview-priority-grid{align-items:stretch}
+.overview-priority-grid .overview-command-card{height:100%;display:flex;flex-direction:column;align-items:flex-start}
+.overview-priority-grid .overview-command-card small{margin-top:auto;padding-top:5px}
