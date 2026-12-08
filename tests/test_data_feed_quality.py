@@ -277,3 +277,39 @@ def test_fresh_check_marks_disconnected_without_attempting_reconnect():
     assert result["fresh_check_status"] == "DISCONNECTED"
     assert result["fresh_check_socket_restarted"] is False
     api._DATA_FEED_CHECK = None
+
+
+
+def test_scanner_startup_status_is_not_ready_when_fresh_check_not_started():
+    result = api._apply_scanner_startup_readiness({
+        "status": "HEALTHY", "live_feed_status": "HEALTHY",
+        "scanner_feed_status": "VALID", "fresh_check_status": "NOT_STARTED",
+        "entry_authorized": False,
+    })
+    assert result["scanner_feed_status"] == "VALID"
+    assert result["scanner_startup_status"] == "WAITING_FOR_FRESH_CHECK"
+    assert "must be VALID" in result["scanner_startup_reason"]
+    assert result["scanner_startup_entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
+def test_scanner_startup_status_ready_only_after_fresh_and_scanner_checks_pass():
+    result = api._apply_scanner_startup_readiness({
+        "status": "HEALTHY", "live_feed_status": "HEALTHY",
+        "scanner_feed_status": "VALID", "fresh_check_status": "VALID",
+        "entry_authorized": False,
+    })
+    assert result["scanner_startup_status"] == "READY"
+    assert result["scanner_startup_entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
+def test_scanner_startup_status_blocks_degraded_live_or_scanner_feed_even_after_fresh_check():
+    for payload in (
+        {"status": "DEGRADED", "live_feed_status": "DEGRADED", "scanner_feed_status": "VALID"},
+        {"status": "HEALTHY", "live_feed_status": "HEALTHY", "scanner_feed_status": "DEGRADED"},
+    ):
+        result = api._apply_scanner_startup_readiness({**payload, "fresh_check_status": "VALID"})
+        assert result["scanner_startup_status"] == "WAITING_FOR_DATA_QUALITY"
+        assert result["scanner_startup_entry_authorized"] is False
+        assert result["live_orders_enabled"] is False
