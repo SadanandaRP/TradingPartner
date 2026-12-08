@@ -22,6 +22,7 @@
   <button class="nav-item" data-page="markets"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18 8 12l4 3 8-9"/><path d="M15 6h5v5"/></svg></span>Market Watch</button>
   <button class="nav-item" data-page="scanner"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5M8 10.5h5M10.5 8v5"/></svg></span>Strategy Scanner</button>
   <button class="nav-item" data-page="historical"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></span>Historical Validation</button>
+  <button class="nav-item" data-page="datafeed"><span class="nav-icon">◉</span>Data Feed Quality</button>
   <button class="nav-item" data-page="missedaudit"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6m0 12h16"/><path d="m7 15 4-4 3 2 5-7"/><circle cx="19" cy="6" r="2"/></svg></span>Missed Trade Audit</button>
   <button class="nav-item" data-page="premarket"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></span>Pre-Market</button>
   <button class="nav-item" data-page="positions"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4z"/><path d="M8 9h8M8 13h5M8 16h3"/></svg></span>Positions</button>
@@ -166,6 +167,31 @@
    <article class="panel"><div class="panel-header"><div><div class="section-kicker">SCANNER / REPLAY RECONCILIATION</div><h3>Would the scanner have detected these trades?</h3></div><span class="range-pill">EVIDENCE ONLY</span></div><div id="historical-scanner-summary" class="scanner-diagnostic">Run historical validation to compare replay trades with timestamped scanner journal evidence.</div><div class="table-scroll"><table><thead><tr><th>SYMBOL</th><th>SIDE</th><th>TRIGGER TIME</th><th>TRADE RESULT</th><th>SCANNER EVIDENCE</th><th>REASON</th></tr></thead><tbody id="historical-scanner-trades"><tr><td colspan="6" class="empty-cell">No reconciliation results.</td></tr></tbody></table></div><p id="historical-scanner-warning" class="scanner-panel-copy">No recorded evidence does not prove the scanner failed. Development versions and settings may differ.</p></article>
   </div>
   <article class="panel"><div class="panel-header"><div><div class="section-kicker">METHODOLOGY / LIMITATIONS</div><h3>Research interpretation</h3></div><span class="range-pill">NO ENTRY AUTHORITY</span></div><ul id="historical-limitations" class="audit-list"><li>Historical validation has not been run.</li></ul><p id="historical-warning" class="scanner-panel-copy">Historical simulation is not a profitability guarantee or a release approval.</p></article>
+ </section>
+ <section class="page-view" id="page-datafeed">
+  <div class="scanner-heading">
+   <div class="scanner-heading-copy"><div class="section-kicker">LIVE MARKET DATA / QUALITY CONTROL</div><h2>Data feed quality</h2><p class="section-description">Inspect FYERS WebSocket freshness, exchange last-trade timestamps and locally aggregated candle coverage. This diagnostic reads existing in-memory observations only; it does not spend REST quota.</p></div>
+   <button class="button button-primary" id="refresh-data-feed">Refresh feed diagnostics ↻</button>
+  </div>
+  <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>FYERS read-only stream</b><small>Transport, quote freshness and candle coverage</small></div></div><div class="scanner-status-items">
+   <article class="scanner-stat"><span>FEED QUALITY</span><b id="datafeed-status">CHECKING</b></article>
+   <article class="scanner-stat"><span>TRANSPORT</span><b id="datafeed-transport">—</b></article>
+   <article class="scanner-stat"><span>LAST MESSAGE AGE</span><b id="datafeed-last-message">—</b></article>
+   <article class="scanner-stat scanner-stat-guard"><span>EXECUTION</span><b>DISABLED</b><small>Diagnostics cannot authorize entries</small></article>
+  </div></div>
+  <div class="metric-grid">
+   <article class="metric-card"><div class="metric-label">Fresh quotes</div><div class="metric-value" id="datafeed-fresh-quotes">—</div><div class="metric-foot" id="datafeed-quote-coverage">Quote freshness ≤ 15 seconds</div></article>
+   <article class="metric-card"><div class="metric-label">Fresh last trades</div><div class="metric-value" id="datafeed-fresh-trades">—</div><div class="metric-foot" id="datafeed-trade-coverage">Exchange trade-time freshness ≤ 15 seconds</div></article>
+   <article class="metric-card"><div class="metric-label">Symbols with local 1m candles</div><div class="metric-value" id="datafeed-1m-symbols">—</div><div class="metric-foot">Built from observed socket ticks</div></article>
+   <article class="metric-card"><div class="metric-label">Symbols with local 5m candles</div><div class="metric-value" id="datafeed-5m-symbols">—</div><div class="metric-foot">No missing bars synthesized</div></article>
+  </div>
+  <article class="panel">
+   <div class="panel-header"><div><div class="section-kicker">PER-INSTRUMENT FEED AUDIT</div><h3>Quote, trade-time and candle integrity</h3><p class="scanner-panel-copy" id="datafeed-reason">Waiting for read-only socket diagnostics.</p></div><span class="range-pill" id="datafeed-asof">NOT CHECKED</span></div>
+   <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>QUOTE</th><th>QUOTE AGE</th><th>LAST TRADE</th><th>TRADE AGE</th><th>1M BARS</th><th>5M BARS</th><th>15M BARS</th></tr></thead><tbody id="datafeed-symbols"><tr><td colspan="8" class="empty-cell">Waiting for feed diagnostics…</td></tr></tbody></table></div>
+   <div class="scanner-table-foot"><span id="datafeed-error">No diagnostics received yet.</span><span>REST REQUESTS: 0 · NO ENTRY AUTHORITY</span></div>
+  </article>
+  <article class="panel"><div class="panel-header"><div><div class="section-kicker">INTERPRETATION</div><h3>Feed-quality rules</h3></div><span class="range-pill">READ ONLY</span></div><ul class="audit-list"><li>Quote and last-trade freshness are measured separately; a recent socket message does not prove a recent trade.</li><li>Local 1m, 5m and 15m candle counts reflect bars actually built from observed ticks. Gaps are not filled with synthetic candles.</li><li>A candle is not considered volume-baseline-valid merely because it exists.</li><li>Healthy transport or feed coverage never grants paper-entry authorization. Existing quote, depth, session, risk and execution gates remain independent.</li><li>This page does not call FYERS REST APIs, perform history backfills or modify trading state.</li></ul>
+  </article>
  </section>
  <section class="page-view" id="page-missedaudit">
   <div class="scanner-heading">
