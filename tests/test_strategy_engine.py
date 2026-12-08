@@ -25,7 +25,12 @@ def test_profit_lock_ladder():
     assert target_stop_r("1.55","100","1","LONG")["locked_r"]==0
     assert target_stop_r("2","100","1","LONG")["locked_r"]==Decimal("1.80")
     assert target_stop_r("2.5","100","1","SHORT")["locked_r"]==Decimal("2.15")
-    assert target_stop_r("12","100","1","LONG")["peak_r"]==10
+    uncapped = target_stop_r("12","100","1","LONG")
+    assert uncapped["peak_r"] == Decimal("12")
+    assert uncapped["locked_r"] == Decimal("11.55")
+    further = target_stop_r("25","100","1","LONG")
+    assert further["peak_r"] == Decimal("25")
+    assert further["locked_r"] == Decimal("24.55")
 
 def test_insufficient_bars_fail_closed():
     assert evaluate_setup("TEST",bars(20),bars(20),tick_size=".05",obstacles=["110"],adr_abs="10",day_range="1")["status"]=="REJECTED"
