@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=canonical-ui-system-3">
+<link rel="stylesheet" href="/static/styles.css?v=remove-all-refresh-controls-4">
 </head>
 <body>
 <div class="app-shell">
@@ -107,7 +107,7 @@
   </article>
   </section>
  <section class="page-view" id="page-markets">
-  <div class="section-top"><div><div class="section-kicker">NSE / FYERS</div><h2>Market watch</h2></div><button class="button button-outline" data-action="refresh">Refresh quotes ↻</button></div>
+
   <div class="panel"><div class="panel-header"><div><div class="section-kicker">WATCHLIST</div><h3>Tracked instruments</h3></div><span class="mini-badge" id="market-count">— instruments</span></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>LAST PRICE</th><th>CHANGE</th><th>BID</th><th>ASK</th><th>SPREAD</th><th>DEPTH CHECK</th></tr></thead><tbody id="market-table"><tr><td colspan="7" class="empty-cell">Waiting for market data…</td></tr></tbody></table></div><div class="panel-foot"><span id="market-data-note">FYERS read-only market data</span><span class="panel-foot-spacer"></span><span id="market-data-quality">Quality —</span></div></div>
  </section>
  <section class="page-view scanner-page" id="page-scanner">
@@ -148,7 +148,7 @@
  <section class="page-view premarket-page" id="page-premarket">
   <div class="scanner-heading">
    <div class="scanner-heading-copy"><div class="section-kicker">PRE-OPEN RESEARCH <span class="scanner-live-mark"></span></div><h2>Pre-market intelligence</h2></div>
-   <button class="button button-primary" id="run-premarket"><span class="scanner-button-icon">◷</span>Refresh analysis <span>↗</span></button>
+
   </div>
   <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>Pre-market engine</b><small>Scheduled for 08:30 IST on NSE trading days</small></div></div><div class="scanner-status-items">
    <article class="scanner-stat"><span>ENGINE STATUS</span><b id="premarket-status">WAITING</b></article>
@@ -204,7 +204,7 @@
  <section class="page-view" id="page-datafeed">
   <div class="scanner-heading">
    <div class="scanner-heading-copy"><div class="section-kicker">LIVE MARKET DATA / QUALITY CONTROL</div><h2>Data feed quality</h2></div>
-   <div class="scanner-heading-actions"><button class="button button-primary" id="start-data-feed-check">Start fresh check ↻</button><button class="button button-outline" id="refresh-data-feed">Refresh status</button></div>
+
   </div>
   <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>FYERS read-only stream</b><small>Transport, quote freshness and candle coverage</small></div></div><div class="scanner-status-items">
    <article class="scanner-stat"><span>FRESH CHECK</span><b id="datafeed-check-status">NOT STARTED</b></article>
@@ -286,7 +286,7 @@
   <div class="panel"><div class="panel-header"><div><div class="section-kicker">REALIZED PERFORMANCE</div><h3>Strategy trade history</h3></div></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>DIRECTION</th><th>RESULT</th><th>NET P&amp;L</th><th>EXIT REASON</th><th>TRADE TYPE</th></tr></thead><tbody id="analytics-trades-table"><tr><td colspan="6" class="empty-cell">No attributed strategy trades.</td></tr></tbody></table></div></div>
  </section>
  <section class="page-view" id="page-system">
-  <div class="section-top"><div><div class="section-kicker">PLATFORM OPERATIONS</div><h2>System health</h2></div><button class="button button-outline" data-action="refresh">Refresh status ↻</button></div>
+
   <div class="metric-grid"><article class="metric-card"><div class="metric-label">Application</div><div class="metric-value metric-value-small" id="system-app">—</div><div class="metric-foot">Local process health</div></article><article class="metric-card"><div class="metric-label">FYERS connection</div><div class="metric-value metric-value-small" id="system-fyers">—</div><div class="metric-foot">Read-only data access</div></article><article class="metric-card"><div class="metric-label">Research worker</div><div class="metric-value metric-value-small" id="system-scanner">—</div><div class="metric-foot">Background scanner</div></article><article class="metric-card"><div class="metric-label">Paper guardian</div><div class="metric-value metric-value-small" id="system-guardian">—</div><div class="metric-foot">Position monitoring</div></article></div>
   <div class="content-grid"><article class="panel"><div class="panel-header"><div><div class="section-kicker">BROKER CONNECTIVITY</div><h3>FYERS data connection</h3></div><span class="mini-badge" id="fyers-state">—</span></div><div id="fyers-details" class="detail-list"></div><a class="button button-primary" href="/api/fyers/login" id="system-connect">Connect FYERS <span>↗</span></a></article><article class="panel"><div class="panel-header"><div><div class="section-kicker">BACKGROUND SERVICES</div><h3>Worker health</h3></div></div><div id="worker-details" class="health-list"></div></article></div>
   <div class="panel"><div class="panel-header"><div><div class="section-kicker">RISK GOVERNANCE</div><h3>Paper account guardrails</h3></div><span class="mini-badge badge-green">ACTIVE CONTROLS</span></div><div class="guardrail-grid"><div><b>Paper execution</b><span>Only simulated positions are supported.</span></div><div><b>Live broker orders</b><span>Disabled in the application.</span></div><div><b>Entry authorization</b><span>Independent risk and data checks are required.</span></div><div><b>Kill switch</b><span>Account freeze control is available to the operator.</span></div></div></div>
@@ -301,6 +301,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=canonical-ui-system-3" defer></script>
+<script src="/static/app.js?v=remove-all-refresh-controls-4" defer></script>
 </body>
 </html>
