@@ -108,8 +108,11 @@ function renderOverviewCommandCenter(){
  const scannerReady=String(first(feed,['scanner_startup_status'],'UNKNOWN')).toUpperCase()==='READY';
  const appGood=['HEALTHY','OK','READY','UP'].includes(healthStatus);
  const fyersLabel=fyersConnected?'CONNECTED':'NOT CONNECTED';
- const feedLabel=feedStatus.replaceAll('_',' ');
- const scannerLabel=scannerReady?'READY':scannerStatus.replaceAll('_',' ');
+ const feedLabel=/WAITING|NOT_STARTED/.test(feedStatus)?'PENDING':feedStatus.replaceAll('_',' ');
+ const session=d.market_session||{};
+ const sessionRaw=String(first(session,['status','session','state'],'UNKNOWN')).toUpperCase();
+ const marketClosed=/CLOSED|POST_SESSION/.test(sessionRaw);
+ const scannerLabel=scannerReady?'READY':marketClosed?'PAUSED':scannerStatus.replaceAll('_',' ');
  const setStatus=(id,value,tone)=>{const el=$(id);if(!el)return;el.textContent=value;el.dataset.state=tone||'unknown';};
  setStatus('overview-app-status',healthStatus,appGood?'good':'bad');
  set('overview-app-detail','Local service');
@@ -119,8 +122,7 @@ function renderOverviewCommandCenter(){
  setStatus('overview-feed-status',feedLabel,feedGood?'good':feedStatus.includes('WAITING')?'warn':'bad');
  const freshCount=Number(feed.fresh_check_quotes??feed.fresh_quote_symbols??0);const expectedCount=Number(feed.fresh_check_expected_symbols??feed.symbols_expected??0);const checkState=String(feed.fresh_check_status||'').toUpperCase();set('overview-feed-detail',!checkState||/NOT_STARTED|WAITING/.test(checkState)?'Fresh check pending':freshCount+' / '+(expectedCount||'—')+' fresh');
  setStatus('overview-scanner-status',scannerLabel,scannerReady?'good':/SCANNING|RUNNING/.test(scannerStatus)?'warn':'bad');
- const sessionRaw=String(first(session,['status','session','state'],'UNKNOWN')).toUpperCase();const marketClosed=/CLOSED|POST_SESSION/.test(sessionRaw);set('overview-scanner-detail',marketClosed?'Paused · market closed':scannerReady?'Ready to scan':'Awaiting readiness');
- const session=d.market_session||{};
+ set('overview-scanner-detail',marketClosed?'Paused · market closed':scannerReady?'Ready to scan':'Awaiting readiness');
  const sessionShort=/CLOSED|POST_SESSION/.test(sessionRaw)?'CLOSED':/PRE/.test(sessionRaw)?'PRE-MARKET':/OPEN|REGULAR/.test(sessionRaw)?'OPEN':sessionRaw.replaceAll('_',' ');set('overview-session-value',sessionShort);
  set('overview-session-detail',sessionShort==='CLOSED'?'Market closed':sessionShort==='OPEN'?'Market open':sessionShort);
  const quotes=Array.isArray(state.quotes)?state.quotes:[];
