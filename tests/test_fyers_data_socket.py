@@ -44,7 +44,7 @@ def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
     }
     assert stream.handle_message(first) is True
     fake_now[0] = stamp + 66
-    second = {**first, "ltp": 100.2, "last_traded_time": stamp + 65, "vol_traded_today": 1200}
+    second = {**first, "ltp": 100.2, "last_traded_time": stamp + 61, "vol_traded_today": 1200}
     assert stream.handle_message(second) is True
 
     quote = stream.quote_snapshot("NSE:RELIANCE-EQ")
@@ -806,7 +806,7 @@ def test_completed_candle_is_not_rewritten_for_unchanged_market_values(monkeypat
 
 def test_failed_or_partial_candle_persistence_is_retried(monkeypatch):
     stamp = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
-    monkeypatch.setattr(stream.time, "time", lambda: stamp + 65)
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 61)
     calls = []
     def fail_ack(symbol, rows):
         calls.append((symbol, rows))
@@ -831,7 +831,7 @@ def test_failed_or_partial_candle_persistence_is_retried(monkeypatch):
 
 def test_candle_fingerprint_includes_tick_count(monkeypatch):
     stamp = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
-    monkeypatch.setattr(stream.time, "time", lambda: stamp + 65)
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 61)
     writes = []
     monkeypatch.setattr(stream, "save_completed_candles",
         lambda symbol, rows: writes.append((symbol, rows)) or len(rows))
