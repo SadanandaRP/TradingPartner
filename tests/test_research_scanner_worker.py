@@ -369,3 +369,198 @@ def test_start_research_scanner_is_idempotent_and_stop_is_safe():
     assert stopped["worker_alive"] is False
     assert stopped["live_orders_enabled"] is False
 
+
+
+def test_save_budget_persists_all_four_budget_values(monkeypatch):
+    from contextlib import contextmanager
+    from services import research_scanner_worker as worker
+
+    statements = []
+
+    class FakeConnection:
+        def execute(self, sql, params):
+            statements.append((sql, params))
+
+    @contextmanager
+    def fake_connect():
+        yield FakeConnection()
+
+    import core.database as database
+    monkeypatch.setattr(database, "connect", fake_connect)
+
+    worker._save_budget("2026-12-09", 7, 1234.5, True)
+
+    assert len(statements) == 4
+    assert [row[1][0] for row in statements] == list(worker._BUDGET_KEYS)
+    assert [row[1][1] for row in statements] == ["2026-12-09", "7", "1234.5", "1"]
+
+
+def test_load_budget_reads_only_scanner_budget_keys(monkeypatch):
+    from contextlib import contextmanager
+    from services import research_scanner_worker as worker
+    import core.database as database
+
+    class FakeCursor:
+        def fetchall(self):
+            return [
+                {"key": worker._BUDGET_KEYS[0], "value": "2026-12-09"},
+                {"key": worker._BUDGET_KEYS[1], "value": "4"},
+            ]
+
+    class FakeConnection:
+        def execute(self, sql, params):
+            assert "automatic_research" in sql
+            assert tuple(params) == worker._BUDGET_KEYS
+            return FakeCursor()
+
+    @contextmanager
+    def fake_connect():
+        yield FakeConnection()
+
+    monkeypatch.setattr(database, "connect", fake_connect)
+    assert worker._load_budget() == {
+        worker._BUDGET_KEYS[0]: "2026-12-09",
+        worker._BUDGET_KEYS[1]: "4",
+    }
+
+
+def test_automatic_scan_cycle_records_summary_and_protection(monkeypatch):
+    from services import research_scanner_worker as worker
+    import routers.strategy as strategy
+    import services.market_data as market_data
+    import services.fyers_data_socket as socket
+    import core.journal as journal
+    import monitoring.market_data_audit as market_audit
+    import services.missed_trade_audit as missed_audit
+    import monitoring.paper_session_evidence as evidence
+
+    events = []
+    evidence_rows = []
+    decision = {"symbol": "NSE:AAA-EQ", "status": "SIGNAL", "reason": "qualified"}
+    monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ"})
+    monkeypatch.setattr(market_data, "fyers_rest_budget_snapshot", lambda: {"remaining": 100})
+    monkeypatch.setattr(strategy, "run_paper_strategy", lambda symbols: {
+        "status": "RESEARCH_COMPLETE",
+        "scan": {
+            "status": "RESEARCH_COMPLETE",
+            "signals": [decision],
+            "universe_requested": 1,
+            "universe_ranked": 1,
+            "market_regime": {"regime": "TREND"},
+            "scan_validation": {"status": "VALID"},
+            "scan_coverage": {"requested": 1},
+            "symbol_scan_timings": {"AAA": {"history": 0.1}},
+        },
+        "opened": [],
+        "rejected": [{"symbol": "NSE:AAA-EQ", "reason": "FINAL_RISK_GATE"}],
+    })
+    monkeypatch.setattr(socket, "snapshot", lambda: {"connected": True})
+    monkeypatch.setattr(market_audit, "audit_scan_cadence", lambda **kwargs: {"status": "VALID", "missed_cycles": 0})
+    monkeypatch.setattr(market_audit, "audit_socket_feed", lambda *args, **kwargs: {"status": "VALID"})
+    monkeypatch.setattr(journal, "append_event", lambda name, payload: events.append((name, payload)))
+    monkeypatch.setattr(missed_audit, "build_execution_reconciliation", lambda decisions, opened, rejected: {
+        "status": "VALID", "eligible_signal_count": len(decisions),
+    })
+    monkeypatch.setattr(evidence, "record_scan_cycle", lambda day, payload: evidence_rows.append((day, payload)))
+    monkeypatch.setattr(worker, "update_scan_progress", lambda *args: None)
+
+    worker._run_scan()
+    state = worker.snapshot()
+
+    assert [name for name, _ in events] == [
+        "AUTOMATIC_PAPER_SCAN_SUMMARY", "MISSED_TRADE_PROTECTION_CYCLE",
+    ]
+    assert events[0][1]["live_orders_enabled"] is False
+    assert events[1][1]["scanner_decision_count"] == 1
+    assert state["last_status"] == "PAPER_ENTRIES_BLOCKED"
+    assert state["last_paper_entries_rejected"] == 1
+    assert state["last_audit_persisted"] == 2
+    assert state["last_missed_trade_protection"]["audit_persisted"] is True
+    assert state["last_market_data_audit_status"] == "VALID"
+    assert state["last_scan_coverage"]["outcome_integrity"] == "SOURCE_ROWS_PRESENT"
+    assert len(evidence_rows) == 1
+
+
+def test_automatic_scan_reconstructs_missing_outcomes_and_handles_open_entries(monkeypatch):
+    from services import research_scanner_worker as worker
+    import routers.strategy as strategy
+    import services.market_data as market_data
+    import services.fyers_data_socket as socket
+    import core.journal as journal
+    import monitoring.market_data_audit as market_audit
+    import services.missed_trade_audit as missed_audit
+    import monitoring.paper_session_evidence as evidence
+
+    events = []
+    monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ", "BBB": "NSE:BBB-EQ"})
+    monkeypatch.setattr(market_data, "fyers_rest_budget_snapshot", lambda: {})
+    monkeypatch.setattr(strategy, "run_paper_strategy", lambda symbols: {
+        "scan": {
+            "status": "NO_SIGNALS",
+            "signals": [],
+            "universe_requested": 2,
+            "scan_coverage": {"requested": 2, "symbol_skip_reasons": {"AAA": "NO_CANDLES"}},
+        },
+        "opened": [{"symbol": "NSE:AAA-EQ"}],
+        "rejected": [],
+    })
+    monkeypatch.setattr(socket, "snapshot", lambda: {})
+    monkeypatch.setattr(market_audit, "audit_scan_cadence", lambda **kwargs: {"status": "BASELINE", "missed_cycles": 2})
+    monkeypatch.setattr(market_audit, "audit_socket_feed", lambda *args, **kwargs: {})
+    monkeypatch.setattr(journal, "append_event", lambda name, payload: events.append(name))
+    monkeypatch.setattr(missed_audit, "build_execution_reconciliation", lambda *args: {"status": "VALID"})
+    monkeypatch.setattr(evidence, "record_scan_cycle", lambda *args: None)
+    monkeypatch.setattr(worker, "update_scan_progress", lambda *args: None)
+
+    worker._run_scan()
+    state = worker.snapshot()
+
+    assert state["last_status"] == "PAPER_ENTRIES_OPENED"
+    assert state["last_scan_coverage"]["outcome_integrity"] == "MISSING_ROWS_RECONSTRUCTED_AS_DIAGNOSTICS"
+    assert state["last_scan_coverage"]["diagnostic_rows_synthesized"] == 2
+    assert state["last_missed_scan_cycles"] == 2
+    assert state["last_paper_entries_opened"] == 1
+    assert state["entry_authorized"] is False
+    assert state["live_orders_enabled"] is False
+
+
+def test_automatic_scan_audit_failures_are_reported_without_authorizing_entries(monkeypatch):
+    from services import research_scanner_worker as worker
+    import routers.strategy as strategy
+    import services.market_data as market_data
+    import services.fyers_data_socket as socket
+    import core.journal as journal
+    import monitoring.market_data_audit as market_audit
+    import services.missed_trade_audit as missed_audit
+    import monitoring.paper_session_evidence as evidence
+
+    calls = {"append": 0}
+    monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ"})
+    monkeypatch.setattr(market_data, "fyers_rest_budget_snapshot", lambda: {})
+    monkeypatch.setattr(strategy, "run_paper_strategy", lambda symbols: {
+        "scan": {"status": "WATCHLIST_ONLY", "signals": [
+            {"symbol": "AAA", "status": "WATCHLIST_ONLY"}
+        ], "universe_requested": 1},
+        "opened": [], "rejected": [],
+    })
+    monkeypatch.setattr(socket, "snapshot", lambda: {})
+    monkeypatch.setattr(market_audit, "audit_scan_cadence", lambda **kwargs: {})
+    monkeypatch.setattr(market_audit, "audit_socket_feed", lambda *args, **kwargs: {})
+    def fail_second_event(name, payload):
+        calls["append"] += 1
+        if calls["append"] == 2:
+            raise OSError("journal unavailable")
+    monkeypatch.setattr(journal, "append_event", fail_second_event)
+    monkeypatch.setattr(missed_audit, "build_execution_reconciliation", lambda *args: {"status": "VALID"})
+    monkeypatch.setattr(evidence, "record_scan_cycle", lambda *args: (_ for _ in ()).throw(OSError("evidence unavailable")))
+    monkeypatch.setattr(worker, "update_scan_progress", lambda *args: None)
+
+    worker._run_scan()
+    state = worker.snapshot()
+
+    assert state["last_scan_audit_status"] == "VALID"
+    assert state["last_missed_trade_protection"]["status"] == "AUDIT_PERSISTENCE_FAILED"
+    assert state["last_missed_trade_protection"]["audit_persisted"] is False
+    assert state["last_status"] == "WATCHLIST_ONLY"
+    assert state["entry_authorized"] is False
+    assert state["live_orders_enabled"] is False
