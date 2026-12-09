@@ -339,19 +339,30 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     _wait_for_depth_rate_slot()
     request_started_at = datetime.now(timezone.utc).timestamp()
     request_started_monotonic = time.monotonic()
+    request_event_id = None
     try:
-        from services.fyers_rest_telemetry import record_request
-        record_request("quotes")
+        from services.fyers_rest_telemetry import record_request, record_outcome
+        request_event_id = record_request("quotes")
         response = client.quotes({"symbols": ",".join(requested)})
     except Exception as exc:
+        try:
+            from services.fyers_rest_telemetry import record_outcome
+            record_outcome(request_event_id, "RATE_LIMITED" if any(x in str(exc).lower() for x in ("429", "-360", "rate limit", "too many")) else "ERROR")
+        except Exception:
+            pass
         record_fyers_rate_limit({"message": str(exc)})
         # Surface only the exception class; SDK exception text can contain request details.
         raise MarketDataUnavailable(
             f"FYERS quote request failed ({type(exc).__name__}). Check token validity and Market Data permission."
         ) from exc
     if not isinstance(response, dict):
+        from services.fyers_rest_telemetry import record_outcome
+        record_outcome(request_event_id, "ERROR")
         raise MarketDataUnavailable("FYERS quote response was not a JSON object.")
     if response.get("s") != "ok":
+        from services.fyers_rest_telemetry import record_outcome
+        code = response.get("code")
+        record_outcome(request_event_id, "RATE_LIMITED" if code in (-360, -429, 429) else "FAILED")
         record_fyers_rate_limit(response)
         # Provider diagnostics are useful here, but never include request headers or tokens.
         code = response.get("code")
@@ -363,9 +374,13 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
         )
     data = response.get("d")
     if not isinstance(data, list):
+        from services.fyers_rest_telemetry import record_outcome
+        record_outcome(request_event_id, "ERROR")
         raise MarketDataUnavailable(
             f"FYERS Quotes API returned an invalid data collection (d_type={type(data).__name__})."
         )
+    from services.fyers_rest_telemetry import record_outcome
+    record_outcome(request_event_id, "SUCCESS")
     received_at = datetime.now(timezone.utc).timestamp()
     request_latency_seconds = max(0.0, time.monotonic() - request_started_monotonic)
     by_symbol = {}
