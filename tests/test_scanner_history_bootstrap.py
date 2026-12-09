@@ -184,7 +184,7 @@ def test_fresh_provider_tail_does_not_hide_missing_0915_session_prefix(monkeypat
     monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [])
 
     result = history.fetch_strategy_history(
-        "NSE:RELIANCE-EQ", "5", 1, now=now,
+        "NSE:RELIANCE-EQ", "5", 1, now=now, require_session_prefix=True,
     )
 
     assert calls == [(1, None), (2, 45.0)]
