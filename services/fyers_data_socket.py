@@ -183,8 +183,12 @@ def _update_candles(
                 bar["volume_baseline_valid"] = False
                 bar["volume_source"] = "CUMULATIVE_VOLUME_RESET"
             elif same_interval_observation and not bar.get("volume_integrity_invalidated"):
-                bar["volume_baseline_valid"] = True
-                bar["volume_source"] = "FYERS_CUMULATIVE_DELTA"
+                # A second cumulative-volume observation measures only the
+                # interval between observed ticks. It cannot prove that the
+                # beginning of this candle was observed, so it is never a
+                # complete-bar volume baseline for RVOL or entry decisions.
+                bar["volume_baseline_valid"] = False
+                bar["volume_source"] = "FYERS_CUMULATIVE_DELTA_PARTIAL"
             bar["high"] = max(bar["high"], price)
             bar["low"] = min(bar["low"], price)
             bar["close"] = price
@@ -516,7 +520,19 @@ def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
         if epoch_ist_date(row.get("timestamp")) < session_date
     ]
     historical_15m = aggregate_15m(historical) if historical else []
-    current_15m = candle_snapshot(symbol, 15, completed_only=True)
+    socket_state = snapshot()
+    socket_history_usable = bool(
+        socket_state.get("connected")
+        and not socket_state.get("recovery_required")
+        and not socket_state.get("reconnect_gap_detected")
+    )
+    # This path is used directly by the scanner, so it must apply the same
+    # reconnect-gap gate as fetch_strategy_history. Provider 5m fallback below
+    # remains available because it is independently timestamped history.
+    current_15m = (
+        candle_snapshot(symbol, 15, completed_only=True)
+        if socket_history_usable else []
+    )
     is_index = symbol in _INDEX_SYMBOLS
     accepted_current = []
     for row in current_15m:
@@ -798,8 +814,18 @@ def _on_error(message):
             if _state.get("connected") and not _socket_diagnostics.get("last_disconnect_at"):
                 _socket_diagnostics["reconnect_count"] += 1
             _socket_diagnostics["last_disconnect_at"] = time.time()
+            # L1/L2 snapshots from before the outage must never be paired with
+            # post-reconnect data, even if they remain inside their TTL.
+            _quotes.clear()
+            _depth_quotes.clear()
+            _last_day_volume.clear()
+            _last_volume_date.clear()
+            _last_volume_timestamp.clear()
+            _last_trade_timestamp.clear()
+            _last_observation_timestamp.clear()
             _state.update(status="DEGRADED", connected=False, recovery_required=True,
-                          reconnect_gap_detected=True, last_error=type(message).__name__)
+                          reconnect_gap_detected=True, last_error=type(message).__name__,
+                          symbols_seen=0)
 
 
 def _on_close(message):
@@ -810,7 +836,15 @@ def _on_close(message):
             if _state.get("connected") and not _socket_diagnostics.get("last_disconnect_at"):
                 _socket_diagnostics["reconnect_count"] += 1
             _socket_diagnostics["last_disconnect_at"] = time.time()
-            _state.update(status="DISCONNECTED", connected=False, reconnect_gap_detected=True, recovery_required=True)
+            _quotes.clear()
+            _depth_quotes.clear()
+            _last_day_volume.clear()
+            _last_volume_date.clear()
+            _last_volume_timestamp.clear()
+            _last_trade_timestamp.clear()
+            _last_observation_timestamp.clear()
+            _state.update(status="DISCONNECTED", connected=False, reconnect_gap_detected=True,
+                          recovery_required=True, symbols_seen=0)
     _logger.warning("FYERS Data Socket closed.")
 
 
@@ -862,6 +896,15 @@ def start_fyers_data_socket():
                     )
                 _socket_diagnostics["last_connect_at"] = connected_at
                 _socket_diagnostics["last_disconnect_at"] = None
+                # A new transport generation starts with empty live snapshots;
+                # only callbacks received on this connection may repopulate L1/L2.
+                _quotes.clear()
+                _depth_quotes.clear()
+                _last_day_volume.clear()
+                _last_volume_date.clear()
+                _last_volume_timestamp.clear()
+                _last_trade_timestamp.clear()
+                _last_observation_timestamp.clear()
                 _socket_diagnostics["subscription_requests"] = {
                     "SymbolUpdate": len(_SYMBOLS), "DepthUpdate": len(WATCHLIST.values())
                 }
