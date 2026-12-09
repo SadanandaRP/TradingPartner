@@ -13,7 +13,7 @@ from services.strategy_engine import evaluate_setup
 from services.fyers_data_socket import strategy_15m_snapshot
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth
 from services.session_guard import session_policy,is_nse_trading_day
-from services.market_context import relative_strength_score,market_regime,time_of_day_relative_volume
+from services.market_context import relative_strength_score,market_regime,time_of_day_relative_volume_diagnostic
 from services.scanner import rank_candidates
 from services.exchange_calendar import load_nse_holidays, previous_nse_session
 from services.scanner import validate_trailing_20_sessions,load_instrument_tick_sizes
@@ -71,11 +71,14 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at):
         if research_quote is None:
             return {"status": "QUOTE_UNAVAILABLE", "reason": quote_issue}
         m15 = _completed(strategy_15m_snapshot(WATCHLIST[symbol], m5, now=now), 15, now)
-        tod_rvol = time_of_day_relative_volume(m5, lookback=20)
+        rvol_result = time_of_day_relative_volume_diagnostic(m5, lookback=20)
+        tod_rvol = rvol_result["value"]
         if tod_rvol is None:
-            return {"status": "RVOL_UNAVAILABLE"}
+            return {"status": "RVOL_UNAVAILABLE",
+                    "rvol_diagnostics": rvol_result["diagnostics"]}
         return {"status": "READY", "validation": validation, "research_quote": research_quote,
-                "m15": m15, "tod_rvol": tod_rvol}
+                "m15": m15, "tod_rvol": tod_rvol,
+                "rvol_diagnostics": rvol_result["diagnostics"]}
     except (MarketDataUnavailable, ValueError, TypeError, ZeroDivisionError) as exc:
         return {"status": "ERROR", "reason": str(exc)[:140]}
 
@@ -664,7 +667,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     reason="TIME_OF_DAY_RVOL_UNAVAILABLE_OR_INCOMPLETE_SESSION_PREFIX"
                     symbol_skip_reasons[symbol]=reason
                     validation_counts["rvol_unavailable"]+=1
-                    validation_failures.append({"symbol":symbol,"stage":"TIME_OF_DAY_RVOL","details":[{"reason":reason}]})
+                    validation_failures.append({"symbol":symbol,"stage":"TIME_OF_DAY_RVOL",
+                        "details":prepared.get("rvol_diagnostics") or {"reason":reason}})
                     continue
                 if prepared["status"]!="READY":
                     raise MarketDataUnavailable(prepared.get("reason","CANDIDATE_PREPARATION_FAILED"))
