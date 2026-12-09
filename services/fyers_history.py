@@ -287,7 +287,7 @@ def _provider_session_prefix_is_complete(rows, local_date, minutes):
         return False
 
 
-def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None):
+def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None, require_session_prefix: bool = False):
     """Return session history with validated local stream bars preferred for today.
 
     Historical REST candles remain the bootstrap and recovery source. Equity
@@ -411,7 +411,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     # tail. Refresh a small two-day provider window only when the local stream
     # cannot supply a fresh completed candle. This avoids stale 8-hour cache
     # rows without adding REST calls for symbols with healthy socket candles.
-    if age is None or age < 0 or age > max_age or not provider_prefix_complete:
+    if age is None or age < 0 or age > max_age or (require_session_prefix and not provider_prefix_complete):
         tail_wait = budget_wait_seconds
         if wait_deadline_monotonic is not None:
             tail_wait = min(
@@ -429,12 +429,19 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             )
         except MarketDataUnavailable:
             tail = []
-        fresh_provider_session = [
+        completed_provider_session = [
             row for row in tail
             if epoch_ist_date(row["timestamp"]) == local_date
-            and 0 <= moment.timestamp() - (row["timestamp"] + minutes * 60) <= max_age
+            and row["timestamp"] + minutes * 60 <= moment.timestamp()
         ]
-        if fresh_provider_session:
+        latest_tail_age = (
+            moment.timestamp() - (
+                max(completed_provider_session, key=lambda row: row["timestamp"])["timestamp"]
+                + minutes * 60
+            )
+            if completed_provider_session else None
+        )
+        if latest_tail_age is not None and 0 <= latest_tail_age <= max_age:
             # Preserve the completed opening prefix from the original provider
             # history while refreshing the live tail. Returning only the small
             # two-day tail here used to discard older same-day candles (for
@@ -447,7 +454,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             session_by_timestamp = {
                 row["timestamp"]: dict(row) for row in cached_provider_session
             }
-            for row in fresh_provider_session:
+            for row in completed_provider_session:
                 session_by_timestamp[row["timestamp"]] = dict(row)
             merged = historical + list(session_by_timestamp.values())
             merged.sort(key=lambda row: row["timestamp"])
