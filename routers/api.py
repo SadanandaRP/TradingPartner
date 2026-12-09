@@ -984,7 +984,8 @@ def trade_excursion_analytics():
                 state = {}
         except (TypeError, ValueError):
             state = {}
-        observed = bool(state.get("last_excursion_at")) or int(state.get("observation_count") or 0) > 0
+        count_value = decimal_value(state.get("observation_count") or 0)
+        observed = bool(state.get("last_excursion_at")) or (count_value is not None and count_value > 0)
         buckets = state.get("time_in_r_buckets") or {} if observed else {}
         if row["status"] == "OPEN":
             open_count += 1
