@@ -142,8 +142,9 @@ def test_data_feed_quality_distinguishes_disconnected_and_recovery_states():
     gap_only = api._build_data_feed_quality(
         _socket_state(recovery_required=False, reconnect_gap_detected=True), now_epoch=1000
     )
-    assert gap_only["status"] == "DEGRADED"
+    assert gap_only["status"] == "DEGRADED"  # stale symbol coverage remains a real blocker
     assert gap_only["reconnect_gap_detected"] is True
+    assert gap_only["live_feed_audit"]["recovery_required"] is False
 
 
 def test_data_feed_quality_endpoint_uses_socket_snapshot_only(monkeypatch):
