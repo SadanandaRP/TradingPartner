@@ -507,6 +507,10 @@ function renderScanner(s){
  if(!detail)detail=status==='SCANNING'?'The automatic scanner is evaluating market data and candidate setups.':'No scan diagnostic has been reported yet.';
  const readiness=s?.data_readiness||{};
  const readinessText=readiness.status?('Feed readiness: '+readiness.status+' — '+(readiness.reason||'')):'';
+ const rest=s?.last_fyers_rest_budget||{};
+ const restText=Number.isFinite(Number(rest.history_queue_wait_ms_last))
+  ?('FYERS history queue wait '+Number(rest.history_queue_wait_ms_last).toFixed(1)+'ms last / '+Number(rest.history_queue_wait_ms_max||0).toFixed(1)+'ms max · provider '+Number(rest.history_provider_ms_last||0).toFixed(1)+'ms last / '+Number(rest.history_provider_ms_max||0).toFixed(1)+'ms max · queue budget timeouts '+Number(rest.history_queue_wait_timeouts||0))
+  :'FYERS history queue diagnostics will appear after history requests';
  const coverageText=Number(coverage.requested)>0
   ?('Coverage: '+(coverage.daily_validated??0)+'/'+coverage.requested+' daily validated · '+(coverage.intraday_checked??0)+' intraday checked · '+(coverage.candidate_pool??0)+' candidates · '+(coverage.ranked_candidates??0)+' ranked · '+(coverage.final_symbol_outcomes??outcomes.length)+' outcomes · '+(coverage.skipped_symbols??0)+' skipped'+(coverage.diagnostic_rows_synthesized?' · '+coverage.diagnostic_rows_synthesized+' diagnostic rows reconstructed':''))
   :'Coverage: awaiting a completed symbol-level scan';
@@ -514,7 +518,7 @@ function renderScanner(s){
   detail+=' '+coverage.research_only_quote_assumptions+' research-only evaluations used a conservative maximum-spread assumption; they cannot authorize entries.';
  const diagnostic=$('scanner-diagnostic');
  if(diagnostic){
-  diagnostic.textContent=[String(detail),coverageText,readinessText].filter(Boolean).join(' · ');
+  diagnostic.textContent=[String(detail),coverageText,readinessText,restText].filter(Boolean).join(' · ');
   diagnostic.classList.toggle('is-blocked',status==='BLOCKED');
   diagnostic.classList.toggle('is-scanning',status==='SCANNING');
  }
