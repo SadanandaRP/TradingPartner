@@ -76,6 +76,7 @@ def update_excursion_state(state, *, side, entry, initial_stop, quantity, mark,
     return {
         "mfe_r": str(mfe),
         "mae_r": str(mae),
+        "observation_count": int(previous.get("observation_count") or (1 if last_at else 0)) + 1,
         "last_r": str(current_r),
         "last_r_bucket": bucket_for_r(current_r),
         "time_in_r_buckets": buckets,
