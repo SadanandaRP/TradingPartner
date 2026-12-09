@@ -70,64 +70,106 @@ def _session_volume_prefixes(rows):
         return (), ()
 
 
-def time_of_day_relative_volume(candles, *, lookback=20):
-    """Current cumulative 5m volume / same-time mean across 20 complete prior sessions.
-
-    Per-session cumulative volume is memoized by its exact timestamp/volume rows.
-    Repeated scans therefore reuse the unchanged 20-session baseline while only
-    the current session's changing prefix needs to be recalculated.
-    """
-    if lookback < 20 or not candles:
-        return None
+def time_of_day_relative_volume_diagnostic(candles, *, lookback=20):
+    """Return strict same-time RVOL and explain incomplete session prefixes."""
+    diagnostics = {
+        "status": "UNAVAILABLE", "reason": None, "current_session": {},
+        "reference_sessions_required": int(lookback), "reference_sessions_valid": 0,
+        "reference_sessions_rejected": [],
+    }
+    if lookback < 20:
+        diagnostics["reason"] = "LOOKBACK_BELOW_MINIMUM_20_SESSIONS"
+        return {"value": None, "diagnostics": diagnostics}
+    if not candles:
+        diagnostics["reason"] = "NO_CANDLES"
+        return {"value": None, "diagnostics": diagnostics}
     try:
-        normalized = [
-            (normalize_epoch_seconds(row["timestamp"]), str(row["volume"]))
-            for row in candles
-        ]
+        normalized = [(normalize_epoch_seconds(row["timestamp"]), str(row["volume"])) for row in candles]
         normalized.sort(key=lambda item: item[0])
         stamps = [stamp for stamp, _ in normalized]
         if len(stamps) != len(set(stamps)):
-            return None
-        current_stamp = stamps[-1]
-        current_local = epoch_datetime(current_stamp).astimezone(IST)
+            diagnostics["reason"] = "DUPLICATE_CANDLE_TIMESTAMPS"
+            return {"value": None, "diagnostics": diagnostics}
+        current_local = epoch_datetime(stamps[-1]).astimezone(IST)
         current_clock = current_local.time().replace(tzinfo=None)
         current_minutes = current_clock.hour * 60 + current_clock.minute
         start_minutes = 9 * 60 + 15
         if current_minutes < start_minutes or (current_minutes - start_minutes) % 5:
-            return None
+            diagnostics["reason"] = "LATEST_CANDLE_NOT_ON_5M_SESSION_GRID"
+            return {"value": None, "diagnostics": diagnostics}
         expected = (current_minutes - start_minutes) // 5 + 1
-
         grouped = {}
         for stamp, volume in normalized:
-            day = epoch_ist_date(stamp)
-            grouped.setdefault(day, []).append((stamp, volume))
+            grouped.setdefault(epoch_ist_date(stamp), []).append((stamp, volume))
 
-        def prefix_volume(day, day_rows):
-            session_stamps, cumulative = _session_volume_prefixes(tuple(day_rows))
-            cutoff = int(datetime.combine(day, current_clock, tzinfo=IST).timestamp())
-            count = bisect_right(session_stamps, cutoff)
-            if count != expected:
-                return None
-            return cumulative[count - 1]
+        def inspect_prefix(day, rows):
+            if not rows:
+                return None, {"reason": "SESSION_MISSING", "observed_bars": 0}
+            try:
+                parsed = sorted((normalize_epoch_seconds(stamp), Decimal(str(volume))) for stamp, volume in rows)
+            except (TypeError, ValueError, ArithmeticError):
+                return None, {"reason": "INVALID_TIMESTAMP_OR_VOLUME"}
+            day_stamps = [stamp for stamp, _ in parsed]
+            if len(day_stamps) != len(set(day_stamps)):
+                return None, {"reason": "DUPLICATE_SESSION_TIMESTAMPS"}
+            if epoch_datetime(day_stamps[0]).astimezone(IST).time().replace(tzinfo=None) != time(9, 15):
+                return None, {"reason": "MISSING_0915_OPENING_BAR", "first_timestamp": day_stamps[0]}
+            cumulative = Decimal(0)
+            for index in range(expected):
+                expected_stamp = day_stamps[0] + 300 * index
+                if index >= len(parsed):
+                    return None, {"reason": "INCOMPLETE_SESSION_PREFIX", "observed_bars": index,
+                                  "expected_bars": expected, "first_missing_timestamp": expected_stamp}
+                stamp, volume = parsed[index]
+                if stamp != expected_stamp:
+                    return None, {"reason": "GAP_IN_SESSION_PREFIX", "observed_bars": index,
+                                  "expected_bars": expected, "expected_timestamp": expected_stamp,
+                                  "observed_timestamp": stamp}
+                if not volume.is_finite() or volume < 0:
+                    return None, {"reason": "INVALID_SESSION_VOLUME", "timestamp": stamp}
+                cumulative += volume
+            if cumulative <= 0:
+                return None, {"reason": "NON_POSITIVE_CUMULATIVE_VOLUME", "observed_bars": expected}
+            return cumulative, {"reason": None, "observed_bars": expected, "expected_bars": expected,
+                                "first_timestamp": day_stamps[0], "last_timestamp": day_stamps[expected-1],
+                                "cumulative_volume": str(cumulative)}
 
         current_day = current_local.date()
-        current_volume = prefix_volume(current_day, grouped.get(current_day, ()))
-        if current_volume is None or current_volume <= 0:
-            return None
-
-        valid_volumes = []
+        current_volume, current_detail = inspect_prefix(current_day, grouped.get(current_day, ()))
+        diagnostics["current_session"] = current_detail
+        if current_volume is None:
+            diagnostics["reason"] = "CURRENT_SESSION_" + str(current_detail.get("reason"))
+            return {"value": None, "diagnostics": diagnostics}
+        valid = []
+        rejected = []
         for day in sorted((day for day in grouped if day < current_day), reverse=True):
-            volume = prefix_volume(day, grouped[day])
-            if volume is not None and volume > 0:
-                valid_volumes.append(volume)
-            if len(valid_volumes) == lookback:
+            volume, detail = inspect_prefix(day, grouped[day])
+            if volume is not None:
+                valid.append(volume)
+            elif len(rejected) < 10:
+                rejected.append({"session_date": day.isoformat(), **detail})
+            if len(valid) == lookback:
                 break
-        if len(valid_volumes) < lookback:
-            return None
-        average = sum(valid_volumes, Decimal(0)) / Decimal(lookback)
-        return current_volume / average if average > 0 else None
-    except (KeyError, TypeError, ValueError, ArithmeticError):
-        return None
+        diagnostics["reference_sessions_valid"] = len(valid)
+        diagnostics["reference_sessions_rejected"] = rejected
+        if len(valid) < lookback:
+            diagnostics["reason"] = "INSUFFICIENT_VALID_REFERENCE_SESSIONS"
+            return {"value": None, "diagnostics": diagnostics}
+        average = sum(valid, Decimal(0)) / Decimal(lookback)
+        if average <= 0:
+            diagnostics["reason"] = "NON_POSITIVE_REFERENCE_VOLUME_AVERAGE"
+            return {"value": None, "diagnostics": diagnostics}
+        diagnostics["status"] = "VALID"
+        diagnostics["reference_volume_average"] = str(average)
+        return {"value": current_volume / average, "diagnostics": diagnostics}
+    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+        diagnostics["reason"] = "INVALID_RVOL_INPUT: " + str(exc)[:120]
+        return {"value": None, "diagnostics": diagnostics}
+
+
+def time_of_day_relative_volume(candles, *, lookback=20):
+    """Backward-compatible strict RVOL value wrapper."""
+    return time_of_day_relative_volume_diagnostic(candles, lookback=lookback)["value"]
 
 def breadth_percentage(advancers,decliners,observations=None):
     """Use every observed constituent, including unchanged symbols, in breadth."""
