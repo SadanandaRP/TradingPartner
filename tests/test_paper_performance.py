@@ -1,12 +1,15 @@
 from decimal import Decimal
+import os
 
-from services.paper_performance import STARTING_CAPITAL, summarize_trades, is_strategy_analytics_trade
+from services.paper_performance import summarize_trades, is_strategy_analytics_trade
 
 
-def test_empty_paper_account_starts_at_one_hundred_thousand():
+def test_empty_paper_account_uses_configured_capital():
     result = summarize_trades([])
-    assert Decimal(result["starting_capital"]) == Decimal("100000")
-    assert Decimal(result["balance"]) == Decimal("100000")
+    configured = Decimal(os.environ["PAPER_STARTING_CAPITAL"])
+    assert Decimal(result["starting_capital"]) == configured
+    assert Decimal(result["balance"]) == configured
+    assert result["capital_configured"] is True
     assert result["total_trades"] == 0
     assert result["win_rate"] == "0.00"
 
@@ -22,7 +25,7 @@ def test_performance_uses_closed_trade_net_pnl_only():
     assert Decimal(result["total_profit"]) == Decimal("100")
     assert Decimal(result["total_loss"]) == Decimal("40")
     assert Decimal(result["net_pnl"]) == Decimal("60")
-    assert Decimal(result["balance"]) == Decimal("100060")
+    assert Decimal(result["balance"]) == Decimal(os.environ["PAPER_STARTING_CAPITAL"]) + Decimal("60")
     assert result["total_trades"] == 4
     assert result["closed_trades"] == 3
     assert result["open_trades"] == 1
@@ -48,9 +51,24 @@ def test_test_demo_trades_remain_in_audit_but_do_not_change_paper_account():
     ]
     result = summarize_trades(trades)
     assert Decimal(result["net_pnl"]) == Decimal("12.50")
-    assert Decimal(result["balance"]) == Decimal("100012.50")
+    assert Decimal(result["balance"]) == Decimal(os.environ["PAPER_STARTING_CAPITAL"]) + Decimal("12.50")
     assert result["total_trades"] == 1
     assert result["closed_trades"] == 1
     assert result["open_trades"] == 0
     assert result["excluded_test_demo_trades"] == 2
     assert result["audit_trade_count"] == 3
+
+
+def test_missing_capital_does_not_invent_a_paper_balance(monkeypatch):
+    monkeypatch.delenv("PAPER_STARTING_CAPITAL", raising=False)
+    result = summarize_trades([])
+    assert result["starting_capital"] is None
+    assert result["balance"] is None
+    assert result["capital_configured"] is False
+
+
+def test_paper_performance_reads_capital_from_environment(monkeypatch):
+    monkeypatch.setenv("PAPER_STARTING_CAPITAL", "9876.54")
+    result = summarize_trades([])
+    assert result["starting_capital"] == "9876.54"
+    assert result["balance"] == "9876.54"
