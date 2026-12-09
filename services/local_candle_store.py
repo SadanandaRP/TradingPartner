@@ -68,11 +68,16 @@ def save_completed_candles(symbol: str, rows) -> int:
                     or low > min(op, close, high) or volume < 0 or ticks < 1):
                 continue
             baseline = bool(bar.get("volume_baseline_valid"))
+            invalidated = bool(bar.get("volume_integrity_invalidated"))
             source = str(bar.get("volume_source") or "")
+            # An invalidated cumulative-volume interval can never also claim
+            # a valid baseline, regardless of symbol or storage provenance.
+            if invalidated and baseline:
+                continue
             if symbol not in ("NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX") and not baseline:
                 continue
             values.append((symbol, minutes, stamp, op, high, low, close, volume, ticks,
-                           int(baseline), int(bool(bar.get("volume_integrity_invalidated"))),
+                           int(baseline), int(invalidated),
                            int(bool(bar.get("contiguous_from_previous"))), source,
                            str(bar.get("timestamp_source") or ""), today))
         except (KeyError, TypeError, ValueError, OverflowError, OSError):
@@ -126,7 +131,7 @@ def load_session_candles(*, now_epoch: float | None = None) -> dict:
             if min(op, high, low, close) <= 0 or high < max(op, close, low) or low > min(op, close, high) or volume < 0 or ticks < 1:
                 continue
             is_index = symbol in ("NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX")
-            if not is_index and not baseline:
+            if (bool(invalidated) and bool(baseline)) or (not is_index and not baseline):
                 continue
             bar = {
                 "timestamp": int(stamp), "open": float(op), "high": float(high),
