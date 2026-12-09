@@ -121,16 +121,15 @@ def test_local_candles_aggregate_ohlcv_without_inventing_initial_volume(monkeypa
     assert five[0]["low"] == 100
     assert five[0]["close"] == 103
     assert five[0]["volume"] == 20
-    # Both observations fall inside the same 5m/15m intervals, so the
-    # cumulative-volume delta is attributable to those bars. The 1m bar
-    # starts a new interval and correctly remains partial-baseline only.
-    assert five[0]["volume_baseline_valid"] is True
-    assert five[0]["volume_source"] == "FYERS_CUMULATIVE_DELTA"
+    # The first cumulative observation occurred after the interval opened.
+    # A later delta cannot reconstruct the unobserved beginning of the bar.
+    assert five[0]["volume_baseline_valid"] is False
+    assert five[0]["volume_source"] == "FYERS_CUMULATIVE_DELTA_PARTIAL"
     assert len(fifteen) == 1
     assert fifteen[0]["close"] == 103
     assert fifteen[0]["volume"] == 20
-    assert fifteen[0]["volume_baseline_valid"] is True
-    assert fifteen[0]["volume_source"] == "FYERS_CUMULATIVE_DELTA"
+    assert fifteen[0]["volume_baseline_valid"] is False
+    assert fifteen[0]["volume_source"] == "FYERS_CUMULATIVE_DELTA_PARTIAL"
 
 
 def test_candle_snapshot_rejects_unsupported_resolution():
