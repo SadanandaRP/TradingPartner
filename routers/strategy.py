@@ -70,7 +70,10 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at):
         research_quote, quote_issue = _research_quote_context(quote, m5)
         if research_quote is None:
             return {"status": "QUOTE_UNAVAILABLE", "reason": quote_issue}
-        m15 = _completed(strategy_15m_snapshot(WATCHLIST[symbol], m5, now=now), 15, now)
+        # Use the per-symbol observation time for both aggregation and completion.
+        # History retrieval can finish after scan start; using scan-start time
+        # here would discard a valid completed 15m candle.
+        m15 = _completed(strategy_15m_snapshot(WATCHLIST[symbol], m5, now=observed_at), 15, observed_at)
         rvol_result = time_of_day_relative_volume_diagnostic(m5, lookback=20)
         tod_rvol = rvol_result["value"]
         if tod_rvol is None:
@@ -296,6 +299,22 @@ def _scan_validation_status(validation_failed,coverage_complete):
     """A fully covered scan with zero candidates is valid, not degraded."""
     return "PASS" if validation_failed==0 and coverage_complete else "DEGRADED"
 
+
+def _record_candidate_preparation_error(symbol, exc, validation_counts,
+                                        validation_failures, symbol_skip_reasons):
+    """Account for candidate preparation exceptions as independent validation failures."""
+    validation_counts["candidate_preparation_failed"] += 1
+    detail = {"reason": type(exc).__name__, "message": str(exc)[:180]}
+    validation_failures.append({
+        "symbol": symbol,
+        "stage": "CANDIDATE_PREPARATION",
+        "details": [detail],
+    })
+    symbol_skip_reasons[symbol] = (
+        "INTRADAY_OR_CANDIDATE_EVALUATION_FAILED: "
+        + type(exc).__name__ + ": " + str(exc)[:140]
+    )
+
 def _validated_scan_symbols(symbols: str) -> list[str]:
     """Validate against the actual configured universe, including its full default set."""
     requested=list(dict.fromkeys(x.strip().upper() for x in symbols.split(",") if x.strip()))
@@ -445,7 +464,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;symbol_skip_reasons={}
     breadth_missing_symbols=[]
     daily_history_failures=[]
-    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0}
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_preparation_failed":0}
     validation_failures=[]
     indicator_quality={}
     # Fetch independent daily series concurrently. The shared FYERS limiter and
@@ -520,6 +539,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         regime["classification_reasons"]=list(regime.get("classification_reasons") or [])
         regime["classification_reasons"].append(
             f"INSUFFICIENT_LIVE_BREADTH_COVERAGE:{breadth_observations}/{len(requested)}_REQUIRED_20")
+        regime["block_reasons"] = list(regime["classification_reasons"])
     # Only a newly completed candle advances hysteresis. Replaying historical
     # bars with current breadth/VIX would introduce look-ahead into confirmation.
     if current_session_15m and not coverage_degraded:
@@ -627,11 +647,17 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         if history_result[1] is None:
             candidate_prep_items.append((symbol, history_result[0], quote_map.get(symbol),
                 intraday_observed_at.get(symbol, datetime.now(timezone.utc))))
+    def _timed_candidate_preparation(item):
+        started = time.monotonic()
+        prepared = _prepare_intraday_candidate(item[0], item[1], item[2], now, item[3])
+        return item[0], prepared, round(max(0.0, time.monotonic() - started), 4)
+
     with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(candidate_prep_items)) or 1,
                             thread_name_prefix="tp-candidate-prepare") as pool:
-        candidate_preparations = dict(pool.map(
-            lambda item: (item[0], _prepare_intraday_candidate(item[0], item[1], item[2], now, item[3])),
-            candidate_prep_items))
+        candidate_preparations = {
+            symbol: (prepared, elapsed)
+            for symbol, prepared, elapsed in pool.map(_timed_candidate_preparation, candidate_prep_items)
+        }
     for symbol_index,((symbol,daily),history_result) in enumerate(zip(daily_items,intraday_history_results),start=1):
         with _measure_symbol_stage(symbol_scan_timings, symbol, "candidate_evaluation"):
             progress("CANDIDATE_RANKING",f"Evaluating completed 5m setup data {symbol_index}/{len(daily_items)} · {symbol}.")
@@ -644,7 +670,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         continue
                     raise MarketDataUnavailable("Intraday history unavailable: "+str(history_error)[:160]) from history_error
                 validation_counts["intraday_checked"]+=1
-                prepared=candidate_preparations.get(symbol,{"status":"ERROR","reason":"CANDIDATE_PREPARATION_MISSING"})
+                prepared, preparation_seconds = candidate_preparations.get(
+                    symbol, ({"status":"ERROR","reason":"CANDIDATE_PREPARATION_MISSING"}, None))
+                if preparation_seconds is not None:
+                    symbol_scan_timings.setdefault(symbol, {})["candidate_preparation"] = preparation_seconds
                 if prepared["status"]=="CANDLE_INVALID":
                     validation_counts["intraday_failed"]+=1
                     validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_CANDLES","details":prepared["validation"]["errors"]})
@@ -711,7 +740,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
                   "relative_strength":rs,"liquidity":liq,"gap_pct":gap}
             except (MarketDataUnavailable,ValueError,TypeError,ZeroDivisionError) as exc:
-                symbol_skip_reasons[symbol]="INTRADAY_OR_CANDIDATE_EVALUATION_FAILED: "+str(exc)[:140]
+                _record_candidate_preparation_error(
+                    symbol, exc, validation_counts, validation_failures, symbol_skip_reasons)
     performance["candidate_evaluation_seconds"]=round(time.monotonic()-candidate_evaluation_started,3)
     ranking_validation_started=time.monotonic()
     ranked=rank_candidates(candidates,sector_cap=5,limit=len(requested))
@@ -816,15 +846,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
                     elif regime["regime"] in {"STRONG_BEARISH","WEAK_BEARISH"} and result["side"]!="SHORT":
                         result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
-                    elif execution_blockers:
-                        result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
-                            "reason":"Setup retained for research; market-regime or confirmation gate blocks execution.",
-                            "execution_blockers":execution_blockers,"score":result.get("score"),
-                            "module_scores":result.get("module_scores",{}),"indicators":result.get("indicators",{}),
-                            "risk_checks":result.get("risk_checks",{}),"trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
-                            "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
-                            "target_price":result.get("target_price"),"one_r":result.get("one_r"),
-                            "runway_r":result.get("runway_r")}
                 if result.get("status")=="SIGNAL" and not ctx["research_quote"]["execution_quote_ready"]:
                     result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
                         "reason":"Research setup passed, but a fresh executable two-sided quote was not validated.",
@@ -908,7 +929,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if validation_counts["decision_replay_not_checked"]:
         validation_failures.append({"stage":"DECISION_REPLAY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_REPLAYED","ranked":len(ranked),"checked":validation_counts["decision_replay_checked"]}]})
     validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_integrity_checked"]+validation_counts["decision_replay_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["decision_replay_not_checked"]+validation_counts["decision_replay_failed"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+(1 if coverage_degraded else 0)
+    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["decision_replay_not_checked"]+validation_counts["decision_replay_failed"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_preparation_failed"]+(1 if coverage_degraded else 0)
     coverage_complete=(not coverage_degraded
         and validation_counts["daily_checked"]==len(requested)
         and validation_counts["intraday_checked"]==len(daily_items)
