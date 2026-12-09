@@ -158,3 +158,36 @@ def test_fresh_provider_tail_is_used_without_extra_rest_refresh_when_socket_is_d
 
     assert result[-1]["timestamp"] == fresh_ts
     assert calls == [8, 8, 7]
+
+
+def test_fresh_provider_tail_does_not_hide_missing_0915_session_prefix(monkeypatch):
+    """A recent last bar is not enough when the opening prefix is incomplete."""
+    from datetime import timedelta
+
+    now = datetime(2026, 12, 8, 9, 31, tzinfo=IST)
+
+    def candle(hour, minute, close):
+        stamp = int(datetime(2026, 12, 8, hour, minute, tzinfo=IST).timestamp())
+        return {"timestamp": stamp, "open": str(close), "high": str(close + 1),
+                "low": str(close - 1), "close": str(close), "volume": "1000"}
+
+    incomplete = [candle(9, 20, 101), candle(9, 25, 102)]
+    complete = [candle(9, 15, 100), candle(9, 20, 101), candle(9, 25, 102)]
+    calls = []
+
+    def fake_fetch(symbol, resolution, days, **kwargs):
+        calls.append((days, kwargs.get("cache_ttl_seconds")))
+        return complete if days == 2 else incomplete
+
+    monkeypatch.setattr(history, "fetch_history", fake_fetch)
+    _disconnected_socket(monkeypatch)
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [])
+
+    result = history.fetch_strategy_history(
+        "NSE:RELIANCE-EQ", "5", 1, now=now,
+    )
+
+    assert calls == [(1, None), (2, 45.0)]
+    assert [row["timestamp"] for row in result if datetime.fromtimestamp(
+        row["timestamp"], IST
+    ).date() == now.date()] == [row["timestamp"] for row in complete]
