@@ -209,9 +209,8 @@ def _update_candles(
                 bar["complete"] = is_complete
                 if is_complete and (index_without_volume or bar.get("volume_baseline_valid") is True):
                     completed_rows.append((minutes, dict(bar)))
-    if completed_rows:
-        save_completed_candles(symbol, completed_rows)
     _trace_candle(symbol, "accepted", stamp=stamp)
+    return completed_rows
 
 
 def handle_message(message):
@@ -317,6 +316,7 @@ def handle_message(message):
         "change": message.get("ch"), "change_pct": message.get("chp"),
         "source": "FYERS_DATA_SOCKET",
     }
+    completed_rows = []
     with _LOCK:
         previous_trade = _last_trade_timestamp.get(symbol)
         if traded_at is not None and previous_trade is not None and traded_at < previous_trade:
@@ -332,13 +332,27 @@ def handle_message(message):
             _last_trade_timestamp[symbol] = traded_at
         _quotes[symbol] = quote
         if is_index or 0 <= received_at - traded_at <= 15:
-            _update_candles(symbol, ltp, volume, observation_at, last_qty,
-                            timestamp_source=timestamp_source)
+            completed_rows = _update_candles(
+                symbol, ltp, volume, observation_at, last_qty,
+                timestamp_source=timestamp_source,
+            )
         else:
             _trace_candle(symbol, "rejected", "STALE_OR_FUTURE_EXCHANGE_TRADE", stamp=traded_at)
         _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()
         _state["messages_received"] += 1
         _state["symbols_seen"] = len(_quotes)
+    # SQLite persistence is deliberately outside the socket lock: slow disk
+    # writes must not block concurrent quote/depth callbacks or snapshots.
+    if completed_rows:
+        try:
+            save_completed_candles(symbol, completed_rows)
+        except Exception as exc:
+            with _LOCK:
+                _socket_diagnostics["persistence_errors"] = int(
+                    _socket_diagnostics.get("persistence_errors") or 0
+                ) + 1
+                _socket_diagnostics["last_persistence_error"] = type(exc).__name__
+            _logger.warning("Completed candle persistence failed (%s).", type(exc).__name__)
     return True
 
 
