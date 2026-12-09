@@ -13,6 +13,7 @@ from monitoring.data_quality import assess_quality
 from recovery.kill_switch import entries_blocked
 import os
 from pathlib import Path
+from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS
 
 BLOCKING_RISK={"CALIBRATION_FAILURE","STALE","REQUIRES_REVIEW","DEGRADED"}
 BLOCKING_HEALTH={"DEGRADED","SUSPENDED","REVIEW_REQUIRED"}
@@ -151,7 +152,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
     failures=[name for name,gate in gates.items() if not gate["passed"]]
     return {"authorized":not failures,"status":("AUTOMATIC_PAPER_EXPERIMENT" if automatic_paper_mode else "AUTHORIZED_PHASE_1_PAPER") if not failures else "BLOCKED",
         "gates":gates,"failed_gates":failures,"clock_health":clock,
-        "risk_cap_pct":"0.10" if not failures and automatic_paper_mode else ("0.50" if not failures else "0"),
-        "max_positions":4 if not failures and automatic_paper_mode else (2 if not failures else 0),
+        "risk_cap_pct":str(RISK_PER_TRADE_PCT) if not failures else "0",
+        "max_positions":MAX_OPEN_POSITIONS if not failures else 0,
         "mode":"AUTOMATIC_PAPER_EXPERIMENT" if automatic_paper_mode and not failures else "GOVERNED_PAPER",
         "live_orders_enabled":False,"broker_data_access":"FYERS_READ_ONLY","entry_kind":entry_kind}
