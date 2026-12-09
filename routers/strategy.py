@@ -300,14 +300,14 @@ def _scan_validation_status(validation_failed,coverage_complete):
     return "PASS" if validation_failed==0 and coverage_complete else "DEGRADED"
 
 
-def _record_candidate_preparation_error(symbol, exc, validation_counts,
+def _record_candidate_evaluation_error(symbol, exc, validation_counts,
                                         validation_failures, symbol_skip_reasons):
-    """Account for candidate preparation exceptions as independent validation failures."""
-    validation_counts["candidate_preparation_failed"] += 1
+    """Account for candidate evaluation exceptions as independent validation failures."""
+    validation_counts["candidate_evaluation_failed"] += 1
     detail = {"reason": type(exc).__name__, "message": str(exc)[:180]}
     validation_failures.append({
         "symbol": symbol,
-        "stage": "CANDIDATE_PREPARATION",
+        "stage": "CANDIDATE_EVALUATION",
         "details": [detail],
     })
     symbol_skip_reasons[symbol] = (
@@ -464,7 +464,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;symbol_skip_reasons={}
     breadth_missing_symbols=[]
     daily_history_failures=[]
-    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_preparation_failed":0}
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_evaluation_failed":0}
     validation_failures=[]
     indicator_quality={}
     # Fetch independent daily series concurrently. The shared FYERS limiter and
@@ -740,7 +740,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
                   "relative_strength":rs,"liquidity":liq,"gap_pct":gap}
             except (MarketDataUnavailable,ValueError,TypeError,ZeroDivisionError) as exc:
-                _record_candidate_preparation_error(
+                _record_candidate_evaluation_error(
                     symbol, exc, validation_counts, validation_failures, symbol_skip_reasons)
     performance["candidate_evaluation_seconds"]=round(time.monotonic()-candidate_evaluation_started,3)
     ranking_validation_started=time.monotonic()
@@ -929,7 +929,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if validation_counts["decision_replay_not_checked"]:
         validation_failures.append({"stage":"DECISION_REPLAY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_REPLAYED","ranked":len(ranked),"checked":validation_counts["decision_replay_checked"]}]})
     validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_integrity_checked"]+validation_counts["decision_replay_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["decision_replay_not_checked"]+validation_counts["decision_replay_failed"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_preparation_failed"]+(1 if coverage_degraded else 0)
+    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["decision_replay_not_checked"]+validation_counts["decision_replay_failed"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_evaluation_failed"]+(1 if coverage_degraded else 0)
     coverage_complete=(not coverage_degraded
         and validation_counts["daily_checked"]==len(requested)
         and validation_counts["intraday_checked"]==len(daily_items)
