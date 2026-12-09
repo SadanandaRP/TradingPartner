@@ -37,6 +37,7 @@ def test_live_excursion_state_tracks_mfe_mae_and_observed_time():
     )
     assert Decimal(second["mfe_r"]) > 0
     assert Decimal(second["mae_r"]) < 0
+    assert second["observation_count"] == 2
     assert second["time_in_r_buckets"]["1_TO_2R"] == 10.0
 
 
