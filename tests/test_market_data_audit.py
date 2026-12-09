@@ -180,3 +180,54 @@ def test_complete_cached_feed_is_still_degraded_when_socket_is_disconnected():
         expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
     )
     assert result["status"] == "DEGRADED"
+
+
+
+def test_socket_feed_audit_accepts_only_explicit_complete_5m_derived_15m_fallback():
+    row = _symbol_health(age15=1400)
+    row["candles"]["15m"]["history_derived_from_5m"] = {
+        "completed_candles": 3,
+        "latest_completed_timestamp": 1796804100,
+        "latest_completed_age_seconds": 480,
+        "source": "FYERS_HISTORY_5M_DERIVED_15M",
+        "constituent_count": 3,
+    }
+    result = audit_socket_feed(
+        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
+        expected_symbols=["NSE:RELIANCE-EQ"],
+        required_15m_symbols=["NSE:RELIANCE-EQ"],
+        now_epoch=datetime(2026, 12, 9, 12, 38, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp(),
+    )
+    assert result["status"] == "VALID"
+    assert result["symbols_missing_15m"] == []
+    assert result["symbols_using_15m_5m_fallback"] == ["NSE:RELIANCE-EQ"]
+    assert result["entry_authorized"] is False
+
+
+def test_socket_feed_audit_rejects_incomplete_or_stale_5m_derived_15m_fallback():
+    row = _symbol_health(age15=1400)
+    row["candles"]["15m"]["history_derived_from_5m"] = {
+        "completed_candles": 1,
+        "latest_completed_timestamp": 1796804100,
+        "latest_completed_age_seconds": 480,
+        "source": "FYERS_HISTORY_5M_DERIVED_15M",
+        "constituent_count": 2,
+    }
+    result = audit_socket_feed(
+        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
+        expected_symbols=["NSE:RELIANCE-EQ"],
+        required_15m_symbols=["NSE:RELIANCE-EQ"],
+        now_epoch=datetime(2026, 12, 9, 12, 38, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp(),
+    )
+    assert result["status"] == "DEGRADED"
+    assert result["symbols_missing_15m"] == ["NSE:RELIANCE-EQ"]
+    row["candles"]["15m"]["history_derived_from_5m"].update(
+        completed_candles=3, constituent_count=3, latest_completed_age_seconds=1300
+    )
+    stale = audit_socket_feed(
+        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
+        expected_symbols=["NSE:RELIANCE-EQ"],
+        required_15m_symbols=["NSE:RELIANCE-EQ"],
+        now_epoch=datetime(2026, 12, 9, 12, 38, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp(),
+    )
+    assert stale["symbols_missing_15m"] == ["NSE:RELIANCE-EQ"]
