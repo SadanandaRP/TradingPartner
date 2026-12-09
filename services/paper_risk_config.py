@@ -6,7 +6,7 @@ separately configurable because historical bid/ask data is unavailable.
 """
 from decimal import Decimal
 
-STARTING_CAPITAL = Decimal("100000.00")
+STARTING_CAPITAL = Decimal("5000.00")
 RISK_PER_TRADE_PCT = Decimal("0.50")
 DAILY_LOSS_LIMIT_PCT = Decimal("1.50")
 MAX_OPEN_POSITIONS = 2
