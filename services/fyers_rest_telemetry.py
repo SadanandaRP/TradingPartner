@@ -30,13 +30,27 @@ def record_request(category: str, outcome: str = "ATTEMPTED") -> None:
         try:
             with connect() as db:
                 _ensure_table(db)
-                db.execute(
+                cursor = db.execute(
                     "INSERT INTO fyers_rest_request_events (requested_at_utc, trading_date_ist, category, outcome) VALUES (?, ?, ?, ?)",
                     (now.astimezone(ZoneInfo("UTC")).isoformat(), now.date().isoformat(), normalized, status),
                 )
+                return cursor.lastrowid
         except Exception:
             # Telemetry must never interrupt read-only market-data requests.
-            return
+            return None
+
+def record_outcome(request_id: int | None, outcome: str) -> None:
+    """Attach the terminal result to the exact dispatch event (safe under concurrency)."""
+    if request_id is None:
+        return
+    status = str(outcome or "ERROR").strip().upper()[:24] or "ERROR"
+    try:
+        with _LOCK:
+            with connect() as db:
+                _ensure_table(db)
+                db.execute("UPDATE fyers_rest_request_events SET outcome=? WHERE id=?", (status, int(request_id)))
+    except Exception:
+        return
 
 def record_cache_hit(category: str) -> None:
     # Cache hits are not REST calls and are deliberately excluded from totals.
@@ -70,6 +84,9 @@ def snapshot() -> dict:
                 result["successful_requests"] += count
             elif status in {"RATE_LIMITED", "429", "-360"}:
                 result["rate_limit_responses"] += count
+                result["failed_requests"] += count
+            elif status.startswith("RETRY"):
+                result["retry_requests"] += count
                 result["failed_requests"] += count
             elif status in {"FAILED", "ERROR"}:
                 result["failed_requests"] += count
