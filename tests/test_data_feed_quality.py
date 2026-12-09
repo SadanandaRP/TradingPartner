@@ -489,6 +489,10 @@ def test_feed_diagnostics_expose_socket_flow_and_symbol_timestamp_provenance():
         "rejections_by_reason": {"OUT_OF_ORDER_EXCHANGE_TRADE": 3, "STALE_INDEX_EXCHANGE_FEED_TIME": 2},
     }
     state["symbol_health"]["NSE:RELIANCE-EQ"]["timestamp_source"] = "EXCHANGE_LAST_TRADE_TIME"
+    state["symbol_health"]["NSE:RELIANCE-EQ"]["last_event_age_seconds"] = 0.5
+    state["symbol_health"]["NSE:RELIANCE-EQ"]["depth_age_seconds"] = 1.0
+    state["symbol_health"]["NSE:RELIANCE-EQ"]["depth_fresh"] = True
+    state["symbol_health"]["NSE:RELIANCE-EQ"]["depth_valid"] = False
     state["symbol_health"]["NSE:RELIANCE-EQ"]["exchange_feed_time"] = 1796800000
     state["symbol_health"]["NSE:RELIANCE-EQ"]["candle_trace"] = {
         "last_message_type": "sf", "last_event": "rejected",
@@ -506,6 +510,9 @@ def test_feed_diagnostics_expose_socket_flow_and_symbol_timestamp_provenance():
     assert diag["rejections_by_reason"]["OUT_OF_ORDER_EXCHANGE_TRADE"] == 3
     reliance = next(row for row in diag["per_symbol"] if row["symbol"] == "NSE:RELIANCE-EQ")
     assert reliance["timestamp_source"] == "EXCHANGE_LAST_TRADE_TIME"
+    assert reliance["last_event_age_seconds"] == 0.5
+    assert reliance["depth_fresh"] is True
+    assert reliance["depth_valid"] is False
     assert reliance["last_reason"] == "OUT_OF_ORDER_EXCHANGE_TRADE"
     assert reliance["rejected_ticks"] == 2
     assert result["entry_authorized"] is False
