@@ -409,7 +409,8 @@ def test_load_budget_reads_only_scanner_budget_keys(monkeypatch):
 
     class FakeConnection:
         def execute(self, sql, params):
-            assert "automatic_research" in sql
+            assert "SELECT key, value FROM app_state" in sql
+            assert sql.count("?") == len(worker._BUDGET_KEYS)
             assert tuple(params) == worker._BUDGET_KEYS
             return FakeCursor()
 
@@ -568,7 +569,7 @@ def test_automatic_scan_audit_failures_are_reported_without_authorizing_entries(
 
 def _run_worker_iteration(monkeypatch, *, local_now, calendar, trading_day=True,
                          quota_paused=False, scans_today=0, readiness=None,
-                         slot_acquired=True):
+                         slot_acquired=True, run_scan=None, save_budget=None):
     import datetime as datetime_module
     from services import research_scanner_worker as worker
     import services.session_guard as session_guard
@@ -609,8 +610,8 @@ def _run_worker_iteration(monkeypatch, *, local_now, calendar, trading_day=True,
     monkeypatch.setattr(session_guard, "session_policy", lambda _now: {"activity": "TEST_SESSION"})
     monkeypatch.setattr(session_guard, "is_nse_trading_day", lambda *_args: trading_day)
     monkeypatch.setattr(worker, "_check_market_data_readiness", lambda: readiness or {"status": "READY"})
-    monkeypatch.setattr(worker, "_save_budget", lambda *args, **kwargs: None)
-    monkeypatch.setattr(worker, "_run_scan", lambda: None)
+    monkeypatch.setattr(worker, "_save_budget", save_budget or (lambda *args, **kwargs: None))
+    monkeypatch.setattr(worker, "_run_scan", run_scan or (lambda: None))
     monkeypatch.setattr(worker, "acquire_scan_slot", lambda: slot_acquired)
     monkeypatch.setattr(worker, "release_scan_slot", lambda: None)
 
@@ -692,10 +693,10 @@ def test_worker_loop_runs_startup_scan_and_persists_daily_budget(monkeypatch):
 
     now = datetime.datetime(2026, 12, 9, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
     calls = []
-    monkeypatch.setattr(worker, "_run_scan", lambda: calls.append("scan"))
-    monkeypatch.setattr(worker, "_save_budget", lambda *args: calls.append(args))
     state = _run_worker_iteration(
         monkeypatch, local_now=now, calendar={"available": True, "holidays": []},
+        run_scan=lambda: calls.append("scan"),
+        save_budget=lambda *args: calls.append(args),
     )
     assert calls[0] == "scan"
     assert calls[1][0] == now.date().isoformat()
