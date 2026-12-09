@@ -24,11 +24,11 @@ def test_exact_trailing_20_session_integrity():
     counts={day:72 for day in sessions}
     result=validate_trailing_20_sessions(sessions=sessions,bars_by_symbol={"ABC":counts})
     assert result["valid"] and len(result["sessions"])==20
-    counts["D3"]=71
+    counts["D03"]=71
     assert not validate_trailing_20_sessions(sessions=sessions,bars_by_symbol={"ABC":counts})["valid"]
 
 def test_trailing_session_integrity_exposes_exact_rejected_session_diagnostics():
-    sessions=[f"D{i}" for i in range(20)]
+    sessions=[f"D{i:02d}" for i in range(20)]
     counts={day:75 for day in sessions}
     counts["D04"]=68
     stamps={}
