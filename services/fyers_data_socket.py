@@ -472,19 +472,27 @@ def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
     # The REST/history adapter has already validated provider OHLCV and
     # timestamp alignment. It is an explicit fallback for missing socket
     # buckets, not a way to override an observed socket bar.
-    provider_current_5m = [
-        row for row in history_rows
-        if acceptable(row, provider_history=True)
-        and row.get("timestamp") is not None
-        and epoch_ist_date(row["timestamp"]) == session_date
-        and row.get("timestamp") + 300 <= observed_at.timestamp()
-    ]
-    provider_15m = aggregate_15m(provider_current_5m) if provider_current_5m else []
     socket_by_stamp = {int(row["timestamp"]): row for row in accepted_current}
-    for row in provider_15m:
-        stamp = int(row["timestamp"])
-        if stamp not in socket_by_stamp:
-            socket_by_stamp[stamp] = dict(row)
+    missing_socket_buckets = {
+        int(row["timestamp"]) - (int(row["timestamp"]) % 900)
+        for row in history_rows
+        if row.get("timestamp") is not None
+        and epoch_ist_date(row["timestamp"]) == session_date
+    } - set(socket_by_stamp)
+    if missing_socket_buckets:
+        provider_current_5m = [
+            row for row in history_rows
+            if acceptable(row, provider_history=True)
+            and row.get("timestamp") is not None
+            and epoch_ist_date(row["timestamp"]) == session_date
+            and row["timestamp"] + 300 <= observed_at.timestamp()
+            and row["timestamp"] - (row["timestamp"] % 900) in missing_socket_buckets
+        ]
+        provider_15m = aggregate_15m(provider_current_5m) if provider_current_5m else []
+        for row in provider_15m:
+            stamp = int(row["timestamp"])
+            if stamp not in socket_by_stamp:
+                socket_by_stamp[stamp] = dict(row)
     combined = historical_15m + list(socket_by_stamp.values())
     combined.sort(key=lambda row: int(row["timestamp"]))
     return combined
