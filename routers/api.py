@@ -1067,7 +1067,7 @@ def gold_dashboard_snapshot():
     }
     return {"mode":"LOCAL_DEV_ONLY / PAPER","live_orders_enabled":False,
         "kill_switch":"ON" if state_rows.get("kill_switch")=="ON" else "NOT_REPORTED",
-        "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":4},
+        "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":2},
         "risk":risk_snapshot,
         "closed_positions":list(reversed([p for p in closed_rows if not is_test_or_demo_trade(p)])),"recent_events":list(reversed(events)),
         "event_count_returned":len(events),"event_history_truncated":len(events)>=40,
