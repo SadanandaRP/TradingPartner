@@ -4,9 +4,9 @@ These limits mirror the production paper risk gate. Historical replay uses the
 same capital and governance limits; its market-fill and cost assumptions remain
 separately configurable because historical bid/ask data is unavailable.
 """
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+import os
 
-STARTING_CAPITAL = Decimal("5000.00")
 RISK_PER_TRADE_PCT = Decimal("0.50")
 DAILY_LOSS_LIMIT_PCT = Decimal("1.50")
 MAX_OPEN_POSITIONS = 2
@@ -16,10 +16,31 @@ MAX_STOP_DISTANCE_PCT = Decimal("1.00")
 MINIMUM_REWARD_RISK = Decimal("2.00")
 
 
+def get_starting_capital():
+    """Read explicit paper capital; never substitute an application default."""
+    raw = os.getenv("PAPER_STARTING_CAPITAL", "").strip()
+    if not raw:
+        return None
+    try:
+        amount = Decimal(raw)
+    except InvalidOperation as exc:
+        raise RuntimeError("PAPER_STARTING_CAPITAL must be a valid positive decimal amount.") from exc
+    if not amount.is_finite() or amount <= 0:
+        raise RuntimeError("PAPER_STARTING_CAPITAL must be a valid positive decimal amount.")
+    return amount
+
+
+def _required_starting_capital():
+    amount = get_starting_capital()
+    if amount is None:
+        raise RuntimeError("Paper capital is not configured. Set PAPER_STARTING_CAPITAL in your local .env before paper sizing or historical replay.")
+    return str(amount)
+
+
 def historical_simulation_kwargs():
     """Return replay sizing/limits aligned with the live paper Phase 1 gate."""
     return {
-        "starting_equity": str(STARTING_CAPITAL),
+        "starting_equity": _required_starting_capital(),
         "risk_pct": str(RISK_PER_TRADE_PCT),
         "max_slots": MAX_OPEN_POSITIONS,
         "max_daily_losses": MAX_DAILY_LOSSES,
