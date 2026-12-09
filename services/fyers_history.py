@@ -421,7 +421,11 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         try:
             tail = (
                 fetch_history(
-                    symbol, resolution, 2, end_date=local_date, use_cache=True,
+                    symbol, resolution, 2, end_date=local_date,
+                    # A required opening prefix must not be "repaired" from the
+                    # same incomplete 45-second cache entry that triggered the
+                    # repair. Bypass cache for this one bounded provider refresh.
+                    use_cache=not require_session_prefix,
                     budget_wait_seconds=tail_wait,
                     cache_ttl_seconds=45.0,
                 )
