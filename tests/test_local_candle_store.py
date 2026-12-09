@@ -72,3 +72,40 @@ def test_store_ignores_corrupt_sqlite_file(tmp_path, monkeypatch):
     monkeypatch.setenv("TRADINGPARTNER_CANDLE_DB", str(path))
     assert store.load_session_candles() == {}
     assert store.save_completed_candles("NSE:RELIANCE-EQ", []) == 0
+
+
+def test_store_rejects_invalidated_bar_that_claims_valid_baseline(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRADINGPARTNER_CANDLE_DB", str(tmp_path / "candles.sqlite3"))
+    stamp = _today_completed_stamp()
+    contradictory = {
+        "timestamp": stamp, "open": 100, "high": 102, "low": 99, "close": 101,
+        "volume": 250, "ticks": 4, "complete": True,
+        "volume_baseline_valid": True, "volume_integrity_invalidated": True,
+        "volume_source": "CUMULATIVE_VOLUME_RESET",
+        "timestamp_source": "EXCHANGE_LAST_TRADE_TIME",
+    }
+    assert store.save_completed_candles("NSE:RELIANCE-EQ", [(5, contradictory)]) == 0
+    assert store.load_session_candles() == {}
+
+
+def test_store_restore_rejects_contradictory_persisted_integrity_flags(tmp_path, monkeypatch):
+    import sqlite3
+
+    path = tmp_path / "candles.sqlite3"
+    monkeypatch.setenv("TRADINGPARTNER_CANDLE_DB", str(path))
+    stamp = _today_completed_stamp()
+    valid = {
+        "timestamp": stamp, "open": 100, "high": 102, "low": 99, "close": 101,
+        "volume": 250, "ticks": 4, "complete": True,
+        "volume_baseline_valid": True, "volume_integrity_invalidated": False,
+        "contiguous_from_previous": True, "volume_source": "FYERS_CUMULATIVE_DELTA",
+        "timestamp_source": "EXCHANGE_LAST_TRADE_TIME",
+    }
+    assert store.save_completed_candles("NSE:RELIANCE-EQ", [(5, valid)]) == 1
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE socket_candles SET volume_integrity_invalidated=1 "
+            "WHERE symbol=? AND minutes=5 AND timestamp=?",
+            ("NSE:RELIANCE-EQ", stamp),
+        )
+    assert store.load_session_candles() == {}
