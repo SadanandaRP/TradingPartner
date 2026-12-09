@@ -22,12 +22,16 @@ def _daily_cache_path(key):
     return _DAILY_DISK_CACHE_DIR/f"{safe}_{resolution}_{days}_{end_iso}.json"
 
 def _read_daily_disk_cache(key,start,end):
-    if key[1] not in {"5","15","D"} or key[3] != datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat():
+    if key[1] not in {"5","15","D"}:
         return None
     path=_daily_cache_path(key)
     try:
+        # Validated history windows can survive restarts. Refresh at least daily
+        # so old or incomplete provider data cannot remain authoritative forever.
+        if time.time() - path.stat().st_mtime > 24 * 60 * 60:
+            return None
         payload=json.loads(path.read_text(encoding="utf-8"))
-        if payload.get("key") != list(key) or payload.get("saved_date") != key[3]:
+        if payload.get("key") != list(key):
             return None
         rows=payload.get("candles")
         if not isinstance(rows,list) or not rows:
@@ -60,7 +64,7 @@ def _read_daily_disk_cache(key,start,end):
         return None
 
 def _write_daily_disk_cache(key,candles):
-    if key[1] not in {"5","15","D"} or key[3] != datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat():
+    if key[1] not in {"5","15","D"}:
         return
     path=_daily_cache_path(key)
     try:
