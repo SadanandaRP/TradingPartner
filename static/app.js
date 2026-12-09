@@ -824,6 +824,25 @@ function renderDataFeedQuality(payload){
  const diagBody=$('datafeed-diagnostic-rows');
  if(diagBody)diagBody.innerHTML=diagRows.map(([name,status,detail])=>'<tr><td>'+esc(name)+'</td><td>'+esc(status)+'</td><td>'+esc(detail)+'</td></tr>').join('');
 
+ const socket=d.socket||{};
+ const messageTypes=socket.message_types||{};
+ const rejectionReasons=socket.rejections_by_reason||{};
+ const rejectionSummary=Object.entries(rejectionReasons).map(([reason,count])=>reason+' '+count).join(', ');
+ set('datafeed-socket-messages',String(socket.raw_messages_received??p.messages_received??0));
+ set('datafeed-socket-types','sf '+String(messageTypes.sf??0)+' · if '+String(messageTypes.if??0)+' · dp '+String(messageTypes.dp??socket.depth_messages_received??0));
+ set('datafeed-socket-ticks',String(socket.accepted_ticks??0)+' / '+String(socket.rejected_ticks??0));
+ set('datafeed-socket-rejects',rejectionSummary||'No rejected ticks recorded');
+ set('datafeed-socket-latency',socket.callback_duration_ms_last===null||socket.callback_duration_ms_last===undefined?'—':String(socket.callback_duration_ms_last)+' ms');
+ set('datafeed-socket-errors','Max '+String(socket.callback_duration_ms_max??0)+' ms · errors '+String(socket.callback_errors??0));
+ set('datafeed-socket-reconnects',String(socket.reconnect_count??0));
+ set('datafeed-socket-reconnect-duration',socket.last_reconnect_duration_seconds===null||socket.last_reconnect_duration_seconds===undefined?'No completed reconnect':'Last reconnect '+String(socket.last_reconnect_duration_seconds)+'s · subscription ACK '+String(socket.subscription_acknowledgement||'not exposed'));
+ const socketRows=$('datafeed-socket-symbols');
+ if(socketRows){
+  const rows=Array.isArray(socket.per_symbol)?socket.per_symbol:[];
+  socketRows.innerHTML=rows.length?rows.map(row=>'<tr><td>'+esc(row.symbol)+'</td><td>'+esc(formatAge(row.quote_age_seconds))+'</td><td>'+esc(row.last_message_type||'—')+'</td><td>'+esc(row.timestamp_source||'—')+'</td><td>'+esc((row.last_event||'—')+(row.last_reason?' · '+row.last_reason:''))+'</td><td>'+esc(String(row.accepted_ticks??0)+' / '+String(row.rejected_ticks??0))+'</td></tr>').join('')
+   :'<tr><td colspan="6" class="empty-cell">No per-symbol socket events yet.</td></tr>';
+ }
+
  const body=$('datafeed-symbols');
  if(body){
   const rows=Array.isArray(p.symbols)?p.symbols:[];
