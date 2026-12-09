@@ -390,6 +390,10 @@ function renderScanValidation(v){
   ['Stale intraday feeds',counts.intraday_stale??0],
   ['Ranked candidates / replayed',String(counts.ranked_candidates??0)+' / '+String(counts.decision_replay_checked??0)],
   ['Replay failures / not checked',String(counts.decision_replay_failed??0)+' / '+String(counts.decision_replay_not_checked??0)],
+  ['Replay excluded by history integrity',counts.decision_replay_excluded_history_integrity??0],
+  ['Replay excluded by incomplete intraday',counts.decision_replay_excluded_incomplete_intraday??0],
+  ['Replay excluded by indicator checks',counts.decision_replay_excluded_indicator??0],
+  ['Unexpected replay omissions',counts.decision_replay_unexpected_not_checked??0],
   ['Signal arithmetic checks / failures',String(counts.decision_checked??0)+' / '+String(counts.decision_failed??0)],
   ['Failure samples',v.failure_count??0]
  ];
@@ -398,7 +402,23 @@ function renderScanValidation(v){
  badge.textContent=status;
  badge.classList.toggle('badge-green',status==='PASS');
  badge.classList.toggle('badge-amber',status==='DEGRADED');
- const samples=Array.isArray(v.failure_samples)?v.failure_samples.slice(0,3).map(x=>String(x.symbol||'')+' '+String(x.stage||'')+' '+String(x.details?.failure_reason||x.details?.[0]?.reason||'')).join(' | '):'';
+ const summarizeFailure=x=>{
+  const d=x.details||{};
+  const rejected=Array.isArray(d.rejected_sessions)?d.rejected_sessions:[];
+  const missing=Array.isArray(d.missing_expected_sessions)?d.missing_expected_sessions:[];
+  const reasons=d.rejected_session_reasons||{};
+  const reason=d.reason||d.failure_reason||d[0]?.reason||'';
+  const counts=d.session_bar_counts||{};
+  const low=Object.entries(counts).filter(([,n])=>Number(n)<72).slice(0,2).map(([day,n])=>day+': '+n+'/72 bars');
+  const reasonDays=Object.entries(reasons).slice(0,2).map(([day,why])=>day+': '+why);
+  const parts=[reason];
+  if(rejected.length)parts.push(rejected.length+' rejected sessions ('+rejected.slice(0,2).join(', ')+')');
+  else if(missing.length)parts.push('missing sessions: '+missing.slice(0,2).join(', '));
+  if(low.length)parts.push(low.join(', '));
+  if(reasonDays.length)parts.push(reasonDays.join(', '));
+  return String(x.symbol||'')+' '+String(x.stage||'')+(parts.filter(Boolean).length?' — '+parts.filter(Boolean).join('; '):'');
+ };
+ const samples=Array.isArray(v.failure_samples)?v.failure_samples.slice(0,4).map(summarizeFailure).join(' | '):'';
  foot.textContent=(v.method||'Validation')+' · '+(v.checks_performed??0)+' checks · '+(v.failure_count??0)+' failures'+(samples?' · '+samples:'')+' · Research only; no entry authority.';
 }
 function renderMissedAudit(v){
@@ -522,7 +542,11 @@ function renderScanProgress(p){
   ["INDEX_DAILY","Previous-session index data"],
   ["DAILY_HISTORY","Stock daily history"],
   ["MARKET_REGIME","Market regime calculation"],
-  ["CANDIDATE_RANKING","Candidate ranking and setup checks"]
+  ["INTRADAY_HISTORY","5-minute history retrieval"],
+  ["CANDIDATE_PREPARATION","Candidate data preparation"],
+  ["CANDIDATE_EVALUATION","Strategy candidate evaluation"],
+  ["INDEPENDENT_VALIDATION","Independent validation and replay"],
+  ["FINAL_DECISIONS","Final research decisions"]
  ];
  const index=stages.findIndex(item=>item[0]===k);
  const terminal=k==="COMPLETE"||k==="ERROR";
@@ -530,12 +554,12 @@ function renderScanProgress(p){
  const label=stages[index]?.[1]||({RUNNING:"Initializing strategy pipeline",COMPLETE:"Scan complete",ERROR:"Scan error",IDLE:"Waiting for scan"}[k]||k.replaceAll("_"," "));
  stage.textContent=label;
  detail.textContent=p.detail||"Waiting for the next scanner update.";
- badge.textContent=active?(index>=0?"STEP "+(index+1)+"/"+stages.length:"RUNNING"):k;
+ badge.textContent=active?(index>=0?"STAGE "+(index+1)+"/"+stages.length:"RUNNING"):k;
  const startAt=p.started_at?Date.parse(p.started_at):NaN;
  elapsed.textContent=Number.isFinite(startAt)&&active
   ?"Elapsed "+Math.max(0,Math.floor((Date.now()-startAt)/1000))+"s"
   :k==="COMPLETE"?"Completed":k==="ERROR"?"Stopped":"Elapsed —";
- // This is stage progress, not a fabricated time-based completion estimate.
+ // The bar indicates the active stage only; it is not a completion estimate.
  const percent=k==="COMPLETE"?100:k==="ERROR"?0:k==="IDLE"?0:
   index>=0?Math.round(((index+1)/stages.length)*90):4;
  fill.style.width=percent+"%";
