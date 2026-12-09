@@ -29,6 +29,7 @@ async def lifespan(app: FastAPI):
     from services.fyers_data_socket import start_fyers_data_socket
     from services.research_scanner_worker import start_research_scanner
     from services.premarket_intelligence import start_premarket_worker
+    from services.deferred_research_scheduler import start_scheduler
 
     start_guardian_worker()
     # Start the read-only market-data stream before the automatic scanner so
@@ -37,6 +38,8 @@ async def lifespan(app: FastAPI):
     start_fyers_data_socket()
     start_research_scanner()
     start_premarket_worker()
+    # Heavy historical research remains queued until the verified NSE post-market window.
+    start_scheduler()
 
     try:
         yield
@@ -55,12 +58,14 @@ async def _stop_background_services():
     from services.research_scanner_worker import stop_research_scanner
     from services.fyers_data_socket import stop_fyers_data_socket
     from services.premarket_intelligence import stop_premarket_worker
+    from services.deferred_research_scheduler import stop_scheduler
 
     tasks = (
         ("fyers_socket", stop_fyers_data_socket),
         ("paper_guardian", stop_guardian_worker),
         ("research_scanner", stop_research_scanner),
         ("premarket_intelligence", stop_premarket_worker),
+        ("deferred_research_scheduler", stop_scheduler),
     )
     threads = []
     for name, callback in tasks:
