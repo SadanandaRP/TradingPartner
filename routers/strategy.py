@@ -1110,7 +1110,8 @@ def _persist_research_scan_decisions(result: dict) -> dict:
 @router.get("/historical-validation/status")
 def historical_validation_status():
     from services.historical_validation_worker import snapshot
-    return snapshot()
+    from services.deferred_research_scheduler import queue_snapshot
+    return {**snapshot(), "research_scheduler": queue_snapshot()}
 
 
 @router.post("/historical-validation/run")
@@ -1123,12 +1124,13 @@ def start_historical_validation():
 def missed_trade_audit_status():
     """Return the latest chronological setup audit without market-data requests."""
     from services.missed_trade_audit import snapshot
-    return snapshot()
+    from services.deferred_research_scheduler import queue_snapshot
+    return {**snapshot(), "research_scheduler": queue_snapshot()}
 
 
 @router.post("/scan/missed-audit")
 def start_missed_trade_audit():
-    """Start a quota-paced, research-only replay of completed current-session 5m bars."""
+    """Queue a quota-paced replay for the verified NSE post-market window."""
     from services.missed_trade_audit import start_audit
     return start_audit()
 
