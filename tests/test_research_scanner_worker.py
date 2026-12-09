@@ -564,3 +564,173 @@ def test_automatic_scan_audit_failures_are_reported_without_authorizing_entries(
     assert state["last_status"] == "WATCHLIST_ONLY"
     assert state["entry_authorized"] is False
     assert state["live_orders_enabled"] is False
+
+
+def _run_worker_iteration(monkeypatch, *, local_now, calendar, trading_day=True,
+                         quota_paused=False, scans_today=0, readiness=None,
+                         slot_acquired=True):
+    import datetime as datetime_module
+    from services import research_scanner_worker as worker
+    import services.session_guard as session_guard
+    import services.exchange_calendar as exchange_calendar
+
+    class FixedDateTime(datetime_module.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return local_now.astimezone(tz) if tz else local_now.replace(tzinfo=None)
+
+    class OneIterationStop:
+        def __init__(self):
+            self.stopped = False
+        def is_set(self):
+            return self.stopped
+        def wait(self, _seconds):
+            self.stopped = True
+        def set(self):
+            self.stopped = True
+        def clear(self):
+            self.stopped = False
+
+    monkeypatch.setattr(worker, "datetime", FixedDateTime)
+    monkeypatch.setattr(worker, "_stop", OneIterationStop())
+    monkeypatch.setattr(worker, "_load_budget", lambda: {
+        worker._BUDGET_KEYS[0]: local_now.date().isoformat(),
+        worker._BUDGET_KEYS[1]: str(scans_today),
+        worker._BUDGET_KEYS[2]: "0",
+        worker._BUDGET_KEYS[3]: "1" if quota_paused else "0",
+    })
+    monkeypatch.setattr(exchange_calendar, "load_nse_holidays", lambda: calendar)
+    monkeypatch.setattr(session_guard, "session_policy", lambda _now: {"activity": "TEST_SESSION"})
+    monkeypatch.setattr(session_guard, "is_nse_trading_day", lambda *_args: trading_day)
+    monkeypatch.setattr(worker, "_check_market_data_readiness", lambda: readiness or {"status": "READY"})
+    monkeypatch.setattr(worker, "_save_budget", lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker, "_run_scan", lambda: None)
+    monkeypatch.setattr(worker, "acquire_scan_slot", lambda: slot_acquired)
+    monkeypatch.setattr(worker, "release_scan_slot", lambda: None)
+
+    worker._run()
+    return worker.snapshot()
+
+
+def test_worker_loop_waits_when_exchange_calendar_is_unavailable(monkeypatch):
+    import datetime
+    from services import research_scanner_worker as worker
+
+    state = _run_worker_iteration(
+        monkeypatch,
+        local_now=datetime.datetime(2026, 12, 9, 10, 0, tzinfo=__import__("zoneinfo").ZoneInfo("Asia/Kolkata")),
+        calendar={"available": False, "holidays": []},
+    )
+    assert state["last_status"] == "WAITING_FOR_MARKET_SESSION"
+    assert "calendar" in state["last_reason"].lower()
+    assert state["live_orders_enabled"] is False
+
+
+def test_worker_loop_pauses_non_trading_days_and_outside_session(monkeypatch):
+    import datetime
+    from zoneinfo import ZoneInfo
+
+    zone = ZoneInfo("Asia/Kolkata")
+    not_trading = _run_worker_iteration(
+        monkeypatch, local_now=datetime.datetime(2026, 12, 9, 10, 0, tzinfo=zone),
+        calendar={"available": True, "holidays": []}, trading_day=False,
+    )
+    assert not_trading["last_status"] == "WAITING_FOR_MARKET_SESSION"
+    assert "not a verified" in not_trading["last_reason"]
+
+    outside = _run_worker_iteration(
+        monkeypatch, local_now=datetime.datetime(2026, 12, 9, 8, 0, tzinfo=zone),
+        calendar={"available": True, "holidays": []}, trading_day=True,
+    )
+    assert outside["last_status"] == "WAITING_FOR_MARKET_SESSION"
+    assert "outside regular" in outside["last_reason"].lower()
+
+
+def test_worker_loop_honors_quota_and_daily_scan_limits(monkeypatch):
+    import datetime
+    from zoneinfo import ZoneInfo
+
+    now = datetime.datetime(2026, 12, 9, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    calendar = {"available": True, "holidays": []}
+    quota = _run_worker_iteration(
+        monkeypatch, local_now=now, calendar=calendar, quota_paused=True,
+    )
+    assert quota["last_status"] == "PAUSED_FYERS_QUOTA"
+
+    from services import research_scanner_worker as worker
+    limited = _run_worker_iteration(
+        monkeypatch, local_now=now, calendar=calendar,
+        scans_today=worker._MAX_SCANS_PER_SESSION,
+    )
+    assert limited["last_status"] == "DAILY_SCAN_LIMIT_REACHED"
+
+
+def test_worker_loop_waits_when_market_data_readiness_is_blocked(monkeypatch):
+    import datetime
+    from zoneinfo import ZoneInfo
+
+    state = _run_worker_iteration(
+        monkeypatch,
+        local_now=datetime.datetime(2026, 12, 9, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata")),
+        calendar={"available": True, "holidays": []},
+        readiness={"status": "WAITING_FOR_SOCKET", "reason": "socket recovering"},
+    )
+    assert state["last_status"] == "WAITING_FOR_MARKET_DATA"
+    assert state["last_reason"] == "socket recovering"
+
+
+def test_worker_loop_runs_startup_scan_and_persists_daily_budget(monkeypatch):
+    import datetime
+    from zoneinfo import ZoneInfo
+    from services import research_scanner_worker as worker
+
+    now = datetime.datetime(2026, 12, 9, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    calls = []
+    monkeypatch.setattr(worker, "_run_scan", lambda: calls.append("scan"))
+    monkeypatch.setattr(worker, "_save_budget", lambda *args: calls.append(args))
+    state = _run_worker_iteration(
+        monkeypatch, local_now=now, calendar={"available": True, "holidays": []},
+    )
+    assert calls[0] == "scan"
+    assert calls[1][0] == now.date().isoformat()
+    assert calls[1][1] == 1
+    assert state["scans_today"] == 1
+    assert state["startup_scan_pending"] is False
+    assert state["live_orders_enabled"] is False
+
+
+def test_worker_loop_skips_scan_when_another_scan_owns_slot(monkeypatch):
+    import datetime
+    from zoneinfo import ZoneInfo
+    from services import research_scanner_worker as worker
+
+    calls = []
+    state = _run_worker_iteration(
+        monkeypatch,
+        local_now=datetime.datetime(2026, 12, 9, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata")),
+        calendar={"available": True, "holidays": []},
+        slot_acquired=False,
+    )
+    assert state["last_status"] == "SCAN_ALREADY_RUNNING"
+    assert state["scans_today"] == 0
+    assert state["live_orders_enabled"] is False
+
+
+def test_worker_loop_finalizes_session_evidence_after_market_close(monkeypatch):
+    import datetime
+    from zoneinfo import ZoneInfo
+    from services import research_scanner_worker as worker
+    import monitoring.paper_session_evidence as evidence
+
+    finalized = []
+    monkeypatch.setattr(evidence, "finalize_paper_session", lambda *args, **kwargs: finalized.append((args, kwargs)))
+    state = _run_worker_iteration(
+        monkeypatch,
+        local_now=datetime.datetime(2026, 12, 9, 15, 40, tzinfo=ZoneInfo("Asia/Kolkata")),
+        calendar={"available": True, "holidays": []},
+        trading_day=True,
+    )
+    assert len(finalized) == 1
+    assert finalized[0][0][0] == "2026-12-09"
+    assert finalized[0][1]["exchange_session_verified"] is True
+    assert state["last_status"] == "WAITING_FOR_MARKET_SESSION"
