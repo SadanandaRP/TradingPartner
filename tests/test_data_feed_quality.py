@@ -470,3 +470,43 @@ def test_fresh_check_reports_market_closed_then_recovers_at_market_open(monkeypa
     assert recovered["fresh_check_missing_symbols"]==[]
     assert recovered["entry_authorized"] is False
     api._DATA_FEED_CHECK=None
+
+
+
+def test_feed_diagnostics_expose_socket_flow_and_symbol_timestamp_provenance():
+    state = _socket_state(connected=True, status="CONNECTED")
+    state["socket_diagnostics"] = {
+        "raw_messages_received": 91, "callback_errors": 2,
+        "callback_duration_ms_last": 1.25, "callback_duration_ms_max": 4.5,
+        "reconnect_count": 3, "last_reconnect_duration_seconds": 2.0,
+        "subscription_requests": {"SymbolUpdate": 28, "DepthUpdate": 26},
+        "subscription_acknowledgement": "NOT_EXPOSED_BY_SDK_CALLBACK",
+    }
+    state["depth_messages_received"] = 40
+    state["candle_diagnostics"] = {
+        "messages_by_type": {"sf": 50, "if": 10, "dp": 31},
+        "accepted_ticks": 55, "rejected_ticks": 5,
+        "rejections_by_reason": {"OUT_OF_ORDER_EXCHANGE_TRADE": 3, "STALE_INDEX_EXCHANGE_FEED_TIME": 2},
+    }
+    state["symbol_health"]["NSE:RELIANCE-EQ"]["timestamp_source"] = "EXCHANGE_LAST_TRADE_TIME"
+    state["symbol_health"]["NSE:RELIANCE-EQ"]["exchange_feed_time"] = 1796800000
+    state["symbol_health"]["NSE:RELIANCE-EQ"]["candle_trace"] = {
+        "last_message_type": "sf", "last_event": "rejected",
+        "last_reason": "OUT_OF_ORDER_EXCHANGE_TRADE",
+        "accepted_ticks": 4, "rejected_ticks": 2,
+    }
+    result = api._build_data_feed_quality(
+        state, now_epoch=1796800001,
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"])
+    diag = result["feed_diagnostics"]["socket"]
+    assert diag["raw_messages_received"] == 91
+    assert diag["callback_errors"] == 2
+    assert diag["reconnect_count"] == 3
+    assert diag["accepted_ticks"] == 55
+    assert diag["rejections_by_reason"]["OUT_OF_ORDER_EXCHANGE_TRADE"] == 3
+    reliance = next(row for row in diag["per_symbol"] if row["symbol"] == "NSE:RELIANCE-EQ")
+    assert reliance["timestamp_source"] == "EXCHANGE_LAST_TRADE_TIME"
+    assert reliance["last_reason"] == "OUT_OF_ORDER_EXCHANGE_TRADE"
+    assert reliance["rejected_ticks"] == 2
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
