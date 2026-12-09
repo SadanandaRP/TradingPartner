@@ -250,6 +250,22 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   required_15m_symbols=required_15m_symbols,
   required_trade_symbols=required_trade_symbols,
  )
+ try:
+  from services.fyers_history import session_prefix_diagnostics
+  prefix_rows = session_prefix_diagnostics(market_session.get("session_date"))
+ except Exception:
+  prefix_rows = []
+ prefix_by_symbol = {row.get("symbol"): row for row in prefix_rows if row.get("resolution") == "5"}
+ prefix_missing = [symbol for symbol in required_trade_symbols
+                   if (prefix_by_symbol.get(symbol) or {}).get("status") != "VALID"]
+ if not required_trade_symbols:
+  prefix_status = "NOT_REQUIRED"
+ elif not prefix_rows:
+  prefix_status = "NOT_OBSERVED"
+ elif not prefix_missing:
+  prefix_status = "VALID"
+ else:
+  prefix_status = "INCOMPLETE"
  fresh_quotes = sum(1 for row in symbols.values() if row.get("quote_fresh") is True)
  fresh_trades = sum(1 for row in symbols.values() if row.get("last_trade_fresh") is True)
  equity_trade_symbols = [s for s in scanner_symbols if not s.endswith("-INDEX")]
@@ -379,8 +395,15 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    "candles": {"missing_5m_symbols":scanner_audit.get("symbols_missing_5m") or [],
     "missing_15m_symbols":scanner_audit.get("symbols_missing_15m") or [],
     "max_5m_age_seconds":360.0,"max_15m_age_seconds":1200.0},
-   "strategy_session_prefix": {"status":"CHECKED_BY_HISTORY_ADAPTER_ON_DEMAND",
-    "note":"The strategy history adapter independently validates the complete 09:15 session prefix before time-of-day RVOL. Missing intervals are never synthesized."},
+   "strategy_session_prefix": {
+    "status":prefix_status,
+    "expected_symbols":len(required_trade_symbols),
+    "checked_symbols":len(prefix_by_symbol),
+    "valid_symbols":len(required_trade_symbols)-len(prefix_missing),
+    "missing_or_incomplete_symbols":prefix_missing,
+    "per_symbol":prefix_rows,
+    "note":"Read-only snapshot of the strategy history adapter's existing 09:15 session-prefix validation. No REST requests are made by this dashboard diagnostic; missing intervals are never synthesized."
+   },
    "entry_authorized":False,"live_orders_enabled":False
   },
   "scanner_expected_symbols": len(scanner_symbols),
