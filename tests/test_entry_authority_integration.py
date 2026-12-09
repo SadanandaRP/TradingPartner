@@ -68,9 +68,12 @@ def test_paper_broker_enforces_two_open_position_slot_limit(isolated_db):
 
 
 def test_paper_broker_refuses_live_mode_configuration(isolated_db, monkeypatch):
-    import core.config as config
+    from types import SimpleNamespace
+    import services.paper_broker as broker
 
-    monkeypatch.setattr(config.settings, "paper_only", False)
-    monkeypatch.setattr(config.settings, "live_orders_enabled", True)
+    monkeypatch.setattr(
+        broker, "settings",
+        SimpleNamespace(paper_only=False, live_orders_enabled=True),
+    )
     with pytest.raises(RuntimeError, match="outside PAPER_ONLY mode"):
         open_position("NSE:AAA-EQ", "LONG", 1, "99", "100", "95", "110")
