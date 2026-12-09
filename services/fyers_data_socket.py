@@ -22,6 +22,8 @@ _INDEX_MAX_FEED_AGE_SECONDS = 60
 _INDEX_FUTURE_TOLERANCE_SECONDS = 2
 _SYMBOLS = tuple(WATCHLIST.values()) + _INDEX_SYMBOLS
 _LOCK = threading.RLock()
+# Serialize start/stop transitions; the data lock remains dedicated to snapshots.
+_lifecycle_lock = threading.RLock()
 _socket = None
 _thread = None
 _quotes: dict[str, dict] = {}
@@ -848,7 +850,7 @@ def _on_close(message):
     _logger.warning("FYERS Data Socket closed.")
 
 
-def start_fyers_data_socket():
+def _start_fyers_data_socket():
     """Start one SDK-managed socket thread after OAuth has supplied a token."""
     global _socket, _thread
     with _LOCK:
@@ -949,7 +951,7 @@ def start_fyers_data_socket():
     return snapshot()
 
 
-def stop_fyers_data_socket():
+def _stop_fyers_data_socket():
     """Stop the read-only socket without waiting on SDK, callback, or worker threads.
 
     FYERS' SDK close_connection() and its connect worker can block indefinitely
@@ -1002,3 +1004,16 @@ def stop_fyers_data_socket():
     if worker and worker.is_alive():
         _logger.info("FYERS Data Socket worker detached for bounded shutdown.")
     return {"status": "STOPPED", "worker_detached": bool(worker and worker.is_alive())}
+
+
+
+def start_fyers_data_socket():
+    """Atomically start at most one FYERS socket across concurrent callers."""
+    with _lifecycle_lock:
+        return _start_fyers_data_socket()
+
+
+def stop_fyers_data_socket():
+    """Serialize shutdown against startup without holding the quote-data lock."""
+    with _lifecycle_lock:
+        return _stop_fyers_data_socket()
