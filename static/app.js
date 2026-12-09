@@ -790,6 +790,11 @@ function renderDataFeedQuality(payload){
     const historyLabel=Number(history.completed_candles)>0
      ?' · HIST '+String(history.completed_candles)+' / '+formatAge(history.latest_completed_age_seconds)
      :'';
+    const derived=x.history_derived_from_5m||{};
+    const derivedLabel=key==='15m'&&derived.source==='FYERS_HISTORY_5M_DERIVED_15M'
+     &&Number(derived.completed_candles)>0
+     ?' · 5M→15M VALIDATED '+String(derived.completed_candles)+' / '+formatAge(derived.latest_completed_age_seconds)
+     :'';
     const volumeLabel=x.volume_source==='NOT_APPLICABLE_INDEX_NO_VOLUME'
      ?' · VOLUME N/A'
      :(x.volume_baseline_valid?' · BASELINE OK':' · BASELINE —');
@@ -804,7 +809,7 @@ function renderDataFeedQuality(payload){
     const forming=Number(x.in_progress_candles||0)>0?' · FORMING '+String(x.in_progress_candles):'';
     return 'LOCAL '+String(x.completed_candles??0)+' / '+String(x.candles??0)
      +' · '+formatAge(x.latest_completed_age_seconds)
-     +forming+volumeLabel+timeLabel+historyLabel+traceLabel;
+     +forming+volumeLabel+timeLabel+historyLabel+derivedLabel+traceLabel;
    };
    const quote=row.quote_fresh===true?'FRESH':row.quote_seen?'STALE':'MISSING';
    const trade=row.last_trade_fresh===true?'FRESH':row.last_trade_age_seconds!==null?'STALE':'MISSING';
