@@ -100,3 +100,20 @@ def test_fetch_history_reuses_persisted_intraday_cache_without_rest(monkeypatch,
     monkeypatch.setattr(history, "get_fyers_client", unexpected_rest_call)
 
     assert history.fetch_history("RELIANCE", "5", 20) == cached
+
+
+def test_intraday_disk_cache_persists_non_today_window_ranges(monkeypatch, tmp_path):
+    monkeypatch.setattr(history, "_DAILY_DISK_CACHE_DIR", tmp_path)
+    end = datetime.now(IST).date() - timedelta(days=16)
+    key = ("NSE:RELIANCE-EQ", "5", 8, end.isoformat())
+    start = end - timedelta(days=16)
+    stamp = int(datetime.combine(end, datetime.min.time(), tzinfo=IST).timestamp())
+    candles = [{
+        "timestamp": stamp - (stamp % 300),
+        "open": "100", "high": "102", "low": "99", "close": "101", "volume": "5000",
+    }]
+
+    history._write_daily_disk_cache(key, candles)
+
+    assert history._read_daily_disk_cache(key, start, end) == candles
+
