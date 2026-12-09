@@ -766,122 +766,277 @@ def paper_candle_monitor(interval: int = 1):
 def strategy_analytics():
     """Explain realized outcomes using persisted strategy-entry and exit journal events."""
     from collections import defaultdict
+    from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
     with connect() as db:
-        trades=[dict(r) for r in db.execute("SELECT * FROM positions WHERE status='CLOSED' ORDER BY closed_at")]
-        events=[dict(r) for r in db.execute("SELECT event_type,payload,created_at FROM journal WHERE event_type IN ('STRATEGY_PAPER_ENTRY','PAPER_POSITION_CLOSED','STRATEGY_SCAN_DECISION','STRATEGY_SCAN_SUMMARY') ORDER BY seq")]
-    entry_by_id={};exit_by_id={};decisions=[]
-    for ev in events:
-        try: payload=json.loads(ev["payload"])
-        except (TypeError,ValueError): continue
-        pid=payload.get("position_id")
-        if ev["event_type"]=="STRATEGY_PAPER_ENTRY" and pid: entry_by_id[pid]=payload
-        elif ev["event_type"]=="PAPER_POSITION_CLOSED" and pid: exit_by_id[pid]=payload
-        elif ev["event_type"] in {"STRATEGY_SCAN_DECISION","STRATEGY_SCAN_SUMMARY"}:
-            payload.setdefault("created_at",ev.get("created_at"))
+        trades = [dict(r) for r in db.execute(
+            "SELECT * FROM positions WHERE status='CLOSED' ORDER BY closed_at"
+        )]
+        events = [dict(r) for r in db.execute(
+            "SELECT event_type,payload,created_at FROM journal "
+            "WHERE event_type IN ('STRATEGY_PAPER_ENTRY','PAPER_POSITION_CLOSED',"
+            "'STRATEGY_SCAN_DECISION','STRATEGY_SCAN_SUMMARY') ORDER BY seq"
+        )]
+
+    entry_by_id = {}
+    exit_by_id = {}
+    decisions = []
+    for event in events:
+        try:
+            payload = json.loads(event["payload"])
+        except (TypeError, ValueError):
+            continue
+        position_id = payload.get("position_id")
+        if event["event_type"] == "STRATEGY_PAPER_ENTRY" and position_id:
+            entry_by_id[position_id] = payload
+        elif event["event_type"] == "PAPER_POSITION_CLOSED" and position_id:
+            exit_by_id[position_id] = payload
+        elif event["event_type"] in {"STRATEGY_SCAN_DECISION", "STRATEGY_SCAN_SUMMARY"}:
+            payload.setdefault("created_at", event.get("created_at"))
             decisions.append(payload)
-    enriched=[]
-    for t in trades:
-        entry=entry_by_id.get(t["position_id"],{});exit_event=exit_by_id.get(t["position_id"],{})
-        try: pnl=float(t.get("net_pnl") or 0)
-        except (TypeError,ValueError): pnl=0.0
-        trade_row={"position_id":t["position_id"],"symbol":t["symbol"],"side":t["side"],
-          "net_pnl":pnl,"outcome":"WIN" if pnl>0 else "LOSS" if pnl<0 else "BREAKEVEN",
-          "exit_reason":exit_event.get("reason","UNKNOWN_OR_LEGACY"),
-          "strategy_managed":bool(t.get("strategy_managed")),
-          "opened_at":t.get("opened_at"),"closed_at":t.get("closed_at"),
-          "score":float(entry.get("score") or 0) if entry else None,
-          "module_scores":entry.get("module_scores",{}),"indicators":entry.get("indicators",{})}
-        trade_row["trade_class"]="TEST/DEMO" if is_test_or_demo_trade(trade_row) else ("STRATEGY" if is_strategy_analytics_trade(trade_row) else "MANUAL / LEGACY")
-        enriched.append(trade_row)
-    strategy_trades=[t for t in enriched if is_strategy_analytics_trade(t)]
-    excluded_trades=[t for t in enriched if not is_strategy_analytics_trade(t)]
-    modules=defaultdict(lambda:{"samples":0,"wins":0,"losses":0,"score_sum":0.0,"win_score_sum":0.0,"loss_score_sum":0.0})
-    for t in strategy_trades:
-        for name,value in t["module_scores"].items():
-            try: v=float(value)
-            except (TypeError,ValueError): continue
-            m=modules[name];m["samples"]+=1;m["score_sum"]+=v
-            if t["outcome"]=="WIN":m["wins"]+=1;m["win_score_sum"]+=v
-            elif t["outcome"]=="LOSS":m["losses"]+=1;m["loss_score_sum"]+=v
-    module_rows=[]
-    for name,m in sorted(modules.items()):
-        module_rows.append({"module":name,"samples":m["samples"],"wins":m["wins"],"losses":m["losses"],
-          "average_score":round(m["score_sum"]/m["samples"],2) if m["samples"] else 0,
-          "average_score_winners":round(m["win_score_sum"]/m["wins"],2) if m["wins"] else None,
-          "average_score_losers":round(m["loss_score_sum"]/m["losses"],2) if m["losses"] else None,
-          "win_rate":round(m["wins"]/(m["wins"]+m["losses"])*100,2) if m["wins"]+m["losses"] else None})
+
+    def decimal_value(value):
+        try:
+            result = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+        return result if result.is_finite() else None
+
+    def rounded(value, places="0.01"):
+        return float(value.quantize(Decimal(places), rounding=ROUND_HALF_UP))
+
+    enriched = []
+    invalid_pnl_count = 0
+    for trade in trades:
+        entry = entry_by_id.get(trade["position_id"], {})
+        exit_event = exit_by_id.get(trade["position_id"], {})
+        pnl = decimal_value(trade.get("net_pnl"))
+        if pnl is None:
+            invalid_pnl_count += 1
+            continue
+        row = {
+            "position_id": trade["position_id"], "symbol": trade["symbol"],
+            "side": trade["side"], "net_pnl": float(pnl),
+            "outcome": "WIN" if pnl > 0 else "LOSS" if pnl < 0 else "BREAKEVEN",
+            "exit_reason": exit_event.get("reason", "UNKNOWN_OR_LEGACY"),
+            "strategy_managed": bool(trade.get("strategy_managed")),
+            "opened_at": trade.get("opened_at"), "closed_at": trade.get("closed_at"),
+            "score": decimal_value(entry.get("score")),
+            "module_scores": entry.get("module_scores") if isinstance(entry.get("module_scores"), dict) else {},
+            "indicators": entry.get("indicators") if isinstance(entry.get("indicators"), dict) else {},
+        }
+        row["score"] = float(row["score"]) if row["score"] is not None else None
+        row["trade_class"] = (
+            "TEST/DEMO" if is_test_or_demo_trade(row)
+            else "STRATEGY" if is_strategy_analytics_trade(row)
+            else "MANUAL / LEGACY"
+        )
+        enriched.append(row)
+
+    strategy_trades = [trade for trade in enriched if is_strategy_analytics_trade(trade)]
+    excluded_trades = [trade for trade in enriched if not is_strategy_analytics_trade(trade)]
+    modules = defaultdict(lambda: {
+        "samples": 0, "wins": 0, "losses": 0, "breakeven": 0,
+        "score_sum": Decimal("0"), "win_score_sum": Decimal("0"),
+        "loss_score_sum": Decimal("0"),
+    })
+    for trade in strategy_trades:
+        for name, raw_score in trade["module_scores"].items():
+            score = decimal_value(raw_score)
+            if score is None:
+                continue
+            module = modules[str(name)]
+            module["samples"] += 1
+            module["score_sum"] += score
+            if trade["outcome"] == "WIN":
+                module["wins"] += 1
+                module["win_score_sum"] += score
+            elif trade["outcome"] == "LOSS":
+                module["losses"] += 1
+                module["loss_score_sum"] += score
+            else:
+                module["breakeven"] += 1
+
+    module_rows = []
+    for name, module in sorted(modules.items()):
+        samples = module["samples"]
+        module_rows.append({
+            "module": name, "samples": samples, "wins": module["wins"],
+            "losses": module["losses"], "breakeven": module["breakeven"],
+            "average_score": rounded(module["score_sum"] / samples) if samples else None,
+            "average_score_winners": rounded(module["win_score_sum"] / module["wins"]) if module["wins"] else None,
+            "average_score_losers": rounded(module["loss_score_sum"] / module["losses"]) if module["losses"] else None,
+            "win_rate": rounded(Decimal(module["wins"]) / samples * 100) if samples else None,
+            "win_rate_basis": "wins / all module samples, including breakeven",
+        })
+
     def group_stats(key):
-        groups=defaultdict(lambda:{"trades":0,"wins":0,"losses":0,"net_pnl":0.0})
-        for t in strategy_trades:
-            g=groups[str(t.get(key) or "UNKNOWN")];g["trades"]+=1;g["net_pnl"]+=t["net_pnl"]
-            if t["outcome"]=="WIN":g["wins"]+=1
-            if t["outcome"]=="LOSS":g["losses"]+=1
-        return [{"name":k,**v,"win_rate":round(v["wins"]/(v["wins"]+v["losses"])*100,2) if v["wins"]+v["losses"] else 0} for k,v in sorted(groups.items())]
-    winners=[t for t in strategy_trades if t["outcome"]=="WIN"];losers=[t for t in strategy_trades if t["outcome"]=="LOSS"]
-    gross_wins=sum(t["net_pnl"] for t in winners);gross_losses=abs(sum(t["net_pnl"] for t in losers))
-    net_total=sum(t["net_pnl"] for t in strategy_trades)
-    return {"trade_count":len(strategy_trades),"audit_trade_count":len(enriched),"excluded_trade_count":len(excluded_trades),"realized_net_pnl":round(net_total,2),
-      "expectancy_per_trade":round(net_total/len(strategy_trades),2) if strategy_trades else 0,
-      "profit_factor":round(gross_wins/gross_losses,3) if gross_losses else (None if not gross_wins else "INF"),
-      "average_win":round(gross_wins/len(winners),2) if winners else 0,
-      "average_loss":round(-gross_losses/len(losers),2) if losers else 0,
-      "attributed_trade_count":len(strategy_trades),
-      "unattributed_trade_count":len(excluded_trades),
-      "outcomes":{"wins":len(winners),"losses":len(losers),"breakeven":len(strategy_trades)-len(winners)-len(losers)},
-      "modules":module_rows,"by_symbol":group_stats("symbol"),"by_direction":group_stats("side"),
-      "by_exit_reason":group_stats("exit_reason"),"trades":strategy_trades[-100:],"excluded_trades":excluded_trades[-100:],"scan_decisions":decisions[-100:],
-      "interpretation":"Strategy metrics include only strategy-managed trades with persisted module-score evidence. Manual, legacy, and TEST/DEMO trades are excluded from these metrics but retained in the audit history. Module averages are descriptive associations, not proof of causation."}
+        groups = defaultdict(lambda: {
+            "trades": 0, "wins": 0, "losses": 0, "breakeven": 0,
+            "net_pnl": Decimal("0"),
+        })
+        for trade in strategy_trades:
+            group = groups[str(trade.get(key) or "UNKNOWN")]
+            group["trades"] += 1
+            group["net_pnl"] += Decimal(str(trade["net_pnl"]))
+            group[trade["outcome"].lower()] += 1
+        result = []
+        for name, group in sorted(groups.items()):
+            result.append({
+                "name": name, "trades": group["trades"], "wins": group["wins"],
+                "losses": group["losses"], "breakeven": group["breakeven"],
+                "net_pnl": rounded(group["net_pnl"]),
+                "win_rate": rounded(Decimal(group["wins"]) / group["trades"] * 100),
+                "win_rate_basis": "wins / all trades, including breakeven",
+            })
+        return result
+
+    winners = [trade for trade in strategy_trades if trade["outcome"] == "WIN"]
+    losers = [trade for trade in strategy_trades if trade["outcome"] == "LOSS"]
+    gross_wins = sum((Decimal(str(trade["net_pnl"])) for trade in winners), Decimal("0"))
+    gross_losses = abs(sum((Decimal(str(trade["net_pnl"])) for trade in losers), Decimal("0")))
+    net_total = sum((Decimal(str(trade["net_pnl"])) for trade in strategy_trades), Decimal("0"))
+    expectancy = net_total / len(strategy_trades) if strategy_trades else None
+    profit_factor = (
+        rounded(gross_wins / gross_losses, "0.001") if gross_losses
+        else "INF" if gross_wins > 0 else None
+    )
+    return {
+        "trade_count": len(strategy_trades), "audit_trade_count": len(enriched),
+        "excluded_trade_count": len(excluded_trades),
+        "invalid_pnl_trade_count": invalid_pnl_count,
+        "realized_net_pnl": rounded(net_total),
+        "expectancy_per_trade": rounded(expectancy) if expectancy is not None else None,
+        "profit_factor": profit_factor,
+        "average_win": rounded(gross_wins / len(winners)) if winners else None,
+        "average_loss": rounded(-gross_losses / len(losers)) if losers else None,
+        "attributed_trade_count": len(strategy_trades),
+        "unattributed_trade_count": len(excluded_trades),
+        "outcomes": {
+            "wins": len(winners), "losses": len(losers),
+            "breakeven": len(strategy_trades) - len(winners) - len(losers),
+        },
+        "modules": module_rows, "by_symbol": group_stats("symbol"),
+        "by_direction": group_stats("side"), "by_exit_reason": group_stats("exit_reason"),
+        "trades": strategy_trades[-100:], "excluded_trades": excluded_trades[-100:],
+        "scan_decisions": decisions[-100:],
+        "interpretation": (
+            "Strategy metrics include only strategy-managed trades with persisted module-score "
+            "evidence. Manual, legacy, and TEST/DEMO trades are excluded from strategy metrics "
+            "but retained in audit history. Module win rates include breakeven samples; module "
+            "averages are descriptive associations, not proof of causation."
+        ),
+    }
+
 
 @router.get('/analytics/excursions')
 def trade_excursion_analytics():
-    """Return persisted MFE/MAE, net R, giveback and observed R-bucket duration."""
+    """Return excursion metrics for the same attributed strategy cohort as Quant Analytics."""
     from collections import defaultdict
+    from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
     with connect() as db:
-        rows=[dict(r) for r in db.execute(
-            "SELECT position_id,symbol,side,quantity,entry_price,initial_stop_loss,status,opened_at,closed_at,net_pnl,mfe_r,mae_r,realised_r,profit_given_back_r,excursion_json FROM positions WHERE strategy_managed=1 ORDER BY opened_at"
+        rows = [dict(row) for row in db.execute(
+            "SELECT position_id,symbol,side,quantity,entry_price,initial_stop_loss,status,"
+            "opened_at,closed_at,net_pnl,mfe_r,mae_r,realised_r,profit_given_back_r,"
+            "excursion_json,strategy_managed FROM positions WHERE strategy_managed=1 ORDER BY opened_at"
         )]
-    trades=[]
-    bucket_totals=defaultdict(float)
-    completed=[]
-    for row in rows:
+        entry_events = [dict(event) for event in db.execute(
+            "SELECT event_type,payload FROM journal WHERE event_type='STRATEGY_PAPER_ENTRY' ORDER BY seq"
+        )]
+
+    entry_by_id = {}
+    for event in entry_events:
         try:
-            state=json.loads(row.get("excursion_json") or "{}")
-        except (TypeError,ValueError):
-            state={}
-        buckets=state.get("time_in_r_buckets") or {}
-        for name,seconds in buckets.items():
-            try: bucket_totals[name]+=max(0.0,float(seconds))
-            except (TypeError,ValueError,OverflowError): pass
-        trade={
-            "position_id":row["position_id"],"symbol":row["symbol"],"side":row["side"],
-            "status":row["status"],"opened_at":row["opened_at"],"closed_at":row["closed_at"],
-            "mfe_r":row.get("mfe_r"),"mae_r":row.get("mae_r"),
-            "realised_r":row.get("realised_r"),"profit_given_back_r":row.get("profit_given_back_r"),
-            "time_in_r_buckets":buckets,
-            "observation_basis":"LIVE_GUARDIAN_EXECUTABLE_BID_ASK_SAMPLES",
+            payload = json.loads(event["payload"])
+        except (TypeError, ValueError):
+            continue
+        if payload.get("position_id"):
+            entry_by_id[payload["position_id"]] = payload
+
+    def decimal_value(value):
+        try:
+            result = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+        return result if result.is_finite() else None
+
+    def rounded(value):
+        return float(value.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+
+    trades = []
+    bucket_totals = defaultdict(Decimal)
+    completed_count = 0
+    measured_completed = 0
+    open_count = 0
+    unmeasured_closed = 0
+    for row in rows:
+        entry = entry_by_id.get(row["position_id"], {})
+        attribution = {
+            "symbol": row["symbol"], "strategy_managed": bool(row["strategy_managed"]),
+            "module_scores": entry.get("module_scores") if isinstance(entry.get("module_scores"), dict) else {},
+        }
+        if not is_strategy_analytics_trade(attribution):
+            continue
+        try:
+            state = json.loads(row.get("excursion_json") or "{}")
+            if not isinstance(state, dict):
+                state = {}
+        except (TypeError, ValueError):
+            state = {}
+        observed = bool(state.get("last_excursion_at")) or int(state.get("observation_count") or 0) > 0
+        buckets = state.get("time_in_r_buckets") or {} if observed else {}
+        if row["status"] == "OPEN":
+            open_count += 1
+        elif row["status"] == "CLOSED":
+            completed_count += 1
+            if observed and row.get("realised_r") is not None:
+                measured_completed += 1
+            else:
+                unmeasured_closed += 1
+        for name, seconds in buckets.items():
+            value = decimal_value(seconds)
+            if value is not None and value > 0:
+                bucket_totals[name] += value
+        trade = {
+            "position_id": row["position_id"], "symbol": row["symbol"], "side": row["side"],
+            "status": row["status"], "opened_at": row["opened_at"], "closed_at": row["closed_at"],
+            "measured": observed,
+            "mfe_r": row.get("mfe_r") if observed else None,
+            "mae_r": row.get("mae_r") if observed else None,
+            "realised_r": row.get("realised_r") if observed and row["status"] == "CLOSED" else None,
+            "profit_given_back_r": row.get("profit_given_back_r") if observed and row["status"] == "CLOSED" else None,
+            "time_in_r_buckets": buckets,
+            "observation_basis": "LIVE_GUARDIAN_EXECUTABLE_BID_ASK_SAMPLES",
         }
         trades.append(trade)
-        if row["status"]=="CLOSED" and row.get("realised_r") is not None:
-            completed.append(trade)
+
     def average(field):
-        values=[]
-        for trade in completed:
-            try:
-                value=float(trade.get(field))
-                if value==value and abs(value)!=float("inf"): values.append(value)
-            except (TypeError,ValueError,OverflowError): pass
-        return round(sum(values)/len(values),4) if values else None
+        values = []
+        for trade in trades:
+            if trade["status"] != "CLOSED" or not trade["measured"]:
+                continue
+            value = decimal_value(trade.get(field))
+            if value is not None:
+                values.append(value)
+        return rounded(sum(values, Decimal("0")) / len(values)) if values else None
+
     return {
-        "trade_count":len(trades),"closed_trade_count":len(completed),
-        "open_trade_count":sum(1 for row in trades if row["status"]=="OPEN"),
-        "measured_closed_trade_count":len(completed),
-        "average_mfe_r":average("mfe_r"),"average_mae_r":average("mae_r"),
-        "average_realised_r":average("realised_r"),
-        "average_profit_given_back_r":average("profit_given_back_r"),
-        "time_in_r_buckets_seconds":{k:round(v,1) for k,v in sorted(bucket_totals.items())},
-        "trades":trades[-100:],
-        "measurement_note":"Paper measurements use guardian-observed executable bid/ask samples; elapsed bucket time is capped at 60 seconds per sample. Missing legacy history is not reconstructed.",
-        "live_orders_enabled":False,
+        "trade_count": len(trades), "closed_trade_count": completed_count,
+        "open_trade_count": open_count, "measured_closed_trade_count": measured_completed,
+        "unmeasured_closed_trade_count": unmeasured_closed,
+        "average_mfe_r": average("mfe_r"), "average_mae_r": average("mae_r"),
+        "average_realised_r": average("realised_r"),
+        "average_profit_given_back_r": average("profit_given_back_r"),
+        "time_in_r_buckets_seconds": {key: rounded(value) for key, value in sorted(bucket_totals.items())},
+        "trades": trades[-100:],
+        "measurement_note": (
+            "Only attributed strategy trades with at least one persisted guardian observation "
+            "contribute to excursion averages. Paper measurements use guardian-observed executable "
+            "bid/ask samples; elapsed bucket time is capped at 60 seconds per sample. Missing "
+            "legacy history is not reconstructed."
+        ),
+        "live_orders_enabled": False,
     }
 
 
