@@ -176,7 +176,7 @@ def test_fresh_provider_tail_does_not_hide_missing_0915_session_prefix(monkeypat
     calls = []
 
     def fake_fetch(symbol, resolution, days, **kwargs):
-        calls.append((days, kwargs.get("cache_ttl_seconds")))
+        calls.append((days, kwargs.get("cache_ttl_seconds"), kwargs.get("use_cache", True)))
         return complete if days == 2 else incomplete
 
     monkeypatch.setattr(history, "fetch_history", fake_fetch)
@@ -187,7 +187,7 @@ def test_fresh_provider_tail_does_not_hide_missing_0915_session_prefix(monkeypat
         "NSE:RELIANCE-EQ", "5", 1, now=now, require_session_prefix=True,
     )
 
-    assert calls == [(1, None), (2, 45.0)]
+    assert calls == [(1, None, True), (2, 45.0, False)]
     assert [row["timestamp"] for row in result if datetime.fromtimestamp(
         row["timestamp"], IST
     ).date() == now.date()] == [row["timestamp"] for row in complete]
