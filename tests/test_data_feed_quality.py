@@ -520,3 +520,28 @@ def test_feed_diagnostics_expose_socket_flow_and_symbol_timestamp_provenance():
     assert reliance["rejected_ticks"] == 2
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
+
+
+def test_reconnected_transport_can_recover_quality_while_gap_stays_auditable():
+    state = _socket_state(connected=True, status="CONNECTED",
+                          recovery_required=False, reconnect_gap_detected=True)
+    for row in state["symbol_health"].values():
+        row["quote_fresh"] = True
+        row["quote_age_seconds"] = 1.0
+        row["last_trade_fresh"] = True
+        row["last_trade_age_seconds"] = 1.0
+        row["candles"] = {
+            "5m": {"candles": 2, "completed_candles": 1,
+                   "latest_completed_age_seconds": 30,
+                   "latest_volume_baseline_valid": True},
+            "15m": {"candles": 2, "completed_candles": 1,
+                    "latest_completed_age_seconds": 90},
+        }
+    result = api._build_data_feed_quality(
+        state, now_epoch=1000,
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
+    )
+    assert result["status"] == "HEALTHY"
+    assert result["live_feed_audit"]["recovery_required"] is False
+    assert result["reconnect_gap_detected"] is True
+    assert result["feed_diagnostics"]["transport"]["reconnect_gap_detected"] is True
