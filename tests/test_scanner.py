@@ -20,7 +20,7 @@ def test_expected_trailing_sessions_returns_chronological_exchange_window(monkey
     assert len(visited)==20
 
 def test_exact_trailing_20_session_integrity():
-    sessions=[f"D{i}" for i in range(20)]
+    sessions=[f"D{i:02d}" for i in range(20)]
     counts={day:72 for day in sessions}
     result=validate_trailing_20_sessions(sessions=sessions,bars_by_symbol={"ABC":counts})
     assert result["valid"] and len(result["sessions"])==20
@@ -51,7 +51,7 @@ def test_trailing_session_integrity_exposes_exact_rejected_session_diagnostics()
 
 def test_trailing_session_integrity_rejects_invalid_expected_window():
     result=validate_trailing_20_sessions(
-        sessions=[f"D{i}" for i in range(19)],
+        sessions=[f"D{i:02d}" for i in range(19)],
         bars_by_symbol={"ABC":{}},
         expected_sessions=[f"D{i}" for i in range(19)],
     )
