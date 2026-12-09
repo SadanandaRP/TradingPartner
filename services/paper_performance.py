@@ -1,7 +1,7 @@
 from decimal import Decimal
 import json
 from core.database import connect
-from services.paper_risk_config import STARTING_CAPITAL
+from services.paper_risk_config import get_starting_capital
 
 
 def is_test_or_demo_trade(trade):
@@ -38,9 +38,11 @@ def summarize_trades(trades):
         except (TypeError,ValueError,KeyError):
             unknown_cost_rows+=1
     win_rate = (Decimal(winning_trades) / Decimal(len(closed)) * 100) if closed else Decimal("0")
+    starting_capital = get_starting_capital()
     return {
-        "starting_capital": str(STARTING_CAPITAL),
-        "balance": str(STARTING_CAPITAL + net_pnl),
+        "starting_capital": str(starting_capital) if starting_capital is not None else None,
+        "balance": str(starting_capital + net_pnl) if starting_capital is not None else None,
+        "capital_configured": starting_capital is not None,
         "net_pnl": str(net_pnl),
         "recorded_total_charges": str(sum(cost_rows, Decimal("0"))),
         "closed_trades_with_itemised_costs": len(cost_rows),
