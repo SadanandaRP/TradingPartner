@@ -6,7 +6,7 @@ import sqlite3
 from core.database import connect
 from core.time_utils import require_aware,parse_utc_datetime
 from services.paper_performance import paper_performance
-from services.paper_risk_config import (STARTING_CAPITAL, RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MAX_STOP_DISTANCE_PCT, MINIMUM_REWARD_RISK)
+from services.paper_risk_config import (get_starting_capital, RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MAX_STOP_DISTANCE_PCT, MINIMUM_REWARD_RISK)
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.candidate_economics import round_trip_net_reward_risk
@@ -101,12 +101,24 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
                      symbol=None,sector=None,liquidity_positions=None,observed_spread_bps=None,
                      correlation_matrix=None,max_open_positions=MAX_OPEN_POSITIONS,
                      daily_stats_override=None):
-    if equity is not None:eq=_decimal(equity,"equity")
+    capital_missing = False
+    if equity is not None:
+        eq = _decimal(equity, "equity")
     else:
-        try:eq=_decimal(paper_performance()["balance"],"equity")
-        except sqlite3.OperationalError:eq=STARTING_CAPITAL
+        try:
+            balance = paper_performance().get("balance")
+            if balance is None:
+                eq = Decimal("0")
+                capital_missing = True
+            else:
+                eq = _decimal(balance, "equity")
+        except (sqlite3.OperationalError, TypeError, ValueError):
+            eq = Decimal("0")
+            capital_missing = True
     e,sl,q=_decimal(entry,"entry"),_decimal(stop,"stop"),_decimal(qty,"quantity")
     reasons=[]
+    if capital_missing:
+        reasons.append("PAPER_CAPITAL_NOT_CONFIGURED")
     if eq<=0 or e<=0 or sl<=0 or q<=0:reasons.append("INVALID_EQUITY_OR_ORDER")
     if not isinstance(max_open_positions,int) or isinstance(max_open_positions,bool) or not 1<=max_open_positions<=4:
         raise ValueError("max_open_positions must be between 1 and 4")
