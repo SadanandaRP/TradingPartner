@@ -516,6 +516,9 @@ def test_scanner_15m_snapshot_reuses_data_feed_current_session_bars(monkeypatch)
     from services import strategy_engine
 
     now = datetime(2026, 12, 8, 12, 20, tzinfo=IST)
+    monkeypatch.setattr(stream, "snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": False,
+    })
     previous_day = datetime(2026, 12, 7, 9, 15, tzinfo=IST)
     historical = [
         {"timestamp": int((previous_day + timedelta(minutes=5 * i)).timestamp()),
