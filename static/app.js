@@ -1035,6 +1035,19 @@ async function refreshAll(){
  }
 }
 
+const refreshButton=$('refresh-button');
+refreshButton?.addEventListener('click',async()=>{
+ if(state.busy)return;
+ refreshButton.disabled=true;
+ refreshButton.classList.add('is-refreshing');
+ refreshButton.setAttribute('aria-busy','true');
+ try{await refreshAll();}
+ finally{
+  refreshButton.disabled=false;
+  refreshButton.classList.remove('is-refreshing');
+  refreshButton.removeAttribute('aria-busy');
+ }
+});
 const freezeButton=$('freeze-button');
 async function initial(){
  updateLocalClock();setInterval(updateLocalClock,1000);syncClockOffset();setInterval(syncClockOffset,1000);
