@@ -281,8 +281,15 @@ def market_regime(index_5m,index_15m,vix_value,breadth_advancers,breadth_decline
       "session_open":str(session_open),"last_completed_close":str(price),
       "session_date":session_date.isoformat()}
     if atr_percentile>=Decimal("92") or vix>=Decimal("25"):
+        volatility_blockers=[]
+        if atr_percentile>=Decimal("92"):
+            volatility_blockers.append("ATR_PERCENTILE_AT_OR_ABOVE_92")
+        if vix>=Decimal("25"):
+            volatility_blockers.append("INDIA_VIX_AT_OR_ABOVE_25")
         return common|{"regime":"HIGH_VOLATILITY","entries_allowed":False,
-          "reason":"ATR_PERCENTILE_OR_INDIA_VIX_LIMIT"}
+          "reason":"ATR_PERCENTILE_OR_INDIA_VIX_LIMIT",
+          "classification_reasons":volatility_blockers,
+          "block_reasons":list(volatility_blockers)}
     bull=price>session_open and slope_up and plus_di>minus_di
     bear=price<session_open and slope_down and minus_di>plus_di
     if bull and adx_now>=Decimal("22") and breadth>=Decimal("53"):
