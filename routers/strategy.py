@@ -608,7 +608,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 intraday_progress["completed"]+=1
                 completed_count=intraday_progress["completed"]
             status="OK" if outcome[1] is None else "UNAVAILABLE"
-            progress("CANDIDATE_RANKING",
+            progress("INTRADAY_HISTORY",
                 f"Intraday history returned {completed_count}/{len(daily_items)} · {symbol}: {status}.")
             return outcome
     with ThreadPoolExecutor(max_workers=min(2,len(daily_items)) or 1,thread_name_prefix="tp-intraday-history") as pool:
@@ -873,8 +873,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: completed ({result.get('status', 'DECIDED')}).")
             except (MarketDataUnavailable,ValueError) as exc:
                 results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
-                progress("CANDIDATE_RANKING",
+                progress("INDEPENDENT_VALIDATION",
                     f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: rejected ({str(exc)[:100]}).")
+    progress("FINAL_DECISIONS", f"Finalizing {len(results)}/{len(ranked)} ranked candidate outcomes; recording explicit skips.")
     ranked_symbols={row["symbol"] for row in ranked}
     result_symbols={row.get("symbol") for row in results}
     for symbol in requested:
