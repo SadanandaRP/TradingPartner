@@ -794,6 +794,35 @@ function renderDataFeedQuality(payload){
  set('datafeed-reason',(p.reason||'No live-feed explanation returned.')+' '+(p.scanner_feed_reason||'')+' Validated 5m-derived 15m fallback: '+String((p.scanner_15m_derived_symbols||[]).length)+' symbols.');
  set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
  set('datafeed-error',p.last_error||'No socket error reported.');
+ const d=p.feed_diagnostics||{};
+ const session=d.market_session||p.market_session||{};
+ const transport=d.transport||{};
+ const quotes=d.live_quotes||{};
+ const trades=d.last_trades||{};
+ const candles=d.candles||{};
+ set('datafeed-session-status',String(session.status||'UNKNOWN').replaceAll('_',' '));
+ set('datafeed-diagnostic-summary',String(p.reason||'No live-feed explanation returned.')+' '+String(p.scanner_feed_reason||''));
+ set('datafeed-diag-transport',String(transport.status||p.transport_status||'UNKNOWN').replaceAll('_',' '));
+ set('datafeed-diag-message','Last message age '+formatAge(transport.last_message_age_seconds??p.last_message_age_seconds));
+ set('datafeed-diag-quotes',String(quotes.fresh??0)+' / '+String(quotes.expected??0));
+ set('datafeed-diag-trades',String(trades.fresh??0)+' / '+String(trades.required??0));
+ const missing5=(candles.missing_5m_symbols||[]),missing15=(candles.missing_15m_symbols||[]);
+ set('datafeed-diag-candles',missing5.length+' / '+missing15.length+' missing');
+ set('datafeed-diag-candle-detail','5m / 15m missing symbols');
+ const diagRows=[
+  ['NSE session',session.status||'UNKNOWN',session.reason||'Session status unavailable'],
+  ['WebSocket',transport.connected?'CONNECTED':'DISCONNECTED','State '+String(transport.status||'UNKNOWN')+'; recovery_required='+String(!!transport.recovery_required)+'; reconnect_gap='+String(!!transport.reconnect_gap_detected)],
+  ['Socket messages',transport.message_fresh?'FRESH':'STALE / MISSING','Last message age '+formatAge(transport.last_message_age_seconds)+'; last error '+String(transport.last_error||'None')],
+  ['Live quotes',(quotes.stale_or_missing_symbols||[]).length?'DEGRADED':'FRESH',String((quotes.stale_or_missing_symbols||[]).join(', ')||'All expected quotes fresh')],
+  ['Equity last trades',(trades.stale_or_missing_symbols||[]).length?'DEGRADED':'FRESH',String((trades.stale_or_missing_symbols||[]).join(', ')||'All required last trades fresh')],
+  ['5-minute candles',missing5.length?'DEGRADED':'COVERED',String(missing5.join(', ')||'No missing symbols; freshness limit '+String(candles.max_5m_age_seconds??360)+'s')],
+  ['15-minute candles',missing15.length?'DEGRADED':'COVERED',String(missing15.join(', ')||'No missing required symbols; freshness limit '+String(candles.max_15m_age_seconds??1200)+'s')],
+  ['Strategy session prefix',d.strategy_session_prefix?.status||'NOT REPORTED',d.strategy_session_prefix?.note||'Independently checked by strategy history adapter'],
+  ['Entry authority','DISABLED','Feed diagnostics never authorize entries; paper risk and strategy gates remain independent']
+ ];
+ const diagBody=$('datafeed-diagnostic-rows');
+ if(diagBody)diagBody.innerHTML=diagRows.map(([name,status,detail])=>'<tr><td>'+esc(name)+'</td><td>'+esc(status)+'</td><td>'+esc(detail)+'</td></tr>').join('');
+
  const body=$('datafeed-symbols');
  if(body){
   const rows=Array.isArray(p.symbols)?p.symbols:[];
