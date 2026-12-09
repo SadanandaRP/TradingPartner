@@ -27,6 +27,28 @@ def test_exact_trailing_20_session_integrity():
     counts["D3"]=71
     assert not validate_trailing_20_sessions(sessions=sessions,bars_by_symbol={"ABC":counts})["valid"]
 
+def test_trailing_session_integrity_exposes_exact_rejected_session_diagnostics():
+    sessions=[f"D{i}" for i in range(20)]
+    counts={day:75 for day in sessions}
+    counts["D04"]=68
+    stamps={}
+    for day in sessions:
+        stamps[day]=list(range(75))
+    stamps["D04"][-1]=stamps["D04"][-2]
+    result=validate_trailing_20_sessions(
+        sessions=sessions,
+        bars_by_symbol={"ABC":counts},
+        timestamps_by_symbol={"ABC":stamps},
+        expected_sessions=sessions,
+    )
+    assert result["valid"] is False
+    assert result["session_bar_counts"]["ABC"]["D04"]==68
+    assert result["rejected_symbols"]["ABC"]==["D04"]
+    assert result["rejected_session_reasons"]["ABC"]["D04"]=="BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH"
+    assert result["expected_session_count"]==20
+    assert result["observed_session_count"]==20
+
+
 def test_composite_and_deterministic_ranking():
     assert composite_score(liquidity_score="80",adr_score="50") == 68
     rows=[
