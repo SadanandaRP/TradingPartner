@@ -224,3 +224,67 @@ def test_guardian_falls_back_to_rest_when_socket_quote_is_incomplete(monkeypatch
     assert result[symbol]["source"] == "FYERS"
     assert result[symbol]["depth_valid"] is True
     assert calls == {"quotes": 1, "depth": 1}
+
+
+def test_guardian_missing_quote_preserves_open_position_without_inventing_exit(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+    import core.database as database
+    from core.database import initialize_database
+    import services.paper_guardian as guardian
+    from services.paper_broker import open_position, positions
+
+    monkeypatch.setattr(
+        database, "settings",
+        SimpleNamespace(database_path=str(tmp_path / "missing-quote.db")),
+    )
+    initialize_database()
+    opened = open_position(
+        "NSE:AAA-EQ", "LONG", 1, "100.00", "100.05", "98.50", "104.00",
+        strategy_managed=True,
+    )
+    monkeypatch.setattr(guardian, "get_clock_health", lambda: {"status": "VALID"})
+
+    actions = guardian.manage_strategy_positions({})
+
+    persisted = next(p for p in positions() if p["position_id"] == opened["position_id"])
+    assert actions == [{
+        "position_id": opened["position_id"],
+        "action": "EXIT_DATA_UNAVAILABLE",
+        "reason": "FYERS_QUOTE_MISSING",
+    }]
+    assert persisted["status"] == "OPEN"
+    assert persisted["exit_price"] is None
+
+
+def test_guardian_stale_or_incomplete_quote_never_closes_position(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+    import core.database as database
+    from core.database import initialize_database
+    import services.paper_guardian as guardian
+    from services.paper_broker import open_position, positions
+
+    monkeypatch.setattr(
+        database, "settings",
+        SimpleNamespace(database_path=str(tmp_path / "invalid-quote.db")),
+    )
+    initialize_database()
+    opened = open_position(
+        "NSE:AAA-EQ", "LONG", 1, "100.00", "100.05", "98.50", "104.00",
+        strategy_managed=True,
+    )
+    monkeypatch.setattr(guardian, "get_clock_health", lambda: {"status": "VALID"})
+    # A price alone is insufficient: the guardian needs a fresh executable
+    # two-sided FYERS quote before considering any position-management action.
+    actions = guardian.manage_strategy_positions({
+        "NSE:AAA-EQ": {"ltp": 97.0, "source": "FYERS_DATA_SOCKET"}
+    })
+
+    persisted = next(p for p in positions() if p["position_id"] == opened["position_id"])
+    assert len(actions) == 1
+    assert actions[0]["action"] == "EXIT_DATA_UNAVAILABLE"
+    assert persisted["status"] == "OPEN"
+    assert persisted["exit_price"] is None
