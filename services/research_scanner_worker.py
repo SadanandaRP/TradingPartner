@@ -192,6 +192,10 @@ def _run_scan():
                 "scan_cycle_id": cycle_id, "scan_started_at": cycle_started_at,
                 "scan_completed_at": None},
             "last_signals": [], "last_scan_coverage": {},
+            "last_symbol_scan_timings": {}, "last_scan_duration_seconds": None,
+            "last_scan_signal_count": 0, "last_watchlist_only_count": 0,
+            "last_market_regime": None, "last_market_regime_details": {},
+            "last_fyers_rest_budget": {}, "last_scan_at": None,
             "last_universe_ranked": 0, "last_universe_requested": 0,
             "last_status": "SCANNING", "last_reason": "Current scan is running; prior-cycle results are hidden.",
         })
