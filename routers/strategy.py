@@ -1180,6 +1180,12 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     scan_started_at=scan_started_at or datetime.now(timezone.utc).isoformat()
     result=scan(symbols, scan_cycle_id=scan_cycle_id, scan_started_at=scan_started_at)
     scan_completed_at=datetime.now(timezone.utc).isoformat()
+    result.setdefault("scan_cycle_id", scan_cycle_id)
+    result.setdefault("scan_started_at", scan_started_at)
+    result.setdefault("scan_completed_at", scan_completed_at)
+    if isinstance(result.get("scan_validation"), dict):
+        result["scan_validation"].update({"scan_cycle_id": scan_cycle_id,
+            "scan_started_at": scan_started_at, "scan_completed_at": scan_completed_at})
     try:
         scanner_cycle_event=_persist_strategy_scan_cycle(result,scan_started_at,scan_completed_at)
         result["scanner_cycle_journaled"]=True
