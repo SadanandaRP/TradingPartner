@@ -244,6 +244,13 @@
     <article class="metric-card"><div class="metric-label">Candle coverage</div><div class="metric-value" id="datafeed-diag-candles">—</div><div class="metric-foot" id="datafeed-diag-candle-detail">5m / 15m gaps</div></article>
    </div>
    <div class="table-scroll"><table class="wide-table"><thead><tr><th>DIAGNOSTIC</th><th>STATUS</th><th>DETAIL</th></tr></thead><tbody id="datafeed-diagnostic-rows"><tr><td colspan="3" class="empty-cell">Waiting for diagnostic details…</td></tr></tbody></table></div>
+   <div class="metric-grid">
+    <article class="metric-card"><div class="metric-label">Socket messages</div><div class="metric-value" id="datafeed-socket-messages">—</div><div class="metric-foot" id="datafeed-socket-types">sf / if / dp</div></article>
+    <article class="metric-card"><div class="metric-label">Accepted / rejected ticks</div><div class="metric-value" id="datafeed-socket-ticks">—</div><div class="metric-foot" id="datafeed-socket-rejects">Rejection reasons</div></article>
+    <article class="metric-card"><div class="metric-label">Callback latency</div><div class="metric-value" id="datafeed-socket-latency">—</div><div class="metric-foot" id="datafeed-socket-errors">Callback errors</div></article>
+    <article class="metric-card"><div class="metric-label">Reconnects</div><div class="metric-value" id="datafeed-socket-reconnects">—</div><div class="metric-foot" id="datafeed-socket-reconnect-duration">Last recovery duration</div></article>
+   </div>
+   <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>LAST UPDATE</th><th>MESSAGE</th><th>TIMESTAMP SOURCE</th><th>LAST PIPELINE EVENT</th><th>ACCEPTED / REJECTED</th></tr></thead><tbody id="datafeed-socket-symbols"><tr><td colspan="6" class="empty-cell">Waiting for per-symbol socket diagnostics…</td></tr></tbody></table></div>
   </article>
   <article class="panel">
    <div class="panel-header"><div><div class="section-kicker">PER-INSTRUMENT FEED AUDIT</div><h3>Quote, trade-time and candle integrity</h3><p class="scanner-panel-copy" id="datafeed-reason">Waiting for feed.</p><p class="scanner-panel-copy" id="datafeed-check-reason">Fresh check not started.</p></div><span class="range-pill" id="datafeed-asof">NOT CHECKED</span></div>
