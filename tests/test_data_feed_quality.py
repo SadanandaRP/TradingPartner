@@ -1,4 +1,15 @@
+import pytest
+
 from routers import api
+
+
+@pytest.fixture(autouse=True)
+def _default_open_nse_session_for_feed_unit_tests(monkeypatch):
+    monkeypatch.setattr(api, "_nse_feed_session", lambda now_epoch: {
+        "status": "OPEN", "market_open": True, "is_closed": False,
+        "reason": "Test NSE session is open.", "session_date": "2026-12-09",
+        "calendar_verified": True,
+    })
 
 
 def _socket_state(**overrides):
@@ -369,8 +380,13 @@ def test_automatic_fresh_check_is_evaluated_by_quality_endpoint(monkeypatch):
     api._DATA_FEED_CHECK = None
 
 
-def test_feed_status_is_market_closed_not_degraded_outside_nse_session():
+def test_feed_status_is_market_closed_not_degraded_outside_nse_session(monkeypatch):
     from datetime import datetime, timezone
+    monkeypatch.setattr(api, "_nse_feed_session", lambda now_epoch: {
+        "status": "CLOSED_WEEKEND", "market_open": False, "is_closed": True,
+        "reason": "NSE cash-equity regular trading is closed on Saturdays and Sundays.",
+        "session_date": "2026-12-13", "calendar_verified": True,
+    })
     sunday=datetime(2026,12,13,12,0,tzinfo=timezone.utc).timestamp()
     result=api._build_data_feed_quality(
         _socket_state(connected=True,status="CONNECTED"),
