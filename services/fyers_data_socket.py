@@ -688,6 +688,7 @@ def _recover_history_after_connect():
             status="CONNECTED",
             connected=True,
             recovery_required=False,
+            reconnect_gap_detected=False,
             last_error=None,
             socket_recovery_completed_at=datetime.now(timezone.utc).isoformat(),
         )
