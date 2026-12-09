@@ -102,11 +102,13 @@ function renderOverviewCommandCenter(){
  const d=state.dashboard||{},h=state.health||{},f=state.fyers||{},s=state.scanner||{},p=state.premarket||{},hist=state.historical||{},feed=state.dataFeedQuality||d.data_quality||{};
  const healthStatus=String(first(h,['status'],'UNKNOWN')).toUpperCase();
  const fyersConnected=f.connected===true;
- const rest=f.rest_usage||{};
- set('overview-rest-requests',String(rest.rest_requests??'—'));
+ const rest=feed.fyers_rest_usage||{};
+ set('overview-rest-requests',rest.storage_status==='UNAVAILABLE'?'UNAVAILABLE':String(rest.rest_requests??'—'));
  set('overview-rest-history',String(rest.history_requests??'—'));
- set('overview-rest-saved',String(rest.estimated_requests_avoided??'—'));
- set('overview-rest-period',rest.period==='SINCE_APP_START'?'Since app start · '+(rest.date_ist||''):'Waiting for usage counters');
+ set('overview-rest-quotes',String(rest.quotes_requests??'—'));
+ set('overview-rest-depth',String(rest.depth_requests??'—'));
+ set('overview-rest-date','IST · '+String(rest.date_ist||'TODAY'));
+ set('overview-rest-period',rest.note||'Daily persisted totals · retries included · WebSocket excluded');
  const feedStatus=String(first(feed,['scanner_startup_status','scanner_feed_status','live_feed_status','status'],'UNKNOWN')).toUpperCase();
  const scannerStatus=String(first(s,['last_status','status'],'UNKNOWN')).toUpperCase();
  const scannerReady=String(first(feed,['scanner_startup_status'],'UNKNOWN')).toUpperCase()==='READY';
