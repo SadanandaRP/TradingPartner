@@ -797,9 +797,12 @@ def test_completed_candle_is_not_rewritten_for_unchanged_market_values(monkeypat
         "last_traded_qty": 1,
     }
     assert stream.handle_message(message) is True
+    assert stream.handle_message({**message, "last_traded_time": stamp + 1,
+                                  "vol_traded_today": 1001}) is True
     initial_writes = len(writes)
     assert initial_writes > 0
-    # A second identical observation increments only the diagnostic tick count;
+    # A third observation increments only the diagnostic tick count;
     # persisted OHLCV and integrity fields are unchanged.
-    assert stream.handle_message({**message, "last_traded_time": stamp + 1}) is True
+    assert stream.handle_message({**message, "last_traded_time": stamp + 2,
+                                  "vol_traded_today": 1001}) is True
     assert len(writes) == initial_writes
