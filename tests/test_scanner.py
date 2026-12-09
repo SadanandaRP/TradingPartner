@@ -53,14 +53,14 @@ def test_trailing_session_integrity_rejects_invalid_expected_window():
     result=validate_trailing_20_sessions(
         sessions=[f"D{i:02d}" for i in range(19)],
         bars_by_symbol={"ABC":{}},
-        expected_sessions=[f"D{i}" for i in range(19)],
+        expected_sessions=[f"D{i:02d}" for i in range(19)],
     )
     assert result["valid"] is False
     assert result["reason"]=="INVALID_OR_INCOMPLETE_EXPECTED_SESSION_LIST"
 
 
 def test_trailing_session_integrity_rejects_excess_bars_and_duplicate_timestamps():
-    sessions=[f"D{i}" for i in range(20)]
+    sessions=[f"D{i:02d}" for i in range(20)]
     counts={day:75 for day in sessions}
     stamps={day:list(range(75)) for day in sessions}
     counts["D03"]=76
