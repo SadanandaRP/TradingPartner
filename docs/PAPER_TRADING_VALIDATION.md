@@ -27,92 +27,52 @@ not prove a profitable strategy or successful live-market operation.
 | 5. Fills and costs | Directional bid/ask fill logic and cost-sensitive peak-R calculation | Reconcile each simulated fill against executable side of quote, quantity/depth, tick size, spread, slippage and current statutory charges. Do not treat configured cost estimates as verified exchange charges. |
 | 6. Paper results | Net-P&L accounting and exclusion of TEST/DEMO rows | Persist every signal, rejection, fill, modification and exit. Produce daily/monthly reports from closed strategy-managed trades only, with costs and drawdown. |
 
-## Current entry-authorization boundary
+## Automatic local paper-entry policy
 
-The central entry authority checks the signed calibration evidence registry
-on every final authorization attempt. Evidence registration requires a
-licensed dataset manifest, SHA-256 file hashes, model/strategy/config/code
-identity, at least 1,600 aligned sessions, at least five walk-forward folds,
-and explicit passing diagnostic attestations. Registration alone remains
-`PENDING_INDEPENDENT_REVIEW`.
+TradingPartner is designed to run its local paper workflow unattended. No
+per-trade owner approval, manual entry confirmation, signed calibration
+approval, or independent paper-release approval is required to create a
+local paper position in the explicitly enabled automatic paper-experiment
+mode.
 
-The evidence package must include a JSON validation report whose SHA-256 is
-recorded in the package. The report binds model, strategy, configuration,
-source commit and dataset licence identity, and contains the standardized
-residual series, volatility forecast and chronological holdout returns and
-forecasts. The registry recomputes VaR 99%, ES 97.5% and Kupiec holdout
-coverage from those raw arrays; caller-supplied metric values are not trusted.
-The report hash and recomputed outputs are checked again when evidence is read.
+Automatic mode is a personal-use research experiment, not a calibrated
+production release and not evidence of profitability. It does not authorize
+broker orders. FYERS remains read-only and
+`LIVE_ORDER_PLACEMENT_ENABLED=false` must remain enforced.
 
-Approval requires an Ed25519 signature over the canonical evidence hash,
-reviewer identity, approval timestamp and expiry. The reviewer public key must
-be explicitly configured in `RISK_EVIDENCE_REVIEWER_PUBLIC_KEYS_JSON`, a JSON
-object mapping reviewer IDs to base64-encoded 32-byte Ed25519 public keys.
-Keep reviewer private keys offline; never put private keys in the repository,
-application environment, or logs. Set `RISK_CALIBRATION_EVIDENCE_ROOT` to the
-directory containing the licensed dataset files referenced by the manifest.
-The registry rechecks approval signatures, expiry, dataset hashes, report
-hashes and recomputed metrics at authorization time. Revocation is immutable,
-stores its Ed25519 signature and trusted-key fingerprint, and re-verifies that
-signature on every evidence read. Duplicate revocations are rejected.
+The automatic path may bypass only the calibration-registry and independent
+paper-release approval requirements. It must not bypass objective operational
+or risk controls. Every proposed entry must still pass all of the following
+at the final decision point:
 
-The registry package must now include computed FHS tail metrics (VaR/ES)
-and chronological holdout diagnostics. The FHS validator calculates tail
-metrics from standardized residuals and volatility forecasts, and runs a
-Kupiec unconditional-coverage test on aligned holdout returns. The portfolio
-risk bridge compares those computed VaR/ES values with the existing frozen
-Phase-1 limits. These computations are research diagnostics only: even a
-passing risk assessment remains `REQUIRES_REVIEW`, cannot increase exposure,
-and does not approve entries.
+- Authenticated FYERS quote for the exact canonical instrument; no demo or
+  fallback prices.
+- Fresh, internally consistent quote with valid spread and positive volume.
+- Verified FYERS bid/ask depth and sufficient executable quantity.
+- Valid instrument identity and complete required candles.
+- Verified NSE trading calendar, session and entry cutoff.
+- Valid clock synchronization and intact hash-chained journal.
+- Clear kill switch and no freeze/recovery condition.
+- Phase-1 risk limits, available portfolio slots, daily loss/exposure limits,
+  valid stop/quantity calculations and all strategy-specific entry rules.
+- No duplicate position, duplicate signal execution or concurrent scan
+  ownership conflict.
 
-The final entry authority consumes the signed evidence and portfolio-risk
-assessment. The separate independent paper-release approval remains a distinct
-control; without its trusted signed evidence, the risk-model gate remains
-non-passing and blocks all new paper entries. Do not manually edit the registry, inject a `VALID` status,
-or weaken the final gate. No strategy or risk thresholds have been changed.
+If any required operational, data-quality, market, portfolio-risk or integrity
+gate fails, the candidate is rejected and the reason is journaled. The system
+must not ask the owner to approve it or silently weaken the failed gate.
+It should resume automatically only after the relevant condition is healthy.
 
-The position guardian now monitors fresh FYERS WebSocket ticks during routine
-cycles and requests REST quotes/depth only when the socket is unavailable or
-an exit needs verified executable depth. This reduces routine REST usage while
-preserving fail-closed exit validation.
+The authority response must label this path
+`AUTOMATIC_PAPER_EXPERIMENT` / `AUTOMATIC_PAPER_NOT_CALIBRATED` so that
+experimental paper activity is never represented as independently approved,
+calibrated or production-ready. Manual entry paths, if retained, must not be
+used by the automatic scanner and must not change the automatic policy.
 
-The automatic scanner can continue collecting FYERS research signals and
-recording per-symbol rejection reasons while this gate is closed. Each cycle
-also records WebSocket quote/candle coverage, scanner cadence gaps and the
-local FYERS REST request budget. The dashboard exposes fresh quote coverage,
-feed degradation and missed scan cycles. These are observational diagnostics:
-a scan, a valid signal, or a healthy feed is not the same as an authorized
-paper entry. Feed health audit is not a guarantee that every possible market
-opportunity was detected. Never manufacture paper fills to make the
-application appear operational.
-
-## Independent paper-release approval
-
-Calibration approval is not itself permission to start automatic paper entries.
-The final authority also requires a separately registered and independently
-signed paper-release package in `release/paper_release_registry.py`. Its
-artifact manifest must include all six categories:
-
-- source and configuration identity;
-- the exact active calibration evidence ID and hash;
-- full-session FYERS market-data continuity evidence;
-- paper execution, fill and statutory-cost reconciliation;
-- guardian stop, restart and recovery evidence;
-- paper-trade performance evidence.
-
-Each artifact is stored under `PAPER_RELEASE_EVIDENCE_ROOT` and verified by
-SHA-256 on every final authorization. An independent reviewer signs the
-canonical release hash using an Ed25519 key configured in
-`PAPER_RELEASE_REVIEWER_PUBLIC_KEYS_JSON`. The reviewer must differ from the
-submitter. Approvals are expiry-bound; revocations are signed and re-verified.
-The paper-release gate never enables live orders. Do not create placeholder
-artifacts or self-approve a package.
-
-The readiness report distinguishes offline CI success from operational
-readiness. It records `operational_readiness: NOT_VERIFIED` until the signed
-calibration, independent paper-release, real FYERS session and end-to-end
-paper-fill evidence have all been verified. An offline green test run is not
-a claim that these runtime checks occurred.
+Calibration evidence, the 1,600-session FHS validation, independent review,
+and signed release packages remain required for any future production
+readiness claim. They are evidence milestones, not per-trade approvals and
+not prerequisites for the local automatic paper experiment.
 
 ## Required paper-trading record
 
