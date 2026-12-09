@@ -93,3 +93,20 @@ def test_tod_rvol_cache_invalidates_when_a_session_volume_changes():
     assert changed[0]["timestamp"] == prior_stamp
     assert time_of_day_relative_volume(changed) is not None
     assert _session_volume_prefixes.cache_info().misses >= 22
+
+
+def test_tod_rvol_diagnostic_identifies_current_session_gap_and_reference_shortfall():
+    from services.market_context import time_of_day_relative_volume_diagnostic
+
+    current=date(2026,12,7)
+    rows=[]
+    for offset in range(1,21):
+        rows.extend(_session(current-timedelta(days=offset),100,
+                             missing_index=2 if offset==1 else None))
+    rows.extend(_session(current,200,missing_index=2))
+    result=time_of_day_relative_volume_diagnostic(rows)
+
+    assert result["value"] is None
+    assert result["diagnostics"]["reason"] == "CURRENT_SESSION_GAP_IN_SESSION_PREFIX"
+    assert result["diagnostics"]["current_session"]["first_missing_timestamp"] is not None
+
