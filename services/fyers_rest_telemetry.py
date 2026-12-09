@@ -1,38 +1,81 @@
-"""Process-local FYERS REST usage counters for the Overview dashboard."""
+"""Durable daily audit ledger for every FYERS REST request attempt."""
 from __future__ import annotations
-from collections import Counter
+from collections import defaultdict
 from datetime import datetime
 from threading import Lock
 from zoneinfo import ZoneInfo
+from core.database import connect
 
 _LOCK = Lock()
-_COUNTS = Counter()
 _IST = ZoneInfo("Asia/Kolkata")
 
-def record_request(category: str) -> None:
+def _ensure_table(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS fyers_rest_request_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            requested_at_utc TEXT NOT NULL,
+            trading_date_ist TEXT NOT NULL,
+            category TEXT NOT NULL,
+            outcome TEXT NOT NULL DEFAULT 'ATTEMPTED'
+        )
+    """)
+    db.execute("CREATE INDEX IF NOT EXISTS idx_fyers_rest_events_date ON fyers_rest_request_events(trading_date_ist, category)")
+
+def record_request(category: str, outcome: str = "ATTEMPTED") -> None:
+    """Persist one actual REST dispatch attempt; each retry is a separate event."""
+    normalized = str(category or "other").strip().lower()[:40] or "other"
+    status = str(outcome or "ATTEMPTED").strip().upper()[:24] or "ATTEMPTED"
+    now = datetime.now(_IST)
     with _LOCK:
-        _COUNTS["requests"] += 1
-        _COUNTS[f"{category}_requests"] += 1
+        try:
+            with connect() as db:
+                _ensure_table(db)
+                db.execute(
+                    "INSERT INTO fyers_rest_request_events (requested_at_utc, trading_date_ist, category, outcome) VALUES (?, ?, ?, ?)",
+                    (now.astimezone(ZoneInfo("UTC")).isoformat(), now.date().isoformat(), normalized, status),
+                )
+        except Exception:
+            # Telemetry must never interrupt read-only market-data requests.
+            return
 
 def record_cache_hit(category: str) -> None:
-    with _LOCK:
-        _COUNTS["cache_hits"] += 1
-        _COUNTS[f"{category}_cache_hits"] += 1
+    # Cache hits are not REST calls and are deliberately excluded from totals.
+    return None
 
 def snapshot() -> dict:
-    with _LOCK:
-        values = dict(_COUNTS)
-    requests = int(values.get("requests", 0))
-    avoided = int(values.get("cache_hits", 0))
-    return {
-        "period": "SINCE_APP_START",
-        "date_ist": datetime.now(_IST).date().isoformat(),
-        "rest_requests": requests,
-        "history_requests": int(values.get("history_requests", 0)),
-        "quotes_requests": int(values.get("quotes_requests", 0)),
-        "depth_requests": int(values.get("depth_requests", 0)),
-        "history_cache_hits": int(values.get("history_cache_hits", 0)),
-        "cache_hits": avoided,
-        "estimated_requests_avoided": avoided,
-        "note": "Cache hits count avoided history REST calls; counters reset when the app process restarts.",
+    today = datetime.now(_IST).date().isoformat()
+    result = {
+        "period": "TRADING_DAY_IST", "date_ist": today,
+        "rest_requests": 0, "successful_requests": 0, "failed_requests": 0,
+        "rate_limit_responses": 0, "retry_requests": 0,
+        "history_requests": 0, "quotes_requests": 0, "depth_requests": 0,
+        "other_requests": 0, "by_endpoint": {},
+        "note": "Persisted REST dispatch attempts for this IST date, including retries. WebSocket messages and cache hits are excluded.",
     }
+    try:
+        with connect() as db:
+            _ensure_table(db)
+            rows = db.execute(
+                "SELECT category, outcome, COUNT(*) FROM fyers_rest_request_events WHERE trading_date_ist = ? GROUP BY category, outcome",
+                (today,),
+            ).fetchall()
+        endpoints = defaultdict(int)
+        for category, outcome, total in rows:
+            count = int(total)
+            endpoints[str(category)] += count
+            result["rest_requests"] += count
+            result[f"{category}_requests"] = result.get(f"{category}_requests", 0) + count
+            status = str(outcome).upper()
+            if status in {"SUCCESS", "SUCCEEDED", "200", "201"}:
+                result["successful_requests"] += count
+            elif status in {"RATE_LIMITED", "429", "-360"}:
+                result["rate_limit_responses"] += count
+                result["failed_requests"] += count
+            elif status in {"FAILED", "ERROR"}:
+                result["failed_requests"] += count
+        result["by_endpoint"] = dict(sorted(endpoints.items()))
+        result["storage_status"] = "AVAILABLE"
+    except Exception:
+        result["storage_status"] = "UNAVAILABLE"
+        result["note"] += " Persistent ledger could not be read; displayed totals are not authoritative."
+    return result
