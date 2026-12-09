@@ -386,6 +386,26 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     "reconnect_gap_detected":bool(socket_state.get("reconnect_gap_detected")),
     "last_error":socket_state.get("last_error"),"last_message_age_seconds":last_message_age,
     "message_fresh":message_fresh},
+   "socket": {
+    **(socket_state.get("socket_diagnostics") or {}),
+    "message_types":(socket_state.get("candle_diagnostics") or {}).get("messages_by_type",{}),
+    "depth_messages_received":int(socket_state.get("depth_messages_received") or 0),
+    "accepted_ticks":int((socket_state.get("candle_diagnostics") or {}).get("accepted_ticks") or 0),
+    "rejected_ticks":int((socket_state.get("candle_diagnostics") or {}).get("rejected_ticks") or 0),
+    "rejections_by_reason":(socket_state.get("candle_diagnostics") or {}).get("rejections_by_reason",{}),
+    "per_symbol":[
+     {"symbol":symbol,
+      "quote_age_seconds":(symbols.get(symbol) or {}).get("quote_age_seconds"),
+      "timestamp_source":(symbols.get(symbol) or {}).get("timestamp_source"),
+      "exchange_feed_time":(symbols.get(symbol) or {}).get("exchange_feed_time"),
+      "last_message_type":((symbols.get(symbol) or {}).get("candle_trace") or {}).get("last_message_type"),
+      "last_event":((symbols.get(symbol) or {}).get("candle_trace") or {}).get("last_event"),
+      "last_reason":((symbols.get(symbol) or {}).get("candle_trace") or {}).get("last_reason"),
+      "accepted_ticks":int(((symbols.get(symbol) or {}).get("candle_trace") or {}).get("accepted_ticks") or 0),
+      "rejected_ticks":int(((symbols.get(symbol) or {}).get("candle_trace") or {}).get("rejected_ticks") or 0)}
+     for symbol in scanner_symbols
+    ],
+   },
    "live_quotes": {"expected":len(scanner_symbols),"fresh":len(scanner_symbols)-len(stale_live_quotes),
     "stale_or_missing_symbols":stale_live_quotes,"max_age_seconds":15.0},
    "last_trades": {"required":len(required_trade_symbols),
@@ -549,6 +569,8 @@ def _apply_fresh_data_feed_check(payload, socket_state, *, now_epoch=None):
   "fresh_check_timed_out": bool(now >= float(check["deadline"]) and missing and not market_closed),
   "fresh_check_timeout_recoverable": True,
   "fresh_check_socket_restarted": False,
+  "entry_authorized": False,
+  "live_orders_enabled": False,
  }
  payload.update(result)
  return payload
