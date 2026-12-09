@@ -51,6 +51,12 @@ def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
             reason = reason or "UNSPECIFIED"
             counts = _candle_trace["rejections_by_reason"]
             counts[reason] = int(counts.get(reason, 0)) + 1
+        # Depth (dp) messages are not price/trade ticks and must not overwrite
+        # the per-symbol candle-pipeline outcome. Otherwise a healthy sf tick
+        # can appear as TRACE WAITING simply because a later depth frame arrived.
+        if event == "received" and message_type == "dp":
+            _candle_trace["last_event_at"] = now
+            return
         symbol_key = symbol if isinstance(symbol, str) and symbol in _SYMBOLS else "UNKNOWN"
         row = _candle_trace["symbols"].setdefault(symbol_key, {})
         row.update({
@@ -530,6 +536,16 @@ def snapshot():
                 bar["timestamp"] + 60 <= now for bar in _candles.get((symbol, 1), {}).values())),
             "local_5m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
                 bar["timestamp"] + 300 <= now for bar in _candles.get((symbol, 5), {}).values())),
+            "local_5m_fresh_completed_symbols": sum(
+                1 for symbol in _SYMBOLS
+                if (lambda frame: (
+                    frame.get("completed_candles", 0) >= 1
+                    and isinstance(frame.get("latest_completed_age_seconds"), (int, float))
+                    and not isinstance(frame.get("latest_completed_age_seconds"), bool)
+                    and 0 <= frame["latest_completed_age_seconds"] <= 360
+                    and (symbol in _INDEX_SYMBOLS or frame.get("latest_volume_baseline_valid") is True)
+                ))(symbol_health.get(symbol, {}).get("candles", {}).get("5m", {}))
+            ),
             "local_15m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
                 bar["timestamp"] + 900 <= now for bar in _candles.get((symbol, 15), {}).values())),
             "candle_diagnostics": {
