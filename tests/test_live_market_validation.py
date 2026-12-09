@@ -331,9 +331,11 @@ def test_auto_scanner_invokes_governed_paper_strategy_for_full_watchlist(monkeyp
     assert state["last_scan_cadence_audit"]["status"] in {"BASELINE", "ON_SCHEDULE", "MISSED_CYCLES"}
     assert state["last_fyers_rest_budget"]["status"] in {"WITHIN_LOCAL_BUDGET", "PAUSED"}
     assert state["last_audit_persisted"] == 2
-    assert len(audit_events) == 1
-    assert audit_events[0][0] == "AUTOMATIC_PAPER_SCAN_SUMMARY"
-    assert audit_events[0][1]["mode"] == "AUTOMATIC_PAPER_ONLY"
-    assert audit_events[0][1]["paper_entries_opened"] == 1
+    assert len(audit_events) == 2
+    events = {event: payload for event, payload in audit_events}
+    assert set(events) == {"AUTOMATIC_PAPER_SCAN_SUMMARY", "MISSED_TRADE_PROTECTION_CYCLE"}
+    assert events["AUTOMATIC_PAPER_SCAN_SUMMARY"]["mode"] == "AUTOMATIC_PAPER_ONLY"
+    assert events["AUTOMATIC_PAPER_SCAN_SUMMARY"]["paper_entries_opened"] == 1
+    assert events["MISSED_TRADE_PROTECTION_CYCLE"]["scan_cycle_id"] == state["last_scan_cycle_id"]
     assert state["entry_authorized"] is False
     assert state["live_orders_enabled"] is False
