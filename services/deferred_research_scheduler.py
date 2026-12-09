@@ -145,17 +145,29 @@ def _run_scheduler():
                         item = None
                 if item:
                     job = item["job"]
+                    completed = False
                     try:
                         _start_job(job)
-                        while not _STOP.wait(2):
+                        while True:
                             if _job_terminal(job):
+                                completed = True
+                                break
+                            if _STOP.wait(2):
                                 break
                     except Exception as exc:
                         _mark_job_error(job, exc)
+                        completed = True
                     finally:
                         with _LOCK:
-                            remaining = [queued for queued in _read_queue()
-                                         if queued.get("job") != job]
+                            remaining = _read_queue()
+                            if completed:
+                                remaining = [queued for queued in remaining
+                                             if queued.get("job") != job]
+                            else:
+                                for queued in remaining:
+                                    if queued.get("job") == job:
+                                        queued["status"] = "QUEUED_UNTIL_MARKET_CLOSE"
+                                        queued.pop("started_at", None)
                             _write_queue(remaining)
                         _RUNNING = False
             else:
