@@ -829,7 +829,7 @@ function renderDataFeedQuality(payload){
  const rejectionReasons=socket.rejections_by_reason||{};
  const rejectionSummary=Object.entries(rejectionReasons).map(([reason,count])=>reason+' '+count).join(', ');
  set('datafeed-socket-messages',String(socket.raw_messages_received??p.messages_received??0));
- set('datafeed-socket-types','sf '+String(messageTypes.sf??0)+' · if '+String(messageTypes.if??0)+' · dp '+String(messageTypes.dp??socket.depth_messages_received??0));
+ set('datafeed-socket-types','sf '+String(messageTypes.sf??0)+' · if '+String(messageTypes.if??0)+' · dp '+String(messageTypes.dp??socket.depth_messages_received??0)+' · other '+String(messageTypes.OTHER??0));
  set('datafeed-socket-ticks',String(socket.accepted_ticks??0)+' / '+String(socket.rejected_ticks??0));
  set('datafeed-socket-rejects',rejectionSummary||'No rejected ticks recorded');
  set('datafeed-socket-latency',socket.callback_duration_ms_last===null||socket.callback_duration_ms_last===undefined?'—':String(socket.callback_duration_ms_last)+' ms');
@@ -839,8 +839,8 @@ function renderDataFeedQuality(payload){
  const socketRows=$('datafeed-socket-symbols');
  if(socketRows){
   const rows=Array.isArray(socket.per_symbol)?socket.per_symbol:[];
-  socketRows.innerHTML=rows.length?rows.map(row=>'<tr><td>'+esc(row.symbol)+'</td><td>'+esc(formatAge(row.quote_age_seconds))+'</td><td>'+esc(row.last_message_type||'—')+'</td><td>'+esc(row.timestamp_source||'—')+'</td><td>'+esc((row.last_event||'—')+(row.last_reason?' · '+row.last_reason:''))+'</td><td>'+esc(String(row.accepted_ticks??0)+' / '+String(row.rejected_ticks??0))+'</td></tr>').join('')
-   :'<tr><td colspan="6" class="empty-cell">No per-symbol socket events yet.</td></tr>';
+  socketRows.innerHTML=rows.length?rows.map(row=>'<tr><td>'+esc(row.symbol)+'</td><td>'+esc(formatAge(row.last_event_age_seconds??row.quote_age_seconds))+'</td><td>'+esc(row.last_message_type||'—')+'</td><td>'+esc(row.timestamp_source||'—')+'</td><td>'+esc(row.depth_fresh?(row.depth_valid?'FRESH / VALID':'FRESH / INVALID'):row.depth_age_seconds===null||row.depth_age_seconds===undefined?'NOT SEEN':'STALE')+'</td><td>'+esc((row.last_event||'—')+(row.last_reason?' · '+row.last_reason:''))+'</td><td>'+esc(String(row.accepted_ticks??0)+' / '+String(row.rejected_ticks??0))+'</td></tr>').join('')
+   :'<tr><td colspan="7" class="empty-cell">No per-symbol socket events yet.</td></tr>';
  }
 
  const body=$('datafeed-symbols');
