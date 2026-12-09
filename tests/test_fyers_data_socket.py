@@ -57,16 +57,18 @@ def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
     assert bars[0]["high"] == 100.2
     assert bars[0]["close"] == 100.2
     assert bars[0]["volume"] == 200
-    # First cumulative-volume observation is only a starting point; the
-    # second ordered observation establishes a real in-session delta.
-    assert bars[0]["volume_baseline_valid"] is True
-    assert bars[0]["volume_source"] == "FYERS_CUMULATIVE_DELTA"
+    # The delta is only the observed sub-interval, not the entire 5m/15m
+    # candle. Never promote it to a complete-bar RVOL baseline.
+    assert bars[0]["volume_baseline_valid"] is False
+    assert bars[0]["volume_source"] == "FYERS_CUMULATIVE_DELTA_PARTIAL"
 
     fifteen = stream.candle_snapshot("NSE:RELIANCE-EQ", 15, completed_only=False)
     assert len(fifteen) == 1
     assert fifteen[0]["open"] == 100.0
     assert fifteen[0]["close"] == 100.2
     assert fifteen[0]["volume"] == 200
+    assert fifteen[0]["volume_baseline_valid"] is False
+    assert fifteen[0]["volume_source"] == "FYERS_CUMULATIVE_DELTA_PARTIAL"
 
     # Delayed exchange updates must not roll the latest quote or candles back.
     stale = {**second, "ltp": 99.0, "last_traded_time": stamp + 30, "vol_traded_today": 1100}
@@ -757,6 +759,7 @@ def test_completed_candle_persistence_runs_outside_socket_lock(monkeypatch):
     def assert_lock_released(symbol, rows):
         assert not stream._LOCK._is_owned()
         persisted.append((symbol, rows))
+        return len(rows)
 
     monkeypatch.setattr(stream, "save_completed_candles", assert_lock_released)
     with stream._LOCK:
@@ -779,7 +782,7 @@ def test_completed_candle_is_not_rewritten_for_unchanged_market_values(monkeypat
     monkeypatch.setattr(stream.time, "time", lambda: stamp + 61)
     writes = []
     monkeypatch.setattr(stream, "save_completed_candles",
-        lambda symbol, rows: writes.append((symbol, rows)))
+        lambda symbol, rows: writes.append((symbol, rows)) or len(rows))
     with stream._LOCK:
         stream._quotes.pop("NSE:NIFTY50-INDEX", None)
         stream._candles.pop(("NSE:NIFTY50-INDEX", 1), None)
@@ -849,3 +852,38 @@ def test_candle_fingerprint_includes_tick_count(monkeypatch):
     assert stream.handle_message({**message, "exch_feed_time": stamp + 2}) is True
     after = sum(len(rows) for _, rows in writes)
     assert after > before
+
+
+def test_reconnect_invalidates_old_quote_and_depth_even_inside_freshness_ttl(monkeypatch):
+    now = 1796618494.0
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    with stream._LOCK:
+        stream._quotes["NSE:RELIANCE-EQ"] = {
+            "symbol": "NSE:RELIANCE-EQ", "ltp": 100, "received_at": now - 1,
+        }
+        stream._depth_quotes["NSE:RELIANCE-EQ"] = {
+            "symbol": "NSE:RELIANCE-EQ", "received_at": now - 1, "valid": True,
+        }
+        stream._state.update(connected=True, recovery_required=False, status="CONNECTED")
+    stream._on_error(RuntimeError("disconnect"))
+    assert stream.quote_snapshot("NSE:RELIANCE-EQ") is None
+    assert stream.depth_snapshot("NSE:RELIANCE-EQ") is None
+    with stream._LOCK:
+        stream._state.update(connected=True, recovery_required=False, status="CONNECTED")
+    assert stream.quote_snapshot("NSE:RELIANCE-EQ") is None
+    assert stream.depth_snapshot("NSE:RELIANCE-EQ") is None
+
+
+def test_strategy_15m_snapshot_does_not_bypass_reconnect_gap(monkeypatch):
+    now = datetime(2026, 12, 8, 12, 20, tzinfo=IST)
+    socket_bar = {
+        "timestamp": int(now.replace(hour=12, minute=0).timestamp()),
+        "open": 100, "high": 102, "low": 99, "close": 101, "volume": 500,
+        "complete": True, "volume_baseline_valid": True,
+        "volume_integrity_invalidated": False,
+    }
+    monkeypatch.setattr(stream, "snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": True,
+    })
+    monkeypatch.setattr(stream, "candle_snapshot", lambda *a, **k: [socket_bar])
+    assert stream.strategy_15m_snapshot("NSE:RELIANCE-EQ", [], now=now) == []
