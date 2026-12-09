@@ -414,3 +414,23 @@ def test_feed_diagnostics_identify_each_degraded_component():
     assert diag["last_trades"]["stale_or_missing_symbols"]==["NSE:HDFCBANK-EQ"]
     assert diag["candles"]["missing_5m_symbols"]==["NSE:HDFCBANK-EQ"]
     assert diag["entry_authorized"] is False
+
+
+def test_reconnect_gap_is_cleared_only_after_successful_transport_recovery(monkeypatch):
+    from services import fyers_data_socket as stream
+    monkeypatch.setattr(stream, "_recovery_cancel",
+        type("RecoveryFlag", (), {"is_set": lambda self: False})())
+    monkeypatch.setattr("routers.api.start_automatic_data_feed_quality_check",
+        lambda: {"status": "RUNNING"})
+    with stream._LOCK:
+        stream._state.update(
+            connected=True, status="BOOTSTRAPPING",
+            recovery_required=True, reconnect_gap_detected=True,
+            last_error="SocketError",
+        )
+    stream._recover_history_after_connect()
+    with stream._LOCK:
+        assert stream._state["connected"] is True
+        assert stream._state["recovery_required"] is False
+        assert stream._state["reconnect_gap_detected"] is False
+        assert stream._state["status"] == "CONNECTED"
