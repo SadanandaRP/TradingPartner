@@ -731,7 +731,7 @@ def test_socket_disconnect_is_counted_once_and_reconnect_gap_survives_transport_
     })
     monkeypatch.setattr(stream.time, "time", lambda: 1000.0)
     monkeypatch.setattr(stream, "_recovery_cancel",
-        type("RecoveryFlag", (), {"is_set": lambda self: False})())
+        type("RecoveryFlag", (), {"is_set": lambda self: False, "clear": lambda self: None})())
     with stream._LOCK:
         stream._state.update(connected=True, status="CONNECTED",
                              recovery_required=False, reconnect_gap_detected=False)
