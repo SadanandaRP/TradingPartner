@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -28,30 +29,37 @@ app = FastAPI(
         "Local-first paper-only trading governance dashboard "
         "with optional read-only FYERS market data."
     ),
+    lifespan=lifespan,
 )
 
 
-@app.on_event("startup")
-def start_paper_guardian():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start background services once and stop them with a bounded shutdown."""
     from services.paper_guardian_worker import start_guardian_worker
+    from services.fyers_data_socket import start_fyers_data_socket
+    from services.research_scanner_worker import start_research_scanner
+    from services.premarket_intelligence import start_premarket_worker
 
     start_guardian_worker()
     # Start the read-only market-data stream before the automatic scanner so
     # its first cycle can use WebSocket data when the connection is available.
     # The scanner retains its validated REST fallback during connection/recovery.
-    from services.fyers_data_socket import start_fyers_data_socket
     start_fyers_data_socket()
-    from services.research_scanner_worker import start_research_scanner
     start_research_scanner()
-    from services.premarket_intelligence import start_premarket_worker
     start_premarket_worker()
 
+    try:
+        yield
+    finally:
+        await _stop_background_services()
 
-@app.on_event("shutdown")
-def stop_background_services():
-    """Request all background services to stop concurrently with a bounded wait."""
-    import threading
+
+async def _stop_background_services():
+    """Stop background services concurrently with a bounded shutdown."""
     import logging
+    import threading
+    import time
 
     logger = logging.getLogger("tradingpartner.shutdown")
     from services.paper_guardian_worker import stop_guardian_worker
@@ -59,8 +67,6 @@ def stop_background_services():
     from services.fyers_data_socket import stop_fyers_data_socket
     from services.premarket_intelligence import stop_premarket_worker
 
-    # Stop the socket first so reconnects and new market-data work cease while
-    # the paper workers are winding down. Each stop routine has its own bound.
     tasks = (
         ("fyers_socket", stop_fyers_data_socket),
         ("paper_guardian", stop_guardian_worker),
@@ -77,12 +83,15 @@ def stop_background_services():
         threads.append(thread)
         thread.start()
 
-    deadline = __import__("time").monotonic() + 4.5
+    deadline = time.monotonic() + 4.5
     for thread in threads:
-        thread.join(timeout=max(0.0, deadline - __import__("time").monotonic()))
+        thread.join(timeout=max(0.0, deadline - time.monotonic()))
     still_running = [thread.name for thread in threads if thread.is_alive()]
     if still_running:
-        logger.warning("Shutdown deadline reached; stop tasks still running: %s", ", ".join(still_running))
+        logger.warning(
+            "Shutdown deadline reached; stop tasks still running: %s",
+            ", ".join(still_running),
+        )
 
 
 def _run_shutdown_task(callback, name, logger):
