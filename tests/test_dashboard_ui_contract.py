@@ -13,6 +13,15 @@ def test_dashboard_has_no_manual_refresh_controls():
         assert f'id="{control_id}"' not in html
 
 
+def test_no_page_contains_a_manual_refresh_or_reload_button():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    pages = re.findall(r'<section class="page-view[^"]*" id="page-[^"]+">(.*?)</section>', html, re.S)
+    assert len(pages) == 11
+    for page in pages:
+        buttons = re.findall(r'<button\\b[^>]*>.*?</button>', page, re.S | re.I)
+        assert not any(re.search(r"refresh|reload", button, re.I) for button in buttons)
+
+
 def test_dashboard_assets_use_the_same_cache_version():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     css = re.search(r'href="/static/styles\.css\?v=([^"]+)"', html)
