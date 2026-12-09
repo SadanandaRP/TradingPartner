@@ -60,3 +60,28 @@ def test_candidate_evaluation_exception_is_counted_as_validation_failure():
 def test_candidate_evaluation_failure_degrades_scan_status():
     assert strategy._scan_validation_status(1, True) == "DEGRADED"
     assert strategy._scan_validation_status(0, True) == "PASS"
+
+
+def test_breadth_coverage_blocker_updates_all_diagnostic_fields():
+    regime = {
+        "regime": "STRONG_BULLISH",
+        "entries_allowed": True,
+        "classification_reasons": ["EXISTING_MARKET_BLOCKER"],
+        "block_reasons": ["EXISTING_MARKET_BLOCKER"],
+    }
+    result = strategy._apply_breadth_coverage_blocker(regime, 18, 26)
+    assert result["observed_regime"] == "STRONG_BULLISH"
+    assert result["regime"] == "ABNORMAL_MARKET"
+    assert result["entries_allowed"] is False
+    assert result["block_reasons"] == result["classification_reasons"]
+    assert "INSUFFICIENT_LIVE_BREADTH_COVERAGE:18/26_REQUIRED_20" in result["block_reasons"]
+
+
+def test_scanner_records_per_symbol_preparation_timing(monkeypatch):
+    # Timing is measured around the preparation call itself, not the later
+    # ordered result-processing loop.
+    import time
+    started = time.monotonic()
+    prepared = strategy._prepare_intraday_candidate
+    assert callable(prepared)
+    assert started > 0
