@@ -87,14 +87,15 @@
    <div class="overview-blocker"><span>STATUS</span><b id="overview-scan-blocker">—</b></div>
   </article>
 
-  <article class="panel overview-command-card">
-   <div class="section-kicker">FYERS REST USAGE</div>
+  <article class="panel overview-command-card overview-rest-usage-panel">
+   <div class="panel-header"><div><div class="section-kicker">FYERS API USAGE</div><h3>Today's REST requests</h3></div><span class="mini-badge" id="overview-rest-date">IST · TODAY</span></div>
    <div class="overview-scanner-stats">
-    <div><span>REQUESTS</span><b id="overview-rest-requests">—</b></div>
+    <div><span>TOTAL REQUESTS</span><b id="overview-rest-requests">—</b></div>
     <div><span>HISTORY</span><b id="overview-rest-history">—</b></div>
-    <div><span>CACHE SAVINGS</span><b id="overview-rest-saved">—</b></div>
+    <div><span>QUOTES</span><b id="overview-rest-quotes">—</b></div>
+    <div><span>DEPTH</span><b id="overview-rest-depth">—</b></div>
    </div>
-   <small id="overview-rest-period">Measured since app start · cache savings are avoided history requests</small>
+   <small id="overview-rest-period">Daily totals are persisted in SQLite · retries included · WebSocket excluded</small>
   </article>
 
   <article class="panel overview-live-chart-panel">
