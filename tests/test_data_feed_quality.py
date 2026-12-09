@@ -69,6 +69,19 @@ def test_data_feed_quality_reports_quote_trade_and_candle_coverage_without_entry
 
 
 
+def test_data_feed_quality_exposes_fresh_completed_local_5m_coverage():
+    state = _socket_state(local_5m_completed_symbols=2, local_5m_fresh_completed_symbols=1)
+    result = api._build_data_feed_quality(
+        state, now_epoch=1000,
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
+    )
+    assert result["local_5m_completed_symbols"] == 2
+    assert result["local_5m_fresh_completed_symbols"] == 1
+    assert result["rest_requests_made"] == 0
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
 def test_data_feed_quality_parses_iso_socket_message_timestamp_and_exposes_history_provenance():
     from datetime import datetime, timezone
 
