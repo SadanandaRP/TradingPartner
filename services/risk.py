@@ -6,7 +6,7 @@ import sqlite3
 from core.database import connect
 from core.time_utils import require_aware,parse_utc_datetime
 from services.paper_performance import paper_performance
-from services.paper_risk_config import (get_starting_capital, RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MAX_STOP_DISTANCE_PCT, MINIMUM_REWARD_RISK)
+from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MAX_STOP_DISTANCE_PCT, MINIMUM_REWARD_RISK)
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.candidate_economics import round_trip_net_reward_risk
