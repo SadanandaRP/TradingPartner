@@ -24,6 +24,10 @@ def _daily_cache_path(key):
 def _read_daily_disk_cache(key,start,end):
     if key[1] not in {"5","15","D"}:
         return None
+    # Index intraday context is refreshed on its shorter in-memory TTL; do not
+    # let a persisted file bypass that freshness policy after process restart.
+    if key[0].endswith("-INDEX") and key[1] in {"5","15"}:
+        return None
     path=_daily_cache_path(key)
     try:
         # Validated history windows can survive restarts. Refresh at least daily
