@@ -56,3 +56,26 @@ def test_premarket_report_never_authorizes_entries(monkeypatch):
     assert result["completed"] == 2
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
+
+
+
+def test_automatic_schedule_runs_on_time_and_late_start_once_per_session():
+    calendar = {"available": True, "holidays": set()}
+    before_window = datetime(2026, 12, 8, 8, 29, tzinfo=IST)
+    normal_start = datetime(2026, 12, 8, 8, 30, tzinfo=IST)
+    late_start = datetime(2026, 12, 8, 10, 5, tzinfo=IST)
+
+    assert premarket._automatic_run_reason(before_window, calendar, None) is None
+    assert premarket._automatic_run_reason(normal_start, calendar, None) == "SCHEDULED"
+    assert premarket._automatic_run_reason(late_start, calendar, None) == "LATE_START"
+    assert premarket._automatic_run_reason(
+        late_start, calendar, late_start.date().isoformat()
+    ) is None
+
+
+def test_automatic_schedule_waits_for_verified_trading_calendar_and_skips_holidays():
+    day = datetime(2026, 12, 8, 10, 5, tzinfo=IST)
+    assert premarket._automatic_run_reason(day, {"available": False}, None) is None
+    assert premarket._automatic_run_reason(
+        day, {"available": True, "holidays": {day.date().isoformat()}}, None
+    ) is None
