@@ -1,10 +1,25 @@
 """Durable local socket-candle persistence regression tests."""
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
+import pytest
 
 from services import local_candle_store as store
 
 IST = ZoneInfo("Asia/Kolkata")
+
+
+@pytest.fixture(autouse=True)
+def _freeze_store_clock_at_regular_session(monkeypatch):
+    """Keep session-store tests deterministic even when CI runs after midnight IST."""
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            current = datetime.now(IST).replace(
+                hour=10, minute=0, second=0, microsecond=0
+            )
+            return current if tz is None else current.astimezone(tz)
+
+    monkeypatch.setattr(store, "datetime", FrozenDateTime)
 
 
 def _today_completed_stamp():
