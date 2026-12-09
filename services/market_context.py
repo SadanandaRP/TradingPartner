@@ -106,33 +106,44 @@ def time_of_day_relative_volume_diagnostic(candles, *, lookback=20):
             if not rows:
                 return None, {"reason": "SESSION_MISSING", "observed_bars": 0}
             try:
-                parsed = sorted((normalize_epoch_seconds(stamp), Decimal(str(volume))) for stamp, volume in rows)
+                parsed = sorted((normalize_epoch_seconds(stamp), str(volume)) for stamp, volume in rows)
+                day_stamps = [stamp for stamp, _ in parsed]
+                if len(day_stamps) != len(set(day_stamps)):
+                    return None, {"reason": "DUPLICATE_SESSION_TIMESTAMPS"}
+                first_local = epoch_datetime(day_stamps[0]).astimezone(IST)
+                if first_local.time().replace(tzinfo=None) != time(9, 15):
+                    return None, {"reason": "MISSING_0915_OPENING_BAR", "first_timestamp": day_stamps[0]}
+                # Keep the immutable per-session prefix cache used by the original
+                # RVOL path. The full raw sequence is still inspected for precise
+                # missing-versus-gap diagnostics.
+                prefix_stamps, cumulative_prefix = _session_volume_prefixes(tuple(parsed))
+                cumulative = Decimal(0)
+                for index in range(expected):
+                    expected_stamp = day_stamps[0] + 300 * index
+                    if index >= len(parsed):
+                        return None, {"reason": "INCOMPLETE_SESSION_PREFIX", "observed_bars": index,
+                                      "expected_bars": expected, "first_missing_timestamp": expected_stamp}
+                    stamp, raw_volume = parsed[index]
+                    if stamp != expected_stamp:
+                        return None, {"reason": "GAP_IN_SESSION_PREFIX", "observed_bars": index,
+                                      "expected_bars": expected, "expected_timestamp": expected_stamp,
+                                      "observed_timestamp": stamp, "first_missing_timestamp": expected_stamp}
+                    volume = Decimal(raw_volume)
+                    if not volume.is_finite() or volume < 0:
+                        return None, {"reason": "INVALID_SESSION_VOLUME", "timestamp": stamp}
+                    cumulative += volume
+                if len(prefix_stamps) < expected or len(cumulative_prefix) < expected:
+                    return None, {"reason": "INVALID_SESSION_PREFIX", "observed_bars": len(prefix_stamps),
+                                  "expected_bars": expected}
+                cumulative = cumulative_prefix[expected - 1]
+                if cumulative <= 0:
+                    return None, {"reason": "NON_POSITIVE_CUMULATIVE_VOLUME", "observed_bars": expected}
+                return cumulative, {"reason": None, "observed_bars": expected, "expected_bars": expected,
+                                    "first_timestamp": day_stamps[0], "last_timestamp": day_stamps[expected-1],
+                                    "cumulative_volume": str(cumulative)}
             except (TypeError, ValueError, ArithmeticError):
                 return None, {"reason": "INVALID_TIMESTAMP_OR_VOLUME"}
-            day_stamps = [stamp for stamp, _ in parsed]
-            if len(day_stamps) != len(set(day_stamps)):
-                return None, {"reason": "DUPLICATE_SESSION_TIMESTAMPS"}
-            if epoch_datetime(day_stamps[0]).astimezone(IST).time().replace(tzinfo=None) != time(9, 15):
-                return None, {"reason": "MISSING_0915_OPENING_BAR", "first_timestamp": day_stamps[0]}
-            cumulative = Decimal(0)
-            for index in range(expected):
-                expected_stamp = day_stamps[0] + 300 * index
-                if index >= len(parsed):
-                    return None, {"reason": "INCOMPLETE_SESSION_PREFIX", "observed_bars": index,
-                                  "expected_bars": expected, "first_missing_timestamp": expected_stamp}
-                stamp, volume = parsed[index]
-                if stamp != expected_stamp:
-                    return None, {"reason": "GAP_IN_SESSION_PREFIX", "observed_bars": index,
-                                  "expected_bars": expected, "expected_timestamp": expected_stamp,
-                                  "observed_timestamp": stamp}
-                if not volume.is_finite() or volume < 0:
-                    return None, {"reason": "INVALID_SESSION_VOLUME", "timestamp": stamp}
-                cumulative += volume
-            if cumulative <= 0:
-                return None, {"reason": "NON_POSITIVE_CUMULATIVE_VOLUME", "observed_bars": expected}
-            return cumulative, {"reason": None, "observed_bars": expected, "expected_bars": expected,
-                                "first_timestamp": day_stamps[0], "last_timestamp": day_stamps[expected-1],
-                                "cumulative_volume": str(cumulative)}
+
 
         current_day = current_local.date()
         current_volume, current_detail = inspect_prefix(current_day, grouped.get(current_day, ()))
