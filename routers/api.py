@@ -363,6 +363,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   "local_15m_candle_symbols": int(socket_state.get("local_15m_candle_symbols") or 0),
   "local_1m_completed_symbols": int(socket_state.get("local_1m_completed_symbols") or 0),
   "local_5m_completed_symbols": int(socket_state.get("local_5m_completed_symbols") or 0),
+  "local_5m_fresh_completed_symbols": int(socket_state.get("local_5m_fresh_completed_symbols") or 0),
   "local_15m_completed_symbols": int(socket_state.get("local_15m_completed_symbols") or 0),
   "candle_diagnostics": dict(socket_state.get("candle_diagnostics") or {}),
   "symbols": rows,
