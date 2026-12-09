@@ -42,8 +42,8 @@ def test_automatic_paper_mode_bypasses_only_calibration_and_release_gates(tmp_pa
     )
     assert result["authorized"] is True
     assert result["mode"] == "AUTOMATIC_PAPER_EXPERIMENT"
-    assert result["risk_cap_pct"] == "0.10"
-    assert result["max_positions"] == 4
+    assert result["risk_cap_pct"] == "0.50"
+    assert result["max_positions"] == 2
     assert result["gates"]["automatic_paper_mode"]["passed"] is True
     assert result["gates"]["calibration_evidence"]["status"] == "BYPASSED_FOR_AUTOMATIC_PAPER_MODE"
     assert result["gates"]["paper_release_approval"]["status"] == "BYPASSED_FOR_AUTOMATIC_PAPER_MODE"
