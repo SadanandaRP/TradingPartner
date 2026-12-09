@@ -430,3 +430,36 @@ def test_reconnect_gap_is_cleared_only_after_successful_transport_recovery(monke
         assert stream._state["recovery_required"] is False
         assert stream._state["reconnect_gap_detected"] is False
         assert stream._state["status"] == "CONNECTED"
+
+
+def test_fresh_check_reports_market_closed_then_recovers_at_market_open(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    closed_at=datetime(2026,12,13,10,0,tzinfo=ZoneInfo("Asia/Kolkata")).timestamp()
+    monkeypatch.setattr(api,"_nse_feed_session",lambda now_epoch:{
+        "status":"CLOSED_WEEKEND","market_open":False,"is_closed":True,
+        "reason":"NSE regular session is closed.","session_date":"2026-12-13",
+        "calendar_verified":True})
+    state=_socket_state(connected=True,status="CONNECTED",messages_received=10)
+    api._start_data_feed_quality_check(state,now_epoch=closed_at-120,
+        expected_symbols=["NSE:RELIANCE-EQ","NSE:HDFCBANK-EQ"])
+    closed=api._apply_fresh_data_feed_check({},state,now_epoch=closed_at)
+    assert closed["fresh_check_status"]=="MARKET_CLOSED"
+    assert closed["fresh_check_missing_symbols"]==["NSE:RELIANCE-EQ","NSE:HDFCBANK-EQ"]
+
+    open_at=datetime(2026,12,14,10,0,tzinfo=ZoneInfo("Asia/Kolkata")).timestamp()
+    monkeypatch.setattr(api,"_nse_feed_session",lambda now_epoch:{
+        "status":"OPEN","market_open":True,"is_closed":False,
+        "reason":"NSE regular session is open.","session_date":"2026-12-14",
+        "calendar_verified":True})
+    fresh=_socket_state(connected=True,status="CONNECTED",last_message_at=open_at,
+                        messages_received=11)
+    for row in fresh["symbol_health"].values():
+        row["quote_received_at"]=open_at
+        row["quote_fresh"]=True
+        row["quote_age_seconds"]=0
+    recovered=api._apply_fresh_data_feed_check({},fresh,now_epoch=open_at)
+    assert recovered["fresh_check_status"]=="VALID"
+    assert recovered["fresh_check_missing_symbols"]==[]
+    assert recovered["entry_authorized"] is False
+    api._DATA_FEED_CHECK=None
