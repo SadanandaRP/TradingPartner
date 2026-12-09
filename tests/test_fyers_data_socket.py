@@ -689,3 +689,59 @@ def test_index_feed_rejects_out_of_order_exchange_observations(monkeypatch):
     }) is False
     assert stream.quote_snapshot("NSE:NIFTY50-INDEX")["ltp"] == 25000
     assert stream.snapshot()["candle_diagnostics"]["rejections_by_reason"]["OUT_OF_ORDER_INDEX_OBSERVATION"] == 1
+
+
+
+def test_socket_message_callback_records_latency_and_exception_without_payload(monkeypatch):
+    monkeypatch.setattr(stream, "_socket_diagnostics", {
+        "raw_messages_received": 0, "callback_errors": 0,
+        "callback_duration_ms_last": None, "callback_duration_ms_max": 0.0,
+        "reconnect_count": 0, "last_disconnect_at": None,
+        "last_connect_at": None, "last_reconnect_duration_seconds": None,
+        "subscription_requests": {},
+        "subscription_acknowledgement": "NOT_EXPOSED_BY_SDK_CALLBACK",
+    })
+    def fail(_message):
+        raise RuntimeError("test callback failure")
+    monkeypatch.setattr(stream, "handle_message", fail)
+
+    stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ", "sensitive": "never-store"})
+
+    diagnostics = stream.snapshot()["socket_diagnostics"]
+    assert diagnostics["raw_messages_received"] == 1
+    assert diagnostics["callback_errors"] == 1
+    assert diagnostics["callback_duration_ms_last"] >= 0
+    assert diagnostics["callback_duration_ms_max"] >= diagnostics["callback_duration_ms_last"]
+    assert "sensitive" not in str(diagnostics)
+
+
+def test_socket_disconnect_is_counted_once_and_reconnect_gap_survives_transport_recovery(monkeypatch):
+    monkeypatch.setattr(stream, "_socket_diagnostics", {
+        "raw_messages_received": 0, "callback_errors": 0,
+        "callback_duration_ms_last": None, "callback_duration_ms_max": 0.0,
+        "reconnect_count": 0, "last_disconnect_at": None,
+        "last_connect_at": None, "last_reconnect_duration_seconds": None,
+        "subscription_requests": {},
+        "subscription_acknowledgement": "NOT_EXPOSED_BY_SDK_CALLBACK",
+    })
+    monkeypatch.setattr(stream.time, "time", lambda: 1000.0)
+    monkeypatch.setattr(stream, "_recovery_cancel",
+        type("RecoveryFlag", (), {"is_set": lambda self: False})())
+    with stream._LOCK:
+        stream._state.update(connected=True, status="CONNECTED",
+                             recovery_required=False, reconnect_gap_detected=False)
+    stream._on_error(RuntimeError("provider error"))
+    stream._on_close(None)
+    assert stream.snapshot()["socket_diagnostics"]["reconnect_count"] == 1
+
+    with stream._LOCK:
+        stream._state.update(connected=True, status="BOOTSTRAPPING",
+                             recovery_required=True, reconnect_gap_detected=True)
+    monkeypatch.setattr("routers.api.start_automatic_data_feed_quality_check",
+                        lambda: {"status": "RUNNING"})
+    stream._recover_history_after_connect()
+    snapshot = stream.snapshot()
+    assert snapshot["connected"] is True
+    assert snapshot["recovery_required"] is False
+    assert snapshot["reconnect_gap_detected"] is True
+    assert snapshot["socket_diagnostics"]["reconnect_count"] == 1
