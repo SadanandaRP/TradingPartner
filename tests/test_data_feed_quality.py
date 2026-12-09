@@ -342,16 +342,18 @@ def test_automatic_fresh_check_is_evaluated_by_quality_endpoint(monkeypatch):
 
     api._DATA_FEED_CHECK = None
     connected = _socket_state(connected=True, status="CONNECTED")
+    import time
+    now = time.time()
     api._start_data_feed_quality_check(
-        connected, now_epoch=1000,
+        connected, now_epoch=now-3,
         expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
     )
     fresh = _socket_state(connected=True, status="CONNECTED",
-                          last_message_at=1003.0, messages_received=126)
+                          last_message_at=now-1, messages_received=126)
     for row in fresh["symbol_health"].values():
-        row["quote_received_at"] = 1003.0
+        row["quote_received_at"] = now-1
         row["quote_fresh"] = True
-        row["quote_age_seconds"] = 0.0
+        row["quote_age_seconds"] = 1.0
     monkeypatch.setattr(fyers_data_socket, "snapshot", lambda: fresh)
     result = api.data_feed_quality()
     assert result["fresh_check_status"] == "VALID"
@@ -360,3 +362,55 @@ def test_automatic_fresh_check_is_evaluated_by_quality_endpoint(monkeypatch):
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
     api._DATA_FEED_CHECK = None
+
+
+def test_fresh_check_timeout_can_recover_when_missing_symbol_later_quotes():
+    import time
+    now=time.time()
+    api._DATA_FEED_CHECK=None
+    start_state=_socket_state(connected=True,status="CONNECTED",messages_received=10)
+    api._start_data_feed_quality_check(start_state,now_epoch=now-120,
+        expected_symbols=["NSE:RELIANCE-EQ","NSE:HDFCBANK-EQ"])
+    partial=_socket_state(connected=True,status="CONNECTED",last_message_at=now-1,messages_received=11)
+    partial["symbol_health"]["NSE:RELIANCE-EQ"]["quote_received_at"]=now-1
+    partial["symbol_health"]["NSE:RELIANCE-EQ"]["quote_fresh"]=True
+    partial["symbol_health"]["NSE:RELIANCE-EQ"]["quote_age_seconds"]=1
+    timed_out=api._apply_fresh_data_feed_check({},partial,now_epoch=now)
+    assert timed_out["fresh_check_status"]=="DEGRADED"
+    assert timed_out["fresh_check_missing_symbols"]==["NSE:HDFCBANK-EQ"]
+    later=_socket_state(connected=True,status="CONNECTED",last_message_at=now+1,messages_received=12)
+    for row in later["symbol_health"].values():
+        row["quote_received_at"]=now+1
+        row["quote_fresh"]=True
+        row["quote_age_seconds"]=0
+    recovered=api._apply_fresh_data_feed_check({},later,now_epoch=now+1)
+    assert recovered["fresh_check_status"]=="VALID"
+    assert recovered["fresh_check_missing_symbols"]==[]
+    api._DATA_FEED_CHECK=None
+
+
+def test_feed_status_is_market_closed_not_degraded_outside_nse_session():
+    from datetime import datetime, timezone
+    sunday=datetime(2026,12,13,12,0,tzinfo=timezone.utc).timestamp()
+    result=api._build_data_feed_quality(
+        _socket_state(connected=True,status="CONNECTED"),
+        now_epoch=sunday,expected_symbols=["NSE:RELIANCE-EQ"])
+    assert result["status"]=="MARKET_CLOSED"
+    assert result["live_feed_status"]=="MARKET_CLOSED"
+    assert result["market_session"]["status"]=="CLOSED_WEEKEND"
+    assert result["feed_diagnostics"]["strategy_session_prefix"]["status"]=="CHECKED_BY_HISTORY_ADAPTER_ON_DEMAND"
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
+def test_feed_diagnostics_identify_each_degraded_component():
+    result=api._build_data_feed_quality(
+        _socket_state(connected=True,recovery_required=True,reconnect_gap_detected=True),
+        now_epoch=1000,expected_symbols=["NSE:RELIANCE-EQ","NSE:HDFCBANK-EQ"])
+    diag=result["feed_diagnostics"]
+    assert diag["transport"]["recovery_required"] is True
+    assert diag["transport"]["reconnect_gap_detected"] is True
+    assert diag["live_quotes"]["stale_or_missing_symbols"]==["NSE:HDFCBANK-EQ"]
+    assert diag["last_trades"]["stale_or_missing_symbols"]==["NSE:HDFCBANK-EQ"]
+    assert diag["candles"]["missing_5m_symbols"]==["NSE:HDFCBANK-EQ"]
+    assert diag["entry_authorized"] is False
