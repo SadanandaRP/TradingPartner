@@ -494,6 +494,51 @@ def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
     return combined
 
 
+def _history_derived_15m_quality(symbol: str, *, now_epoch: float) -> dict:
+    """Describe complete current-session 15m buckets derived from validated 5m history.
+
+    A bucket is accepted only when its three exact 5m constituents are present,
+    completed, aligned to the 5m grid, and belong to today's NSE session.
+    This is diagnostic metadata only; it does not create or persist candles.
+    """
+    today = datetime.fromtimestamp(now_epoch, timezone.utc).astimezone(_IST).date()
+    with _LOCK:
+        rows = [
+            dict(row) for row in _history_candles.get((symbol, 5), {}).values()
+        ]
+    grouped = {}
+    for row in rows:
+        try:
+            stamp = int(row["timestamp"])
+            values = [float(row[key]) for key in ("open", "high", "low", "close", "volume")]
+            op, high, low, close, volume = values
+            local_stamp = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST)
+            if (local_stamp.date() != today or local_stamp.weekday() >= 5
+                    or stamp % 300 or stamp + 300 > now_epoch
+                    or not all(math.isfinite(value) for value in values)
+                    or min(op, high, low, close) <= 0 or volume < 0
+                    or high < max(op, close, low) or low > min(op, close, high)):
+                continue
+            bucket = stamp - (stamp % 900)
+            grouped.setdefault(bucket, {})[stamp] = row
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
+    valid = []
+    for bucket, constituents in grouped.items():
+        expected = (bucket, bucket + 300, bucket + 600)
+        if all(stamp in constituents for stamp in expected) and bucket + 900 <= now_epoch:
+            valid.append(bucket)
+    valid.sort()
+    latest = valid[-1] if valid else None
+    return {
+        "completed_candles": len(valid),
+        "latest_completed_timestamp": latest,
+        "latest_completed_age_seconds": round(now_epoch - (latest + 900), 1) if latest is not None else None,
+        "source": "FYERS_HISTORY_5M_DERIVED_15M" if latest is not None else None,
+        "constituent_count": 3 if latest is not None else 0,
+    }
+
+
 def snapshot():
     with _LOCK:
         now = time.time()
@@ -521,6 +566,7 @@ def snapshot():
                 ]
                 history_latest = history_completed[-1] if history_completed else None
                 frames[f"{minutes}m"] = {
+                    **({"history_derived_from_5m": _history_derived_15m_quality(symbol, now_epoch=now)} if minutes == 15 else {}),
                     "candles": len(bars),
                     "completed_candles": len(completed),
                     "in_progress_candles": len(in_progress),
