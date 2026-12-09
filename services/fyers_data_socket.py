@@ -355,7 +355,7 @@ def handle_message(message):
             for minutes, bar in completed_rows:
                 key = (symbol, minutes, int(bar["timestamp"]))
                 fingerprint = tuple(bar.get(field) for field in (
-                    "open", "high", "low", "close", "volume",
+                    "open", "high", "low", "close", "volume", "ticks",
                     "volume_baseline_valid", "volume_integrity_invalidated",
                     "volume_source", "timestamp_source", "contiguous_from_previous",
                 ))
@@ -364,7 +364,13 @@ def handle_message(message):
                     fingerprints[key] = fingerprint
             if dirty_rows:
                 try:
-                    save_completed_candles(symbol, dirty_rows)
+                    saved_count = save_completed_candles(symbol, dirty_rows)
+                    # The store returns the number of rows committed. A zero or
+                    # partial result must remain dirty so a later tick can retry.
+                    if saved_count != len(dirty_rows):
+                        raise OSError(
+                            f"candle store acknowledged {saved_count!r} of {len(dirty_rows)} rows"
+                        )
                     _persisted_candle_fingerprints.update(fingerprints)
                 except Exception as exc:
                     with _LOCK:
