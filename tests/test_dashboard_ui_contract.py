@@ -18,7 +18,7 @@ def test_dashboard_assets_use_the_same_cache_version():
     css = re.search(r'href="/static/styles\.css\?v=([^"]+)"', html)
     js = re.search(r'src="/static/app\.js\?v=([^"]+)"', html)
     assert css is not None and js is not None
-    assert css.group(1) == js.group(1) == "aligned-actions-system-5"
+    assert css.group(1) == js.group(1) == "scanner-integrity-diagnostics-1"
 
 
 def test_dashboard_has_one_canonical_action_style_block():
