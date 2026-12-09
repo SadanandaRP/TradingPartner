@@ -19,9 +19,11 @@ def isolate_history_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(history, "_DAILY_DISK_CACHE_DIR", tmp_path / "fyers_history_cache")
     history._CACHE.clear()
     history._HISTORY_DIAGNOSTICS.clear()
+    history._SESSION_PREFIX_DIAGNOSTICS.clear()
     yield
     history._CACHE.clear()
     history._HISTORY_DIAGNOSTICS.clear()
+    history._SESSION_PREFIX_DIAGNOSTICS.clear()
 
 class FakeFyers:
     def __init__(self,candles):self.candles=candles
@@ -447,3 +449,30 @@ def test_strategy_history_daily_resolution_is_provider_only_when_socket_connecte
     })
     rows = history.fetch_strategy_history("NSE:RELIANCE-EQ", "D", 35, now=now)
     assert rows == daily
+
+
+def test_session_prefix_diagnostics_report_complete_and_missing_opening_bars():
+    from datetime import timedelta
+    start=datetime(2026,12,4,9,15,tzinfo=IST)
+    complete=[
+        {"timestamp":int((start+timedelta(minutes=5*i)).timestamp()),
+         "open":"100","high":"102","low":"99","close":"101","volume":"100"}
+        for i in range(3)
+    ]
+    moment=start+timedelta(minutes=15,seconds=5)
+    history._record_session_prefix_diagnostic(
+        "NSE:RELIANCE-EQ","5",complete,start.date(),moment)
+    valid=history.session_prefix_diagnostics(start.date())
+    assert len(valid)==1
+    assert valid[0]["status"]=="VALID"
+    assert valid[0]["starts_at_09_15"] is True
+    assert valid[0]["observed_completed_bars"]==3
+    assert valid[0]["expected_bars_through_latest"]==3
+    assert valid[0]["missing_bars_through_latest"]==0
+
+    incomplete=[complete[0],complete[2]]
+    history._record_session_prefix_diagnostic(
+        "NSE:HDFCBANK-EQ","5",incomplete,start.date(),moment)
+    rows={row["symbol"]:row for row in history.session_prefix_diagnostics(start.date())}
+    assert rows["NSE:HDFCBANK-EQ"]["status"]=="INCOMPLETE"
+    assert rows["NSE:HDFCBANK-EQ"]["missing_bars_through_latest"]==1
