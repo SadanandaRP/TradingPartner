@@ -109,13 +109,13 @@ def market_intelligence_snapshot(moment:datetime|None=None,*,use_cache:bool=True
                 except (MarketDataUnavailable,ValueError,KeyError,TypeError,OverflowError):
                     continue
             if symbols_with_data<20:
-                raise ValueError(f"Insufficient {'live ' if is_current else ''}breadth coverage: {symbols_with_data}/25 symbols; at least 20 are required.")
+                raise ValueError(f"Insufficient {'live ' if is_current else ''}breadth coverage: {symbols_with_data}/{len(WATCHLIST)} symbols; at least 20 are required.")
             regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,symbols_with_data)
             as_of=epoch_datetime(int(index5[-1]["timestamp"])+300).astimezone(IST).isoformat()
             regime.update({"is_current":is_current,"as_of":as_of,
               "data_basis":"LIVE_COMPLETED_CANDLES" if is_current else "LAST_COMPLETED_SESSION_CANDLES",
               "vix_source":vix_source,"breadth":{"advancers":breadth_up,"decliners":breadth_down,
-              "unchanged_or_missing":25-breadth_up-breadth_down,"symbols_with_data":symbols_with_data,
+              "unchanged_or_missing":len(WATCHLIST)-breadth_up-breadth_down,"symbols_with_data":symbols_with_data,
               "session_dates":sorted(set(breadth_dates))}})
             if (not is_current or not session["calendar_verified"]
                     or not session["entry_window_allowed_by_clock"]):regime["entries_allowed"]=False
