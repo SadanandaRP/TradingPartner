@@ -27,6 +27,8 @@ _thread = None
 _quotes: dict[str, dict] = {}
 _depth_quotes: dict[str, dict] = {}
 _candles: dict[tuple[str, int], dict[int, dict]] = {}
+_persisted_candle_fingerprints: dict[tuple[str, int, int], tuple] = {}
+_CANDLE_PERSIST_LOCK = threading.Lock()
 # Validated provider candles are tracked separately from tick-built local bars.
 # They are a read-only bootstrap/fallback, never mislabeled as socket-built data.
 _history_candles: dict[tuple[str, int], dict[int, dict]] = {}
@@ -344,15 +346,33 @@ def handle_message(message):
     # SQLite persistence is deliberately outside the socket lock: slow disk
     # writes must not block concurrent quote/depth callbacks or snapshots.
     if completed_rows:
-        try:
-            save_completed_candles(symbol, completed_rows)
-        except Exception as exc:
-            with _LOCK:
-                _socket_diagnostics["persistence_errors"] = int(
-                    _socket_diagnostics.get("persistence_errors") or 0
-                ) + 1
-                _socket_diagnostics["last_persistence_error"] = type(exc).__name__
-            _logger.warning("Completed candle persistence failed (%s).", type(exc).__name__)
+        # Persist only bars whose contents changed since the last successful
+        # write. This still captures late trade corrections, while avoiding
+        # rewriting the entire retained candle cache on every socket tick.
+        with _CANDLE_PERSIST_LOCK:
+            dirty_rows = []
+            fingerprints = {}
+            for minutes, bar in completed_rows:
+                key = (symbol, minutes, int(bar["timestamp"]))
+                fingerprint = tuple(bar.get(field) for field in (
+                    "open", "high", "low", "close", "volume", "ticks",
+                    "volume_baseline_valid", "volume_integrity_invalidated",
+                    "volume_source", "timestamp_source", "contiguous_from_previous",
+                ))
+                if _persisted_candle_fingerprints.get(key) != fingerprint:
+                    dirty_rows.append((minutes, bar))
+                    fingerprints[key] = fingerprint
+            if dirty_rows:
+                try:
+                    save_completed_candles(symbol, dirty_rows)
+                    _persisted_candle_fingerprints.update(fingerprints)
+                except Exception as exc:
+                    with _LOCK:
+                        _socket_diagnostics["persistence_errors"] = int(
+                            _socket_diagnostics.get("persistence_errors") or 0
+                        ) + 1
+                        _socket_diagnostics["last_persistence_error"] = type(exc).__name__
+                    _logger.warning("Completed candle persistence failed (%s).", type(exc).__name__)
     return True
 
 
