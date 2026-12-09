@@ -753,9 +753,9 @@ function renderDataFeedQuality(payload){
  const p=payload||{};
  const usage=p.fyers_rest_usage||{};
  set('datafeed-rest-total',usage.storage_status==='UNAVAILABLE'?'UNAVAILABLE':String(usage.rest_requests??0));
- set('datafeed-rest-success',String(usage.successful_requests??0));
- set('datafeed-rest-failed',String(usage.failed_requests??0));
- set('datafeed-rest-limited',String(usage.rate_limit_responses??0));
+ set('datafeed-rest-history',String(usage.history_requests??0));
+ set('datafeed-rest-quotes',String(usage.quotes_requests??0));
+ set('datafeed-rest-depth',String(usage.depth_requests??0));
  set('datafeed-rest-date','IST · '+String(usage.date_ist||'—'));
  set('datafeed-rest-note',usage.note||'Persistent daily totals · IST');
  const endpointBody=$('datafeed-rest-endpoints');
