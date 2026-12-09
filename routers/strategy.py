@@ -218,7 +218,9 @@ def _research_market_regime(index5, index15, vix_value, vix_intraday_fresh,
     if breadth_observations <= 0:
         unavailable.append("INSUFFICIENT_LIVE_BREADTH_COVERAGE")
     return {"regime":"ABNORMAL_MARKET","entries_allowed":False,
-            "reason":"MARKET_CONTEXT_INCOMPLETE","classification_reasons":unavailable}
+            "reason":"MARKET_CONTEXT_INCOMPLETE",
+            "classification_reasons":unavailable,
+            "block_reasons":list(unavailable)}
 
 
 def _daily_context(daily):
@@ -509,6 +511,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     regime=_research_market_regime(index5,index15,vix_value,vix_intraday_fresh,
         breadth_up,breadth_down,breadth_observations,index_context_ready,index_context_issue)
     current_session_15m=[x for x in index15 if epoch_ist_date(x["timestamp"])==local.date()]
+    regime.setdefault("classification_reasons", [])
+    regime["block_reasons"] = list(regime.get("classification_reasons") or [])
     if coverage_degraded:
         regime["observed_regime"]=regime.get("regime")
         regime["regime"]="ABNORMAL_MARKET"
