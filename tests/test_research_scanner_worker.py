@@ -599,6 +599,12 @@ def _run_worker_iteration(monkeypatch, *, local_now, calendar, trading_day=True,
         worker._BUDGET_KEYS[2]: "0",
         worker._BUDGET_KEYS[3]: "1" if quota_paused else "0",
     })
+    worker._set(
+        scan_date=local_now.date().isoformat(),
+        scans_today=scans_today,
+        quota_paused_date=local_now.date().isoformat() if quota_paused else None,
+    )
+    monkeypatch.setattr(worker, "_startup_scan_pending", True)
     monkeypatch.setattr(exchange_calendar, "load_nse_holidays", lambda: calendar)
     monkeypatch.setattr(session_guard, "session_policy", lambda _now: {"activity": "TEST_SESSION"})
     monkeypatch.setattr(session_guard, "is_nse_trading_day", lambda *_args: trading_day)
