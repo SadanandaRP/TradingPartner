@@ -142,6 +142,8 @@ def fyers_rest_budget_snapshot() -> dict:
         recent_minute = len(_DEPTH_REQUEST_TIMES)
     with _REST_COOLDOWN_LOCK:
         cooldown_seconds = max(0, int(_REST_COOLDOWN_UNTIL - time.time()))
+    from services.fyers_rest_telemetry import snapshot as rest_telemetry_snapshot
+    telemetry = rest_telemetry_snapshot()
     return {
         "requests_last_minute": recent_minute,
         "requests_last_second": recent_second,
@@ -149,6 +151,11 @@ def fyers_rest_budget_snapshot() -> dict:
         "max_requests_per_second": _DEPTH_MAX_PER_SECOND,
         "daily_budget_target": 4500,
         "cooldown_seconds": cooldown_seconds,
+        "history_queue_wait_ms_last": telemetry["history_queue_wait_ms_last"],
+        "history_queue_wait_ms_max": telemetry["history_queue_wait_ms_max"],
+        "history_queue_wait_timeouts": telemetry["history_queue_wait_timeouts"],
+        "history_provider_ms_last": telemetry["history_provider_ms_last"],
+        "history_provider_ms_max": telemetry["history_provider_ms_max"],
         "status": "PAUSED" if cooldown_seconds else "WITHIN_LOCAL_BUDGET",
     }
 
