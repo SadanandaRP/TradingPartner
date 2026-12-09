@@ -132,7 +132,9 @@ def _run_scheduler():
                 with _LOCK:
                     items = _read_queue()
                     if items:
-                        item = items.pop(0)
+                        item = items[0]
+                        item["status"] = "RUNNING"
+                        item["started_at"] = datetime.now(IST).isoformat()
                         _write_queue(items)
                         _RUNNING = True
                     else:
@@ -147,6 +149,10 @@ def _run_scheduler():
                     except Exception as exc:
                         _mark_job_error(job, exc)
                     finally:
+                        with _LOCK:
+                            remaining = [queued for queued in _read_queue()
+                                         if queued.get("job") != job]
+                            _write_queue(remaining)
                         _RUNNING = False
             else:
                 if reason not in {"WAITING_FOR_NSE_MARKET_CLOSE", "NOT_AN_NSE_TRADING_DAY"}:
