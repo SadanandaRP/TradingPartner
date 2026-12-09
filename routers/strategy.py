@@ -620,6 +620,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         if history_result[1] is None:
             candidate_prep_items.append((symbol, history_result[0], quote_map.get(symbol),
                 intraday_observed_at.get(symbol, datetime.now(timezone.utc))))
+    progress("CANDIDATE_PREPARATION",
+        f"Preparing immutable completed 5m features for {len(candidate_prep_items)}/{len(daily_items)} symbols.")
     with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(candidate_prep_items)) or 1,
                             thread_name_prefix="tp-candidate-prepare") as pool:
         candidate_preparations = dict(pool.map(
