@@ -14,6 +14,7 @@ _CACHE={}
 _CACHE_LOCK=threading.RLock()
 _CACHE_KEY_LOCKS={}
 _HISTORY_DIAGNOSTICS={}
+_SESSION_PREFIX_DIAGNOSTICS={}
 _DAILY_DISK_CACHE_DIR=Path("data")/"fyers_history_cache"
 
 def _daily_cache_path(key):
@@ -287,6 +288,51 @@ def _provider_session_prefix_is_complete(rows, local_date, minutes):
         return False
 
 
+def _record_session_prefix_diagnostic(symbol, resolution, rows, local_date, moment):
+    """Record the exact provider session-prefix check already used by strategy."""
+    try:
+        minutes = int(resolution)
+        interval = minutes * 60
+        session_rows = sorted(
+            [row for row in rows
+             if epoch_ist_date(row["timestamp"]) == local_date
+             and int(row["timestamp"]) + interval <= moment.timestamp()],
+            key=lambda row: int(row["timestamp"]),
+        )
+        complete = _provider_session_prefix_is_complete(session_rows, local_date, minutes)
+        first = int(session_rows[0]["timestamp"]) if session_rows else None
+        latest = int(session_rows[-1]["timestamp"]) if session_rows else None
+        first_local = datetime.fromtimestamp(first, ZoneInfo("Asia/Kolkata")) if first else None
+        starts_at_open = bool(first_local and (first_local.hour, first_local.minute) == (9, 15))
+        expected = ((latest - first) // interval + 1) if starts_at_open and latest is not None else None
+        value = {
+            "symbol": canonical_symbol(symbol), "resolution": str(resolution),
+            "session_date": local_date.isoformat(),
+            "status": "VALID" if complete else ("INCOMPLETE" if session_rows else "MISSING"),
+            "complete": bool(complete), "observed_completed_bars": len(session_rows),
+            "expected_bars_through_latest": expected,
+            "missing_bars_through_latest": max(0, expected-len(session_rows)) if expected is not None else None,
+            "starts_at_09_15": starts_at_open,
+            "first_completed_timestamp": first, "latest_completed_timestamp": latest,
+            "latest_completed_age_seconds": round(moment.timestamp()-(latest+interval),1) if latest is not None else None,
+            "required_for_time_of_day_rvol": bool(resolution == "5"),
+            "checked_at": moment.isoformat(),
+        }
+        with _CACHE_LOCK:
+            _SESSION_PREFIX_DIAGNOSTICS[(value["symbol"], str(resolution), local_date.isoformat())] = value
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return
+
+
+def session_prefix_diagnostics(session_date=None):
+    """Read-only snapshot of session-prefix checks; never calls FYERS or REST."""
+    day = session_date.isoformat() if hasattr(session_date, "isoformat") else str(session_date or "")
+    with _CACHE_LOCK:
+        rows = [dict(value) for key, value in _SESSION_PREFIX_DIAGNOSTICS.items()
+                if not day or key[2] == day]
+    return sorted(rows, key=lambda row: (row["resolution"], row["symbol"]))
+
+
 def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None, require_session_prefix: bool = False):
     """Return session history with validated local stream bars preferred for today.
 
@@ -395,6 +441,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     provider_prefix_complete = _provider_session_prefix_is_complete(
         provider_session, local_date, minutes
     )
+    _record_session_prefix_diagnostic(symbol, resolution, provider_session, local_date, moment)
 
     local_fresh = local_age is not None and 0 <= local_age <= max_age
     provider_fresh = provider_age is not None and 0 <= provider_age <= max_age
@@ -464,6 +511,15 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             merged.sort(key=lambda row: row["timestamp"])
             unique = {row["timestamp"]: row for row in merged}
             cached_history = sorted(unique.values(), key=lambda row: row["timestamp"])
+            provider_session = [
+                row for row in cached_history
+                if epoch_ist_date(row["timestamp"]) == local_date
+                and row["timestamp"] + minutes * 60 <= moment.timestamp()
+            ]
+            provider_prefix_complete = _provider_session_prefix_is_complete(
+                provider_session, local_date, minutes
+            )
+            _record_session_prefix_diagnostic(symbol, resolution, provider_session, local_date, moment)
             # Continue through the normal socket-overlay path. Returning here
             # would discard fresh local bars when the provider prefix needed repair.
 
