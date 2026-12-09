@@ -23,6 +23,8 @@ _state = {
     "scheduled_time": "08:30",
     "last_run_at": None,
     "session_date": None,
+    "attempted_session_date": None,
+    "run_type": None,
     "completed": 0,
     "total": len(WATCHLIST),
     "results": [],
@@ -133,15 +135,18 @@ def _daily_metrics(symbol: str, today):
     }
 
 
-def run_premarket_analysis(*, now=None):
+def run_premarket_analysis(*, now=None, run_reason=None):
     moment = now or datetime.now(_IST)
     if moment.tzinfo is None or moment.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     local = moment.astimezone(_IST)
     today = local.date()
+    if run_reason is None:
+        run_reason = "LATE_START" if (local.hour, local.minute) >= (9, 15) else "SCHEDULED"
     with _lock:
         _state.update(status="RUNNING", last_run_at=local.isoformat(),
-                      session_date=today.isoformat(), completed=0, results=[],
+                      session_date=today.isoformat(), run_type=run_reason,
+                      completed=0, results=[],
                       reason="Calculating reference levels from completed FYERS daily candles.",
                       market_context={})
     results = []
@@ -182,6 +187,19 @@ def snapshot():
     return result
 
 
+def _automatic_run_reason(now, calendar, attempted_session_date):
+    """Return the automatic run type once today's verified NSE session is due."""
+    if not calendar.get("available"):
+        return None
+    if not is_nse_trading_day(now.date(), calendar.get("holidays", set())):
+        return None
+    if (now.hour, now.minute) < (8, 30):
+        return None
+    if attempted_session_date == now.date().isoformat():
+        return None
+    return "SCHEDULED" if (now.hour, now.minute) < (9, 15) else "LATE_START"
+
+
 def request_premarket_run():
     with _lock:
         if _state.get("status") in {"RUNNING", "QUEUED"}:
@@ -197,23 +215,28 @@ def _worker():
         now = datetime.now(_IST)
         if _trigger.is_set():
             _trigger.clear()
+            with _lock:
+                _state["attempted_session_date"] = now.date().isoformat()
             try:
-                run_premarket_analysis(now=now)
+                run_premarket_analysis(now=now, run_reason="MANUAL_REFRESH")
             except Exception:
                 _log.exception("Pre-market research run failed")
                 with _lock:
                     _state.update(status="ERROR", reason="Research run failed; see local application logs.")
         else:
-            with _lock:
-                done_today = _state.get("session_date") == now.date().isoformat() and _state.get("status") in {"COMPLETE", "PARTIAL"}
             calendar = load_nse_holidays()
-            eligible_day = calendar.get("available") and is_nse_trading_day(now.date(), calendar.get("holidays", set()))
-            within_window = (now.hour, now.minute) >= (8, 30) and (now.hour, now.minute) < (9, 15)
-            if eligible_day and within_window and not done_today:
+            with _lock:
+                attempted = _state.get("attempted_session_date")
+            run_reason = _automatic_run_reason(now, calendar, attempted)
+            if run_reason:
+                # Record the attempt before making provider calls. A failed or
+                # unavailable FYERS response must not trigger a REST retry loop.
+                with _lock:
+                    _state["attempted_session_date"] = now.date().isoformat()
                 try:
-                    run_premarket_analysis(now=now)
+                    run_premarket_analysis(now=now, run_reason=run_reason)
                 except Exception:
-                    _log.exception("Scheduled pre-market research run failed")
+                    _log.exception("Automatic pre-market research run failed")
                     with _lock:
                         _state.update(status="ERROR", reason="Scheduled research run failed; see local application logs.")
         _stop.wait(5)
