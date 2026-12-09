@@ -396,6 +396,10 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     "per_symbol":[
      {"symbol":symbol,
       "quote_age_seconds":(symbols.get(symbol) or {}).get("quote_age_seconds"),
+      "last_event_age_seconds":(symbols.get(symbol) or {}).get("last_event_age_seconds"),
+      "depth_age_seconds":(symbols.get(symbol) or {}).get("depth_age_seconds"),
+      "depth_fresh":bool((symbols.get(symbol) or {}).get("depth_fresh")),
+      "depth_valid":bool((symbols.get(symbol) or {}).get("depth_valid")),
       "timestamp_source":(symbols.get(symbol) or {}).get("timestamp_source"),
       "exchange_feed_time":(symbols.get(symbol) or {}).get("exchange_feed_time"),
       "last_message_type":((symbols.get(symbol) or {}).get("candle_trace") or {}).get("last_message_type"),
