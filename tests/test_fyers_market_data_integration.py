@@ -134,6 +134,7 @@ def test_depth_rest_request_records_provider_error_outcome(monkeypatch):
             return {"s": "error", "code": -360, "message": "daily API quota exceeded"}
     monkeypatch.setattr(market_data, "get_fyers_client", lambda: RejectedDepth())
     monkeypatch.setattr(market_data, "_wait_for_depth_rate_slot", lambda: None)
+    monkeypatch.setattr(market_data, "record_fyers_rate_limit", lambda response: None)
     monkeypatch.setattr(telemetry, "record_request", lambda category: events.append(("request", category)) or 42)
     monkeypatch.setattr(telemetry, "record_outcome", lambda request_id, outcome: events.append((request_id, outcome)))
     try:
