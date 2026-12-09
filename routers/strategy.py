@@ -580,13 +580,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 intraday_progress["started"]+=1
                 started_count=intraday_progress["started"]
             history_wait=_scanner_history_wait_seconds(intraday_history_deadline)
-            progress("CANDIDATE_RANKING",
+            progress("INTRADAY_HISTORY",
                 f"Fetching completed 5m history {started_count}/{len(daily_items)} · {symbol}; bounded FYERS REST slot wait.")
             if history_wait<=0:
                 with intraday_progress_lock:
                     intraday_progress["completed"]+=1
                     completed_count=intraday_progress["completed"]
-                progress("CANDIDATE_RANKING",
+                progress("INTRADAY_HISTORY",
                     f"Intraday history completed {completed_count}/{len(daily_items)} · {symbol}: history budget exhausted.")
                 return None,"SCANNER_INTRADAY_HISTORY_BUDGET_EXHAUSTED"
             try:
@@ -627,7 +627,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             candidate_prep_items))
     for symbol_index,((symbol,daily),history_result) in enumerate(zip(daily_items,intraday_history_results),start=1):
         with _measure_symbol_stage(symbol_scan_timings, symbol, "candidate_evaluation"):
-            progress("CANDIDATE_RANKING",f"Evaluating completed 5m setup data {symbol_index}/{len(daily_items)} · {symbol}.")
+            progress("CANDIDATE_EVALUATION",f"Evaluating completed 5m setup data {symbol_index}/{len(daily_items)} · {symbol}.")
             try:
                 quote=quote_map.get(symbol)
                 m5,history_error=history_result
@@ -733,7 +733,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         symbol=row["symbol"]
         with _measure_symbol_stage(symbol_scan_timings, symbol, "independent_validation"):
             ctx=inputs[symbol]
-            progress("CANDIDATE_RANKING",
+            progress("INDEPENDENT_VALIDATION",
                 f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: checking completed candles and 20-session integrity.")
             try:
                 m5=ctx["m5"]
@@ -869,7 +869,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     "indicators":indicator_validation,"decision":decision_validation,
                     "decision_replay":replay_validation}})
                 results.append(result)
-                progress("CANDIDATE_RANKING",
+                progress("INDEPENDENT_VALIDATION",
                     f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: completed ({result.get('status', 'DECIDED')}).")
             except (MarketDataUnavailable,ValueError) as exc:
                 results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
