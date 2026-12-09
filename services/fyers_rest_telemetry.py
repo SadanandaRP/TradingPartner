@@ -19,6 +19,29 @@ def record_cache_hit(category: str) -> None:
         _COUNTS["cache_hits"] += 1
         _COUNTS[f"{category}_cache_hits"] += 1
 
+def record_queue_wait(category: str, elapsed_seconds: float, status: str) -> None:
+    elapsed_ms = max(0.0, float(elapsed_seconds)) * 1000.0
+    with _LOCK:
+        _COUNTS[f"{category}_queue_wait_count"] += 1
+        _COUNTS[f"{category}_queue_wait_ms_total"] += elapsed_ms
+        _COUNTS[f"{category}_queue_wait_ms_max"] = max(
+            float(_COUNTS.get(f"{category}_queue_wait_ms_max", 0.0)), elapsed_ms
+        )
+        _COUNTS[f"{category}_queue_wait_ms_last"] = elapsed_ms
+        if str(status).upper() != "ACQUIRED":
+            _COUNTS[f"{category}_queue_wait_timeouts"] += 1
+
+
+def record_provider_latency(category: str, elapsed_seconds: float) -> None:
+    elapsed_ms = max(0.0, float(elapsed_seconds)) * 1000.0
+    with _LOCK:
+        _COUNTS[f"{category}_provider_ms_total"] += elapsed_ms
+        _COUNTS[f"{category}_provider_ms_max"] = max(
+            float(_COUNTS.get(f"{category}_provider_ms_max", 0.0)), elapsed_ms
+        )
+        _COUNTS[f"{category}_provider_ms_last"] = elapsed_ms
+
+
 def snapshot() -> dict:
     with _LOCK:
         values = dict(_COUNTS)
@@ -34,5 +57,13 @@ def snapshot() -> dict:
         "history_cache_hits": int(values.get("history_cache_hits", 0)),
         "cache_hits": avoided,
         "estimated_requests_avoided": avoided,
-        "note": "Cache hits count avoided history REST calls; counters reset when the app process restarts.",
+        "history_queue_wait_count": int(values.get("history_queue_wait_count", 0)),
+        "history_queue_wait_ms_total": round(float(values.get("history_queue_wait_ms_total", 0.0)), 2),
+        "history_queue_wait_ms_max": round(float(values.get("history_queue_wait_ms_max", 0.0)), 2),
+        "history_queue_wait_ms_last": round(float(values.get("history_queue_wait_ms_last", 0.0)), 2),
+        "history_queue_wait_timeouts": int(values.get("history_queue_wait_timeouts", 0)),
+        "history_provider_ms_total": round(float(values.get("history_provider_ms_total", 0.0)), 2),
+        "history_provider_ms_max": round(float(values.get("history_provider_ms_max", 0.0)), 2),
+        "history_provider_ms_last": round(float(values.get("history_provider_ms_last", 0.0)), 2),
+        "note": "Queue-wait and provider-latency counters are process-local milliseconds; counters reset when the app process restarts.",
     }
