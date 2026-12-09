@@ -56,3 +56,21 @@ def test_operator_recovery_clears_legacy_only_freeze(isolated_db):
             integrity_valid=True,explicit_authorization=True) is True
         assert entries_blocked(db) is False
         assert db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()["value"]=="OFF"
+
+
+def test_paper_broker_enforces_two_open_position_slot_limit(isolated_db):
+    open_position("NSE:AAA-EQ", "LONG", 1, "99", "100", "95", "110")
+    open_position("NSE:BBB-EQ", "LONG", 1, "99", "100", "95", "110")
+    with pytest.raises(ValueError, match="max two open slots"):
+        open_position("NSE:CCC-EQ", "LONG", 1, "99", "100", "95", "110")
+    from services.paper_broker import positions
+    assert sum(p["status"] == "OPEN" for p in positions()) == 2
+
+
+def test_paper_broker_refuses_live_mode_configuration(isolated_db, monkeypatch):
+    import core.config as config
+
+    monkeypatch.setattr(config.settings, "paper_only", False)
+    monkeypatch.setattr(config.settings, "live_orders_enabled", True)
+    with pytest.raises(RuntimeError, match="outside PAPER_ONLY mode"):
+        open_position("NSE:AAA-EQ", "LONG", 1, "99", "100", "95", "110")
