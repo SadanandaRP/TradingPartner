@@ -100,7 +100,16 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 and math.isfinite(history_age15) and 0 <= history_age15 <= max_15m_age_seconds
                 and fifteen_history.get("completed_candles", 0) >= 1
             )
-            if not (local_15m_valid or history_15m_valid):
+            derived_15m = fifteen.get("history_derived_from_5m")
+            derived_age15 = derived_15m.get("latest_completed_age_seconds") if isinstance(derived_15m, dict) else None
+            derived_15m_valid = (
+                isinstance(derived_age15, (int, float)) and not isinstance(derived_age15, bool)
+                and math.isfinite(derived_age15) and 0 <= derived_age15 <= max_15m_age_seconds
+                and derived_15m.get("source") == "FYERS_HISTORY_5M_DERIVED_15M"
+                and derived_15m.get("completed_candles", 0) >= 1
+                and derived_15m.get("constituent_count") == 3
+            )
+            if not (local_15m_valid or history_15m_valid or derived_15m_valid):
                 missing_15m.append(symbol)
     fresh_count = len(expected) - len(stale_quotes)
     healthy = (snapshot.get("connected") is True and snapshot.get("recovery_required") is not True
@@ -115,6 +124,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         "stale_or_missing_last_trades": stale_trades,
         "symbols_missing_5m": missing_5m,
         "symbols_missing_15m": missing_15m,
+        "symbols_using_15m_5m_fallback": [s for s in required_15m if isinstance((health.get(s) or {}).get("candles"), dict) and isinstance(((health.get(s) or {}).get("candles") or {}).get("15m"), dict) and (((((health.get(s) or {}).get("candles") or {}).get("15m") or {}).get("history_derived_from_5m") or {}).get("source") == "FYERS_HISTORY_5M_DERIVED_15M") and s not in missing_15m],
         "symbols_15m_not_yet_due": not_yet_due_15m,
         "quote_age_seconds": quote_ages,
         "entry_authorized": False,
