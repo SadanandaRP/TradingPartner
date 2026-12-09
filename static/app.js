@@ -751,6 +751,19 @@ function formatAge(value){
 function renderDataFeedQuality(payload){
  state.dataFeedQuality=payload||{};
  const p=payload||{};
+ const usage=p.fyers_rest_usage||{};
+ set('datafeed-rest-total',usage.storage_status==='UNAVAILABLE'?'UNAVAILABLE':String(usage.rest_requests??0));
+ set('datafeed-rest-success',String(usage.successful_requests??0));
+ set('datafeed-rest-failed',String(usage.failed_requests??0));
+ set('datafeed-rest-limited',String(usage.rate_limit_responses??0));
+ set('datafeed-rest-date','IST · '+String(usage.date_ist||'—'));
+ set('datafeed-rest-note',usage.note||'Persistent daily totals · IST');
+ const endpointBody=$('datafeed-rest-endpoints');
+ if(endpointBody){
+  const endpoints=Object.entries(usage.by_endpoint||{}).sort((a,b)=>b[1]-a[1]);
+  endpointBody.innerHTML=endpoints.length?endpoints.map(([name,count])=>'<tr><td>'+esc(name.toUpperCase())+'</td><td class="mono">'+esc(count)+'</td></tr>').join('')
+   :'<tr><td colspan="2" class="empty-cell">'+(usage.storage_status==='UNAVAILABLE'?'Usage ledger unavailable.':'No FYERS REST requests recorded today.')+'</td></tr>';
+ }
  set('datafeed-status',String(p.live_feed_status||p.status||'UNKNOWN').replaceAll('_',' '));
  set('datafeed-check-status',String(p.fresh_check_status||'NOT_STARTED').replaceAll('_',' '));
  set('datafeed-check-progress',String(p.fresh_check_quotes??0)+' / '+String(p.fresh_check_expected_symbols??0)
