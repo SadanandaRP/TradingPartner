@@ -825,8 +825,20 @@ async function refreshDataFeedQuality(){
  catch(error){set('datafeed-reason','Feed quality endpoint unavailable: '+error.message);}
 }
 
+function formatReportTimestamp(value){
+ if(!value)return'—';
+ const date=new Date(value);
+ if(Number.isNaN(date.getTime()))return'—';
+ return new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(date)+' IST';
+}
 function renderHistorical(payload){
  state.historical=payload||{};
+ const reportCreated=payload?.result?.created_at;
+ const reportCompleted=payload?.completed_at;
+ const reportStarted=payload?.started_at;
+ const timestampLabel=reportCreated?'REPORT GENERATED':reportCompleted?'RUN COMPLETED':reportStarted?'RUN STARTED':'REPORT TIMESTAMP';
+ const timestampValue=reportCreated||reportCompleted||reportStarted;
+ set('historical-report-timestamp',timestampLabel+' · '+formatReportTimestamp(timestampValue));
  set('historical-status',String(payload?.status||'NOT RUN').replaceAll('_',' '));
  set('historical-progress',String(payload?.progress??0)+'%');
  set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??26));
