@@ -653,7 +653,7 @@ def test_index_feed_timestamp_validation_rejects_malformed_value(monkeypatch, fe
 
 
 @pytest.mark.parametrize("offset,reason", [
-    (-10, "FUTURE_INDEX_EXCHANGE_FEED_TIME"),
+    (10, "FUTURE_INDEX_EXCHANGE_FEED_TIME"),
     (-61, "STALE_INDEX_EXCHANGE_FEED_TIME"),
 ])
 def test_index_feed_rejects_future_and_stale_exchange_timestamps(monkeypatch, offset, reason):
