@@ -359,10 +359,10 @@ def _check_market_data_readiness():
     from services.scanner import load_instrument_tick_sizes
     connection = fyers_status()
     if not connection.get("connected"):
-        return {"status": "WAITING_FOR_FYERS", "reason": "FYERS read-only authorization is not connected."}
+        return {"status": "WAITING_FOR_FYERS", "reason": "FYERS read-only authorization is not connected.", "entry_authorized": False, "live_orders_enabled": False}
     feed = socket_snapshot()
     if not feed.get("connected") or feed.get("recovery_required"):
-        return {"status": "WAITING_FOR_SOCKET", "reason": "FYERS market-data socket is connecting or recovering."}
+        return {"status": "WAITING_FOR_SOCKET", "reason": "FYERS market-data socket is connecting or recovering.", "entry_authorized": False, "live_orders_enabled": False}
     from routers.api import data_feed_quality
     quality_readiness = _data_quality_readiness(data_feed_quality())
     if quality_readiness.get("status") != "READY":
@@ -371,14 +371,14 @@ def _check_market_data_readiness():
     fresh = sum(1 for symbol in WATCHLIST.values() if (health.get(symbol) or {}).get("quote_fresh"))
     required = min(20, len(WATCHLIST))
     if fresh < required:
-        return {"status": "WAITING_FOR_LIVE_QUOTES", "reason": f"Waiting for fresh FYERS ticks: {fresh}/{len(WATCHLIST)}; at least {required} are required.", "fresh_symbols": fresh, "required_fresh_symbols": required}
+        return {"status": "WAITING_FOR_LIVE_QUOTES", "reason": f"Waiting for fresh FYERS ticks: {fresh}/{len(WATCHLIST)}; at least {required} are required.", "fresh_symbols": fresh, "required_fresh_symbols": required, "entry_authorized": False, "live_orders_enabled": False}
     now = time.time()
     if _last_readiness_master_result is None or now - _last_readiness_master_check_epoch >= 30:
         _last_readiness_master_result = load_instrument_tick_sizes()
         _last_readiness_master_check_epoch = now
     master = _last_readiness_master_result
     if not master.get("valid"):
-        return {"status": "WAITING_FOR_INSTRUMENT_MASTER", "reason": master.get("detail") or master.get("reason") or "Official FYERS instrument master is not valid."}
+        return {"status": "WAITING_FOR_INSTRUMENT_MASTER", "reason": master.get("detail") or master.get("reason") or "Official FYERS instrument master is not valid.", "entry_authorized": False, "live_orders_enabled": False}
     return {"status": "READY", "reason": "FYERS connected, live breadth feed fresh, and instrument master validated.", "fresh_symbols": fresh, "required_fresh_symbols": required, "entry_authorized": False, "live_orders_enabled": False}
 
 def _run():
