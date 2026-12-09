@@ -440,7 +440,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;symbol_skip_reasons={}
     breadth_missing_symbols=[]
     daily_history_failures=[]
-    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0}
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"decision_replay_excluded_history_integrity":0,"decision_replay_excluded_incomplete_intraday":0,"decision_replay_excluded_indicator":0,"decision_replay_unexpected_not_checked":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0}
     validation_failures=[]
     indicator_quality={}
     # Fetch independent daily series concurrently. The shared FYERS limiter and
@@ -745,11 +745,19 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 if len(m15)<30 or not today or not integrity["valid"]:
                     if not integrity["valid"]:
                         validation_counts["history_integrity_failed"]+=1
+                        validation_counts["decision_replay_excluded_history_integrity"]+=1
                         validation_failures.append({"symbol":symbol,"stage":"TRAILING_20_SESSION_INTEGRITY",
-                            "details":{"missing_expected_sessions":integrity.get("missing_expected_sessions",[]),
+                            "details":{"reason":"TRAILING_20_SESSION_INTEGRITY_FAILED",
+                                "missing_expected_sessions":integrity.get("missing_expected_sessions",[]),
                                 "rejected_sessions":integrity.get("rejected_symbols",{}).get(symbol,[]),
+                                "session_bar_counts":integrity.get("session_bar_counts",{}).get(symbol,{}),
+                                "rejected_session_reasons":integrity.get("rejected_session_reasons",{}).get(symbol,{}),
                                 "timestamp_errors":integrity.get("timestamp_errors",{}).get(symbol,{})}})
-                    results.append({"symbol":symbol,"status":"REJECTED","reason":"HISTORICAL_20_SESSION_INTEGRITY_FAILED","integrity":integrity});continue
+                    else:
+                        validation_counts["decision_replay_excluded_incomplete_intraday"]+=1
+                    results.append({"symbol":symbol,"status":"REJECTED",
+                        "reason":"HISTORICAL_20_SESSION_INTEGRITY_FAILED" if not integrity["valid"] else "INCOMPLETE_INTRADAY_INPUTS",
+                        "integrity":integrity});continue
                 if not today_validation["valid"]:
                     validation_counts["intraday_failed"]+=1
                     validation_failures.append({"symbol":symbol,"stage":"CURRENT_SESSION_CANDLES","details":today_validation["errors"]})
@@ -762,6 +770,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     quality[str(indicator_check.get("status","unavailable")).lower()]=quality.get(str(indicator_check.get("status","unavailable")).lower(),0)+1
                 if not indicator_validation["valid"]:
                     validation_counts["indicator_failed"]+=1
+                    validation_counts["decision_replay_excluded_indicator"]+=1
                     validation_failures.append({"symbol":symbol,"stage":"INDICATORS","details":indicator_validation["checks"]})
                     results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_INDICATOR_VALIDATION_FAILED","validation":indicator_validation})
                     continue
@@ -884,6 +893,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     validation_counts["intraday_not_checked"]=max(0,len(daily_items)-validation_counts["intraday_checked"])
     validation_counts["decision_integrity_not_checked"]=max(0,len(ranked)-validation_counts["decision_integrity_checked"])
     validation_counts["decision_replay_not_checked"]=max(0,len(ranked)-validation_counts["decision_replay_checked"])
+    validation_counts["decision_replay_excluded_by_data_gates"]=(
+        validation_counts["decision_replay_excluded_history_integrity"]
+        + validation_counts["decision_replay_excluded_incomplete_intraday"]
+        + validation_counts["decision_replay_excluded_indicator"])
+    validation_counts["decision_replay_unexpected_not_checked"]=max(
+        0, validation_counts["decision_replay_not_checked"]
+        - validation_counts["decision_replay_excluded_by_data_gates"])
     validation_counts["indicator_not_checked"]=max(0,len(ranked)-validation_counts["indicator_checked"])
     if coverage_degraded:
         validation_failures.append({"stage":"BREADTH_COVERAGE","details":[{"reason":"LIVE_BREADTH_OR_DAILY_COVERAGE_BELOW_MINIMUM","daily_valid":len(daily_by_symbol),"fresh_breadth":breadth_observations,"required":20}]})
