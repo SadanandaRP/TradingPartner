@@ -429,11 +429,11 @@ def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = Tru
 
 
 def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
-    """Return historical 15m bars plus Data Feed-owned current-session 15m bars.
+    """Return validated historical 15m bars plus fresh current-session bars.
 
-    Historical 5m bars are aggregated only for prior sessions. Current-session
-    15m bars are consumed from the canonical socket candle engine, avoiding a
-    second scanner-side reconstruction of bars already built by the Data Feed.
+    Prefer canonical socket 15m bars. If the socket did not observe a complete
+    current-session bucket, aggregate only three complete, contiguous,
+    provider-supplied 5m candles for that bucket. No missing bars are filled.
     """
     from core.time_utils import IST, epoch_ist_date
     from services.strategy_engine import aggregate_15m
@@ -442,28 +442,46 @@ def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
     if observed_at.tzinfo is None or observed_at.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     session_date = observed_at.astimezone(IST).date()
+    history_rows = [dict(row) for row in (five_minute_history or [])]
     historical = [
-        row for row in (five_minute_history or [])
+        row for row in history_rows
         if epoch_ist_date(row.get("timestamp")) < session_date
     ]
     historical_15m = aggregate_15m(historical) if historical else []
-    current_15m = candle_snapshot(symbol, 15, completed_only=True)
     is_index = symbol in _INDEX_SYMBOLS
-    accepted_current = []
-    for row in current_15m:
+
+    def acceptable(row):
         try:
             if epoch_ist_date(row["timestamp"]) != session_date:
-                continue
-            if row.get("complete") is not True:
-                continue
-            if row.get("volume_integrity_invalidated") is True:
-                continue
-            if not is_index and row.get("volume_baseline_valid") is not True:
-                continue
-            accepted_current.append(dict(row))
+                return False
+            if row.get("complete") is False or row.get("volume_integrity_invalidated") is True:
+                return False
+            if not is_index and row.get("volume_baseline_valid") is False:
+                return False
+            return True
         except (KeyError, TypeError, ValueError, OverflowError):
-            continue
-    combined = historical_15m + accepted_current
+            return False
+
+    socket_rows = candle_snapshot(symbol, 15, completed_only=True)
+    accepted_current = [dict(row) for row in socket_rows if acceptable(row)]
+
+    # The REST/history adapter has already validated provider OHLCV and
+    # timestamp alignment. It is an explicit fallback for missing socket
+    # buckets, not a way to override an observed socket bar.
+    provider_current_5m = [
+        row for row in history_rows
+        if acceptable({**row, "timestamp": row.get("timestamp")})
+        and row.get("timestamp") is not None
+        and epoch_ist_date(row["timestamp"]) == session_date
+        and row.get("timestamp") + 300 <= observed_at.timestamp()
+    ]
+    provider_15m = aggregate_15m(provider_current_5m) if provider_current_5m else []
+    socket_by_stamp = {int(row["timestamp"]): row for row in accepted_current}
+    for row in provider_15m:
+        stamp = int(row["timestamp"])
+        if stamp not in socket_by_stamp:
+            socket_by_stamp[stamp] = dict(row)
+    combined = historical_15m + list(socket_by_stamp.values())
     combined.sort(key=lambda row: int(row["timestamp"]))
     return combined
 
