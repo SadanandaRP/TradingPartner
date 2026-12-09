@@ -260,8 +260,6 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
                           if (symbols.get(s) or {}).get("last_trade_fresh") is True)
  connected = bool(socket_state.get("connected"))
  recovery = bool(socket_state.get("recovery_required") or socket_state.get("reconnect_gap_detected"))
- market_session = _nse_feed_session(now)
- market_closed = market_session.get("is_closed") is True
  last_message = socket_state.get("last_message_at")
  try:
   if isinstance(last_message, (int, float)) and not isinstance(last_message, bool):
@@ -500,6 +498,8 @@ def _apply_fresh_data_feed_check(payload, socket_state, *, now_epoch=None):
  )
  connected = bool(socket_state.get("connected"))
  recovery = bool(socket_state.get("recovery_required") or socket_state.get("reconnect_gap_detected"))
+ market_session = _nse_feed_session(now)
+ market_closed = market_session.get("is_closed") is True
  elapsed = max(0.0, now-started)
  if not connected:
   status, reason = "DISCONNECTED", "FYERS WebSocket is disconnected; this check did not restart it."
