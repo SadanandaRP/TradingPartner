@@ -355,7 +355,7 @@ def handle_message(message):
             for minutes, bar in completed_rows:
                 key = (symbol, minutes, int(bar["timestamp"]))
                 fingerprint = tuple(bar.get(field) for field in (
-                    "open", "high", "low", "close", "volume", "ticks",
+                    "open", "high", "low", "close", "volume",
                     "volume_baseline_valid", "volume_integrity_invalidated",
                     "volume_source", "timestamp_source", "contiguous_from_previous",
                 ))
