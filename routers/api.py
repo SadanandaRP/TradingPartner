@@ -399,6 +399,17 @@ def _start_data_feed_quality_check(socket_state, *, now_epoch=None, expected_sym
   }
 
 
+def start_automatic_data_feed_quality_check():
+ """Start a fresh observation window as soon as the FYERS socket connects."""
+ from services.fyers_data_socket import snapshot as socket_snapshot
+ state = socket_snapshot()
+ if not state.get("connected"):
+  return {"status": "WAITING_FOR_SOCKET", "connected": False,
+          "socket_restarted": False, "rest_requests_made": 0,
+          "entry_authorized": False, "live_orders_enabled": False}
+ return _start_data_feed_quality_check(state)
+
+
 def _apply_fresh_data_feed_check(payload, socket_state, *, now_epoch=None):
  """Evaluate only live quotes received after the explicit start action."""
  import time
