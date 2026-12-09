@@ -139,6 +139,11 @@ def test_data_feed_quality_distinguishes_disconnected_and_recovery_states():
     assert disconnected["status"] == "DISCONNECTED"
     assert recovering["status"] == "DEGRADED"
     assert recovering["recovery_required"] is True
+    gap_only = api._build_data_feed_quality(
+        _socket_state(recovery_required=False, reconnect_gap_detected=True), now_epoch=1000
+    )
+    assert gap_only["status"] == "DEGRADED"
+    assert gap_only["reconnect_gap_detected"] is True
 
 
 def test_data_feed_quality_endpoint_uses_socket_snapshot_only(monkeypatch):
