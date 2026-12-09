@@ -136,6 +136,8 @@ def test_quote_snapshot_remains_available_while_scanner_owns_scan_slot():
 
 
 def test_socket_reconnect_during_scan_invalidates_old_quote_without_unlocking_scan():
+    socket._stopping.clear()
+    socket._recovery_cancel.clear()
     assert scanner.acquire_scan_slot() is True
     try:
         with socket._LOCK:
