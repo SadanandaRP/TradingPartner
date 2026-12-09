@@ -991,7 +991,7 @@ def trade_excursion_analytics():
             open_count += 1
         elif row["status"] == "CLOSED":
             completed_count += 1
-            if observed and row.get("realised_r") is not None:
+            if observed:
                 measured_completed += 1
             else:
                 unmeasured_closed += 1
