@@ -350,7 +350,7 @@ def scan_endpoint(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_lengt
     return _guarded_research_scan(symbols)
 
 
-def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200), *, scan_cycle_id=None, scan_started_at=None):
+def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     def progress(stage, detail):
         try:
             from services.research_scanner_worker import update_scan_progress
@@ -358,7 +358,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200), 
         except Exception:
             pass
     requested=_validated_scan_symbols(symbols)
-    scan_started_at = scan_started_at or datetime.now(timezone.utc).isoformat()
     scan_started_monotonic=time.monotonic()
     performance={}
     symbol_scan_timings={}
@@ -1008,11 +1007,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200), 
         # Evidence capture is intentionally fail-open for research availability;
         # it cannot authorize, block, or alter a paper decision.
         pass
-    scan_completed_at = datetime.now(timezone.utc).isoformat()
-    scan_validation.update({"scan_cycle_id": scan_cycle_id,
-        "scan_started_at": scan_started_at, "scan_completed_at": scan_completed_at})
     return {"status":"RESEARCH_ONLY","source":"FYERS_HISTORICAL_AND_QUOTES",
-       "scan_cycle_id":scan_cycle_id,"scan_started_at":scan_started_at,"scan_completed_at":scan_completed_at,
        "market_regime":regime,
       "scan_performance":performance,
       "symbol_scan_timings":symbol_scan_timings,
@@ -1169,7 +1164,7 @@ def _persist_strategy_scan_cycle(result: dict, started_at: str, completed_at: st
     })
 
 
-def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200), *, scan_cycle_id=None, scan_started_at=None):
+def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     """Run a FYERS scan and automatically open governed PAPER-only entries; no per-trade owner approval."""
     from decimal import Decimal
     from core.database import connect
@@ -1177,15 +1172,9 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     from services.paper_broker import open_position,positions
     from services.paper_performance import paper_performance
     from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MINIMUM_REWARD_RISK
-    scan_started_at=scan_started_at or datetime.now(timezone.utc).isoformat()
-    result=scan(symbols, scan_cycle_id=scan_cycle_id, scan_started_at=scan_started_at)
+    scan_started_at=datetime.now(timezone.utc).isoformat()
+    result=scan(symbols)
     scan_completed_at=datetime.now(timezone.utc).isoformat()
-    result.setdefault("scan_cycle_id", scan_cycle_id)
-    result.setdefault("scan_started_at", scan_started_at)
-    result.setdefault("scan_completed_at", scan_completed_at)
-    if isinstance(result.get("scan_validation"), dict):
-        result["scan_validation"].update({"scan_cycle_id": scan_cycle_id,
-            "scan_started_at": scan_started_at, "scan_completed_at": scan_completed_at})
     try:
         scanner_cycle_event=_persist_strategy_scan_cycle(result,scan_started_at,scan_completed_at)
         result["scanner_cycle_journaled"]=True
