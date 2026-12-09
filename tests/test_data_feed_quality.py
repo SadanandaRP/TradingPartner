@@ -399,7 +399,7 @@ def test_feed_status_is_market_closed_not_degraded_outside_nse_session(monkeypat
     assert result["status"]=="MARKET_CLOSED"
     assert result["live_feed_status"]=="MARKET_CLOSED"
     assert result["market_session"]["status"]=="CLOSED_WEEKEND"
-    assert result["feed_diagnostics"]["strategy_session_prefix"]["status"]=="CHECKED_BY_HISTORY_ADAPTER_ON_DEMAND"
+    assert result["feed_diagnostics"]["strategy_session_prefix"]["status"]=="NOT_OBSERVED"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
@@ -414,6 +414,8 @@ def test_feed_diagnostics_identify_each_degraded_component():
     assert diag["live_quotes"]["stale_or_missing_symbols"]==["NSE:HDFCBANK-EQ"]
     assert diag["last_trades"]["stale_or_missing_symbols"]==["NSE:HDFCBANK-EQ"]
     assert diag["candles"]["missing_5m_symbols"]==["NSE:HDFCBANK-EQ"]
+    assert diag["strategy_session_prefix"]["status"] in {"NOT_OBSERVED","INCOMPLETE","VALID"}
+    assert diag["strategy_session_prefix"]["expected_symbols"] == 2
     assert diag["entry_authorized"] is False
 
 
