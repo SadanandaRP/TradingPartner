@@ -3,7 +3,7 @@ from decimal import Decimal
 import json
 from core.database import connect
 from monitoring.degradation_detector import detect_degradation
-from services.paper_performance import STARTING_CAPITAL
+from services.paper_risk_config import get_starting_capital
 from core.time_utils import parse_utc_datetime
 
 def current_strategy_health(*, minimum_trades=50):
@@ -32,7 +32,9 @@ def current_strategy_health(*, minimum_trades=50):
         except (TypeError,ValueError):
             rejects+=1
     trades=[];long=[];short=[]
-    equity=Decimal(STARTING_CAPITAL);peak=equity;max_dd=Decimal(0)
+    starting_capital=get_starting_capital()
+    equity=starting_capital if starting_capital is not None else Decimal(0)
+    peak=equity;max_dd=Decimal(0)
     for row in rows:
         entry=Decimal(row["entry_price"]);stop=Decimal(row["initial_stop_loss"] or row["entry_price"])
         risk=abs(entry-stop)*int(row["quantity"])
@@ -57,7 +59,8 @@ def current_strategy_health(*, minimum_trades=50):
       "closed_strategy_trades":n,"entry_rejection_events":rejects,
       "accepted_strategy_entries":accepted,"rejection_rate":str(rejection_rate),
       "closed_trade_timestamp_errors":timestamp_errors,
-      "account_equity_from_starting_capital":str(equity),
+      "account_equity_from_starting_capital":str(equity) if starting_capital is not None else None,
+      "paper_capital_configured":starting_capital is not None,
       "max_observed_drawdown_pct":str(max_dd),
       "diagnostic_limitations":[x for x in (("Closed-trade timestamps are invalid or missing" if timestamp_errors else None),
         "No persisted regime attribution","No observed execution slippage series",
