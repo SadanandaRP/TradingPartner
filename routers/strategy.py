@@ -210,7 +210,11 @@ def _research_market_regime(index5, index15, vix_value, vix_intraday_fresh,
                             index_context_ready, index_context_issue=None):
     """Classify regime only from fresh intraday context; otherwise retain research-only state."""
     if breadth_observations > 0 and index_context_ready and vix_intraday_fresh:
-        return market_regime(index5, index15, vix_value, breadth_up, breadth_down, breadth_observations)
+        result = market_regime(index5, index15, vix_value, breadth_up, breadth_down, breadth_observations)
+        if not result.get("entries_allowed"):
+            reason = result.get("reason") or "MARKET_REGIME_CLASSIFICATION_BLOCKED"
+            result.setdefault("classification_reasons", [reason])
+        return result
     unavailable=[]
     if not index_context_ready:
         unavailable.append(index_context_issue or "NIFTY_INTRADAY_CONTEXT_NOT_FRESH")
