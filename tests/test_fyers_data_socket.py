@@ -802,3 +802,50 @@ def test_completed_candle_is_not_rewritten_for_unchanged_market_values(monkeypat
     assert stream.handle_message({**message, "exch_feed_time": stamp + 62,
                                   "ltp": 25001.0}) is True
     assert len(writes) == initial_writes
+
+
+def test_failed_or_partial_candle_persistence_is_retried(monkeypatch):
+    stamp = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 65)
+    calls = []
+    def fail_ack(symbol, rows):
+        calls.append((symbol, rows))
+        return 0 if len(calls) == 1 else len(rows)
+    monkeypatch.setattr(stream, "save_completed_candles", fail_ack)
+    with stream._LOCK:
+        stream._quotes.pop("NSE:NIFTY50-INDEX", None)
+        for minutes in (1, 5, 15):
+            stream._candles.pop(("NSE:NIFTY50-INDEX", minutes), None)
+        stream._last_observation_timestamp.pop("NSE:NIFTY50-INDEX", None)
+        stream._state.update(connected=True, recovery_required=False)
+    stream._persisted_candle_fingerprints.clear()
+    message = {"type": "if", "symbol": "NSE:NIFTY50-INDEX",
+               "ltp": 25000.0, "exch_feed_time": stamp + 1}
+    assert stream.handle_message(message) is True
+    assert len(calls) == 1
+    # Same candle content: the failed write must still be retried.
+    assert stream.handle_message(message) is True
+    assert len(calls) == 2
+    assert stream.snapshot()["socket_diagnostics"]["persistence_errors"] >= 1
+
+
+def test_candle_fingerprint_includes_tick_count(monkeypatch):
+    stamp = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 65)
+    writes = []
+    monkeypatch.setattr(stream, "save_completed_candles",
+        lambda symbol, rows: writes.append((symbol, rows)) or len(rows))
+    with stream._LOCK:
+        stream._quotes.pop("NSE:NIFTY50-INDEX", None)
+        for minutes in (1, 5, 15):
+            stream._candles.pop(("NSE:NIFTY50-INDEX", minutes), None)
+        stream._last_observation_timestamp.pop("NSE:NIFTY50-INDEX", None)
+        stream._state.update(connected=True, recovery_required=False)
+    stream._persisted_candle_fingerprints.clear()
+    message = {"type": "if", "symbol": "NSE:NIFTY50-INDEX",
+               "ltp": 25000.0, "exch_feed_time": stamp + 1}
+    assert stream.handle_message(message) is True
+    before = sum(len(rows) for _, rows in writes)
+    assert stream.handle_message({**message, "exch_feed_time": stamp + 2}) is True
+    after = sum(len(rows) for _, rows in writes)
+    assert after > before
