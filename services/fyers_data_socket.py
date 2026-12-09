@@ -41,6 +41,14 @@ _candle_trace = {
     "rejections_by_reason": {}, "bars_created": 0, "last_event_at": None,
     "symbols": {},
 }
+# Bounded transport/callback diagnostics. Provider payloads are never retained.
+_socket_diagnostics = {
+    "raw_messages_received": 0, "callback_errors": 0,
+    "callback_duration_ms_last": None, "callback_duration_ms_max": 0.0,
+    "reconnect_count": 0, "last_disconnect_at": None,
+    "last_connect_at": None, "last_reconnect_duration_seconds": None,
+    "subscription_requests": {}, "subscription_acknowledgement": "NOT_EXPOSED_BY_SDK_CALLBACK",
+}
 def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
     now = time.time()
     with _LOCK:
@@ -59,6 +67,7 @@ def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
         row.update({
             "last_event": event, "last_reason": reason,
             "last_event_at": now, "last_exchange_timestamp": stamp,
+            **({"last_message_type": message_type} if message_type else {}),
         })
         row["accepted_ticks"] = int(row.get("accepted_ticks", 0)) + (event == "accepted")
         row["rejected_ticks"] = int(row.get("rejected_ticks", 0)) + (event == "rejected")
@@ -616,6 +625,10 @@ def snapshot():
                 "candle_trace": trace,
                 "quote_seen": bool(quote),
                 "quote_received_at": quote.get("received_at") if quote else None,
+                "exchange_feed_time": quote.get("exchange_feed_time") if quote else None,
+                "observation_timestamp": quote.get("observation_timestamp") if quote else None,
+                "timestamp_source": quote.get("timestamp_source") if quote else None,
+                "last_message_type": trace.get("last_message_type"),
                 "quote_age_seconds": round(received_age, 1) if received_age is not None else None,
                 "last_trade_age_seconds": round(trade_age, 1) if trade_age is not None else None,
                 "quote_fresh": bool(received_age is not None and 0 <= received_age <= 15),
@@ -636,6 +649,10 @@ def snapshot():
                 bar["timestamp"] + 300 <= now for bar in _candles.get((symbol, 5), {}).values())),
             "local_15m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
                 bar["timestamp"] + 900 <= now for bar in _candles.get((symbol, 15), {}).values())),
+            "socket_diagnostics": {
+                **dict(_socket_diagnostics),
+                "subscription_requests": dict(_socket_diagnostics["subscription_requests"]),
+            },
             "candle_diagnostics": {
                 "messages_by_type": dict(_candle_trace["messages_by_type"]),
                 "accepted_ticks": _candle_trace["accepted_ticks"],
@@ -688,7 +705,9 @@ def _recover_history_after_connect():
             status="CONNECTED",
             connected=True,
             recovery_required=False,
-            reconnect_gap_detected=False,
+            # A transport reconnect does not reconstruct ticks/candles missed
+            # during the outage. Keep the data-gap flag until integrity is
+            # independently revalidated; never silently mark the gap repaired.
             last_error=None,
             socket_recovery_completed_at=datetime.now(timezone.utc).isoformat(),
         )
@@ -701,10 +720,24 @@ def _recover_history_after_connect():
         _logger.exception("Automatic fresh data-feed quality check could not start.")
 
 def _on_message(message):
+    started = time.perf_counter()
+    with _LOCK:
+        _socket_diagnostics["raw_messages_received"] += 1
+    failed = False
     try:
         handle_message(message)
     except Exception:
-        _logger.error("FYERS Data Socket message normalization failed.")
+        failed = True
+        _logger.exception("FYERS Data Socket message normalization failed.")
+    finally:
+        elapsed_ms = max(0.0, (time.perf_counter() - started) * 1000.0)
+        with _LOCK:
+            if failed:
+                _socket_diagnostics["callback_errors"] += 1
+            _socket_diagnostics["callback_duration_ms_last"] = round(elapsed_ms, 3)
+            _socket_diagnostics["callback_duration_ms_max"] = round(
+                max(float(_socket_diagnostics.get("callback_duration_ms_max") or 0.0), elapsed_ms), 3
+            )
 
 
 def _on_error(message):
@@ -714,6 +747,9 @@ def _on_error(message):
     _logger.warning("FYERS Data Socket reported an error (%s).", type(message).__name__)
     with _LOCK:
         if not _stopping.is_set():
+            if _state.get("connected") and not _socket_diagnostics.get("last_disconnect_at"):
+                _socket_diagnostics["reconnect_count"] += 1
+            _socket_diagnostics["last_disconnect_at"] = time.time()
             _state.update(status="DEGRADED", connected=False, recovery_required=True,
                           reconnect_gap_detected=True, last_error=type(message).__name__)
 
@@ -723,6 +759,9 @@ def _on_close(message):
         if _stopping.is_set():
             _state.update(status="STOPPED", connected=False, recovery_required=False)
         else:
+            if _state.get("connected") and not _socket_diagnostics.get("last_disconnect_at"):
+                _socket_diagnostics["reconnect_count"] += 1
+            _socket_diagnostics["last_disconnect_at"] = time.time()
             _state.update(status="DISCONNECTED", connected=False, reconnect_gap_detected=True, recovery_required=True)
     _logger.warning("FYERS Data Socket closed.")
 
@@ -767,6 +806,17 @@ def start_fyers_data_socket():
             with _LOCK:
                 if _stopping.is_set():
                     return
+                connected_at = time.time()
+                disconnected_at = _socket_diagnostics.get("last_disconnect_at")
+                if disconnected_at is not None:
+                    _socket_diagnostics["last_reconnect_duration_seconds"] = round(
+                        max(0.0, connected_at - disconnected_at), 3
+                    )
+                _socket_diagnostics["last_connect_at"] = connected_at
+                _socket_diagnostics["last_disconnect_at"] = None
+                _socket_diagnostics["subscription_requests"] = {
+                    "SymbolUpdate": len(_SYMBOLS), "DepthUpdate": len(WATCHLIST.values())
+                }
                 _state.update(status="BOOTSTRAPPING", connected=True, recovery_required=True,
                               last_error=None)
             socket.subscribe(symbols=list(_SYMBOLS), data_type="SymbolUpdate")
