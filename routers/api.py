@@ -816,7 +816,7 @@ def strategy_analytics():
             continue
         row = {
             "position_id": trade["position_id"], "symbol": trade["symbol"],
-            "side": trade["side"], "net_pnl": float(pnl),
+            "side": trade["side"], "net_pnl": float(pnl), "_net_pnl_decimal": pnl,
             "outcome": "WIN" if pnl > 0 else "LOSS" if pnl < 0 else "BREAKEVEN",
             "exit_reason": exit_event.get("reason", "UNKNOWN_OR_LEGACY"),
             "strategy_managed": bool(trade.get("strategy_managed")),
@@ -878,7 +878,7 @@ def strategy_analytics():
         for trade in strategy_trades:
             group = groups[str(trade.get(key) or "UNKNOWN")]
             group["trades"] += 1
-            group["net_pnl"] += Decimal(str(trade["net_pnl"]))
+            group["net_pnl"] += trade["_net_pnl_decimal"]
             group[trade["outcome"].lower()] += 1
         result = []
         for name, group in sorted(groups.items()):
@@ -893,14 +893,18 @@ def strategy_analytics():
 
     winners = [trade for trade in strategy_trades if trade["outcome"] == "WIN"]
     losers = [trade for trade in strategy_trades if trade["outcome"] == "LOSS"]
-    gross_wins = sum((Decimal(str(trade["net_pnl"])) for trade in winners), Decimal("0"))
-    gross_losses = abs(sum((Decimal(str(trade["net_pnl"])) for trade in losers), Decimal("0")))
-    net_total = sum((Decimal(str(trade["net_pnl"])) for trade in strategy_trades), Decimal("0"))
+    gross_wins = sum((trade["_net_pnl_decimal"] for trade in winners), Decimal("0"))
+    gross_losses = abs(sum((trade["_net_pnl_decimal"] for trade in losers), Decimal("0")))
+    net_total = sum((trade["_net_pnl_decimal"] for trade in strategy_trades), Decimal("0"))
     expectancy = net_total / len(strategy_trades) if strategy_trades else None
     profit_factor = (
         rounded(gross_wins / gross_losses, "0.001") if gross_losses
         else "INF" if gross_wins > 0 else None
     )
+    strategy_output = [{key: value for key, value in trade.items() if key != "_net_pnl_decimal"}
+                       for trade in strategy_trades]
+    excluded_output = [{key: value for key, value in trade.items() if key != "_net_pnl_decimal"}
+                       for trade in excluded_trades]
     return {
         "trade_count": len(strategy_trades), "audit_trade_count": len(enriched),
         "excluded_trade_count": len(excluded_trades),
@@ -918,7 +922,7 @@ def strategy_analytics():
         },
         "modules": module_rows, "by_symbol": group_stats("symbol"),
         "by_direction": group_stats("side"), "by_exit_reason": group_stats("exit_reason"),
-        "trades": strategy_trades[-100:], "excluded_trades": excluded_trades[-100:],
+        "trades": strategy_output[-100:], "excluded_trades": excluded_output[-100:],
         "scan_decisions": decisions[-100:],
         "interpretation": (
             "Strategy metrics include only strategy-managed trades with persisted module-score "
