@@ -71,7 +71,7 @@ def _build_position_quote_map(active):
             continue
 
         if quote:
-            mapping[original] = {
+            candidate = {
                 "symbol": display_symbol(symbol), "fyers_symbol": symbol,
                 "source": "FYERS_DATA_SOCKET",
                 "bid": quote.get("bid"), "ask": quote.get("ask"),
@@ -82,7 +82,19 @@ def _build_position_quote_map(active):
                 "received_at": quote.get("received_at"),
                 "quote_valid": True,
             }
-            continue
+            from services.market_data import validate_executable_exit_quote
+            check = validate_executable_exit_quote(
+                candidate, symbol=original, side=position["side"],
+                quantity=int(position["quantity"]), require_depth=False,
+                max_age_seconds=15,
+            )
+            if check["valid"]:
+                mapping[original] = candidate
+                continue
+        # An incomplete/invalid socket L1 quote is not sufficient to monitor
+        # a position. Try the read-only REST quote + depth path instead.
+        fallback.append(position)
+        continue
         fallback.append(position)
 
     if fallback:
