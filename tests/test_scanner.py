@@ -245,3 +245,43 @@ def test_research_liquidity_score_uses_precomputed_turnover_without_changing_wei
 
     # ₹5 crore turnover earns 100 points; a 0.04% spread earns 50.
     assert _research_liquidity_score("50000000", "0.04") == 85
+
+
+def test_trailing_session_integrity_reports_exact_rejected_session_counts_and_reasons():
+    from datetime import date, datetime, timedelta
+    from zoneinfo import ZoneInfo
+    ist = ZoneInfo("Asia/Kolkata")
+    sessions = [(date(2026, 11, 1) + timedelta(days=i)).isoformat() for i in range(20)]
+    counts = {day: 75 for day in sessions}
+    counts[sessions[4]] = 68
+    stamps = {}
+    for day in sessions:
+        start = datetime.fromisoformat(day).replace(hour=9, minute=15, tzinfo=ist)
+        stamps[day] = [int((start + timedelta(minutes=5 * i)).timestamp()) for i in range(75)]
+    stamps[sessions[4]][-1] = stamps[sessions[4]][-2]
+
+    result = validate_trailing_20_sessions(
+        sessions=sessions, bars_by_symbol={"ABC": counts},
+        timestamps_by_symbol={"ABC": stamps}, expected_sessions=sessions,
+    )
+
+    assert result["valid"] is False
+    assert result["expected_session_count"] == 20
+    assert result["observed_session_count"] == 20
+    assert result["session_bar_counts"]["ABC"][sessions[4]] == 68
+    assert result["rejected_symbols"]["ABC"] == [sessions[4]]
+    assert result["rejected_session_reasons"]["ABC"][sessions[4]] == "BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH"
+
+
+def test_trailing_session_integrity_reports_insufficient_bars_without_timestamps():
+    sessions = [f"D{i:02d}" for i in range(20)]
+    counts = {day: 75 for day in sessions}
+    counts[sessions[7]] = 71
+
+    result = validate_trailing_20_sessions(
+        sessions=sessions, bars_by_symbol={"ABC": counts}, expected_sessions=sessions,
+    )
+
+    assert result["valid"] is False
+    assert result["session_bar_counts"]["ABC"][sessions[7]] == 71
+    assert result["rejected_session_reasons"]["ABC"][sessions[7]] == "INSUFFICIENT_SESSION_BARS"
