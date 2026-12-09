@@ -407,7 +407,10 @@ def test_stale_socket_refresh_preserves_cached_current_session_opening_prefix(mo
             [(9, 15), (9, 20), (9, 40)]] == [
                 "100", "101", "103"
             ]
-    assert stamp(9, 35) not in by_time
+    # The 09:35 candle is valid historical data because the newer 09:40
+    # candle is fresh. Keep the complete provider sequence for session-prefix
+    # calculations; freshness is decided from the latest completed candle.
+    assert by_time[stamp(9, 35)]["close"] == "102"
 
 
 
