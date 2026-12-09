@@ -523,15 +523,7 @@ function renderScanner(s){
   diagnostic.classList.toggle('is-scanning',status==='SCANNING');
  }
  renderScanProgress(s?.scan_progress||null);
- const validation=s?.last_scan_validation||null;
- const validationCycle=validation?.scan_cycle_id;
- const activeCycle=s?.current_scan_cycle_id||s?.last_scan_cycle_id;
- const validationMatches=!!validation&&!!validationCycle&&!!activeCycle
-  &&validationCycle===activeCycle
-  &&String(validation.scan_started_at||'')===String(s?.scan_started_at||'');
- renderScanValidation(validationMatches?validation:{status:s?.current_scan_cycle_id?'RUNNING':'NOT_AVAILABLE',
-  checks_performed:0,failure_count:0,failure_samples:[],
-  method:'Validation belongs to another scan cycle; stale results suppressed.'});
+ renderScanValidation(s?.last_scan_validation||null);
  renderRegimeDiagnostics(s?.last_market_regime_details||null);
  renderScanResult({status:s?.last_status||'AWAITING SCAN',
   signals:Array.isArray(s?.last_signals)?s.last_signals:[],
