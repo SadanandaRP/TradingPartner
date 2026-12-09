@@ -509,6 +509,39 @@ def test_socket_trace_distinguishes_forming_from_completed_local_bars(monkeypatc
     assert state["candle_diagnostics"]["bars_created"] == 3
 
 
+def test_depth_messages_do_not_overwrite_candle_pipeline_trace(monkeypatch):
+    stamp = int(datetime(2026, 12, 8, 12, 0, 10, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 2)
+    with stream._LOCK:
+        stream._quotes.clear()
+        stream._candles.clear()
+        stream._last_day_volume.clear()
+        stream._last_volume_date.clear()
+        stream._last_volume_timestamp.clear()
+        stream._last_trade_timestamp.clear()
+        stream._depth_quotes.clear()
+        stream._candle_trace.update(
+            messages_by_type={}, accepted_ticks=0, rejected_ticks=0,
+            rejections_by_reason={}, bars_created=0, last_event_at=None, symbols={}
+        )
+        stream._state.update(connected=True, recovery_required=False)
+    assert stream.handle_message({
+        "type": "sf", "symbol": "NSE:RELIANCE-EQ", "ltp": 100,
+        "last_traded_time": stamp, "vol_traded_today": 1000,
+    }) is True
+    assert stream.handle_message({
+        "type": "dp", "symbol": "NSE:RELIANCE-EQ",
+        "bid_price1": 99.9, "ask_price1": 100.1,
+        "bid_size1": 10, "ask_size1": 12,
+    }) is True
+    trace = stream.snapshot()["symbol_health"]["NSE:RELIANCE-EQ"]["candle_trace"]
+    assert trace["last_event"] == "accepted"
+    assert trace["accepted_ticks"] == 1
+    assert trace["rejected_ticks"] == 0
+
+
+
+
 def test_scanner_15m_snapshot_reuses_data_feed_current_session_bars(monkeypatch):
     from datetime import timedelta
     from services import strategy_engine
