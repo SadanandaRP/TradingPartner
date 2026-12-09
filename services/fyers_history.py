@@ -261,6 +261,32 @@ def _capture_history_sample(symbol, resolution, candles, *, source, requested_da
         return
 
 
+def _provider_session_prefix_is_complete(rows, local_date, minutes):
+    """Check that provider candles cover the session opening through their latest bar.
+
+    A fresh latest candle alone is insufficient for same-time RVOL: the complete
+    09:15 session prefix must also be present. This validates only broker rows;
+    it never fills or synthesizes missing intervals.
+    """
+    if not rows:
+        return False
+    try:
+        ordered = sorted(rows, key=lambda row: int(row["timestamp"]))
+        stamps = [int(row["timestamp"]) for row in ordered]
+        first_local = datetime.fromtimestamp(
+            stamps[0], ZoneInfo("Asia/Kolkata")
+        )
+        if first_local.date() != local_date or (first_local.hour, first_local.minute) != (9, 15):
+            return False
+        interval_seconds = int(minutes) * 60
+        return all(
+            current - previous == interval_seconds
+            for previous, current in zip(stamps, stamps[1:])
+        )
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None):
     """Return session history with validated local stream bars preferred for today.
 
@@ -366,6 +392,9 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     if provider_session:
         latest_provider = max(provider_session, key=lambda row: row["timestamp"])
         provider_age = moment.timestamp() - (latest_provider["timestamp"] + minutes * 60)
+    provider_prefix_complete = _provider_session_prefix_is_complete(
+        provider_session, local_date, minutes
+    )
 
     local_fresh = local_age is not None and 0 <= local_age <= max_age
     provider_fresh = provider_age is not None and 0 <= provider_age <= max_age
@@ -382,7 +411,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     # tail. Refresh a small two-day provider window only when the local stream
     # cannot supply a fresh completed candle. This avoids stale 8-hour cache
     # rows without adding REST calls for symbols with healthy socket candles.
-    if age is None or age < 0 or age > max_age:
+    if age is None or age < 0 or age > max_age or not provider_prefix_complete:
         tail_wait = budget_wait_seconds
         if wait_deadline_monotonic is not None:
             tail_wait = min(
@@ -423,7 +452,9 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             merged = historical + list(session_by_timestamp.values())
             merged.sort(key=lambda row: row["timestamp"])
             unique = {row["timestamp"]: row for row in merged}
-            return sorted(unique.values(), key=lambda row: row["timestamp"])
+            cached_history = sorted(unique.values(), key=lambda row: row["timestamp"])
+            # Continue through the normal socket-overlay path. Returning here
+            # would discard fresh local bars when the provider prefix needed repair.
 
     if not session_bars or age is None or age < 0 or age > max_age:
         return cached_history
