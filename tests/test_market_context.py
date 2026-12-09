@@ -66,10 +66,11 @@ def test_high_volatility_regime_exposes_specific_block_reasons():
 
 
 def test_atr_high_volatility_reason_is_explicit_when_vix_is_below_limit(monkeypatch):
-    # The ATR percentile is calculated from the supplied 5m history; keep VIX
-    # below its threshold so the test isolates the ATR blocker.
-    index5, index15, _, adv, dec = _inputs(vix="15", adv=20, dec=5)
-    result = market_regime(index5, index15, "15", adv, dec)
-    if result["regime"] == "HIGH_VOLATILITY":
-        assert "ATR_PERCENTILE_AT_OR_ABOVE_92" in result["classification_reasons"]
-        assert result["block_reasons"] == result["classification_reasons"]
+    from decimal import Decimal
+    import services.market_context as context
+
+    monkeypatch.setattr(context, "atr", lambda *_: [Decimal("1")] * 59 + [Decimal("10")])
+    result = market_regime(*_inputs(vix="15", adv=20, dec=5))
+    assert result["regime"] == "HIGH_VOLATILITY"
+    assert result["classification_reasons"] == ["ATR_PERCENTILE_AT_OR_ABOVE_92"]
+    assert result["block_reasons"] == result["classification_reasons"]
