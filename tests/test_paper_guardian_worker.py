@@ -13,7 +13,7 @@ def test_guardian_prefers_fresh_websocket_quote_without_rest_calls(monkeypatch):
     })
     monkeypatch.setattr(market_data, "fetch_live_quotes", lambda symbols: (_ for _ in ()).throw(AssertionError("REST quote should not be used")))
     monkeypatch.setattr(market_data, "fetch_live_depth", lambda symbol: (_ for _ in ()).throw(AssertionError("depth should not be polled during routine monitoring")))
-    result = _build_position_quote_map([{"symbol": symbol}])
+    result = _build_position_quote_map([{"symbol": symbol, "side": "LONG", "quantity": 1}])
     assert symbol in result
     assert result[symbol]["source"] == "FYERS_DATA_SOCKET"
     assert result[symbol]["quote_valid"] is True
