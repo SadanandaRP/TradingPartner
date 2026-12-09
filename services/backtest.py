@@ -5,7 +5,7 @@ from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds
 from services.strategy_engine import dec,target_stop_r
-from services.paper_risk_config import (STARTING_CAPITAL, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_STOP_DISTANCE_PCT)
+from services.paper_risk_config import (get_starting_capital, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_STOP_DISTANCE_PCT)
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
 
@@ -18,11 +18,16 @@ def _round_trip_cost(entry, exit_price, qty, side, fixed=Decimal("0"), slippage=
     charge = calculate_equity_intraday_charges(entry_price=entry, exit_price=exit_price, quantity=int(qty), side=side)
     return Decimal(charge["total_charges"]) + fixed + slippage * Decimal(qty), charge
 
-def simulate_trades(candles_by_symbol,signals,*,starting_equity=str(STARTING_CAPITAL),
+def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     risk_pct=str(RISK_PER_TRADE_PCT), max_slots=MAX_OPEN_POSITIONS,
                     max_daily_losses=MAX_DAILY_LOSSES,
                     daily_loss_limit_pct=str(DAILY_LOSS_LIMIT_PCT),fixed_cost="0",
                     slippage_per_share="0", entry_windows=None):
+    if starting_equity is None:
+        configured_capital = get_starting_capital()
+        if configured_capital is None:
+            raise RuntimeError("Paper capital is not configured. Set PAPER_STARTING_CAPITAL before running a replay.")
+        starting_equity = str(configured_capital)
     equity=dec(starting_equity);risk_fraction=dec(risk_pct)/100
     fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
     daily_loss_fraction=dec(daily_loss_limit_pct)/100
