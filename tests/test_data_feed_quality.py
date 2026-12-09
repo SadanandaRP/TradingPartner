@@ -419,7 +419,7 @@ def test_feed_diagnostics_identify_each_degraded_component():
     assert diag["entry_authorized"] is False
 
 
-def test_reconnect_gap_is_cleared_only_after_successful_transport_recovery(monkeypatch):
+def test_reconnect_gap_remains_visible_after_transport_recovery(monkeypatch):
     from services import fyers_data_socket as stream
     monkeypatch.setattr(stream, "_recovery_cancel",
         type("RecoveryFlag", (), {"is_set": lambda self: False})())
@@ -435,7 +435,9 @@ def test_reconnect_gap_is_cleared_only_after_successful_transport_recovery(monke
     with stream._LOCK:
         assert stream._state["connected"] is True
         assert stream._state["recovery_required"] is False
-        assert stream._state["reconnect_gap_detected"] is False
+        # Socket transport is back, but the missing tick/candle interval has
+        # not been reconstructed or validated; keep the data-gap gate active.
+        assert stream._state["reconnect_gap_detected"] is True
         assert stream._state["status"] == "CONNECTED"
 
 
