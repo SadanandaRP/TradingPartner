@@ -19,7 +19,25 @@ def is_strategy_analytics_trade(trade):
     return bool(trade.get("strategy_managed")) and bool(trade.get("module_scores")) and not is_test_or_demo_trade(trade)
 
 
-def summarize_trades(trades):
+def _persisted_starting_capital(db):
+    """Initialize paper-account capital once; later .env edits cannot reset it."""
+    row = db.execute(
+        "SELECT value FROM app_state WHERE key='paper_account_starting_capital'"
+    ).fetchone()
+    if row:
+        return Decimal(str(row["value"]))
+    configured = get_starting_capital()
+    if configured is None:
+        return None
+    value = format(configured, "f")
+    db.execute(
+        "INSERT INTO app_state(key,value) VALUES('paper_account_starting_capital',?)",
+        (value,),
+    )
+    return configured
+
+
+def summarize_trades(trades, starting_capital=None):
     """Summarize the real paper account; explicitly named test/demo rows stay audit-only."""
     all_trades = list(trades)
     account_trades = [t for t in all_trades if not is_test_or_demo_trade(t)]
@@ -38,7 +56,8 @@ def summarize_trades(trades):
         except (TypeError,ValueError,KeyError):
             unknown_cost_rows+=1
     win_rate = (Decimal(winning_trades) / Decimal(len(closed)) * 100) if closed else Decimal("0")
-    starting_capital = get_starting_capital()
+    if starting_capital is None:
+        starting_capital = get_starting_capital()
     return {
         "starting_capital": str(starting_capital) if starting_capital is not None else None,
         "balance": str(starting_capital + net_pnl) if starting_capital is not None else None,
@@ -65,5 +84,16 @@ def summarize_trades(trades):
 
 def paper_performance():
     with connect() as db:
-        rows = db.execute("SELECT symbol, status, net_pnl, costs_json FROM positions ORDER BY opened_at").fetchall()
-    return summarize_trades([dict(row) for row in rows])
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            starting_capital = _persisted_starting_capital(db)
+            rows = db.execute(
+                "SELECT symbol, status, net_pnl, costs_json FROM positions ORDER BY opened_at"
+            ).fetchall()
+            db.execute("COMMIT")
+        except Exception:
+            db.execute("ROLLBACK")
+            raise
+    return summarize_trades(
+        [dict(row) for row in rows], starting_capital=starting_capital
+    )
