@@ -353,11 +353,10 @@ def test_automatic_fresh_check_is_evaluated_by_quality_endpoint(monkeypatch):
         row["quote_fresh"] = True
         row["quote_age_seconds"] = 0.0
     monkeypatch.setattr(fyers_data_socket, "snapshot", lambda: fresh)
-    monkeypatch.setattr(api, "rest_usage_snapshot", lambda: {})
     result = api.data_feed_quality()
     assert result["fresh_check_status"] == "VALID"
     assert result["fresh_check_quotes"] == 2
-    assert result["scanner_startup_status"] == "WAITING_FOR_DATA_QUALITY" or result["scanner_startup_status"] == "READY"
+    assert result["scanner_startup_status"] in {"WAITING_FOR_DATA_QUALITY", "READY"}
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
     api._DATA_FEED_CHECK = None
