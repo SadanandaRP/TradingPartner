@@ -603,3 +603,25 @@ def test_scanner_15m_snapshot_rejects_equity_candles_without_valid_volume_baseli
     }
     monkeypatch.setattr(stream, "candle_snapshot", lambda *a, **k: [partial])
     assert stream.strategy_15m_snapshot("NSE:RELIANCE-EQ", [], now=now) == []
+
+
+def test_scanner_15m_snapshot_uses_provider_5m_fallback_when_socket_bucket_missing(monkeypatch):
+    from datetime import timedelta
+
+    now = datetime(2026, 12, 8, 12, 20, tzinfo=IST)
+    start = now.replace(hour=12, minute=0)
+    provider_rows = [
+        {"timestamp": int((start + timedelta(minutes=5 * i)).timestamp()),
+         "open": str(100 + i), "high": str(102 + i), "low": str(99 + i),
+         "close": str(101 + i), "volume": "500"}
+        for i in range(3)
+    ]
+    monkeypatch.setattr(stream, "candle_snapshot", lambda *a, **k: [])
+    result = stream.strategy_15m_snapshot("NSE:RELIANCE-EQ", provider_rows, now=now)
+
+    assert len(result) == 1
+    assert result[0]["timestamp"] == int(start.timestamp())
+    assert result[0]["open"] == "100"
+    assert result[0]["close"] == "103"
+    assert result[0]["volume"] == 1500
+
