@@ -18,6 +18,8 @@ from services.local_candle_store import load_session_candles, save_completed_can
 _logger = logging.getLogger("tradingpartner.fyers_socket")
 _IST = ZoneInfo("Asia/Kolkata")
 _INDEX_SYMBOLS = ("NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX")
+_INDEX_MAX_FEED_AGE_SECONDS = 60
+_INDEX_FUTURE_TOLERANCE_SECONDS = 2
 _SYMBOLS = tuple(WATCHLIST.values()) + _INDEX_SYMBOLS
 _LOCK = threading.RLock()
 _socket = None
@@ -32,6 +34,7 @@ _last_day_volume: dict[str, int] = {}
 _last_volume_date: dict[str, str] = {}
 _last_volume_timestamp: dict[str, int] = {}
 _last_trade_timestamp: dict[str, int] = {}
+_last_observation_timestamp: dict[str, int] = {}
 # Bounded, payload-free diagnostics for the tick -> candle pipeline.
 _candle_trace = {
     "messages_by_type": {}, "accepted_ticks": 0, "rejected_ticks": 0,
@@ -257,9 +260,26 @@ def handle_message(message):
     received_at = time.time()
     if is_index:
         traded_at = None
-        exchange_feed_time = _epoch(message.get("exch_feed_time"))
-        observation_at = exchange_feed_time or int(received_at)
-        timestamp_source = "EXCHANGE_FEED_TIME" if exchange_feed_time else "SOCKET_RECEIVE_TIME"
+        raw_feed_time = message.get("exch_feed_time")
+        exchange_feed_time = _epoch(raw_feed_time)
+        if raw_feed_time is not None and exchange_feed_time is None:
+            _trace_candle(symbol, "rejected", "INVALID_INDEX_EXCHANGE_FEED_TIME")
+            return False
+        if exchange_feed_time is not None:
+            feed_age = received_at - exchange_feed_time
+            if feed_age < -_INDEX_FUTURE_TOLERANCE_SECONDS:
+                _trace_candle(symbol, "rejected", "FUTURE_INDEX_EXCHANGE_FEED_TIME", stamp=exchange_feed_time)
+                return False
+            if feed_age > _INDEX_MAX_FEED_AGE_SECONDS:
+                _trace_candle(symbol, "rejected", "STALE_INDEX_EXCHANGE_FEED_TIME", stamp=exchange_feed_time)
+                return False
+            observation_at = exchange_feed_time
+            timestamp_source = "EXCHANGE_FEED_TIME"
+        else:
+            # Some FYERS index updates omit exch_feed_time. Receipt time is an
+            # explicit fallback, not a fabricated exchange timestamp.
+            observation_at = int(received_at)
+            timestamp_source = "SOCKET_RECEIVE_TIME"
         volume = last_qty = 0
     else:
         traded_at = _epoch(message.get("last_traded_time"))
@@ -293,6 +313,12 @@ def handle_message(message):
         if traded_at is not None and previous_trade is not None and traded_at < previous_trade:
             _trace_candle(symbol, "rejected", "OUT_OF_ORDER_EXCHANGE_TRADE", stamp=traded_at)
             return False
+        if is_index:
+            previous_observation = _last_observation_timestamp.get(symbol)
+            if previous_observation is not None and observation_at < previous_observation:
+                _trace_candle(symbol, "rejected", "OUT_OF_ORDER_INDEX_OBSERVATION", stamp=observation_at)
+                return False
+            _last_observation_timestamp[symbol] = observation_at
         if traded_at is not None:
             _last_trade_timestamp[symbol] = traded_at
         _quotes[symbol] = quote
@@ -799,6 +825,7 @@ def stop_fyers_data_socket():
             _last_volume_date.clear()
             _last_volume_timestamp.clear()
             _last_trade_timestamp.clear()
+            _last_observation_timestamp.clear()
             _state.update(status="STOPPED", connected=False, symbols_seen=0,
                           reconnect_gap_detected=False, recovery_required=False)
         else:
