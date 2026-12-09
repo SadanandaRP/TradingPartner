@@ -360,7 +360,8 @@ def _run():
                 detail="Historical validation stopped; no execution was attempted.")
 
 
-def start():
+def _start_now():
+    """Start only when the deferred-research scheduler has granted the safe window."""
     global _THREAD
     with _LOCK:
         if _STATE["status"] in {"QUEUED", "RUNNING"}:
@@ -371,4 +372,10 @@ def start():
                       result=None, entry_authorized=False, live_orders_enabled=False)
         _THREAD = threading.Thread(target=_run, name="HistoricalValidation", daemon=True)
         _THREAD.start()
-        return {"status": "QUEUED", "message": "Historical validation queued."}
+        return {"status": "QUEUED", "message": "Historical validation started in the post-market research window."}
+
+
+def start():
+    """Queue historical validation; it never consumes live-session resources."""
+    from services.deferred_research_scheduler import request
+    return request("historical_validation")
