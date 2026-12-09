@@ -315,6 +315,24 @@ def _record_candidate_evaluation_error(symbol, exc, validation_counts,
         + type(exc).__name__ + ": " + str(exc)[:140]
     )
 
+def _apply_breadth_coverage_blocker(regime, breadth_observations, requested_count):
+    """Keep all machine-readable regime blocker fields synchronized."""
+    reasons = list(regime.get("classification_reasons") or [])
+    reason = (
+        f"INSUFFICIENT_LIVE_BREADTH_COVERAGE:"
+        f"{breadth_observations}/{requested_count}_REQUIRED_20"
+    )
+    if reason not in reasons:
+        reasons.append(reason)
+    regime.update({
+        "observed_regime": regime.get("regime"),
+        "regime": "ABNORMAL_MARKET",
+        "entries_allowed": False,
+        "classification_reasons": reasons,
+        "block_reasons": list(reasons),
+    })
+    return regime
+
 def _validated_scan_symbols(symbols: str) -> list[str]:
     """Validate against the actual configured universe, including its full default set."""
     requested=list(dict.fromkeys(x.strip().upper() for x in symbols.split(",") if x.strip()))
@@ -533,13 +551,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     regime.setdefault("classification_reasons", [])
     regime["block_reasons"] = list(regime.get("classification_reasons") or [])
     if coverage_degraded:
-        regime["observed_regime"]=regime.get("regime")
-        regime["regime"]="ABNORMAL_MARKET"
-        regime["entries_allowed"]=False
-        regime["classification_reasons"]=list(regime.get("classification_reasons") or [])
-        regime["classification_reasons"].append(
-            f"INSUFFICIENT_LIVE_BREADTH_COVERAGE:{breadth_observations}/{len(requested)}_REQUIRED_20")
-        regime["block_reasons"] = list(regime["classification_reasons"])
+        _apply_breadth_coverage_blocker(regime, breadth_observations, len(requested))
     # Only a newly completed candle advances hysteresis. Replaying historical
     # bars with current breadth/VIX would introduce look-ahead into confirmation.
     if current_session_15m and not coverage_degraded:
