@@ -625,3 +625,67 @@ def test_snapshot_reports_only_complete_same_session_5m_derived_15m_buckets(monk
         stream._history_candles.pop(key, None)
         stream._candles.pop((symbol, 15), None)
         stream._quotes.clear()
+
+
+@pytest.mark.parametrize("feed_time,reason", [
+    (None, None),
+    ("invalid", "INVALID_INDEX_EXCHANGE_FEED_TIME"),
+])
+def test_index_feed_timestamp_validation_rejects_malformed_value(monkeypatch, feed_time, reason):
+    now = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    with stream._LOCK:
+        stream._quotes.pop("NSE:NIFTY50-INDEX", None)
+        stream._candles.pop(("NSE:NIFTY50-INDEX", 5), None)
+        stream._last_observation_timestamp.pop("NSE:NIFTY50-INDEX", None)
+        stream._state.update(connected=True, recovery_required=False)
+    message = {"type": "if", "symbol": "NSE:NIFTY50-INDEX", "ltp": 25000}
+    if feed_time is not None:
+        message["exch_feed_time"] = feed_time
+    accepted = stream.handle_message(message)
+    if reason is None:
+        assert accepted is True
+        assert stream.quote_snapshot("NSE:NIFTY50-INDEX")["timestamp_source"] == "SOCKET_RECEIVE_TIME"
+    else:
+        assert accepted is False
+        assert stream.quote_snapshot("NSE:NIFTY50-INDEX") is None
+        assert stream.snapshot()["candle_diagnostics"]["rejections_by_reason"][reason] == 1
+
+
+@pytest.mark.parametrize("offset,reason", [
+    (-10, "FUTURE_INDEX_EXCHANGE_FEED_TIME"),
+    (-61, "STALE_INDEX_EXCHANGE_FEED_TIME"),
+])
+def test_index_feed_rejects_future_and_stale_exchange_timestamps(monkeypatch, offset, reason):
+    now = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    with stream._LOCK:
+        stream._quotes.pop("NSE:NIFTY50-INDEX", None)
+        stream._last_observation_timestamp.pop("NSE:NIFTY50-INDEX", None)
+        stream._state.update(connected=True, recovery_required=False)
+    assert stream.handle_message({
+        "type": "if", "symbol": "NSE:NIFTY50-INDEX", "ltp": 25000,
+        "exch_feed_time": now + offset,
+    }) is False
+    assert stream.quote_snapshot("NSE:NIFTY50-INDEX") is None
+    assert stream.snapshot()["candle_diagnostics"]["rejections_by_reason"][reason] == 1
+
+
+def test_index_feed_rejects_out_of_order_exchange_observations(monkeypatch):
+    now = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    with stream._LOCK:
+        stream._quotes.pop("NSE:NIFTY50-INDEX", None)
+        stream._candles.pop(("NSE:NIFTY50-INDEX", 5), None)
+        stream._last_observation_timestamp.pop("NSE:NIFTY50-INDEX", None)
+        stream._state.update(connected=True, recovery_required=False)
+    assert stream.handle_message({
+        "type": "if", "symbol": "NSE:NIFTY50-INDEX", "ltp": 25000,
+        "exch_feed_time": now,
+    }) is True
+    assert stream.handle_message({
+        "type": "if", "symbol": "NSE:NIFTY50-INDEX", "ltp": 24900,
+        "exch_feed_time": now - 1,
+    }) is False
+    assert stream.quote_snapshot("NSE:NIFTY50-INDEX")["ltp"] == 25000
+    assert stream.snapshot()["candle_diagnostics"]["rejections_by_reason"]["OUT_OF_ORDER_INDEX_OBSERVATION"] == 1
