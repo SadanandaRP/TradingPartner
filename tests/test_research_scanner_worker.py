@@ -137,3 +137,17 @@ def test_symbol_scan_timing_context_records_elapsed_time_even_when_stage_exits_e
 
     assert "RELIANCE" in timings
     assert timings["RELIANCE"]["candidate_evaluation"] >= 0
+
+
+
+def test_scan_cycle_association_requires_matching_id_and_utc_start_timestamp():
+    from services.research_scanner_worker import _scan_cycle_matches
+
+    result = {
+        "scan_cycle_id": "cycle-new",
+        "scan_started_at": "2026-12-09T04:40:00+00:00",
+    }
+    assert _scan_cycle_matches(result, "cycle-new", "2026-12-09T04:40:00+00:00")
+    assert not _scan_cycle_matches(result, "cycle-old", "2026-12-09T04:40:00+00:00")
+    assert not _scan_cycle_matches(result, "cycle-new", "2026-12-09T04:35:00+00:00")
+    assert not _scan_cycle_matches({}, "cycle-new", "2026-12-09T04:40:00+00:00")
