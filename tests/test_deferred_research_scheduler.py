@@ -62,3 +62,47 @@ def test_missed_trade_audit_entrypoint_only_queues(monkeypatch):
     result = audit.start_audit()
     assert calls == ["missed_trade_audit"]
     assert result["status"] == "QUEUED_UNTIL_MARKET_CLOSE"
+
+
+def test_deferred_requests_are_persisted_and_deduplicated(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import core.database as database
+    from core.database import initialize_database
+
+    monkeypatch.setattr(
+        database, "settings",
+        SimpleNamespace(database_path=str(tmp_path / "deferred-queue.db")),
+    )
+    initialize_database()
+    monkeypatch.setattr(scheduler, "_active_job", lambda: None)
+    monkeypatch.setattr(scheduler, "_publish_queued_state", lambda job: None)
+
+    first = scheduler.request("historical_validation")
+    second = scheduler.request("historical_validation")
+
+    snapshot = scheduler.queue_snapshot()
+    assert first["status"] == "QUEUED_UNTIL_MARKET_CLOSE"
+    assert second["status"] == "QUEUED_UNTIL_MARKET_CLOSE"
+    assert len(snapshot["queued_jobs"]) == 1
+    assert snapshot["queued_jobs"][0]["job"] == "historical_validation"
+    assert snapshot["queued_jobs"][0]["status"] == "QUEUED_UNTIL_MARKET_CLOSE"
+    assert snapshot["entry_authorized"] is False
+    assert snapshot["live_orders_enabled"] is False
+
+
+def test_deferred_scheduler_rejects_unsupported_job_names():
+    import pytest
+
+    with pytest.raises(ValueError, match="UNSUPPORTED_RESEARCH_JOB"):
+        scheduler.request("paper_entry")
+
+
+def test_deferred_job_is_not_terminal_while_queued_or_running(monkeypatch):
+    from services import historical_validation_worker as worker
+
+    monkeypatch.setattr(worker, "snapshot", lambda: {"status": "QUEUED_UNTIL_MARKET_CLOSE"})
+    assert scheduler._job_terminal("historical_validation") is False
+    monkeypatch.setattr(worker, "snapshot", lambda: {"status": "RUNNING"})
+    assert scheduler._job_terminal("historical_validation") is False
+    monkeypatch.setattr(worker, "snapshot", lambda: {"status": "COMPLETE"})
+    assert scheduler._job_terminal("historical_validation") is True
