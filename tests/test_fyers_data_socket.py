@@ -776,7 +776,7 @@ def test_completed_candle_persistence_runs_outside_socket_lock(monkeypatch):
 
 def test_completed_candle_is_not_rewritten_for_unchanged_market_values(monkeypatch):
     stamp = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
-    monkeypatch.setattr(stream.time, "time", lambda: stamp + 65)
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 61)
     writes = []
     monkeypatch.setattr(stream, "save_completed_candles",
         lambda symbol, rows: writes.append((symbol, rows)))
