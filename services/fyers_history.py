@@ -163,18 +163,23 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         if wait_seconds is None:
             wait_seconds = 65.0 if resolution == "D" else 1.5
         _wait_for_depth_rate_slot(max_wait_seconds=wait_seconds)
-        from services.fyers_rest_telemetry import record_request
-        record_request("history")
+        from services.fyers_rest_telemetry import record_request, record_outcome
+        request_event_id = record_request("history")
         try:response=client.history(payload)
         except Exception as exc:
+            record_outcome(request_event_id, "RATE_LIMITED" if any(x in str(exc).lower() for x in ("429", "-360", "rate limit", "too many")) else "ERROR")
             record_fyers_rate_limit({"message": str(exc)})
             raise MarketDataUnavailable("FYERS historical candle request failed.") from exc
         if not isinstance(response,dict) or response.get("s")!="ok":
+            code = response.get("code") if isinstance(response, dict) else None
+            record_outcome(request_event_id, "RATE_LIMITED" if code in (-360, -429, 429) else "FAILED")
             record_fyers_rate_limit(response)
             raise MarketDataUnavailable("FYERS returned no successful historical candle response.")
         raw_candles=response.get("candles")
         if not isinstance(raw_candles,list):
+            record_outcome(request_event_id, "ERROR")
             raise MarketDataUnavailable("FYERS historical response has no candle list.")
+        record_outcome(request_event_id, "SUCCESS")
         candles_by_timestamp={}
         duplicate_rows_collapsed=0
         interval_seconds={"5":300,"15":900,"D":None}[resolution]
