@@ -313,3 +313,51 @@ def test_scanner_startup_status_blocks_degraded_live_or_scanner_feed_even_after_
         assert result["scanner_startup_status"] == "WAITING_FOR_DATA_QUALITY"
         assert result["scanner_startup_entry_authorized"] is False
         assert result["live_orders_enabled"] is False
+
+
+
+def test_automatic_fresh_check_starts_only_after_socket_connect(monkeypatch):
+    from services import fyers_data_socket
+
+    api._DATA_FEED_CHECK = None
+    disconnected = _socket_state(connected=False, status="CONNECTING")
+    monkeypatch.setattr(fyers_data_socket, "snapshot", lambda: disconnected)
+    waiting = api.start_automatic_data_feed_quality_check()
+    assert waiting["status"] == "WAITING_FOR_SOCKET"
+    assert api._DATA_FEED_CHECK is None
+
+    connected = _socket_state(connected=True, status="BOOTSTRAPPING")
+    monkeypatch.setattr(fyers_data_socket, "snapshot", lambda: connected)
+    started = api.start_automatic_data_feed_quality_check()
+    assert started["status"] == "RUNNING"
+    assert started["socket_restarted"] is False
+    assert started["rest_requests_made"] == 0
+    assert api._DATA_FEED_CHECK["baseline_messages_received"] == 125
+    assert api._DATA_FEED_CHECK["started_at"] is not None
+    api._DATA_FEED_CHECK = None
+
+
+def test_automatic_fresh_check_is_evaluated_by_quality_endpoint(monkeypatch):
+    from services import fyers_data_socket
+
+    api._DATA_FEED_CHECK = None
+    connected = _socket_state(connected=True, status="CONNECTED")
+    api._start_data_feed_quality_check(
+        connected, now_epoch=1000,
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
+    )
+    fresh = _socket_state(connected=True, status="CONNECTED",
+                          last_message_at=1003.0, messages_received=126)
+    for row in fresh["symbol_health"].values():
+        row["quote_received_at"] = 1003.0
+        row["quote_fresh"] = True
+        row["quote_age_seconds"] = 0.0
+    monkeypatch.setattr(fyers_data_socket, "snapshot", lambda: fresh)
+    monkeypatch.setattr(api, "rest_usage_snapshot", lambda: {})
+    result = api.data_feed_quality()
+    assert result["fresh_check_status"] == "VALID"
+    assert result["fresh_check_quotes"] == 2
+    assert result["scanner_startup_status"] == "WAITING_FOR_DATA_QUALITY" or result["scanner_startup_status"] == "READY"
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+    api._DATA_FEED_CHECK = None
