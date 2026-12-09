@@ -745,3 +745,30 @@ def test_socket_disconnect_is_counted_once_and_reconnect_gap_survives_transport_
     assert snapshot["recovery_required"] is False
     assert snapshot["reconnect_gap_detected"] is True
     assert snapshot["socket_diagnostics"]["reconnect_count"] == 1
+
+
+
+def test_completed_candle_persistence_runs_outside_socket_lock(monkeypatch):
+    now = int(datetime(2026, 12, 9, 12, 1, 10, tzinfo=IST).timestamp())
+    stamp = now - 15
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    persisted = []
+
+    def assert_lock_released(symbol, rows):
+        assert not stream._LOCK._is_owned()
+        persisted.append((symbol, rows))
+
+    monkeypatch.setattr(stream, "save_completed_candles", assert_lock_released)
+    with stream._LOCK:
+        stream._quotes.pop("NSE:NIFTY50-INDEX", None)
+        stream._candles.pop(("NSE:NIFTY50-INDEX", 1), None)
+        stream._last_observation_timestamp.pop("NSE:NIFTY50-INDEX", None)
+        stream._state.update(connected=True, recovery_required=False,
+                             reconnect_gap_detected=False)
+    assert stream.handle_message({
+        "type": "if", "symbol": "NSE:NIFTY50-INDEX", "ltp": 25000,
+        "exch_feed_time": stamp,
+    }) is True
+    assert persisted
+    assert persisted[0][0] == "NSE:NIFTY50-INDEX"
+    assert any(minutes == 1 for minutes, _ in persisted[0][1])
