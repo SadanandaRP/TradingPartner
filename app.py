@@ -22,17 +22,6 @@ DASHBOARD_FILE = STATIC_DIR / "index.html"
 
 initialize_database()
 
-app = FastAPI(
-    title="TradingPartner v21.9",
-    version="21.9.0",
-    description=(
-        "Local-first paper-only trading governance dashboard "
-        "with optional read-only FYERS market data."
-    ),
-    lifespan=lifespan,
-)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Start background services once and stop them with a bounded shutdown."""
@@ -99,6 +88,17 @@ def _run_shutdown_task(callback, name, logger):
         callback()
     except Exception:
         logger.exception("Background service shutdown failed: %s", name)
+
+
+app = FastAPI(
+    title="TradingPartner v21.9",
+    version="21.9.0",
+    description=(
+        "Local-first paper-only trading governance dashboard "
+        "with optional read-only FYERS market data."
+    ),
+    lifespan=lifespan,
+)
 
 
 app.include_router(router, prefix="/api")
