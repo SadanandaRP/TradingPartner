@@ -18,7 +18,7 @@ def test_no_page_contains_a_manual_refresh_or_reload_button():
     pages = re.findall(r'<section class="page-view[^"]*" id="page-[^"]+">(.*?)</section>', html, re.S)
     assert len(pages) == 11
     for page in pages:
-        buttons = re.findall(r'<button\\b[^>]*>.*?</button>', page, re.S | re.I)
+        buttons = re.findall(r'<button\b[^>]*>.*?</button>', page, re.S | re.I)
         assert not any(re.search(r"refresh|reload", button, re.I) for button in buttons)
 
 
