@@ -55,6 +55,8 @@ def test_closed_market_uses_last_session_regime_but_never_authorizes_entries(mon
     assert result["regime"]["entries_allowed"] is False
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
+    assert result["regime"]["breadth"]["symbols_with_data"] == len(market_intelligence.WATCHLIST)
+    assert result["regime"]["breadth"]["unchanged_or_missing"] == 0
 
 
 def test_missing_opening_index_bars_keeps_regime_research_only(monkeypatch):
