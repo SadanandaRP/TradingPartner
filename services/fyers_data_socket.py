@@ -450,14 +450,18 @@ def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
     historical_15m = aggregate_15m(historical) if historical else []
     is_index = symbol in _INDEX_SYMBOLS
 
-    def acceptable(row):
+    def acceptable(row, *, provider_history=False):
         try:
             if epoch_ist_date(row["timestamp"]) != session_date:
                 return False
             if row.get("complete") is False or row.get("volume_integrity_invalidated") is True:
                 return False
-            if not is_index and row.get("volume_baseline_valid") is False:
-                return False
+            if not is_index:
+                if provider_history:
+                    if row.get("volume") is None or float(row["volume"]) < 0:
+                        return False
+                elif row.get("volume_baseline_valid") is not True:
+                    return False
             return True
         except (KeyError, TypeError, ValueError, OverflowError):
             return False
@@ -470,7 +474,7 @@ def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
     # buckets, not a way to override an observed socket bar.
     provider_current_5m = [
         row for row in history_rows
-        if acceptable({**row, "timestamp": row.get("timestamp")})
+        if acceptable(row, provider_history=True)
         and row.get("timestamp") is not None
         and epoch_ist_date(row["timestamp"]) == session_date
         and row.get("timestamp") + 300 <= observed_at.timestamp()
