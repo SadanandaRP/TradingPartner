@@ -741,3 +741,21 @@ def test_worker_loop_finalizes_session_evidence_after_market_close(monkeypatch):
     assert finalized[0][0][0] == "2026-12-09"
     assert finalized[0][1]["exchange_session_verified"] is True
     assert state["last_status"] == "WAITING_FOR_MARKET_SESSION"
+
+
+
+def test_scanner_slot_cannot_be_released_by_a_non_owner_thread():
+    import threading
+    from services import research_scanner_worker as worker
+
+    assert worker.acquire_scan_slot() is True
+    released = []
+    thread = threading.Thread(target=lambda: released.append(worker.release_scan_slot()))
+    thread.start()
+    thread.join(timeout=2)
+
+    assert released == [False]
+    assert worker.acquire_scan_slot() is False
+    assert worker.release_scan_slot() is True
+    assert worker.acquire_scan_slot() is True
+    assert worker.release_scan_slot() is True
