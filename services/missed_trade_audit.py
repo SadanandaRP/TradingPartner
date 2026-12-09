@@ -461,13 +461,31 @@ def _run_job(job_id, symbols):
             _JOB["journal_persisted"] = False
 
 
-def start_audit():
+def _set_deferred(queued_at=None):
+    with _LOCK:
+        if _JOB.get("status") in {"RUNNING", "QUEUED"}:
+            return
+        _JOB.update({"status": "QUEUED_UNTIL_MARKET_CLOSE",
+                     "queued_at": queued_at or datetime.now(IST).isoformat(),
+                     "started_at": None, "completed_at": None,
+                     "entry_authorized": False, "live_orders_enabled": False})
+
+
+def _mark_start_error(message):
+    with _LOCK:
+        _JOB.update({"status": "ERROR", "completed_at": datetime.now(IST).isoformat(),
+                     "failures": [{"symbol": "SCHEDULER", "reason": str(message)[:240]}],
+                     "entry_authorized": False, "live_orders_enabled": False})
+
+
+def _start_audit_now():
     with _LOCK:
         if _JOB.get("status") in {"RUNNING", "QUEUED"}:
             return snapshot()
         job_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         _JOB.update({"status": "QUEUED", "job_id": job_id, "started_at": datetime.now(IST).isoformat(),
-                     "completed_at": None, "symbols_total": len(WATCHLIST), "symbols_done": 0,
+                     "queued_at": _JOB.get("queued_at"), "completed_at": None,
+                     "symbols_total": len(WATCHLIST), "symbols_done": 0,
                      "results": [], "potential_setups": [], "failures": [],
                      "scanner_reconciliation": {"status": "PENDING", "scan_cycles_found": 0,
                          "summary_only_cycles": 0, "records_found": 0, "patterns_compared": 0,
@@ -477,3 +495,9 @@ def start_audit():
                     name="missed-trade-audit", daemon=True)
     thread.start()
     return snapshot()
+
+
+def start_audit():
+    """Persist a request; the scheduler starts history retrieval after market close."""
+    from services.deferred_research_scheduler import request
+    return request("missed_trade_audit")
