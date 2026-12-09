@@ -64,6 +64,10 @@ def request(job):
     if job not in _ALLOWED:
         raise ValueError("UNSUPPORTED_RESEARCH_JOB")
     with _LOCK:
+        if _active_job() == job:
+            return {"status": "RUNNING", "job": job,
+                    "message": "This research job is already active; no duplicate was queued.",
+                    "entry_authorized": False, "live_orders_enabled": False}
         items = _read_queue()
         existing = next((item for item in items if item.get("job") == job), None)
         if not existing:
