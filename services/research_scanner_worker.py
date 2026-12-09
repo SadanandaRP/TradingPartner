@@ -26,10 +26,6 @@ _state = {
     "last_missed_trade_protection": {"status": "NOT_RUN", "eligible_signal_count": 0, "paper_entry_confirmed": 0, "blocked_by_final_entry_gate": 0, "execution_unconfirmed": 0, "execution_gap_rate_pct": None, "live_orders_enabled": False},
     "last_paper_rejection_reasons": [],
     "last_scan_cycle_id": None,
-    "current_scan_cycle_id": None,
-    "scan_started_at": None,
-    "scan_completed_at": None,
-    "last_scan_validation_cycle_id": None,
     "last_scan_duration_seconds": None,
     "last_symbol_scan_timings": {},
     "last_scan_signal_count": 0,
@@ -158,13 +154,6 @@ def _set(**values):
         _state.update(values)
 
 
-def _scan_cycle_matches(result: dict, expected_cycle_id: str, expected_started_at: str) -> bool:
-    """Require both cycle ID and UTC start timestamp to match before associating diagnostics."""
-    return bool(isinstance(result, dict)
-        and result.get("scan_cycle_id") == expected_cycle_id
-        and result.get("scan_started_at") == expected_started_at)
-
-
 def _run_scan():
     global _last_scan_completed_epoch
     from routers.strategy import run_paper_strategy
@@ -183,31 +172,8 @@ def _run_scan():
     update_scan_progress("RUNNING", "Initializing strategy pipeline; stage updates will identify the active market-data and ranking step.")
     with _lock:
         _state["scan_progress"]["started_at"] = cycle_started_at
-        _state.update({
-            "current_scan_cycle_id": cycle_id,
-            "scan_started_at": cycle_started_at,
-            "scan_completed_at": None,
-            "last_scan_validation_cycle_id": cycle_id,
-            "last_scan_validation": {"status": "RUNNING", "checks_performed": 0,
-                "scan_cycle_id": cycle_id, "scan_started_at": cycle_started_at,
-                "scan_completed_at": None},
-            "last_signals": [], "last_scan_coverage": {},
-            "last_symbol_scan_timings": {}, "last_scan_duration_seconds": None,
-            "last_scan_signal_count": 0, "last_watchlist_only_count": 0,
-            "last_market_regime": None, "last_market_regime_details": {},
-            "last_fyers_rest_budget": {}, "last_scan_at": None,
-            "last_universe_ranked": 0, "last_universe_requested": 0,
-            "last_status": "SCANNING", "last_reason": "Current scan is running; prior-cycle results are hidden.",
-        })
-    execution = run_paper_strategy(",".join(WATCHLIST.keys()),
-        scan_cycle_id=cycle_id, scan_started_at=cycle_started_at)
+    execution = run_paper_strategy(",".join(WATCHLIST.keys()))
     result = execution.get("scan") or {}
-    result_cycle_id = result.get("scan_cycle_id")
-    if not _scan_cycle_matches(result, cycle_id, cycle_started_at):
-        _logger.error("Scan-cycle association mismatch worker=%s result=%s", cycle_id, result_cycle_id)
-        result = {**result, "scan_validation": {"status": "CYCLE_ASSOCIATION_MISMATCH",
-            "checks_performed": 0, "scan_cycle_id": result_cycle_id,
-            "expected_scan_cycle_id": cycle_id}}
     try:
         from services.fyers_data_socket import snapshot as socket_snapshot
         feed_snapshot = socket_snapshot()
@@ -307,20 +273,13 @@ def _run_scan():
         reason = "Ranked stock setups are shown for research; the market-regime or confirmation gate blocks paper entries."
     duration = round(max(0.0, time.monotonic() - started), 3)
     _last_scan_completed_epoch = time.time()
-    completed_at = datetime.now(timezone.utc).isoformat()
-    scan_validation = dict(result.get("scan_validation") or {"status": "NOT_AVAILABLE", "checks_performed": 0})
-    scan_validation.update({"scan_cycle_id": result_cycle_id,
-        "expected_scan_cycle_id": cycle_id,
-        "scan_started_at": result.get("scan_started_at"), "scan_completed_at": completed_at})
     _set(last_scan_at=now.isoformat(), last_scan_cycle_id=cycle_id,
-        current_scan_cycle_id=None, scan_started_at=cycle_started_at, scan_completed_at=completed_at,
-        last_scan_validation_cycle_id=scan_validation.get("scan_cycle_id"),
         last_scan_duration_seconds=duration, last_symbol_scan_timings=result.get("symbol_scan_timings") or {}, last_scan_signal_count=len(signals),
         last_watchlist_only_count=len(watchlist_only),
         last_scan_audit_status=audit_status,
         last_market_data_audit_status=feed_audit.get("status", "DEGRADED"),
         last_market_data_audit=feed_audit,
-        last_scan_validation=scan_validation,
+        last_scan_validation=result.get("scan_validation") or {"status": "NOT_AVAILABLE", "checks_performed": 0},
         last_scan_coverage=scan_coverage,
         last_scan_cadence_audit=cadence_audit,
         last_fyers_rest_budget=rest_budget,
