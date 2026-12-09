@@ -345,14 +345,14 @@ function renderPremarket(p){
 function renderAnalytics(a){
  state.analytics=a||{};const o=a?.outcomes||{},wins=Number(o.wins)||0,losses=Number(o.losses)||0,be=Number(o.breakeven)||0,total=wins+losses+be;
  set('analytics-trades',first(a,['trade_count'],0));set('analytics-pnl',money(a.realized_net_pnl));$('analytics-pnl').className='metric-value '+cls(a.realized_net_pnl);
- set('analytics-pf',a.profit_factor===null?'—':a.profit_factor==='INF'?'∞':compact(a.profit_factor));set('analytics-expectancy',money(a.expectancy_per_trade));
+ set('analytics-pf',a.profit_factor===null?'—':a.profit_factor==='INF'?'∞':compact(a.profit_factor));set('analytics-expectancy',a.expectancy_per_trade===null||a.expectancy_per_trade===undefined?'—':money(a.expectancy_per_trade));
  if(total){const w=wins/total*100,l=losses/total*100,b=be/total*100;$('outcome-visual').innerHTML='<div class="donut" style="background:conic-gradient(#53c99a 0 '+w+'%,#e47c86 '+w+'% '+(w+l)+'%,#657c94 '+(w+l)+'% 100%)"><div class="donut-center"><b>'+total+'</b><small>TRADES</small></div></div>';$('outcome-legend').innerHTML='<span class="legend-item"><i style="background:#53c99a"></i>Wins '+wins+'</span><span class="legend-item"><i style="background:#e47c86"></i>Losses '+losses+'</span><span class="legend-item"><i style="background:#657c94"></i>Breakeven '+be+'</span>'}else{$('outcome-visual').innerHTML='<div class="empty-state">No attributed outcomes yet.</div>';$('outcome-legend').innerHTML=''}
  $('module-table').innerHTML=(a?.modules||[]).map(m=>'<tr><td>'+esc(m.module)+'</td><td>'+esc(m.samples)+'</td><td>'+esc(pct(m.win_rate))+'</td><td>'+esc(compact(m.average_score))+'</td></tr>').join('')||'<tr><td colspan="4" class="empty-cell">No module attribution data.</td></tr>';
  $('analytics-trades-table').innerHTML=(a?.trades||[]).slice().reverse().map(t=>'<tr><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.outcome)+'</td><td class="'+cls(t.net_pnl)+'">'+esc(money(t.net_pnl))+'</td><td>'+esc(t.exit_reason)+'</td><td>'+esc(t.trade_class)+'</td></tr>').join('')||'<tr><td colspan="6" class="empty-cell">No attributed strategy trades.</td></tr>';
 }
 function renderExcursionAnalytics(v){
  const fmtR=x=>x===null||x===undefined?'—':Number(x).toFixed(2)+'R';
- set('excursion-sample-count',(v?.measured_closed_trade_count??0)+' measured');
+ set('excursion-sample-count',(v?.measured_closed_trade_count??0)+' measured / '+(v?.closed_trade_count??0)+' closed');
  set('excursion-mfe',fmtR(v?.average_mfe_r));set('excursion-mae',fmtR(v?.average_mae_r));
  set('excursion-realised',fmtR(v?.average_realised_r));set('excursion-giveback',fmtR(v?.average_profit_given_back_r));
  const buckets=v?.time_in_r_buckets_seconds||{};
@@ -362,7 +362,7 @@ function renderExcursionAnalytics(v){
  const rows=(v?.trades||[]).slice().reverse();
  $('excursion-trades-table').innerHTML=rows.map(t=>{
   const time=Object.entries(t.time_in_r_buckets||{}).map(([k,s])=>(labels[k]||k)+' '+Math.round(Number(s)/60)+'m').join(' · ')||'—';
-  return '<tr><td>'+esc(t.symbol)+'</td><td>'+esc(t.status)+'</td><td>'+esc(fmtR(t.mfe_r))+'</td><td>'+esc(fmtR(t.mae_r))+'</td><td>'+esc(fmtR(t.realised_r))+'</td><td>'+esc(fmtR(t.profit_given_back_r))+'</td><td>'+esc(time)+'</td></tr>';
+  return '<tr><td>'+esc(t.symbol)+'</td><td>'+esc(t.status)+(t.measured?'':' · UNMEASURED')+'</td><td>'+esc(fmtR(t.mfe_r))+'</td><td>'+esc(fmtR(t.mae_r))+'</td><td>'+esc(fmtR(t.realised_r))+'</td><td>'+esc(fmtR(t.profit_given_back_r))+'</td><td>'+esc(time)+'</td></tr>';
  }).join('')||'<tr><td colspan="7" class="empty-cell">No excursion samples yet.</td></tr>';
 }
 function renderSystem(h,f,s){
