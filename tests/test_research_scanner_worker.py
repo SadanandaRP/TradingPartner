@@ -232,7 +232,8 @@ def test_market_data_readiness_blocks_disconnected_fyers(monkeypatch):
 
     result = _check_market_data_readiness()
     assert result["status"] == "WAITING_FOR_FYERS"
-    assert result["entry_authorized"] is not True
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
 
 
 def test_market_data_readiness_blocks_socket_recovery(monkeypatch):
@@ -244,6 +245,8 @@ def test_market_data_readiness_blocks_socket_recovery(monkeypatch):
 
     result = _check_market_data_readiness()
     assert result["status"] == "WAITING_FOR_SOCKET"
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
 
 
 def test_market_data_readiness_blocks_unhealthy_data_quality(monkeypatch):
