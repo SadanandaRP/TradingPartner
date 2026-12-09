@@ -54,3 +54,17 @@ def test_storage_failure_is_reported_not_silently_presented_as_zero(monkeypatch)
     usage = telemetry.snapshot()
     assert usage["storage_status"] == "UNAVAILABLE"
     assert "not authoritative" in usage["note"]
+
+
+def test_rest_telemetry_updates_exact_request_outcome_and_counts_rate_limits(monkeypatch, tmp_path):
+    _isolated_db(monkeypatch, tmp_path)
+    success_id = telemetry.record_request("quotes")
+    limited_id = telemetry.record_request("history")
+    telemetry.record_outcome(success_id, "SUCCESS")
+    telemetry.record_outcome(limited_id, "RATE_LIMITED")
+    usage = telemetry.snapshot()
+    assert usage["rest_requests"] == 2
+    assert usage["successful_requests"] == 1
+    assert usage["failed_requests"] == 1
+    assert usage["rate_limit_responses"] == 1
+    assert usage["retry_requests"] == 0
