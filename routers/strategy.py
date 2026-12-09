@@ -24,7 +24,7 @@ from recovery.kill_switch import entries_blocked
 from services.scan_validation import (validate_candles, verify_indicators,
     validate_setup_decision, verify_decision_replay)
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
-from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MINIMUM_REWARD_RISK, STARTING_CAPITAL
+from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MINIMUM_REWARD_RISK, get_starting_capital
 
 router=APIRouter()
 
@@ -868,31 +868,39 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
                         "target_price":result.get("target_price"),"one_r":result.get("one_r"),
                         "runway_r":result.get("runway_r"),"setup_diagnostics":result.get("setup_diagnostics",{})}
-                # Estimate net economics before promoting a setup to a scanner signal.
+                # Estimate net economics only when the operator has configured paper capital.
                 if result.get("status") in {"SIGNAL", "WATCHLIST_ONLY"} and all(
                         result.get(k) is not None for k in ("entry_reference", "stop_loss", "target_price")):
-                    estimate = size_quantity_for_risk(
-                        equity=STARTING_CAPITAL, entry_price=result["entry_reference"],
-                        stop_price=result["stop_loss"], side=result["side"],
-                        risk_pct=RISK_PER_TRADE_PCT, available_funds=STARTING_CAPITAL,
-                        spread_pct=ctx["research_quote"]["spread_pct"], entry_price_is_executable=False)
-                    if estimate["quantity"] > 0:
-                        economics = round_trip_net_reward_risk(
-                            entry_price=result["entry_reference"], stop_price=result["stop_loss"],
-                            target_price=result["target_price"], quantity=estimate["quantity"], side=result["side"],
+                    starting_capital = get_starting_capital()
+                    if starting_capital is None:
+                        result = {"symbol": symbol, "side": result.get("side"), "status": "WATCHLIST_ONLY",
+                            "reason": "PAPER_CAPITAL_NOT_CONFIGURED",
+                            "execution_blockers": ["PAPER_CAPITAL_NOT_CONFIGURED"],
+                            "score": result.get("score"), "module_scores": result.get("module_scores", {}),
+                            "trigger_bar_timestamp": result.get("trigger_bar_timestamp")}
+                    else:
+                        estimate = size_quantity_for_risk(
+                            equity=starting_capital, entry_price=result["entry_reference"],
+                            stop_price=result["stop_loss"], side=result["side"],
+                            risk_pct=RISK_PER_TRADE_PCT, available_funds=starting_capital,
                             spread_pct=ctx["research_quote"]["spread_pct"], entry_price_is_executable=False)
-                        result["cost_economics"] = {**economics, "estimated_quantity":estimate["quantity"],
-                            "sizing_risk_budget_rupees":estimate["risk_budget_rupees"],
-                            "estimated_stop_risk_rupees":estimate["estimated_stop_risk_rupees"],
-                            "entry_price_basis":"COMPLETED_5M_CANDLE_CLOSE", "slippage_included":False}
-                        if result.get("status") == "SIGNAL" and Decimal(economics["net_reward_risk"]) < MINIMUM_REWARD_RISK:
-                            result = {"symbol":symbol, "side":result["side"], "status":"REJECTED",
-                                "reason":"NET_REWARD_RISK_BELOW_PHASE_1_MINIMUM",
-                                "cost_economics":result["cost_economics"], "score":result.get("score"),
-                                "trigger_bar_timestamp":result.get("trigger_bar_timestamp")}
-                    elif result.get("status") == "SIGNAL":
-                        result = {"symbol":symbol, "side":result.get("side"), "status":"REJECTED",
-                            "reason":"COST_INCLUSIVE_RISK_SIZING_RETURNED_ZERO", "cost_economics":estimate}
+                        if estimate["quantity"] > 0:
+                            economics = round_trip_net_reward_risk(
+                                entry_price=result["entry_reference"], stop_price=result["stop_loss"],
+                                target_price=result["target_price"], quantity=estimate["quantity"], side=result["side"],
+                                spread_pct=ctx["research_quote"]["spread_pct"], entry_price_is_executable=False)
+                            result["cost_economics"] = {**economics, "estimated_quantity":estimate["quantity"],
+                                "sizing_risk_budget_rupees":estimate["risk_budget_rupees"],
+                                "estimated_stop_risk_rupees":estimate["estimated_stop_risk_rupees"],
+                                "entry_price_basis":"COMPLETED_5M_CANDLE_CLOSE", "slippage_included":False}
+                            if result.get("status") == "SIGNAL" and Decimal(economics["net_reward_risk"]) < MINIMUM_REWARD_RISK:
+                                result = {"symbol":symbol, "side":result["side"], "status":"REJECTED",
+                                    "reason":"NET_REWARD_RISK_BELOW_PHASE_1_MINIMUM",
+                                    "cost_economics":result["cost_economics"], "score":result.get("score"),
+                                    "trigger_bar_timestamp":result.get("trigger_bar_timestamp")}
+                        elif result.get("status") == "SIGNAL":
+                            result = {"symbol":symbol, "side":result.get("side"), "status":"REJECTED",
+                                "reason":"COST_INCLUSIVE_RISK_SIZING_RETURNED_ZERO", "cost_economics":estimate}
                 result.update({"scan_observed_bar_timestamp":m5[-1]["timestamp"] if m5 else None,
                   "research_spread_basis":ctx["research_quote"]["spread_basis"],
                   "execution_quote_ready":ctx["research_quote"]["execution_quote_ready"],
