@@ -691,6 +691,13 @@ def _recover_history_after_connect():
             last_error=None,
             socket_recovery_completed_at=datetime.now(timezone.utc).isoformat(),
         )
+    # Start the fresh observation only after recovery has cleared its
+    # transport gate; otherwise the check would latch DEGRADED immediately.
+    try:
+        from routers.api import start_automatic_data_feed_quality_check
+        start_automatic_data_feed_quality_check()
+    except Exception:
+        _logger.exception("Automatic fresh data-feed quality check could not start.")
 
 def _on_message(message):
     try:
@@ -767,14 +774,6 @@ def start_fyers_data_socket():
             # 28 symbol/index subscriptions stay within FYERS Standard's
             # 100-symbol stream allowance.
             socket.subscribe(symbols=list(WATCHLIST.values()), data_type="DepthUpdate")
-            # Begin the automatic post-connect observation window only after
-            # the authenticated socket is connected. This avoids consuming
-            # the 60-second freshness window while FYERS is still connecting.
-            try:
-                from routers.api import start_automatic_data_feed_quality_check
-                start_automatic_data_feed_quality_check()
-            except Exception:
-                _logger.exception("Automatic fresh data-feed quality check could not start.")
             threading.Thread(target=_recover_history_after_connect,
                 name="TradingPartnerFyersHistoryBackfill", daemon=True).start()
             socket.keep_running()
