@@ -158,6 +158,13 @@ def _set(**values):
         _state.update(values)
 
 
+def _scan_cycle_matches(result: dict, expected_cycle_id: str, expected_started_at: str) -> bool:
+    """Require both cycle ID and UTC start timestamp to match before associating diagnostics."""
+    return bool(isinstance(result, dict)
+        and result.get("scan_cycle_id") == expected_cycle_id
+        and result.get("scan_started_at") == expected_started_at)
+
+
 def _run_scan():
     global _last_scan_completed_epoch
     from routers.strategy import run_paper_strategy
@@ -192,7 +199,7 @@ def _run_scan():
         scan_cycle_id=cycle_id, scan_started_at=cycle_started_at)
     result = execution.get("scan") or {}
     result_cycle_id = result.get("scan_cycle_id")
-    if result_cycle_id != cycle_id:
+    if not _scan_cycle_matches(result, cycle_id, cycle_started_at):
         _logger.error("Scan-cycle association mismatch worker=%s result=%s", cycle_id, result_cycle_id)
         result = {**result, "scan_validation": {"status": "CYCLE_ASSOCIATION_MISMATCH",
             "checks_performed": 0, "scan_cycle_id": result_cycle_id,
