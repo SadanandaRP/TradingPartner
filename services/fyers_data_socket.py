@@ -583,6 +583,10 @@ def snapshot():
             received_age = (now - quote["received_at"]) if quote else None
             trade_stamp = quote.get("last_trade_timestamp") if quote else None
             trade_age = (now - trade_stamp) if isinstance(trade_stamp, (int, float)) and not isinstance(trade_stamp, bool) else None
+            depth = _depth_quotes.get(symbol)
+            depth_age = (now - depth["received_at"]) if depth else None
+            trace = dict(_candle_trace["symbols"].get(symbol) or {})
+            last_event_age = (now - trace["last_event_at"]) if isinstance(trace.get("last_event_at"), (int, float)) else None
             frames = {}
             for minutes in (1, 5, 15):
                 bars = sorted(_candles.get((symbol, minutes), {}).values(),
@@ -620,9 +624,13 @@ def snapshot():
                         "timestamp_source": history_latest.get("timestamp_source") if history_latest else None,
                     },
                 }
-            trace = dict(_candle_trace["symbols"].get(symbol) or {})
             symbol_health[symbol] = {
                 "candle_trace": trace,
+                "last_event_age_seconds": round(last_event_age, 1) if last_event_age is not None else None,
+                "depth_seen": bool(depth),
+                "depth_age_seconds": round(depth_age, 1) if depth_age is not None else None,
+                "depth_fresh": bool(depth_age is not None and 0 <= depth_age <= 30),
+                "depth_valid": bool(depth and depth.get("valid")),
                 "quote_seen": bool(quote),
                 "quote_received_at": quote.get("received_at") if quote else None,
                 "exchange_feed_time": quote.get("exchange_feed_time") if quote else None,
