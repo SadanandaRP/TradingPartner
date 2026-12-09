@@ -211,6 +211,22 @@ def next_dashboard_depth():
   },"next_check_seconds":_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS,
    "entry_authorized":False}
 
+def _nse_feed_session(now_epoch):
+ """Return NSE session context without invoking the NTP entry gate."""
+ try:
+  from services.market_session import market_session_status
+  moment=datetime.fromtimestamp(float(now_epoch),timezone.utc)
+  session=market_session_status(moment,clock_report={"status":"NOT_CHECKED"})
+  closed={"CLOSED_WEEKEND","CLOSED_EXCHANGE_HOLIDAY","CLOSED_PRE_SESSION","PRE_OPEN","CLOSED_POST_SESSION"}
+  return {"status":session.get("status","UNKNOWN"),"market_open":session.get("market_open") is True,
+          "is_closed":session.get("status") in closed,"reason":session.get("reason") or "NSE session status unavailable.",
+          "session_date":session.get("session_date"),"calendar_verified":bool(session.get("calendar_verified"))}
+ except Exception as exc:
+  return {"status":"UNKNOWN","market_open":False,"is_closed":False,
+          "reason":"NSE session status could not be verified: "+type(exc).__name__,
+          "session_date":None,"calendar_verified":False}
+
+
 def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=None):
  """Report transport, quote and scanner-ready feed health from socket cache only."""
  import time
@@ -218,6 +234,8 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
  from services.market_data import WATCHLIST
 
  now = time.time() if now_epoch is None else float(now_epoch)
+ market_session = _nse_feed_session(now)
+ market_closed = market_session.get("is_closed") is True
  symbols = socket_state.get("symbol_health") or {}
  expected = int(socket_state.get("symbols_expected") or len(symbols) or 0)
  scanner_symbols = list(expected_symbols) if expected_symbols is not None else (
@@ -242,6 +260,8 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
                           if (symbols.get(s) or {}).get("last_trade_fresh") is True)
  connected = bool(socket_state.get("connected"))
  recovery = bool(socket_state.get("recovery_required") or socket_state.get("reconnect_gap_detected"))
+ market_session = _nse_feed_session(now)
+ market_closed = market_session.get("is_closed") is True
  last_message = socket_state.get("last_message_at")
  try:
   if isinstance(last_message, (int, float)) and not isinstance(last_message, bool):
@@ -261,7 +281,10 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
  live_issues = []
  if not scanner_symbols:
   live_issues.append("no expected symbols configured")
- if not connected:
+ if market_closed:
+  status = "MARKET_CLOSED"
+  live_issues.append("NSE regular session is closed; live quote freshness is inactive by design")
+ elif not connected:
   status = "DISCONNECTED"
   live_issues.append("FYERS WebSocket is disconnected")
  elif recovery:
@@ -273,9 +296,10 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   if stale_live_quotes:
    live_issues.append(f"{len(stale_live_quotes)} expected symbols have stale/missing live quotes")
   status = "DEGRADED" if live_issues else "HEALTHY"
- reason = ("Live FYERS stream is healthy: transport, recent socket messages and expected-symbol quote freshness pass. "
-           "Trade activity and candle/scanner coverage are reported separately."
-           if status == "HEALTHY" else "Live feed check failed: " + "; ".join(live_issues) + ".")
+ reason = (market_session.get("reason") if market_closed else
+           ("Live FYERS stream is healthy: transport, recent socket messages and expected-symbol quote freshness pass. "
+            "Trade activity and candle/scanner coverage are reported separately."
+            if status == "HEALTHY" else "Live feed check failed: " + "; ".join(live_issues) + "."))
 
  scanner_issues = []
  if scanner_audit.get("stale_or_missing_quotes"):
@@ -286,8 +310,10 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   scanner_issues.append(f"{len(scanner_audit['symbols_missing_5m'])} symbols missing recent completed 5m candles")
  if scanner_audit.get("symbols_missing_15m"):
   scanner_issues.append(f"{len(scanner_audit['symbols_missing_15m'])} symbols missing recent completed 15m candles")
- scanner_reason = ("Scanner data requirements pass." if scanner_audit.get("status") == "VALID"
-                   else "Scanner readiness is not valid: " + (", ".join(scanner_issues) or "transport/recovery validation failed") + ".")
+ scanner_status = "MARKET_CLOSED" if market_closed else scanner_audit.get("status", "DEGRADED")
+ scanner_reason = (market_session.get("reason") if market_closed else
+                   ("Scanner data requirements pass." if scanner_audit.get("status") == "VALID"
+                    else "Scanner readiness is not valid: " + (", ".join(scanner_issues) or "transport/recovery validation failed") + "."))
  rows = []
  for symbol, item in sorted(symbols.items()):
   frames = item.get("candles") or {}
@@ -335,9 +361,30 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    "stale_or_missing_quotes": stale_live_quotes,
    "entry_authorized": False,
   },
-  "scanner_feed_status": scanner_audit.get("status", "DEGRADED"),
+  "market_session": market_session,
+  "scanner_feed_status": scanner_status,
   "scanner_feed_reason": scanner_reason,
   "scanner_feed_audit": scanner_audit,
+  "feed_diagnostics": {
+   "market_session": market_session,
+   "transport": {"status":socket_state.get("status") or "UNKNOWN","connected":connected,
+    "recovery_required":bool(socket_state.get("recovery_required")),
+    "reconnect_gap_detected":bool(socket_state.get("reconnect_gap_detected")),
+    "last_error":socket_state.get("last_error"),"last_message_age_seconds":last_message_age,
+    "message_fresh":message_fresh},
+   "live_quotes": {"expected":len(scanner_symbols),"fresh":len(scanner_symbols)-len(stale_live_quotes),
+    "stale_or_missing_symbols":stale_live_quotes,"max_age_seconds":15.0},
+   "last_trades": {"required":len(required_trade_symbols),
+    "fresh":len(required_trade_symbols)-len(scanner_audit.get("stale_or_missing_last_trades") or []),
+    "stale_or_missing_symbols":scanner_audit.get("stale_or_missing_last_trades") or [],
+    "max_age_seconds":15.0},
+   "candles": {"missing_5m_symbols":scanner_audit.get("symbols_missing_5m") or [],
+    "missing_15m_symbols":scanner_audit.get("symbols_missing_15m") or [],
+    "max_5m_age_seconds":360.0,"max_15m_age_seconds":1200.0},
+   "strategy_session_prefix": {"status":"CHECKED_BY_HISTORY_ADAPTER_ON_DEMAND",
+    "note":"The strategy history adapter independently validates the complete 09:15 session prefix before time-of-day RVOL. Missing intervals are never synthesized."},
+   "entry_authorized":False,"live_orders_enabled":False
+  },
   "scanner_expected_symbols": len(scanner_symbols),
   "scanner_fresh_quotes": scanner_audit.get("fresh_quotes", 0),
   "scanner_missing_5m_symbols": scanner_audit.get("symbols_missing_5m", []),
@@ -425,9 +472,6 @@ def _apply_fresh_data_feed_check(payload, socket_state, *, now_epoch=None):
    "fresh_check_reason": "Press Start fresh check to begin a new live-observation window.",
   })
   return payload
- if check.get("final_result"):
-  payload.update(check["final_result"])
-  return payload
  started = float(check["started_at"])
  expected = list(check["expected_symbols"])
  health = socket_state.get("symbol_health") or {}
@@ -463,8 +507,10 @@ def _apply_fresh_data_feed_check(payload, socket_state, *, now_epoch=None):
   status, reason = "DEGRADED", "WebSocket recovery/reconnect gap is unresolved."
  elif not missing and message_after_start:
   status, reason = "VALID", "Every expected symbol produced a fresh live quote after this check started."
+ elif market_closed and missing:
+  status, reason = "MARKET_CLOSED", "NSE regular session is closed; fresh post-start quotes are not expected. The observation can recover when the market reopens."
  elif now >= float(check["deadline"]):
-  status, reason = "DEGRADED", f"Timed out after {int(_DATA_FEED_CHECK_TIMEOUT_SECONDS)} seconds; {len(missing)} expected symbols did not produce a fresh post-start quote."
+  status, reason = "DEGRADED", f"Timed out after {int(_DATA_FEED_CHECK_TIMEOUT_SECONDS)} seconds; {len(missing)} expected symbols did not produce a fresh post-start quote. This result remains recoverable if missing symbols later send fresh quotes."
  else:
   status, reason = "RUNNING", f"Waiting for fresh post-start quotes: {len(fresh_after_start)} / {len(expected)} symbols observed."
  result = {
@@ -477,13 +523,11 @@ def _apply_fresh_data_feed_check(payload, socket_state, *, now_epoch=None):
   "fresh_check_elapsed_seconds": round(elapsed,1),
   "fresh_check_message_after_start": message_after_start,
   "fresh_check_reason": reason,
+  "fresh_check_timed_out": bool(now >= float(check["deadline"]) and missing and not market_closed),
+  "fresh_check_timeout_recoverable": True,
   "fresh_check_socket_restarted": False,
  }
  payload.update(result)
- if status in ("VALID", "DEGRADED", "DISCONNECTED"):
-  with _DATA_FEED_CHECK_LOCK:
-   if _DATA_FEED_CHECK and _DATA_FEED_CHECK.get("started_at") == started:
-    _DATA_FEED_CHECK["final_result"] = result
  return payload
 
 
