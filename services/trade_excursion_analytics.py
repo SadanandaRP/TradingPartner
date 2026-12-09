@@ -73,10 +73,16 @@ def update_excursion_state(state, *, side, entry, initial_stop, quantity, mark,
             buckets[last_bucket] = round(float(buckets.get(last_bucket, 0.0)) + elapsed, 3)
         except (TypeError, ValueError, OverflowError):
             pass
+    try:
+        prior_observations = int(previous.get("observation_count"))
+        if prior_observations < 0:
+            prior_observations = 0
+    except (TypeError, ValueError, OverflowError):
+        prior_observations = 1 if last_at else 0
     return {
         "mfe_r": str(mfe),
         "mae_r": str(mae),
-        "observation_count": int(previous.get("observation_count") or (1 if last_at else 0)) + 1,
+        "observation_count": prior_observations + 1,
         "last_r": str(current_r),
         "last_r_bucket": bucket_for_r(current_r),
         "time_in_r_buckets": buckets,
