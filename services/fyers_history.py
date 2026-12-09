@@ -153,13 +153,25 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         wait_seconds = budget_wait_seconds
         if wait_seconds is None:
             wait_seconds = 65.0 if resolution == "D" else 1.5
-        _wait_for_depth_rate_slot(max_wait_seconds=wait_seconds)
-        from services.fyers_rest_telemetry import record_request
+        from services.fyers_rest_telemetry import record_request, record_queue_wait, record_provider_latency
+        queue_started = time.monotonic()
+        queue_status = "ACQUIRED"
+        try:
+            _wait_for_depth_rate_slot(max_wait_seconds=wait_seconds)
+        except MarketDataUnavailable:
+            queue_status = "BUDGET_EXHAUSTED"
+            raise
+        finally:
+            record_queue_wait("history", time.monotonic() - queue_started, queue_status)
         record_request("history")
-        try:response=client.history(payload)
+        provider_started = time.monotonic()
+        try:
+            response=client.history(payload)
         except Exception as exc:
             record_fyers_rate_limit({"message": str(exc)})
             raise MarketDataUnavailable("FYERS historical candle request failed.") from exc
+        finally:
+            record_provider_latency("history", time.monotonic() - provider_started)
         if not isinstance(response,dict) or response.get("s")!="ok":
             record_fyers_rate_limit(response)
             raise MarketDataUnavailable("FYERS returned no successful historical candle response.")
