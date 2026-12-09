@@ -7,6 +7,22 @@ from services.market_data import MarketDataUnavailable
 IST=ZoneInfo("Asia/Kolkata")
 TS=int(datetime(2026,12,4,9,15,tzinfo=IST).timestamp())
 
+
+@pytest.fixture(autouse=True)
+def isolate_history_cache(monkeypatch, tmp_path):
+    """Keep persistent history-cache files isolated between test invocations.
+
+    The paper-readiness workflow runs pytest after the standalone test stage in
+    the same checkout. Without a per-test directory, the first run's disk cache
+    changes the source and REST-call expectations of the second run.
+    """
+    monkeypatch.setattr(history, "_DAILY_DISK_CACHE_DIR", tmp_path / "fyers_history_cache")
+    history._CACHE.clear()
+    history._HISTORY_DIAGNOSTICS.clear()
+    yield
+    history._CACHE.clear()
+    history._HISTORY_DIAGNOSTICS.clear()
+
 class FakeFyers:
     def __init__(self,candles):self.candles=candles
     def history(self,payload):return {"s":"ok","candles":self.candles}
