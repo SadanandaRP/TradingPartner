@@ -590,3 +590,34 @@ def test_scanner_15m_snapshot_uses_provider_5m_fallback_for_missing_socket_bucke
     assert result[0]["open"] == "100"
     assert result[0]["close"] == "103"
     assert result[0]["volume"] == 1500
+
+
+def test_snapshot_reports_only_complete_same_session_5m_derived_15m_buckets(monkeypatch):
+    now = datetime(2026, 12, 9, 12, 38, tzinfo=IST).timestamp()
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    symbol = "NSE:RELIANCE-EQ"
+    key = (symbol, 5)
+    with stream._LOCK:
+        stream._history_candles.pop(key, None)
+        stream._candles.pop((symbol, 15), None)
+        stream._quotes.clear()
+        stream._state.update(connected=True, recovery_required=False)
+    base = int(datetime(2026, 12, 9, 12, 15, tzinfo=IST).timestamp())
+    rows = [
+        {"timestamp": base + offset, "open": 100, "high": 102, "low": 99,
+         "close": 101, "volume": 500}
+        for offset in (0, 300, 600)
+    ]
+    assert stream.record_history_bootstrap(symbol, 5, rows) == 3
+    quality = stream.snapshot()["symbol_health"][symbol]["candles"]["15m"]["history_derived_from_5m"]
+    assert quality["completed_candles"] == 1
+    assert quality["latest_completed_timestamp"] == base
+    assert quality["latest_completed_age_seconds"] == 480.0
+    assert quality["source"] == "FYERS_HISTORY_5M_DERIVED_15M"
+    assert quality["constituent_count"] == 3
+
+    with stream._LOCK:
+        stream._history_candles[key].pop(base + 300, None)
+    incomplete = stream.snapshot()["symbol_health"][symbol]["candles"]["15m"]["history_derived_from_5m"]
+    assert incomplete["completed_candles"] == 0
+    assert incomplete["source"] is None
