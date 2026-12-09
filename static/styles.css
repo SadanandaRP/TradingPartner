@@ -750,3 +750,8 @@ td{color:#b8c4ce}
   .dialog-actions{gap:6px}
   .dialog-actions>.button{min-width:0;flex:1 1 0}
 }
+
+/* Shared top-bar dashboard refresh control */
+.icon-button.is-refreshing{animation:dashboard-refresh-spin .8s linear infinite;cursor:progress}
+.icon-button:disabled{opacity:.72;cursor:progress}
+@keyframes dashboard-refresh-spin{to{transform:rotate(360deg)}}
