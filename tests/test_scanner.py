@@ -66,6 +66,8 @@ def test_trailing_session_integrity_rejects_excess_bars_and_duplicate_timestamps
     stamps={day:list(range(75)) for day in sessions}
     counts["D03"]=76
     stamps["D03"]=list(range(76))
+    counts["D06"]=71
+    stamps["D06"]=list(range(71))
     stamps["D04"][-1]=stamps["D04"][-2]
     result=validate_trailing_20_sessions(
         sessions=sessions,bars_by_symbol={"ABC":counts},
@@ -73,6 +75,7 @@ def test_trailing_session_integrity_rejects_excess_bars_and_duplicate_timestamps
     )
     assert result["valid"] is False
     assert result["rejected_session_reasons"]["ABC"]["D03"]=="BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH"
+    assert result["rejected_session_reasons"]["ABC"]["D06"]=="BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH"
     assert result["rejected_session_reasons"]["ABC"]["D04"]=="OUT_OF_ORDER_OR_DUPLICATE_BAR"
     assert result["rejected_session_reasons"]["ABC"]["D05"]=="OUT_OF_ORDER_OR_DUPLICATE_BAR"
 
