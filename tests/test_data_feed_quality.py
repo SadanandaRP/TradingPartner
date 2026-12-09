@@ -248,24 +248,29 @@ def test_fresh_check_requires_quotes_received_after_start_and_completes_valid():
     api._DATA_FEED_CHECK = None
 
 
-def test_fresh_check_times_out_with_missing_symbols_and_latches_result():
-    expected = ["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"]
-    state = _socket_state(messages_received=10)
-    api._start_data_feed_quality_check(state, now_epoch=1000, expected_symbols=expected)
-    state["last_message_at"] = 1061.0
-    state["messages_received"] = 11
-    state["symbol_health"]["NSE:RELIANCE-EQ"]["quote_received_at"] = 1061.0
-    result = api._apply_fresh_data_feed_check({}, state, now_epoch=1061)
-    assert result["fresh_check_status"] == "DEGRADED"
-    assert result["fresh_check_missing_symbols"] == ["NSE:HDFCBANK-EQ"]
+def test_fresh_check_timeout_can_recover_when_missing_symbol_later_quotes():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    base=datetime(2026,12,9,12,0,tzinfo=ZoneInfo("Asia/Kolkata")).timestamp()
+    expected=["NSE:RELIANCE-EQ","NSE:HDFCBANK-EQ"]
+    state=_socket_state(messages_received=10)
+    api._start_data_feed_quality_check(state,now_epoch=base,expected_symbols=expected)
+    state["last_message_at"]=base+61
+    state["messages_received"]=11
+    state["symbol_health"]["NSE:RELIANCE-EQ"]["quote_received_at"]=base+61
+    result=api._apply_fresh_data_feed_check({},state,now_epoch=base+61)
+    assert result["fresh_check_status"]=="DEGRADED"
+    assert result["fresh_check_missing_symbols"]==["NSE:HDFCBANK-EQ"]
 
-    later = api._apply_fresh_data_feed_check(
-        {}, _socket_state(messages_received=12), now_epoch=1100,
-    )
-    assert later["fresh_check_status"] == "DEGRADED"
-    assert later["fresh_check_missing_symbols"] == ["NSE:HDFCBANK-EQ"]
-    api._DATA_FEED_CHECK = None
-
+    later=_socket_state(messages_received=12,last_message_at=base+70)
+    for row in later["symbol_health"].values():
+        row["quote_received_at"]=base+70
+        row["quote_fresh"]=True
+        row["quote_age_seconds"]=0
+    recovered=api._apply_fresh_data_feed_check({},later,now_epoch=base+70)
+    assert recovered["fresh_check_status"]=="VALID"
+    assert recovered["fresh_check_missing_symbols"]==[]
+    api._DATA_FEED_CHECK=None
 
 def test_fresh_check_marks_disconnected_without_attempting_reconnect():
     state = _socket_state(connected=False, status="DISCONNECTED")
