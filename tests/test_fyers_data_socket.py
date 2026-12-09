@@ -621,3 +621,7 @@ def test_snapshot_reports_only_complete_same_session_5m_derived_15m_buckets(monk
     incomplete = stream.snapshot()["symbol_health"][symbol]["candles"]["15m"]["history_derived_from_5m"]
     assert incomplete["completed_candles"] == 0
     assert incomplete["source"] is None
+    with stream._LOCK:
+        stream._history_candles.pop(key, None)
+        stream._candles.pop((symbol, 15), None)
+        stream._quotes.clear()
