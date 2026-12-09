@@ -124,7 +124,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         "stale_or_missing_last_trades": stale_trades,
         "symbols_missing_5m": missing_5m,
         "symbols_missing_15m": missing_15m,
-        "symbols_using_15m_5m_fallback": [s for s in required_15m if isinstance((health.get(s) or {}).get("candles"), dict) and isinstance(((health.get(s) or {}).get("candles") or {}).get("15m"), dict) and (((((health.get(s) or {}).get("candles") or {}).get("15m") or {}).get("history_derived_from_5m") or {}).get("source") == "FYERS_HISTORY_5M_DERIVED_15M") and s not in missing_15m],
+        "symbols_using_15m_5m_fallback": sorted(s for s in required_15m if isinstance((health.get(s) or {}).get("candles"), dict) and isinstance(((health.get(s) or {}).get("candles") or {}).get("15m"), dict) and (((((health.get(s) or {}).get("candles") or {}).get("15m") or {}).get("history_derived_from_5m") or {}).get("source") == "FYERS_HISTORY_5M_DERIVED_15M") and s not in missing_15m),
         "symbols_15m_not_yet_due": not_yet_due_15m,
         "quote_age_seconds": quote_ages,
         "entry_authorized": False,
