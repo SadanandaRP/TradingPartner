@@ -514,8 +514,11 @@ def _apply_scanner_startup_readiness(payload):
 def data_feed_quality():
  """Inspect feed health and any active fresh-observation run without REST usage."""
  from services.fyers_data_socket import snapshot as socket_snapshot
+ from services.fyers_rest_telemetry import snapshot as rest_usage_snapshot
  state = socket_snapshot()
- return _apply_scanner_startup_readiness(_apply_fresh_data_feed_check(_build_data_feed_quality(state), state))
+ payload = _apply_scanner_startup_readiness(_apply_fresh_data_feed_check(_build_data_feed_quality(state), state))
+ payload["fyers_rest_usage"] = rest_usage_snapshot()
+ return payload
 
 
 @router.get('/dashboard')
