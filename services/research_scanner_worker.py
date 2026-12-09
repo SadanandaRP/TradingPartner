@@ -298,11 +298,12 @@ def _run_scan():
     _last_scan_completed_epoch = time.time()
     completed_at = datetime.now(timezone.utc).isoformat()
     scan_validation = dict(result.get("scan_validation") or {"status": "NOT_AVAILABLE", "checks_performed": 0})
-    scan_validation.update({"scan_cycle_id": cycle_id,
-        "scan_started_at": cycle_started_at, "scan_completed_at": completed_at})
+    scan_validation.update({"scan_cycle_id": result_cycle_id,
+        "expected_scan_cycle_id": cycle_id,
+        "scan_started_at": result.get("scan_started_at"), "scan_completed_at": completed_at})
     _set(last_scan_at=now.isoformat(), last_scan_cycle_id=cycle_id,
         current_scan_cycle_id=None, scan_started_at=cycle_started_at, scan_completed_at=completed_at,
-        last_scan_validation_cycle_id=cycle_id,
+        last_scan_validation_cycle_id=scan_validation.get("scan_cycle_id"),
         last_scan_duration_seconds=duration, last_symbol_scan_timings=result.get("symbol_scan_timings") or {}, last_scan_signal_count=len(signals),
         last_watchlist_only_count=len(watchlist_only),
         last_scan_audit_status=audit_status,
