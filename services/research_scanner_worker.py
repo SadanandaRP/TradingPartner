@@ -15,6 +15,8 @@ _thread = None
 _lock = threading.Lock()
 _lifecycle_lock = threading.RLock()
 _scan_execution_lock = threading.Lock()
+_scan_slot_state_lock = threading.Lock()
+_scan_execution_owner: int | None = None
 _state = {
     "last_market_regime": None,
     "last_market_regime_details": {},
@@ -110,14 +112,28 @@ def _research_decisions(result):
 
 
 def acquire_scan_slot() -> bool:
-    """Acquire the single-process scanner slot without waiting."""
-    return _scan_execution_lock.acquire(blocking=False)
+    """Acquire the single-process scanner slot and record its owning thread."""
+    global _scan_execution_owner
+    owner = threading.get_ident()
+    with _scan_slot_state_lock:
+        if _scan_execution_owner is not None:
+            return False
+        if not _scan_execution_lock.acquire(blocking=False):
+            return False
+        _scan_execution_owner = owner
+        return True
 
 
-def release_scan_slot() -> None:
-    """Release the scanner slot after a scan path completes."""
-    if _scan_execution_lock.locked():
+def release_scan_slot() -> bool:
+    """Release only when called by the thread that acquired the scanner slot."""
+    global _scan_execution_owner
+    owner = threading.get_ident()
+    with _scan_slot_state_lock:
+        if _scan_execution_owner != owner:
+            return False
+        _scan_execution_owner = None
         _scan_execution_lock.release()
+        return True
 
 
 def begin_scan_progress(stage, detail=""):
