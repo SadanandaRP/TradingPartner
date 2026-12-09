@@ -803,7 +803,7 @@ function renderDataFeedQuality(payload){
   'Equities · ≤ 15s | Index timestamps: '+indexFresh+' / '+indexExpected+' (diagnostic only)'
   +' | Overall: '+String(p.fresh_last_trade_symbols??0)+' / '+String(p.symbols_expected??0));
  set('datafeed-1m-symbols',String(p.local_1m_completed_symbols??0)+' completed / '+String(p.local_1m_candle_symbols??0)+' observed');
- set('datafeed-5m-symbols',String(p.local_5m_completed_symbols??0)+' completed / '+String(p.local_5m_candle_symbols??0)+' observed');
+ set('datafeed-5m-symbols',String(p.local_5m_fresh_completed_symbols??0)+' fresh & valid / '+String(p.local_5m_candle_symbols??0)+' observed');
  set('datafeed-reason',(p.reason||'No live-feed explanation returned.')+' '+(p.scanner_feed_reason||''));
  set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
  set('datafeed-error',p.last_error||'No socket error reported.');
