@@ -193,8 +193,21 @@ def breadth_percentage(advancers,decliners,observations=None):
 def market_regime(index_5m,index_15m,vix_value,breadth_advancers,breadth_decliners,
                   breadth_observations=None,*,breadth_total=None):
     """Classify regime from completed FYERS candles using directional v21.9 rules."""
-    def blocked(reason,**extra):
-        return {"regime":"ABNORMAL_MARKET","entries_allowed":False,"reason":reason,**extra}
+    def blocked(reason, **extra):
+        # Keep blocked-state diagnostics machine-readable for the scanner UI and
+        # audit trail. A missing input must never appear as an unexplained
+        # "ABNORMAL MARKET" or be mistaken for an indicator pass.
+        details = list(extra.pop("classification_reasons", []) or [])
+        if reason not in details:
+            details.insert(0, reason)
+        return {
+            "regime": "ABNORMAL_MARKET",
+            "entries_allowed": False,
+            "reason": reason,
+            "classification_reasons": details,
+            "block_reasons": details,
+            **extra,
+        }
     if len(index_5m)<60 or len(index_15m)<30 or vix_value is None:
         return blocked("INSUFFICIENT_INDEX_OR_VIX_DATA")
     try:
