@@ -776,33 +776,29 @@ def test_completed_candle_persistence_runs_outside_socket_lock(monkeypatch):
 
 def test_completed_candle_is_not_rewritten_for_unchanged_market_values(monkeypatch):
     stamp = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
-    monkeypatch.setattr(stream.time, "time", lambda: stamp + 70)
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 65)
     writes = []
     monkeypatch.setattr(stream, "save_completed_candles",
         lambda symbol, rows: writes.append((symbol, rows)))
     with stream._LOCK:
-        stream._quotes.pop("NSE:RELIANCE-EQ", None)
-        stream._candles.pop(("NSE:RELIANCE-EQ", 1), None)
-        stream._candles.pop(("NSE:RELIANCE-EQ", 5), None)
-        stream._candles.pop(("NSE:RELIANCE-EQ", 15), None)
-        stream._last_day_volume.pop("NSE:RELIANCE-EQ", None)
-        stream._last_volume_date.pop("NSE:RELIANCE-EQ", None)
-        stream._last_volume_timestamp.pop("NSE:RELIANCE-EQ", None)
-        stream._last_trade_timestamp.pop("NSE:RELIANCE-EQ", None)
+        stream._quotes.pop("NSE:NIFTY50-INDEX", None)
+        stream._candles.pop(("NSE:NIFTY50-INDEX", 1), None)
+        stream._candles.pop(("NSE:NIFTY50-INDEX", 5), None)
+        stream._candles.pop(("NSE:NIFTY50-INDEX", 15), None)
+        stream._last_observation_timestamp.pop("NSE:NIFTY50-INDEX", None)
+        stream._state.update(connected=True, recovery_required=False)
     stream._persisted_candle_fingerprints.clear()
     message = {
-        "type": "sf", "symbol": "NSE:RELIANCE-EQ", "ltp": 100.0,
-        "bid_price": 99.95, "ask_price": 100.05,
-        "last_traded_time": stamp, "vol_traded_today": 1000,
-        "last_traded_qty": 1,
+        "type": "if", "symbol": "NSE:NIFTY50-INDEX", "ltp": 25000.0,
+        "exch_feed_time": stamp + 1,
     }
     assert stream.handle_message(message) is True
-    assert stream.handle_message({**message, "last_traded_time": stamp + 1,
-                                  "vol_traded_today": 1001}) is True
+    assert stream.handle_message({**message, "exch_feed_time": stamp + 61,
+                                  "ltp": 25001.0}) is True
     initial_writes = len(writes)
     assert initial_writes > 0
-    # A third observation increments only the diagnostic tick count;
-    # persisted OHLCV and integrity fields are unchanged.
-    assert stream.handle_message({**message, "last_traded_time": stamp + 2,
-                                  "vol_traded_today": 1001}) is True
+    # A later tick in the next minute must not rewrite the already-persisted
+    # completed bar whose OHLCV/integrity values did not change.
+    assert stream.handle_message({**message, "exch_feed_time": stamp + 62,
+                                  "ltp": 25001.0}) is True
     assert len(writes) == initial_writes
