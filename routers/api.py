@@ -312,6 +312,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
      "volume_source": (frames.get(interval) or {}).get("latest_volume_source"),
      "timestamp_source": (frames.get(interval) or {}).get("latest_timestamp_source"),
      "history_bootstrap": dict((frames.get(interval) or {}).get("history_bootstrap") or {}),
+     "history_derived_from_5m": dict((frames.get(interval) or {}).get("history_derived_from_5m") or {}),
     }
     for interval in ("1m", "5m", "15m")
    },
