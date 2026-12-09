@@ -24,18 +24,21 @@ def test_exact_trailing_20_session_integrity():
     counts={day:72 for day in sessions}
     result=validate_trailing_20_sessions(sessions=sessions,bars_by_symbol={"ABC":counts})
     assert result["valid"] and len(result["sessions"])==20
-    counts["D03"]=71
+    counts[sessions[3]]=71
     assert not validate_trailing_20_sessions(sessions=sessions,bars_by_symbol={"ABC":counts})["valid"]
 
 def test_trailing_session_integrity_exposes_exact_rejected_session_diagnostics():
-    sessions=[f"D{i:02d}" for i in range(20)]
+    from datetime import date, datetime, timedelta
+    from zoneinfo import ZoneInfo
+    ist=ZoneInfo("Asia/Kolkata")
+    sessions=[(date(2026,11,1)+timedelta(days=i)).isoformat() for i in range(20)]
     counts={day:75 for day in sessions}
-    counts["D04"]=68
+    counts[sessions[4]]=68
     stamps={}
     for day in sessions:
-        stamps[day]=list(range(75))
-    stamps["D04"][-1]=stamps["D04"][-2]
-    stamps["D05"][-1],stamps["D05"][-2]=stamps["D05"][-2],stamps["D05"][-1]
+        start=datetime.fromisoformat(day).replace(hour=9,minute=15,tzinfo=ist)
+        stamps[day]=[int((start+timedelta(minutes=5*i)).timestamp()) for i in range(75)]
+    stamps[sessions[4]][-1]=stamps[sessions[4]][-2]
     result=validate_trailing_20_sessions(
         sessions=sessions,
         bars_by_symbol={"ABC":counts},
@@ -43,9 +46,9 @@ def test_trailing_session_integrity_exposes_exact_rejected_session_diagnostics()
         expected_sessions=sessions,
     )
     assert result["valid"] is False
-    assert result["session_bar_counts"]["ABC"]["D04"]==68
-    assert result["rejected_symbols"]["ABC"]==["D04"]
-    assert result["rejected_session_reasons"]["ABC"]["D04"]=="BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH"
+    assert result["session_bar_counts"]["ABC"][sessions[4]]==68
+    assert result["rejected_symbols"]["ABC"]==[sessions[4]]
+    assert result["rejected_session_reasons"]["ABC"][sessions[4]]=="BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH"
     assert result["expected_session_count"]==20
     assert result["observed_session_count"]==20
 
@@ -61,45 +64,51 @@ def test_trailing_session_integrity_rejects_invalid_expected_window():
 
 
 def test_trailing_session_integrity_rejects_excess_bars_and_duplicate_timestamps():
-    sessions=[f"D{i:02d}" for i in range(20)]
+    from datetime import date, datetime, timedelta
+    from zoneinfo import ZoneInfo
+    ist=ZoneInfo("Asia/Kolkata")
+    sessions=[(date(2026,11,1)+timedelta(days=i)).isoformat() for i in range(20)]
     counts={day:75 for day in sessions}
-    stamps={day:list(range(75)) for day in sessions}
-    counts["D03"]=76
-    stamps["D03"]=list(range(76))
-    counts["D06"]=71
-    stamps["D06"]=list(range(71))
-    stamps["D04"][-1]=stamps["D04"][-2]
+    stamps={}
+    for day in sessions:
+        start=datetime.fromisoformat(day).replace(hour=9,minute=15,tzinfo=ist)
+        stamps[day]=[int((start+timedelta(minutes=5*i)).timestamp()) for i in range(75)]
+    counts[sessions[3]]=76
+    stamps[sessions[3]].append(stamps[sessions[3]][-1]+300)
+    counts[sessions[6]]=71
+    stamps[sessions[6]]=stamps[sessions[6]][:71]
+    stamps[sessions[4]][-1]=stamps[sessions[4]][-2]
+    stamps[sessions[5]][-1],stamps[sessions[5]][-2]=stamps[sessions[5]][-2],stamps[sessions[5]][-1]
     result=validate_trailing_20_sessions(
         sessions=sessions,bars_by_symbol={"ABC":counts},
         timestamps_by_symbol={"ABC":stamps},expected_sessions=sessions,
     )
     assert result["valid"] is False
-    assert result["rejected_session_reasons"]["ABC"]["D03"]=="BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH"
-    assert result["rejected_session_reasons"]["ABC"]["D06"]=="BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH"
-    assert result["rejected_session_reasons"]["ABC"]["D04"]=="OUT_OF_ORDER_OR_DUPLICATE_BAR"
-    assert result["rejected_session_reasons"]["ABC"]["D05"]=="OUT_OF_ORDER_OR_DUPLICATE_BAR"
+    assert result["rejected_session_reasons"]["ABC"][sessions[3]]=="BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH"
+    assert result["rejected_session_reasons"]["ABC"][sessions[6]]=="BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH"
+    assert result["rejected_session_reasons"]["ABC"][sessions[4]]=="OUT_OF_ORDER_OR_DUPLICATE_BAR"
+    assert result["rejected_session_reasons"]["ABC"][sessions[5]]=="OUT_OF_ORDER_OR_DUPLICATE_BAR"
 
 
 def test_trailing_session_integrity_rejects_bars_outside_session_and_wrong_session_date():
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
     ist=ZoneInfo("Asia/Kolkata")
-    sessions=[f"D{i}" for i in range(20)]
+    sessions=[(datetime(2026,1,1,tzinfo=ist).date()+timedelta(days=i)).isoformat() for i in range(20)]
     counts={day:72 for day in sessions}
     stamps={}
     for day in sessions:
-        start=datetime(2026,1,1,tzinfo=ist)+timedelta(days=int(day[1:]))
-        start=start.replace(hour=9,minute=15)
+        start=datetime.fromisoformat(day).replace(hour=9,minute=15,tzinfo=ist)
         stamps[day]=[int((start+timedelta(minutes=5*i)).timestamp()) for i in range(72)]
-    stamps["D00"][0]=int(datetime(2025,12,31,9,15,tzinfo=ist).timestamp())
-    stamps["D01"][0]=int(datetime(2026,1,2,8,55,tzinfo=ist).timestamp())
+    stamps[sessions[0]][0]=int(datetime(2025,12,31,9,15,tzinfo=ist).timestamp())
+    stamps[sessions[1]][0]=int(datetime(2026,1,2,8,55,tzinfo=ist).timestamp())
     result=validate_trailing_20_sessions(
         sessions=sessions,bars_by_symbol={"ABC":counts},
         timestamps_by_symbol={"ABC":stamps},expected_sessions=sessions,
     )
     assert result["valid"] is False
-    assert result["rejected_session_reasons"]["ABC"]["D00"]=="BAR_SESSION_DATE_MISMATCH"
-    assert result["rejected_session_reasons"]["ABC"]["D01"]=="BAR_OUTSIDE_REGULAR_SESSION"
+    assert result["rejected_session_reasons"]["ABC"][sessions[0]]=="BAR_SESSION_DATE_MISMATCH"
+    assert result["rejected_session_reasons"]["ABC"][sessions[1]]=="BAR_OUTSIDE_REGULAR_SESSION"
 
 
 def test_composite_and_deterministic_ranking():
