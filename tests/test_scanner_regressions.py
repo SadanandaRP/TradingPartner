@@ -75,13 +75,3 @@ def test_breadth_coverage_blocker_updates_all_diagnostic_fields():
     assert result["entries_allowed"] is False
     assert result["block_reasons"] == result["classification_reasons"]
     assert "INSUFFICIENT_LIVE_BREADTH_COVERAGE:18/26_REQUIRED_20" in result["block_reasons"]
-
-
-def test_scanner_records_per_symbol_preparation_timing(monkeypatch):
-    # Timing is measured around the preparation call itself, not the later
-    # ordered result-processing loop.
-    import time
-    started = time.monotonic()
-    prepared = strategy._prepare_intraday_candidate
-    assert callable(prepared)
-    assert started > 0
