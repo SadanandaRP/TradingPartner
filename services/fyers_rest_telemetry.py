@@ -21,7 +21,7 @@ def _ensure_table(db):
     """)
     db.execute("CREATE INDEX IF NOT EXISTS idx_fyers_rest_events_date ON fyers_rest_request_events(trading_date_ist, category)")
 
-def record_request(category: str, outcome: str = "ATTEMPTED") -> None:
+def record_request(category: str, outcome: str = "ATTEMPTED") -> int | None:
     """Persist one actual REST dispatch attempt; each retry is a separate event."""
     normalized = str(category or "other").strip().lower()[:40] or "other"
     status = str(outcome or "ATTEMPTED").strip().upper()[:24] or "ATTEMPTED"
