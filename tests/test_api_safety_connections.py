@@ -44,3 +44,32 @@ def test_healthz_exposes_safe_worker_diagnostics_without_tokens():
     serialized = str(result).lower()
     assert "access_token" not in serialized
     assert "app_secret" not in serialized
+
+def test_fastapi_lifespan_starts_and_stops_all_background_services(monkeypatch):
+    import asyncio
+    import app as application
+    import services.paper_guardian_worker as guardian
+    import services.fyers_data_socket as socket
+    import services.research_scanner_worker as scanner
+    import services.premarket_intelligence as premarket
+
+    started = []
+    stopped = []
+
+    monkeypatch.setattr(guardian, "start_guardian_worker", lambda: started.append("guardian"))
+    monkeypatch.setattr(socket, "start_fyers_data_socket", lambda: started.append("socket"))
+    monkeypatch.setattr(scanner, "start_research_scanner", lambda: started.append("scanner"))
+    monkeypatch.setattr(premarket, "start_premarket_worker", lambda: started.append("premarket"))
+    monkeypatch.setattr(guardian, "stop_guardian_worker", lambda: stopped.append("guardian"))
+    monkeypatch.setattr(socket, "stop_fyers_data_socket", lambda: stopped.append("socket"))
+    monkeypatch.setattr(scanner, "stop_research_scanner", lambda: stopped.append("scanner"))
+    monkeypatch.setattr(premarket, "stop_premarket_worker", lambda: stopped.append("premarket"))
+
+    async def exercise_lifespan():
+        async with application.app.router.lifespan_context(application.app):
+            assert started == ["guardian", "socket", "scanner", "premarket"]
+
+    asyncio.run(exercise_lifespan())
+    assert set(stopped) == {"guardian", "socket", "scanner", "premarket"}
+    assert len(stopped) == 4
+
