@@ -225,6 +225,16 @@
    <article class="metric-card"><div class="metric-label">Symbols with local 5m candles</div><div class="metric-value" id="datafeed-5m-symbols">—</div><div class="metric-foot">No missing bars synthesized</div></article>
   </div>
   <article class="panel">
+   <div class="panel-header"><div><div class="section-kicker">FYERS API USAGE</div><h3>Today's REST request ledger</h3><p class="scanner-panel-copy" id="datafeed-rest-note">Persistent daily totals · IST</p></div><span class="range-pill" id="datafeed-rest-date">TODAY · IST</span></div>
+   <div class="metric-grid">
+    <article class="metric-card metric-primary"><div class="metric-label">Today's total REST calls</div><div class="metric-value" id="datafeed-rest-total">—</div><div class="metric-foot">Every actual dispatch attempt, including retries</div></article>
+    <article class="metric-card"><div class="metric-label">Successful requests</div><div class="metric-value" id="datafeed-rest-success">—</div></article>
+    <article class="metric-card"><div class="metric-label">Failed requests</div><div class="metric-value" id="datafeed-rest-failed">—</div></article>
+    <article class="metric-card"><div class="metric-label">Rate-limit responses</div><div class="metric-value" id="datafeed-rest-limited">—</div></article>
+   </div>
+   <div class="table-scroll"><table class="wide-table"><thead><tr><th>ENDPOINT</th><th>REQUEST ATTEMPTS TODAY</th></tr></thead><tbody id="datafeed-rest-endpoints"><tr><td colspan="2" class="empty-cell">Waiting for usage ledger…</td></tr></tbody></table></div>
+  </article>
+  <article class="panel">
    <div class="panel-header"><div><div class="section-kicker">PER-INSTRUMENT FEED AUDIT</div><h3>Quote, trade-time and candle integrity</h3><p class="scanner-panel-copy" id="datafeed-reason">Waiting for feed.</p><p class="scanner-panel-copy" id="datafeed-check-reason">Fresh check not started.</p></div><span class="range-pill" id="datafeed-asof">NOT CHECKED</span></div>
    <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>QUOTE</th><th>QUOTE AGE</th><th>LAST TRADE</th><th>TRADE AGE</th><th>1M BARS</th><th>5M BARS</th><th>15M BARS</th></tr></thead><tbody id="datafeed-symbols"><tr><td colspan="8" class="empty-cell">Waiting for data…</td></tr></tbody></table></div>
    <div class="scanner-table-foot"><span id="datafeed-error">No data.</span><span>No REST requests</span></div>
