@@ -145,6 +145,8 @@ def test_automatic_paper_mode_needs_no_per_trade_owner_or_release_approval(isola
     assert result["gates"]["calibration_evidence"]["passed"] is True
     assert result["gates"]["paper_release_approval"]["passed"] is True
     assert result["live_orders_enabled"] is False
+    assert result["risk_cap_pct"] == "0.50"
+    assert result["max_positions"] == 2
 
 
 def test_automatic_paper_mode_still_blocks_invalid_market_data(isolated_db):
