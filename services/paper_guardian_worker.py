@@ -94,8 +94,6 @@ def _build_position_quote_map(active):
         # An incomplete/invalid socket L1 quote is not sufficient to monitor
         # a position. Try the read-only REST quote + depth path instead.
         fallback.append(position)
-        continue
-        fallback.append(position)
 
     if fallback:
         rows = fetch_live_quotes([p["symbol"] for p in fallback])
