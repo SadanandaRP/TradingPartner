@@ -15,7 +15,6 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from services.market_data import WATCHLIST
-from core.concurrency import concurrency_profile
 
 _logger = logging.getLogger("tradingpartner.fyers_socket")
 _IST = ZoneInfo("Asia/Kolkata")
@@ -27,10 +26,8 @@ _LOCK = threading.RLock()
 # Preserve event order within a symbol while allowing different symbols to progress
 # independently. The two derived timeframes have separate bounded worker tasks.
 _SYMBOL_EVENT_LOCKS = {symbol: threading.RLock() for symbol in _SYMBOLS}
-_PARALLELISM = concurrency_profile(len(WATCHLIST))
-_CANDLE_AGGREGATION_WORKERS = _PARALLELISM["candle_aggregation_workers"]
 _CANDLE_AGGREGATION_EXECUTOR = ThreadPoolExecutor(
-    max_workers=_CANDLE_AGGREGATION_WORKERS, thread_name_prefix="TradingPartnerCandle"
+    max_workers=8, thread_name_prefix="TradingPartnerCandle"
 )
 # Serialize start/stop transitions; the data lock remains dedicated to snapshots.
 _lifecycle_lock = threading.RLock()
@@ -90,8 +87,8 @@ _stopping = threading.Event()
 
 # The SDK callback only enqueues immutable message copies. A bounded queue keeps
 # callback latency predictable; overflow latches a fail-closed data-gap state.
-_MESSAGE_QUEUE_MAXSIZE = _PARALLELISM["message_queue_capacity"]
-_MESSAGE_QUEUE_WORKERS = _PARALLELISM["socket_message_workers"]
+_MESSAGE_QUEUE_MAXSIZE = 20000
+_MESSAGE_QUEUE_WORKERS = 8
 _MESSAGE_QUEUE_SHARD_SIZE = (_MESSAGE_QUEUE_MAXSIZE + _MESSAGE_QUEUE_WORKERS - 1) // _MESSAGE_QUEUE_WORKERS
 _MESSAGE_QUEUES = tuple(
     queue.Queue(maxsize=_MESSAGE_QUEUE_SHARD_SIZE)
@@ -1045,9 +1042,6 @@ def snapshot():
                 bar["timestamp"] + 300 <= now for bar in _candles.get((symbol, 5), {}).values())),
             "local_15m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
                 bar["timestamp"] + 900 <= now for bar in _candles.get((symbol, 15), {}).values())),
-            "parallelism": {**_PARALLELISM,
-                "configured_equity_universe": len(WATCHLIST),
-                "subscribed_symbols": len(_SYMBOLS)},
             "message_queue_diagnostics": {
                 **dict(_queue_diagnostics),
                 "pending": sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES),
