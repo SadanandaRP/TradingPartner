@@ -1251,3 +1251,62 @@ def test_message_queue_shards_process_independent_symbols_concurrently(monkeypat
         for worker in workers:
             worker.join(timeout=1.0)
         stream._pipeline_stop.clear()
+
+
+
+def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    now = datetime(2026, 12, 10, 10, 0, tzinfo=IST)
+    five_stamp = int(datetime(2026, 12, 10, 9, 55, tzinfo=IST).timestamp())
+    fifteen_stamp = int(datetime(2026, 12, 10, 9, 45, tzinfo=IST).timestamp())
+    five = {
+        "timestamp": five_stamp, "open": 100.0, "high": 102.0,
+        "low": 99.0, "close": 101.0, "volume": 500,
+        "complete": True, "volume_baseline_valid": True,
+        "volume_integrity_invalidated": False, "ticks": 5,
+        "source": "LOCAL_1M_AGGREGATION",
+    }
+    fifteen = {
+        "timestamp": fifteen_stamp, "open": 99.0, "high": 103.0,
+        "low": 98.0, "close": 102.0, "volume": 1500,
+        "complete": True, "volume_baseline_valid": True,
+        "volume_integrity_invalidated": False, "ticks": 15,
+        "source": "LOCAL_1M_AGGREGATION",
+    }
+    with stream._LOCK:
+        old_5 = stream._candles.get((symbol, 5))
+        old_15 = stream._candles.get((symbol, 15))
+        old_state = {key: stream._state.get(key) for key in (
+            "connected", "recovery_required", "reconnect_gap_detected", "feed_generation"
+        )}
+        stream._candles[(symbol, 5)] = {five_stamp: dict(five)}
+        stream._candles[(symbol, 15)] = {fifteen_stamp: dict(fifteen)}
+        stream._state.update(connected=True, recovery_required=False,
+                             reconnect_gap_detected=False, feed_generation=7)
+    try:
+        matched = stream.strategy_candle_bundle(symbol, [dict(five)], now=now)
+        assert matched["synchronized"] is True
+        assert matched["feed_generation"] == 7
+        assert matched["candles_15m"] == [fifteen]
+
+        changed = {**five, "close": 100.5}
+        mismatch = stream.strategy_candle_bundle(symbol, [changed], now=now)
+        assert mismatch["synchronized"] is False
+        assert mismatch["reason"] == "SCANNER_5M_SNAPSHOT_DIFFERS_FROM_CANONICAL_FEED"
+
+        with stream._LOCK:
+            stream._state["recovery_required"] = True
+        blocked = stream.strategy_candle_bundle(symbol, [dict(five)], now=now)
+        assert blocked["synchronized"] is False
+        assert blocked["reason"] == "SOCKET_DISCONNECTED_OR_RECOVERY_REQUIRED"
+    finally:
+        with stream._LOCK:
+            if old_5 is None:
+                stream._candles.pop((symbol, 5), None)
+            else:
+                stream._candles[(symbol, 5)] = old_5
+            if old_15 is None:
+                stream._candles.pop((symbol, 15), None)
+            else:
+                stream._candles[(symbol, 15)] = old_15
+            stream._state.update(old_state)

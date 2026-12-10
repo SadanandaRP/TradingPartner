@@ -10,7 +10,7 @@ from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
 from services.fyers_history import fetch_history, fetch_strategy_history
 from services.strategy_engine import evaluate_setup
-from services.fyers_data_socket import strategy_15m_snapshot
+from services.fyers_data_socket import strategy_candle_bundle
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth
 from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import relative_strength_score,market_regime,time_of_day_relative_volume_diagnostic
@@ -73,7 +73,12 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at):
         # Use the per-symbol observation time for both aggregation and completion.
         # History retrieval can finish after scan start; using scan-start time
         # here would discard a valid completed 15m candle.
-        m15 = _completed(strategy_15m_snapshot(WATCHLIST[symbol], m5, now=observed_at), 15, observed_at)
+        bundle = strategy_candle_bundle(WATCHLIST[symbol], m5, now=observed_at)
+        if not bundle.get("synchronized"):
+            return {"status": "FEED_SYNC_FAILED", "reason": bundle.get("reason"),
+                    "feed_generation": bundle.get("feed_generation"),
+                    "feed_sync": bundle}
+        m15 = _completed(bundle["candles_15m"], 15, observed_at)
         rvol_result = time_of_day_relative_volume_diagnostic(m5, lookback=20)
         tod_rvol = rvol_result["value"]
         if tod_rvol is None:
@@ -433,9 +438,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     try:
         progress("INDEX_CONTEXT", "Loading completed NIFTY 5m/15m candles; unavailable regime data will not stop stock research.")
         index5=_completed(fetch_strategy_history("NSE:NIFTY50-INDEX","5",20,now=now),5,now)
-        index15=_completed(strategy_15m_snapshot("NSE:NIFTY50-INDEX",index5,now=now),15,now)
+        index_bundle=strategy_candle_bundle("NSE:NIFTY50-INDEX",index5,now=now)
+        if not index_bundle.get("synchronized"):
+            index_context_issue="NIFTY_CANONICAL_FEED_SYNC_FAILED:"+str(index_bundle.get("reason") or "UNKNOWN")
+            index15=[]
+        else:
+            index15=_completed(index_bundle["candles_15m"],15,now)
         index_context_ready=bool(_bar_feed_fresh(index5,5,now,360)
-                                 and _bar_feed_fresh(index15,15,now,960))
+                                 and _bar_feed_fresh(index15,15,now,960)
+                                 and index_bundle.get("synchronized"))
         if not index_context_ready:
             index_context_issue="NIFTY_COMPLETED_5M_15M_CONTEXT_NOT_FRESH"
     except (MarketDataUnavailable,ValueError,TypeError) as exc:
@@ -482,7 +493,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;symbol_skip_reasons={}
     breadth_missing_symbols=[]
     daily_history_failures=[]
-    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_evaluation_failed":0}
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_evaluation_failed":0,"feed_sync_failed":0}
     validation_failures=[]
     indicator_quality={}
     # Fetch independent daily series concurrently. The shared FYERS limiter and
@@ -686,6 +697,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     symbol, ({"status":"ERROR","reason":"CANDIDATE_PREPARATION_MISSING"}, None))
                 if preparation_seconds is not None:
                     symbol_scan_timings.setdefault(symbol, {})["candidate_preparation"] = preparation_seconds
+                if prepared["status"]=="FEED_SYNC_FAILED":
+                    validation_counts["feed_sync_failed"]+=1
+                    validation_failures.append({"symbol":symbol,"stage":"CANONICAL_FEED_SYNC",
+                        "details":[{"reason":prepared.get("reason"),
+                                    "feed_generation":prepared.get("feed_generation")}]})
+                    symbol_skip_reasons[symbol]="CANONICAL_FEED_SYNC_FAILED:"+str(prepared.get("reason") or "UNKNOWN")
+                    continue
                 if prepared["status"]=="CANDLE_INVALID":
                     validation_counts["intraday_failed"]+=1
                     validation_failures.append({"symbol":symbol,"stage":"FIVE_MINUTE_CANDLES","details":prepared["validation"]["errors"]})
@@ -904,7 +922,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 result.update({"scan_observed_bar_timestamp":m5[-1]["timestamp"] if m5 else None,
                   "research_spread_basis":ctx["research_quote"]["spread_basis"],
                   "execution_quote_ready":ctx["research_quote"]["execution_quote_ready"],
-                  "source":"FYERS_HISTORICAL","sector":row["sector"],
+                  "source":"FYERS_HYBRID_CANONICAL_FEED","sector":row["sector"],
                   "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
                   "tick_size":str(master["tick_sizes"][symbol]),
                   "validation":{"status":"PASS","daily_candles":"PASS","intraday_candles":"PASS",
@@ -949,8 +967,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if validation_counts["decision_replay_not_checked"]:
         validation_failures.append({"stage":"DECISION_REPLAY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_REPLAYED","ranked":len(ranked),"checked":validation_counts["decision_replay_checked"]}]})
     validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_integrity_checked"]+validation_counts["decision_replay_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["decision_replay_not_checked"]+validation_counts["decision_replay_failed"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_evaluation_failed"]+(1 if coverage_degraded else 0)
+    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["decision_replay_not_checked"]+validation_counts["decision_replay_failed"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_evaluation_failed"]+validation_counts["feed_sync_failed"]+(1 if coverage_degraded else 0)
     coverage_complete=(not coverage_degraded
+        and validation_counts["feed_sync_failed"]==0
         and validation_counts["daily_checked"]==len(requested)
         and validation_counts["intraday_checked"]==len(daily_items)
         and validation_counts["indicator_checked"]==len(ranked)
@@ -970,7 +989,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     scan_validation={"status":validation_status,
       "counts":validation_counts,"indicator_checks":indicator_quality,"failure_count":len(validation_failures),
       "failure_samples":validation_failures[:10],"checks_performed":validation_total,
-      "method":"OHLCV_TIMESTAMP_AND_INDEPENDENT_DECIMAL_DECISION_VALIDATION",
+      "method":"OHLCV_TIMESTAMP_CANONICAL_FEED_SYNC_AND_INDEPENDENT_DECIMAL_DECISION_VALIDATION",
       "entry_authorized":False}
     performance["ranking_and_validation_seconds"]=round(time.monotonic()-ranking_validation_started,3)
     performance["total_scan_seconds"]=round(time.monotonic()-scan_started_monotonic,3)
@@ -1039,7 +1058,16 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         # Evidence capture is intentionally fail-open for research availability;
         # it cannot authorize, block, or alter a paper decision.
         pass
-    return {"status":"RESEARCH_ONLY","source":"FYERS_HISTORICAL_AND_QUOTES","market_regime":regime,
+    feed_sync_failures=validation_counts["feed_sync_failed"]
+    feed_sync_checks=sum(1 for item in candidate_preparations.values()
+                         if item[0].get("status") in {"READY","FEED_SYNC_FAILED"})
+    return {"status":"RESEARCH_ONLY","source":"FYERS_HYBRID_CANONICAL_FEED_AND_QUOTES",
+      "data_feed":{"model":"FYERS_REST_BOOTSTRAP_AND_RECOVERY_PLUS_WEBSOCKET_CANONICAL_1M_DERIVED_5M_15M",
+        "scanner_candle_source":"CANONICAL_LOCAL_5M_15M_WITH_VALIDATED_REST_HISTORY",
+        "feed_sync_status":"DEGRADED" if feed_sync_failures else "VALIDATED",
+        "feed_sync_checks":feed_sync_checks,"feed_sync_failures":feed_sync_failures,
+        "entry_authorized":False,"live_orders_enabled":False},
+      "market_regime":regime,
       "scan_performance":performance,
       "symbol_scan_timings":symbol_scan_timings,
       "scan_validation":scan_validation,

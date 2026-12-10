@@ -212,6 +212,7 @@ _state = {
     "data_type": "SymbolUpdate", "live_orders_enabled": False,
     "entry_authorized": False, "reconnect_gap_detected": False,
     "recovery_required": False, "local_resolutions": [1, 5, 15],
+    "feed_generation": 0,
 }
 
 
@@ -818,6 +819,117 @@ def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = Tru
     return rows
 
 
+def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None) -> dict:
+    """Take one generation-consistent 5m/15m strategy snapshot.
+
+    Validated REST history supplies prior sessions and the contiguous opening
+    prefix. Current-session bars must match the canonical WebSocket-derived
+    5m cache captured in the same lock-held snapshot as the 15m cache.
+    Reconnects, missing bars, and snapshot races fail closed.
+    """
+    from core.time_utils import IST, epoch_ist_date
+    from services.strategy_engine import aggregate_15m
+
+    observed_at = now or datetime.now(timezone.utc)
+    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    session_date = observed_at.astimezone(IST).date()
+    is_index = symbol in _INDEX_SYMBOLS
+
+    with _LOCK:
+        state = {
+            "connected": bool(_state.get("connected")),
+            "recovery_required": bool(_state.get("recovery_required")),
+            "reconnect_gap_detected": bool(_state.get("reconnect_gap_detected")),
+            "feed_generation": int(_state.get("feed_generation") or 0),
+        }
+        local_5m = [dict(row) for row in _candles.get((symbol, 5), {}).values()]
+        local_15m = [dict(row) for row in _candles.get((symbol, 15), {}).values()]
+
+    def eligible_current(rows, minutes):
+        accepted = []
+        for row in rows:
+            try:
+                stamp = int(row["timestamp"])
+                if (epoch_ist_date(stamp) != session_date
+                        or stamp + minutes * 60 > observed_at.timestamp()
+                        or row.get("complete") is not True
+                        or row.get("volume_integrity_invalidated") is True
+                        or int(row.get("ticks") or 0) <= 0):
+                    continue
+                if not is_index and row.get("volume_baseline_valid") is not True:
+                    continue
+                accepted.append(row)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+        return sorted(accepted, key=lambda row: int(row["timestamp"]))
+
+    if not state["connected"] or state["recovery_required"] or state["reconnect_gap_detected"]:
+        return {
+            "synchronized": False, "status": "BLOCKED",
+            "reason": "SOCKET_DISCONNECTED_OR_RECOVERY_REQUIRED",
+            "feed_generation": state["feed_generation"],
+            "candles_5m": list(five_minute_history or []), "candles_15m": [],
+        }
+
+    canonical_5m = eligible_current(local_5m, 5)
+    provided_current = {
+        int(row["timestamp"]): row
+        for row in (five_minute_history or [])
+        if epoch_ist_date(row.get("timestamp")) == session_date
+    }
+    reason = None
+    if not canonical_5m:
+        reason = "NO_VALIDATED_CANONICAL_CURRENT_SESSION_5M"
+    else:
+        for row in canonical_5m:
+            stamp = int(row["timestamp"])
+            supplied = provided_current.get(stamp)
+            if supplied is None:
+                reason = "SCANNER_5M_SNAPSHOT_MISSING_CANONICAL_FEED_BAR"
+                break
+            try:
+                if any(
+                    not math.isclose(float(row[field]), float(supplied[field]),
+                                     rel_tol=0.0, abs_tol=1e-9)
+                    for field in ("open", "high", "low", "close")
+                ):
+                    reason = "SCANNER_5M_SNAPSHOT_DIFFERS_FROM_CANONICAL_FEED"
+                    break
+            except (KeyError, TypeError, ValueError, OverflowError):
+                reason = "SCANNER_5M_SNAPSHOT_INVALID_CANONICAL_BAR"
+                break
+    if reason:
+        return {
+            "synchronized": False, "status": "BLOCKED", "reason": reason,
+            "feed_generation": state["feed_generation"],
+            "canonical_5m_count": len(canonical_5m),
+            "scanner_current_5m_count": len(provided_current),
+            "candles_5m": list(five_minute_history or []), "candles_15m": [],
+        }
+
+    historical_5m = [
+        row for row in (five_minute_history or [])
+        if epoch_ist_date(row.get("timestamp")) < session_date
+    ]
+    historical_15m = aggregate_15m(historical_5m) if historical_5m else []
+    canonical_15m = eligible_current(local_15m, 15)
+    combined_15m = historical_15m + canonical_15m
+    combined_15m.sort(key=lambda row: int(row["timestamp"]))
+    return {
+        "synchronized": True, "status": "SYNCED", "reason": None,
+        "feed_generation": state["feed_generation"],
+        "canonical_5m_count": len(canonical_5m),
+        "canonical_15m_count": len(canonical_15m),
+        "historical_15m_count": len(historical_15m),
+        "candles_5m": list(five_minute_history or []),
+        "candles_15m": combined_15m,
+        "source": "FYERS_REST_HISTORY_PLUS_CANONICAL_WEBSOCKET_CANDLES",
+        "observed_at": observed_at.isoformat(),
+        "live_orders_enabled": False, "entry_authorized": False,
+    }
+
+
 def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
     """Return historical 15m bars plus Data Feed-owned current-session 15m bars.
 
@@ -1235,7 +1347,8 @@ def _reset_active_candle_state_for_startup():
         # Only a fresh feed generation with a cleared candle cache may clear
         # a previous reconnect gap. SDK auto-reconnect never calls this path.
         _state.update(reconnect_gap_detected=False, recovery_required=True,
-                      status="BOOTSTRAPPING", last_error=None)
+                      status="BOOTSTRAPPING", last_error=None,
+                      feed_generation=int(_state.get("feed_generation") or 0) + 1)
 
 
 def _start_fyers_data_socket():
