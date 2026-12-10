@@ -879,7 +879,8 @@ def strategy_analytics():
             group = groups[str(trade.get(key) or "UNKNOWN")]
             group["trades"] += 1
             group["net_pnl"] += trade["_net_pnl_decimal"]
-            group[trade["outcome"].lower()] += 1
+            outcome_key = {"WIN": "wins", "LOSS": "losses", "BREAKEVEN": "breakeven"}[trade["outcome"]]
+            group[outcome_key] += 1
         result = []
         for name, group in sorted(groups.items()):
             result.append({
@@ -1007,10 +1008,12 @@ def trade_excursion_analytics():
             "position_id": row["position_id"], "symbol": row["symbol"], "side": row["side"],
             "status": row["status"], "opened_at": row["opened_at"], "closed_at": row["closed_at"],
             "measured": observed,
-            "mfe_r": row.get("mfe_r") if observed else None,
-            "mae_r": row.get("mae_r") if observed else None,
-            "realised_r": row.get("realised_r") if observed and row["status"] == "CLOSED" else None,
-            "profit_given_back_r": row.get("profit_given_back_r") if observed and row["status"] == "CLOSED" else None,
+            # excursion_json is the canonical persisted observation payload;
+            # numeric columns remain a compatibility fallback for older rows.
+            "mfe_r": state.get("mfe_r", row.get("mfe_r")) if observed else None,
+            "mae_r": state.get("mae_r", row.get("mae_r")) if observed else None,
+            "realised_r": state.get("realised_r", row.get("realised_r")) if observed and row["status"] == "CLOSED" else None,
+            "profit_given_back_r": state.get("profit_given_back_r", row.get("profit_given_back_r")) if observed and row["status"] == "CLOSED" else None,
             "time_in_r_buckets": buckets,
             "observation_basis": "LIVE_GUARDIAN_EXECUTABLE_BID_ASK_SAMPLES",
         }
