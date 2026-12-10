@@ -180,12 +180,14 @@ def composite_score(*, liquidity_score: str, adr_score: str) -> Decimal:
         raise ValueError("component scores must be between 0 and 100")
     return Decimal(".60")*liquidity + Decimal(".40")*adr
 
-def rank_candidates(rows: list[dict], *, sector_cap: int = 5, limit: int = 25) -> list[dict]:
+def rank_candidates(rows: list[dict], *, sector_cap: int | None = None, limit: int | None = None) -> list[dict]:
     """Rank globally first, then apply deterministic per-sector caps."""
     # Keep ranking aligned with the configured equity universe rather than a
     # historical hard-coded stock count. Import lazily to avoid module cycles.
     from services.market_data import WATCHLIST
     universe_size = len(WATCHLIST)
+    sector_cap = min(5, universe_size) if sector_cap is None else sector_cap
+    limit = min(25, universe_size) if limit is None else limit
     if not 1 <= sector_cap <= universe_size or not 1 <= limit <= universe_size:
         raise ValueError(f"sector_cap and limit must be 1..{universe_size}")
     ranked=[]
