@@ -579,6 +579,10 @@ def _check_market_data_readiness():
     if not connection.get("connected"):
         return {"status": "WAITING_FOR_FYERS", "reason": "FYERS read-only authorization is not connected.", "entry_authorized": False, "live_orders_enabled": False}
     feed = socket_snapshot()
+    if feed.get("reconnect_gap_detected"):
+        return {"status": "WAITING_FOR_RECONNECT_GAP_RECOVERY",
+                "reason": "FYERS reconnected after a data gap. Live candles remain blocked until a fresh feed generation is initialized.",
+                "reconnect_gap_detected": True, "entry_authorized": False, "live_orders_enabled": False}
     if not feed.get("connected") or feed.get("recovery_required"):
         return {"status": "WAITING_FOR_SOCKET", "reason": "FYERS market-data socket is connecting or recovering.", "entry_authorized": False, "live_orders_enabled": False}
     candle_history = candle_history_snapshot()
@@ -612,6 +616,17 @@ def _check_market_data_readiness():
     required = min(20, len(WATCHLIST))
     if fresh < required:
         return {"status": "WAITING_FOR_LIVE_QUOTES", "reason": f"Waiting for fresh FYERS ticks: {fresh}/{len(WATCHLIST)}; at least {required} are required.", "fresh_symbols": fresh, "required_fresh_symbols": required, "entry_authorized": False, "live_orders_enabled": False}
+    from monitoring.market_data_audit import audit_socket_feed
+    feed_integrity = audit_socket_feed(
+        feed, expected_symbols=list(WATCHLIST.values()),
+        required_trade_symbols=list(WATCHLIST.values()),
+        required_15m_symbols=list(WATCHLIST.values()),
+        now_epoch=time.time(), require_1m_continuity=True,
+    )
+    if feed_integrity.get("status") != "VALID":
+        return {"status": "WAITING_FOR_LIVE_CANDLE_INTEGRITY",
+                "reason": "Live 1m continuity, locally derived 5m/15m coverage, or socket queue health is not valid.",
+                "feed_integrity": feed_integrity, "entry_authorized": False, "live_orders_enabled": False}
     now = time.time()
     if _last_readiness_master_result is None or now - _last_readiness_master_check_epoch >= 30:
         _last_readiness_master_result = load_instrument_tick_sizes()
