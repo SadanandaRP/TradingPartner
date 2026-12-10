@@ -6,8 +6,9 @@ from services.market_data import (
 
 
 def test_stock_universe_defaults_to_full_available_roster():
-    assert _resolve_stock_universe_size(None, available_count=50) == 50
-    assert _resolve_stock_universe_size("", available_count=50) == 50
+    available_count = len(_AVAILABLE_WATCHLIST)
+    assert _resolve_stock_universe_size(None, available_count=available_count) == available_count
+    assert _resolve_stock_universe_size("", available_count=available_count) == available_count
 
 
 def test_stock_universe_selects_requested_number_in_stable_order():
@@ -27,9 +28,9 @@ def test_configured_stock_universe_matches_resolved_count_and_sector_map():
 
 def test_stock_universe_accepts_trimmed_integer_and_rejects_invalid_or_out_of_range_values():
     assert _resolve_stock_universe_size(" 2 ", available_count=50) == 2
-    for raw in ("0", "-1", "51", "1.5", "abc", "02"):
+    for raw in ("0", "-1", str(len(_AVAILABLE_WATCHLIST) + 1), "1.5", "abc", "02"):
         try:
-            _resolve_stock_universe_size(raw, available_count=50)
+            _resolve_stock_universe_size(raw, available_count=len(_AVAILABLE_WATCHLIST))
         except RuntimeError:
             continue
         raise AssertionError(f"invalid STOCK_UNIVERSE_SIZE accepted: {raw!r}")
