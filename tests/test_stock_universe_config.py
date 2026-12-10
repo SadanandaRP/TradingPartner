@@ -85,7 +85,7 @@ def test_dashboard_universe_panels_do_not_use_a_hardcoded_50_fallback():
     assert "Number(v?.symbols_total)||50" not in app_js
     assert "0 / 50" not in index_html
     assert "datafeed-universe" in app_js
-    assert "stock-universe-sync-2" in index_html
+    assert "datafeed-api-wiring-5" in index_html
 
 
 def test_launcher_refuses_to_attach_to_an_existing_dashboard_process():
