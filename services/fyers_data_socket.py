@@ -552,12 +552,19 @@ def record_history_bootstrap(
     diagnostics can report provenance and never imply that history was built
     from observed WebSocket ticks.
     """
-    if minutes not in (5, 15) or not isinstance(rows, (list, tuple)) or symbol not in _SYMBOLS:
+    if minutes not in (1, 5, 15) or not isinstance(rows, (list, tuple)) or symbol not in _SYMBOLS:
         return 0
     now = time.time()
     today = datetime.fromtimestamp(now, timezone.utc).astimezone(_IST).date()
     interval = minutes * 60
     accepted = {}
+    allowed_dates = {today}
+    if minutes == 1:
+        observed_dates = sorted({
+            datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(_IST).date()
+            for row in rows if isinstance(row, dict) and str(row.get("timestamp", "")).lstrip("-").isdigit()
+        })
+        allowed_dates = set(observed_dates[-2:])
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -572,7 +579,7 @@ def record_history_bootstrap(
                 or local_stamp is None or local_stamp.weekday() >= 5
                 or (local_stamp.hour, local_stamp.minute) < (9, 15)
                 or (local_stamp.hour, local_stamp.minute) >= (15, 30)
-                or local_stamp.date() != today
+                or local_stamp.date() not in allowed_dates
                 or not all(math.isfinite(value) for value in values)
                 or min(op, high, low, close) <= 0 or volume < 0
                 or high < max(op, close, low) or low > min(op, close, high)):
@@ -610,16 +617,22 @@ def record_history_bootstrap(
 
 
 def history_bootstrap_snapshot(symbol: str, minutes: int = 5):
-    if minutes not in (5, 15):
-        raise ValueError("Only 5-minute and 15-minute history bootstrap is supported.")
+    if minutes not in (1, 5, 15):
+        raise ValueError("Only 1-minute, 5-minute and 15-minute history bootstrap is supported.")
     now = time.time()
     with _LOCK:
         rows = [dict(row) for row in _history_candles.get((symbol, minutes), {}).values()]
     rows.sort(key=lambda row: row["timestamp"])
     rows = [row for row in rows if row["timestamp"] + minutes * 60 <= now]
     latest = rows[-1] if rows else None
+    session_dates = sorted({
+        datetime.fromtimestamp(row["timestamp"], timezone.utc).astimezone(_IST).date().isoformat()
+        for row in rows
+    })
     return {
         "completed_candles": len(rows),
+        "session_dates": session_dates,
+        "sessions_covered": len(session_dates),
         "latest_completed_timestamp": latest["timestamp"] if latest else None,
         "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
         "source": "FYERS_HISTORY_BOOTSTRAP" if latest else None,

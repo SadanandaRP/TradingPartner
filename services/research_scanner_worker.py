@@ -572,6 +572,7 @@ def _check_market_data_readiness():
     global _last_readiness_master_check_epoch, _last_readiness_master_result
     from services.fyers_connection import fyers_status
     from services.fyers_data_socket import snapshot as socket_snapshot
+    from services.candle_history_bootstrap import snapshot as candle_history_snapshot
     from services.market_data import WATCHLIST
     from services.scanner import load_instrument_tick_sizes
     connection = fyers_status()
@@ -580,6 +581,15 @@ def _check_market_data_readiness():
     feed = socket_snapshot()
     if not feed.get("connected") or feed.get("recovery_required"):
         return {"status": "WAITING_FOR_SOCKET", "reason": "FYERS market-data socket is connecting or recovering.", "entry_authorized": False, "live_orders_enabled": False}
+    candle_history = candle_history_snapshot()
+    if candle_history.get("status") != "COMPLETE":
+        return {
+            "status": "WAITING_FOR_CANDLE_HISTORY_BOOTSTRAP",
+            "reason": "Initial FYERS 1m, 5m and 15m history is still loading or retrying; strategy scans and paper entries remain blocked.",
+            "candle_history_bootstrap": candle_history,
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
     from routers.api import data_feed_quality
     quality = data_feed_quality()
     # Bootstrap the official 09:15 5m history prefix before applying the

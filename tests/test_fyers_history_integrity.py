@@ -29,6 +29,32 @@ class FakeFyers:
     def __init__(self,candles):self.candles=candles
     def history(self,payload):return {"s":"ok","candles":self.candles}
 
+
+
+
+def test_history_supports_one_minute_resolution_and_validates_minute_alignment(monkeypatch):
+    stamp = int(datetime(2026, 12, 4, 9, 16, tzinfo=IST).timestamp())
+    client = FakeFyers([[stamp, "100", "102", "99", "101", "125"]])
+    monkeypatch.setattr(history, "get_fyers_client", lambda: client)
+    rows = history.fetch_history(
+        "NSE:ONE-MINUTE-EQ", "1", 2, end_date=date(2026, 12, 4)
+    )
+    assert rows[0]["timestamp"] == stamp
+    assert rows[0]["volume"] == "125"
+    assert history.history_diagnostics(
+        "NSE:ONE-MINUTE-EQ", "1", 2, end_date=date(2026, 12, 4)
+    )["source"] == "FYERS_REST"
+
+
+def test_one_minute_history_rejects_non_minute_aligned_timestamp(monkeypatch):
+    monkeypatch.setattr(
+        history, "get_fyers_client",
+        lambda: FakeFyers([[TS + 1, "100", "102", "99", "101", "100"]]),
+    )
+    with pytest.raises(MarketDataUnavailable, match="aligned"):
+        history.fetch_history("NSE:BAD-ONE-MINUTE-EQ", "1", 2, end_date=date(2026, 12, 4))
+
+
 def test_history_normalizes_milliseconds_and_validates_ohlcv(monkeypatch):
     monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([[TS*1000,"100","102","99","101","1000"]]))
     rows=history.fetch_history("NSE:TIMEFIX-EQ","5",1,end_date=date(2026,12,4))

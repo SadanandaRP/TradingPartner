@@ -27,6 +27,7 @@ async def lifespan(app: FastAPI):
     """Start background services once and stop them with a bounded shutdown."""
     from services.paper_guardian_worker import start_guardian_worker
     from services.fyers_data_socket import start_fyers_data_socket
+    from services.candle_history_bootstrap import start_candle_history_bootstrap
     from services.research_scanner_worker import start_research_scanner
     from services.premarket_intelligence import start_premarket_worker
     from services.deferred_research_scheduler import start_scheduler
@@ -36,6 +37,9 @@ async def lifespan(app: FastAPI):
     # its first cycle can use WebSocket data when the connection is available.
     # The scanner retains its validated REST fallback during connection/recovery.
     start_fyers_data_socket()
+    # Fetch the initial provider history at a controlled pace before allowing
+    # strategy scans; live WebSocket candle construction runs concurrently.
+    start_candle_history_bootstrap()
     start_research_scanner()
     start_premarket_worker()
     # Heavy historical research remains queued until the verified NSE post-market window.
@@ -57,11 +61,13 @@ async def _stop_background_services():
     from services.paper_guardian_worker import stop_guardian_worker
     from services.research_scanner_worker import stop_research_scanner
     from services.fyers_data_socket import stop_fyers_data_socket
+    from services.candle_history_bootstrap import stop_candle_history_bootstrap
     from services.premarket_intelligence import stop_premarket_worker
     from services.deferred_research_scheduler import stop_scheduler
 
     tasks = (
         ("fyers_socket", stop_fyers_data_socket),
+        ("candle_history_bootstrap", stop_candle_history_bootstrap),
         ("paper_guardian", stop_guardian_worker),
         ("research_scanner", stop_research_scanner),
         ("premarket_intelligence", stop_premarket_worker),
@@ -166,11 +172,13 @@ def healthz():
     from services.research_scanner_worker import snapshot as scanner_snapshot
     from services.fyers_data_socket import snapshot as socket_snapshot
     from services.premarket_intelligence import snapshot as premarket_snapshot
+    from services.candle_history_bootstrap import snapshot as candle_history_snapshot
 
     guardian = guardian_snapshot()
     scanner = scanner_snapshot()
     socket = socket_snapshot()
     premarket = premarket_snapshot()
+    candle_history = candle_history_snapshot()
     from services.worker_health import evaluate_worker_health
     worker_health = evaluate_worker_health(
         guardian, scanner, now_epoch=__import__("time").time()
@@ -181,6 +189,7 @@ def healthz():
         "paper_only": True,
         "live_orders_enabled": False,
         "worker_health": worker_health,
+        "candle_history_bootstrap": candle_history,
         "workers": {
             "paper_guardian": guardian,
             "research_scanner": {

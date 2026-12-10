@@ -88,7 +88,7 @@ def _write_daily_disk_cache(key,candles):
 # Provider history is the stable completed-session base. Live completed socket
 # candles are overlaid separately and their freshness is checked independently.
 # Reuse the base for the session instead of re-downloading it every scan.
-_CACHE_TTL={"5":28800,"15":28800,"D":28800}
+_CACHE_TTL={"1":28800,"5":28800,"15":28800,"D":28800}
 
 def history_diagnostics(symbol: str, resolution: str, days: int, end_date: date | None = None):
     """Return diagnostics for the exact requested history range, if captured."""
@@ -125,7 +125,7 @@ def _cached_history(key, start, end, ttl):
 def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None,
                   *, use_cache: bool=True, budget_wait_seconds: float|None=None,
                   cache_ttl_seconds: float|None=None):
-    if resolution not in {"5","15","D"}:raise ValueError("resolution must be 5, 15 or D")
+    if resolution not in {"1","5","15","D"}:raise ValueError("resolution must be 1, 5, 15 or D")
     if not 1<=days<=365:raise ValueError("days must be 1..365")
     today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
     end=end_date or today
@@ -182,7 +182,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         record_outcome(request_event_id, "SUCCESS")
         candles_by_timestamp={}
         duplicate_rows_collapsed=0
-        interval_seconds={"5":300,"15":900,"D":None}[resolution]
+        interval_seconds={"1":60,"5":300,"15":900,"D":None}[resolution]
         for row_index, row in enumerate(raw_candles):
             if not isinstance(row,list) or len(row)<6:
                 raise MarketDataUnavailable(f"Malformed FYERS candle row for {key[0]} at index {row_index}.")
@@ -251,10 +251,13 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
 
 def _capture_history_sample(symbol, resolution, candles, *, source, requested_days):
     """Capture validated history for research and feed diagnostics, best effort."""
-    if resolution in {"5", "15"}:
+    if resolution in {"1", "5", "15"}:
         try:
             from services.fyers_data_socket import record_history_bootstrap
-            record_history_bootstrap(canonical_symbol(symbol), int(resolution), candles)
+            record_history_bootstrap(
+                canonical_symbol(symbol), int(resolution), candles,
+                replace_existing=(resolution == "1"),
+            )
         except Exception:
             # Diagnostics must never interrupt validated broker data delivery.
             pass
