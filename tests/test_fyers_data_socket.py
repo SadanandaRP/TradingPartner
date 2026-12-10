@@ -106,6 +106,41 @@ def test_validated_history_bootstrap_is_separate_from_tick_built_candles(monkeyp
     assert stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=False) == []
 
 
+def test_history_bootstrap_replacement_discards_stale_build_before_rebuilding(monkeypatch):
+    now = datetime(2026, 12, 8, 12, 10, tzinfo=IST).timestamp()
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    key = ("NSE:RELIANCE-EQ", 5)
+    old_stamp = int(datetime(2026, 12, 8, 11, 55, tzinfo=IST).timestamp())
+    fresh_stamp = int(datetime(2026, 12, 8, 12, 5, tzinfo=IST).timestamp())
+    with stream._LOCK:
+        stream._history_candles[key] = {
+            old_stamp: {
+                "timestamp": old_stamp, "open": 100, "high": 101, "low": 99,
+                "close": 100, "volume": 100, "complete": True,
+                "source": "STALE_TEST_BUILD",
+            }
+        }
+
+    fresh = [{
+        "timestamp": fresh_stamp, "open": 101, "high": 103, "low": 100,
+        "close": 102, "volume": 250,
+    }]
+    assert stream.record_history_bootstrap(
+        "NSE:RELIANCE-EQ", 5, fresh, replace_existing=True
+    ) == 1
+    rebuilt = stream.history_bootstrap_snapshot("NSE:RELIANCE-EQ", 5)
+    assert rebuilt["completed_candles"] == 1
+    assert rebuilt["latest_completed_timestamp"] == fresh_stamp
+    assert old_stamp not in stream._history_candles[key]
+    assert stream._history_candles[key][fresh_stamp]["source"] == "FYERS_HISTORY_BOOTSTRAP"
+
+    # A failed fresh rebuild must not silently retain the previous build.
+    assert stream.record_history_bootstrap(
+        "NSE:RELIANCE-EQ", 5, [], replace_existing=True
+    ) == 0
+    assert stream.history_bootstrap_snapshot("NSE:RELIANCE-EQ", 5)["completed_candles"] == 0
+
+
 def test_history_bootstrap_rejects_out_of_session_and_unknown_symbols(monkeypatch):
     now = datetime(2026, 12, 8, 12, 10, tzinfo=IST).timestamp()
     monkeypatch.setattr(stream.time, "time", lambda: now)
