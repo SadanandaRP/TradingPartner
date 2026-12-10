@@ -8,7 +8,7 @@ from core.config import settings
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import finalize_excursion_metrics
-from services.paper_risk_config import MAX_OPEN_POSITIONS, MAX_PAPER_QUANTITY
+from services.paper_risk_config import MAX_OPEN_POSITIONS
 
 def positions():
     with connect() as db:return [dict(r) for r in db.execute("SELECT * FROM positions ORDER BY opened_at DESC")]
@@ -41,8 +41,8 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         raise RuntimeError("Paper broker refuses operation outside PAPER_ONLY mode")
     max_open_positions = _validate_max_open_positions(max_open_positions)
     if side not in {"LONG","SHORT"}:raise ValueError("Invalid side")
-    if not isinstance(qty,int) or isinstance(qty,bool) or qty<1 or qty>MAX_PAPER_QUANTITY:
-        raise ValueError(f"Quantity must be 1..{MAX_PAPER_QUANTITY}")
+    if not isinstance(qty,int) or isinstance(qty,bool) or qty<1:
+        raise ValueError("Quantity must be a positive integer")
     symbol=str(symbol).strip().upper()
     if not symbol or len(symbol)>40:raise ValueError("Invalid symbol")
     bid_d=_positive_decimal(bid,"bid");ask_d=_positive_decimal(ask,"ask")
