@@ -387,72 +387,113 @@ def _data_quality_readiness(quality: dict) -> dict:
 
 
 def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
-    """Warm one missing 5m provider session prefix without running strategy entries.
+    """Refresh one stale 5m history tail or validate one missing 09:15 prefix.
 
-    The scanner must not wait for session history that can only be collected
-    inside the scan it is preventing. This bounded preflight reuses the same
-    history adapter/cache and never creates paper positions or grants authority.
+    This runs only after live quote freshness is proven. It is deliberately
+    quota-paced globally as well as per symbol, uses one-day provider history
+    for a stale tail, and never creates candles or authorizes entries.
     """
     from services.market_data import WATCHLIST
-    from services.fyers_history import fetch_strategy_history, session_prefix_diagnostics
+    from services.fyers_history import (
+        fetch_history, fetch_strategy_history, session_prefix_diagnostics,
+    )
 
     moment = now or datetime.now(timezone.utc)
-    local_date = moment.astimezone(_ist).date().isoformat()
+    local_date = moment.astimezone(_ist).date()
+    local_date_key = local_date.isoformat()
     if (str(quality.get("fresh_check_status") or "").upper() != "VALID"
             or str(quality.get("live_feed_status") or "").upper() != "HEALTHY"):
         return {"status": "WAITING_FOR_LIVE_FEED", "symbol": None,
                 "entry_authorized": False, "live_orders_enabled": False}
 
-    rows = session_prefix_diagnostics(local_date)
-    valid = {row.get("symbol") for row in rows
-             if row.get("resolution") == "5" and row.get("status") == "VALID"}
+    rows = session_prefix_diagnostics(local_date_key)
+    valid_prefix = {
+        row.get("symbol") for row in rows
+        if row.get("resolution") == "5" and row.get("status") == "VALID"
+    }
     symbols = list(dict.fromkeys(WATCHLIST.values()))
-    now_monotonic = time.monotonic()
-    with _prefix_bootstrap_lock:
-        if _prefix_bootstrap_state.get("session_date") != local_date:
-            _prefix_bootstrap_state["session_date"] = local_date
-            _prefix_bootstrap_state["attempts"] = {}
-        attempts = _prefix_bootstrap_state["attempts"]
-        # Progress through the universe instead of retrying the first failed
-        # symbol forever. Retry an unavailable symbol only after one minute.
-        candidate = next((
-            symbol for symbol in symbols
-            if symbol not in valid
-            and (symbol not in attempts or now_monotonic - attempts[symbol] >= 60.0)
-        ), None)
-        if candidate is None:
-            pending = [symbol for symbol in symbols if symbol not in valid]
-            return {"status": "COOLDOWN" if pending else "COMPLETE",
-                    "symbol": None, "pending_symbols": pending,
-                    "valid_symbols": len(valid), "expected_symbols": len(symbols),
-                    "entry_authorized": False, "live_orders_enabled": False}
-        attempts[candidate] = now_monotonic
-
-    try:
-        # Only today's opening prefix is needed for this preflight. A one-day
-        # window avoids downloading multi-week history merely to prove 09:15.
-        # The full strategy scan later requests its normal historical context.
-        fetch_strategy_history(
-            candidate, "5", 1, now=moment,
-            budget_wait_seconds=1.5, require_session_prefix=True,
-            force_history_refresh=True, refresh_incomplete_prefix=False,
-        )
-    except Exception as exc:
-        _logger.warning("Session-prefix bootstrap unavailable for %s: %s",
-                        candidate, str(exc)[:180])
-        return {"status": "RETRY_LATER", "symbol": candidate,
-                "error": type(exc).__name__,
+    missing_tail = set(quality.get("scanner_missing_5m_symbols") or [])
+    missing_prefix = {symbol for symbol in symbols if symbol not in valid_prefix}
+    pending = [
+        symbol for symbol in symbols
+        if symbol in missing_prefix or symbol in missing_tail
+    ]
+    if not pending:
+        return {"status": "COMPLETE", "symbol": None, "pending_symbols": [],
+                "valid_symbols": len(symbols), "expected_symbols": len(symbols),
                 "entry_authorized": False, "live_orders_enabled": False}
 
-    refreshed = session_prefix_diagnostics(local_date)
+    now_monotonic = time.monotonic()
+    with _prefix_bootstrap_lock:
+        if _prefix_bootstrap_state.get("session_date") != local_date_key:
+            _prefix_bootstrap_state["session_date"] = local_date_key
+            _prefix_bootstrap_state["attempts"] = {}
+            _prefix_bootstrap_state["last_attempt_at"] = None
+        attempts = _prefix_bootstrap_state.setdefault("attempts", {})
+        last_attempt_at = _prefix_bootstrap_state.get("last_attempt_at")
+        # At most two bootstrap dispatch starts per minute across the entire
+        # watchlist. The shared FYERS limiter remains the final quota guard.
+        if (last_attempt_at is not None
+                and now_monotonic - float(last_attempt_at) < 30.0):
+            return {"status": "COOLDOWN", "symbol": None,
+                    "pending_symbols": pending,
+                    "retry_after_seconds": round(30.0 - (now_monotonic - float(last_attempt_at)), 1),
+                    "entry_authorized": False, "live_orders_enabled": False}
+        candidate = next((
+            symbol for symbol in pending
+            if symbol not in attempts or now_monotonic - attempts[symbol] >= 60.0
+        ), None)
+        if candidate is None:
+            return {"status": "COOLDOWN", "symbol": None,
+                    "pending_symbols": pending,
+                    "valid_symbols": len(symbols) - len(pending),
+                    "expected_symbols": len(symbols),
+                    "entry_authorized": False, "live_orders_enabled": False}
+        attempts[candidate] = now_monotonic
+        _prefix_bootstrap_state["last_attempt_at"] = now_monotonic
+
+    try:
+        if candidate in missing_prefix:
+            # Opening-prefix validation uses the strategy's canonical adapter.
+            # Do not issue an unbounded prefix-repair retry from this preflight.
+            fetch_strategy_history(
+                candidate, "5", 1, now=moment,
+                budget_wait_seconds=1.5, require_session_prefix=True,
+                force_history_refresh=True, refresh_incomplete_prefix=False,
+            )
+            refresh_kind = "SESSION_PREFIX"
+        else:
+            # The prefix is already valid; only the recent completed 5m tail is
+            # stale. One bounded one-day request refreshes the socket's separate
+            # provider-history cache without downloading multi-week history.
+            fetch_history(
+                candidate, "5", 1, end_date=local_date,
+                use_cache=False, budget_wait_seconds=1.5,
+            )
+            refresh_kind = "FRESH_5M_TAIL"
+    except Exception as exc:
+        _logger.warning("5m history bootstrap unavailable for %s: %s",
+                        candidate, str(exc)[:180])
+        return {"status": "RETRY_LATER", "symbol": candidate,
+                "refresh_kind": "SESSION_PREFIX" if candidate in missing_prefix else "FRESH_5M_TAIL",
+                "error": type(exc).__name__, "pending_symbols": pending,
+                "entry_authorized": False, "live_orders_enabled": False}
+
+    refreshed = session_prefix_diagnostics(local_date_key)
     current = next((row for row in refreshed
                     if row.get("symbol") == candidate and row.get("resolution") == "5"), None)
-    return {"status": "VALID" if current and current.get("status") == "VALID" else "INCOMPLETE",
-            "symbol": candidate, "diagnostic": current,
-            "valid_symbols": sum(1 for row in refreshed
-                                 if row.get("resolution") == "5" and row.get("status") == "VALID"),
-            "expected_symbols": len(symbols),
-            "entry_authorized": False, "live_orders_enabled": False}
+    if refresh_kind == "SESSION_PREFIX":
+        status = "VALID" if current and current.get("status") == "VALID" else "INCOMPLETE"
+    else:
+        status = "HISTORY_REFRESHED"
+    return {
+        "status": status, "symbol": candidate, "refresh_kind": refresh_kind,
+        "diagnostic": current,
+        "valid_symbols": sum(1 for row in refreshed
+                             if row.get("resolution") == "5" and row.get("status") == "VALID"),
+        "expected_symbols": len(symbols), "pending_symbols": pending,
+        "entry_authorized": False, "live_orders_enabled": False,
+    }
 
 
 def _check_market_data_readiness():
