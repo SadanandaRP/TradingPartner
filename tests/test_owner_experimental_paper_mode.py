@@ -35,6 +35,7 @@ def test_automatic_paper_mode_bypasses_only_calibration_and_release_gates(tmp_pa
 
     _prepare(monkeypatch, tmp_path, "automatic-paper.db")
     monkeypatch.setattr(authority, "assess_quality", lambda **kwargs: {"status": "VALID", "reasons": []})
+    monkeypatch.setattr(authority, "_validated_local_candle_evidence", lambda *a, **k: {"valid": True, "reason": None})
 
     result = authorize_paper_entry(
         quote=_valid_quote(), phase="PHASE_1_VALIDATION", instrument_valid=True,
