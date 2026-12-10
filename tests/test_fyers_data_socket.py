@@ -925,3 +925,40 @@ def test_strategy_15m_snapshot_does_not_bypass_reconnect_gap(monkeypatch):
     })
     monkeypatch.setattr(stream, "candle_snapshot", lambda *a, **k: [socket_bar])
     assert stream.strategy_15m_snapshot("NSE:RELIANCE-EQ", [], now=now) == []
+
+
+def test_startup_candle_reset_discards_stored_generation_from_active_memory():
+    symbol = "NSE:RELIANCE-EQ"
+    with stream._LOCK:
+        stream._candles[(symbol, 5)] = {
+            1796558400: {"timestamp": 1796558400, "open": 100, "high": 101,
+                         "low": 99, "close": 100, "volume": 500, "complete": True}
+        }
+        stream._history_candles[(symbol, 5)] = {
+            1796558400: {"timestamp": 1796558400, "open": 100, "high": 101,
+                         "low": 99, "close": 100, "volume": 500, "complete": True}
+        }
+        stream._persisted_candle_fingerprints[(symbol, 5, 1796558400)] = ("old",)
+        stream._last_day_volume[symbol] = 500
+        stream._last_volume_date[symbol] = "2026-12-10"
+        stream._last_volume_timestamp[symbol] = 1796558400
+        stream._last_trade_timestamp[symbol] = 1796558400
+        stream._last_observation_timestamp[symbol] = 1796558400
+        stream._candle_trace["accepted_ticks"] = 12
+        stream._candle_trace["symbols"] = {symbol: {"accepted_ticks": 12}}
+        stream._state["persisted_candles_restored"] = 1
+
+    stream._reset_active_candle_state_for_startup()
+
+    with stream._LOCK:
+        assert stream._candles == {}
+        assert stream._history_candles == {}
+        assert stream._persisted_candle_fingerprints == {}
+        assert stream._last_day_volume == {}
+        assert stream._last_volume_date == {}
+        assert stream._last_volume_timestamp == {}
+        assert stream._last_trade_timestamp == {}
+        assert stream._last_observation_timestamp == {}
+        assert stream._candle_trace["accepted_ticks"] == 0
+        assert stream._candle_trace["symbols"] == {}
+        assert stream._state["persisted_candles_restored"] == 0
