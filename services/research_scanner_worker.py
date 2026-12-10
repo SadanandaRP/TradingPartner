@@ -72,12 +72,12 @@ _prefix_bootstrap_state = {"session_date": None, "attempts": {}, "failures": {}}
 
 
 def _prefix_bootstrap_retry_delay(failure_count: int) -> float:
-    """Return a 60-second initial retry with exponential backoff capped at 15m."""
+    """Return exponential retry delay: 120s after first failure, capped at 15m."""
     try:
         failures = max(0, int(failure_count))
     except (TypeError, ValueError, OverflowError):
         failures = 0
-    return min(60.0 * (2 ** max(0, failures - 1)), 900.0)
+    return min(60.0 * (2 ** failures), 900.0)
 
 
 _BUDGET_KEYS = ("automatic_research_scan_date", "automatic_research_scans_today", "automatic_research_last_scan_epoch", "automatic_research_quota_paused")

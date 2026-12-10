@@ -187,13 +187,15 @@ def setup_no_signal_reason(diagnostics):
         return "STOP_OR_RUNWAY_VALIDATION_FAILED"
     return "NO_QUALIFYING_SETUP_AFTER_VALIDATION"
 
-def target_stop_r(peak_r, entry, one_r, side, friction_per_share=0):
-    """Cost-aware profit lock; cap the ladder's peak-R input at 10R."""
+def target_stop_r(peak_r, entry, one_r, side, friction_per_share=0, peak_cap_r=None):
+    """Cost-aware profit lock; optionally cap the peak-R input for live management."""
     if side not in {"LONG","SHORT"}:raise ValueError("side must be LONG or SHORT")
     peak=dec(peak_r);e=dec(entry);r=dec(one_r);f=dec(friction_per_share)
-    if peak<0 or e<=0 or r<=0 or f<0:raise ValueError("invalid peak, entry, R distance or friction")
+    cap=dec(peak_cap_r) if peak_cap_r is not None else None
+    if peak<0 or e<=0 or r<=0 or f<0 or (cap is not None and cap<=0):
+        raise ValueError("invalid peak, entry, R distance, friction or peak cap")
     if peak<D("1.55"):return None
-    lock_peak=min(peak,D(10))
+    lock_peak=min(peak,cap) if cap is not None else peak
     if lock_peak<D(2):locked=D(0)
     elif lock_peak<D("2.5"):locked=D("1.80")
     elif lock_peak<D(3):locked=D("2.15")

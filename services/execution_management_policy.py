@@ -68,7 +68,7 @@ def evaluate_protective_management(
 
     # Solve the stop's own transaction costs, not the costs at the current
     # market peak. The exit price affects STT, stamp duty, brokerage and GST.
-    trailing = target_stop_r(peak, e, one_r, side, friction_per_share=0)
+    trailing = target_stop_r(peak, e, one_r, side, friction_per_share=0, peak_cap_r=10)
     stop_friction = Decimal("0")
     candidate = stop
     if trailing:
@@ -77,7 +77,7 @@ def evaluate_protective_management(
             stop_friction = round_trip_cost_per_share(
                 entry_price=e, exit_price=candidate, quantity=int(quantity), side=side
             )
-            revised = target_stop_r(peak, e, one_r, side, friction_per_share=stop_friction)
+            revised = target_stop_r(peak, e, one_r, side, friction_per_share=stop_friction, peak_cap_r=10)
             if revised["stop_price"] == trailing["stop_price"]:
                 trailing = revised
                 break

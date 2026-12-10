@@ -1060,5 +1060,6 @@ def test_stale_5m_tail_is_refreshed_even_when_session_prefix_is_already_valid(mo
 
 def test_prefix_bootstrap_retry_backoff_starts_at_60_seconds_and_caps_at_15_minutes():
     from services.research_scanner_worker import _prefix_bootstrap_retry_delay
-    assert [_prefix_bootstrap_retry_delay(n) for n in range(1,5)] == [60.0,60.0,120.0,240.0]
+    assert _prefix_bootstrap_retry_delay(0) == 60.0
+    assert [_prefix_bootstrap_retry_delay(n) for n in range(1,5)] == [120.0,240.0,480.0,900.0]
     assert _prefix_bootstrap_retry_delay(8) == 900.0
