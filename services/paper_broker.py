@@ -29,6 +29,12 @@ def _validate_max_open_positions(value):
         raise ValueError(f"max_open_positions must be between 1 and {MAX_OPEN_POSITIONS}")
     return value
 
+def _validate_quantity(value):
+    """Validate share quantity shape; sizing and liquidity gates set its limit."""
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ValueError("Quantity must be a positive integer")
+    return value
+
 
 def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,session_key=None,
                   tick_size=None,entry_metadata=None,quote_snapshot=None,
@@ -41,8 +47,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         raise RuntimeError("Paper broker refuses operation outside PAPER_ONLY mode")
     max_open_positions = _validate_max_open_positions(max_open_positions)
     if side not in {"LONG","SHORT"}:raise ValueError("Invalid side")
-    if not isinstance(qty,int) or isinstance(qty,bool) or qty<1:
-        raise ValueError("Quantity must be a positive integer")
+    qty = _validate_quantity(qty)
     symbol=str(symbol).strip().upper()
     if not symbol or len(symbol)>40:raise ValueError("Invalid symbol")
     bid_d=_positive_decimal(bid,"bid");ask_d=_positive_decimal(ask,"ask")
