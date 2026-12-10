@@ -1170,6 +1170,12 @@ def socket_quotes():
         "connected": stream_usable,
         "last_message_at": stream.get("last_message_at"),
         "fresh_symbols": sum(1 for item in items if item.get("socket_fresh")),
+        "equity_universe_size": len(WATCHLIST),
+        "equity_symbols_expected": len(WATCHLIST),
+        "equity_symbols_returned": len(items),
+        "index_symbols_expected": 2,
+        "total_subscription_count": len(WATCHLIST) + 2,
+        # Legacy symbols_expected remains equity-only for this equity-only endpoint.
         "symbols_expected": len(WATCHLIST),
         "symbols_returned": len(items),
         "universe_complete": len(items) == len(WATCHLIST),

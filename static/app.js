@@ -138,17 +138,31 @@ function renderOverviewCommandCenter(){
  const quoteChange=q=>{const v=num(first(q,['change_pct','change_percent','percent_change','chp']));return v===null?'—':(v>0?'+':'')+v.toFixed(2)+'%';};
  set('overview-nifty-value',quoteValue(nifty));set('overview-nifty-change',quoteChange(nifty));
  set('overview-vix-value',quoteValue(vix));set('overview-vix-change',quoteChange(vix));
- const equityQuotes=quotes.filter(q=>!String(q.fyers_symbol||'').endsWith('-INDEX'));
- const freshEquities=equityQuotes.filter(q=>q.quote_fresh===true||q.socket_live===true).length;
- const configuredEquityCount=Number(feed.equity_universe_size??d.data_quality?.equity_universe_size??0);
- const missingEquityRows=Math.max(0,configuredEquityCount-equityQuotes.length);
+ // Use the current dashboard's configured equity roster as the single source of truth.
+ // The separately polled feed-quality response may be older and its scanner count
+ // includes index instruments; it must never be used as this equity denominator.
+ const universe=d.data_quality?.stock_universe||{};
+ const configuredSymbols=Array.isArray(universe.equity_symbols)?universe.equity_symbols:[];
+ const configuredSet=new Set(configuredSymbols.map(x=>String(x).toUpperCase()));
+ const allEquityRows=quotes.filter(q=>{
+  const symbol=String(q.fyers_symbol||q.symbol||'').toUpperCase();
+  return symbol&&!symbol.endsWith('-INDEX');
+ });
+ const equityQuotes=configuredSet.size
+  ?allEquityRows.filter(q=>configuredSet.has(String(q.fyers_symbol||q.symbol||'').toUpperCase()))
+  :allEquityRows;
+ const uniqueEquityRows=new Map(equityQuotes.map(q=>[String(q.fyers_symbol||q.symbol||'').toUpperCase(),q]));
+ const freshEquities=[...uniqueEquityRows.values()].filter(q=>q.quote_fresh===true||q.socket_live===true).length;
+ const configuredEquityCount=configuredSet.size||Number(d.data_quality?.equity_universe_size??0);
+ const returnedEquityCount=uniqueEquityRows.size;
+ const missingEquityRows=Math.max(0,configuredEquityCount-returnedEquityCount);
  set('overview-universe-value',freshEquities+' / '+(configuredEquityCount||'—'));
- set('overview-universe-detail',equityQuotes.length+' quote rows returned · '+missingEquityRows+' missing · fresh ≤15s');
+ set('overview-universe-detail',returnedEquityCount+' / '+(configuredEquityCount||'—')+' equity rows returned · '+missingEquityRows+' missing · fresh ≤15s');
  setStatus('overview-check-app',appGood?'HEALTHY':healthStatus,appGood?'good':'bad');
  setStatus('overview-check-fyers',fyersLabel,fyersConnected?'good':'bad');
  const preStatus=String(first(p,['status'],'NOT RUN')).toUpperCase();
  setStatus('overview-check-premarket',preStatus.replaceAll('_',' '),preStatus==='COMPLETE'||preStatus==='READY'?'good':preStatus==='RUNNING'?'warn':'unknown');
- setStatus('overview-check-market',quotes.length?freshEquities+' / '+equityQuotes.length+' FRESH':'NO QUOTES',freshEquities?'good':'bad');
+ setStatus('overview-check-market',configuredEquityCount?freshEquities+' / '+configuredEquityCount+' EQUITIES FRESH':'NO UNIVERSE DATA',freshEquities?'good':'bad');
  setStatus('overview-check-feed',feedLabel,feedGood?'good':'bad');
  const histStatus=String(first(hist,['status'],'NOT RUN')).toUpperCase();
  setStatus('overview-check-history',histStatus.replaceAll('_',' '),histStatus==='COMPLETE'||histStatus==='VALID'?'good':histStatus==='RUNNING'||histStatus==='QUEUED'?'warn':'unknown');
