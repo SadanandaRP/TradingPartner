@@ -8,10 +8,10 @@ from decimal import Decimal, InvalidOperation
 import os
 
 RISK_PER_TRADE_PCT = Decimal("2.00")
-DAILY_LOSS_LIMIT_PCT = Decimal("1.50")
+DAILY_LOSS_LIMIT_PCT = Decimal("6.00")
 MAX_OPEN_POSITIONS = 2
 MAX_DAILY_LOSSES = 3
-GLOBAL_ACTIVE_STOP_RISK_PCT = Decimal("2.50")
+GLOBAL_ACTIVE_STOP_RISK_PCT = Decimal("4.00")
 MAX_STOP_DISTANCE_PCT = Decimal("1.00")
 MINIMUM_REWARD_RISK = Decimal("2.00")
 
