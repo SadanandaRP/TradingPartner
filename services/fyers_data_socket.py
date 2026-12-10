@@ -43,7 +43,6 @@ _last_day_volume: dict[str, int] = {}
 _last_volume_date: dict[str, str] = {}
 _last_volume_timestamp: dict[str, int] = {}
 _last_trade_timestamp: dict[str, int] = {}
-_last_trade_qty: dict[str, int] = {}
 _last_observation_timestamp: dict[str, int] = {}
 # Bounded, payload-free diagnostics for the tick -> candle pipeline.
 _candle_trace = {
@@ -1161,7 +1160,6 @@ def _reset_active_candle_state_for_startup():
         _last_volume_date.clear()
         _last_volume_timestamp.clear()
         _last_trade_timestamp.clear()
-        _last_trade_qty.clear()
         _last_observation_timestamp.clear()
         _quotes.clear()
         _depth_quotes.clear()
