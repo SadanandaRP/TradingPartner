@@ -18,11 +18,76 @@ from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS
 BLOCKING_RISK={"CALIBRATION_FAILURE","STALE","REQUIRES_REVIEW","DEGRADED"}
 BLOCKING_HEALTH={"DEGRADED","SUSPENDED","REVIEW_REQUIRED"}
 
+def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp, *, now=None) -> dict:
+    """Verify local 5m trigger and current-session NIFTY 15m evidence independently."""
+    from services.market_data import canonical_symbol
+    from services.fyers_data_socket import snapshot as socket_snapshot, candle_snapshot
+    from core.time_utils import IST
+    moment = now or datetime.now(timezone.utc)
+    try:
+        expected = int(expected_trigger_bar_timestamp)
+    except (TypeError, ValueError, OverflowError):
+        return {"valid": False, "reason": "TRIGGER_BAR_TIMESTAMP_MISSING"}
+    feed = socket_snapshot()
+    if (feed.get("connected") is not True or feed.get("recovery_required") is True
+            or feed.get("reconnect_gap_detected") is True):
+        return {"valid": False, "reason": "SOCKET_GENERATION_NOT_TRUSTED"}
+    symbol = canonical_symbol(symbol)
+    today = moment.astimezone(IST).date()
+    five_rows = candle_snapshot(symbol, 5, completed_only=True)
+    today_five = [
+        row for row in five_rows
+        if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() == today
+    ]
+    if not today_five:
+        return {"valid": False, "reason": "NO_CURRENT_SESSION_LOCAL_5M_CANDLE"}
+    latest_five = max(today_five, key=lambda row: int(row["timestamp"]))
+    if int(latest_five.get("timestamp", -1)) != expected:
+        return {"valid": False, "reason": "SIGNAL_NOT_LATEST_COMPLETED_LOCAL_5M_BAR"}
+    if (latest_five.get("source") != "LOCAL_1M_AGGREGATION"
+            or latest_five.get("complete") is not True
+            or latest_five.get("constituent_count") != 5
+            or latest_five.get("expected_constituent_count") != 5
+            or latest_five.get("volume_baseline_valid") is not True
+            or latest_five.get("volume_integrity_invalidated") is True):
+        return {"valid": False, "reason": "LOCAL_5M_CANDLE_PROVENANCE_OR_VOLUME_INVALID"}
+    one_rows = candle_snapshot(symbol, 1, completed_only=True)
+    one_by_stamp = {int(row["timestamp"]): row for row in one_rows}
+    constituents = [one_by_stamp.get(stamp) for stamp in range(expected, expected + 300, 60)]
+    if any(row is None for row in constituents):
+        return {"valid": False, "reason": "LOCAL_1M_CONSTITUENTS_MISSING"}
+    if any(row.get("complete") is not True for row in constituents):
+        return {"valid": False, "reason": "LOCAL_1M_CONSTITUENT_INCOMPLETE"}
+    if any(row.get("volume_integrity_invalidated") is True
+           or row.get("volume_baseline_valid") is not True for row in constituents):
+        return {"valid": False, "reason": "LOCAL_1M_VOLUME_INTEGRITY_INVALID"}
+    index_rows = candle_snapshot("NSE:NIFTY50-INDEX", 15, completed_only=True)
+    current_index_rows = [
+        row for row in index_rows
+        if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() == today
+    ]
+    if not any(
+        row.get("source") == "LOCAL_1M_AGGREGATION"
+        and row.get("complete") is True
+        and row.get("constituent_count") == 15
+        and row.get("expected_constituent_count") == 15
+        for row in current_index_rows
+    ):
+        return {"valid": False, "reason": "NO_COMPLETE_CURRENT_SESSION_LOCAL_NIFTY_15M_BAR"}
+    return {
+        "valid": True, "reason": None, "symbol": symbol,
+        "trigger_bar_timestamp": expected, "trigger_bar_source": latest_five.get("source"),
+        "trigger_bar_constituents": 5, "regime_source": "LOCAL_1M_AGGREGATION",
+        "regime_timeframe": "15m",
+    }
+
+
 def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                           risk_model_status:str="INSUFFICIENT_DATA",
                           phase:str="PHASE_1_VALIDATION",
                           instrument_valid:bool=False,
                           candles_complete:bool=False,
+                          expected_trigger_bar_timestamp=None,
                           now:datetime|None=None,
                           entry_kind:str="STRATEGY",candles_required:bool=True,automatic_paper_mode:bool=False) -> dict:
     """Return explicit, auditable gate decisions for a proposed paper entry."""
@@ -42,12 +107,17 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                   and quote.get("fyers_symbol")==canonical_symbol(quote_symbol))
     age=quote.get("last_trade_age_seconds",quote.get("quote_age_seconds"))
     spread=quote.get("spread_pct")
+    candle_evidence = (
+        _validated_local_candle_evidence(quote_symbol, expected_trigger_bar_timestamp, now=now)
+        if candles_required else {"valid": True, "reason": None, "status": "NOT_REQUIRED"}
+    )
+    actual_candles_complete = candle_evidence.get("valid") is True
     quality=assess_quality(
         age_seconds=age,max_age_seconds=15,
         timestamp_consistent=age is not None and age>=0,
         spread_valid=spread is not None and Decimal(str(spread))>=0 and Decimal(str(spread))<=Decimal("0.08"),
         volume_valid=int(quote.get("volume") or 0)>0,
-        instrument_valid=instrument_valid,candles_complete=candles_complete,candles_required=candles_required)
+        instrument_valid=instrument_valid,candles_complete=actual_candles_complete,candles_required=candles_required)
     with connect() as db:
         frozen=entries_blocked(db)
         # Signed evidence is checked on every final authorization attempt.
@@ -117,6 +187,9 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         "execution_depth":{"status":"VALID" if depth_valid else "NO_VERIFIED_L2_DEPTH",
             "passed":depth_valid,"reason":None if depth_valid else "Conservative paper fills require observed bid/ask depth; top-of-book alone is insufficient."},
         "data_quality":{"status":quality["status"],"passed":quality["status"]=="VALID","reasons":quality.get("reasons",[])},
+        "candle_evidence":{"status":"VALID" if actual_candles_complete else "INVALID",
+            "passed":actual_candles_complete,"evidence":candle_evidence,
+            "reason":candle_evidence.get("reason")},
         "kill_switch":{"status":"BLOCKED" if frozen else "CLEAR","passed":not frozen},
         "strategy_health":{"status":"AUTOMATIC_PAPER_MODE" if automatic_paper_mode else strategy_health,"passed":automatic_paper_mode or (entry_kind=="MANUAL" and health_entries_allowed) or (strategy_health=="HEALTHY" and health_entries_allowed),
             "reason":None if strategy_health=="HEALTHY" and health_entries_allowed else
