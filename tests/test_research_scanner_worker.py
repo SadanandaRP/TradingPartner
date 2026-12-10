@@ -817,13 +817,13 @@ def test_data_quality_readiness_blocks_unvalidated_strategy_session_prefix():
         "feed_diagnostics": {
             "strategy_session_prefix": {
                 "status": "INCOMPLETE",
-                "valid_symbols": 24,
+                "valid_symbols": 48,
                 "expected_symbols": 26,
             }
         },
     })
     assert result["status"] == "WAITING_FOR_SESSION_PREFIX"
-    assert "24/26" in result["reason"]
+    assert "48/50" in result["reason"]
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
