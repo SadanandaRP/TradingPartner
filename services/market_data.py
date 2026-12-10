@@ -108,10 +108,10 @@ MAX_ENTRY_SPREAD_PCT = 0.08
 # 12/minute leaves headroom below the 5,000/day Standard-plan ceiling.
 _DEPTH_RATE_LOCK = threading.Lock()
 _DEPTH_REQUEST_TIMES = deque()
-_DEPTH_MIN_INTERVAL_SECONDS = 0.205
 _DEPTH_WINDOW_SECONDS = 60.0
-_DEPTH_MAX_PER_MINUTE = 12
-_DEPTH_MAX_PER_SECOND = 4
+_DEPTH_MAX_PER_MINUTE = settings.fyers_rest_max_requests_per_minute
+_DEPTH_MAX_PER_SECOND = settings.fyers_rest_max_requests_per_second
+_DEPTH_MIN_INTERVAL_SECONDS = 1.0 / _DEPTH_MAX_PER_SECOND
 _DEPTH_CACHE = {}
 _DEPTH_CACHE_LOCK = threading.Lock()
 _DEPTH_CACHE_TTL_SECONDS = 35.0

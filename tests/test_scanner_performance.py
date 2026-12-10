@@ -91,7 +91,8 @@ def test_scanner_symbol_parallelism_tracks_configured_universe():
     from services.market_data import WATCHLIST
 
     assert SCANNER_SYMBOL_WORKERS == worker_count("symbol_processing_workers", len(WATCHLIST))
-    assert 1 <= SCANNER_SYMBOL_WORKERS <= min(16, len(WATCHLIST))
+    import os
+    assert 1 <= SCANNER_SYMBOL_WORKERS <= min(os.cpu_count() or 1, len(WATCHLIST))
 
 
 def test_parallel_candidate_decision_replays_the_same_setup(monkeypatch):

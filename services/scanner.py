@@ -187,7 +187,7 @@ def rank_candidates(rows: list[dict], *, sector_cap: int | None = None, limit: i
     from services.market_data import WATCHLIST
     universe_size = len(WATCHLIST)
     sector_cap = min(5, universe_size) if sector_cap is None else sector_cap
-    limit = min(25, universe_size) if limit is None else limit
+    limit = universe_size if limit is None else limit
     if not 1 <= sector_cap <= universe_size or not 1 <= limit <= universe_size:
         raise ValueError(f"sector_cap and limit must be 1..{universe_size}")
     ranked=[]

@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from core.time_utils import epoch_datetime, epoch_ist_date, normalize_epoch_seconds
 from services.fyers_history import fetch_history, fetch_strategy_history
 from services.market_data import MarketDataUnavailable, WATCHLIST
+from core.concurrency import worker_count
 from services.session_guard import session_policy
 from services.market_context import time_of_day_relative_volume
 from services.strategy_engine import aggregate_15m, evaluate_setup
@@ -382,7 +383,7 @@ def _run_job(job_id, symbols):
                                else type(exc).__name__)})
 
         try:
-            with ProcessPoolExecutor(max_workers=min(2, len(replay_tasks))) as pool:
+            with ProcessPoolExecutor(max_workers=max(1, worker_count("replay_workers", len(WATCHLIST), len(replay_tasks)))) as pool:
                 futures = {pool.submit(_audit_replay_worker, task): task[0] for task in replay_tasks}
                 for future in as_completed(futures):
                     symbol = futures[future]

@@ -62,6 +62,11 @@ class Settings:
     fyers_redirect_uri: str = os.getenv("FYERS_REDIRECT_URI", EXPECTED_FYERS_REDIRECT)
     stock_universe_size: int = resolve_stock_universe_size(configured_stock_universe_size())
     live_orders_enabled: bool = False
+    # Shared provider and socket resource budgets; used by enforcement and sizing.
+    fyers_rest_max_requests_per_minute: int = int(os.getenv("FYERS_REST_MAX_REQUESTS_PER_MINUTE", "12"))
+    fyers_rest_max_requests_per_second: int = int(os.getenv("FYERS_REST_MAX_REQUESTS_PER_SECOND", "4"))
+    socket_queue_events_per_symbol_cpu: int = int(os.getenv("SOCKET_QUEUE_EVENTS_PER_SYMBOL_CPU", "50"))
+    socket_queue_min_capacity: int = int(os.getenv("SOCKET_QUEUE_MIN_CAPACITY", "20000"))
 
     def validate_stock_universe_size(self, available_count: int) -> int:
         """Validate the central setting against the maintained instrument roster."""
@@ -76,6 +81,11 @@ class Settings:
             raise RuntimeError("LOCAL_DEV_ONLY dashboard port must be 8501")
         validate_fyers_redirect_uri(self.fyers_redirect_uri)
         resolve_stock_universe_size(self.stock_universe_size)
+        for name in ("fyers_rest_max_requests_per_minute", "fyers_rest_max_requests_per_second",
+                     "socket_queue_events_per_symbol_cpu", "socket_queue_min_capacity"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or value < 1:
+                raise RuntimeError(f"{name.upper()} must be a positive integer.")
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
 
 
