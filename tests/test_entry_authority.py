@@ -128,6 +128,9 @@ def test_entry_authority_requires_signed_registry_and_connected_risk_engine(isol
 
 
 def test_automatic_paper_mode_needs_no_per_trade_owner_or_release_approval(isolated_db,monkeypatch):
+    import services.entry_authority as authority
+    monkeypatch.setattr(authority, "_validated_local_candle_evidence",
+        lambda *args, **kwargs: {"valid": True, "reason": None, "source": "TEST_FIXTURE"})
     import services.clock_health as clock_health
     import services.market_session as market_session
     import core.journal as journal
