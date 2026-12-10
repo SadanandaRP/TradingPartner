@@ -141,19 +141,32 @@ def _update_candles(
         cumulative_delta = (
             volume_total - previous_total if previous_total is not None else None
         )
-        # FYERS supplies both the cumulative session volume and the last
-        # trade's quantity. A bar can use socket volume for RVOL only when
-        # those two independent observations agree on every update. This
-        # proves that no unobserved quantity was carried into the new bar.
+        # FYERS supplies cumulative session volume and the latest trade
+        # quantity. At a new interval boundary, require an exact first-trade
+        # match to establish the bar baseline. Within an already-established
+        # interval, cumulative deltas may aggregate multiple trades; validate
+        # that the latest trade quantity does not exceed that aggregate.
         verified_trade_delta = bool(
             not index_without_volume and not volume_reset and last_qty > 0
             and cumulative_delta == last_qty
         )
+        # A repeated SymbolUpdate can carry the same exchange trade and
+        # cumulative volume. Treat it as a duplicate even when recovery seeded
+        # the cumulative baseline but did not have the prior last-trade quantity.
         duplicate_trade_observation = bool(
             not index_without_volume and not volume_reset
             and previous_total is not None and previous_stamp is not None
             and stamp == previous_stamp and cumulative_delta == 0
-            and last_qty > 0 and last_qty == previous_last_qty
+            and last_qty > 0
+        )
+        # Cumulative session volume is authoritative for all volume added
+        # between two observations in the same candle. last_traded_qty is the
+        # most recent trade, not necessarily the sum of every trade delivered
+        # between callbacks. It is therefore a lower-bound consistency check.
+        same_interval_volume_verified = bool(
+            not index_without_volume and not volume_reset
+            and last_qty > 0 and cumulative_delta is not None
+            and cumulative_delta >= last_qty
         )
         for minutes in (1, 5, 15):
             interval = minutes * 60
@@ -203,17 +216,21 @@ def _update_candles(
                 bar["volume_source"] = "CUMULATIVE_VOLUME_RESET"
             elif (same_interval_observation and not bar.get("volume_integrity_invalidated")
                   and not duplicate_trade_observation):
-                if bar.get("volume_baseline_valid") is True and verified_trade_delta:
-                    bar["volume_source"] = "FYERS_LAST_TRADE_QTY_VERIFIED"
+                if (bar.get("volume_baseline_valid") is True
+                        and same_interval_volume_verified):
+                    bar["volume_source"] = (
+                        "FYERS_LAST_TRADE_QTY_VERIFIED"
+                        if cumulative_delta == last_qty
+                        else "FYERS_CUMULATIVE_VOLUME_DELTA_VERIFIED"
+                    )
                 else:
-                    # A cumulative-volume change that disagrees with the
-                    # reported last-trade quantity means one or more updates
-                    # were missed or the provider fields are inconsistent.
-                    # Keep the bar visible, but remove it from RVOL eligibility.
+                    # The bar cannot recover after an unobserved opening
+                    # segment: its earlier volume is unknown. A bad update
+                    # also invalidates the remainder of this interval.
                     bar["volume_baseline_valid"] = False
                     bar["volume_source"] = (
                         "FYERS_CUMULATIVE_DELTA_MISMATCH"
-                        if last_qty > 0 and cumulative_delta != last_qty
+                        if last_qty > 0 and cumulative_delta < last_qty
                         else "FYERS_CUMULATIVE_DELTA_PARTIAL"
                     )
             bar["high"] = max(bar["high"], price)

@@ -115,8 +115,19 @@ def test_socket_volume_baseline_requires_matching_cumulative_and_last_trade_quan
     assert current["volume"] == 35
     assert current["volume_baseline_valid"] is True
 
-    # A mismatch means an update was missed or provider volume fields disagree.
+    # Cumulative volume may include multiple trades between socket callbacks.
+    # Its delta remains attributable because both observations are in this bar;
+    # last_traded_qty describes only the latest trade, not the aggregate delta.
     assert send(25, 5050, 5) is True
+    current = next(row for row in stream.candle_snapshot(
+        "NSE:RELIANCE-EQ", 5, completed_only=False
+    ) if row["timestamp"] == start - (start % 300) + 300)
+    assert current["volume"] == 50
+    assert current["volume_baseline_valid"] is True
+    assert current["volume_source"] == "FYERS_CUMULATIVE_VOLUME_DELTA_VERIFIED"
+
+    # A last-trade quantity larger than the cumulative delta is inconsistent.
+    assert send(30, 5055, 10) is True
     current = next(row for row in stream.candle_snapshot(
         "NSE:RELIANCE-EQ", 5, completed_only=False
     ) if row["timestamp"] == start - (start % 300) + 300)
