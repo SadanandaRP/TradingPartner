@@ -541,9 +541,9 @@ def test_socket_recovery_does_not_bulk_backfill_rest_history(monkeypatch):
         )
     stream._recover_history_after_connect()
     state = stream.snapshot()
-    assert state["status"] == "CONNECTED"
+    assert state["status"] == "DEGRADED"
     assert state["connected"] is True
-    assert state["recovery_required"] is False
+    assert state["recovery_required"] is True
     # A reconnect gap remains visible; it is not silently declared repaired.
     assert state["reconnect_gap_detected"] is True
 
