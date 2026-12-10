@@ -1068,7 +1068,7 @@ def snapshot():
 def _recover_history_after_connect():
     """Finish socket transport recovery without blocking on history downloads.
 
-    A separate startup bootstrap worker loads the 26-stock 1m/5m/15m history
+    A separate startup bootstrap worker loads the configured 50-stock NIFTY 50 1m/5m/15m history
     using the shared REST limiter and a bounded request pace. Socket recovery
     remains transport-only: it never fans out REST calls or synthesizes gaps.
     Per-symbol freshness, candle continuity and the scanner bootstrap gate are
@@ -1306,9 +1306,9 @@ def _start_fyers_data_socket():
                               last_error=None)
             socket.subscribe(symbols=list(_SYMBOLS), data_type="SymbolUpdate")
             # Subscribe to the official five-level depth stream on the same
-            # authenticated socket. 26 equity depth subscriptions plus the
-            # 28 symbol/index subscriptions stay within FYERS Standard's
-            # 100-symbol stream allowance.
+            # authenticated socket. The 50 equity symbols plus two indices
+            # are 52 unique symbols; repeated depth subscriptions reuse the
+            # same equity symbols and remain within FYERS Standard's 100-symbol cap.
             socket.subscribe(symbols=list(WATCHLIST.values()), data_type="DepthUpdate")
             threading.Thread(target=_recover_history_after_connect,
                 name="TradingPartnerFyersHistoryBackfill", daemon=True).start()
