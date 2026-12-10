@@ -808,18 +808,25 @@ def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(m
             for symbol in sorted(observed["valid"])
         ]
 
-    def fetch(symbol, resolution, days, **kwargs):
-        observed["symbols"].append(symbol)
-        assert resolution == "5"
-        assert days == 1
+    history_fetches = []
+    strategy_fetches = []
+
+    def fetch_history(symbol, resolution, days, **kwargs):
+        history_fetches.append((symbol, resolution, days, kwargs))
+        return [{"timestamp": 1}]
+
+    def fetch_strategy_history(symbol, resolution, days, **kwargs):
+        strategy_fetches.append((symbol, resolution, days, kwargs))
         assert kwargs["require_session_prefix"] is True
-        assert kwargs["force_history_refresh"] is True
+        assert kwargs["force_history_refresh"] is False
         assert kwargs["refresh_incomplete_prefix"] is False
+        observed["symbols"].append(symbol)
         observed["valid"].add(symbol)
         return []
 
     monkeypatch.setattr(history, "session_prefix_diagnostics", diagnostics)
-    monkeypatch.setattr(history, "fetch_strategy_history", fetch)
+    monkeypatch.setattr(history, "fetch_history", fetch_history)
+    monkeypatch.setattr(history, "fetch_strategy_history", fetch_strategy_history)
     quality = {"fresh_check_status": "VALID", "live_feed_status": "HEALTHY"}
     moment = datetime(2026, 12, 10, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
 
@@ -828,6 +835,9 @@ def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(m
     second = worker._bootstrap_one_session_prefix(quality, now=moment)
 
     assert observed["symbols"] == ["NSE:AAA-EQ", "NSE:BBB-EQ"]
+    assert [row[0] for row in history_fetches] == ["NSE:AAA-EQ", "NSE:BBB-EQ"]
+    assert all(row[1:3] == ("5", 1) and row[3]["use_cache"] is False for row in history_fetches)
+    assert [row[0] for row in strategy_fetches] == ["NSE:AAA-EQ", "NSE:BBB-EQ"]
     assert first["status"] == "VALID"
     assert throttled["status"] == "COOLDOWN"
     assert second["status"] == "VALID"
