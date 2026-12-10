@@ -70,11 +70,11 @@ _AVAILABLE_WATCHLIST = {
 
 def _resolve_stock_universe_size(raw_value: str | None, *, available_count: int) -> int:
     """Validate the requested equity count against the maintained NIFTY 50 roster."""
-    raw = "50" if raw_value is None or not str(raw_value).strip() else str(raw_value).strip()
+    raw = str(available_count) if raw_value is None or not str(raw_value).strip() else str(raw_value).strip()
     try:
         size = int(raw)
     except (TypeError, ValueError):
-        raise RuntimeError("STOCK_UNIVERSE_SIZE must be a whole number between 1 and 50.") from None
+        raise RuntimeError(f"STOCK_UNIVERSE_SIZE must be a whole number between 1 and {available_count}.") from None
     if str(size) != raw or not 1 <= size <= available_count:
         raise RuntimeError(
             f"STOCK_UNIVERSE_SIZE must be between 1 and {available_count}; received {raw!r}."
