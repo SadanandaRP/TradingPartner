@@ -88,9 +88,9 @@ def test_history_wait_budget_helper_never_exceeds_configured_slot_cap():
 def test_scanner_symbol_parallelism_is_bounded_and_explicit():
     from routers.strategy import SCANNER_SYMBOL_WORKERS
 
-    # Four isolated symbol workers bound CPU, memory and provider-adjacent work.
+    # Six isolated symbol workers increase CPU-stage throughput while keeping a fixed upper bound.
     # FYERS history retrieval and portfolio execution retain their own limits.
-    assert SCANNER_SYMBOL_WORKERS == 4
+    assert SCANNER_SYMBOL_WORKERS == 6
 
 
 def test_parallel_candidate_decision_replays_the_same_setup(monkeypatch):
