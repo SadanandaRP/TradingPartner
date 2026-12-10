@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from services.market_data import WATCHLIST
-from services.local_candle_store import load_session_candles, save_completed_candles
+from services.local_candle_store import save_completed_candles
 
 _logger = logging.getLogger("tradingpartner.fyers_socket")
 _IST = ZoneInfo("Asia/Kolkata")
@@ -858,6 +858,33 @@ def _on_close(message):
     _logger.warning("FYERS Data Socket closed.")
 
 
+def _reset_active_candle_state_for_startup():
+    """Start a fresh live-candle generation without reading local candle storage.
+
+    Persisted rows remain on disk for audit/history purposes, but are never
+    promoted into the live tick-built candle cache at process startup. Provider
+    history bootstrap is also cleared so the scanner must request a fresh
+    read-only FYERS session prefix for the current run.
+    """
+    with _LOCK:
+        _candles.clear()
+        _history_candles.clear()
+        _persisted_candle_fingerprints.clear()
+        _last_day_volume.clear()
+        _last_volume_date.clear()
+        _last_volume_timestamp.clear()
+        _last_trade_timestamp.clear()
+        _last_observation_timestamp.clear()
+        _quotes.clear()
+        _depth_quotes.clear()
+        _candle_trace.update(
+            messages_by_type={}, accepted_ticks=0, rejected_ticks=0,
+            rejections_by_reason={}, bars_created=0, last_event_at=None,
+            symbols={},
+        )
+        _state["persisted_candles_restored"] = 0
+
+
 def _start_fyers_data_socket():
     """Start one SDK-managed socket thread after OAuth has supplied a token."""
     global _socket, _thread
@@ -870,17 +897,9 @@ def _start_fyers_data_socket():
         with _LOCK:
             _state.update(status="WAITING_FOR_FYERS_AUTH", connected=False)
         return snapshot()
-    # Restore today's previously observed completed bars before the socket can
-    # report feed coverage. Old sessions and incomplete bars are discarded.
-    try:
-        restored = load_session_candles()
-        with _LOCK:
-            for (symbol, minutes), rows in restored.items():
-                target = _candles.setdefault((symbol, minutes), {})
-                target.update(rows)
-        _state["persisted_candles_restored"] = sum(len(rows) for rows in restored.values())
-    except Exception:
-        _logger.exception("Local completed-candle recovery failed; feed remains governed by freshness checks.")
+    # Every app/socket start begins a new live-candle generation. Disk rows
+    # remain untouched, but only newly observed socket ticks can build local bars.
+    _reset_active_candle_state_for_startup()
 
     try:
         from fyers_apiv3.FyersWebsocket import data_ws
