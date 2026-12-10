@@ -613,7 +613,7 @@ def _check_market_data_readiness():
         return quality_readiness
     health = feed.get("symbol_health") or {}
     fresh = sum(1 for symbol in WATCHLIST.values() if (health.get(symbol) or {}).get("quote_fresh"))
-    required = min(20, len(WATCHLIST))
+    required = len(WATCHLIST)
     if fresh < required:
         return {"status": "WAITING_FOR_LIVE_QUOTES", "reason": f"Waiting for fresh FYERS ticks: {fresh}/{len(WATCHLIST)}; at least {required} are required.", "fresh_symbols": fresh, "required_fresh_symbols": required, "entry_authorized": False, "live_orders_enabled": False}
     from monitoring.market_data_audit import audit_socket_feed
