@@ -98,13 +98,15 @@ def test_socket_start_subscribes_once_to_all_symbols_using_symbol_updates(monkey
             created["closed"] = True
 
     class ImmediateThread:
-        def __init__(self, *, target, **kwargs):
+        def __init__(self, *, target, args=(), kwargs=None, **thread_kwargs):
             self.target = target
+            self.args = args
+            self.kwargs = kwargs or {}
             self.started = False
 
         def start(self):
             self.started = True
-            self.target()
+            self.target(*self.args, **self.kwargs)
 
         def is_alive(self):
             return self.started

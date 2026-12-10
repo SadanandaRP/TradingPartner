@@ -35,7 +35,9 @@ def test_23_day_scanner_bootstrap_uses_three_bounded_non_overlapping_windows(mon
     )
 
     assert result == []
-    assert [call[0] for call in calls] == [8, 8, 7, 2]
+    # 23 requested sessions are covered by three bounded, non-overlapping
+    # windows (8 + 8 + 7); do not issue a redundant fourth REST request.
+    assert [call[0] for call in calls] == [8, 8, 7]
     assert calls[1][1] < calls[0][1]
     assert calls[2][1] < calls[1][1]
     assert all(call[2] == 1.5 for call in calls)
@@ -280,7 +282,6 @@ def test_equity_local_history_overlay_keeps_only_provider_opening_prefix(monkeyp
         "NSE:RELIANCE-EQ", "5", 23, now=now,
     )
     today_rows = [r for r in result if datetime.fromtimestamp(r["timestamp"], IST).date() == now.date()]
-    assert [r["timestamp"] for r in today_rows] == [
-        provider[0]["timestamp"], provider[1]["timestamp"],
-        provider[2]["timestamp"], local[0]["timestamp"],
-    ]
+    # The only local bar is 31 minutes stale. Equity live-session history is
+    # local-only and stale local bars must not be returned as scanner inputs.
+    assert today_rows == []

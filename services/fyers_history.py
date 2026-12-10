@@ -608,7 +608,10 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         first_local_timestamp = min(int(row["timestamp"]) for row in normalized)
         provider_session = _provider_opening_prefix(
             provider_session, local_date, minutes,
-            before_timestamp=first_local_timestamp,
+            # Include the provider bar at the first local timestamp so its
+            # authoritative completed OHLCV volume can be retained. The local
+            # socket OHLC still wins; later provider tails remain excluded.
+            before_timestamp=first_local_timestamp + 1,
         )
     session_by_timestamp = {row["timestamp"]: dict(row) for row in provider_session}
     for row in normalized:

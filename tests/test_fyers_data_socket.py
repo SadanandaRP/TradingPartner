@@ -567,8 +567,11 @@ def test_strategy_history_does_not_overlay_socket_bars_after_reconnect_gap(monke
         "volume": 250, "ticks": 4, "complete": True, "volume_baseline_valid": True
     }])
     rows = history.fetch_strategy_history("RELIANCE", "5", 20, now=now)
-    assert rows[-1]["close"] == "101"
-    assert rows[-1]["volume"] == "900"
+    # A reconnect gap invalidates all same-session local bars, and provider
+    # intraday tails are not promoted as equity live-session inputs.
+    assert rows[-1]["timestamp"] == previous
+    assert rows[-1]["close"] == "100"
+    assert rows[-1]["volume"] == "500"
 
 
 def test_depth_update_is_normalized_as_live_five_level_book(monkeypatch):
@@ -1027,7 +1030,6 @@ def test_repeated_same_trade_update_does_not_invalidate_verified_volume_baseline
         stream._last_volume_date[symbol] = "2026-12-04"
         stream._last_volume_timestamp[symbol] = stamp
         stream._last_trade_timestamp[symbol] = stamp
-        stream._last_trade_qty[symbol] = 25
         stream._state["connected"] = True
         stream._state["recovery_required"] = False
     result = stream.handle_message({"type":"sf","symbol":symbol,"ltp":100.1,

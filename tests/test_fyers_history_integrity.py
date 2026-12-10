@@ -292,7 +292,9 @@ def test_scanner_5m_history_is_loaded_in_two_bounded_windows(monkeypatch):
     assert [call[2] for call in calls] == [8, 8]
     assert calls[0][3] == date(2026, 12, 8)
     assert calls[1][3] < calls[0][3]
-    assert len(rows) == 2
+    # The current-session provider row is not an equity live-session fallback
+    # when the socket is unavailable; only the prior-session row is retained.
+    assert len(rows) == 1
     assert rows == sorted(rows, key=lambda row: row["timestamp"])
 
 
@@ -347,9 +349,11 @@ def test_stale_socket_session_uses_short_fresh_provider_tail(monkeypatch):
     monkeypatch.setattr(socket, "candle_snapshot", lambda *a, **k: [])
     rows = history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 1, now=now)
 
-    assert calls == [(1, None), (2, 45.0)]
-    assert rows[-1]["timestamp"] == fresh_today
-    assert rows[-1]["close"] == "102"
+    # Equity live-session candles are local-only. A fresh provider tail is
+    # deliberately not substituted when the socket has no validated local bar.
+    assert calls == [(1, None)]
+    assert rows[-1]["timestamp"] == old_day
+    assert rows[-1]["close"] == "101"
 
 
 
@@ -427,18 +431,10 @@ def test_stale_socket_refresh_preserves_cached_current_session_opening_prefix(mo
     rows = history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 1, now=now)
     by_time = {row["timestamp"]: row for row in rows}
 
-    assert calls == [(1, None), (2, 45.0)]
-    # At 09:47, a 5-minute candle ending at 09:40 is 7 minutes old
-    # and outside the 6-minute provider-tail freshness limit. The 09:40
-    # candle ends at 09:45 and is fresh; preserve the cached opening prefix.
-    assert [by_time[stamp(h, m)]["close"] for h, m in
-            [(9, 15), (9, 20), (9, 40)]] == [
-                "100", "101", "103"
-            ]
-    # The 09:35 candle is valid historical data because the newer 09:40
-    # candle is fresh. Keep the complete provider sequence for session-prefix
-    # calculations; freshness is decided from the latest completed candle.
-    assert by_time[stamp(9, 35)]["close"] == "102"
+    # No provider refresh or provider live-session overlay is allowed for an
+    # equity when there is no fresh validated local socket candle.
+    assert calls == [(1, None)]
+    assert [row["timestamp"] for row in rows] == [prior["timestamp"]]
 
 
 
@@ -516,5 +512,8 @@ def test_strategy_history_excludes_forming_provider_intraday_bar(monkeypatch):
     monkeypatch.setattr(socket,"candle_snapshot",lambda *args,**kwargs:[])
     rows=history.fetch_strategy_history("NSE:RELIANCE-EQ","5",1,now=now)
     stamps=[row["timestamp"] for row in rows]
-    assert previous["timestamp"] in stamps and completed["timestamp"] in stamps
+    assert previous["timestamp"] in stamps
+    # Neither completed nor forming provider bars are live-session equity
+    # strategy inputs; current-session equity bars must come from local 1m.
+    assert completed["timestamp"] not in stamps
     assert forming["timestamp"] not in stamps
