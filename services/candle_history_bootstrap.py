@@ -97,6 +97,15 @@ def _load_timeframe(symbol: str, timeframe: str, end_date: date) -> int:
         )
         from services.fyers_data_socket import history_bootstrap_snapshot
         coverage = history_bootstrap_snapshot(symbol, 1)
+        if coverage.get("sessions_covered", 0) < 2:
+            # A four-calendar-day range can contain only one session around
+            # extended exchange holidays. Expand once, then retain only the
+            # latest two actual sessions in the bootstrap cache.
+            rows = fetch_history(
+                symbol, "1", 3, end_date=end_date, use_cache=True,
+                budget_wait_seconds=5.0,
+            )
+            coverage = history_bootstrap_snapshot(symbol, 1)
         loaded = coverage["completed_candles"]
         if coverage.get("sessions_covered", 0) < 2:
             raise RuntimeError(
