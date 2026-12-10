@@ -561,8 +561,14 @@ def record_history_bootstrap(
     allowed_dates = {today}
     if minutes == 1:
         observed_dates = sorted({
-            datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(_IST).date()
-            for row in rows if isinstance(row, dict) and str(row.get("timestamp", "")).lstrip("-").isdigit()
+            local.date()
+            for row in rows
+            if isinstance(row, dict)
+            and str(row.get("timestamp", "")).lstrip("-").isdigit()
+            and int(row["timestamp"]) > 0
+            for local in [datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(_IST)]
+            if local.weekday() < 5 and (local.hour, local.minute) >= (9, 15)
+            and (local.hour, local.minute) < (15, 30)
         })
         allowed_dates = set(observed_dates[-2:])
     for row in rows:
@@ -601,6 +607,11 @@ def record_history_bootstrap(
             # lock-held assignment. Merge by timestamp so a short provider
             # tail refresh cannot discard a previously validated 09:15 prefix.
             target = dict(_history_candles.get(key, {}))
+            if minutes == 1:
+                target = {
+                    stamp: row for stamp, row in target.items()
+                    if datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date() in allowed_dates
+                }
             if accepted:
                 target.update(accepted)
                 if len(target) > 1200:

@@ -136,6 +136,34 @@ def test_socket_volume_baseline_requires_matching_cumulative_and_last_trade_quan
     assert current["volume_source"] == "FYERS_CUMULATIVE_DELTA_MISMATCH"
 
 
+
+
+
+def test_one_minute_history_bootstrap_keeps_two_latest_completed_sessions(monkeypatch):
+    now = datetime(2026, 12, 10, 10, 0, tzinfo=IST).timestamp()
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    symbol = "NSE:RELIANCE-EQ"
+    with stream._LOCK:
+        stream._history_candles.pop((symbol, 1), None)
+    rows = []
+    for day in (9, 10):
+        for minute in (15, 16):
+            stamp = int(datetime(2026, 12, day, 9, minute, tzinfo=IST).timestamp())
+            rows.append({
+                "timestamp": stamp, "open": "100", "high": "102",
+                "low": "99", "close": "101", "volume": "125",
+            })
+    assert stream.record_history_bootstrap(symbol, 1, rows, replace_existing=True) == 4
+    snapshot = stream.history_bootstrap_snapshot(symbol, 1)
+    assert snapshot["completed_candles"] == 4
+    assert snapshot["sessions_covered"] == 2
+    assert snapshot["session_dates"] == ["2026-12-09", "2026-12-10"]
+    assert all(row["volume_baseline_valid"] is False
+               for row in stream._history_candles[(symbol, 1)].values())
+    with stream._LOCK:
+        stream._history_candles.pop((symbol, 1), None)
+
+
 def test_validated_history_bootstrap_is_separate_from_tick_built_candles(monkeypatch):
     now = datetime(2026, 12, 8, 12, 10, tzinfo=IST).timestamp()
     monkeypatch.setattr(stream.time, "time", lambda: now)

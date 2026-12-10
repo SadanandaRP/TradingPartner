@@ -96,9 +96,12 @@ def _load_timeframe(symbol: str, timeframe: str, end_date: date) -> int:
             budget_wait_seconds=5.0,
         )
         from services.fyers_data_socket import history_bootstrap_snapshot
-        loaded = history_bootstrap_snapshot(symbol, 1)["completed_candles"]
-        if loaded <= 0:
-            raise RuntimeError(f"No completed 1m history bars were accepted for {symbol}.")
+        coverage = history_bootstrap_snapshot(symbol, 1)
+        loaded = coverage["completed_candles"]
+        if coverage.get("sessions_covered", 0) < 2:
+            raise RuntimeError(
+                f"Only {coverage.get('sessions_covered', 0)}/2 trading sessions of completed 1m history were accepted for {symbol}."
+            )
         return loaded
     if timeframe == "5":
         rows = _fetch_5m_windows(symbol, end_date)
