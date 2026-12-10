@@ -12,7 +12,6 @@ def test_concurrent_socket_start_requests_create_only_one_sdk_socket(monkeypatch
     socket.stop_fyers_data_socket()
     monkeypatch.setattr(socket, "_socket", None)
     monkeypatch.setattr(socket, "_thread", None)
-    monkeypatch.setattr(socket, "load_session_candles", lambda: {})
     monkeypatch.setattr(
         "services.fyers_connection.get_fyers_socket_access_token",
         lambda: "read-only-test-token",
