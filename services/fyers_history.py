@@ -608,20 +608,26 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         first_local_timestamp = min(int(row["timestamp"]) for row in normalized)
         provider_session = _provider_opening_prefix(
             provider_session, local_date, minutes,
-            # Include the provider bar at the first local timestamp so its
-            # authoritative completed OHLCV volume can be retained. The local
-            # socket OHLC still wins; later provider tails remain excluded.
-            before_timestamp=first_local_timestamp + 1,
+            before_timestamp=first_local_timestamp,
         )
+    # Provider rows are not promoted as equity live-session candles except
+    # for the contiguous 09:15 opening prefix above. A provider row may still
+    # corroborate volume for an exact timestamp already present in a validated
+    # local candle; this does not fill a gap or add a provider-only candle.
+    provider_volume_by_timestamp = {
+        int(row["timestamp"]): row
+        for row in cached_history
+        if epoch_ist_date(row["timestamp"]) == local_date
+        and row["timestamp"] + minutes * 60 <= moment.timestamp()
+    }
     session_by_timestamp = {row["timestamp"]: dict(row) for row in provider_session}
     for row in normalized:
         socket_row = dict(row)
-        provider_row = session_by_timestamp.get(row["timestamp"])
+        provider_row = provider_volume_by_timestamp.get(int(row["timestamp"]))
         if provider_row is not None:
-            # The provider's completed OHLCV bar is authoritative for volume.
-            # Socket OHLC can be fresher, but its cumulative-volume delta may
-            # start mid-interval and undercount the candle. Keep the provider
-            # volume when both sources cover the same completed timestamp.
+            # The provider's completed OHLCV volume is authoritative where
+            # both sources cover the exact same completed interval. Socket OHLC
+            # remains the price source; provider-only bars remain excluded.
             socket_row["volume"] = str(provider_row["volume"])
         session_by_timestamp[row["timestamp"]] = socket_row
     merged = historical + list(session_by_timestamp.values())
