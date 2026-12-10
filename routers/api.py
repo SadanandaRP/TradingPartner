@@ -1091,7 +1091,7 @@ def quotes():
 
 @router.get('/quotes/socket')
 def socket_quotes():
-    """Serve fresh FYERS WebSocket ticks for display without spending REST quota."""
+    """Serve a complete configured-universe snapshot from the read-only FYERS socket."""
     import time
     from services.fyers_data_socket import quote_snapshot, depth_snapshot, snapshot as socket_snapshot
 
@@ -1099,13 +1099,9 @@ def socket_quotes():
     items = []
     now = time.time()
     stream_usable = bool(stream.get("connected") and not stream.get("recovery_required"))
-    # Always return one row per configured equity. A disconnected/recovering
-    # socket must show 50/50 instrument coverage with stale/missing values,
-    # rather than making the dashboard look as if only part of the universe
-    # was configured.
+    # Always return one row per configured equity. Disconnected/recovering
+    # sockets show missing/stale values instead of hiding configured symbols.
     for name, fyers_symbol in WATCHLIST.items():
-        # Retain a genuine cached last price for display, but freshness is
-        # granted only by a recent update on a healthy current connection.
         quote = quote_snapshot(fyers_symbol, max_age_seconds=86400.0)
         if not quote:
             items.append({
@@ -1114,67 +1110,64 @@ def socket_quotes():
                 "socket_age_seconds": None, "source": "FYERS_DATA_SOCKET",
             })
             continue
+
         received_at = float(quote.get("received_at") or now)
         age = max(0.0, now - received_at)
         socket_fresh = bool(stream_usable and age <= 15.0)
         depth = depth_snapshot(fyers_symbol, max_age_seconds=30.0)
-            bids = (depth or {}).get("bids") or []
-            asks = (depth or {}).get("asks") or []
-            depth_valid = bool(depth and depth.get("valid") and bids and asks)
-            # Publish spread with every live socket row. The browser replaces
-            # its quote snapshot on each socket update, so omitting this field
-            # caused a valid bid/ask pair to render with a blank spread.
-            bid = (depth or {}).get("bid") if depth_valid else quote.get("bid")
-            ask = (depth or {}).get("ask") if depth_valid else quote.get("ask")
-            try:
-                bid_value, ask_value = float(bid), float(ask)
-                midpoint = (bid_value + ask_value) / 2.0
-                spread_pct = (
-                    round((ask_value - bid_value) / midpoint * 100.0, 4)
-                    if midpoint > 0 and ask_value >= bid_value else None
-                )
-            except (TypeError, ValueError, OverflowError):
-                spread_pct = None
-            depth_checked_at = (
-                datetime.fromtimestamp(depth["received_at"], timezone.utc).isoformat()
-                if depth else None
+        bids = (depth or {}).get("bids") or []
+        asks = (depth or {}).get("asks") or []
+        depth_valid = bool(depth and depth.get("valid") and bids and asks)
+        # SymbolUpdate bid/ask is Level-1 only; do not represent it as five-level depth.
+        bid = (depth or {}).get("bid") if depth_valid else quote.get("bid")
+        ask = (depth or {}).get("ask") if depth_valid else quote.get("ask")
+        try:
+            bid_value, ask_value = float(bid), float(ask)
+            midpoint = (bid_value + ask_value) / 2.0
+            spread_pct = (
+                round((ask_value - bid_value) / midpoint * 100.0, 4)
+                if midpoint > 0 and ask_value >= bid_value else None
             )
-            items.append({
-                "symbol": name,
-                "fyers_symbol": fyers_symbol,
-                "ltp": quote.get("ltp"),
-                # FYERS SymbolUpdate best bid/ask are Level-1 only. They are
-                # exposed for display, never represented as five-level depth.
-                "bid": bid,
-                "ask": ask,
-                "spread_pct": spread_pct,
-                "bid_depth_qty": (depth or {}).get("bid_size") if depth_valid else None,
-                "ask_depth_qty": (depth or {}).get("ask_size") if depth_valid else None,
-                "bid_levels": bids if depth_valid else [],
-                "ask_levels": asks if depth_valid else [],
-                "depth_valid": depth_valid,
-                "depth_fresh": depth_valid,
-                "depth_status": "VALID" if depth_valid else "NOT_CHECKED",
-                "depth_checked_at": depth_checked_at,
-                "depth_source": "FYERS_DEPTH_SOCKET" if depth_valid else None,
-                "depth_age_seconds": (depth or {}).get("age_seconds"),
-                "change": quote.get("change"),
-                "change_pct": quote.get("change_pct"),
-                "volume": quote.get("volume"),
-                "open": quote.get("open"),
-                "high": quote.get("high"),
-                "low": quote.get("low"),
-                "previous_close": quote.get("previous_close"),
-                "last_trade_timestamp": quote.get("last_trade_timestamp"),
-                "received_at": received_at,
-                "socket_age_seconds": round(age, 2),
-                "socket_fresh": socket_fresh,
-                "source": "FYERS_DATA_SOCKET",
-            })
+        except (TypeError, ValueError, OverflowError):
+            spread_pct = None
+        depth_checked_at = (
+            datetime.fromtimestamp(depth["received_at"], timezone.utc).isoformat()
+            if depth else None
+        )
+        items.append({
+            "symbol": name,
+            "fyers_symbol": fyers_symbol,
+            "ltp": quote.get("ltp"),
+            "bid": bid,
+            "ask": ask,
+            "spread_pct": spread_pct,
+            "bid_depth_qty": (depth or {}).get("bid_size") if depth_valid else None,
+            "ask_depth_qty": (depth or {}).get("ask_size") if depth_valid else None,
+            "bid_levels": bids if depth_valid else [],
+            "ask_levels": asks if depth_valid else [],
+            "depth_valid": depth_valid,
+            "depth_fresh": depth_valid,
+            "depth_status": "VALID" if depth_valid else "NOT_CHECKED",
+            "depth_checked_at": depth_checked_at,
+            "depth_source": "FYERS_DEPTH_SOCKET" if depth_valid else None,
+            "depth_age_seconds": (depth or {}).get("age_seconds"),
+            "change": quote.get("change"),
+            "change_pct": quote.get("change_pct"),
+            "volume": quote.get("volume"),
+            "open": quote.get("open"),
+            "high": quote.get("high"),
+            "low": quote.get("low"),
+            "previous_close": quote.get("previous_close"),
+            "last_trade_timestamp": quote.get("last_trade_timestamp"),
+            "received_at": received_at,
+            "socket_age_seconds": round(age, 2),
+            "socket_fresh": socket_fresh,
+            "source": "FYERS_DATA_SOCKET",
+        })
     return {
         "source": "FYERS_DATA_SOCKET",
         "status": stream.get("status"),
-        "connected": bool(stream.get("connected") and not stream.get("recovery_required")),
+        "connected": stream_usable,
         "last_message_at": stream.get("last_message_at"),
         "fresh_symbols": sum(1 for item in items if item.get("socket_fresh")),
         "symbols_expected": len(WATCHLIST),
