@@ -59,29 +59,12 @@ def test_concurrent_socket_start_requests_create_only_one_sdk_socket(monkeypatch
     release_connect.set()
 
 
-def test_slow_candle_persistence_does_not_block_live_quote_snapshots(monkeypatch):
+def test_live_quote_callback_does_not_depend_on_candle_persistence(monkeypatch):
     now = int(time.time())
-    persist_entered = threading.Event()
-    release_persist = threading.Event()
     monkeypatch.setattr(socket, "_stopping", threading.Event())
-    monkeypatch.setattr(socket, "time", time)
-    monkeypatch.setattr(socket, "_update_candles", lambda *args, **kwargs: [
-        (5, {
-            "timestamp": now - 300, "open": 100.0, "high": 101.0,
-            "low": 99.0, "close": 100.5, "volume": 100,
-            "ticks": 2, "volume_baseline_valid": True,
-            "volume_integrity_invalidated": False,
-            "volume_source": "TEST", "timestamp_source": "TEST",
-            "contiguous_from_previous": True,
-        })
-    ])
+    monkeypatch.setattr(socket, "_update_candles", lambda *args, **kwargs: None)
+    assert not hasattr(socket, "save_completed_candles")
 
-    def slow_persist(*args, **kwargs):
-        persist_entered.set()
-        release_persist.wait(timeout=2)
-        return 1
-
-    monkeypatch.setattr(socket, "save_completed_candles", slow_persist)
     with socket._LOCK:
         socket._quotes.clear()
         socket._last_trade_timestamp.clear()
@@ -91,20 +74,12 @@ def test_slow_candle_persistence_does_not_block_live_quote_snapshots(monkeypatch
         "last_traded_time": now, "vol_traded_today": 100,
         "bid_price": 100.4, "ask_price": 100.6,
     }
-    callback = threading.Thread(target=socket.handle_message, args=(message,))
-    callback.start()
-    assert persist_entered.wait(timeout=0.5)
 
-    started = time.monotonic()
+    assert socket.handle_message(message) is True
     quote = socket.quote_snapshot("NSE:RELIANCE-EQ")
-    elapsed = time.monotonic() - started
     assert quote is not None
     assert quote["ltp"] == 100.5
-    assert elapsed < 0.25
 
-    release_persist.set()
-    callback.join(timeout=1)
-    assert not callback.is_alive()
 
 
 def test_quote_snapshot_remains_available_while_scanner_owns_scan_slot():
