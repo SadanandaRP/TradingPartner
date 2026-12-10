@@ -44,6 +44,7 @@ def _socket_state(**overrides):
         "messages_received": 125,
         "symbols_expected": 2,
         "symbols_seen": 2,
+        "message_queue_diagnostics": {"last_queue_age_ms": 1.0, "oldest_pending_age_ms": 0.0, "pending": 0, "overflow_latched": False},
         "symbol_health": symbols,
         "local_1m_candle_symbols": 1,
         "local_5m_candle_symbols": 1,
@@ -437,11 +438,12 @@ def test_reconnect_gap_remains_visible_after_transport_recovery(monkeypatch):
     stream._recover_history_after_connect()
     with stream._LOCK:
         assert stream._state["connected"] is True
-        assert stream._state["recovery_required"] is False
         # Socket transport is back, but the missing tick/candle interval has
-        # not been reconstructed or validated; keep the data-gap gate active.
+        # not been reconstructed or validated; keep recovery and the data-gap
+        # gate active until fresh local evidence is independently established.
+        assert stream._state["recovery_required"] is True
         assert stream._state["reconnect_gap_detected"] is True
-        assert stream._state["status"] == "CONNECTED"
+        assert stream._state["status"] == "DEGRADED"
 
 
 def test_fresh_check_reports_market_closed_then_recovers_at_market_open(monkeypatch):
@@ -484,7 +486,7 @@ def test_feed_diagnostics_expose_socket_flow_and_symbol_timestamp_provenance():
         "raw_messages_received": 91, "callback_errors": 2,
         "callback_duration_ms_last": 1.25, "callback_duration_ms_max": 4.5,
         "reconnect_count": 3, "last_reconnect_duration_seconds": 2.0,
-        "subscription_requests": {"SymbolUpdate": 28, "DepthUpdate": 26},
+        "subscription_requests": {"SymbolUpdate": 52, "DepthUpdate": 50},
         "subscription_acknowledgement": "NOT_EXPOSED_BY_SDK_CALLBACK",
     }
     state["depth_messages_received"] = 40
