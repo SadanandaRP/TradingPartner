@@ -15,9 +15,9 @@ def test_candidate_15m_snapshot_uses_per_symbol_observation_time(monkeypatch):
         {"price": 100, "open": 99, "spread_pct": 0.04, "execution_quote_ready": True}, None
     ))
 
-    def snapshot(symbol, candles, *, now):
-        calls["snapshot_now"] = now
-        return [{"timestamp": 1}]
+    def bundle(symbol, candles, *, now):
+        calls["bundle_now"] = now
+        return {"synchronized": True, "candles_15m": [{"timestamp": 1}]}
 
     def completed(candles, minutes, now):
         calls["completed_now"] = now
