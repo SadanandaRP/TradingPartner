@@ -269,7 +269,7 @@ def test_market_data_readiness_blocks_until_initial_candle_history_is_complete(m
         "connected": True, "recovery_required": False,
     })
     monkeypatch.setattr(bootstrap, "snapshot", lambda: {
-        "status": "RUNNING", "completed_symbols": 8, "total_symbols": 26,
+        "status": "RUNNING", "completed_symbols": 8, "total_symbols": 50,
     })
     monkeypatch.setattr(api, "data_feed_quality", lambda: (_ for _ in ()).throw(
         AssertionError("strategy feed checks must wait for initial history bootstrap")
@@ -818,7 +818,7 @@ def test_data_quality_readiness_blocks_unvalidated_strategy_session_prefix():
             "strategy_session_prefix": {
                 "status": "INCOMPLETE",
                 "valid_symbols": 48,
-                "expected_symbols": 26,
+                "expected_symbols": 50,
             }
         },
     })
