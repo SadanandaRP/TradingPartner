@@ -181,8 +181,8 @@ def test_parameter_sensitivity_reuses_one_score_70_replay(monkeypatch):
 
     assert seen == [["A", "B", "C", "D"], ["C", "D"], ["D"]]
     assert seen_kwargs == [{
-        "starting_equity": os.environ["PAPER_STARTING_CAPITAL"], "risk_pct": "0.50",
-        "max_slots": 2, "max_daily_losses": 3, "daily_loss_limit_pct": "1.50",
+        "starting_equity": os.environ["PAPER_STARTING_CAPITAL"], "risk_pct": "2.00",
+        "max_slots": 2, "max_daily_losses": 3, "daily_loss_limit_pct": "6.00",
         "fixed_cost": "0", "slippage_per_share": "0",
     }] * 3
     assert result["replay_passes"] == 1
@@ -199,11 +199,11 @@ def test_phase_one_historical_risk_configuration_matches_paper_account():
     import inspect
 
     assert get_starting_capital() == Decimal(os.environ["PAPER_STARTING_CAPITAL"])
-    assert str(RISK_PER_TRADE_PCT) == "0.50"
-    assert str(DAILY_LOSS_LIMIT_PCT) == "1.50"
+    assert str(RISK_PER_TRADE_PCT) == "2.00"
+    assert str(DAILY_LOSS_LIMIT_PCT) == "6.00"
     assert MAX_OPEN_POSITIONS == 2
     assert MAX_DAILY_LOSSES == 3
-    assert str(GLOBAL_ACTIVE_STOP_RISK_PCT) == "2.50"
+    assert str(GLOBAL_ACTIVE_STOP_RISK_PCT) == "4.00"
     assert str(MAX_STOP_DISTANCE_PCT) == "1.00"
     assert str(MINIMUM_REWARD_RISK) == "2.00"
     kwargs = historical_simulation_kwargs()
