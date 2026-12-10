@@ -262,7 +262,9 @@ def test_preflight_can_force_one_history_dispatch_without_prefix_repair_retry(mo
 def test_equity_local_history_overlay_keeps_only_provider_opening_prefix(monkeypatch):
     from core.time_utils import normalize_epoch_seconds
 
-    now = datetime(2026, 12, 8, 10, 6, tzinfo=IST)
+    # Keep the local candle inside the 5m freshness gate so this test
+    # exercises provider opening-prefix + validated local-bar overlay.
+    now = datetime(2026, 12, 8, 9, 36, tzinfo=IST)
     def row(hour, minute, close):
         stamp = normalize_epoch_seconds(datetime(2026, 12, 8, hour, minute, tzinfo=IST).timestamp())
         return {"timestamp": stamp, "open": str(close), "high": str(close + 1),

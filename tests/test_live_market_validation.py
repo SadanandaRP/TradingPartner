@@ -114,6 +114,10 @@ def test_socket_start_subscribes_once_to_all_symbols_using_symbol_updates(monkey
         def join(self, timeout=None):
             return None
 
+    # The lifecycle test exercises only the SDK socket thread. Real queue
+    # workers are covered by their dedicated pipeline tests; running them
+    # synchronously here would block this deterministic fake-thread harness.
+    monkeypatch.setattr(stream, "_ensure_pipeline_workers", lambda: None)
     monkeypatch.setattr(stream.threading, "Thread", ImmediateThread)
     monkeypatch.setattr(
         "services.fyers_connection.get_fyers_socket_access_token",
