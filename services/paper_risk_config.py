@@ -15,10 +15,9 @@ GLOBAL_ACTIVE_STOP_RISK_PCT = Decimal("2.50")
 MAX_STOP_DISTANCE_PCT = Decimal("1.00")
 MINIMUM_REWARD_RISK = Decimal("2.00")
 
-# Shared sizing ceilings used by scanner estimates and final paper-entry policy.
+# Shared dynamic sizing limits used by scanner estimates and final paper-entry policy.
 CASH_UTILIZATION_CAP = Decimal("0.98")
 MAX_PARTICIPATION_PCT = Decimal("2.00")
-MAX_PAPER_QUANTITY = 1000
 
 
 def get_starting_capital():
