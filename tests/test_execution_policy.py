@@ -2,9 +2,13 @@ from services.execution_policy import evaluate_entry_policy
 
 
 def test_shared_entry_policy_returns_consistent_order_and_risk_terms(monkeypatch):
+    sizing_call = {}
+    def capture_sizing(**kwargs):
+        sizing_call.update(kwargs)
+        return {"quantity": 8, "reason": "OK"}
     monkeypatch.setattr(
         "services.execution_policy.size_quantity_for_risk",
-        lambda **kwargs: {"quantity": 8, "reason": "OK"},
+        capture_sizing,
     )
     monkeypatch.setattr(
         "services.execution_policy.round_trip_net_reward_risk",
@@ -32,6 +36,10 @@ def test_shared_entry_policy_returns_consistent_order_and_risk_terms(monkeypatch
     )
     assert result["approved"] is True
     assert result["quantity"] == 5
+    assert sizing_call["available_funds"] == 49000
+    assert sizing_call["participation_cap_pct"] == 2
+    assert sizing_call["max_quantity"] == 1000
+    assert result["candidate_cash_limit"] == "49000.0"
     assert result["order_terms"]["entry_price"] == "100.10"
     assert result["order_terms"]["one_r"] == "2.10"
     assert result["economics"]["net_reward_risk"] == "2.5"
