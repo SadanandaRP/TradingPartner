@@ -270,6 +270,35 @@ def _capture_history_sample(symbol, resolution, candles, *, source, requested_da
         return
 
 
+def _provider_opening_prefix(rows, local_date, minutes, *, before_timestamp=None):
+    """Return only the contiguous provider sequence beginning at 09:15.
+
+    This permits the explicitly requested opening-prefix bootstrap, but never
+    promotes a later provider tail across a gap or beyond the first local bar.
+    """
+    interval_seconds = int(minutes) * 60
+    ordered = sorted(rows or [], key=lambda row: int(row["timestamp"]))
+    prefix = []
+    expected = None
+    for row in ordered:
+        try:
+            stamp = int(row["timestamp"])
+            if before_timestamp is not None and stamp >= int(before_timestamp):
+                break
+            local_stamp = datetime.fromtimestamp(stamp, ZoneInfo("Asia/Kolkata"))
+            if expected is None:
+                if local_stamp.date() != local_date or (local_stamp.hour, local_stamp.minute) != (9, 15):
+                    break
+                expected = stamp
+            if stamp != expected:
+                break
+            prefix.append(dict(row))
+            expected += interval_seconds
+        except (KeyError, TypeError, ValueError, OverflowError):
+            break
+    return prefix
+
+
 def _provider_session_prefix_is_complete(rows, local_date, minutes):
     """Check that provider candles cover the session opening through their latest bar.
 
@@ -549,7 +578,12 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         # explicitly supported market indices. Equity current-session bars
         # must come from the local canonical 1m aggregation pipeline; provider
         # rows may still be used for historical context and prefix diagnostics.
-        completed_provider = historical + (provider_session if is_market_index else [])
+        allowed_provider_session = (
+            provider_session if is_market_index else
+            _provider_opening_prefix(provider_session, local_date, minutes)
+            if require_session_prefix else []
+        )
+        completed_provider = historical + allowed_provider_session
         by_timestamp = {int(row["timestamp"]): dict(row) for row in completed_provider}
         return sorted(by_timestamp.values(), key=lambda row: int(row["timestamp"]))
     normalized = [
@@ -568,6 +602,14 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         if epoch_ist_date(row["timestamp"]) == local_date
         and row["timestamp"] + minutes * 60 <= moment.timestamp()
     ]
+    if not is_market_index:
+        # Keep only the contiguous 09:15 provider prefix before the first
+        # locally constructed bar. Never fill later local gaps from REST tails.
+        first_local_timestamp = min(int(row["timestamp"]) for row in normalized)
+        provider_session = _provider_opening_prefix(
+            provider_session, local_date, minutes,
+            before_timestamp=first_local_timestamp,
+        )
     session_by_timestamp = {row["timestamp"]: dict(row) for row in provider_session}
     for row in normalized:
         socket_row = dict(row)

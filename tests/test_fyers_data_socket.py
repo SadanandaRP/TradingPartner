@@ -1211,9 +1211,11 @@ def test_message_queue_shards_process_independent_symbols_concurrently(monkeypat
 
     first_symbol = "NSE:RELIANCE-EQ"
     second_symbol = "NSE:HDFCBANK-EQ"
-    first_queue = stream._message_queue_for_symbol(first_symbol)
-    second_queue = stream._message_queue_for_symbol(second_symbol)
-    assert first_queue is not second_queue
+    assert stream._message_queue_for_symbol(first_symbol) is not stream._message_queue_for_symbol(second_symbol)
+    # Isolated queues avoid interference from the module's long-lived socket workers.
+    import queue
+    first_queue = queue.Queue(maxsize=4)
+    second_queue = queue.Queue(maxsize=4)
 
     barrier = threading.Barrier(2)
     processed = []

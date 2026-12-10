@@ -254,3 +254,33 @@ def test_preflight_can_force_one_history_dispatch_without_prefix_repair_retry(mo
     assert calls == [(1, False)]
     diagnostic = history.session_prefix_diagnostics(now.date())
     assert diagnostic[0]["status"] == "VALID"
+
+
+
+def test_equity_local_history_overlay_keeps_only_provider_opening_prefix(monkeypatch):
+    from core.time_utils import normalize_epoch_seconds
+
+    now = datetime(2026, 12, 8, 10, 6, tzinfo=IST)
+    def row(hour, minute, close):
+        stamp = normalize_epoch_seconds(datetime(2026, 12, 8, hour, minute, tzinfo=IST).timestamp())
+        return {"timestamp": stamp, "open": str(close), "high": str(close + 1),
+                "low": str(close - 1), "close": str(close), "volume": "1000"}
+
+    provider = [row(9, 15, 100), row(9, 20, 101), row(9, 25, 102),
+                row(10, 0, 103), row(10, 5, 104)]
+    local = [dict(row(9, 30, 105), complete=True, ticks=1,
+                  volume_baseline_valid=True)]
+    monkeypatch.setattr(history, "fetch_history", lambda *a, **k: provider)
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": False,
+    })
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *a, **k: local)
+
+    result = history.fetch_strategy_history(
+        "NSE:RELIANCE-EQ", "5", 23, now=now,
+    )
+    today_rows = [r for r in result if datetime.fromtimestamp(r["timestamp"], IST).date() == now.date()]
+    assert [r["timestamp"] for r in today_rows] == [
+        provider[0]["timestamp"], provider[1]["timestamp"],
+        provider[2]["timestamp"], local[0]["timestamp"],
+    ]
