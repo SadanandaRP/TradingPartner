@@ -164,6 +164,44 @@ def test_one_minute_history_bootstrap_keeps_two_latest_completed_sessions(monkey
         stream._history_candles.pop((symbol, 1), None)
 
 
+
+def test_current_session_one_minute_history_seeds_provenance_aware_aggregation(monkeypatch):
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            value = datetime(2026, 12, 10, 9, 20, 10, tzinfo=IST)
+            return value if tz is None else value.astimezone(tz)
+
+    monkeypatch.setattr(stream, "datetime", FrozenDateTime)
+    monkeypatch.setattr(
+        stream.time, "time",
+        lambda: datetime(2026, 12, 10, 9, 20, 10, tzinfo=IST).timestamp(),
+    )
+    symbol = "NSE:RELIANCE-EQ"
+    with stream._LOCK:
+        for timeframe in (1, 5, 15):
+            stream._candles.pop((symbol, timeframe), None)
+            stream._history_candles.pop((symbol, timeframe), None)
+    rows = []
+    for minute in range(15, 20):
+        stamp = int(datetime(2026, 12, 10, 9, minute, tzinfo=IST).timestamp())
+        rows.append({
+            "timestamp": stamp, "open": 100, "high": 102,
+            "low": 99, "close": 101, "volume": 100,
+        })
+
+    assert stream.record_history_bootstrap(symbol, 1, rows, replace_existing=True) == 5
+    canonical = stream.candle_snapshot(symbol, 1, completed_only=True)
+    derived = stream.candle_snapshot(symbol, 5, completed_only=True)
+    assert len(canonical) == 5
+    assert all(row["source"] == "FYERS_HISTORY_BOOTSTRAP_1M" for row in canonical)
+    assert all(row["ticks"] == 0 and row["volume_baseline_valid"] is False for row in canonical)
+    assert len(derived) == 1
+    assert derived[0]["source"] == "LOCAL_1M_AGGREGATION"
+    assert derived[0]["constituent_count"] == 5
+    assert derived[0]["volume_baseline_valid"] is False
+
+
 def test_validated_history_bootstrap_is_separate_from_tick_built_candles(monkeypatch):
     now = datetime(2026, 12, 8, 12, 10, tzinfo=IST).timestamp()
     monkeypatch.setattr(stream.time, "time", lambda: now)

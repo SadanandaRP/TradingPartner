@@ -85,7 +85,6 @@ def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
 
 _recovery_cancel = threading.Event()
 _stopping = threading.Event()
-_recovery_lock = threading.Lock()
 
 # The SDK callback only enqueues immutable message copies. A bounded queue keeps
 # callback latency predictable; overflow latches a fail-closed data-gap state.
@@ -453,7 +452,6 @@ def _update_candles(
             _last_day_volume[symbol] = volume_total
             _last_volume_date[symbol] = session_date
             _last_volume_timestamp[symbol] = stamp
-            _last_trade_qty[symbol] = last_qty
     _rebuild_derived_candles(symbol)
     _trace_candle(symbol, "accepted", stamp=stamp)
 
@@ -649,9 +647,11 @@ def record_history_bootstrap(
     bounded refresh omits older opening-prefix candles. Empty or invalid
     responses never erase the last known validated bootstrap.
 
-    Provider bars remain separate from locally aggregated tick bars so feed
-    diagnostics can report provenance and never imply that history was built
-    from observed WebSocket ticks.
+    Validated provider bars remain in a provenance-aware history cache.
+    Completed current-session 1m bars are also seeded into the canonical 1m
+    aggregation input so local 5m/15m bars can warm-start. Their history
+    provenance and unverified volume baseline remain explicit; provider 5m/15m
+    bars are never relabelled as socket-built candles.
     """
     if minutes not in (1, 5, 15) or not isinstance(rows, (list, tuple)) or symbol not in _SYMBOLS:
         return 0
@@ -1121,7 +1121,6 @@ def _on_error(message):
             _last_volume_date.clear()
             _last_volume_timestamp.clear()
             _last_trade_timestamp.clear()
-            _last_trade_qty.clear()
             _last_observation_timestamp.clear()
             _state.update(status="DEGRADED", connected=False, recovery_required=True,
                           reconnect_gap_detected=True, last_error=type(message).__name__,
