@@ -18,6 +18,9 @@ python .\launch_pc_app.py
 ```
 Open http://127.0.0.1:8501. Run tests with `pytest -q`.
 
+## Configure the equity universe
+Set `STOCK_UNIVERSE_SIZE` in your local `.env` to a whole number from `1` to `50`. The default is `50`. The app selects that many equities from the maintained, deterministic NIFTY 50 roster; index feeds (NIFTY 50 and India VIX) are additional instruments and are not included in this count. Restart the app after changing the value. All scanner, subscription, history-bootstrap, validation, API and dashboard coverage counts derive from this setting. Values outside the supported roster are rejected at startup rather than silently clamped.
+
 ## Configure FYERS read-only quotes
 1. In FYERS API Dashboard, use a **non-trading app** and confirm its Redirect URL is exactly `http://127.0.0.1:8501/api/fyers/callback`. The app ID and app secret must belong to that app.
 2. Edit your local `.env` (never `.env.example`) and set:
@@ -31,7 +34,7 @@ Open http://127.0.0.1:8501. Run tests with `pytest -q`.
 5. FYERS access tokens expire daily at 6:30 AM. After expiry or a server restart, connect again.
 
 ### Token handling and limits
-The access token is kept in server process memory only; it is not saved to disk, shown to the browser, or logged. Restarting the server clears it. OAuth state is one-time and expires after ten minutes. The integration includes one read-only FYERS Data Socket for the 50 NIFTY 50 constituent equities plus NIFTY 50 and India VIX (52 unique symbols; equity depth reuses the same 50 subscriptions). The constituent roster in `services/market_data.py` is dated 2026-12-08 and must be reviewed after official index rebalances. It builds local 1-minute, 5-minute and 15-minute candles, validates exchange-time ordering, and requires historical backfill after connect/reconnect before trusting stream history. Valid stream quotes reduce routine REST polling; REST fallback and final FYERS depth checks remain in place. Strategy-managed entries create simulated fills only in the local paper ledger. This is not a broker execution integration. No order-placement endpoint is added. Do not expose the local server to the internet.
+The access token is kept in server process memory only; it is not saved to disk, shown to the browser, or logged. Restarting the server clears it. OAuth state is one-time and expires after ten minutes. The integration includes one read-only FYERS Data Socket for the configured `STOCK_UNIVERSE_SIZE` equities plus NIFTY 50 and India VIX (equity depth reuses the same equity subscriptions). The constituent roster in `services/market_data.py` is dated 2026-12-08 and must be reviewed after official index rebalances. It builds local 1-minute, 5-minute and 15-minute candles, validates exchange-time ordering, and requires historical backfill after connect/reconnect before trusting stream history. Valid stream quotes reduce routine REST polling; REST fallback and final FYERS depth checks remain in place. Strategy-managed entries create simulated fills only in the local paper ledger. This is not a broker execution integration. No order-placement endpoint is added. Do not expose the local server to the internet.
 
 ## Executive intelligence dashboard
 The Overview workspace includes a gold-standard executive snapshot with:
