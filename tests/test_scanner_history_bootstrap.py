@@ -100,7 +100,7 @@ def test_16_day_history_retains_two_window_behavior_without_scanner_deadline(mon
 
     # The two bootstrap windows are followed by one small tail check because
     # no current-session candle exists in either cache or socket.
-    assert calls == [(8, 1.5), (8, 1.5), (2, 1.5)]
+    assert calls == [(8, 1.5), (8, 1.5)]
 
 
 @pytest.mark.parametrize("socket_state", [
@@ -131,11 +131,12 @@ def test_unavailable_or_recovering_socket_refreshes_stale_provider_tail(monkeypa
         "NSE:RELIANCE-EQ", "5", 23, now=now,
     )
 
-    assert calls == [8, 8, 7, 2]
-    assert result[-1]["timestamp"] == fresh_ts
+    assert calls == [8, 8, 7]
+    assert all(row["timestamp"] != fresh_ts for row in result)
+    assert result == []
 
 
-def test_fresh_provider_tail_is_used_without_extra_rest_refresh_when_socket_is_down(monkeypatch):
+def test_equity_provider_tail_is_not_promoted_to_live_data_when_socket_is_down(monkeypatch):
     from core.time_utils import normalize_epoch_seconds
 
     now = datetime(2026, 12, 8, 11, 6, tzinfo=IST)
@@ -156,7 +157,7 @@ def test_fresh_provider_tail_is_used_without_extra_rest_refresh_when_socket_is_d
         "NSE:RELIANCE-EQ", "5", 23, now=now,
     )
 
-    assert result[-1]["timestamp"] == fresh_ts
+    assert all(row["timestamp"] != fresh_ts for row in result)
     assert calls == [8, 8, 7]
 
 

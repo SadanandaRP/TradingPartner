@@ -434,10 +434,8 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         latest = session_bars[-1]
         local_age = moment.timestamp() - (latest["timestamp"] + minutes * 60)
 
-    # A fresh provider candle is a valid read-only fallback when the socket is
-    # unavailable or its local candle is stale. Prefer fresh local bars when
-    # available; otherwise retain a fresh provider tail without spending REST
-    # quota. Only request the two-day refresh when neither source is fresh.
+    # Only index data may use a fresh provider tail when the socket is unavailable.
+    # Equity live-session candles are local-only; missing bars remain missing.
     provider_session = [
         row for row in cached_history
         if epoch_ist_date(row["timestamp"]) == local_date
@@ -453,7 +451,14 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     _record_session_prefix_diagnostic(symbol, resolution, provider_session, local_date, moment)
 
     local_fresh = local_age is not None and 0 <= local_age <= max_age
-    provider_fresh = provider_age is not None and 0 <= provider_age <= max_age
+    # Equity current-session 5m/15m data must come from the canonical local
+    # 1m -> derived timeframe pipeline. Provider candles remain valid for
+    # historical context and the explicitly requested 09:15 prefix check,
+    # but are never promoted as a live-session fallback for equities.
+    provider_fresh = (
+        is_market_index and provider_age is not None
+        and 0 <= provider_age <= max_age
+    )
     if local_fresh:
         age = local_age
     elif provider_fresh:
@@ -463,12 +468,18 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         session_bars = []
         age = None
 
-    # Long-lived history is the historical base, not a reliable live-session
-    # tail. Refresh a small two-day provider window only when the local stream
-    # cannot supply a fresh completed candle. This avoids stale 8-hour cache
-    # rows without adding REST calls for symbols with healthy socket candles.
-    if (age is None or age < 0 or age > max_age
-            or (require_session_prefix and refresh_incomplete_prefix and not provider_prefix_complete)):
+    # Ordinary equity scans never poll REST to replace missing local live
+    # candles. Only index recovery and the explicit opening-prefix repair may
+    # request a bounded provider tail; all other missing local data stays
+    # missing and blocks scanner readiness.
+    refresh_index_tail = bool(
+        is_market_index and (age is None or age < 0 or age > max_age)
+    )
+    refresh_required_prefix = bool(
+        require_session_prefix and refresh_incomplete_prefix
+        and not provider_prefix_complete
+    )
+    if refresh_index_tail or refresh_required_prefix:
         tail_wait = budget_wait_seconds
         if wait_deadline_monotonic is not None:
             tail_wait = min(
