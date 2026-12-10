@@ -324,6 +324,13 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   scanner_issues.append(f"{len(scanner_audit['symbols_missing_5m'])} symbols missing recent completed 5m candles")
  if scanner_audit.get("symbols_missing_15m"):
   scanner_issues.append(f"{len(scanner_audit['symbols_missing_15m'])} symbols missing recent completed 15m candles")
+ missing_5m_reason_counts = {}
+ for reasons in (scanner_audit.get("symbols_missing_5m_reasons") or {}).values():
+  for reason_code in set(reasons or []):
+   missing_5m_reason_counts[reason_code] = missing_5m_reason_counts.get(reason_code, 0) + 1
+ if missing_5m_reason_counts:
+  top_reasons = sorted(missing_5m_reason_counts.items(), key=lambda item: (-item[1], item[0]))[:4]
+  scanner_issues.append("5m causes: " + ", ".join(f"{code} ({count})" for code, count in top_reasons))
  scanner_status = "MARKET_CLOSED" if market_closed else scanner_audit.get("status", "DEGRADED")
  scanner_reason = (market_session.get("reason") if market_closed else
                    ("Scanner data requirements pass." if scanner_audit.get("status") == "VALID"
@@ -417,6 +424,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     "stale_or_missing_symbols":scanner_audit.get("stale_or_missing_last_trades") or [],
     "max_age_seconds":15.0},
    "candles": {"missing_5m_symbols":scanner_audit.get("symbols_missing_5m") or [],
+    "missing_5m_reasons":scanner_audit.get("symbols_missing_5m_reasons") or {},
     "missing_15m_symbols":scanner_audit.get("symbols_missing_15m") or [],
     "max_5m_age_seconds":360.0,"max_15m_age_seconds":1200.0},
    "strategy_session_prefix": {
