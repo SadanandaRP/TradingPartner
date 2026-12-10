@@ -31,6 +31,7 @@ _state = {
     "last_scan_duration_seconds": None,
     "last_symbol_scan_timings": {},
     "last_scan_signal_count": 0,
+    "last_slot_opportunity_metrics": {"signal_opportunities": 0, "paper_entries_opened": 0, "signal_bucket": "ZERO", "entry_bucket": "ZERO", "interpretation": "STRATEGY_SIGNALS_BEFORE_FINAL_ENTRY_GATES"},
     "last_watchlist_only_count": 0,
     "last_scan_audit_status": "NOT_RUN",
     "last_market_data_audit_status": "NOT_RUN",
@@ -232,10 +233,18 @@ def _run_scan():
     from services.missed_trade_audit import build_execution_reconciliation
     protection = build_execution_reconciliation(all_decisions, opened, rejected)
     protection["scan_cycle_id"] = cycle_id
+    slot_metrics = {
+        "signal_opportunities": len(signals),
+        "paper_entries_opened": len(opened),
+        "signal_bucket": "ZERO" if len(signals) == 0 else "ONE" if len(signals) == 1 else "TWO_OR_MORE",
+        "entry_bucket": "ZERO" if len(opened) == 0 else "ONE" if len(opened) == 1 else "TWO",
+        "interpretation": "STRATEGY_SIGNALS_BEFORE_FINAL_ENTRY_GATES",
+    }
+    protection["slot_opportunity_metrics"] = slot_metrics
     protection["scan_validation_status"] = (result.get("scan_validation") or {}).get("status", "NOT_AVAILABLE")
     protection["market_data_status"] = feed_audit.get("status", "UNKNOWN")
     protection["scan_coverage"] = scan_coverage
-    _set(last_missed_trade_protection=protection)
+    _set(last_missed_trade_protection=protection, last_slot_opportunity_metrics=slot_metrics)
     # Per-symbol outcomes are already journaled by run_paper_strategy and
     # open_position. Add one truthful cycle summary; do not duplicate those
     # events as RESEARCH_ONLY decisions.
@@ -246,6 +255,7 @@ def _run_scan():
             "scan_status": result.get("status", execution.get("status", "UNKNOWN")),
             "signal_count": len(signals),
             "paper_entries_opened": len(opened),
+            "slot_opportunity_metrics": slot_metrics,
             "paper_entries_rejected": len(rejected),
             "opened_symbols": [row.get("symbol") for row in opened if row.get("symbol")],
             "rejected_symbols": [row.get("symbol") for row in rejected if row.get("symbol")],
@@ -342,6 +352,7 @@ def _run_scan():
             "signal_count": len(signals),
             "paper_entries_opened": len(opened),
             "paper_entries_rejected": len(rejected),
+            "slot_opportunity_metrics": slot_metrics,
         })
     except Exception:
         _logger.exception("Daily paper-session evidence aggregation failed.")
