@@ -21,7 +21,7 @@ def _symbol_health(age=2, age5=60, age15=300):
 def test_socket_feed_audit_requires_fresh_quotes_and_completed_candles():
     expected = ["NSE:RELIANCE-EQ", "NSE:INDIAVIX-INDEX"]
     snapshot = {
-        "connected": True,
+        "connected": True, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False},
         "recovery_required": False,
         "symbol_health": {
             "NSE:RELIANCE-EQ": _symbol_health(),
@@ -38,7 +38,7 @@ def test_socket_feed_audit_requires_fresh_quotes_and_completed_candles():
 
 
 
-def test_socket_feed_audit_accepts_fresh_validated_history_bootstrap_when_local_bars_are_warming():
+def test_socket_feed_audit_rejects_history_bootstrap_as_live_candle_coverage():
     row = _symbol_health()
     row["candles"] = {
         "5m": {
@@ -57,12 +57,11 @@ def test_socket_feed_audit_accepts_fresh_validated_history_bootstrap_when_local_
         },
     }
     result = audit_socket_feed(
-        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
+        {"connected": True, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False}, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
         expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
     )
-    assert result["status"] == "VALID"
-    assert result["symbols_missing_5m"] == []
-    assert result["symbols_missing_15m"] == []
+    assert result["status"] == "DEGRADED"
+    assert result["symbols_missing_5m"] == ["NSE:RELIANCE-EQ"]
 
 
 def test_socket_feed_audit_does_not_accept_stale_history_bootstrap():
@@ -78,7 +77,7 @@ def test_socket_feed_audit_does_not_accept_stale_history_bootstrap():
         "source": "FYERS_HISTORY_BOOTSTRAP",
     }
     result = audit_socket_feed(
-        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
+        {"connected": True, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False}, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
         expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
     )
     assert result["status"] == "DEGRADED"
@@ -86,7 +85,6 @@ def test_socket_feed_audit_does_not_accept_stale_history_bootstrap():
     assert result["symbols_missing_5m_reasons"]["NSE:RELIANCE-EQ"] == [
         "NO_COMPLETED_LOCAL_5M_BAR",
         "LOCAL_5M_COMPLETED_AGE_UNAVAILABLE",
-        "HISTORY_5M_BAR_STALE",
     ]
     assert result["symbols_missing_15m"] == []
 
@@ -96,7 +94,7 @@ def test_equity_local_5m_requires_a_valid_volume_delta_but_index_does_not():
     index = _symbol_health()
     index["candles"]["5m"]["latest_volume_baseline_valid"] = False
     result = audit_socket_feed(
-        {"connected": True, "recovery_required": False, "symbol_health": {
+        {"connected": True, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False}, "recovery_required": False, "symbol_health": {
             "NSE:RELIANCE-EQ": equity, "NSE:NIFTY50-INDEX": index,
         }},
         expected_symbols=["NSE:RELIANCE-EQ", "NSE:NIFTY50-INDEX"],
@@ -109,7 +107,7 @@ def test_equity_local_5m_requires_a_valid_volume_delta_but_index_does_not():
 def test_stock_15m_is_diagnostic_unless_explicitly_required():
     row = _symbol_health()
     row["candles"]["15m"] = {"completed_candles": 0, "latest_completed_age_seconds": None}
-    snapshot = {"connected": True, "recovery_required": False,
+    snapshot = {"connected": True, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False}, "recovery_required": False,
                 "symbol_health": {"NSE:RELIANCE-EQ": row}}
     # Exercise the audit after the first 15-minute interval is due in the NSE
     # session. Before 09:30 IST, the production audit correctly treats 15m as
@@ -133,7 +131,7 @@ def test_stock_15m_is_diagnostic_unless_explicitly_required():
 def test_socket_feed_audit_reports_each_missing_or_stale_symbol():
     expected = ["NSE:RELIANCE-EQ", "NSE:TCS-EQ"]
     snapshot = {
-        "connected": False,
+        "connected": False, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False},
         "recovery_required": True,
         "symbol_health": {"NSE:RELIANCE-EQ": _symbol_health(age=30, age5=900, age15=1600)},
     }
@@ -148,7 +146,7 @@ def test_socket_feed_audit_reports_each_missing_or_stale_symbol():
 
 def test_socket_feed_audit_uses_scanner_six_minute_completed_bar_limit():
     result = audit_socket_feed(
-        {"connected": True, "recovery_required": False,
+        {"connected": True, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False}, "recovery_required": False,
          "symbol_health": {"NSE:RELIANCE-EQ": _symbol_health(age5=361)}},
         expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
     )
@@ -180,7 +178,7 @@ def test_scan_cadence_handles_baseline_and_invalid_clock():
 
 def test_complete_cached_feed_is_still_degraded_when_socket_is_disconnected():
     result = audit_socket_feed(
-        {"connected": False, "recovery_required": True,
+        {"connected": False, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False}, "recovery_required": True,
          "symbol_health": {"NSE:RELIANCE-EQ": _symbol_health()}},
         expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
     )
@@ -198,14 +196,14 @@ def test_socket_feed_audit_accepts_only_explicit_complete_5m_derived_15m_fallbac
         "constituent_count": 3,
     }
     result = audit_socket_feed(
-        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
+        {"connected": True, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False}, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
         expected_symbols=["NSE:RELIANCE-EQ"],
         required_15m_symbols=["NSE:RELIANCE-EQ"],
         now_epoch=datetime(2026, 12, 9, 12, 38, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp(),
     )
-    assert result["status"] == "VALID"
-    assert result["symbols_missing_15m"] == []
-    assert result["symbols_using_15m_5m_fallback"] == ["NSE:RELIANCE-EQ"]
+    assert result["status"] == "DEGRADED"
+    assert result["symbols_missing_15m"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_using_15m_5m_fallback"] == []
     assert result["entry_authorized"] is False
 
 
@@ -219,7 +217,7 @@ def test_socket_feed_audit_rejects_incomplete_or_stale_5m_derived_15m_fallback()
         "constituent_count": 2,
     }
     result = audit_socket_feed(
-        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
+        {"connected": True, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False}, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
         expected_symbols=["NSE:RELIANCE-EQ"],
         required_15m_symbols=["NSE:RELIANCE-EQ"],
         now_epoch=datetime(2026, 12, 9, 12, 38, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp(),
@@ -230,9 +228,45 @@ def test_socket_feed_audit_rejects_incomplete_or_stale_5m_derived_15m_fallback()
         completed_candles=3, constituent_count=3, latest_completed_age_seconds=1300
     )
     stale = audit_socket_feed(
-        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
+        {"connected": True, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False}, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
         expected_symbols=["NSE:RELIANCE-EQ"],
         required_15m_symbols=["NSE:RELIANCE-EQ"],
         now_epoch=datetime(2026, 12, 9, 12, 38, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp(),
     )
     assert stale["symbols_missing_15m"] == ["NSE:RELIANCE-EQ"]
+
+
+
+def test_socket_feed_audit_blocks_reconnect_gap_even_when_market_data_is_fresh():
+    result = audit_socket_feed({
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": True,
+        "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False},
+        "symbol_health": {"NSE:RELIANCE-EQ": _symbol_health()},
+    }, expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000)
+    assert result["status"] == "DEGRADED"
+    assert result["reconnect_gap_detected"] is True
+
+
+def test_socket_feed_audit_blocks_queue_backlog_and_stale_processing():
+    result = audit_socket_feed({
+        "connected": True, "recovery_required": False,
+        "message_queue_diagnostics": {"last_queue_age_ms": 1200, "oldest_pending_age_ms": 2200, "pending": 501, "overflow_latched": False},
+        "symbol_health": {"NSE:RELIANCE-EQ": _symbol_health()},
+    }, expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000)
+    assert result["status"] == "DEGRADED"
+    assert result["queue_status"] == "DEGRADED"
+
+
+def test_socket_feed_audit_can_require_exact_1m_session_continuity():
+    row = _symbol_health()
+    row["local_1m_session_continuity"] = {
+        "status": "DEGRADED", "completed_minutes": 10,
+        "expected_minutes_from_open": 12, "missing_minutes": 2,
+        "source": "OBSERVED_1M_ROWS_ONLY",
+    }
+    result = audit_socket_feed({
+        "connected": True, "recovery_required": False, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False},
+        "symbol_health": {"NSE:RELIANCE-EQ": row},
+    }, expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000, require_1m_continuity=True)
+    assert result["status"] == "DEGRADED"
+    assert result["symbols_missing_1m_continuity"] == ["NSE:RELIANCE-EQ"]
