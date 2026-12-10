@@ -49,6 +49,10 @@ def test_scan_cycles_are_aggregated_without_authorizing_entries(monkeypatch, tmp
     assert result["signals"] == 3
     assert result["paper_entries_opened"] == 1
     assert result["paper_entries_rejected"] == 2
+    assert result["signal_opportunity_cycles"] == {"zero": 0, "one": 1, "two_or_more": 1}
+    assert result["paper_entry_cycles"] == {"zero": 1, "one": 1, "two": 0}
+    assert result["max_signals_in_cycle"] == 2
+    assert result["max_paper_entries_in_cycle"] == 1
     assert result["last_fresh_quotes"] == 20
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
