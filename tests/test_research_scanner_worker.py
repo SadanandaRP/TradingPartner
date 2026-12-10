@@ -798,7 +798,7 @@ def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(m
     monkeypatch.setattr(worker, "_prefix_bootstrap_state", {
         "session_date": None, "attempts": {},
     })
-    clock = iter((100.0, 101.0))
+    clock = iter((100.0, 101.0, 131.0))
     monkeypatch.setattr(worker.time, "monotonic", lambda: next(clock))
     observed = {"symbols": [], "valid": set()}
 
@@ -824,10 +824,12 @@ def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(m
     moment = datetime(2026, 12, 10, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
 
     first = worker._bootstrap_one_session_prefix(quality, now=moment)
+    throttled = worker._bootstrap_one_session_prefix(quality, now=moment)
     second = worker._bootstrap_one_session_prefix(quality, now=moment)
 
     assert observed["symbols"] == ["NSE:AAA-EQ", "NSE:BBB-EQ"]
     assert first["status"] == "VALID"
+    assert throttled["status"] == "COOLDOWN"
     assert second["status"] == "VALID"
     assert second["valid_symbols"] == 2
     assert first["entry_authorized"] is False
@@ -889,5 +891,59 @@ def test_market_data_readiness_bootstraps_prefix_even_when_socket_candles_pass(m
 
     assert calls == [quality]
     assert result["status"] == "WAITING_FOR_SESSION_PREFIX"
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
+
+def test_stale_5m_tail_is_refreshed_even_when_session_prefix_is_already_valid(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from services import research_scanner_worker as worker
+    import services.market_data as market_data
+    import services.fyers_history as history
+
+    monkeypatch.setattr(market_data, "WATCHLIST", {
+        "AAA": "NSE:AAA-EQ",
+        "BBB": "NSE:BBB-EQ",
+    })
+    monkeypatch.setattr(worker, "_prefix_bootstrap_state", {
+        "session_date": None, "attempts": {}, "last_attempt_at": None,
+    })
+    monkeypatch.setattr(worker.time, "monotonic", lambda: 100.0)
+    prefix_rows = [
+        {"symbol": "NSE:AAA-EQ", "resolution": "5", "status": "VALID"},
+        {"symbol": "NSE:BBB-EQ", "resolution": "5", "status": "VALID"},
+    ]
+    monkeypatch.setattr(history, "session_prefix_diagnostics", lambda _day: prefix_rows)
+    calls = []
+
+    def fetch(symbol, resolution, days, **kwargs):
+        calls.append((symbol, resolution, days, kwargs))
+        return []
+
+    monkeypatch.setattr(history, "fetch_history", fetch)
+    monkeypatch.setattr(
+        history, "fetch_strategy_history",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("A valid opening prefix must not trigger prefix repair.")
+        ),
+    )
+    quality = {
+        "fresh_check_status": "VALID",
+        "live_feed_status": "HEALTHY",
+        "scanner_missing_5m_symbols": ["NSE:AAA-EQ"],
+    }
+    moment = datetime(2026, 12, 10, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+    result = worker._bootstrap_one_session_prefix(quality, now=moment)
+
+    assert result["status"] == "HISTORY_REFRESHED"
+    assert result["refresh_kind"] == "FRESH_5M_TAIL"
+    assert result["symbol"] == "NSE:AAA-EQ"
+    assert len(calls) == 1
+    assert calls[0][1:3] == ("5", 1)
+    assert calls[0][3]["use_cache"] is False
+    assert calls[0][3]["end_date"] == moment.date()
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
