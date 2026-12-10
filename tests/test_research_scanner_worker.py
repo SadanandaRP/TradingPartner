@@ -813,7 +813,10 @@ def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(m
 
     def fetch_history(symbol, resolution, days, **kwargs):
         history_fetches.append((symbol, resolution, days, kwargs))
-        return [{"timestamp": 1}]
+        return [{
+            "timestamp": int(datetime(2026, 12, 10, 9, 15, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp()),
+            "open": "100", "high": "101", "low": "99", "close": "100.5", "volume": "1000",
+        }]
 
     def fetch_strategy_history(symbol, resolution, days, **kwargs):
         strategy_fetches.append((symbol, resolution, days, kwargs))
@@ -824,9 +827,12 @@ def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(m
         observed["valid"].add(symbol)
         return []
 
+    import services.fyers_data_socket as socket
+
     monkeypatch.setattr(history, "session_prefix_diagnostics", diagnostics)
     monkeypatch.setattr(history, "fetch_history", fetch_history)
     monkeypatch.setattr(history, "fetch_strategy_history", fetch_strategy_history)
+    monkeypatch.setattr(socket, "record_history_bootstrap", lambda symbol, minutes, rows: len(rows))
     quality = {"fresh_check_status": "VALID", "live_feed_status": "HEALTHY"}
     moment = datetime(2026, 12, 10, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
 
@@ -844,6 +850,50 @@ def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(m
     assert second["valid_symbols"] == 2
     assert first["entry_authorized"] is False
     assert second["live_orders_enabled"] is False
+
+
+def test_session_prefix_bootstrap_waits_until_first_five_minute_bar_is_complete(monkeypatch):
+    from services import research_scanner_worker as worker
+    from services import fyers_history as history
+
+    monkeypatch.setattr(history, "session_prefix_diagnostics", lambda day: [])
+    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: (
+        (_ for _ in ()).throw(AssertionError("history must not be requested before 09:20"))
+    ))
+    quality = {"fresh_check_status": "VALID", "live_feed_status": "HEALTHY"}
+    moment = datetime(2026, 12, 10, 9, 19, 59, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+    result = worker._bootstrap_one_session_prefix(quality, now=moment)
+
+    assert result["status"] == "WAITING_FOR_FIRST_COMPLETED_5M_BAR"
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
+def test_session_prefix_bootstrap_does_not_claim_success_when_no_history_bar_is_accepted(monkeypatch):
+    import services.fyers_data_socket as socket
+    from services import research_scanner_worker as worker
+    from services import fyers_history as history
+
+    monkeypatch.setattr(worker, "_prefix_bootstrap_state", {
+        "session_date": None, "attempts": {},
+    })
+    monkeypatch.setattr(worker.time, "monotonic", lambda: 100.0)
+    monkeypatch.setattr(history, "session_prefix_diagnostics", lambda day: [])
+    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: [{"timestamp": 1}])
+    monkeypatch.setattr(socket, "record_history_bootstrap", lambda *args, **kwargs: 0)
+    monkeypatch.setattr(history, "fetch_strategy_history", lambda *args, **kwargs: (
+        (_ for _ in ()).throw(AssertionError("strategy must not run without accepted history"))
+    ))
+    quality = {"fresh_check_status": "VALID", "live_feed_status": "HEALTHY"}
+    moment = datetime(2026, 12, 10, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+    result = worker._bootstrap_one_session_prefix(quality, now=moment)
+
+    assert result["status"] == "WAITING_FOR_COMPLETED_HISTORY"
+    assert result["bootstrap_bars_accepted"] == 0
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
 
 
 def test_session_prefix_bootstrap_does_not_fetch_without_fresh_live_quality(monkeypatch):
