@@ -434,7 +434,7 @@ def _recover_confirmed_1m_gaps(
         # missing/incomplete 5m bucket. fetch_history already validates rows,
         # caches provenance and seeds absent current-session 1m bars.
         recovered_rows = fetch_history(
-            symbol, "1", 3, end_date=local_date, use_cache=False,
+            symbol, "1", 2, end_date=local_date, use_cache=False,
             budget_wait_seconds=wait_seconds,
         )
     except MarketDataUnavailable:
