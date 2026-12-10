@@ -59,6 +59,8 @@ def test_data_feed_quality_reports_quote_trade_and_candle_coverage_without_entry
     assert result["status"] == "DEGRADED"
     assert result["scanner_feed_status"] == "DEGRADED"
     assert result["scanner_missing_5m_symbols"] == ["NSE:HDFCBANK-EQ"]
+    assert "NO_COMPLETED_LOCAL_5M_BAR" in result["scanner_missing_5m_reasons"]["NSE:HDFCBANK-EQ"]
+    assert "NO_COMPLETED_LOCAL_5M_BAR" in result["scanner_feed_reason"]
     assert result["scanner_missing_15m_symbols"] == []
     assert result["fresh_quote_symbols"] == 1
     assert result["fresh_last_trade_symbols"] == 1
