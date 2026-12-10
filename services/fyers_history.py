@@ -393,6 +393,16 @@ def _recover_confirmed_1m_gaps(
     if not provider_rows:
         return False
 
+    # A provider candle is a recoverable gap only after this feed generation
+    # has observed at least one current-session 1m candle for the symbol.
+    # With zero local observations there is no evidence of an interrupted
+    # stream for this symbol; do not fan out REST requests just because the
+    # socket is connected but has not delivered the symbol yet.
+    local_1m_rows = candle_snapshot(symbol, 1, completed_only=False)
+    if not any(epoch_ist_date(row.get("timestamp")) == local_date
+               for row in local_1m_rows if isinstance(row, dict)):
+        return False
+
     local_rows = candle_snapshot(symbol, 5, completed_only=False)
     local_by_timestamp = {
         int(row["timestamp"]): row for row in local_rows
