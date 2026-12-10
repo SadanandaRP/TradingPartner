@@ -816,7 +816,7 @@ def _reset_active_candle_state_for_startup():
     with _LOCK:
         _candles.clear()
         _history_candles.clear()
-                _last_day_volume.clear()
+        _last_day_volume.clear()
         _last_volume_date.clear()
         _last_volume_timestamp.clear()
         _last_trade_timestamp.clear()
@@ -943,7 +943,7 @@ def _stop_fyers_data_socket():
         _thread = None
         if acquired:
             _quotes.clear()
-            # Keep in-process candle cache; completed bars are also durable in SQLite.
+            # Keep the process-local candle cache across an in-process reconnect.
             _last_day_volume.clear()
             _last_volume_date.clear()
             _last_volume_timestamp.clear()
