@@ -13,7 +13,6 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from services.market_data import WATCHLIST
-from services.local_candle_store import save_completed_candles
 
 _logger = logging.getLogger("tradingpartner.fyers_socket")
 _IST = ZoneInfo("Asia/Kolkata")
@@ -29,8 +28,6 @@ _thread = None
 _quotes: dict[str, dict] = {}
 _depth_quotes: dict[str, dict] = {}
 _candles: dict[tuple[str, int], dict[int, dict]] = {}
-_persisted_candle_fingerprints: dict[tuple[str, int, int], tuple] = {}
-_CANDLE_PERSIST_LOCK = threading.Lock()
 # Validated provider candles are tracked separately from tick-built local bars.
 # They are a read-only bootstrap/fallback, never mislabeled as socket-built data.
 _history_candles: dict[tuple[str, int], dict[int, dict]] = {}
@@ -206,19 +203,8 @@ def _update_candles(
             _last_day_volume[symbol] = volume_total
             _last_volume_date[symbol] = session_date
             _last_volume_timestamp[symbol] = stamp
-    # Persist only completed, validated tick-built candles. Disk I/O is best-effort
-    # and isolated from the socket lock; provider history is never mixed in.
-    completed_rows = []
-    now_epoch = time.time()
-    with _LOCK:
-        for minutes in (1, 5, 15):
-            for bar in _candles.get((symbol, minutes), {}).values():
-                is_complete = bar["timestamp"] + minutes * 60 <= now_epoch
-                bar["complete"] = is_complete
-                if is_complete and (index_without_volume or bar.get("volume_baseline_valid") is True):
-                    completed_rows.append((minutes, dict(bar)))
+    # Candles remain process-local; no candle files or SQLite writes are made.
     _trace_candle(symbol, "accepted", stamp=stamp)
-    return completed_rows
 
 
 def handle_message(message):
@@ -324,7 +310,6 @@ def handle_message(message):
         "change": message.get("ch"), "change_pct": message.get("chp"),
         "source": "FYERS_DATA_SOCKET",
     }
-    completed_rows = []
     with _LOCK:
         previous_trade = _last_trade_timestamp.get(symbol)
         if traded_at is not None and previous_trade is not None and traded_at < previous_trade:
@@ -340,7 +325,7 @@ def handle_message(message):
             _last_trade_timestamp[symbol] = traded_at
         _quotes[symbol] = quote
         if is_index or 0 <= received_at - traded_at <= 15:
-            completed_rows = _update_candles(
+            _update_candles(
                 symbol, ltp, volume, observation_at, last_qty,
                 timestamp_source=timestamp_source,
             )
@@ -349,42 +334,6 @@ def handle_message(message):
         _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()
         _state["messages_received"] += 1
         _state["symbols_seen"] = len(_quotes)
-    # SQLite persistence is deliberately outside the socket lock: slow disk
-    # writes must not block concurrent quote/depth callbacks or snapshots.
-    if completed_rows:
-        # Persist only bars whose contents changed since the last successful
-        # write. This still captures late trade corrections, while avoiding
-        # rewriting the entire retained candle cache on every socket tick.
-        with _CANDLE_PERSIST_LOCK:
-            dirty_rows = []
-            fingerprints = {}
-            for minutes, bar in completed_rows:
-                key = (symbol, minutes, int(bar["timestamp"]))
-                fingerprint = tuple(bar.get(field) for field in (
-                    "open", "high", "low", "close", "volume", "ticks",
-                    "volume_baseline_valid", "volume_integrity_invalidated",
-                    "volume_source", "timestamp_source", "contiguous_from_previous",
-                ))
-                if _persisted_candle_fingerprints.get(key) != fingerprint:
-                    dirty_rows.append((minutes, bar))
-                    fingerprints[key] = fingerprint
-            if dirty_rows:
-                try:
-                    saved_count = save_completed_candles(symbol, dirty_rows)
-                    # The store returns the number of rows committed. A zero or
-                    # partial result must remain dirty so a later tick can retry.
-                    if saved_count != len(dirty_rows):
-                        raise OSError(
-                            f"candle store acknowledged {saved_count!r} of {len(dirty_rows)} rows"
-                        )
-                    _persisted_candle_fingerprints.update(fingerprints)
-                except Exception as exc:
-                    with _LOCK:
-                        _socket_diagnostics["persistence_errors"] = int(
-                            _socket_diagnostics.get("persistence_errors") or 0
-                        ) + 1
-                        _socket_diagnostics["last_persistence_error"] = type(exc).__name__
-                    _logger.warning("Completed candle persistence failed (%s).", type(exc).__name__)
     return True
 
 
@@ -859,18 +808,15 @@ def _on_close(message):
 
 
 def _reset_active_candle_state_for_startup():
-    """Start a fresh live-candle generation without reading local candle storage.
+    """Start a fresh in-memory candle generation without reading or writing candle files.
 
-    Persisted rows remain on disk for audit/history purposes, but are never
-    promoted into the live tick-built candle cache at process startup. Provider
-    history bootstrap is also cleared so the scanner must request a fresh
-    read-only FYERS session prefix for the current run.
+    Provider history bootstrap is also cleared so the scanner must request a
+    fresh read-only FYERS session prefix for the current run.
     """
     with _LOCK:
         _candles.clear()
         _history_candles.clear()
-        _persisted_candle_fingerprints.clear()
-        _last_day_volume.clear()
+                _last_day_volume.clear()
         _last_volume_date.clear()
         _last_volume_timestamp.clear()
         _last_trade_timestamp.clear()
@@ -882,7 +828,6 @@ def _reset_active_candle_state_for_startup():
             rejections_by_reason={}, bars_created=0, last_event_at=None,
             symbols={},
         )
-        _state["persisted_candles_restored"] = 0
 
 
 def _start_fyers_data_socket():
