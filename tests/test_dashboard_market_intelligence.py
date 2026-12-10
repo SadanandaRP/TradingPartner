@@ -136,7 +136,7 @@ def test_market_quote_stream_pushes_coalesced_snapshot_events(monkeypatch):
         "messages_received": 12, "depth_messages_received": 4,
     })
     monkeypatch.setattr(api, "socket_quotes", lambda: {
-        "connected": True, "fresh_symbols": 26, "symbols_expected": 26,
+        "connected": True, "fresh_symbols": 50, "symbols_expected": 50,
         "items": [{"symbol": "RELIANCE", "ltp": 100.0}],
         "entry_authorized": False, "live_orders_enabled": False,
     })
@@ -155,7 +155,7 @@ def test_market_quote_stream_pushes_coalesced_snapshot_events(monkeypatch):
     retry, event = asyncio.run(read_first_event())
     assert retry == "retry: 1000\n\n"
     assert event.startswith("data: ")
-    assert '"fresh_symbols":26' in event
+    assert '"fresh_symbols":50' in event
     assert '"entry_authorized":false' in event
     assert '"live_orders_enabled":false' in event
 
