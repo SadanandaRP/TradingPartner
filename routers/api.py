@@ -438,7 +438,9 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    },
    "entry_authorized":False,"live_orders_enabled":False
   },
-  "scanner_expected_symbols": len(scanner_symbols),
+  "equity_universe_size": len(WATCHLIST),
+   "equity_universe_name": "NIFTY 50",
+   "scanner_expected_symbols": len(scanner_symbols),
   "scanner_fresh_quotes": scanner_audit.get("fresh_quotes", 0),
   "scanner_missing_5m_symbols": scanner_audit.get("symbols_missing_5m", []),
   "scanner_missing_5m_reasons": scanner_audit.get("symbols_missing_5m_reasons", {}),
