@@ -85,12 +85,13 @@ def test_history_wait_budget_helper_never_exceeds_configured_slot_cap():
     assert _scanner_history_wait_seconds(perf_counter() - 1) == 0
 
 
-def test_scanner_symbol_parallelism_is_bounded_and_explicit():
+def test_scanner_symbol_parallelism_tracks_configured_universe():
+    from core.concurrency import worker_count
     from routers.strategy import SCANNER_SYMBOL_WORKERS
+    from services.market_data import WATCHLIST
 
-    # Four isolated symbol workers bound CPU, memory and provider-adjacent work.
-    # FYERS history retrieval and portfolio execution retain their own limits.
-    assert SCANNER_SYMBOL_WORKERS == 4
+    assert SCANNER_SYMBOL_WORKERS == worker_count("symbol_processing_workers", len(WATCHLIST))
+    assert 1 <= SCANNER_SYMBOL_WORKERS <= min(16, len(WATCHLIST))
 
 
 def test_parallel_candidate_decision_replays_the_same_setup(monkeypatch):

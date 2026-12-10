@@ -25,6 +25,7 @@ from services.scan_validation import (validate_candles, verify_indicators,
     validate_setup_decision, verify_decision_replay)
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
 from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MINIMUM_REWARD_RISK, get_starting_capital
+from core.concurrency import concurrency_profile, worker_count
 
 router=APIRouter()
 
@@ -50,7 +51,7 @@ def _scanner_history_wait_seconds(deadline):
 
 
 
-SCANNER_SYMBOL_WORKERS = 4
+SCANNER_SYMBOL_WORKERS = concurrency_profile(len(WATCHLIST))["symbol_processing_workers"]
 
 def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at):
     """Prepare immutable per-symbol candle features without mutating scan state."""
@@ -403,6 +404,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     scan_started_monotonic=time.monotonic()
     performance={}
     symbol_scan_timings={}
+    universe_size=len(WATCHLIST)
+    daily_history_workers=worker_count("daily_history_workers",universe_size,len(requested))
+    symbol_processing_workers=worker_count("symbol_processing_workers",universe_size)
     active_kill_levels=_active_kill_levels()
     if active_kill_levels:
         return {"status":"BLOCKED","reason":"HIERARCHICAL_KILL_SWITCH_ACTIVE",
@@ -494,7 +498,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 return fetch_history(symbol,"D",35,budget_wait_seconds=1.5),None
             except Exception as exc:
                 return None,exc
-    with ThreadPoolExecutor(max_workers=min(4,len(requested)),thread_name_prefix="tp-daily-history") as pool:
+    with ThreadPoolExecutor(max_workers=daily_history_workers,thread_name_prefix="tp-daily-history") as pool:
         daily_history_results=list(pool.map(_daily_history_result,requested))
     for symbol_index, (symbol, history_result) in enumerate(zip(requested,daily_history_results), start=1):
         progress("DAILY_HISTORY", f"Validating daily history {symbol_index}/{len(requested)} · {symbol}. Bounded history prefetch is complete.")
@@ -650,7 +654,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             progress("CANDIDATE_RANKING",
                 f"Intraday history returned {completed_count}/{len(daily_items)} · {symbol}: {status}.")
             return outcome
-    with ThreadPoolExecutor(max_workers=min(2,len(daily_items)) or 1,thread_name_prefix="tp-intraday-history") as pool:
+    with ThreadPoolExecutor(max_workers=max(1,worker_count("intraday_history_workers",universe_size,len(daily_items))),thread_name_prefix="tp-intraday-history") as pool:
         intraday_history_results=list(pool.map(_intraday_history_result,daily_items))
     performance["intraday_history_fetch_seconds"]=round(time.monotonic()-intraday_history_started,3)
     candidate_evaluation_started=time.monotonic()
@@ -664,7 +668,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         prepared = _prepare_intraday_candidate(item[0], item[1], item[2], now, item[3])
         return item[0], prepared, round(max(0.0, time.monotonic() - started), 4)
 
-    with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(candidate_prep_items)) or 1,
+    with ThreadPoolExecutor(max_workers=max(1,worker_count("symbol_processing_workers",universe_size,len(candidate_prep_items))),
                             thread_name_prefix="tp-candidate-prepare") as pool:
         candidate_preparations = {
             symbol: (prepared, elapsed)
@@ -760,7 +764,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     results=[]
     ranked_validation_items=[(row["symbol"], inputs[row["symbol"]]["m5"], inputs[row["symbol"]]["m15"])
         for row in ranked]
-    with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(ranked_validation_items)) or 1,
+    with ThreadPoolExecutor(max_workers=max(1,worker_count("symbol_processing_workers",universe_size,len(ranked_validation_items))),
                             thread_name_prefix="tp-independent-validation") as pool:
         ranked_validation_results=list(pool.map(
             lambda item: (item[0], _validate_ranked_candidate_inputs(
@@ -776,7 +780,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 and prepared["indicator_validation"]["valid"]):
             decision_items.append((symbol, inputs[symbol]["m5"], inputs[symbol]["m15"], prepared,
                                    inputs[symbol], master["tick_sizes"][symbol], regime))
-    with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(decision_items)) or 1,
+    with ThreadPoolExecutor(max_workers=max(1,worker_count("symbol_processing_workers",universe_size,len(decision_items))),
                             thread_name_prefix="tp-strategy-evaluation") as pool:
         decision_results=list(pool.map(
             lambda item: (item[0], _evaluate_ranked_candidate_decision(*item)), decision_items))
@@ -974,12 +978,14 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "entry_authorized":False}
     performance["ranking_and_validation_seconds"]=round(time.monotonic()-ranking_validation_started,3)
     performance["total_scan_seconds"]=round(time.monotonic()-scan_started_monotonic,3)
-    performance["history_fetch_concurrency"]={"daily_max_workers":min(4,len(requested)),"intraday_max_workers":min(2,len(daily_items)) or 1}
-    performance["symbol_processing_concurrency"]={"max_workers":min(SCANNER_SYMBOL_WORKERS,max(len(candidate_prep_items),len(ranked_validation_items),len(decision_items))) or 1,
-        "candidate_preparation_workers":min(SCANNER_SYMBOL_WORKERS,len(candidate_prep_items)) or 1,
-        "independent_validation_workers":min(SCANNER_SYMBOL_WORKERS,len(ranked_validation_items)) or 1,
-        "strategy_evaluation_workers":min(SCANNER_SYMBOL_WORKERS,len(decision_items)) or 1,
+    performance["history_fetch_concurrency"]={"daily_max_workers":daily_history_workers,"intraday_max_workers":max(1,worker_count("intraday_history_workers",universe_size,len(daily_items)))}
+    performance["symbol_processing_concurrency"]={"max_workers":symbol_processing_workers,
+        "candidate_preparation_workers":max(1,worker_count("symbol_processing_workers",universe_size,len(candidate_prep_items))),
+        "independent_validation_workers":max(1,worker_count("symbol_processing_workers",universe_size,len(ranked_validation_items))),
+        "strategy_evaluation_workers":max(1,worker_count("symbol_processing_workers",universe_size,len(decision_items))),
+        "configured_equity_universe":universe_size,
         "execution_checks":"SEQUENTIAL"}
+    performance["parallelism_profile"]=concurrency_profile(universe_size)
     performance["parallelism_model"]="BOUNDED_PER_SYMBOL_WORKERS_WITH_ORDERED_RESULTS"
     # Capture the exact point-in-time inputs and decisions used by this scan.
     # The append-only store is best-effort and never participates in any gate.
