@@ -93,7 +93,7 @@ def test_assess_new_entry_blocks_when_realized_plus_unrealized_loss_hits_daily_c
     monkeypatch.setattr(risk, "entries_blocked", lambda db: False)
     monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
         "closed_trades": 0, "losing_trades": 0,
-        "realized_net_pnl": 0, "unrealized_net_pnl": -1500,
+        "realized_net_pnl": 0, "unrealized_net_pnl": -6000,
         "journal_available": True, "mark_available": True,
     })
 
