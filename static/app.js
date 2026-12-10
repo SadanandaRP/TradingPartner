@@ -140,7 +140,7 @@ function renderOverviewCommandCenter(){
  set('overview-vix-value',quoteValue(vix));set('overview-vix-change',quoteChange(vix));
  const equityQuotes=quotes.filter(q=>!String(q.fyers_symbol||'').endsWith('-INDEX'));
  const freshEquities=equityQuotes.filter(q=>q.quote_fresh===true||q.socket_live===true).length;
- set('overview-universe-value',String(equityQuotes.length||'—')+' / 50');
+ const configuredEquityCount=Number(feed.equity_universe_size??d.data_quality?.equity_universe_size??0);set('overview-universe-value',String(equityQuotes.length||'—')+' / '+(configuredEquityCount||'—'));
  set('overview-universe-detail',freshEquities+' fresh');
  setStatus('overview-check-app',appGood?'HEALTHY':healthStatus,appGood?'good':'bad');
  setStatus('overview-check-fyers',fyersLabel,fyersConnected?'good':'bad');
