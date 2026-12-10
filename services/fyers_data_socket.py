@@ -403,9 +403,11 @@ def record_history_bootstrap(
 ) -> int:
     """Cache validated, completed same-session FYERS history without REST calls.
 
-    Set replace_existing during recovery to discard the prior in-memory build
-    before accepting the fresh provider response. An empty/invalid replacement
-    therefore leaves no stale bootstrap bars available to the scanner.
+    With replace_existing=True, atomically merge a validated provider refresh
+    into the existing same-session bootstrap. New rows replace matching
+    timestamps, while previously validated rows remain available when a
+    bounded refresh omits older opening-prefix candles. Empty or invalid
+    responses never erase the last known validated bootstrap.
 
     Provider bars remain separate from locally aggregated tick bars so feed
     diagnostics can report provenance and never imply that history was built
@@ -448,13 +450,23 @@ def record_history_bootstrap(
         }
     key = (str(symbol), minutes)
     with _LOCK:
-        target = _history_candles.setdefault(key, {})
         if replace_existing:
-            target.clear()
-        target.update(accepted)
-        if len(target) > 1200:
-            for old in sorted(target)[:-1000]:
-                target.pop(old, None)
+            # Build the replacement off to the side, then publish it in one
+            # lock-held assignment. Merge by timestamp so a short provider
+            # tail refresh cannot discard a previously validated 09:15 prefix.
+            target = dict(_history_candles.get(key, {}))
+            if accepted:
+                target.update(accepted)
+                if len(target) > 1200:
+                    for old in sorted(target)[:-1000]:
+                        target.pop(old, None)
+                _history_candles[key] = target
+        else:
+            target = _history_candles.setdefault(key, {})
+            target.update(accepted)
+            if len(target) > 1200:
+                for old in sorted(target)[:-1000]:
+                    target.pop(old, None)
     return len(accepted)
 
 

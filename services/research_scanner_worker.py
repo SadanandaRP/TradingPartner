@@ -485,10 +485,10 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
         from services.fyers_data_socket import (
             record_history_bootstrap, history_bootstrap_snapshot,
         )
-        # Clear the previous in-memory bootstrap before requesting fresh data.
-        # If FYERS fails or returns unusable rows, stale candles stay unavailable
-        # rather than being mistaken for a successful reconstruction.
-        record_history_bootstrap(candidate, 5, [], replace_existing=True)
+        # Keep the last validated bootstrap while the provider refresh runs.
+        # record_history_bootstrap publishes the new validated rows atomically;
+        # failed/empty responses leave the prior data intact and still subject
+        # to the normal completed-bar freshness gate.
         provider_rows = fetch_history(
             candidate, "5", 1, end_date=local_date,
             use_cache=False, budget_wait_seconds=1.5,
