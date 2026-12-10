@@ -56,14 +56,67 @@ def reset_socket_state():
         )
 
 
-def test_configured_socket_universe_has_28_unique_symbols():
+def test_configured_socket_universe_is_the_complete_nifty_50_plus_two_indices():
     expected = set(market_data.WATCHLIST.values()) | {
         "NSE:NIFTY50-INDEX",
         "NSE:INDIAVIX-INDEX",
     }
-    assert len(market_data.WATCHLIST) == 26
-    assert len(stream._SYMBOLS) == 28
-    assert len(set(stream._SYMBOLS)) == 28
+    expected_equities = {
+        "RELIANCE",
+        "HDFCBANK",
+        "BHARTIARTL",
+        "ICICIBANK",
+        "SBIN",
+        "TCS",
+        "BAJFINANCE",
+        "LT",
+        "HINDUNILVR",
+        "KOTAKBANK",
+        "INFY",
+        "SUNPHARMA",
+        "AXISBANK",
+        "ADANIPORTS",
+        "MARUTI",
+        "TITAN",
+        "M&M",
+        "HCLTECH",
+        "ETERNAL",
+        "ITC",
+        "ULTRACEMCO",
+        "ADANIENT",
+        "JSWSTEEL",
+        "BEL",
+        "NTPC",
+        "BAJAJFINSV",
+        "BAJAJ-AUTO",
+        "ONGC",
+        "NESTLEIND",
+        "ASIANPAINT",
+        "POWERGRID",
+        "COALINDIA",
+        "EICHERMOT",
+        "INDIGO",
+        "GRASIM",
+        "SHRIRAMFIN",
+        "HINDALCO",
+        "TATASTEEL",
+        "TECHM",
+        "SBILIFE",
+        "TRENT",
+        "BSE",
+        "JIOFIN",
+        "APOLLOHOSP",
+        "HDFCLIFE",
+        "CIPLA",
+        "DRREDDY",
+        "TATACONSUM",
+        "MAXHEALTH",
+        "TMPV",
+    }
+    assert len(market_data.WATCHLIST) == 50
+    assert set(market_data.WATCHLIST) == expected_equities
+    assert len(stream._SYMBOLS) == 52
+    assert len(set(stream._SYMBOLS)) == 52
     assert set(stream._SYMBOLS) == expected
     assert len(stream._SYMBOLS) <= 100  # FYERS Standard Data Socket capacity.
 
@@ -144,7 +197,7 @@ def test_socket_start_subscribes_once_to_all_symbols_using_symbol_updates(monkey
         (list(stream._SYMBOLS), "SymbolUpdate"),
         (list(market_data.WATCHLIST.values()), "DepthUpdate"),
     ]
-    assert result["symbols_expected"] == 28
+    assert result["symbols_expected"] == 52
     assert result["live_orders_enabled"] is False
     assert result["entry_authorized"] is False
 
@@ -271,7 +324,7 @@ def test_auto_scanner_invokes_governed_paper_strategy_for_full_watchlist(monkeyp
         "signals": [{"symbol": "RELIANCE", "status": "SIGNAL"}],
         "market_regime": {"regime": "TEST_REGIME"},
         "universe_ranked": 7,
-        "universe_requested": 26,
+        "universe_requested": 50,
     }
     execution_result = {
         "status": "PAPER_RUN_COMPLETE",
@@ -307,7 +360,9 @@ def test_auto_scanner_invokes_governed_paper_strategy_for_full_watchlist(monkeyp
             health.update(last_trade_fresh=True, last_trade_age_seconds=1)
         symbol_health[symbol] = health
     monkeypatch.setattr(fyers_data_socket, "snapshot", lambda: {
-        "connected": True, "recovery_required": False, "symbol_health": symbol_health,
+        "connected": True, "recovery_required": False,
+        "message_queue_diagnostics": {"last_queue_age_ms": 1.0, "oldest_pending_age_ms": 0.0, "pending": 0, "overflow_latched": False},
+        "symbol_health": symbol_health,
     })
     audit_events = []
     monkeypatch.setattr("core.journal.append_event", lambda event, payload: audit_events.append((event, payload)))
@@ -321,7 +376,7 @@ def test_auto_scanner_invokes_governed_paper_strategy_for_full_watchlist(monkeyp
     assert captured["symbols"] == ",".join(market_data.WATCHLIST.keys())
     assert state["mode"] == "AUTOMATIC_PAPER_ONLY"
     assert state["last_status"] == "PAPER_ENTRIES_OPENED"
-    assert state["last_universe_requested"] == 26
+    assert state["last_universe_requested"] == 50
     assert state["last_universe_ranked"] == 7
     assert state["last_paper_entries_opened"] == 1
     assert state["last_paper_entries_rejected"] == 1
@@ -333,7 +388,7 @@ def test_auto_scanner_invokes_governed_paper_strategy_for_full_watchlist(monkeyp
     assert state["last_scan_signal_count"] == 1
     assert state["last_scan_audit_status"] == "VALID"
     assert state["last_market_data_audit_status"] == "VALID"
-    assert state["last_market_data_audit"]["fresh_quotes"] == 28
+    assert state["last_market_data_audit"]["fresh_quotes"] == 52
     assert state["last_scan_cadence_audit"]["status"] in {"BASELINE", "ON_SCHEDULE", "MISSED_CYCLES"}
     assert state["last_fyers_rest_budget"]["status"] in {"WITHIN_LOCAL_BUDGET", "PAUSED"}
     assert state["last_audit_persisted"] == 2
