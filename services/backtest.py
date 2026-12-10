@@ -34,8 +34,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     active_entry_windows = ENTRY_WINDOWS if entry_windows is None else tuple(entry_windows)
     if not active_entry_windows or any(start >= end for start, end in active_entry_windows):
         raise ValueError("entry_windows must contain valid (start, end) time pairs")
-    if not Decimal(0)<daily_loss_fraction<=Decimal("1"):
-        raise ValueError("daily_loss_limit_pct must be >0 and <=100%")
+    if not Decimal(0)<daily_loss_fraction<=Decimal(".10"):
+        raise ValueError("daily_loss_limit_pct must be >0 and <=10%")
     if equity<=0 or not Decimal(0)<risk_fraction<=Decimal(".05"):
         raise ValueError("equity must be positive and risk_pct must be >0 and <=5%")
     if not 1<=max_slots<=4 or max_daily_losses<1:
@@ -271,7 +271,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        risk_budget=str(risk_budget),fixed_cost=str(fixed))
                 continue
             qty=int((available_risk/cost_inclusive_per_share).to_integral_value(rounding=ROUND_FLOOR))
-            qty=min(qty,int((equity*Decimal(".98")/entry).to_integral_value(rounding=ROUND_FLOOR)))
+            committed_notional=sum((dec(position["entry"])*Decimal(position["qty"]) for position in open_trades),Decimal(0))
+            usable_cash=equity*Decimal(".98")
+            remaining_usable_cash=max(Decimal(0),usable_cash-committed_notional)
+            per_slot_cash=usable_cash/Decimal(max_slots)
+            candidate_cash=min(remaining_usable_cash,per_slot_cash)
+            qty=min(qty,int((candidate_cash/entry).to_integral_value(rounding=ROUND_FLOOR)))
             if qty<1:
                 reject(signal,"POSITION_SIZE_ZERO_AFTER_RISK_AND_CASH_CAPS",execution_timestamp=ts,
                        risk_budget=str(risk_budget),cash_equity=str(equity),entry_price=str(entry),
