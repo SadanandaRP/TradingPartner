@@ -55,7 +55,7 @@ async function syncClockOffset(){
   clockOffsetSamples.push(offset);if(clockOffsetSamples.length>5)clockOffsetSamples.shift();
   const sorted=[...clockOffsetSamples].sort((a,b)=>a-b),stable=sorted[Math.floor(sorted.length/2)];
   badge.textContent=(stable>0?'+':'')+stable+' ms';
-  badge.dataset.state='synced';badge.title='Estimated server clock offset; updated every second. Positive means server clock is ahead.';
+  badge.dataset.state='synced';badge.title='Application/browser clock offset only; this is not the independent dual-source NTP verification used by the entry gate.';
  }catch(e){badge.textContent='UNSYNCED';badge.dataset.state='error';badge.title='Unable to measure server clock offset';clockOffsetSamples=[]}
  finally{clockSyncBusy=false}
 }
