@@ -1,6 +1,12 @@
 from services.research_scanner_worker import _research_decisions
 
 
+
+def _mock_completed_candle_history_bootstrap(monkeypatch):
+    from services import candle_history_bootstrap
+    monkeypatch.setattr(candle_history_bootstrap, "snapshot", lambda: {"status": "COMPLETE"})
+
+
 def test_research_decisions_preserves_every_ranked_outcome_status():
     rows = [
         {"symbol": "NSE:AAA-EQ", "status": "REJECTED", "reason": "History integrity failed"},
@@ -250,6 +256,7 @@ def test_market_data_readiness_blocks_socket_recovery(monkeypatch):
 
 
 def test_market_data_readiness_blocks_unhealthy_data_quality(monkeypatch):
+    _mock_completed_candle_history_bootstrap(monkeypatch)
     import services.fyers_connection as connection
     import services.fyers_data_socket as socket
     import routers.api as api
@@ -265,6 +272,7 @@ def test_market_data_readiness_blocks_unhealthy_data_quality(monkeypatch):
 
 
 def test_market_data_readiness_blocks_insufficient_fresh_quotes(monkeypatch):
+    _mock_completed_candle_history_bootstrap(monkeypatch)
     import services.fyers_connection as connection
     import services.fyers_data_socket as socket
     import routers.api as api
@@ -286,6 +294,7 @@ def test_market_data_readiness_blocks_insufficient_fresh_quotes(monkeypatch):
 
 
 def test_market_data_readiness_blocks_invalid_instrument_master(monkeypatch):
+    _mock_completed_candle_history_bootstrap(monkeypatch)
     import services.fyers_connection as connection
     import services.fyers_data_socket as socket
     import routers.api as api
@@ -309,6 +318,7 @@ def test_market_data_readiness_blocks_invalid_instrument_master(monkeypatch):
 
 
 def test_market_data_readiness_returns_ready_with_fresh_master_cache(monkeypatch):
+    _mock_completed_candle_history_bootstrap(monkeypatch)
     import services.fyers_connection as connection
     import services.fyers_data_socket as socket
     import routers.api as api
@@ -336,6 +346,7 @@ def test_market_data_readiness_returns_ready_with_fresh_master_cache(monkeypatch
 
 
 def test_market_data_readiness_refreshes_expired_instrument_master_cache(monkeypatch):
+    _mock_completed_candle_history_bootstrap(monkeypatch)
     import services.fyers_connection as connection
     import services.fyers_data_socket as socket
     import routers.api as api
