@@ -284,6 +284,10 @@ def test_equity_local_history_overlay_keeps_only_provider_opening_prefix(monkeyp
         "NSE:RELIANCE-EQ", "5", 23, now=now,
     )
     today_rows = [r for r in result if datetime.fromtimestamp(r["timestamp"], IST).date() == now.date()]
-    # The only local bar is 31 minutes stale. Equity live-session history is
-    # local-only and stale local bars must not be returned as scanner inputs.
-    assert today_rows == []
+    # Keep the contiguous 09:15 provider opening prefix and overlay the
+    # fresh validated 09:30 local candle. Later provider-only rows (10:00+)
+    # must not be promoted into the equity live-session result.
+    assert [r["close"] for r in today_rows] == ["100", "101", "102", "105"]
+    assert [r["timestamp"] for r in today_rows] == sorted(
+        r["timestamp"] for r in today_rows
+    )
