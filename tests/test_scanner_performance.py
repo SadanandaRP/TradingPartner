@@ -1,6 +1,6 @@
 """Deterministic scanner performance guardrails.
 
-These tests exercise the CPU-bound stages on a fixed 26-symbol workload.
+These tests exercise the CPU-bound stages on a configured 50-symbol workload.
 They intentionally do not contact FYERS or relax any freshness/integrity gate.
 Wall-clock limits are generous CI regression ceilings, not trading-latency claims.
 """
@@ -11,7 +11,9 @@ from services.scan_validation import validate_candles
 from services.scanner import rank_candidates
 
 
-UNIVERSE_SIZE = 26
+from services.market_data import WATCHLIST
+
+UNIVERSE_SIZE = len(WATCHLIST)
 CANDLES_PER_SYMBOL = 1_500
 
 
@@ -32,7 +34,7 @@ def _history(symbol_index: int) -> list[dict]:
     return rows
 
 
-def test_26_symbol_ohlcv_validation_throughput():
+def test_50_symbol_ohlcv_validation_throughput():
     histories = [_history(symbol) for symbol in range(UNIVERSE_SIZE)]
     started = perf_counter()
     results = [validate_candles(rows, interval_seconds=300) for rows in histories]
@@ -43,9 +45,9 @@ def test_26_symbol_ohlcv_validation_throughput():
     assert sum(result["candles_checked"] for result in results) == (
         UNIVERSE_SIZE * CANDLES_PER_SYMBOL
     )
-    # 39,000 candle validations should comfortably complete below this ceiling
+    # 75,000 candle validations should comfortably complete below this ceiling
     # on GitHub's hosted runner; this catches order-of-magnitude regressions.
-    assert elapsed < 8.0, f"26-symbol OHLCV validation took {elapsed:.3f}s"
+    assert elapsed < 12.0, f"50-symbol OHLCV validation took {elapsed:.3f}s"
 
 
 def test_candidate_ranking_throughput_for_full_universe():
@@ -61,12 +63,12 @@ def test_candidate_ranking_throughput_for_full_universe():
         })
 
     started = perf_counter()
-    ranked = rank_candidates(rows, sector_cap=5, limit=25)
+    ranked = rank_candidates(rows, sector_cap=5, limit=UNIVERSE_SIZE)
     elapsed = perf_counter() - started
 
-    assert len(ranked) == 25
+    assert len(ranked) == UNIVERSE_SIZE
     assert all("composite_score" in row for row in ranked)
-    assert elapsed < 2.0, f"2,600 candidate ranking took {elapsed:.3f}s"
+    assert elapsed < 2.0, f"{UNIVERSE_SIZE * 100:,} candidate ranking took {elapsed:.3f}s"
 
 
 def test_history_wait_budget_helper_never_exceeds_configured_slot_cap():
