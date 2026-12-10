@@ -832,7 +832,11 @@ def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(m
     monkeypatch.setattr(history, "session_prefix_diagnostics", diagnostics)
     monkeypatch.setattr(history, "fetch_history", fetch_history)
     monkeypatch.setattr(history, "fetch_strategy_history", fetch_strategy_history)
-    monkeypatch.setattr(socket, "record_history_bootstrap", lambda symbol, minutes, rows: len(rows))
+    monkeypatch.setattr(
+        socket, "record_history_bootstrap",
+        lambda symbol, minutes, rows, **kwargs: len(rows)
+        if kwargs.get("replace_existing") is True else 0,
+    )
     quality = {"fresh_check_status": "VALID", "live_feed_status": "HEALTHY"}
     moment = datetime(2026, 12, 10, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
 
