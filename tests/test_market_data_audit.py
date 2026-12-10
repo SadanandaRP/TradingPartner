@@ -83,6 +83,11 @@ def test_socket_feed_audit_does_not_accept_stale_history_bootstrap():
     )
     assert result["status"] == "DEGRADED"
     assert result["symbols_missing_5m"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_missing_5m_reasons"]["NSE:RELIANCE-EQ"] == [
+        "LOCAL_5M_VOLUME_BASELINE_UNVERIFIED",
+        "NO_HISTORY_BOOTSTRAP_BAR",
+        "HISTORY_5M_COMPLETED_AGE_UNAVAILABLE",
+    ]
     assert result["symbols_missing_15m"] == []
 
 def test_equity_local_5m_requires_a_valid_volume_delta_but_index_does_not():
