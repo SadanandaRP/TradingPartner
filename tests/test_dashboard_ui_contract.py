@@ -51,3 +51,11 @@ def test_dashboard_action_groups_use_shared_button_classes():
     assert 'id="run-missed-audit"' in html
     assert 'class="audit-actions"' in html
     assert 'class="dialog-actions"' in html
+
+
+def test_overview_uses_api_configured_equity_universe_count():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert 'id="overview-universe-value">— / —' in html
+    assert "equity_universe_size" in js
+    assert "+' / 50'" not in js
