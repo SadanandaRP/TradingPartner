@@ -15,6 +15,11 @@ _CACHE={"at":0.0,"value":None}
 _CACHE_TTL_SECONDS=60
 _CURRENT_SNAPSHOT_CACHE_TTL_SECONDS=5
 
+
+def _minimum_breadth_coverage(universe_size: int) -> int:
+    """Require up to 20 observations, or all stocks in a smaller configured universe."""
+    return min(20, max(0, int(universe_size)))
+
 def _completed_intraday(candles,minutes:int,now:datetime):
     result=[]
     for candle in candles:
@@ -108,7 +113,7 @@ def market_intelligence_snapshot(moment:datetime|None=None,*,use_cache:bool=True
                     elif last_close<prev_close:breadth_down+=1
                 except (MarketDataUnavailable,ValueError,KeyError,TypeError,OverflowError):
                     continue
-            breadth_minimum = min(20, len(WATCHLIST))
+            breadth_minimum = _minimum_breadth_coverage(len(WATCHLIST))
             if symbols_with_data < breadth_minimum:
                 raise ValueError(f"Insufficient {'live ' if is_current else ''}breadth coverage: {symbols_with_data}/{len(WATCHLIST)} symbols; at least {breadth_minimum} are required.")
             regime=market_regime(index5,index15,vix_value,breadth_up,breadth_down,symbols_with_data)
