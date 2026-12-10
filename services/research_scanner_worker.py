@@ -392,30 +392,33 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
     valid = {row.get("symbol") for row in rows
              if row.get("resolution") == "5" and row.get("status") == "VALID"}
     symbols = list(dict.fromkeys(WATCHLIST.values()))
-    candidate = next((symbol for symbol in symbols if symbol not in valid), None)
-    if candidate is None:
-        return {"status": "COMPLETE", "symbol": None,
-                "valid_symbols": len(valid), "expected_symbols": len(symbols),
-                "entry_authorized": False, "live_orders_enabled": False}
-
     now_monotonic = time.monotonic()
     with _prefix_bootstrap_lock:
         if _prefix_bootstrap_state.get("session_date") != local_date:
             _prefix_bootstrap_state["session_date"] = local_date
             _prefix_bootstrap_state["attempts"] = {}
         attempts = _prefix_bootstrap_state["attempts"]
-        last_attempt = attempts.get(candidate)
-        if last_attempt is not None and now_monotonic - last_attempt < 60.0:
-            return {"status": "COOLDOWN", "symbol": candidate,
+        # Progress through the universe instead of retrying the first failed
+        # symbol forever. Retry an unavailable symbol only after one minute.
+        candidate = next((
+            symbol for symbol in symbols
+            if symbol not in valid
+            and (symbol not in attempts or now_monotonic - attempts[symbol] >= 60.0)
+        ), None)
+        if candidate is None:
+            pending = [symbol for symbol in symbols if symbol not in valid]
+            return {"status": "COOLDOWN" if pending else "COMPLETE",
+                    "symbol": None, "pending_symbols": pending,
                     "valid_symbols": len(valid), "expected_symbols": len(symbols),
                     "entry_authorized": False, "live_orders_enabled": False}
         attempts[candidate] = now_monotonic
 
     try:
-        # Same strategy adapter and opening-prefix rule as the actual scan.
-        # Its existing history cache is reused; no dashboard request is made.
+        # Only today's opening prefix is needed for this preflight. A one-day
+        # window avoids downloading multi-week history merely to prove 09:15.
+        # The full strategy scan later requests its normal historical context.
         fetch_strategy_history(
-            candidate, "5", 23, now=moment,
+            candidate, "5", 1, now=moment,
             budget_wait_seconds=1.5, require_session_prefix=True,
         )
     except Exception as exc:
