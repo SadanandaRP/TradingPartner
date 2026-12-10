@@ -1285,7 +1285,9 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             # Final central authority runs after quote, active-bar, sizing,
             # concentration, correlation and liquidity checks have been computed.
             authority=authorize_paper_entry(quote=q,phase="PHASE_1_VALIDATION",
-                instrument_valid=True,candles_complete=True,automatic_paper_mode=True)
+                instrument_valid=True,candles_complete=True,
+                expected_trigger_bar_timestamp=signal["trigger_bar_timestamp"],
+                automatic_paper_mode=True)
             if not authority["authorized"]:
                 raise ValueError("ENTRY_AUTHORITY_BLOCKED:"+",".join(authority["failed_gates"]))
             if authority.get("mode")!="AUTOMATIC_PAPER_EXPERIMENT":
