@@ -136,14 +136,18 @@ def test_socket_audit_requires_15m_after_first_interval_and_reports_not_yet_due(
     before = datetime(2026, 12, 8, 9, 29, tzinfo=ist).timestamp()
     after = datetime(2026, 12, 8, 9, 31, tzinfo=ist).timestamp()
     early = audit_socket_feed(
-        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:ABC-EQ": healthy}},
+        {"connected": True, "recovery_required": False,
+         "message_queue_diagnostics": _healthy_queue(),
+         "symbol_health": {"NSE:ABC-EQ": healthy}},
         expected_symbols=["NSE:ABC-EQ"], required_15m_symbols=["NSE:ABC-EQ"], now_epoch=before,
     )
     assert early["status"] == "VALID"
     assert early["symbols_missing_15m"] == []
     assert early["symbols_15m_not_yet_due"] == ["NSE:ABC-EQ"]
     due = audit_socket_feed(
-        {"connected": True, "recovery_required": False, "symbol_health": {"NSE:ABC-EQ": healthy}},
+        {"connected": True, "recovery_required": False,
+         "message_queue_diagnostics": _healthy_queue(),
+         "symbol_health": {"NSE:ABC-EQ": healthy}},
         expected_symbols=["NSE:ABC-EQ"], required_15m_symbols=["NSE:ABC-EQ"], now_epoch=after,
     )
     assert due["status"] == "DEGRADED"
