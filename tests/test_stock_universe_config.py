@@ -25,8 +25,9 @@ def test_configured_stock_universe_matches_resolved_count_and_sector_map():
     assert list(WATCHLIST.items()) == list(_AVAILABLE_WATCHLIST.items())[:STOCK_UNIVERSE_SIZE]
 
 
-def test_stock_universe_rejects_invalid_or_out_of_range_values():
-    for raw in ("0", "-1", "51", "1.5", "abc", " 2 "):
+def test_stock_universe_accepts_trimmed_integer_and_rejects_invalid_or_out_of_range_values():
+    assert _resolve_stock_universe_size(" 2 ", available_count=50) == 2
+    for raw in ("0", "-1", "51", "1.5", "abc", "02"):
         try:
             _resolve_stock_universe_size(raw, available_count=50)
         except RuntimeError:
