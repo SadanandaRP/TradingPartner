@@ -82,6 +82,7 @@ def test_both_configured_sources_must_agree_within_skew_limit(monkeypatch):
     offsets = {
         "time.windows.com": -0.030,
         "time.google.com": 0.030,
+        "time.cloudflare.com": 0.030,
     }
     monkeypatch.setattr(
         clock_health,
