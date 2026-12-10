@@ -454,12 +454,20 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
 
     try:
         if candidate in missing_prefix:
-            # Opening-prefix validation uses the strategy's canonical adapter.
-            # Do not issue an unbounded prefix-repair retry from this preflight.
+            # Bootstrap provider history into the socket's explicit history
+            # cache first. The strategy adapter then reads the same one-day
+            # cache entry and records the authoritative 09:15 prefix result.
+            # Keeping these steps explicit prevents a successful strategy
+            # history return from being mistaken for proof that the feed's
+            # history-bootstrap cache was actually populated.
+            provider_rows = fetch_history(
+                candidate, "5", 1, end_date=local_date,
+                use_cache=False, budget_wait_seconds=1.5,
+            )
             fetch_strategy_history(
                 candidate, "5", 1, now=moment,
                 budget_wait_seconds=1.5, require_session_prefix=True,
-                force_history_refresh=True, refresh_incomplete_prefix=False,
+                force_history_refresh=False, refresh_incomplete_prefix=False,
             )
             refresh_kind = "SESSION_PREFIX"
         else:
