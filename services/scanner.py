@@ -182,8 +182,12 @@ def composite_score(*, liquidity_score: str, adr_score: str) -> Decimal:
 
 def rank_candidates(rows: list[dict], *, sector_cap: int = 5, limit: int = 25) -> list[dict]:
     """Rank globally first, then apply deterministic per-sector caps."""
-    if not 1 <= sector_cap <= 26 or not 1 <= limit <= 26:
-        raise ValueError("sector_cap and limit must be 1..26")
+    # Keep ranking aligned with the configured equity universe rather than a
+    # historical hard-coded stock count. Import lazily to avoid module cycles.
+    from services.market_data import WATCHLIST
+    universe_size = len(WATCHLIST)
+    if not 1 <= sector_cap <= universe_size or not 1 <= limit <= universe_size:
+        raise ValueError(f"sector_cap and limit must be 1..{universe_size}")
     ranked=[]
     for row in rows:
         score=composite_score(liquidity_score=row["liquidity_score"],adr_score=row["adr_score"])
