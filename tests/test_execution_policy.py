@@ -36,6 +36,7 @@ def test_shared_entry_policy_returns_consistent_order_and_risk_terms(monkeypatch
     )
     assert result["approved"] is True
     assert result["quantity"] == 5
+    assert sizing_call["risk_pct"] == "2.00"
     assert sizing_call["available_funds"] == 49000
     assert sizing_call["participation_cap_pct"] == 2
     assert result["candidate_cash_limit"] == "49000.00"
