@@ -1023,7 +1023,6 @@ def _recover_history_after_connect():
                 local_day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date()
                 if local_day == today and stamp + minutes * 60 > now_epoch:
                     bar["volume_baseline_valid"] = False
-        with _LOCK:
         if _queue_diagnostics.get("overflow_latched"):
             _state.update(
                 status="DEGRADED", connected=True, recovery_required=True,
@@ -1031,7 +1030,6 @@ def _recover_history_after_connect():
                 last_error="MESSAGE_QUEUE_OVERFLOW_REQUIRES_RESTART",
             )
             return
-    with _LOCK:
         _state.update(
             status="CONNECTED",
             connected=True,
