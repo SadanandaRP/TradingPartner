@@ -971,6 +971,7 @@ def test_session_prefix_bootstrap_does_not_fetch_without_fresh_live_quality(monk
 
 
 def test_market_data_readiness_bootstraps_prefix_even_when_socket_candles_pass(monkeypatch):
+    _mock_completed_candle_history_bootstrap(monkeypatch)
     import services.fyers_connection as connection
     import services.fyers_data_socket as socket
     import routers.api as api
