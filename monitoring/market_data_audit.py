@@ -18,7 +18,11 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                       max_5m_age_seconds: float = 360.0,
                       max_15m_age_seconds: float = 1200.0,
                       required_trade_symbols: list[str] | tuple[str, ...] | None = None,
-                      max_trade_age_seconds: float = 15.0) -> dict:
+                      max_trade_age_seconds: float = 15.0,
+                      require_1m_continuity: bool = False,
+                      max_queue_age_ms: float = 1000.0,
+                      max_pending_queue_age_ms: float = 2000.0,
+                      max_pending_messages: int = 500) -> dict:
     if not isinstance(snapshot, dict):
         snapshot = {}
     health = snapshot.get("symbol_health")
@@ -43,6 +47,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
     missing_15m = []
     not_yet_due_15m = []
     stale_trades = []
+    missing_1m_continuity = []
     quote_ages = {}
     for symbol in expected:
         row = health.get(symbol) if isinstance(health.get(symbol), dict) else {}
@@ -60,6 +65,16 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                        and math.isfinite(trade_age) and 0 <= trade_age <= max_trade_age_seconds)
         if symbol in required_trade and not trade_fresh:
             stale_trades.append(symbol)
+        continuity = row.get("local_1m_session_continuity") if isinstance(row.get("local_1m_session_continuity"), dict) else {}
+        if require_1m_continuity and not (
+            continuity.get("status") == "VALID"
+            and isinstance(continuity.get("completed_minutes"), int)
+            and not isinstance(continuity.get("completed_minutes"), bool)
+            and continuity.get("completed_minutes", 0) > 0
+            and continuity.get("missing_minutes") == 0
+            and continuity.get("source") == "OBSERVED_1M_ROWS_ONLY"
+        ):
+            missing_1m_continuity.append(symbol)
         frames = row.get("candles") if isinstance(row.get("candles"), dict) else {}
         five = frames.get("5m") if isinstance(frames.get("5m"), dict) else {}
         five_history = five.get("history_bootstrap") if isinstance(five.get("history_bootstrap"), dict) else {}
@@ -74,14 +89,10 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
             and isinstance(age5, (int, float)) and not isinstance(age5, bool)
             and math.isfinite(age5) and 0 <= age5 <= max_5m_age_seconds
         )
-        history_5m_valid = (
-            isinstance(history_5m_count, int) and not isinstance(history_5m_count, bool)
-            and history_5m_count >= 1
-            and five_history.get("source") == "FYERS_HISTORY_BOOTSTRAP"
-            and isinstance(history_age5, (int, float)) and not isinstance(history_age5, bool)
-            and math.isfinite(history_age5) and 0 <= history_age5 <= max_5m_age_seconds
-        )
-        if not (local_5m_valid or history_5m_valid):
+        # Provider history warms indicators only; it cannot satisfy current
+        # session live socket candle readiness.
+        history_5m_valid = False
+        if not local_5m_valid:
             missing_5m.append(symbol)
             reasons = []
             if not local_5m_valid:
@@ -95,17 +106,6 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                     reasons.append("LOCAL_5M_TIMESTAMP_IN_FUTURE")
                 elif age5 > max_5m_age_seconds:
                     reasons.append("LOCAL_5M_BAR_STALE")
-            if not history_5m_valid:
-                if not isinstance(history_5m_count, int) or isinstance(history_5m_count, bool) or history_5m_count < 1:
-                    reasons.append("NO_HISTORY_BOOTSTRAP_BAR")
-                elif five_history.get("source") != "FYERS_HISTORY_BOOTSTRAP":
-                    reasons.append("HISTORY_BOOTSTRAP_SOURCE_UNVERIFIED")
-                if not isinstance(history_age5, (int, float)) or isinstance(history_age5, bool) or not math.isfinite(history_age5):
-                    reasons.append("HISTORY_5M_COMPLETED_AGE_UNAVAILABLE")
-                elif history_age5 < 0:
-                    reasons.append("HISTORY_5M_TIMESTAMP_IN_FUTURE")
-                elif history_age5 > max_5m_age_seconds:
-                    reasons.append("HISTORY_5M_BAR_STALE")
             missing_5m_reasons[symbol] = reasons or ["5M_COVERAGE_VALIDATION_FAILED"]
         # India VIX is deliberately 5m-only in the socket recovery contract.
         if symbol in required_15m and not fifteen_due:
@@ -120,29 +120,38 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 and math.isfinite(age15) and 0 <= age15 <= max_15m_age_seconds
                 and fifteen.get("completed_candles", 0) >= 1
             )
-            history_15m_valid = (
-                isinstance(history_age15, (int, float)) and not isinstance(history_age15, bool)
-                and math.isfinite(history_age15) and 0 <= history_age15 <= max_15m_age_seconds
-                and fifteen_history.get("completed_candles", 0) >= 1
-            )
-            derived_15m = fifteen.get("history_derived_from_5m")
-            derived_age15 = derived_15m.get("latest_completed_age_seconds") if isinstance(derived_15m, dict) else None
-            derived_15m_valid = (
-                isinstance(derived_age15, (int, float)) and not isinstance(derived_age15, bool)
-                and math.isfinite(derived_age15) and 0 <= derived_age15 <= max_15m_age_seconds
-                and derived_15m.get("source") == "FYERS_HISTORY_5M_DERIVED_15M"
-                and derived_15m.get("completed_candles", 0) >= 1
-                and derived_15m.get("constituent_count") == 3
-            )
-            if not (local_15m_valid or history_15m_valid or derived_15m_valid):
+            # Current-session 15m coverage is satisfied only by the local
+            # canonical 1m -> 15m aggregation path.
+            if not local_15m_valid:
                 missing_15m.append(symbol)
     fresh_count = len(expected) - len(stale_quotes)
+    queue = snapshot.get("message_queue_diagnostics") if isinstance(snapshot.get("message_queue_diagnostics"), dict) else {}
+    queue_last_age = queue.get("last_queue_age_ms")
+    queue_oldest_age = queue.get("oldest_pending_age_ms")
+    queue_pending = queue.get("pending")
+    queue_valid = (
+        isinstance(queue_last_age, (int, float)) and not isinstance(queue_last_age, bool)
+        and math.isfinite(queue_last_age) and 0 <= queue_last_age <= max_queue_age_ms
+        and isinstance(queue_oldest_age, (int, float)) and not isinstance(queue_oldest_age, bool)
+        and math.isfinite(queue_oldest_age) and 0 <= queue_oldest_age <= max_pending_queue_age_ms
+        and isinstance(queue_pending, int) and not isinstance(queue_pending, bool)
+        and 0 <= queue_pending <= max_pending_messages
+        and queue.get("overflow_latched") is not True
+    )
+    reconnect_gap = snapshot.get("reconnect_gap_detected") is True
     healthy = (snapshot.get("connected") is True and snapshot.get("recovery_required") is not True
-               and not stale_quotes and not stale_trades and not missing_5m and not missing_15m)
+               and not reconnect_gap and queue_valid and not stale_quotes and not stale_trades
+               and not missing_5m and not missing_15m and not missing_1m_continuity)
     return {
         "status": "VALID" if healthy else "DEGRADED",
         "connected": snapshot.get("connected") is True,
         "recovery_required": snapshot.get("recovery_required") is True,
+        "reconnect_gap_detected": reconnect_gap,
+        "queue_status": "VALID" if queue_valid else "DEGRADED",
+        "queue_last_age_ms": queue_last_age,
+        "queue_oldest_pending_age_ms": queue_oldest_age,
+        "queue_pending": queue_pending,
+        "symbols_missing_1m_continuity": missing_1m_continuity,
         "expected_symbols": len(expected),
         "fresh_quotes": fresh_count,
         "stale_or_missing_quotes": stale_quotes,
