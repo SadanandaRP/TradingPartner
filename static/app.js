@@ -140,7 +140,7 @@ function renderOverviewCommandCenter(){
  set('overview-vix-value',quoteValue(vix));set('overview-vix-change',quoteChange(vix));
  const equityQuotes=quotes.filter(q=>!String(q.fyers_symbol||'').endsWith('-INDEX'));
  const freshEquities=equityQuotes.filter(q=>q.quote_fresh===true||q.socket_live===true).length;
- set('overview-universe-value',String(equityQuotes.length||'—')+' / 26');
+ set('overview-universe-value',String(equityQuotes.length||'—')+' / 50');
  set('overview-universe-detail',freshEquities+' fresh');
  setStatus('overview-check-app',appGood?'HEALTHY':healthStatus,appGood?'good':'bad');
  setStatus('overview-check-fyers',fyersLabel,fyersConnected?'good':'bad');
@@ -321,7 +321,7 @@ function renderPremarket(p){
  const count=bias=>ready.filter(x=>x.bias===bias).length;
  set('premarket-status',first(p,['status'],'WAITING'));
  set('premarket-last',time(p?.last_run_at));
- set('premarket-ready',ready.length+' / '+(p?.total||26));
+ set('premarket-ready',ready.length+' / '+(p?.total||50));
  set('premarket-bullish',count('BULLISH'));
  set('premarket-bearish',count('BEARISH'));
  set('premarket-mixed',count('MIXED'));
@@ -406,7 +406,7 @@ function renderScanValidation(v){
 function renderMissedAudit(v){
  state.missedAudit=v||{};
  const status=String(v?.status||'NOT RUN').toUpperCase();
- const total=Number(v?.symbols_total)||26,done=Number(v?.symbols_done)||0;
+ const total=Number(v?.symbols_total)||50,done=Number(v?.symbols_done)||0;
  const setups=Array.isArray(v?.potential_setups)?v.potential_setups:[];
  const results=Array.isArray(v?.results)?v.results:[];
  const failures=Array.isArray(v?.failures)?v.failures:[];
@@ -415,7 +415,7 @@ function renderMissedAudit(v){
  const outside=setups.filter(x=>x.classification==='OUTSIDE_ENTRY_WINDOW').length;
  const runButton=$('run-missed-audit');if(runButton){runButton.disabled=status==='RUNNING'||status==='QUEUED';runButton.textContent=runButton.disabled?'Audit running…':'Run missed trade audit ↗';}
  set('missed-audit-status',status);
- set('missed-audit-progress',done+' / '+(total||26));
+ set('missed-audit-progress',done+' / '+(total||50));
  set('missed-audit-count',setups.length);
  set('missed-audit-clock-eligible',eligible);
  set('missed-audit-outside-window',outside);
@@ -671,7 +671,7 @@ function applySocketPayload(payload){
   state.quotes=Array.from(bySymbol.values());
   if(state.dashboard)state.dashboard.quotes=state.quotes;
   renderQuotes(state.quotes);
-  const fresh=Number(payload.fresh_symbols)||0,expected=Number(payload.symbols_expected)||26;
+  const fresh=Number(payload.fresh_symbols)||0,expected=Number(payload.symbols_expected)||50;
   const stamp=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
   set('last-updated','LIVE MARKET DATA · '+fresh+'/'+expected+' SYMBOLS FRESH');
  }else if(!payload?.connected){
@@ -910,7 +910,7 @@ function renderHistorical(payload){
  set('historical-report-timestamp',timestampLabel+' · '+formatReportTimestamp(timestampValue));
  set('historical-status',String(payload?.status||'NOT RUN').replaceAll('_',' '));
  set('historical-progress',String(payload?.progress??0)+'%');
- set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??26));
+ set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??50));
  set('historical-stage',String(payload?.stage||'Waiting to start').replaceAll('_',' '));
  set('historical-detail',payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.');
  const bar=$('historical-progress-bar');if(bar)bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';
