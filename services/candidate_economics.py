@@ -1,6 +1,7 @@
 """Cost-inclusive candidate economics shared by scanner and paper-entry gates."""
 from decimal import Decimal, ROUND_FLOOR
 from services.trading_costs import calculate_equity_intraday_charges
+from services.paper_risk_config import CASH_UTILIZATION_CAP, MAX_PAPER_QUANTITY
 
 D = Decimal
 
@@ -53,8 +54,9 @@ def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantit
 
 def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="0.50",
                            available_funds=None, participation_cap_pct=None, bar_volume=None,
-                           spread_pct="0", entry_price_is_executable=False):
-    """Size using Phase-1 risk budget including stop charges and spread slippage."""
+                           spread_pct="0", entry_price_is_executable=False,
+                           max_quantity=MAX_PAPER_QUANTITY):
+    """Size using Phase-1 risk budget, slot cash, participation and share ceilings."""
     eq, entry, stop = (D(str(v)) for v in (equity, entry_price, stop_price))
     if min(eq, entry, stop) <= 0 or not all(v.is_finite() for v in (eq, entry, stop)):
         raise ValueError("Equity and prices must be finite and positive")
@@ -65,9 +67,9 @@ def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="0
     if distance <= 0:
         return {"quantity":0, "reason":"INVALID_STOP_DISTANCE"}
     budget = eq*D(str(risk_pct))/D(100)
-    qty = int((budget/distance).to_integral_value(rounding=ROUND_FLOOR))
+    qty = min(int(max_quantity), int((budget/distance).to_integral_value(rounding=ROUND_FLOOR)))
     if available_funds is not None:
-        qty = min(qty, int((D(str(available_funds))*D("0.98")/entry).to_integral_value(rounding=ROUND_FLOOR)))
+        qty = min(qty, int((D(str(available_funds))*CASH_UTILIZATION_CAP/entry).to_integral_value(rounding=ROUND_FLOOR)))
     if participation_cap_pct is not None and bar_volume is not None:
         qty = min(qty, int((D(str(bar_volume))*D(str(participation_cap_pct))/100).to_integral_value(rounding=ROUND_FLOOR)))
     qty = max(0, qty)
