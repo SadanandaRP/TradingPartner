@@ -42,6 +42,9 @@ def record_scan_cycle(session_date: str, cycle: dict) -> dict:
                 "session_date": session_date, "cycles": 0, "valid_feed_cycles": 0,
                 "degraded_feed_cycles": 0, "missed_scan_cycles": 0,
                 "signals": 0, "paper_entries_opened": 0, "paper_entries_rejected": 0,
+                "signal_opportunity_cycles": {"zero": 0, "one": 0, "two_or_more": 0},
+                "paper_entry_cycles": {"zero": 0, "one": 0, "two": 0},
+                "max_signals_in_cycle": 0, "max_paper_entries_in_cycle": 0,
                 "finalized": False, "first_cycle_at": now,
             }
             if current.get("finalized"):
@@ -55,6 +58,16 @@ def record_scan_cycle(session_date: str, cycle: dict) -> dict:
             current["signals"] = _nonnegative_int(current.get("signals")) + _nonnegative_int(cycle.get("signal_count"))
             current["paper_entries_opened"] = _nonnegative_int(current.get("paper_entries_opened")) + _nonnegative_int(cycle.get("paper_entries_opened"))
             current["paper_entries_rejected"] = _nonnegative_int(current.get("paper_entries_rejected")) + _nonnegative_int(cycle.get("paper_entries_rejected"))
+            signal_count = _nonnegative_int(cycle.get("signal_count"))
+            opened_count = _nonnegative_int(cycle.get("paper_entries_opened"))
+            signal_bucket = "zero" if signal_count == 0 else "one" if signal_count == 1 else "two_or_more"
+            entry_bucket = "zero" if opened_count == 0 else "one" if opened_count == 1 else "two"
+            signal_cycles = current.setdefault("signal_opportunity_cycles", {"zero": 0, "one": 0, "two_or_more": 0})
+            entry_cycles = current.setdefault("paper_entry_cycles", {"zero": 0, "one": 0, "two": 0})
+            signal_cycles[signal_bucket] = _nonnegative_int(signal_cycles.get(signal_bucket)) + 1
+            entry_cycles[entry_bucket] = _nonnegative_int(entry_cycles.get(entry_bucket)) + 1
+            current["max_signals_in_cycle"] = max(_nonnegative_int(current.get("max_signals_in_cycle")), signal_count)
+            current["max_paper_entries_in_cycle"] = max(_nonnegative_int(current.get("max_paper_entries_in_cycle")), opened_count)
             current["last_cycle_at"] = now
             current["last_cycle_id"] = str(cycle.get("scan_cycle_id") or "")[:64]
             current["last_feed_status"] = str(feed.get("status") or "UNKNOWN")[:32]
@@ -114,6 +127,10 @@ def finalize_paper_session(session_date: str, *, exchange_session_verified: bool
                 "signals": _nonnegative_int(current.get("signals")),
                 "paper_entries_opened": _nonnegative_int(current.get("paper_entries_opened")),
                 "paper_entries_rejected": _nonnegative_int(current.get("paper_entries_rejected")),
+                "signal_opportunity_cycles": current.get("signal_opportunity_cycles", {"zero": 0, "one": 0, "two_or_more": 0}),
+                "paper_entry_cycles": current.get("paper_entry_cycles", {"zero": 0, "one": 0, "two": 0}),
+                "max_signals_in_cycle": _nonnegative_int(current.get("max_signals_in_cycle")),
+                "max_paper_entries_in_cycle": _nonnegative_int(current.get("max_paper_entries_in_cycle")),
                 "exchange_session_verified": bool(exchange_session_verified),
                 "entry_authorized": False,
                 "live_orders_enabled": False,
