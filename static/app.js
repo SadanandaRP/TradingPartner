@@ -140,8 +140,10 @@ function renderOverviewCommandCenter(){
  set('overview-vix-value',quoteValue(vix));set('overview-vix-change',quoteChange(vix));
  const equityQuotes=quotes.filter(q=>!String(q.fyers_symbol||'').endsWith('-INDEX'));
  const freshEquities=equityQuotes.filter(q=>q.quote_fresh===true||q.socket_live===true).length;
- const configuredEquityCount=Number(feed.equity_universe_size??d.data_quality?.equity_universe_size??0);set('overview-universe-value',String(configuredEquityCount||'—')+' EQUITIES');
- set('overview-universe-detail',freshEquities+' fresh · '+equityQuotes.length+' quote rows returned');
+ const configuredEquityCount=Number(feed.equity_universe_size??d.data_quality?.equity_universe_size??0);
+ const missingEquityRows=Math.max(0,configuredEquityCount-equityQuotes.length);
+ set('overview-universe-value',freshEquities+' / '+(configuredEquityCount||'—'));
+ set('overview-universe-detail',equityQuotes.length+' quote rows returned · '+missingEquityRows+' missing · fresh ≤15s');
  setStatus('overview-check-app',appGood?'HEALTHY':healthStatus,appGood?'good':'bad');
  setStatus('overview-check-fyers',fyersLabel,fyersConnected?'good':'bad');
  const preStatus=String(first(p,['status'],'NOT RUN')).toUpperCase();

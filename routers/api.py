@@ -83,10 +83,15 @@ def _socket_dashboard_quote_snapshot():
    "timestamp":item.get("last_trade_timestamp"),
    "last_trade_timestamp":item.get("last_trade_timestamp"),
    "last_trade_age_seconds":checked.get("last_trade_age_seconds"),
-   "quote_age_seconds":checked.get("last_trade_age_seconds"),
+   # Socket receipt age is the live-quote freshness signal. FYERS SymbolUpdate
+   # does not always carry a usable exchange last-trade timestamp, so do not
+   # incorrectly mark a recent positive-price socket update as stale.
+   "quote_age_seconds":item.get("socket_age_seconds"),
    "snapshot_received_at":item.get("received_at"),
-   "snapshot_age_seconds":checked.get("snapshot_age_seconds"),
-   "quote_fresh":checked.get("quote_fresh"),"quote_valid":checked.get("quote_valid"),
+   "snapshot_age_seconds":item.get("socket_age_seconds"),
+   "quote_fresh":socket_fresh,"socket_live":socket_fresh,
+   "quote_freshness_basis":"FYERS_SOCKET_RECEIPT_AGE_15S",
+   "quote_valid":checked.get("quote_valid"),
    "breadth_valid":socket_fresh,"breadth_fresh":socket_fresh,
    "depth_status":"VALID" if depth_valid and item.get("depth_fresh") else "STALE" if depth_valid else "NOT_CHECKED",
    "depth_valid":depth_valid,"depth_fresh":bool(item.get("depth_fresh")),
@@ -1093,22 +1098,26 @@ def socket_quotes():
     stream = socket_snapshot()
     items = []
     now = time.time()
-    if stream.get("connected") and not stream.get("recovery_required"):
-        for name, fyers_symbol in WATCHLIST.items():
-            # Return the latest observed tick for every subscribed symbol,
-            # even when old, so the UI can retain a genuine last price and
-            # independently label whether that symbol is currently fresh.
-            quote = quote_snapshot(fyers_symbol, max_age_seconds=86400.0)
-            if not quote:
-                items.append({
-                    "symbol": name, "fyers_symbol": fyers_symbol,
-                    "ltp": None, "socket_fresh": False,
-                    "socket_age_seconds": None, "source": "FYERS_DATA_SOCKET",
-                })
-                continue
-            received_at = float(quote.get("received_at") or now)
-            age = max(0.0, now - received_at)
-            depth = depth_snapshot(fyers_symbol, max_age_seconds=30.0)
+    stream_usable = bool(stream.get("connected") and not stream.get("recovery_required"))
+    # Always return one row per configured equity. A disconnected/recovering
+    # socket must show 50/50 instrument coverage with stale/missing values,
+    # rather than making the dashboard look as if only part of the universe
+    # was configured.
+    for name, fyers_symbol in WATCHLIST.items():
+        # Retain a genuine cached last price for display, but freshness is
+        # granted only by a recent update on a healthy current connection.
+        quote = quote_snapshot(fyers_symbol, max_age_seconds=86400.0)
+        if not quote:
+            items.append({
+                "symbol": name, "fyers_symbol": fyers_symbol,
+                "ltp": None, "socket_fresh": False,
+                "socket_age_seconds": None, "source": "FYERS_DATA_SOCKET",
+            })
+            continue
+        received_at = float(quote.get("received_at") or now)
+        age = max(0.0, now - received_at)
+        socket_fresh = bool(stream_usable and age <= 15.0)
+        depth = depth_snapshot(fyers_symbol, max_age_seconds=30.0)
             bids = (depth or {}).get("bids") or []
             asks = (depth or {}).get("asks") or []
             depth_valid = bool(depth and depth.get("valid") and bids and asks)
@@ -1159,7 +1168,7 @@ def socket_quotes():
                 "last_trade_timestamp": quote.get("last_trade_timestamp"),
                 "received_at": received_at,
                 "socket_age_seconds": round(age, 2),
-                "socket_fresh": age <= 15.0,
+                "socket_fresh": socket_fresh,
                 "source": "FYERS_DATA_SOCKET",
             })
     return {
@@ -1170,6 +1179,7 @@ def socket_quotes():
         "fresh_symbols": sum(1 for item in items if item.get("socket_fresh")),
         "symbols_expected": len(WATCHLIST),
         "symbols_returned": len(items),
+        "universe_complete": len(items) == len(WATCHLIST),
         "items": items,
         "live_orders_enabled": False,
         "entry_authorized": False,

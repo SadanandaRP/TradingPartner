@@ -552,3 +552,52 @@ def test_reconnected_transport_can_recover_quality_while_gap_stays_auditable():
     assert result["live_feed_audit"]["recovery_required"] is False
     assert result["reconnect_gap_detected"] is True
     assert result["feed_diagnostics"]["transport"]["reconnect_gap_detected"] is True
+
+
+def test_socket_dashboard_uses_recent_socket_receipt_as_quote_freshness(monkeypatch):
+    import time
+
+    now = time.time()
+    monkeypatch.setattr(api, "socket_quotes", lambda: {
+        "connected": True,
+        "items": [{
+            "symbol": "RELIANCE",
+            "fyers_symbol": "NSE:RELIANCE-EQ",
+            "bid": 100.0, "ask": 100.1, "ltp": 100.05,
+            "volume": 1000, "last_trade_timestamp": None,
+            "received_at": now, "socket_age_seconds": 0.2,
+            "socket_fresh": True, "depth_valid": False, "depth_fresh": False,
+        }],
+    })
+
+    rows, quality = api._socket_dashboard_quote_snapshot()
+
+    assert len(rows) == 1
+    assert rows[0]["quote_fresh"] is True
+    assert rows[0]["socket_live"] is True
+    assert rows[0]["quote_age_seconds"] == 0.2
+    # A fresh transport observation is not a trade-grade quote or entry signal.
+    assert rows[0]["quote_valid"] is False
+    assert rows[0]["entry_eligible"] is False
+    assert quality["entry_authorized"] is False
+
+
+def test_socket_quotes_returns_full_configured_universe_when_disconnected(monkeypatch):
+    from services import fyers_data_socket
+    from services.market_data import WATCHLIST
+
+    monkeypatch.setattr(fyers_data_socket, "snapshot", lambda: {
+        "status": "DISCONNECTED", "connected": False,
+        "recovery_required": False, "last_message_at": None,
+    })
+    monkeypatch.setattr(fyers_data_socket, "quote_snapshot", lambda *args, **kwargs: None)
+
+    result = api.socket_quotes()
+
+    assert result["symbols_expected"] == len(WATCHLIST)
+    assert result["symbols_returned"] == len(WATCHLIST)
+    assert result["universe_complete"] is True
+    assert len(result["items"]) == len(WATCHLIST)
+    assert all(item["socket_fresh"] is False for item in result["items"])
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
