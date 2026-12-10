@@ -255,6 +255,32 @@ def test_market_data_readiness_blocks_socket_recovery(monkeypatch):
     assert result["live_orders_enabled"] is False
 
 
+
+
+def test_market_data_readiness_blocks_until_initial_candle_history_is_complete(monkeypatch):
+    import services.fyers_connection as connection
+    import services.fyers_data_socket as socket
+    import services.candle_history_bootstrap as bootstrap
+    import routers.api as api
+    from services.research_scanner_worker import _check_market_data_readiness
+
+    monkeypatch.setattr(connection, "fyers_status", lambda: {"connected": True})
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": True, "recovery_required": False,
+    })
+    monkeypatch.setattr(bootstrap, "snapshot", lambda: {
+        "status": "RUNNING", "completed_symbols": 8, "total_symbols": 26,
+    })
+    monkeypatch.setattr(api, "data_feed_quality", lambda: (_ for _ in ()).throw(
+        AssertionError("strategy feed checks must wait for initial history bootstrap")
+    ))
+
+    result = _check_market_data_readiness()
+    assert result["status"] == "WAITING_FOR_CANDLE_HISTORY_BOOTSTRAP"
+    assert result["candle_history_bootstrap"]["completed_symbols"] == 8
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
 def test_market_data_readiness_blocks_unhealthy_data_quality(monkeypatch):
     _mock_completed_candle_history_bootstrap(monkeypatch)
     import services.fyers_connection as connection
