@@ -918,6 +918,17 @@ def _history_derived_15m_quality(symbol: str, *, now_epoch: float) -> dict:
     }
 
 
+def _oldest_pending_queue_age_ms():
+    """Return oldest queued event age without racing queue mutation."""
+    oldest = None
+    for message_queue in _MESSAGE_QUEUES:
+        with message_queue.mutex:
+            if message_queue.queue:
+                queued_at = message_queue.queue[0][0]
+                oldest = queued_at if oldest is None else min(oldest, queued_at)
+    return round(max(0.0, (time.perf_counter() - oldest) * 1000.0), 3) if oldest is not None else 0.0
+
+
 def snapshot():
     with _LOCK:
         now = time.time()
@@ -972,7 +983,33 @@ def snapshot():
                         "timestamp_source": history_latest.get("timestamp_source") if history_latest else None,
                     },
                 }
+            today = datetime.now(_IST).date()
+            session_open = int(datetime.combine(
+                today, datetime.min.time(), tzinfo=_IST
+            ).replace(hour=9, minute=15).timestamp())
+            minute_rows = [
+                row for row in _candles.get((symbol, 1), {}).values()
+                if session_open <= int(row.get("timestamp", 0))
+                and int(row.get("timestamp", 0)) + 60 <= now
+                and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(_IST).date() == today
+            ]
+            minute_stamps = sorted({int(row["timestamp"]) for row in minute_rows})
+            expected_minutes = (
+                int((minute_stamps[-1] - session_open) // 60) + 1
+                if minute_stamps else 0
+            )
+            expected_stamps = set(range(session_open, session_open + expected_minutes * 60, 60))
+            minute_continuity = {
+                "status": "VALID" if minute_stamps and expected_stamps == set(minute_stamps) else "DEGRADED",
+                "completed_minutes": len(minute_stamps),
+                "expected_minutes_from_open": expected_minutes,
+                "missing_minutes": len(expected_stamps - set(minute_stamps)),
+                "first_timestamp": minute_stamps[0] if minute_stamps else None,
+                "latest_timestamp": minute_stamps[-1] if minute_stamps else None,
+                "source": "OBSERVED_1M_ROWS_ONLY",
+            }
             symbol_health[symbol] = {
+                "local_1m_session_continuity": minute_continuity,
                 "candle_trace": trace,
                 "last_event_age_seconds": round(last_event_age, 1) if last_event_age is not None else None,
                 "depth_seen": bool(depth),
@@ -1008,6 +1045,7 @@ def snapshot():
             "message_queue_diagnostics": {
                 **dict(_queue_diagnostics),
                 "pending": sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES),
+                "oldest_pending_age_ms": _oldest_pending_queue_age_ms(),
             },
             "socket_diagnostics": {
                 **dict(_socket_diagnostics),
@@ -1067,14 +1105,13 @@ def _recover_history_after_connect():
                 last_error="MESSAGE_QUEUE_OVERFLOW_REQUIRES_RESTART",
             )
             return
+        gap_latched = bool(_state.get("reconnect_gap_detected"))
         _state.update(
-            status="CONNECTED",
+            status="DEGRADED" if gap_latched else "CONNECTED",
             connected=True,
-            recovery_required=False,
-            # A transport reconnect does not reconstruct ticks/candles missed
-            # during the outage. Keep the data-gap flag until integrity is
-            # independently revalidated; never silently mark the gap repaired.
-            last_error=None,
+            recovery_required=gap_latched,
+            reconnect_gap_detected=gap_latched,
+            last_error="RECONNECT_GAP_REQUIRES_NEW_FEED_GENERATION" if gap_latched else None,
             socket_recovery_completed_at=datetime.now(timezone.utc).isoformat(),
         )
     # Start the fresh observation only after recovery has cleared its
@@ -1195,6 +1232,10 @@ def _reset_active_candle_state_for_startup():
             rejections_by_reason={}, bars_created=0, last_event_at=None,
             symbols={},
         )
+        # Only a fresh feed generation with a cleared candle cache may clear
+        # a previous reconnect gap. SDK auto-reconnect never calls this path.
+        _state.update(reconnect_gap_detected=False, recovery_required=True,
+                      status="BOOTSTRAPPING", last_error=None)
 
 
 def _start_fyers_data_socket():
@@ -1339,7 +1380,7 @@ def _stop_fyers_data_socket():
             _last_trade_timestamp.clear()
             _last_observation_timestamp.clear()
             _state.update(status="STOPPED", connected=False, symbols_seen=0,
-                          reconnect_gap_detected=False, recovery_required=False)
+                          recovery_required=False)
         else:
             # Best-effort scalar status only; leave shared collections for the
             # callback holding the lock rather than mutating them concurrently.
