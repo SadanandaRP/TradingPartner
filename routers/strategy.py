@@ -1064,7 +1064,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     return {"status":"RESEARCH_ONLY","source":"FYERS_HYBRID_CANONICAL_FEED_AND_QUOTES",
       "data_feed":{"model":"FYERS_REST_BOOTSTRAP_AND_RECOVERY_PLUS_WEBSOCKET_CANONICAL_1M_DERIVED_5M_15M",
         "scanner_candle_source":"CANONICAL_LOCAL_5M_15M_WITH_VALIDATED_REST_HISTORY",
-        "feed_sync_status":"DEGRADED" if feed_sync_failures else "VALIDATED",
+        "live_5m_15m_volume_source":"SAME_LOCAL_1M_AGGREGATION",
+        "rest_role":"HISTORICAL_BOOTSTRAP_AND_CONTIGUOUS_OPENING_PREFIX_ONLY",
+        "feed_sync_status":("NOT_CHECKED" if feed_sync_checks == 0 else
+                            "DEGRADED" if feed_sync_failures else "VALIDATED"),
         "feed_sync_checks":feed_sync_checks,"feed_sync_failures":feed_sync_failures,
         "entry_authorized":False,"live_orders_enabled":False},
       "market_regime":regime,

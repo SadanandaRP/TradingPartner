@@ -892,7 +892,7 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None) -> dic
                 if any(
                     not math.isclose(float(row[field]), float(supplied[field]),
                                      rel_tol=0.0, abs_tol=1e-9)
-                    for field in ("open", "high", "low", "close")
+                    for field in ("open", "high", "low", "close", "volume")
                 ):
                     reason = "SCANNER_5M_SNAPSHOT_DIFFERS_FROM_CANONICAL_FEED"
                     break

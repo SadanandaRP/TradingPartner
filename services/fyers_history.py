@@ -610,26 +610,14 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             provider_session, local_date, minutes,
             before_timestamp=first_local_timestamp,
         )
-    # Provider rows are not promoted as equity live-session candles except
-    # for the contiguous 09:15 opening prefix above. A provider row may still
-    # corroborate volume for an exact timestamp already present in a validated
-    # local candle; this does not fill a gap or add a provider-only candle.
-    provider_volume_by_timestamp = {
-        int(row["timestamp"]): row
-        for row in cached_history
-        if epoch_ist_date(row["timestamp"]) == local_date
-        and row["timestamp"] + minutes * 60 <= moment.timestamp()
-    }
+    # Keep the complete OHLCV tuple from the canonical local 1m -> 5m
+    # aggregation. Replacing only its volume with REST history would make the
+    # scanner's 5m volume disagree with the 15m volume derived from the same
+    # local 1m bars. REST is retained for prior sessions and the contiguous
+    # opening prefix only; it never overwrites a canonical live-session bar.
     session_by_timestamp = {row["timestamp"]: dict(row) for row in provider_session}
     for row in normalized:
-        socket_row = dict(row)
-        provider_row = provider_volume_by_timestamp.get(int(row["timestamp"]))
-        if provider_row is not None:
-            # The provider's completed OHLCV volume is authoritative where
-            # both sources cover the exact same completed interval. Socket OHLC
-            # remains the price source; provider-only bars remain excluded.
-            socket_row["volume"] = str(provider_row["volume"])
-        session_by_timestamp[row["timestamp"]] = socket_row
+        session_by_timestamp[row["timestamp"]] = dict(row)
     merged = historical + list(session_by_timestamp.values())
     merged.sort(key=lambda row: row["timestamp"])
     unique = {row["timestamp"]: row for row in merged}
