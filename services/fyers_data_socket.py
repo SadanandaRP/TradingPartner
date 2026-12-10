@@ -420,8 +420,14 @@ def depth_snapshot(symbol: str, *, max_age_seconds: float = 30.0):
 
 
 
-def record_history_bootstrap(symbol: str, minutes: int, rows) -> int:
+def record_history_bootstrap(
+    symbol: str, minutes: int, rows, *, replace_existing: bool = False
+) -> int:
     """Cache validated, completed same-session FYERS history without REST calls.
+
+    Set replace_existing during recovery to discard the prior in-memory build
+    before accepting the fresh provider response. An empty/invalid replacement
+    therefore leaves no stale bootstrap bars available to the scanner.
 
     Provider bars remain separate from locally aggregated tick bars so feed
     diagnostics can report provenance and never imply that history was built
@@ -465,6 +471,8 @@ def record_history_bootstrap(symbol: str, minutes: int, rows) -> int:
     key = (str(symbol), minutes)
     with _LOCK:
         target = _history_candles.setdefault(key, {})
+        if replace_existing:
+            target.clear()
         target.update(accepted)
         if len(target) > 1200:
             for old in sorted(target)[:-1000]:
