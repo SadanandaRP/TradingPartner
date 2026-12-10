@@ -36,8 +36,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         raise ValueError("entry_windows must contain valid (start, end) time pairs")
     if not Decimal(0)<daily_loss_fraction<=Decimal(".05"):
         raise ValueError("daily_loss_limit_pct must be >0 and <=5%")
-    if equity<=0 or not Decimal(0)<risk_fraction<=Decimal(".01"):
-        raise ValueError("equity must be positive and risk_pct must be >0 and <=1%")
+    if equity<=0 or not Decimal(0)<risk_fraction<=Decimal(".05"):
+        raise ValueError("equity must be positive and risk_pct must be >0 and <=5%")
     if not 1<=max_slots<=4 or max_daily_losses<1:
         raise ValueError("invalid slot or daily-loss limits")
     indexes={}
