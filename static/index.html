@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=stock-universe-sync-4">
+<link rel="stylesheet" href="/static/styles.css?v=datafeed-api-wiring-5">
 </head>
 <body>
 <div class="app-shell">
@@ -205,6 +205,7 @@
  <section class="page-view" id="page-datafeed">
   <div class="scanner-heading">
    <div class="scanner-heading-copy"><div class="section-kicker">LIVE MARKET DATA / QUALITY CONTROL</div><h2>Data feed quality</h2></div>
+    <button class="button" id="datafeed-start-check" type="button">Start fresh check</button>
 
   </div>
   <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>FYERS read-only stream</b><small>Transport, quote freshness and candle coverage</small></div></div><div class="scanner-status-items">
@@ -329,6 +330,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=stock-universe-sync-4" defer></script>
+<script src="/static/app.js?v=datafeed-api-wiring-5" defer></script>
 </body>
 </html>
