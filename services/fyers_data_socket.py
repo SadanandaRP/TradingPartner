@@ -141,12 +141,11 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
             and bucket + interval <= now_epoch
         )
         baseline_valid = bool(
-            is_index or (
-                len(ordered) == minutes
-                and all(row.get("volume_baseline_valid") is True
-                        and row.get("volume_integrity_invalidated") is not True
-                        for row in ordered)
-            )
+            not is_index
+            and len(ordered) == minutes
+            and all(row.get("volume_baseline_valid") is True
+                    and row.get("volume_integrity_invalidated") is not True
+                    for row in ordered)
         )
         invalidated = any(row.get("volume_integrity_invalidated") is True for row in ordered)
         try:
