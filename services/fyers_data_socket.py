@@ -692,37 +692,8 @@ def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
     socket_by_stamp = {int(row["timestamp"]): row for row in accepted_current}
-    # Use the already validated provider 5m history only for 15m buckets
-    # absent from the canonical socket stream. Never replace a valid socket bar.
-    missing_buckets = {
-        int(row["timestamp"]) - (int(row["timestamp"]) % 900)
-        for row in (five_minute_history or [])
-        if row.get("timestamp") is not None
-        and epoch_ist_date(row["timestamp"]) == session_date
-    } - set(socket_by_stamp)
-    if missing_buckets:
-        provider_current = []
-        for row in (five_minute_history or []):
-            try:
-                stamp = int(row["timestamp"])
-                values = [float(row[key]) for key in ("open", "high", "low", "close", "volume")]
-                op, hi, lo, cl, vol = values
-                if epoch_ist_date(stamp) != session_date or stamp + 300 > observed_at.timestamp():
-                    continue
-                if stamp - (stamp % 900) not in missing_buckets or stamp % 300:
-                    continue
-                if not all(math.isfinite(value) for value in values):
-                    continue
-                if min(op, hi, lo, cl) <= 0 or vol < 0 or hi < max(op, lo, cl) or lo > min(op, hi, cl):
-                    continue
-                provider_current.append(dict(row))
-            except (KeyError, TypeError, ValueError, OverflowError):
-                continue
-        provider_15m = aggregate_15m(provider_current) if provider_current else []
-        for row in provider_15m:
-            stamp = int(row["timestamp"])
-            if stamp in missing_buckets and stamp not in socket_by_stamp:
-                socket_by_stamp[stamp] = dict(row)
+    # Current-session 15m bars are sourced only from the parallel 1m->15m
+    # aggregation worker. Provider 5m history is not promoted into live 15m bars.
     combined = historical_15m + list(socket_by_stamp.values())
     combined.sort(key=lambda row: int(row["timestamp"]))
     return combined
