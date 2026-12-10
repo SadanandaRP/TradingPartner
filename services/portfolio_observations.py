@@ -33,7 +33,8 @@ def current_5m_bar_observation(symbol, *, now=None):
     try:
         from services.fyers_data_socket import snapshot as socket_snapshot, candle_snapshot
         feed=socket_snapshot()
-        if feed.get("connected") and not feed.get("recovery_required"):
+        if (feed.get("connected") and not feed.get("recovery_required")
+                and not feed.get("reconnect_gap_detected")):
             local_bars=candle_snapshot(canonical_symbol(symbol),5,completed_only=False)
             local_active=[x for x in local_bars if x["timestamp"]==bar_start]
             if len(local_active)==1:
