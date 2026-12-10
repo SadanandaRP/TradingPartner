@@ -1,4 +1,4 @@
-"""FYERS-only 26-equity scanner and research signal API."""
+"""FYERS-only configured-universe scanner and research signal API."""
 from decimal import Decimal
 from datetime import datetime,timezone,timedelta
 from concurrent.futures import ThreadPoolExecutor
