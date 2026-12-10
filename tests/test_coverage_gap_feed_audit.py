@@ -7,6 +7,11 @@ from monitoring.market_data_audit import audit_socket_feed, audit_scan_cadence
 from services.portfolio_risk_engine import evaluate_fhs_risk_evidence
 
 
+def _healthy_queue():
+    return {"last_queue_age_ms": 1.0, "oldest_pending_age_ms": 0.0,
+            "pending": 0, "overflow_latched": False}
+
+
 def _healthy_row(age=2):
     return {
         "quote_fresh": True,
@@ -22,7 +27,7 @@ def _healthy_row(age=2):
 
 def test_socket_audit_healthy_deduplicated_universe_and_vix_exception():
     result = audit_socket_feed(
-        {"connected": True, "recovery_required": False, "symbol_health": {
+        {"connected": True, "recovery_required": False, "message_queue_diagnostics": _healthy_queue(), "symbol_health": {
             "NSE:ABC-EQ": _healthy_row(), "NSE:INDIAVIX-INDEX": {
                 "quote_fresh": True, "quote_age_seconds": 1,
                 "candles": {"5m": {"latest_completed_age_seconds": 5, "completed_candles": 1}},
