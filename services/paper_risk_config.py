@@ -7,7 +7,7 @@ separately configurable because historical bid/ask data is unavailable.
 from decimal import Decimal, InvalidOperation
 import os
 
-RISK_PER_TRADE_PCT = Decimal("0.50")
+RISK_PER_TRADE_PCT = Decimal("2.00")
 DAILY_LOSS_LIMIT_PCT = Decimal("1.50")
 MAX_OPEN_POSITIONS = 2
 MAX_DAILY_LOSSES = 3
