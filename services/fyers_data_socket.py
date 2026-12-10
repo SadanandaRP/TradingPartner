@@ -754,7 +754,10 @@ def record_history_bootstrap(
     # aggregation input. Provenance and unverified historical volume remain
     # explicit; this is not represented as live socket activity.
     if minutes == 1:
-        today = datetime.now(_IST).date()
+        # Use the same injected/controlled clock as validation above. Calling
+        # datetime.now() here made historical recovery nondeterministic in tests
+        # and could reject valid recovered rows when the caller's clock differs.
+        today = datetime.fromtimestamp(now, timezone.utc).astimezone(_IST).date()
         with _LOCK:
             seed_rows = [
                 dict(row) for row in _history_candles.get(key, {}).values()
