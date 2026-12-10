@@ -136,6 +136,17 @@ def _update_candles(
             previous_total = None
             previous_stamp = None
             volume_reset = True
+        cumulative_delta = (
+            volume_total - previous_total if previous_total is not None else None
+        )
+        # FYERS supplies both the cumulative session volume and the last
+        # trade's quantity. A bar can use socket volume for RVOL only when
+        # those two independent observations agree on every update. This
+        # proves that no unobserved quantity was carried into the new bar.
+        verified_trade_delta = bool(
+            not index_without_volume and not volume_reset and last_qty > 0
+            and cumulative_delta == last_qty
+        )
         for minutes in (1, 5, 15):
             interval = minutes * 60
             start = stamp - (stamp % interval)
@@ -150,10 +161,11 @@ def _update_candles(
             if index_without_volume:
                 bar_delta = 0
             elif same_interval_observation:
-                bar_delta = max(0, volume_total - previous_total)
+                bar_delta = max(0, cumulative_delta)
             else:
-                # The cumulative delta spans more than one candle interval.
-                # Only last-trade quantity is attributable to this new bar.
+                # The first observed trade in a new interval is accepted as a
+                # complete volume baseline only when the cumulative-volume
+                # change exactly equals this trade's reported quantity.
                 bar_delta = max(0, last_qty)
             bar = current.get(start)
             if bar is None:
@@ -161,8 +173,8 @@ def _update_candles(
                 contiguous = previous is None or start == previous["timestamp"] + interval
                 if index_without_volume:
                     volume_source = "NOT_APPLICABLE_INDEX_NO_VOLUME"
-                elif same_interval_observation:
-                    volume_source = "FYERS_CUMULATIVE_DELTA"
+                elif verified_trade_delta:
+                    volume_source = "FYERS_LAST_TRADE_QTY_VERIFIED"
                 elif last_qty > 0:
                     volume_source = "FYERS_LAST_TRADE_QTY_PARTIAL"
                 else:
@@ -171,7 +183,7 @@ def _update_candles(
                     "timestamp": start, "open": price, "high": price, "low": price,
                     "close": price, "volume": 0, "ticks": 0,
                     "complete": False, "contiguous_from_previous": contiguous,
-                    "volume_baseline_valid": False,
+                    "volume_baseline_valid": verified_trade_delta,
                     "volume_integrity_invalidated": volume_reset,
                     "volume_source": volume_source,
                     "timestamp_source": timestamp_source,
@@ -182,12 +194,19 @@ def _update_candles(
                 bar["volume_baseline_valid"] = False
                 bar["volume_source"] = "CUMULATIVE_VOLUME_RESET"
             elif same_interval_observation and not bar.get("volume_integrity_invalidated"):
-                # A second cumulative-volume observation measures only the
-                # interval between observed ticks. It cannot prove that the
-                # beginning of this candle was observed, so it is never a
-                # complete-bar volume baseline for RVOL or entry decisions.
-                bar["volume_baseline_valid"] = False
-                bar["volume_source"] = "FYERS_CUMULATIVE_DELTA_PARTIAL"
+                if bar.get("volume_baseline_valid") is True and verified_trade_delta:
+                    bar["volume_source"] = "FYERS_LAST_TRADE_QTY_VERIFIED"
+                else:
+                    # A cumulative-volume change that disagrees with the
+                    # reported last-trade quantity means one or more updates
+                    # were missed or the provider fields are inconsistent.
+                    # Keep the bar visible, but remove it from RVOL eligibility.
+                    bar["volume_baseline_valid"] = False
+                    bar["volume_source"] = (
+                        "FYERS_CUMULATIVE_DELTA_MISMATCH"
+                        if last_qty > 0 and cumulative_delta != last_qty
+                        else "FYERS_CUMULATIVE_DELTA_PARTIAL"
+                    )
             bar["high"] = max(bar["high"], price)
             bar["low"] = min(bar["low"], price)
             bar["close"] = price

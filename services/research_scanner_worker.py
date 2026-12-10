@@ -68,7 +68,7 @@ _startup_scan_pending = True
 # Session-prefix bootstrap is research-only. It runs only after a fresh socket
 # observation passes, one equity at a time, before the scanner's data gate.
 _prefix_bootstrap_lock = threading.Lock()
-_prefix_bootstrap_state = {"session_date": None, "attempts": {}}
+_prefix_bootstrap_state = {"session_date": None, "attempts": {}, "failures": {}}
 
 _BUDGET_KEYS = ("automatic_research_scan_date", "automatic_research_scans_today", "automatic_research_last_scan_epoch", "automatic_research_quota_paused")
 
@@ -441,6 +441,7 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
         if _prefix_bootstrap_state.get("session_date") != local_date_key:
             _prefix_bootstrap_state["session_date"] = local_date_key
             _prefix_bootstrap_state["attempts"] = {}
+            _prefix_bootstrap_state["failures"] = {}
             _prefix_bootstrap_state["last_attempt_at"] = None
         attempts = _prefix_bootstrap_state.setdefault("attempts", {})
         last_attempt_at = _prefix_bootstrap_state.get("last_attempt_at")
@@ -452,9 +453,11 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
                     "pending_symbols": pending,
                     "retry_after_seconds": round(12.0 - (now_monotonic - float(last_attempt_at)), 1),
                     "entry_authorized": False, "live_orders_enabled": False}
+        failures = _prefix_bootstrap_state.setdefault("failures", {})
         candidate = next((
             symbol for symbol in pending
-            if symbol not in attempts or now_monotonic - attempts[symbol] >= 60.0
+            if symbol not in attempts or now_monotonic - attempts[symbol] >=
+            min(60.0 * (2 ** int(failures.get(symbol, 0))), 900.0)
         ), None)
         if candidate is None:
             return {"status": "COOLDOWN", "symbol": None,
@@ -469,7 +472,9 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
         # fetch_history also attempts to populate this cache as a side effect.
         # Verify the accepted count explicitly: a successful REST response may
         # contain no completed same-session bars (especially around the open).
-        from services.fyers_data_socket import record_history_bootstrap
+        from services.fyers_data_socket import (
+            record_history_bootstrap, history_bootstrap_snapshot,
+        )
         # Clear the previous in-memory bootstrap before requesting fresh data.
         # If FYERS fails or returns unusable rows, stale candles stay unavailable
         # rather than being mistaken for a successful reconstruction.
@@ -482,6 +487,9 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
             candidate, 5, provider_rows, replace_existing=True
         )
         if accepted_bootstrap_bars < 1:
+            with _prefix_bootstrap_lock:
+                failures = _prefix_bootstrap_state.setdefault("failures", {})
+                failures[candidate] = min(8, int(failures.get(candidate, 0)) + 1)
             return {
                 "status": "WAITING_FOR_COMPLETED_HISTORY",
                 "symbol": candidate,
@@ -504,6 +512,9 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
         else:
             refresh_kind = "FRESH_5M_TAIL"
     except Exception as exc:
+        with _prefix_bootstrap_lock:
+            failures = _prefix_bootstrap_state.setdefault("failures", {})
+            failures[candidate] = min(8, int(failures.get(candidate, 0)) + 1)
         _logger.warning("5m history bootstrap unavailable for %s: %s",
                         candidate, str(exc)[:180])
         return {"status": "RETRY_LATER", "symbol": candidate,
@@ -514,13 +525,31 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
     refreshed = session_prefix_diagnostics(local_date_key)
     current = next((row for row in refreshed
                     if row.get("symbol") == candidate and row.get("resolution") == "5"), None)
+    prefix_valid = bool(current and current.get("status") == "VALID")
+    tail_snapshot = history_bootstrap_snapshot(candidate, 5) if candidate in missing_tail else {}
+    tail_age = tail_snapshot.get("latest_completed_age_seconds")
+    tail_fresh = (
+        isinstance(tail_age, (int, float)) and not isinstance(tail_age, bool)
+        and 0 <= tail_age <= 360
+    ) if candidate in missing_tail else True
     if refresh_kind == "SESSION_PREFIX":
-        status = "VALID" if current and current.get("status") == "VALID" else "INCOMPLETE"
+        status = "VALID" if prefix_valid and tail_fresh else (
+            "WAITING_FOR_FRESH_HISTORY" if prefix_valid else "INCOMPLETE"
+        )
+        attempt_succeeded = prefix_valid and tail_fresh
     else:
-        status = "HISTORY_REFRESHED"
+        status = "HISTORY_REFRESHED" if tail_fresh else "WAITING_FOR_FRESH_HISTORY"
+        attempt_succeeded = tail_fresh
+    with _prefix_bootstrap_lock:
+        failures = _prefix_bootstrap_state.setdefault("failures", {})
+        if attempt_succeeded:
+            failures.pop(candidate, None)
+        else:
+            failures[candidate] = min(8, int(failures.get(candidate, 0)) + 1)
     return {
         "status": status, "symbol": candidate, "refresh_kind": refresh_kind,
         "diagnostic": current,
+        "history_tail_age_seconds": tail_age,
         "valid_symbols": sum(1 for row in refreshed
                              if row.get("resolution") == "5" and row.get("status") == "VALID"),
         "expected_symbols": len(symbols), "pending_symbols": pending,

@@ -856,6 +856,45 @@ def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(m
     assert second["live_orders_enabled"] is False
 
 
+def test_session_prefix_bootstrap_applies_exponential_backoff_after_unusable_history(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from services import research_scanner_worker as worker
+    import services.market_data as market_data
+    import services.fyers_history as history
+    import services.fyers_data_socket as socket
+
+    monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ"})
+    monkeypatch.setattr(worker, "_prefix_bootstrap_state", {
+        "session_date": None, "attempts": {}, "failures": {},
+    })
+    clock = iter((100.0, 112.0, 173.0, 220.0))
+    monkeypatch.setattr(worker.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(history, "session_prefix_diagnostics", lambda _day: [])
+    calls = []
+    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: (
+        calls.append(args[0]) or [{"timestamp": 1}]
+    ))
+    monkeypatch.setattr(socket, "record_history_bootstrap", lambda *args, **kwargs: 0)
+    quality = {
+        "fresh_check_status": "VALID",
+        "live_feed_status": "HEALTHY",
+    }
+    moment = datetime(2026, 12, 10, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+    first = worker._bootstrap_one_session_prefix(quality, now=moment)
+    global_cooldown = worker._bootstrap_one_session_prefix(quality, now=moment)
+    symbol_backoff = worker._bootstrap_one_session_prefix(quality, now=moment)
+    retry_due = worker._bootstrap_one_session_prefix(quality, now=moment)
+
+    assert first["status"] == "WAITING_FOR_COMPLETED_HISTORY"
+    assert global_cooldown["status"] == "COOLDOWN"
+    assert symbol_backoff["status"] == "COOLDOWN"
+    assert retry_due["status"] == "WAITING_FOR_COMPLETED_HISTORY"
+    assert calls == ["NSE:AAA-EQ", "NSE:AAA-EQ"]
+    assert worker._prefix_bootstrap_state["failures"]["NSE:AAA-EQ"] == 2
+
+
 def test_session_prefix_bootstrap_waits_until_first_five_minute_bar_is_complete(monkeypatch):
     from datetime import datetime
     from zoneinfo import ZoneInfo

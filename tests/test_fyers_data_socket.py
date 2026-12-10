@@ -76,6 +76,53 @@ def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
     assert stream.quote_snapshot("NSE:RELIANCE-EQ")["ltp"] == 100.2
 
 
+def test_socket_volume_baseline_requires_matching_cumulative_and_last_trade_quantity(monkeypatch):
+    start = int(datetime(2026, 12, 4, 9, 19, 50, tzinfo=IST).timestamp())
+    fake_now = [start + 1]
+    monkeypatch.setattr(stream.time, "time", lambda: fake_now[0])
+    with stream._LOCK:
+        stream._candles.clear()
+        stream._last_day_volume.clear()
+        stream._last_volume_date.clear()
+        stream._last_volume_timestamp.clear()
+        stream._last_trade_timestamp.clear()
+        stream._state["connected"] = True
+        stream._state["recovery_required"] = False
+
+    def send(offset, total_volume, last_qty):
+        trade_time = start + offset
+        fake_now[0] = trade_time + 1
+        return stream.handle_message({
+            "type": "sf", "symbol": "NSE:RELIANCE-EQ", "ltp": 100 + offset / 1000,
+            "last_traded_time": trade_time, "vol_traded_today": total_volume,
+            "last_traded_qty": last_qty,
+        })
+
+    # First observation has no prior cumulative-volume reference, so the
+    # opening bar remains partial and cannot be used for time-of-day RVOL.
+    assert send(0, 5000, 10) is True
+    assert send(15, 5025, 25) is True
+    five = stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=False)
+    current = next(row for row in five if row["timestamp"] == start - (start % 300) + 300)
+    assert current["volume"] == 25
+    assert current["volume_baseline_valid"] is True
+    assert current["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
+
+    assert send(20, 5035, 10) is True
+    current = next(row for row in stream.candle_snapshot(
+        "NSE:RELIANCE-EQ", 5, completed_only=False
+    ) if row["timestamp"] == start - (start % 300) + 300)
+    assert current["volume"] == 35
+    assert current["volume_baseline_valid"] is True
+
+    # A mismatch means an update was missed or provider volume fields disagree.
+    assert send(25, 5050, 5) is True
+    current = next(row for row in stream.candle_snapshot(
+        "NSE:RELIANCE-EQ", 5, completed_only=False
+    ) if row["timestamp"] == start - (start % 300) + 300)
+    assert current["volume_baseline_valid"] is False
+    assert current["volume_source"] == "FYERS_CUMULATIVE_DELTA_MISMATCH"
+
 
 def test_validated_history_bootstrap_is_separate_from_tick_built_candles(monkeypatch):
     now = datetime(2026, 12, 8, 12, 10, tzinfo=IST).timestamp()
