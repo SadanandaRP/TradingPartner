@@ -1,0 +1,1380 @@
+"""Single-instance FYERS SymbolUpdate socket and validated local candle cache.
+
+This feed is read-only. It never authorizes an entry; final paper entries still
+require the existing REST depth, risk, session, instrument and release gates.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import queue
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+from services.market_data import WATCHLIST
+
+_logger = logging.getLogger("tradingpartner.fyers_socket")
+_IST = ZoneInfo("Asia/Kolkata")
+_INDEX_SYMBOLS = ("NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX")
+_INDEX_MAX_FEED_AGE_SECONDS = 60
+_INDEX_FUTURE_TOLERANCE_SECONDS = 2
+_SYMBOLS = tuple(WATCHLIST.values()) + _INDEX_SYMBOLS
+_LOCK = threading.RLock()
+# Preserve event order within a symbol while allowing different symbols to progress
+# independently. The two derived timeframes have separate bounded worker tasks.
+_SYMBOL_EVENT_LOCKS = {symbol: threading.RLock() for symbol in _SYMBOLS}
+_CANDLE_AGGREGATION_EXECUTOR = ThreadPoolExecutor(
+    max_workers=8, thread_name_prefix="TradingPartnerCandle"
+)
+# Serialize start/stop transitions; the data lock remains dedicated to snapshots.
+_lifecycle_lock = threading.RLock()
+_socket = None
+_thread = None
+_quotes: dict[str, dict] = {}
+_depth_quotes: dict[str, dict] = {}
+_candles: dict[tuple[str, int], dict[int, dict]] = {}
+# Validated provider candles are tracked separately from tick-built local bars.
+# They are a read-only bootstrap/fallback, never mislabeled as socket-built data.
+_history_candles: dict[tuple[str, int], dict[int, dict]] = {}
+_last_day_volume: dict[str, int] = {}
+_last_volume_date: dict[str, str] = {}
+_last_volume_timestamp: dict[str, int] = {}
+_last_trade_timestamp: dict[str, int] = {}
+_last_observation_timestamp: dict[str, int] = {}
+# Bounded, payload-free diagnostics for the tick -> candle pipeline.
+_candle_trace = {
+    "messages_by_type": {}, "accepted_ticks": 0, "rejected_ticks": 0,
+    "rejections_by_reason": {}, "bars_created": 0, "last_event_at": None,
+    "symbols": {},
+}
+# Bounded transport/callback diagnostics. Provider payloads are never retained.
+_socket_diagnostics = {
+    "raw_messages_received": 0, "callback_errors": 0,
+    "callback_duration_ms_last": None, "callback_duration_ms_max": 0.0,
+    "reconnect_count": 0, "last_disconnect_at": None,
+    "last_connect_at": None, "last_reconnect_duration_seconds": None,
+    "subscription_requests": {}, "subscription_acknowledgement": "NOT_EXPOSED_BY_SDK_CALLBACK",
+}
+def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
+    now = time.time()
+    with _LOCK:
+        if message_type:
+            key = str(message_type) if message_type in ("sf", "if", "dp") else "OTHER"
+            _candle_trace["messages_by_type"][key] = int(_candle_trace["messages_by_type"].get(key, 0)) + 1
+        if event == "accepted":
+            _candle_trace["accepted_ticks"] += 1
+        elif event == "rejected":
+            _candle_trace["rejected_ticks"] += 1
+            reason = reason or "UNSPECIFIED"
+            counts = _candle_trace["rejections_by_reason"]
+            counts[reason] = int(counts.get(reason, 0)) + 1
+        symbol_key = symbol if isinstance(symbol, str) and symbol in _SYMBOLS else "UNKNOWN"
+        row = _candle_trace["symbols"].setdefault(symbol_key, {})
+        row.update({
+            "last_event": event, "last_reason": reason,
+            "last_event_at": now, "last_exchange_timestamp": stamp,
+            **({"last_message_type": message_type} if message_type else {}),
+        })
+        row["accepted_ticks"] = int(row.get("accepted_ticks", 0)) + (event == "accepted")
+        row["rejected_ticks"] = int(row.get("rejected_ticks", 0)) + (event == "rejected")
+        _candle_trace["last_event_at"] = now
+
+_recovery_cancel = threading.Event()
+_stopping = threading.Event()
+
+# The SDK callback only enqueues immutable message copies. A bounded queue keeps
+# callback latency predictable; overflow latches a fail-closed data-gap state.
+_MESSAGE_QUEUE_MAXSIZE = 20000
+_MESSAGE_QUEUE_WORKERS = 8
+_MESSAGE_QUEUE_SHARD_SIZE = (_MESSAGE_QUEUE_MAXSIZE + _MESSAGE_QUEUE_WORKERS - 1) // _MESSAGE_QUEUE_WORKERS
+_MESSAGE_QUEUES = tuple(
+    queue.Queue(maxsize=_MESSAGE_QUEUE_SHARD_SIZE)
+    for _ in range(_MESSAGE_QUEUE_WORKERS)
+)
+_SYMBOL_QUEUE_INDEX = {
+    symbol: index % _MESSAGE_QUEUE_WORKERS
+    for index, symbol in enumerate(_SYMBOLS)
+}
+_pipeline_stop = threading.Event()
+_message_worker_threads = {}
+_candle_finalizer_thread = None
+_last_finalized_minute_boundary: dict[str, int] = {}
+_queue_diagnostics = {
+    "capacity": _MESSAGE_QUEUE_MAXSIZE, "enqueued": 0, "processed": 0,
+    "overflow_count": 0, "last_queue_age_ms": None,
+    "max_queue_age_ms": 0.0, "overflow_latched": False,
+}
+
+
+def _message_queue_worker(message_queue):
+    """Consume one FIFO shard; a symbol is always routed to the same shard."""
+    while not _pipeline_stop.is_set():
+        try:
+            queued_at, message = message_queue.get(timeout=0.25)
+        except queue.Empty:
+            continue
+        try:
+            if _pipeline_stop.is_set():
+                continue
+            age_ms = max(0.0, (time.perf_counter() - queued_at) * 1000.0)
+            with _LOCK:
+                _queue_diagnostics["last_queue_age_ms"] = round(age_ms, 3)
+                _queue_diagnostics["max_queue_age_ms"] = round(
+                    max(float(_queue_diagnostics["max_queue_age_ms"]), age_ms), 3
+                )
+            handle_message(message)
+            with _LOCK:
+                _queue_diagnostics["processed"] += 1
+        except Exception:
+            with _LOCK:
+                _socket_diagnostics["callback_errors"] += 1
+            _logger.exception("Queued FYERS market-data message processing failed.")
+        finally:
+            message_queue.task_done()
+
+
+def _message_queue_for_symbol(symbol):
+    """Return the stable FIFO shard assigned to a symbol."""
+    return _MESSAGE_QUEUES[_SYMBOL_QUEUE_INDEX.get(symbol, 0)]
+
+
+def _candle_boundary_finalizer():
+    # Re-evaluate already-observed 1m bars after wall-clock boundaries. This
+    # closes eligible 5m/15m buckets without creating candles for empty periods.
+    while not _pipeline_stop.wait(1.0):
+        if _stopping.is_set():
+            continue
+        now_epoch = time.time()
+        with _LOCK:
+            due_symbols = []
+            for symbol in _SYMBOLS:
+                minute_rows = _candles.get((symbol, 1), {})
+                completed_stamps = [
+                    stamp for stamp in minute_rows
+                    if stamp + 60 <= now_epoch
+                ]
+                latest_completed = max(completed_stamps) if completed_stamps else None
+                if (latest_completed is not None
+                        and latest_completed > _last_finalized_minute_boundary.get(symbol, 0)):
+                    due_symbols.append((symbol, latest_completed))
+        for symbol, boundary_stamp in due_symbols:
+            if _pipeline_stop.is_set():
+                break
+            try:
+                _rebuild_derived_candles(symbol)
+                with _LOCK:
+                    _last_finalized_minute_boundary[symbol] = max(
+                        boundary_stamp, _last_finalized_minute_boundary.get(symbol, 0)
+                    )
+            except Exception:
+                _logger.exception("Candle boundary finalization failed for a symbol.")
+
+
+def _ensure_pipeline_workers():
+    global _message_worker_threads, _candle_finalizer_thread
+    with _lifecycle_lock:
+        _pipeline_stop.clear()
+        for index, message_queue in enumerate(_MESSAGE_QUEUES):
+            worker = _message_worker_threads.get(index)
+            if worker is None or not worker.is_alive():
+                worker = threading.Thread(
+                    target=_message_queue_worker,
+                    args=(message_queue,),
+                    name=f"TradingPartnerFyersMessageQueue-{index}",
+                    daemon=True,
+                )
+                _message_worker_threads[index] = worker
+                worker.start()
+        if not _candle_finalizer_thread or not _candle_finalizer_thread.is_alive():
+            _candle_finalizer_thread = threading.Thread(
+                target=_candle_boundary_finalizer,
+                name="TradingPartnerCandleBoundaryFinalizer", daemon=True,
+            )
+            _candle_finalizer_thread.start()
+
+
+def _clear_message_queue():
+    for message_queue in _MESSAGE_QUEUES:
+        while True:
+            try:
+                message_queue.get_nowait()
+                message_queue.task_done()
+            except queue.Empty:
+                break
+
+_state = {
+    "status": "STOPPED", "connected": False, "started_at": None,
+    "last_message_at": None, "last_error": None, "messages_received": 0,
+    "symbols_expected": len(_SYMBOLS), "symbols_seen": 0,
+    "data_type": "SymbolUpdate", "live_orders_enabled": False,
+    "entry_authorized": False, "reconnect_gap_detected": False,
+    "recovery_required": False, "local_resolutions": [1, 5, 15],
+}
+
+
+def _number(value):
+    try:
+        number = float(value)
+        if number > 0 and number < float("inf"):
+            return number
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def _epoch(value):
+    try:
+        number = int(float(value))
+        if number > 10_000_000_000:
+            number //= 1000
+        return number if number > 0 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) -> dict[int, dict]:
+    """Build one timeframe exclusively from exact, ordered 1m source candles."""
+    interval = minutes * 60
+    grouped = {}
+    for row in rows:
+        try:
+            stamp = int(row["timestamp"])
+            bucket = stamp - (stamp % interval)
+            grouped.setdefault(bucket, {})[stamp] = row
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+
+    result = {}
+    is_index = symbol in _INDEX_SYMBOLS
+    for bucket, constituents in grouped.items():
+        ordered = [constituents[key] for key in sorted(constituents)]
+        if not ordered:
+            continue
+        expected_stamps = list(range(bucket, bucket + interval, 60))
+        actual_stamps = [int(row["timestamp"]) for row in ordered]
+        complete = bool(
+            len(ordered) == minutes
+            and actual_stamps == expected_stamps
+            and bucket + interval <= now_epoch
+        )
+        baseline_valid = bool(
+            not is_index
+            and len(ordered) == minutes
+            and all(row.get("volume_baseline_valid") is True
+                    and row.get("volume_integrity_invalidated") is not True
+                    for row in ordered)
+        )
+        invalidated = any(row.get("volume_integrity_invalidated") is True for row in ordered)
+        try:
+            prices = [
+                float(row[key])
+                for row in ordered
+                for key in ("open", "high", "low", "close")
+            ]
+            volumes = [int(row.get("volume") or 0) for row in ordered]
+            if not all(math.isfinite(value) and value > 0 for value in prices):
+                continue
+            if any(value < 0 for value in volumes):
+                continue
+            op = float(ordered[0]["open"])
+            close = float(ordered[-1]["close"])
+            high = max(float(row["high"]) for row in ordered)
+            low = min(float(row["low"]) for row in ordered)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        result[bucket] = {
+            "timestamp": bucket,
+            "open": op,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": sum(volumes),
+            "ticks": sum(int(row.get("ticks") or 0) for row in ordered),
+            "complete": complete,
+            "contiguous_from_previous": True,
+            "volume_baseline_valid": baseline_valid,
+            "volume_integrity_invalidated": invalidated,
+            "volume_source": (
+                "NOT_APPLICABLE_INDEX_NO_VOLUME" if is_index
+                else "DERIVED_FROM_VALIDATED_1M" if baseline_valid
+                else "DERIVED_FROM_1M_BASELINE_UNVERIFIED"
+            ),
+            "timestamp_source": ordered[0].get("timestamp_source", "DERIVED_FROM_1M"),
+            "source": "LOCAL_1M_AGGREGATION",
+            "source_timeframe": "1m",
+            "constituent_count": len(ordered),
+            "expected_constituent_count": minutes,
+        }
+    previous = None
+    for stamp in sorted(result):
+        row = result[stamp]
+        row["contiguous_from_previous"] = (
+            previous is None or stamp == previous + interval
+        )
+        previous = stamp
+    return result
+
+
+def _rebuild_derived_candles(symbol: str) -> None:
+    """Run independent 5m and 15m tasks and publish under the symbol event lock."""
+    symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
+    if symbol_lock is None:
+        return
+    with symbol_lock:
+        with _LOCK:
+            source_rows = [
+                dict(row) for row in _candles.get((symbol, 1), {}).values()
+            ]
+        if not source_rows:
+            return
+        now_epoch = time.time()
+        futures = {
+            minutes: _CANDLE_AGGREGATION_EXECUTOR.submit(
+                _aggregate_minute_rows, symbol, minutes, source_rows, now_epoch
+            )
+            for minutes in (5, 15)
+        }
+        # Both timeframe calculations run concurrently over one immutable
+        # snapshot. Publication cannot race a newer same-symbol trade update.
+        rebuilt = {minutes: future.result() for minutes, future in futures.items()}
+        with _LOCK:
+            for minutes, rows in rebuilt.items():
+                key = (symbol, minutes)
+                previous = _candles.get(key, {})
+                _candle_trace["bars_created"] += sum(
+                    1 for stamp in rows if stamp not in previous
+                )
+                if len(rows) > 1000:
+                    keep = sorted(rows)[-1000:]
+                    rows = {stamp: rows[stamp] for stamp in keep}
+                _candles[key] = rows
+
+
+def _update_candles(
+    symbol: str, price: float, volume_total: int, stamp: int,
+    last_qty: int = 0, *, timestamp_source: str = "EXCHANGE_LAST_TRADE_TIME",
+):
+    """Build the canonical 1m candle, then derive 5m and 15m in parallel."""
+    local = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST)
+    if local.weekday() >= 5:
+        _trace_candle(symbol, "rejected", "NON_TRADING_DAY", stamp=stamp)
+        return
+    if not (local.hour > 9 or (local.hour == 9 and local.minute >= 15)):
+        _trace_candle(symbol, "rejected", "BEFORE_NSE_OPEN", stamp=stamp)
+        return
+    if local.hour > 15 or (local.hour == 15 and local.minute >= 30):
+        _trace_candle(symbol, "rejected", "AFTER_NSE_CLOSE", stamp=stamp)
+        return
+    session_date = local.date().isoformat()
+    index_without_volume = symbol in _INDEX_SYMBOLS
+    with _LOCK:
+        previous_total = _last_day_volume.get(symbol)
+        previous_stamp = _last_volume_timestamp.get(symbol)
+        previous_date = _last_volume_date.get(symbol)
+        volume_reset = False
+        if previous_date != session_date:
+            previous_total = None
+            previous_stamp = None
+        if previous_total is not None and volume_total < previous_total:
+            previous_total = None
+            previous_stamp = None
+            volume_reset = True
+        cumulative_delta = (
+            volume_total - previous_total if previous_total is not None else None
+        )
+        verified_trade_delta = bool(
+            not index_without_volume and not volume_reset and last_qty > 0
+            and cumulative_delta == last_qty
+        )
+        duplicate_trade_observation = bool(
+            not index_without_volume and not volume_reset
+            and previous_total is not None and previous_stamp is not None
+            and stamp == previous_stamp and cumulative_delta == 0
+            and last_qty > 0
+        )
+        same_interval_volume_verified = bool(
+            not index_without_volume and not volume_reset
+            and last_qty > 0 and cumulative_delta is not None
+            and cumulative_delta >= last_qty
+        )
+        interval = 60
+        start = stamp - (stamp % interval)
+        key = (symbol, 1)
+        current = _candles.setdefault(key, {})
+        bar_existed = start in current
+        same_interval_observation = bool(
+            not index_without_volume and previous_total is not None
+            and previous_stamp is not None
+            and previous_stamp - (previous_stamp % interval) == start
+        )
+        if index_without_volume:
+            bar_delta = 0
+        elif same_interval_observation:
+            bar_delta = max(0, cumulative_delta)
+        else:
+            bar_delta = max(0, last_qty)
+        bar = current.get(start)
+        if bar is None:
+            previous = current[max(current)] if current else None
+            contiguous = previous is None or start == previous["timestamp"] + 60
+            if index_without_volume:
+                volume_source = "NOT_APPLICABLE_INDEX_NO_VOLUME"
+            elif verified_trade_delta:
+                volume_source = "FYERS_LAST_TRADE_QTY_VERIFIED"
+            elif last_qty > 0:
+                volume_source = "FYERS_LAST_TRADE_QTY_PARTIAL"
+            else:
+                volume_source = "PARTIAL_BASELINE"
+            bar = {
+                "timestamp": start, "open": price, "high": price, "low": price,
+                "close": price, "volume": 0, "ticks": 0,
+                "complete": False, "contiguous_from_previous": contiguous,
+                "volume_baseline_valid": verified_trade_delta,
+                "volume_integrity_invalidated": volume_reset,
+                "volume_source": volume_source,
+                "timestamp_source": timestamp_source,
+                "source": "FYERS_SOCKET_1M",
+                "source_timeframe": "1m",
+                "constituent_count": 1,
+                "expected_constituent_count": 1,
+            }
+            current[start] = bar
+        elif volume_reset:
+            bar["volume_integrity_invalidated"] = True
+            bar["volume_baseline_valid"] = False
+            bar["volume_source"] = "CUMULATIVE_VOLUME_RESET"
+        elif (same_interval_observation and not bar.get("volume_integrity_invalidated")
+              and not duplicate_trade_observation):
+            if bar.get("volume_baseline_valid") is True and same_interval_volume_verified:
+                bar["volume_source"] = (
+                    "FYERS_LAST_TRADE_QTY_VERIFIED"
+                    if cumulative_delta == last_qty
+                    else "FYERS_CUMULATIVE_VOLUME_DELTA_VERIFIED"
+                )
+            else:
+                bar["volume_baseline_valid"] = False
+                bar["volume_source"] = (
+                    "FYERS_CUMULATIVE_DELTA_MISMATCH"
+                    if last_qty > 0 and cumulative_delta < last_qty
+                    else "FYERS_CUMULATIVE_DELTA_PARTIAL"
+                )
+        bar["high"] = max(bar["high"], price)
+        bar["low"] = min(bar["low"], price)
+        bar["close"] = price
+        bar["ticks"] += 1
+        bar["volume"] += bar_delta
+        bar["complete"] = time.time() >= start + 60
+        if len(current) > 1200:
+            for old in sorted(current)[:-1000]:
+                current.pop(old, None)
+        if not bar_existed:
+            _candle_trace["bars_created"] += 1
+        if not index_without_volume:
+            _last_day_volume[symbol] = volume_total
+            _last_volume_date[symbol] = session_date
+            _last_volume_timestamp[symbol] = stamp
+    _rebuild_derived_candles(symbol)
+    _trace_candle(symbol, "accepted", stamp=stamp)
+
+
+def handle_message(message):
+    """Serialize updates per symbol while allowing independent symbols to run concurrently."""
+    symbol = message.get("symbol") if isinstance(message, dict) else None
+    symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
+    if symbol_lock is None:
+        return _handle_message_ordered(message)
+    with symbol_lock:
+        return _handle_message_ordered(message)
+
+
+def _handle_message_ordered(message):
+    """Normalize documented FYERS SymbolUpdate messages without fabricating index trade times."""
+    if _stopping.is_set():
+        return False
+    if not isinstance(message, dict):
+        _trace_candle("UNKNOWN", "rejected", "MESSAGE_NOT_OBJECT")
+        return False
+    message_type = message.get("type")
+    symbol = message.get("symbol")
+    if not isinstance(symbol, str) or symbol not in _SYMBOLS:
+        _trace_candle(symbol, "rejected", "UNKNOWN_OR_INVALID_SYMBOL", message_type=message_type)
+        return False
+    if message_type == "dp":
+        # Depth traffic is tracked as transport telemetry but must not replace
+        # the last trade/candle pipeline state shown for this symbol.
+        with _LOCK:
+            counts = _candle_trace["messages_by_type"]
+            counts["dp"] = int(counts.get("dp", 0)) + 1
+    else:
+        _trace_candle(symbol, "received", message_type=message_type)
+    is_index = symbol in _INDEX_SYMBOLS
+    if message_type == "dp":
+        if is_index or symbol not in WATCHLIST.values():
+            return False
+        bids, asks = [], []
+        for level in range(1, 6):
+            bid_price = _number(message.get(f"bid_price{level}"))
+            ask_price = _number(message.get(f"ask_price{level}"))
+            try:
+                bid_size = max(0, int(message.get(f"bid_size{level}") or 0))
+                ask_size = max(0, int(message.get(f"ask_size{level}") or 0))
+                bid_orders = max(0, int(message.get(f"bid_order{level}") or 0))
+                ask_orders = max(0, int(message.get(f"ask_order{level}") or 0))
+            except (TypeError, ValueError, OverflowError):
+                bid_size = ask_size = bid_orders = ask_orders = 0
+            bids.append({"price": bid_price, "size": bid_size, "orders": bid_orders})
+            asks.append({"price": ask_price, "size": ask_size, "orders": ask_orders})
+        received_at = time.time()
+        top_valid = bool(bids[0]["price"] and asks[0]["price"] and bids[0]["size"] > 0
+                         and asks[0]["size"] > 0 and bids[0]["price"] <= asks[0]["price"])
+        with _LOCK:
+            _depth_quotes[symbol] = {
+                "symbol": symbol, "bids": bids, "asks": asks,
+                "bid": bids[0]["price"], "ask": asks[0]["price"],
+                "bid_size": bids[0]["size"], "ask_size": asks[0]["size"],
+                "received_at": received_at, "valid": top_valid,
+                "source": "FYERS_DEPTH_SOCKET",
+            }
+            _state["depth_messages_received"] = int(_state.get("depth_messages_received") or 0) + 1
+        return True
+    # FYERS sends equity updates as sf, but index updates as if. The index
+    # payload has no last_traded_time or traded-volume field.
+    if (is_index and message_type != "if") or (not is_index and message_type != "sf"):
+        _trace_candle(symbol, "rejected", "UNSUPPORTED_UPDATE_TYPE", stamp=None)
+        return False
+    ltp = _number(message.get("ltp"))
+    if ltp is None:
+        _trace_candle(symbol, "rejected", "INVALID_OR_MISSING_LTP")
+        return False
+    received_at = time.time()
+    if is_index:
+        traded_at = None
+        raw_feed_time = message.get("exch_feed_time")
+        exchange_feed_time = _epoch(raw_feed_time)
+        if raw_feed_time is not None and exchange_feed_time is None:
+            _trace_candle(symbol, "rejected", "INVALID_INDEX_EXCHANGE_FEED_TIME")
+            return False
+        if exchange_feed_time is not None:
+            feed_age = received_at - exchange_feed_time
+            if feed_age < -_INDEX_FUTURE_TOLERANCE_SECONDS:
+                _trace_candle(symbol, "rejected", "FUTURE_INDEX_EXCHANGE_FEED_TIME", stamp=exchange_feed_time)
+                return False
+            if feed_age > _INDEX_MAX_FEED_AGE_SECONDS:
+                _trace_candle(symbol, "rejected", "STALE_INDEX_EXCHANGE_FEED_TIME", stamp=exchange_feed_time)
+                return False
+            observation_at = exchange_feed_time
+            timestamp_source = "EXCHANGE_FEED_TIME"
+        else:
+            # Some FYERS index updates omit exch_feed_time. Receipt time is an
+            # explicit fallback, not a fabricated exchange timestamp.
+            observation_at = int(received_at)
+            timestamp_source = "SOCKET_RECEIVE_TIME"
+        volume = last_qty = 0
+    else:
+        traded_at = _epoch(message.get("last_traded_time"))
+        if traded_at is None:
+            _trace_candle(symbol, "rejected", "MISSING_OR_INVALID_LAST_TRADE_TIME")
+            return False
+        observation_at = traded_at
+        timestamp_source = "EXCHANGE_LAST_TRADE_TIME"
+        try:
+            volume = max(0, int(message.get("vol_traded_today", 0) or 0))
+        except (TypeError, ValueError, OverflowError):
+            volume = 0
+        try:
+            last_qty = max(0, int(message.get("last_traded_qty") or 0))
+        except (TypeError, ValueError, OverflowError):
+            last_qty = 0
+    bid = _number(message.get("bid_price")) if not is_index else None
+    ask = _number(message.get("ask_price")) if not is_index else None
+    quote = {
+        "symbol": symbol, "ltp": ltp, "bid": bid, "ask": ask,
+        "volume": volume, "last_trade_timestamp": traded_at,
+        "observation_timestamp": observation_at, "timestamp_source": timestamp_source,
+        "received_at": received_at, "exchange_feed_time": _epoch(message.get("exch_feed_time")),
+        "open": _number(message.get("open_price")), "high": _number(message.get("high_price")),
+        "low": _number(message.get("low_price")), "previous_close": _number(message.get("prev_close_price")),
+        "change": message.get("ch"), "change_pct": message.get("chp"),
+        "source": "FYERS_DATA_SOCKET",
+    }
+    with _LOCK:
+        previous_trade = _last_trade_timestamp.get(symbol)
+        if traded_at is not None and previous_trade is not None and traded_at < previous_trade:
+            _trace_candle(symbol, "rejected", "OUT_OF_ORDER_EXCHANGE_TRADE", stamp=traded_at)
+            return False
+        if is_index:
+            previous_observation = _last_observation_timestamp.get(symbol)
+            if previous_observation is not None and observation_at < previous_observation:
+                _trace_candle(symbol, "rejected", "OUT_OF_ORDER_INDEX_OBSERVATION", stamp=observation_at)
+                return False
+            _last_observation_timestamp[symbol] = observation_at
+        if traded_at is not None:
+            _last_trade_timestamp[symbol] = traded_at
+        _quotes[symbol] = quote
+        should_update_candles = bool(is_index or 0 <= received_at - traded_at <= 15)
+        if not should_update_candles:
+            _trace_candle(symbol, "rejected", "STALE_OR_FUTURE_EXCHANGE_TRADE", stamp=traded_at)
+        _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()
+        _state["messages_received"] += 1
+        _state["symbols_seen"] = len(_quotes)
+    if should_update_candles:
+        _update_candles(
+            symbol, ltp, volume, observation_at, last_qty,
+            timestamp_source=timestamp_source,
+        )
+    return True
+
+
+def quote_snapshot(symbol: str, *, max_age_seconds: float = 15.0):
+    with _LOCK:
+        if not _state.get("connected") or _state.get("recovery_required"):
+            return None
+        row = _quotes.get(symbol)
+        if not row:
+            return None
+        result = dict(row)
+    age = time.time() - result["received_at"]
+    if age < 0 or age > max_age_seconds:
+        return None
+    return result
+
+def depth_snapshot(symbol: str, *, max_age_seconds: float = 30.0):
+    """Return the latest genuine five-level FYERS depth update for display."""
+    with _LOCK:
+        if not _state.get("connected") or _state.get("recovery_required"):
+            return None
+        row = _depth_quotes.get(symbol)
+        if not row:
+            return None
+        result = dict(row)
+    age = time.time() - result["received_at"]
+    if age < 0 or age > max_age_seconds:
+        return None
+    result["age_seconds"] = round(age, 2)
+    result["fresh"] = bool(result.get("valid"))
+    return result
+
+
+
+
+def record_history_bootstrap(
+    symbol: str, minutes: int, rows, *, replace_existing: bool = False
+) -> int:
+    """Cache validated, completed same-session FYERS history without REST calls.
+
+    With replace_existing=True, atomically merge a validated provider refresh
+    into the existing same-session bootstrap. New rows replace matching
+    timestamps, while previously validated rows remain available when a
+    bounded refresh omits older opening-prefix candles. Empty or invalid
+    responses never erase the last known validated bootstrap.
+
+    Validated provider bars remain in a provenance-aware history cache.
+    Completed current-session 1m bars are also seeded into the canonical 1m
+    aggregation input so local 5m/15m bars can warm-start. Their history
+    provenance and unverified volume baseline remain explicit; provider 5m/15m
+    bars are never relabelled as socket-built candles.
+    """
+    if minutes not in (1, 5, 15) or not isinstance(rows, (list, tuple)) or symbol not in _SYMBOLS:
+        return 0
+    now = time.time()
+    today = datetime.fromtimestamp(now, timezone.utc).astimezone(_IST).date()
+    interval = minutes * 60
+    accepted = {}
+    allowed_dates = {today}
+    if minutes == 1:
+        observed_dates = sorted({
+            local.date()
+            for row in rows
+            if isinstance(row, dict)
+            and str(row.get("timestamp", "")).lstrip("-").isdigit()
+            and int(row["timestamp"]) > 0
+            for local in [datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(_IST)]
+            if local.weekday() < 5 and (local.hour, local.minute) >= (9, 15)
+            and (local.hour, local.minute) < (15, 30)
+        })
+        allowed_dates = set(observed_dates[-2:])
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            stamp = int(row["timestamp"])
+            values = [float(row[key]) for key in ("open", "high", "low", "close", "volume")]
+            op, high, low, close, volume = values
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        local_stamp = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST) if stamp > 0 else None
+        if (stamp <= 0 or stamp % interval or stamp + interval > now
+                or local_stamp is None or local_stamp.weekday() >= 5
+                or (local_stamp.hour, local_stamp.minute) < (9, 15)
+                or (local_stamp.hour, local_stamp.minute) >= (15, 30)
+                or local_stamp.date() not in allowed_dates
+                or not all(math.isfinite(value) for value in values)
+                or min(op, high, low, close) <= 0 or volume < 0
+                or high < max(op, close, low) or low > min(op, close, high)):
+            continue
+        accepted[stamp] = {
+            "timestamp": stamp, "open": op, "high": high, "low": low,
+            "close": close, "volume": volume, "complete": True,
+            # Provider OHLCV volume is useful strategy history, but a single
+            # bar does not establish a time-of-day volume baseline.
+            "volume_baseline_valid": False,
+            "volume_source": "FYERS_HISTORY_VOLUME_NOT_TOD_BASELINE",
+            "timestamp_source": "FYERS_HISTORY_CANDLE_TIMESTAMP",
+            "source": "FYERS_HISTORY_BOOTSTRAP",
+        }
+    key = (str(symbol), minutes)
+    with _LOCK:
+        if replace_existing:
+            # Build the replacement off to the side, then publish it in one
+            # lock-held assignment. Merge by timestamp so a short provider
+            # tail refresh cannot discard a previously validated 09:15 prefix.
+            target = dict(_history_candles.get(key, {}))
+            if minutes == 1:
+                target = {
+                    stamp: row for stamp, row in target.items()
+                    if datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date() in allowed_dates
+                }
+            if accepted:
+                target.update(accepted)
+                if len(target) > 1200:
+                    for old in sorted(target)[:-1000]:
+                        target.pop(old, None)
+                _history_candles[key] = target
+        else:
+            target = _history_candles.setdefault(key, {})
+            target.update(accepted)
+            if len(target) > 1200:
+                for old in sorted(target)[:-1000]:
+                    target.pop(old, None)
+    # Seed only completed current-session 1m history into the canonical
+    # aggregation input. Provenance and unverified historical volume remain
+    # explicit; this is not represented as live socket activity.
+    if minutes == 1:
+        today = datetime.now(_IST).date()
+        with _LOCK:
+            seed_rows = [
+                dict(row) for row in _history_candles.get(key, {}).values()
+                if datetime.fromtimestamp(row["timestamp"], timezone.utc).astimezone(_IST).date() == today
+            ]
+            live_rows = _candles.setdefault((str(symbol), 1), {})
+            for row in seed_rows:
+                stamp = int(row["timestamp"])
+                if stamp not in live_rows:
+                    live_rows[stamp] = {
+                        **row, "ticks": 0, "source": "FYERS_HISTORY_BOOTSTRAP_1M",
+                        "source_timeframe": "1m", "complete": True,
+                        "volume_baseline_valid": False,
+                        "volume_integrity_invalidated": False,
+                    }
+            if len(live_rows) > 1200:
+                for old in sorted(live_rows)[:-1000]:
+                    live_rows.pop(old, None)
+        if seed_rows:
+            _rebuild_derived_candles(str(symbol))
+    return len(accepted)
+
+
+def history_bootstrap_snapshot(symbol: str, minutes: int = 5):
+    if minutes not in (1, 5, 15):
+        raise ValueError("Only 1-minute, 5-minute and 15-minute history bootstrap is supported.")
+    now = time.time()
+    with _LOCK:
+        rows = [dict(row) for row in _history_candles.get((symbol, minutes), {}).values()]
+    rows.sort(key=lambda row: row["timestamp"])
+    rows = [row for row in rows if row["timestamp"] + minutes * 60 <= now]
+    latest = rows[-1] if rows else None
+    session_dates = sorted({
+        datetime.fromtimestamp(row["timestamp"], timezone.utc).astimezone(_IST).date().isoformat()
+        for row in rows
+    })
+    return {
+        "completed_candles": len(rows),
+        "session_dates": session_dates,
+        "sessions_covered": len(session_dates),
+        "latest_completed_timestamp": latest["timestamp"] if latest else None,
+        "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
+        "source": "FYERS_HISTORY_BOOTSTRAP" if latest else None,
+    }
+
+
+def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = True):
+    if minutes not in (1, 5, 15):
+        raise ValueError("Only local 1-minute, 5-minute and 15-minute candles are supported.")
+    with _LOCK:
+        rows = [dict(row) for row in _candles.get((symbol, minutes), {}).values()]
+    rows.sort(key=lambda row: row["timestamp"])
+    if completed_only:
+        now = int(time.time())
+        rows = [
+            row for row in rows
+            if row["timestamp"] + minutes * 60 <= now
+            and (minutes == 1 or row.get("complete") is True)
+        ]
+        for row in rows:
+            row["complete"] = True
+    return rows
+
+
+def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
+    """Return historical 15m bars plus Data Feed-owned current-session 15m bars.
+
+    Historical 5m bars are aggregated only for prior sessions. Current-session
+    15m bars are consumed from the canonical socket candle engine, avoiding a
+    second scanner-side reconstruction of bars already built by the Data Feed.
+    """
+    from core.time_utils import IST, epoch_ist_date
+    from services.strategy_engine import aggregate_15m
+
+    observed_at = now or datetime.now(timezone.utc)
+    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    session_date = observed_at.astimezone(IST).date()
+    historical = [
+        row for row in (five_minute_history or [])
+        if epoch_ist_date(row.get("timestamp")) < session_date
+    ]
+    historical_15m = aggregate_15m(historical) if historical else []
+    socket_state = snapshot()
+    socket_history_usable = bool(
+        socket_state.get("connected")
+        and not socket_state.get("recovery_required")
+        and not socket_state.get("reconnect_gap_detected")
+    )
+    # This path is used directly by the scanner, so it must apply the same
+    # reconnect-gap gate as fetch_strategy_history. Provider 5m fallback below
+    # remains available because it is independently timestamped history.
+    current_15m = (
+        candle_snapshot(symbol, 15, completed_only=True)
+        if socket_history_usable else []
+    )
+    is_index = symbol in _INDEX_SYMBOLS
+    accepted_current = []
+    for row in current_15m:
+        try:
+            if epoch_ist_date(row["timestamp"]) != session_date:
+                continue
+            if row.get("complete") is not True:
+                continue
+            if row.get("volume_integrity_invalidated") is True:
+                continue
+            if not is_index and row.get("volume_baseline_valid") is not True:
+                continue
+            accepted_current.append(dict(row))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    socket_by_stamp = {int(row["timestamp"]): row for row in accepted_current}
+    # Current-session 15m bars are sourced only from the parallel 1m->15m
+    # aggregation worker. Provider 5m history is not promoted into live 15m bars.
+    combined = historical_15m + list(socket_by_stamp.values())
+    combined.sort(key=lambda row: int(row["timestamp"]))
+    return combined
+
+
+def _history_derived_15m_quality(symbol: str, *, now_epoch: float) -> dict:
+    """Describe complete current-session 15m buckets derived from validated 5m history.
+
+    A bucket is accepted only when its three exact 5m constituents are present,
+    completed, aligned to the 5m grid, and belong to today's NSE session.
+    This is diagnostic metadata only; it does not create or persist candles.
+    """
+    today = datetime.fromtimestamp(now_epoch, timezone.utc).astimezone(_IST).date()
+    with _LOCK:
+        rows = [
+            dict(row) for row in _history_candles.get((symbol, 5), {}).values()
+        ]
+    grouped = {}
+    for row in rows:
+        try:
+            stamp = int(row["timestamp"])
+            values = [float(row[key]) for key in ("open", "high", "low", "close", "volume")]
+            op, high, low, close, volume = values
+            local_stamp = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST)
+            if (local_stamp.date() != today or local_stamp.weekday() >= 5
+                    or stamp % 300 or stamp + 300 > now_epoch
+                    or not all(math.isfinite(value) for value in values)
+                    or min(op, high, low, close) <= 0 or volume < 0
+                    or high < max(op, close, low) or low > min(op, close, high)):
+                continue
+            bucket = stamp - (stamp % 900)
+            grouped.setdefault(bucket, {})[stamp] = row
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
+    valid = []
+    for bucket, constituents in grouped.items():
+        expected = (bucket, bucket + 300, bucket + 600)
+        if all(stamp in constituents for stamp in expected) and bucket + 900 <= now_epoch:
+            valid.append(bucket)
+    valid.sort()
+    latest = valid[-1] if valid else None
+    return {
+        "completed_candles": len(valid),
+        "latest_completed_timestamp": latest,
+        "latest_completed_age_seconds": round(now_epoch - (latest + 900), 1) if latest is not None else None,
+        "source": "FYERS_HISTORY_5M_DERIVED_15M" if latest is not None else None,
+        "constituent_count": 3 if latest is not None else 0,
+    }
+
+
+def snapshot():
+    with _LOCK:
+        now = time.time()
+        symbol_health = {}
+        for symbol in _SYMBOLS:
+            quote = _quotes.get(symbol)
+            received_age = (now - quote["received_at"]) if quote else None
+            trade_stamp = quote.get("last_trade_timestamp") if quote else None
+            trade_age = (now - trade_stamp) if isinstance(trade_stamp, (int, float)) and not isinstance(trade_stamp, bool) else None
+            depth = _depth_quotes.get(symbol)
+            depth_age = (now - depth["received_at"]) if depth else None
+            trace = dict(_candle_trace["symbols"].get(symbol) or {})
+            last_event_age = (now - trace["last_event_at"]) if isinstance(trace.get("last_event_at"), (int, float)) else None
+            frames = {}
+            for minutes in (1, 5, 15):
+                bars = sorted(_candles.get((symbol, minutes), {}).values(),
+                              key=lambda row: row["timestamp"])
+                completed = [
+                    bar for bar in bars
+                    if bar["timestamp"] + minutes * 60 <= now
+                    and (minutes == 1 or bar.get("complete") is True)
+                ]
+                latest = completed[-1] if completed else None
+                in_progress = [bar for bar in bars if bar["timestamp"] + minutes * 60 > now]
+                latest_observed = bars[-1] if bars else None
+                history_rows = sorted(
+                    _history_candles.get((symbol, minutes), {}).values(),
+                    key=lambda row: row["timestamp"],
+                )
+                history_completed = [
+                    bar for bar in history_rows
+                    if bar["timestamp"] + minutes * 60 <= now
+                ]
+                history_latest = history_completed[-1] if history_completed else None
+                frames[f"{minutes}m"] = {
+                    **({"history_derived_from_5m": _history_derived_15m_quality(symbol, now_epoch=now)} if minutes == 15 else {}),
+                    "candles": len(bars),
+                    "completed_candles": len(completed),
+                    "in_progress_candles": len(in_progress),
+                    "latest_observed_timestamp": latest_observed["timestamp"] if latest_observed else None,
+                    "latest_observed_age_seconds": round(now - latest_observed["timestamp"], 1) if latest_observed else None,
+                    "latest_completed_timestamp": latest["timestamp"] if latest else None,
+                    "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
+                    "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
+                    "latest_volume_source": latest.get("volume_source") if latest else None,
+                    "latest_timestamp_source": latest.get("timestamp_source") if latest else None,
+                    "history_bootstrap": {
+                        "completed_candles": len(history_completed),
+                        "latest_completed_timestamp": history_latest["timestamp"] if history_latest else None,
+                        "latest_completed_age_seconds": round(now - (history_latest["timestamp"] + minutes * 60), 1) if history_latest else None,
+                        "source": "FYERS_HISTORY_BOOTSTRAP" if history_latest else None,
+                        "timestamp_source": history_latest.get("timestamp_source") if history_latest else None,
+                    },
+                }
+            symbol_health[symbol] = {
+                "candle_trace": trace,
+                "last_event_age_seconds": round(last_event_age, 1) if last_event_age is not None else None,
+                "depth_seen": bool(depth),
+                "depth_age_seconds": round(depth_age, 1) if depth_age is not None else None,
+                "depth_fresh": bool(depth_age is not None and 0 <= depth_age <= 30),
+                "depth_valid": bool(depth and depth.get("valid")),
+                "quote_seen": bool(quote),
+                "quote_received_at": quote.get("received_at") if quote else None,
+                "exchange_feed_time": quote.get("exchange_feed_time") if quote else None,
+                "observation_timestamp": quote.get("observation_timestamp") if quote else None,
+                "timestamp_source": quote.get("timestamp_source") if quote else None,
+                "last_message_type": trace.get("last_message_type"),
+                "quote_age_seconds": round(received_age, 1) if received_age is not None else None,
+                "last_trade_age_seconds": round(trade_age, 1) if trade_age is not None else None,
+                "quote_fresh": bool(received_age is not None and 0 <= received_age <= 15),
+                "last_trade_fresh": bool(trade_age is not None and 0 <= trade_age <= 15),
+                "candles": frames,
+            }
+        return {
+            **_state,
+            "symbols_seen": len(_quotes),
+            "fresh_symbols": sum(1 for item in symbol_health.values() if item["quote_fresh"]),
+            "symbol_health": symbol_health,
+            "local_1m_candle_symbols": sum(1 for (symbol, minutes), bars in _candles.items() if minutes == 1 and bars),
+            "local_5m_candle_symbols": sum(1 for (symbol, minutes), bars in _candles.items() if minutes == 5 and bars),
+            "local_15m_candle_symbols": sum(1 for (symbol, minutes), bars in _candles.items() if minutes == 15 and bars),
+            "local_1m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
+                bar["timestamp"] + 60 <= now for bar in _candles.get((symbol, 1), {}).values())),
+            "local_5m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
+                bar["timestamp"] + 300 <= now for bar in _candles.get((symbol, 5), {}).values())),
+            "local_15m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
+                bar["timestamp"] + 900 <= now for bar in _candles.get((symbol, 15), {}).values())),
+            "message_queue_diagnostics": {
+                **dict(_queue_diagnostics),
+                "pending": sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES),
+            },
+            "socket_diagnostics": {
+                **dict(_socket_diagnostics),
+                "subscription_requests": dict(_socket_diagnostics["subscription_requests"]),
+            },
+            "candle_diagnostics": {
+                "messages_by_type": dict(_candle_trace["messages_by_type"]),
+                "accepted_ticks": _candle_trace["accepted_ticks"],
+                "rejected_ticks": _candle_trace["rejected_ticks"],
+                "rejections_by_reason": dict(_candle_trace["rejections_by_reason"]),
+                "bars_created": _candle_trace["bars_created"],
+                "last_event_at": _candle_trace["last_event_at"],
+            },
+            "symbols_with_local_candles": sorted({key[0] for key, bars in _candles.items() if bars}),
+            "rest_fallback_enabled": True,
+            "note": "Per-symbol feed freshness and candle coverage are diagnostics. Gaps or invalid volume baselines never authorize entries.",
+        }
+
+
+def _recover_history_after_connect():
+    """Finish socket transport recovery without blocking on history downloads.
+
+    A separate startup bootstrap worker loads the 26-stock 1m/5m/15m history
+    using the shared REST limiter and a bounded request pace. Socket recovery
+    remains transport-only: it never fans out REST calls or synthesizes gaps.
+    Per-symbol freshness, candle continuity and the scanner bootstrap gate are
+    evaluated independently.
+    """
+    if _recovery_cancel.is_set():
+        return
+    today = datetime.now(_IST).date()
+    now_epoch = time.time()
+    with _LOCK:
+        if not _state.get("connected") or _recovery_cancel.is_set():
+            return
+        for symbol, quote in _quotes.items():
+            received = quote.get("received_at", 0)
+            traded_at = quote.get("last_trade_timestamp")
+            traded_day = (datetime.fromtimestamp(traded_at, timezone.utc).astimezone(_IST).date()
+                          if traded_at else None)
+            if 0 <= now_epoch - received <= 15 and traded_day == today:
+                _last_day_volume[symbol] = int(quote.get("volume") or 0)
+                _last_volume_date[symbol] = today.isoformat()
+                if traded_at:
+                    _last_volume_timestamp[symbol] = int(traded_at)
+        # Do not trust an in-progress bar across a reconnect. Subsequent bars
+        # become eligible only after a new live volume baseline is observed.
+        for (symbol, minutes), rows in _candles.items():
+            for stamp, bar in rows.items():
+                local_day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date()
+                if local_day == today and stamp + minutes * 60 > now_epoch:
+                    bar["volume_baseline_valid"] = False
+        if _queue_diagnostics.get("overflow_latched"):
+            _state.update(
+                status="DEGRADED", connected=True, recovery_required=True,
+                reconnect_gap_detected=True,
+                last_error="MESSAGE_QUEUE_OVERFLOW_REQUIRES_RESTART",
+            )
+            return
+        _state.update(
+            status="CONNECTED",
+            connected=True,
+            recovery_required=False,
+            # A transport reconnect does not reconstruct ticks/candles missed
+            # during the outage. Keep the data-gap flag until integrity is
+            # independently revalidated; never silently mark the gap repaired.
+            last_error=None,
+            socket_recovery_completed_at=datetime.now(timezone.utc).isoformat(),
+        )
+    # Start the fresh observation only after recovery has cleared its
+    # transport gate; otherwise the check would latch DEGRADED immediately.
+    try:
+        from routers.api import start_automatic_data_feed_quality_check
+        start_automatic_data_feed_quality_check()
+    except Exception:
+        _logger.exception("Automatic fresh data-feed quality check could not start.")
+
+def _on_message(message):
+    """Fast SDK callback: enqueue only; never parse or aggregate on this thread."""
+    started = time.perf_counter()
+    with _LOCK:
+        _socket_diagnostics["raw_messages_received"] += 1
+    try:
+        if _stopping.is_set() or _pipeline_stop.is_set():
+            return
+        _ensure_pipeline_workers()
+        if not isinstance(message, dict):
+            # Retain malformed-message accounting through the normal parser.
+            payload = message
+        else:
+            payload = dict(message)
+        _message_queue_for_symbol(
+            payload.get("symbol") if isinstance(payload, dict) else None
+        ).put_nowait((time.perf_counter(), payload))
+        with _LOCK:
+            _queue_diagnostics["enqueued"] += 1
+    except queue.Full:
+        with _LOCK:
+            _queue_diagnostics["overflow_count"] += 1
+            _queue_diagnostics["overflow_latched"] = True
+            _state.update(
+                status="DEGRADED", connected=False, recovery_required=True,
+                reconnect_gap_detected=True,
+                last_error="MESSAGE_QUEUE_OVERFLOW_REQUIRES_RESTART",
+            )
+        _logger.error(
+            "FYERS message queue capacity reached; data integrity is latched degraded."
+        )
+    except Exception:
+        with _LOCK:
+            _socket_diagnostics["callback_errors"] += 1
+        _logger.exception("FYERS message callback could not enqueue a message.")
+    finally:
+        elapsed_ms = max(0.0, (time.perf_counter() - started) * 1000.0)
+        with _LOCK:
+            _socket_diagnostics["callback_duration_ms_last"] = round(elapsed_ms, 3)
+            _socket_diagnostics["callback_duration_ms_max"] = round(
+                max(float(_socket_diagnostics.get("callback_duration_ms_max") or 0.0), elapsed_ms), 3
+            )
+
+
+def _on_error(message):
+    # Never log provider payloads; they may contain sensitive connection details.
+    if _stopping.is_set():
+        return
+    _logger.warning("FYERS Data Socket reported an error (%s).", type(message).__name__)
+    with _LOCK:
+        if not _stopping.is_set():
+            if _state.get("connected") and not _socket_diagnostics.get("last_disconnect_at"):
+                _socket_diagnostics["reconnect_count"] += 1
+            _socket_diagnostics["last_disconnect_at"] = time.time()
+            # L1/L2 snapshots from before the outage must never be paired with
+            # post-reconnect data, even if they remain inside their TTL.
+            _quotes.clear()
+            _depth_quotes.clear()
+            _last_day_volume.clear()
+            _last_volume_date.clear()
+            _last_volume_timestamp.clear()
+            _last_trade_timestamp.clear()
+            _last_observation_timestamp.clear()
+            _state.update(status="DEGRADED", connected=False, recovery_required=True,
+                          reconnect_gap_detected=True, last_error=type(message).__name__,
+                          symbols_seen=0)
+
+
+def _on_close(message):
+    with _LOCK:
+        if _stopping.is_set():
+            _state.update(status="STOPPED", connected=False, recovery_required=False)
+        else:
+            if _state.get("connected") and not _socket_diagnostics.get("last_disconnect_at"):
+                _socket_diagnostics["reconnect_count"] += 1
+            _socket_diagnostics["last_disconnect_at"] = time.time()
+            _quotes.clear()
+            _depth_quotes.clear()
+            _last_day_volume.clear()
+            _last_volume_date.clear()
+            _last_volume_timestamp.clear()
+            _last_trade_timestamp.clear()
+            _last_observation_timestamp.clear()
+            _state.update(status="DISCONNECTED", connected=False, reconnect_gap_detected=True,
+                          recovery_required=True, symbols_seen=0)
+    _logger.warning("FYERS Data Socket closed.")
+
+
+def _reset_active_candle_state_for_startup():
+    """Start a fresh in-memory candle generation without reading or writing candle files.
+
+    Provider history bootstrap is also cleared so the scanner must request a
+    fresh read-only FYERS session prefix for the current run.
+    """
+    with _LOCK:
+        _candles.clear()
+        _history_candles.clear()
+        _last_finalized_minute_boundary.clear()
+        _last_day_volume.clear()
+        _last_volume_date.clear()
+        _last_volume_timestamp.clear()
+        _last_trade_timestamp.clear()
+        _last_observation_timestamp.clear()
+        _quotes.clear()
+        _depth_quotes.clear()
+        _candle_trace.update(
+            messages_by_type={}, accepted_ticks=0, rejected_ticks=0,
+            rejections_by_reason={}, bars_created=0, last_event_at=None,
+            symbols={},
+        )
+
+
+def _start_fyers_data_socket():
+    """Start one SDK-managed socket thread after OAuth has supplied a token."""
+    global _socket, _thread
+    with _LOCK:
+        if _thread and _thread.is_alive():
+            return snapshot()
+    from services.fyers_connection import get_fyers_socket_access_token
+    token = get_fyers_socket_access_token()
+    if not token:
+        with _LOCK:
+            _state.update(status="WAITING_FOR_FYERS_AUTH", connected=False)
+        return snapshot()
+    # Every app/socket start begins a new live-candle generation. Disk rows
+    # remain untouched, but only newly observed socket ticks can build local bars.
+    _reset_active_candle_state_for_startup()
+    # Start queue/finalizer workers for every socket generation, including
+    # in-process restarts after a previous bounded shutdown.
+    _stopping.clear()
+    _recovery_cancel.clear()
+    _clear_message_queue()
+    with _LOCK:
+        _queue_diagnostics.update(
+            enqueued=0, processed=0, overflow_count=0,
+            last_queue_age_ms=None, max_queue_age_ms=0.0,
+            overflow_latched=False,
+        )
+    _ensure_pipeline_workers()
+
+    try:
+        from fyers_apiv3.FyersWebsocket import data_ws
+
+        def on_connect():
+            if _stopping.is_set():
+                # A connect callback can race with shutdown. Re-issue close
+                # after the SDK reports the connection is actually established.
+                threading.Thread(
+                    target=socket.close_connection,
+                    name="TradingPartnerFyersLateSocketCloser",
+                    daemon=True,
+                ).start()
+                return
+            with _LOCK:
+                if _stopping.is_set():
+                    return
+                connected_at = time.time()
+                disconnected_at = _socket_diagnostics.get("last_disconnect_at")
+                if disconnected_at is not None:
+                    _socket_diagnostics["last_reconnect_duration_seconds"] = round(
+                        max(0.0, connected_at - disconnected_at), 3
+                    )
+                _socket_diagnostics["last_connect_at"] = connected_at
+                _socket_diagnostics["last_disconnect_at"] = None
+                # A new transport generation starts with empty live snapshots;
+                # only callbacks received on this connection may repopulate L1/L2.
+                _quotes.clear()
+                _depth_quotes.clear()
+                _last_day_volume.clear()
+                _last_volume_date.clear()
+                _last_volume_timestamp.clear()
+                _last_trade_timestamp.clear()
+                _last_observation_timestamp.clear()
+                _socket_diagnostics["subscription_requests"] = {
+                    "SymbolUpdate": len(_SYMBOLS), "DepthUpdate": len(WATCHLIST.values())
+                }
+                _state.update(status="BOOTSTRAPPING", connected=True, recovery_required=True,
+                              last_error=None)
+            socket.subscribe(symbols=list(_SYMBOLS), data_type="SymbolUpdate")
+            # Subscribe to the official five-level depth stream on the same
+            # authenticated socket. 26 equity depth subscriptions plus the
+            # 28 symbol/index subscriptions stay within FYERS Standard's
+            # 100-symbol stream allowance.
+            socket.subscribe(symbols=list(WATCHLIST.values()), data_type="DepthUpdate")
+            threading.Thread(target=_recover_history_after_connect,
+                name="TradingPartnerFyersHistoryBackfill", daemon=True).start()
+            socket.keep_running()
+
+        socket = data_ws.FyersDataSocket(
+            access_token=token, log_path="", litemode=False,
+            write_to_file=False, reconnect=True, reconnect_retry=10,
+            on_connect=on_connect, on_close=_on_close,
+            on_error=_on_error, on_message=_on_message,
+        )
+        def run():
+            try:
+                socket.connect()
+            except Exception as exc:
+                if not _stopping.is_set():
+                    with _LOCK:
+                        _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
+                    _logger.error("FYERS Data Socket connection failed (%s).", type(exc).__name__)
+        worker = threading.Thread(target=run, name="TradingPartnerFyersDataSocket", daemon=True)
+        _recovery_cancel.clear()
+        _stopping.clear()
+        _clear_message_queue()
+        with _LOCK:
+            _queue_diagnostics.update(
+                enqueued=0, processed=0, overflow_count=0,
+                last_queue_age_ms=None, max_queue_age_ms=0.0,
+                overflow_latched=False,
+            )
+        _ensure_pipeline_workers()
+        with _LOCK:
+            _socket = socket
+            _thread = worker
+            _state.update(status="CONNECTING", connected=False, started_at=datetime.now(timezone.utc).isoformat())
+        worker.start()
+    except Exception as exc:
+        with _LOCK:
+            _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
+        _logger.error("FYERS Data Socket initialization failed (%s).", type(exc).__name__)
+    return snapshot()
+
+
+def _stop_fyers_data_socket():
+    """Stop the read-only socket without waiting on SDK, callback, or worker threads.
+
+    FYERS' SDK close_connection() and its connect worker can block indefinitely
+    on Windows. Shutdown therefore only signals cancellation, detaches daemon
+    threads, and dispatches SDK close on a daemon helper. No thread join or
+    unbounded lock acquisition is allowed on the application shutdown path.
+    """
+    global _socket, _thread
+    _stopping.set()
+    _recovery_cancel.set()
+    _pipeline_stop.set()
+    _clear_message_queue()
+
+    # Do not let a callback holding the data lock stall FastAPI shutdown.
+    acquired = _LOCK.acquire(timeout=0.05)
+    try:
+        socket, worker = _socket, _thread
+        _socket = None
+        _thread = None
+        if acquired:
+            _quotes.clear()
+            # Keep the process-local candle cache across an in-process reconnect.
+            _last_day_volume.clear()
+            _last_volume_date.clear()
+            _last_volume_timestamp.clear()
+            _last_trade_timestamp.clear()
+            _last_observation_timestamp.clear()
+            _state.update(status="STOPPED", connected=False, symbols_seen=0,
+                          reconnect_gap_detected=False, recovery_required=False)
+        else:
+            # Best-effort scalar status only; leave shared collections for the
+            # callback holding the lock rather than mutating them concurrently.
+            _state["status"] = "STOPPED"
+            _state["connected"] = False
+            _state["recovery_required"] = False
+    finally:
+        if acquired:
+            _LOCK.release()
+
+    if socket is not None:
+        def request_socket_close():
+            try:
+                socket.close_connection()
+            except Exception:
+                _logger.warning("FYERS Data Socket close request failed.")
+        threading.Thread(
+            target=request_socket_close,
+            name="TradingPartnerFyersSocketCloser",
+            daemon=True,
+        ).start()
+
+    if worker and worker.is_alive():
+        _logger.info("FYERS Data Socket worker detached for bounded shutdown.")
+    return {"status": "STOPPED", "worker_detached": bool(worker and worker.is_alive())}
+
+
+
+def start_fyers_data_socket():
+    """Atomically start at most one FYERS socket across concurrent callers."""
+    with _lifecycle_lock:
+        return _start_fyers_data_socket()
+
+
+def stop_fyers_data_socket():
+    """Serialize shutdown against startup without holding the quote-data lock."""
+    with _lifecycle_lock:
+        return _stop_fyers_data_socket()

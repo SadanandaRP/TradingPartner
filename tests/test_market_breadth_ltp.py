@@ -1,0 +1,53 @@
+from services import fyers_data_socket, market_data
+
+
+def test_fresh_socket_ltp_counts_for_breadth_without_bid_ask(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    monkeypatch.setattr(
+        fyers_data_socket,
+        "quote_snapshot",
+        lambda requested: {
+            "symbol": symbol,
+            "ltp": 1322.7,
+            "bid": None,
+            "ask": None,
+            "volume": 1000,
+            "last_trade_timestamp": 1_800_000_000,
+            "received_at": 1_800_000_000,
+            "open": 1320.0,
+            "high": 1330.0,
+            "low": 1310.0,
+            "previous_close": 1340.0,
+        },
+        raising=False,
+    )
+    monkeypatch.setattr(
+        market_data,
+        "validate_quote",
+        lambda **kwargs: {
+            "quote_valid": False,
+            "quote_fresh": True,
+            "spread_pct": None,
+            "last_trade_age_seconds": 0.1,
+            "snapshot_age_seconds": 0.1,
+            "quality_reasons": ["MISSING_OR_ZERO_BID", "MISSING_OR_ZERO_ASK"],
+            "entry_rejection_reasons": ["SPREAD_UNAVAILABLE"],
+        },
+    )
+
+    def forbidden_rest(*args, **kwargs):
+        raise AssertionError("Fresh LTP must not trigger a REST quote/depth fallback")
+
+    monkeypatch.setattr(market_data, "fetch_live_quotes", forbidden_rest)
+    monkeypatch.setattr(market_data, "fetch_live_depth", forbidden_rest)
+
+    rows = market_data.fetch_live_quotes_with_depth([symbol])
+
+    assert len(rows) == 1
+    assert rows[0]["ltp"] == 1322.7
+    assert rows[0]["breadth_valid"] is True
+    assert rows[0]["breadth_fresh"] is True
+    assert rows[0]["quote_fresh"] is True
+    assert rows[0]["quote_valid"] is False
+    assert rows[0]["entry_eligible"] is False
+    assert rows[0]["depth_valid"] is False

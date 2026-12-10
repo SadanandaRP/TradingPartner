@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+!.env.example
+data/*.db
+data/*.sqlite*
+data/*.jsonl
+data/*.enc
+.pytest_cache/
+
+# Local-only point-in-time market samples (FYERS data; do not commit)
+data/market_samples/
+
+# Runtime diagnostics and generated test artifacts
+*.log
+.coverage
+htmlcov/
+artifacts/
+market_samples_*.zip

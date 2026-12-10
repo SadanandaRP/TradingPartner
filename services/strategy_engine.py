@@ -1,0 +1,415 @@
+"""Deterministic FYERS-candle strategy research engine.
+
+Pure calculations only: no broker order submission, no synthetic candles.
+Signals are proposals and remain PAPER/RESEARCH until independently validated.
+"""
+from __future__ import annotations
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_CEILING
+from statistics import mean
+from typing import Iterable
+from core.time_utils import IST, normalize_epoch_seconds, epoch_ist_date
+
+D=Decimal
+def dec(x):
+    if isinstance(x,bool):raise ValueError("Boolean is not a valid numeric market value")
+    try:value=D(str(x))
+    except (InvalidOperation,TypeError,ValueError) as exc:raise ValueError("Invalid decimal market value") from exc
+    if not value.is_finite():raise ValueError("Market values must be finite decimals")
+    return value
+
+def ema(values: list[Decimal], period: int) -> list[Decimal|None]:
+    out=[None]*len(values)
+    if period<1 or len(values)<period:return out
+    seed=sum(values[:period],D(0))/period;out[period-1]=seed
+    alpha=D(2)/D(period+1);prev=seed
+    for i in range(period,len(values)):
+        prev=values[i]*alpha+prev*(1-alpha);out[i]=prev
+    return out
+
+def true_ranges(candles):
+    out=[]
+    for i,c in enumerate(candles):
+        h,l=dec(c["high"]),dec(c["low"])
+        prev=dec(candles[i-1]["close"]) if i else dec(c["close"])
+        out.append(max(h-l,abs(h-prev),abs(l-prev)))
+    return out
+
+def atr(candles,period=14):
+    tr=true_ranges(candles);out=[None]*len(tr)
+    if len(tr)<period:return out
+    value=sum(tr[:period],D(0))/period;out[period-1]=value
+    for i in range(period,len(tr)):
+        value=(value*(period-1)+tr[i])/period;out[i]=value
+    return out
+
+def rsi(values,period=14):
+    out=[None]*len(values)
+    if len(values)<=period:return out
+    gains=[];losses=[]
+    for i in range(1,period+1):
+        delta=values[i]-values[i-1];gains.append(max(delta,D(0)));losses.append(max(-delta,D(0)))
+    avg_g=sum(gains,D(0))/period;avg_l=sum(losses,D(0))/period
+    def calc(g,l): return D(100) if l==0 else D(100)-D(100)/(1+g/l)
+    out[period]=calc(avg_g,avg_l)
+    for i in range(period+1,len(values)):
+        delta=values[i]-values[i-1];avg_g=(avg_g*(period-1)+max(delta,D(0)))/period;avg_l=(avg_l*(period-1)+max(-delta,D(0)))/period;out[i]=calc(avg_g,avg_l)
+    return out
+
+def adx(candles,period=14):
+    n=len(candles);out=[None]*n
+    if n<period*2+1:return out
+    plus=[];minus=[];trs=true_ranges(candles)
+    for i in range(1,n):
+        up=dec(candles[i]["high"])-dec(candles[i-1]["high"])
+        dn=dec(candles[i-1]["low"])-dec(candles[i]["low"])
+        plus.append(max(up,D(0)) if up>dn and up>0 else D(0))
+        minus.append(max(dn,D(0)) if dn>up and dn>0 else D(0))
+    dx=[]
+    for i in range(period-1,len(plus)):
+        start=i-period+1
+        tr=sum(trs[start+1:i+2],D(0))
+        p=sum(plus[start:i+1],D(0));m=sum(minus[start:i+1],D(0))
+        dx.append(D(0) if tr==0 or p+m==0 else abs(p-m)/(p+m)*100)
+    if len(dx)<period:return out
+    value=sum(dx[:period],D(0))/period;idx=period*2-1;out[idx]=value
+    for j in range(period,len(dx)):
+        value=(value*(period-1)+dx[j])/period;out[period+j]=value
+    return out
+
+def vwap(candles):
+    pv=vol=D(0);out=[];session=None
+    for c in candles:
+        ts=c.get("timestamp")
+        day=epoch_ist_date(ts) if ts is not None else session
+        if session is not None and day!=session:pv=vol=D(0)
+        session=day
+        typical=(dec(c["high"])+dec(c["low"])+dec(c["close"]))/3
+        volume=dec(c["volume"]);pv+=typical*volume;vol+=volume
+        out.append(pv/vol if vol else None)
+    return out
+
+def relative_volume(candles,lookback=20):
+    out=[None]*len(candles)
+    for i in range(lookback,len(candles)):
+        avg=sum((dec(x["volume"]) for x in candles[i-lookback:i]),D(0))/lookback
+        out[i]=dec(candles[i]["volume"])/avg if avg else None
+    return out
+
+def aggregate_15m(candles):
+    """Aggregate only complete, contiguous triples within the same IST session bucket."""
+    buckets={}
+    for candle in candles:
+        ts=normalize_epoch_seconds(candle["timestamp"])
+        if ts%300:raise ValueError("5-minute candle timestamp is not aligned to its interval")
+        bucket=ts-(ts%900)
+        buckets.setdefault(bucket,[]).append((ts,candle))
+    result=[]
+    for bucket,items in sorted(buckets.items()):
+        items.sort(key=lambda x:x[0])
+        if len(items)!=3 or [x[0] for x in items]!=[bucket,bucket+300,bucket+600]:
+            continue
+        group=[x[1] for x in items]
+        if len({epoch_ist_date(x[0]) for x in items})!=1:continue
+        result.append({"timestamp":bucket,"open":group[0]["open"],
+          "high":max(dec(x["high"]) for x in group),"low":min(dec(x["low"]) for x in group),
+          "close":group[-1]["close"],"volume":sum(dec(x["volume"]) for x in group)})
+    return result
+
+def trigger_ok(side,c,previous,atr14,vwap_value):
+    o,h,l,cl=[dec(c[k]) for k in ("open","high","low","close")]
+    if h<=l or atr14 is None or atr14<=0 or vwap_value is None:return False
+    body=abs(cl-o)/(h-l);location=(cl-l)/(h-l)
+    if abs(cl-vwap_value)>D("2.20")*atr14:return False
+    if side=="LONG":return cl>dec(previous["high"]) and body>=D(".50") and location>=D(".70")
+    return cl<dec(previous["low"]) and body>=D(".50") and location<=D(".30")
+
+def round_target_to_tick(price, tick_size, side):
+    """Round a target conservatively to the instrument tick."""
+    if side not in {"LONG","SHORT"}:
+        raise ValueError("side must be LONG or SHORT")
+    value,tick=dec(price),dec(tick_size)
+    if value<=0 or tick<=0:raise ValueError("target and tick_size must be positive")
+    rounding=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
+    rounded=(value/tick).to_integral_value(rounding=rounding)*tick
+    if rounded<=0:raise ValueError("rounded target must remain positive")
+    return rounded
+
+def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
+    """Return stop/runway levels plus a precise failure stage for research diagnostics."""
+    e,a=dec(entry),dec(atr14);ts=dec(tick)
+    if a<=0 or ts<=0:return None,"STOP_DISTANCE_INPUT_INVALID"
+    min_dist=max(a,e*D("0.0045"));max_dist=min(a*D("2.5"),e*D("0.015"))
+    if min_dist>max_dist:return None,"STOP_DISTANCE_BOUNDS_INFEASIBLE"
+    raw=dec(pullback["low"])-D("0.5")*a if side=="LONG" else dec(pullback["high"])+D("0.5")*a
+    mode=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
+    sl=(raw/ts).to_integral_value(rounding=mode)*ts
+    one_r=abs(e-sl)
+    if not min_dist<=one_r<=max_dist:return None,"STOP_DISTANCE_OUT_OF_RANGE"
+    levels=[dec(x) for x in obstacles]
+    # The next/previous ₹50 round-number level is a mandatory obstacle.
+    if side=="LONG":
+        levels.append(((e/D("50")).to_integral_value(rounding=ROUND_FLOOR)+1)*D("50"))
+    else:
+        levels.append(((e/D("50")).to_integral_value(rounding=ROUND_CEILING)-1)*D("50"))
+    forward=[x-e for x in levels if x>e] if side=="LONG" else [e-x for x in levels if x<e]
+    if not forward:return None,"RUNWAY_OBSTACLE_UNAVAILABLE"
+    runway=min(min(forward),max(D(0),D("0.85")*dec(adr_abs)-dec(travelled)))
+    if runway/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+    target_raw=e+(D("2.0")*one_r if side=="LONG" else -D("2.0")*one_r)
+    target=round_target_to_tick(target_raw,ts,side)
+    if abs(target-e)/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+    return {"stop":sl,"one_r":one_r,"runway":runway,"r_available":runway/one_r,"target":target},None
+
+
+def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
+    """Backward-compatible levels-only wrapper; strategy thresholds are unchanged."""
+    levels,_reason=stop_and_runway_diagnostic(
+        side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled)
+    return levels
+
+
+def setup_no_signal_reason(diagnostics):
+    """Classify the deepest completed setup stage without changing acceptance rules."""
+    if diagnostics.get("valid_triggers",0)<=0:
+        return "NO_VALID_IMPULSE_PULLBACK_TRIGGER"
+    if diagnostics.get("score_passes",0)<=0:
+        return "TRIGGER_SCORE_BELOW_MINIMUM"
+    stop_failures=diagnostics.get("stop_distance_failures",0)
+    runway_failures=diagnostics.get("runway_failures",0)
+    other_failures=diagnostics.get("level_validation_failures",0)
+    if stop_failures and runway_failures:
+        return "STOP_DISTANCE_AND_2R_RUNWAY_FAILED"
+    if stop_failures:
+        return "STOP_DISTANCE_OUT_OF_RANGE"
+    if runway_failures:
+        return "MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+    if other_failures:
+        return "STOP_OR_RUNWAY_VALIDATION_FAILED"
+    return "NO_QUALIFYING_SETUP_AFTER_VALIDATION"
+
+def target_stop_r(peak_r, entry, one_r, side, friction_per_share=0, peak_cap_r=None):
+    """Cost-aware profit lock; optionally cap the peak-R input for live management."""
+    if side not in {"LONG","SHORT"}:raise ValueError("side must be LONG or SHORT")
+    peak=dec(peak_r);e=dec(entry);r=dec(one_r);f=dec(friction_per_share)
+    cap=dec(peak_cap_r) if peak_cap_r is not None else None
+    if peak<0 or e<=0 or r<=0 or f<0 or (cap is not None and cap<=0):
+        raise ValueError("invalid peak, entry, R distance, friction or peak cap")
+    if peak<D("1.55"):return None
+    lock_peak=min(peak,cap) if cap is not None else peak
+    if lock_peak<D(2):locked=D(0)
+    elif lock_peak<D("2.5"):locked=D("1.80")
+    elif lock_peak<D(3):locked=D("2.15")
+    else:locked=max(D("2.15"),lock_peak-D(".45"))
+    px=e+(locked*r+f if side=="LONG" else -(locked*r+f))
+    if px<=0:raise ValueError("Cost-adjusted protective stop must remain positive")
+    return {"locked_r":locked,"stop_price":px,"peak_r":peak,"lock_peak_r":lock_peak}
+
+def size_position(equity,entry,stop,risk_pct=.5,available_funds=None,margin_per_share=None,
+                  participation_cap=None,volume=None,fee_rate=None,fixed_cost="0"):
+    eq,e,s=dec(equity),dec(entry),dec(stop)
+    risk=eq*dec(risk_pct)/100;per_share=abs(e-s)
+    fee=dec(fee_rate) if fee_rate is not None else D(0);fixed=dec(fixed_cost)
+    if min(eq,e,per_share)<=0 or fee<0 or fixed<0:
+        return {"quantity":0,"reason":"INVALID_EQUITY_PRICES_OR_COSTS"}
+    cost_inclusive_per_share=per_share+(e+s)*fee
+    available_risk=max(D(0),risk-fixed)
+    if available_risk<=0:
+        return {"quantity":0,"risk_budget":str(risk),"estimated_stop_risk":"0",
+            "reason":"FIXED_COST_EXCEEDS_RISK_BUDGET"}
+    if cost_inclusive_per_share<=0:return {"quantity":0,"reason":"INVALID_COST_INCLUSIVE_RISK"}
+    qty=int((available_risk/cost_inclusive_per_share).to_integral_value(rounding=ROUND_FLOOR))
+    caps=[]
+    if available_funds is not None and margin_per_share is not None:
+        m=dec(margin_per_share)
+        if m<=0:return {"quantity":0,"reason":"INVALID_MARGIN"}
+        caps.append(int((dec(available_funds)*D(".98")/m).to_integral_value(rounding=ROUND_FLOOR)))
+    if participation_cap is not None and volume is not None:
+        caps.append(int((dec(volume)*dec(participation_cap)/100).to_integral_value(rounding=ROUND_FLOOR)))
+    if caps:qty=min([qty]+caps)
+    qty=max(0,qty)
+    estimated=cost_inclusive_per_share*qty+(fixed if qty else D(0))
+    return {"quantity":qty,"risk_budget":str(risk),"estimated_stop_risk":str(estimated),
+      "estimated_costs":str((e+s)*fee*qty+(fixed if qty else D(0))),
+      "reason":None if qty else "QUANTITY_ZERO_AFTER_COST_AND_CAPS"}
+
+def score_signal(parts):
+    weights={"adx_momentum":25,"dual_relative_strength":25,"time_of_day_rvol":20,"golden_retracement":15,"candle_conviction_spread":15}
+    if set(parts)!=set(weights):raise ValueError("all five v21.9 score components are required")
+    total=D(0)
+    for k,w in weights.items():
+        v=dec(parts[k])
+        if not D(0)<=v<=D(100):raise ValueError(f"{k} score must be 0..100")
+        total+=v*D(w)/100
+    return total
+
+def adx_momentum_score(adx_value):
+    """Map directional ADX strength to a bounded 0–100 score component."""
+    value=dec(adx_value)
+    return max(D(0),min(D(100),D(60)+(value-D(18))*D(5)))
+
+def candle_conviction_spread_score(side,candle,spread_pct):
+    """Score candle body, close location and executable bid/ask spread."""
+    if side not in {"LONG","SHORT"}:raise ValueError("side must be LONG or SHORT")
+    o,h,l,cl=[dec(candle[k]) for k in ("open","high","low","close")]
+    spread=dec(spread_pct)
+    if h<=l or spread<0:raise ValueError("invalid trigger candle or spread")
+    body=min(D(100),abs(cl-o)/(h-l)/D(".75")*100)
+    location=(cl-l)/(h-l)
+    close_score=((location-D(".70"))/D(".30")*100 if side=="LONG"
+                 else (D(".30")-location)/D(".30")*100)
+    close_score=max(D(0),min(D(100),close_score))
+    spread_score=max(D(0),min(D(100),D(100)-spread/D(".08")*100))
+    return body*D(".40")+close_score*D(".30")+spread_score*D(".30")
+
+def directional_session_travel(side, entry, day_open):
+    """Directional distance already travelled from the regular-session open."""
+    if side not in {"LONG","SHORT"}:
+        raise ValueError("side must be LONG or SHORT")
+    current, opening = dec(entry), dec(day_open)
+    return max(D(0), current-opening) if side=="LONG" else max(D(0), opening-current)
+
+def disjoint_impulse_pullback_windows(session_rows):
+    """Yield every allowed k=3..5 impulse and m=1..4 pullback before one trigger bar."""
+    n=len(session_rows)
+    for impulse_len in range(3,6):
+        for pullback_len in range(1,5):
+            start=n-(impulse_len+pullback_len+1)
+            if start<0:continue
+            impulse=session_rows[start:start+impulse_len]
+            pullback=session_rows[start+impulse_len:n-1]
+            if len(impulse)==impulse_len and len(pullback)==pullback_len:
+                yield impulse_len,pullback_len,impulse,pullback
+
+def pullback_retracement(side,impulse_high,impulse_low,pullback):
+    """Measure retracement to the deepest pullback extreme, not its shallowest bar."""
+    high,low=dec(impulse_high),dec(impulse_low)
+    impulse_range=high-low
+    if impulse_range<=0 or side not in {"LONG","SHORT"}:return None
+    if side=="LONG":
+        deepest=min(dec(x["low"]) for x in pullback)
+        return (high-deepest)/impulse_range
+    deepest=max(dec(x["high"]) for x in pullback)
+    return (deepest-low)/impulse_range
+
+def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
+                   day_open=None,relative_strength=50,liquidity=50,spread_pct=".08",minimum_score=75,
+                   session_candles=None,time_of_day_rvol=None):
+    if len(candles_5m)<40 or len(candles_15m)<30:
+        return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS"}
+    closes=[dec(c["close"]) for c in candles_5m];e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20)
+    adx15=adx(candles_15m,14)
+    i=len(candles_5m)-1
+    if None in (e20[i],a14[i],vw[i],rv[i]) or not adx15 or adx15[-1] is None:
+        return {"symbol":symbol,"status":"REJECTED","reason":"INDICATOR_WARMUP"}
+    if adx15[-1]<D(18):
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_BELOW_18"}
+    tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv[i]
+    if tod_rvol is None or tod_rvol<=0:
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"TIME_OF_DAY_RVOL_UNAVAILABLE"}
+    session_rows=list(session_candles) if session_candles is not None else list(candles_5m)
+    if not session_rows:
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_CURRENT_SESSION_CANDLES"}
+    try:
+        session_dates={epoch_ist_date(x["timestamp"]) for x in session_rows}
+        stamps=[normalize_epoch_seconds(x["timestamp"]) for x in session_rows]
+    except (KeyError,ValueError,TypeError):
+        return {"symbol":symbol,"status":"REJECTED","reason":"INVALID_SESSION_CANDLE_TIMESTAMP"}
+    if len(session_dates)!=1:
+        return {"symbol":symbol,"status":"REJECTED","reason":"CROSS_SESSION_SETUP_WINDOW"}
+    if stamps!=sorted(stamps) or len(set(stamps))!=len(stamps):
+        return {"symbol":symbol,"status":"REJECTED","reason":"OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES"}
+    if any(b-a!=300 for a,b in zip(stamps,stamps[1:])):
+        return {"symbol":symbol,"status":"REJECTED","reason":"GAP_IN_SESSION_SETUP_CANDLES"}
+    if len(session_rows)<5:
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"INSUFFICIENT_SAME_SESSION_SETUP_BARS"}
+    c=session_rows[-1];prev=session_rows[-2]
+    diagnostics = {
+        "windows_tested": 0, "directional_impulses": 0,
+        "pullbacks_in_range": 0, "directional_trigger_bars": 0,
+        "valid_triggers": 0, "score_passes": 0, "runway_passes": 0,
+        "stop_distance_failures": 0, "runway_failures": 0,
+        "level_validation_failures": 0,
+        "latest_5m_timestamp": c.get("timestamp"),
+        "session_bars": len(session_rows),
+    }
+    results=[]
+    for impulse_len,pull_len,impulse,pull in disjoint_impulse_pullback_windows(session_rows):
+        diagnostics["windows_tested"] += 1
+        imp_high=max(dec(x["high"]) for x in impulse)
+        imp_low=min(dec(x["low"]) for x in impulse)
+        imp_open=dec(impulse[0]["open"])
+        imp_close=dec(impulse[-1]["close"])
+        bullish=imp_close>imp_open
+        bearish=imp_close<imp_open
+        sides=[]
+        if bullish or bearish:
+            diagnostics["directional_impulses"] += 1
+        if bullish:
+            retrace=pullback_retracement("LONG",imp_high,imp_low,pull)
+            if retrace is not None and D(".25")<=retrace<=D(".60"):
+                diagnostics["pullbacks_in_range"] += 1
+                if dec(c["close"])>dec(c["open"]):
+                    diagnostics["directional_trigger_bars"] += 1
+                    sides.append(("LONG",retrace))
+        if bearish:
+            retrace=pullback_retracement("SHORT",imp_high,imp_low,pull)
+            if retrace is not None and D(".25")<=retrace<=D(".60"):
+                diagnostics["pullbacks_in_range"] += 1
+                if dec(c["close"])<dec(c["open"]):
+                    diagnostics["directional_trigger_bars"] += 1
+                    sides.append(("SHORT",retrace))
+        for side,retrace in sides:
+            if not trigger_ok(side,c,prev,a14[i],vw[i]):continue
+            diagnostics["valid_triggers"] += 1
+            adx_score=adx_momentum_score(adx15[-1])
+            dual_rs_score=dec(relative_strength)
+            rvol_score=min(D(100),tod_rvol/D("1.3")*100)
+            pull_score=max(D(0),100-abs(retrace-D(".425"))*400)
+            candle_score=candle_conviction_spread_score(side,c,spread_pct)
+            score=score_signal({"adx_momentum":adx_score,
+                "dual_relative_strength":dual_rs_score,"time_of_day_rvol":rvol_score,
+                "golden_retracement":pull_score,"candle_conviction_spread":candle_score})
+            if score<D(minimum_score):continue
+            diagnostics["score_passes"] += 1
+            pb={"low":min(dec(x["low"]) for x in pull),
+                "high":max(dec(x["high"]) for x in pull)}
+            entry=dec(c["close"])
+            travelled=directional_session_travel(side,entry,day_open) if day_open is not None else dec(day_range)
+            levels,level_failure=stop_and_runway_diagnostic(
+                side,entry,pb,a14[i],tick_size,obstacles,adr_abs,travelled)
+            if not levels:
+                if level_failure and level_failure.startswith("STOP_DISTANCE_"):
+                    diagnostics["stop_distance_failures"] += 1
+                elif level_failure in {"MINIMUM_2R_RUNWAY_NOT_AVAILABLE","RUNWAY_OBSTACLE_UNAVAILABLE"}:
+                    diagnostics["runway_failures"] += 1
+                else:
+                    diagnostics["level_validation_failures"] += 1
+                continue
+            diagnostics["runway_passes"] += 1
+            module_scores={"adx_momentum":str(adx_score),
+                "dual_relative_strength":str(dual_rs_score),"time_of_day_rvol":str(rvol_score),
+                "golden_retracement":str(pull_score),"candle_conviction_spread":str(candle_score)}
+            results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),
+                "time_of_day_rvol":str(tod_rvol),"trigger_bar_volume":str(dec(c.get("volume",0))),
+                "trigger_bar_timestamp":c.get("timestamp"),"module_scores":module_scores,
+                "setup_window":{"impulse_bars":impulse_len,"pullback_bars":pull_len},
+                "context_scores":{"liquidity":str(dec(liquidity))},
+                "entry_reference":str(entry),"stop_loss":str(levels["stop"]),
+                "target_price":str(round_target_to_tick(
+                    entry+(levels["one_r"]*levels["r_available"]
+                    if side=="LONG" else -levels["one_r"]*levels["r_available"]),
+                    tick_size,side)),
+                "one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),
+                "indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),
+                    "rvol":str(tod_rvol),"rvol_per_bar":str(rv[i]),
+                    "adx15":str(adx15[-1])},
+                "risk_checks":{"minimum_score":str(dec(minimum_score)),
+                    "minimum_runway_r":2.0,"trigger_valid":True}})
+    results.sort(key=lambda x:(-D(x["score"]),-D(x["runway_r"]),
+        x["setup_window"]["pullback_bars"],x["setup_window"]["impulse_bars"]))
+
+    if results:
+        results[0]["setup_diagnostics"] = diagnostics
+        return results[0]
+    return {"symbol":symbol,"status":"NO_SIGNAL","reason":setup_no_signal_reason(diagnostics),
+        "setup_diagnostics":diagnostics}

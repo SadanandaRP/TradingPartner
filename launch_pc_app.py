@@ -1,0 +1,85 @@
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env")
+
+BASE_URL = "http://127.0.0.1:8501"
+HEALTH_URL = BASE_URL + "/healthz"
+DASHBOARD_URL = BASE_URL + "/"
+FYERS_LOGIN_URL = BASE_URL + "/api/fyers/login"
+
+
+def wait_for_server(process, timeout_seconds=30):
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("TradingPartner server exited before startup completed.")
+        try:
+            with urllib.request.urlopen(HEALTH_URL, timeout=1) as response:
+                if response.status == 200:
+                    return True
+        except (OSError, urllib.error.URLError):
+            time.sleep(0.25)
+    raise TimeoutError("TradingPartner did not become healthy within 30 seconds.")
+
+
+def main():
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "app:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "8501",
+            # Do not let idle dashboard/API connections hold Ctrl+C shutdown
+            # open indefinitely. Active requests get at most five seconds.
+            "--timeout-graceful-shutdown",
+            "5",
+            "--timeout-keep-alive",
+            "2",
+        ],
+        cwd=ROOT,
+    )
+    try:
+        wait_for_server(process)
+        credentials_present = bool(
+            os.getenv("FYERS_APP_ID", "").strip()
+            and os.getenv("FYERS_APP_SECRET", "").strip()
+        )
+        # Start the existing OAuth flow automatically. FYERS still requires
+        # the account holder to authenticate/approve in the browser; the app
+        # never stores credentials in the browser or places broker orders.
+        target = FYERS_LOGIN_URL if credentials_present else DASHBOARD_URL
+        webbrowser.open(target)
+        process.wait()
+    except KeyboardInterrupt:
+        # Ctrl+C is delivered to console child processes as well. Let Uvicorn
+        # handle it and run FastAPI shutdown hooks instead of killing it.
+        try:
+            process.wait(timeout=12)
+        except subprocess.TimeoutExpired:
+            print("Graceful shutdown timed out; forcing server termination.")
+            process.kill()
+            process.wait(timeout=3)
+    except Exception:
+        if process.poll() is None:
+            # Startup failures are exceptional; do not leave a child server behind.
+            process.kill()
+            process.wait(timeout=3)
+        raise
+
+
+if __name__ == "__main__":
+    main()

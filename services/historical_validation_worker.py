@@ -1,0 +1,381 @@
+"""Quota-paced, research-only historical strategy validation worker."""
+import threading
+import time
+from decimal import Decimal
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+from services.market_data import WATCHLIST, MarketDataUnavailable
+from services.fyers_history import fetch_history, history_diagnostics
+from services.scanner import load_instrument_tick_sizes
+from services.historical_validation import (
+    generate_point_in_time_signals, regime_breakdown, parameter_sensitivity,
+    compare_paper_to_backtest, filter_nse_session_candles,
+)
+from services.backtest import simulate_trades
+from services.paper_risk_config import historical_simulation_kwargs
+from services.strategy_diagnostics import run_strategy_diagnostics
+from services.paper_broker import positions
+from core.time_utils import candle_is_complete
+from services.exchange_calendar import load_nse_holidays
+
+IST = ZoneInfo("Asia/Kolkata")
+_LOCK = threading.RLock()
+_THREAD = None
+_STATE = {
+    "status": "IDLE", "progress": 0, "stage": "NOT_STARTED",
+    "started_at": None, "completed_at": None, "symbols_loaded": 0,
+    "symbols_expected": len(WATCHLIST), "last_error": None,
+    "result": None, "entry_authorized": False, "live_orders_enabled": False,
+}
+
+
+def snapshot():
+    with _LOCK:
+        return dict(_STATE)
+
+
+def _update(**values):
+    with _LOCK:
+        _STATE.update(values)
+        _STATE["heartbeat_at"] = datetime.now(timezone.utc).isoformat()
+
+
+def _run():
+    _update(status="RUNNING", stage="STARTING", progress=1,
+            detail="Preparing verified FYERS history and instrument metadata")
+    try:
+        now = datetime.now(timezone.utc)
+        local_date = now.astimezone(IST).date()
+        master = load_instrument_tick_sizes()
+        if not master.get("valid"):
+            raise RuntimeError("VERIFIED_FYERS_INSTRUMENT_MASTER_UNAVAILABLE")
+        calendar = load_nse_holidays()
+        if not calendar.get("available"):
+            raise RuntimeError(str(calendar.get("reason") or "VERIFIED_NSE_HOLIDAY_CALENDAR_UNAVAILABLE"))
+        nse_holidays = calendar["holidays"]
+        symbols = list(WATCHLIST)
+        daily_by_symbol, candles_by_symbol = {}, {}
+        history_failures = {"daily": {}, "intraday_5m": {}}
+        history_integrity = {"daily": {}, "intraday_5m": {}}
+        expected = len(symbols) + len(symbols) + 1
+        completed_requests = 0
+        # Each call can wait for a shared FYERS REST slot. This job deliberately
+        # yields to the live scanner and never bypasses the shared quota limiter.
+        # A bad provider series quarantines that symbol only; it never gets
+        # repaired, rounded, or filled with synthetic candles.
+        for symbol in symbols:
+            _update(stage="DAILY_HISTORY", progress=int(completed_requests / expected * 70),
+                    detail=f"Loading completed daily history for {symbol}")
+            try:
+                rows = fetch_history(symbol, "D", 35, use_cache=True, budget_wait_seconds=65)
+                history_integrity["daily"][symbol] = history_diagnostics(symbol, "D", 35)
+                daily_by_symbol[symbol] = [
+                    x for x in rows if datetime.fromtimestamp(
+                        int(x["timestamp"]), timezone.utc
+                    ).astimezone(IST).date() < local_date
+                ]
+            except MarketDataUnavailable as exc:
+                history_failures["daily"][symbol] = str(exc)[:240]
+                daily_by_symbol[symbol] = []
+            completed_requests += 1
+        for symbol in symbols:
+            _update(stage="INTRADAY_HISTORY", progress=int(completed_requests / expected * 70),
+                    detail=f"Loading historical 5-minute candles for {symbol}")
+            try:
+                # Reuse validated same-day disk/memory history cache. Forcing a REST
+                # download bypassed both caches and queued 26 needless requests
+                # behind the shared FYERS quota limiter.
+                rows = fetch_history(symbol, "5", 20, use_cache=True, budget_wait_seconds=65)
+                history_integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", 20)
+                candles_by_symbol[symbol] = [
+                    x for x in rows if candle_is_complete(x["timestamp"], 300, now=now)
+                ]
+            except MarketDataUnavailable as exc:
+                history_failures["intraday_5m"][symbol] = str(exc)[:240]
+                candles_by_symbol[symbol] = []
+            completed_requests += 1
+            _update(symbols_loaded=sum(bool(value) for value in candles_by_symbol.values()))
+        candles_by_symbol, candle_session_diagnostics = filter_nse_session_candles(
+            {symbol: rows for symbol, rows in candles_by_symbol.items() if rows}, nse_holidays
+        )
+        valid_intraday_symbols = len(candles_by_symbol)
+        if valid_intraday_symbols == 0:
+            raise RuntimeError("NO_VALID_INTRADAY_HISTORY_FOR_REPLAY: " + str(history_failures["intraday_5m"])[:500])
+        _update(stage="INDEX_CONTEXT", progress=72,
+                detail=("Loading completed NIFTY daily context · excluded "
+                        f"{candle_session_diagnostics['excluded_non_session_candles']} "
+                        "non-session intraday candles"))
+        index_daily_raw = fetch_history("NSE:NIFTY50-INDEX", "D", 35,
+                                        use_cache=True, budget_wait_seconds=65)
+        index_daily = [x for x in index_daily_raw if datetime.fromtimestamp(
+            int(x["timestamp"]), timezone.utc
+        ).astimezone(IST).date() < local_date]
+        _update(stage="POINT_IN_TIME_REPLAY", progress=78,
+                detail="Replaying each completed 5-minute candle using prefix-only inputs")
+        def replay_progress(info):
+            done = int(info.get("symbols_completed", 0))
+            total = max(1, int(info.get("symbols_total", len(symbols))))
+            progress = 78 + int(min(1.0, done / total) * 7)
+            detail = info.get("detail") or "Replaying completed 5-minute candles"
+            if info.get("symbol_bars_evaluated") is not None:
+                detail += f" · total evaluated {info.get('bars_evaluated', 0)}"
+            _update(stage="POINT_IN_TIME_REPLAY", progress=progress, detail=detail,
+                    replay_symbol=info.get("symbol"), replay_symbols_completed=done,
+                    replay_symbols_total=total, replay_bars_evaluated=info.get("bars_evaluated", 0))
+
+        # One score-70 pass supplies the baseline (75) and sensitivity (70/75/80).
+        # This avoids repeating the expensive prefix replay four times.
+        replay_at_70 = generate_point_in_time_signals(
+            candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
+            minimum_score=70, progress_callback=replay_progress
+        )
+        baseline_signals = [
+            row for row in replay_at_70["signals"]
+            if Decimal(str(row.get("score", 0))) >= Decimal("75")
+        ]
+        replay = {
+            **replay_at_70,
+            "signals": baseline_signals,
+            "diagnostics": {**replay_at_70["diagnostics"], "signals": len(baseline_signals),
+                            "sensitivity_replay_passes": 1},
+        }
+        _update(stage="TRADE_SIMULATION", progress=86,
+                detail="Simulating next-bar entries, costs, stop/target and EOD exits")
+        backtest = simulate_trades(
+            candles_by_symbol, replay["signals"], **historical_simulation_kwargs(),
+            fixed_cost="0", slippage_per_share="0",
+        )
+        regime = regime_breakdown(backtest.get("trades", []))
+        strategy_diagnostics = run_strategy_diagnostics(
+            candles_by_symbol, baseline_signals, baseline_result=backtest
+        )
+        _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=93,
+                detail="Running score-threshold sensitivity and paper-ledger comparison")
+        def sensitivity_progress(info):
+            threshold_index = int(info.get("threshold_index", 1))
+            progress = 93 + int(min(1.0, max(0.0, (threshold_index - 1) / 3)) * 5)
+            _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=progress,
+                    detail=info.get("detail") or "Calculating score-threshold sensitivity",
+                    sensitivity_threshold=info.get("threshold"),
+                    sensitivity_threshold_index=threshold_index,
+                    sensitivity_symbols_completed=info.get("symbols_completed", 0),
+                    sensitivity_symbols_total=info.get("symbols_total", len(symbols)))
+
+        sensitivity = parameter_sensitivity(
+            candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
+            progress_callback=sensitivity_progress, replay_at_70=replay_at_70
+        )
+        # Reconcile each replay entry against contemporaneous scanner-cycle journal evidence.
+        # Absence of a detailed cycle/outcome is reported as unknown, never as NO_SIGNAL.
+        from core.database import connect
+        import json
+        trades_for_reconciliation = backtest.get("trades", [])
+        scanner_events = []
+        with connect() as db:
+            journal_rows = db.execute(
+                "SELECT event_type, payload, created_at FROM journal "
+                "WHERE event_type IN ('STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION') "
+                "ORDER BY seq"
+            ).fetchall()
+        for journal_row in journal_rows:
+            try:
+                payload = json.loads(journal_row["payload"])
+            except (TypeError, ValueError):
+                continue
+            scanner_events.append({"event_type": journal_row["event_type"],
+                                   "created_at": journal_row["created_at"], **payload})
+        reconciliation = []
+        for trade in trades_for_reconciliation:
+            symbol = str(trade.get("symbol") or "").upper()
+            side = str(trade.get("side") or "").upper()
+            signal_ts = int(trade.get("signal_timestamp") or 0)
+            candidates = []
+            for event in scanner_events:
+                if event.get("event_type") == "STRATEGY_SCAN_CYCLE":
+                    for outcome in event.get("outcomes") or []:
+                        if str(outcome.get("symbol") or "").upper() == symbol:
+                            candidates.append({**outcome, "scan_started_at": event.get("scan_started_at"),
+                                               "scan_completed_at": event.get("scan_completed_at"),
+                                               "event_type": event.get("event_type")})
+                elif str(event.get("symbol") or "").upper() == symbol:
+                    candidates.append({**event, "event_type": event.get("event_type")})
+            def observed_timestamps(row):
+                values = []
+                for key in ("trigger_bar_timestamp", "scan_observed_bar_timestamp"):
+                    try:
+                        value = int(row.get(key) or 0)
+                    except (TypeError, ValueError, OverflowError):
+                        value = 0
+                    if value > 0 and value not in values:
+                        values.append(value)
+                return values
+            exact = [row for row in candidates
+                     if signal_ts in observed_timestamps(row)
+                     and (not row.get("side") or str(row.get("side")).upper() == side)]
+            nearby = [row for row in candidates
+                      if any(abs(stamp - signal_ts) <= 900 for stamp in observed_timestamps(row))]
+            if exact:
+                evidence = exact[-1]
+                status = "EXACT_TRIGGER_RECORDED"
+                reason = evidence.get("reason") or evidence.get("status") or "SCANNER_RECORDED_TRIGGER"
+            elif nearby:
+                evidence = min(nearby, key=lambda row: abs(int(row.get("trigger_bar_timestamp") or 0)-signal_ts))
+                status = "NEARBY_SCAN_NO_EXACT_TRIGGER"
+                reason = evidence.get("reason") or evidence.get("status") or "DIFFERENT_TRIGGER_TIMESTAMP"
+            elif candidates:
+                evidence = candidates[-1]
+                status = "SYMBOL_SCANNED_NO_MATCHING_TRIGGER"
+                reason = evidence.get("reason") or evidence.get("status") or "NO_MATCHING_TRIGGER_RECORDED"
+            else:
+                evidence = None
+                status = "NO_RECORDED_SCANNER_EVIDENCE"
+                reason = "NO_DETAILED_SYMBOL_DECISION_IN_JOURNAL"
+            reconciliation.append({
+                "symbol": symbol, "side": side, "signal_timestamp": signal_ts,
+                "entry_timestamp": trade.get("entry_timestamp"),
+                "exit_timestamp": trade.get("exit_timestamp"),
+                "trade_result": trade.get("exit_reason"), "net_pnl": trade.get("net_pnl"),
+                "scanner_status": status, "scanner_reason": reason,
+                "scanner_evidence": evidence,
+                "entry_authorized": False, "live_orders_enabled": False,
+            })
+        scanner_reconciliation = {
+            "status": "COMPLETE" if reconciliation else "NO_CLOSED_TRADES",
+            "trades_checked": len(reconciliation),
+            "exact_trigger_matches": sum(x["scanner_status"] == "EXACT_TRIGGER_RECORDED" for x in reconciliation),
+            "nearby_scan_matches": sum(x["scanner_status"] == "NEARBY_SCAN_NO_EXACT_TRIGGER" for x in reconciliation),
+            "without_recorded_evidence": sum(x["scanner_status"] == "NO_RECORDED_SCANNER_EVIDENCE" for x in reconciliation),
+            "trades": reconciliation,
+            "warning": "Scanner journal evidence is observational. Missing historical records are UNKNOWN, not proof the scanner failed. Development versions and configuration may differ from the replay.",
+        }
+        paper_compare = compare_paper_to_backtest(positions(), backtest.get("trades", []))
+        result = {
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "universe": symbols,
+            "intraday_session_filter": candle_session_diagnostics,
+            "history_coverage": {
+                "symbols_expected": len(symbols),
+                "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
+                "intraday_5m_symbols_loaded": valid_intraday_symbols,
+                "daily_failures": history_failures["daily"],
+                "intraday_5m_failures": history_failures["intraday_5m"],
+                "integrity_diagnostics": history_integrity,
+                "duplicate_rows_collapsed": sum(
+                    int(item.get("duplicate_rows_collapsed") or 0)
+                    for group in history_integrity.values() for item in group.values()
+                ),
+                "duplicate_diagnostics_complete": all(
+                    item.get("duplicate_rows_collapsed") is not None
+                    for group in history_integrity.values() for item in group.values()
+                ),
+                "status": "COMPLETE" if not history_failures["daily"] and not history_failures["intraday_5m"] else "PARTIAL",
+            },
+            "point_in_time_replay": replay,
+            "backtest": backtest,
+            "risk_configuration": historical_simulation_kwargs(),
+            "strategy_diagnostics": strategy_diagnostics,
+            "regime_breakdown": regime,
+            "parameter_sensitivity": sensitivity,
+            "paper_comparison": paper_compare,
+            "scanner_reconciliation": scanner_reconciliation,
+            "walk_forward": {
+                "status": "INSUFFICIENT_SAMPLE",
+                "trades_available": len(backtest.get("trades", [])),
+                "minimum_required": 150,
+                "reason": "Three chronological development folds plus a locked 20% holdout require at least 150 closed replay trades.",
+            },
+            "entry_authorized": False, "live_orders_enabled": False,
+            "research_warning": (
+                "This is a research approximation, not a reproduction of live eligibility. "
+                "Historical spread/depth, intraday breadth, VIX, production regime hysteresis, "
+                "and historical portfolio observations are not reconstructed. Historical fill slippage "
+                "is set to ₹0/share because historical bid/ask data is unavailable, so fills may be optimistic. "
+                "No live or paper orders are created by this workflow."
+            ),
+        }
+        trades = backtest.get("trades", [])
+        from services.validation import validate_outcomes
+        r_multiples = [
+            str(Decimal(str(x.get("net_pnl", 0))) / max(Decimal(str(x.get("estimated_stop_risk", 1))), Decimal("0.000000001")))
+            for x in trades if float(x.get("estimated_stop_risk", 0)) > 0
+        ]
+        result["outcome_validation"] = (
+            validate_outcomes(r_multiples, bootstrap_samples=1000)
+            if len(r_multiples) >= 30 else {
+                "status": "INSUFFICIENT_SAMPLE", "trades": len(r_multiples),
+                "minimum_required": 30,
+            }
+        )
+        if len(trades) >= 150:
+            from services.walk_forward import chronological_validation
+            wf_rows = [{
+                "timestamp": x.get("exit_timestamp"),
+                "r_multiple": str(
+                    Decimal(str(x.get("net_pnl", 0))) /
+                    max(Decimal(str(x.get("estimated_stop_risk", 1))), Decimal("0.000000001"))
+                ),
+            } for x in trades]
+            result["walk_forward"] = chronological_validation(
+                wf_rows, folds=3, holdout_fraction=".20", embargo_trades=5
+            )
+        from core.journal import append_event
+        journal = append_event("HISTORICAL_VALIDATION_COMPLETED", {
+            "created_at": result["created_at"],
+            "signals": len(replay["signals"]),
+            "closed_trades": backtest.get("closed_trades", 0),
+            "entry_authorized": False, "live_orders_enabled": False,
+            "method": replay["method"],
+        })
+        result["journal_persisted"] = bool(journal.get("event_id"))
+        # Keep the status API compact: raw candle arrays, full equity curves and
+        # the complete trade ledger are not needed by the dashboard renderer.
+        result["point_in_time_replay"] = {
+            "method": replay.get("method"),
+            "diagnostics": replay.get("diagnostics", {}),
+            "limitations": replay.get("limitations", []),
+            "signal_count": len(replay.get("signals", [])),
+            "signal_samples": replay.get("signals", [])[:50],
+            "entry_authorized": False, "live_orders_enabled": False,
+        }
+        result["backtest"] = {
+            key: value for key, value in backtest.items()
+            if key not in {"trades", "equity_curve"}
+        }
+        coverage_partial = bool(history_failures["daily"] or history_failures["intraday_5m"])
+        result["research_warning"] += (
+            " HISTORY COVERAGE IS PARTIAL: one or more FYERS symbol series failed validation or retrieval; "
+            "those symbols were excluded rather than repaired. Review history_coverage before interpreting metrics."
+            if coverage_partial else ""
+        )
+        _update(status="PARTIAL" if coverage_partial else "COMPLETE", progress=100,
+                stage="PARTIAL" if coverage_partial else "COMPLETE",
+                completed_at=datetime.now(timezone.utc).isoformat(),
+                detail=("Historical validation completed with quarantined symbol history failures"
+                        if coverage_partial else "Historical validation completed"),
+                result=result, last_error=None)
+    except Exception as exc:
+        _update(status="ERROR", stage="ERROR", completed_at=datetime.now(timezone.utc).isoformat(),
+                last_error=f"{type(exc).__name__}: {str(exc)[:240]}",
+                detail="Historical validation stopped; no execution was attempted.")
+
+
+def _start_now():
+    """Start only when the deferred-research scheduler has granted the safe window."""
+    global _THREAD
+    with _LOCK:
+        if _STATE["status"] in {"QUEUED", "RUNNING"}:
+            return {"status": _STATE["status"], "message": "Historical validation is already active."}
+        _STATE.update(status="QUEUED", progress=0, stage="QUEUED",
+                      started_at=datetime.now(timezone.utc).isoformat(),
+                      completed_at=None, symbols_loaded=0, last_error=None,
+                      result=None, entry_authorized=False, live_orders_enabled=False)
+        _THREAD = threading.Thread(target=_run, name="HistoricalValidation", daemon=True)
+        _THREAD.start()
+        return {"status": "QUEUED", "message": "Historical validation started in the post-market research window."}
+
+
+def start():
+    """Queue historical validation; it never consumes live-session resources."""
+    from services.deferred_research_scheduler import request
+    return request("historical_validation")

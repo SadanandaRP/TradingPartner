@@ -1,0 +1,184 @@
+from decimal import Decimal
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from services.strategy_engine import ema,atr,rsi,vwap,relative_volume,score_signal,size_position,target_stop_r,evaluate_setup
+
+def bars(n=60):
+    base=int(datetime(2026,12,7,9,15,tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    return [{"timestamp":base+i*300,"open":str(100+i*.1),"high":str(101+i*.1),"low":str(99+i*.1),"close":str(100.5+i*.1),"volume":"1000"} for i in range(n)]
+
+def test_indicators_are_computed_from_supplied_bars():
+    c=bars()
+    assert ema([Decimal("1"),Decimal("2"),Decimal("3")],2)[1] == Decimal("1.5")
+    assert atr(c,14)[-1] is not None
+    assert rsi([Decimal(str(100+i)) for i in range(20)],14)[-1] == Decimal("100")
+    assert vwap(c)[-1] is not None
+    assert relative_volume(c,20)[-1] == Decimal("1")
+
+def test_score_and_risk_sizing():
+    parts={"adx_momentum":100,"dual_relative_strength":100,"time_of_day_rvol":100,"golden_retracement":100,"candle_conviction_spread":100}
+    assert score_signal(parts)==Decimal("100")
+    s=size_position("5000","100","99",risk_pct=".5")
+    assert s["quantity"]==25 and Decimal(s["estimated_stop_risk"])==Decimal("25")
+
+def test_profit_lock_ladder():
+    assert target_stop_r("1.55","100","1","LONG")["locked_r"]==0
+    assert target_stop_r("2","100","1","LONG")["locked_r"]==Decimal("1.80")
+    assert target_stop_r("2.5","100","1","SHORT")["locked_r"]==Decimal("2.15")
+    uncapped = target_stop_r("12","100","1","LONG")
+    assert uncapped["peak_r"] == Decimal("12")
+    assert uncapped["lock_peak_r"] == Decimal("12")
+    assert uncapped["locked_r"] == Decimal("11.55")
+    capped = target_stop_r("12","100","1","LONG",peak_cap_r="10")
+    assert capped["peak_r"] == Decimal("12")
+    assert capped["lock_peak_r"] == Decimal("10")
+    assert capped["locked_r"] == Decimal("9.55")
+    further = target_stop_r("25","100","1","LONG",peak_cap_r="10")
+    assert further["peak_r"] == Decimal("25")
+    assert further["lock_peak_r"] == Decimal("10")
+    assert further["locked_r"] == Decimal("9.55")
+
+def test_insufficient_bars_fail_closed():
+    assert evaluate_setup("TEST",bars(20),bars(20),tick_size=".05",obstacles=["110"],adr_abs="10",day_range="1")["status"]=="REJECTED"
+
+
+def test_strategy_runway_requires_two_full_risk_units():
+    from services.strategy_engine import stop_and_runway
+    accepted=stop_and_runway("LONG","100",{"low":"99","high":"100"}, "1","0.05",
+        ["105"],"10","0")
+    assert accepted is not None and accepted["r_available"] >= Decimal("2")
+    rejected=stop_and_runway("LONG","100",{"low":"99","high":"100"}, "1","0.05",
+        ["101.5"],"10","0")
+    assert rejected is None
+
+def test_cost_inclusive_sizing_and_non_finite_values_fail_closed():
+    from services.strategy_engine import dec
+    import pytest
+    sized=size_position("5000","100","99",risk_pct=".5",fee_rate=".0005",fixed_cost="40")
+    assert sized["quantity"]==0
+    assert sized["reason"]=="FIXED_COST_EXCEEDS_RISK_BUDGET"
+    with pytest.raises(ValueError,match="finite"):
+        dec("NaN")
+    with pytest.raises(ValueError,match="LONG or SHORT"):
+        target_stop_r("2","100","1","SIDEWAYS")
+
+def test_directional_session_travel_uses_side_and_session_open():
+    from services.strategy_engine import directional_session_travel
+    assert directional_session_travel("LONG","102","100")==Decimal("2")
+    assert directional_session_travel("SHORT","98","100")==Decimal("2")
+    assert directional_session_travel("LONG","98","100")==Decimal("0")
+    assert directional_session_travel("SHORT","102","100")==Decimal("0")
+
+
+def test_stop_runway_rejects_when_next_or_previous_fifty_rupee_level_is_too_close():
+    from services.strategy_engine import stop_and_runway
+    long_result=stop_and_runway("LONG","149",{"low":"148.5","high":"149"},
+        "1","0.05",["200"],"100","0")
+    short_result=stop_and_runway("SHORT","151",{"low":"151","high":"152.5"},
+        "1","0.05",["100"],"100","0")
+    assert long_result is None
+    assert short_result is None
+
+
+def test_impulse_pullback_windows_cover_all_disjoint_allowed_lengths():
+    from services.strategy_engine import disjoint_impulse_pullback_windows
+    rows=[{"i":i} for i in range(10)]
+    windows=list(disjoint_impulse_pullback_windows(rows))
+    assert {(k,m) for k,m,_,_ in windows}=={
+        (k,m) for k in range(3,6) for m in range(1,5) if k+m+1<=len(rows)}
+    for k,m,impulse,pullback in windows:
+        assert len(impulse)==k and len(pullback)==m
+        assert impulse[-1]["i"]+1==pullback[0]["i"]
+        assert pullback[-1]["i"]==rows[-2]["i"]
+
+def test_retracement_uses_deepest_pullback_extreme():
+    from services.strategy_engine import pullback_retracement
+    pull=[{"low":"96","high":"99"},{"low":"90","high":"100"}]
+    assert pullback_retracement("LONG","110","90",pull)==Decimal("1")
+    short=[{"low":"101","high":"104"},{"low":"100","high":"108"}]
+    assert pullback_retracement("SHORT","110","90",short)==Decimal(".9")
+
+
+def test_v219_score_weights_match_five_specified_components():
+    assert score_signal({"adx_momentum":100,"dual_relative_strength":0,
+        "time_of_day_rvol":0,"golden_retracement":0,"candle_conviction_spread":0})==25
+    assert score_signal({"adx_momentum":0,"dual_relative_strength":100,
+        "time_of_day_rvol":0,"golden_retracement":0,"candle_conviction_spread":0})==25
+    assert score_signal({"adx_momentum":0,"dual_relative_strength":0,
+        "time_of_day_rvol":100,"golden_retracement":0,"candle_conviction_spread":0})==20
+
+def test_candle_conviction_spread_score_is_bounded_and_directional():
+    from services.strategy_engine import candle_conviction_spread_score
+    long_score=candle_conviction_spread_score("LONG",
+        {"open":"100","high":"102","low":"99","close":"101.8"},"0.02")
+    short_score=candle_conviction_spread_score("SHORT",
+        {"open":"102","high":"103","low":"100","close":"100.2"},"0.02")
+    assert 0<=long_score<=100 and 0<=short_score<=100
+    assert long_score>50 and short_score>50
+
+def test_targets_are_rounded_conservatively_to_instrument_tick():
+    from services.strategy_engine import round_target_to_tick
+    assert round_target_to_tick("101.03",".05","LONG")==Decimal("101.00")
+    assert round_target_to_tick("98.97",".05","SHORT")==Decimal("99.00")
+
+
+def test_aggregate_15m_uses_only_three_real_contiguous_five_minute_bars():
+    from services.strategy_engine import aggregate_15m
+    base = int(datetime(2026, 12, 7, 9, 15, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    rows = [
+        {"timestamp": base + i * 300, "open": str(100+i), "high": str(102+i),
+         "low": str(99+i), "close": str(101+i), "volume": "100"}
+        for i in range(6)
+    ]
+    aggregated = aggregate_15m(rows)
+    assert len(aggregated) == 2
+    assert aggregated[0]["timestamp"] == base
+    assert aggregated[0]["open"] == rows[0]["open"]
+    assert aggregated[0]["close"] == rows[2]["close"]
+    assert aggregated[0]["high"] == max(Decimal(x["high"]) for x in rows[:3])
+    assert aggregated[0]["low"] == min(Decimal(x["low"]) for x in rows[:3])
+    assert aggregated[0]["volume"] == sum(Decimal(x["volume"]) for x in rows[:3])
+    assert aggregate_15m(rows[:2]) == []
+
+
+def test_no_signal_returns_setup_stage_diagnostics():
+    candles = bars(60)
+    session = bars(10)
+    result = evaluate_setup("TEST", candles, candles, tick_size=".05",
+        obstacles=["120"], adr_abs="10", day_range="1",
+        session_candles=session, time_of_day_rvol="1.5")
+    assert result["status"] == "NO_SIGNAL"
+    diagnostic = result["setup_diagnostics"]
+    assert diagnostic["windows_tested"] > 0
+    assert diagnostic["directional_impulses"] > 0
+    assert diagnostic["session_bars"] == 10
+
+
+
+def test_stop_and_runway_diagnostics_distinguish_stop_distance_from_2r_runway():
+    from services.strategy_engine import stop_and_runway_diagnostic, setup_no_signal_reason
+
+    stop_levels, stop_reason = stop_and_runway_diagnostic(
+        "LONG", "100", {"low": "98.9", "high": "100"}, "1", ".05",
+        ["110"], "10", "0")
+    assert stop_levels is None
+    assert stop_reason == "STOP_DISTANCE_OUT_OF_RANGE"
+
+    runway_levels, runway_reason = stop_and_runway_diagnostic(
+        "LONG", "100", {"low": "99", "high": "100"}, "1", ".05",
+        ["101.5"], "10", "0")
+    assert runway_levels is None
+    assert runway_reason == "MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+
+    assert setup_no_signal_reason({
+        "valid_triggers": 7, "score_passes": 7,
+        "stop_distance_failures": 0, "runway_failures": 7,
+        "level_validation_failures": 0}) == "MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+    assert setup_no_signal_reason({
+        "valid_triggers": 7, "score_passes": 7,
+        "stop_distance_failures": 7, "runway_failures": 0,
+        "level_validation_failures": 0}) == "STOP_DISTANCE_OUT_OF_RANGE"
+    assert setup_no_signal_reason({
+        "valid_triggers": 0, "score_passes": 0,
+        "stop_distance_failures": 0, "runway_failures": 0,
+        "level_validation_failures": 0}) == "NO_VALID_IMPULSE_PULLBACK_TRIGGER"

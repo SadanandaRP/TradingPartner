@@ -1,0 +1,374 @@
+"""Deterministic OHLC replay of supplied point-in-time signals (5-minute candle timestamps)."""
+from collections import defaultdict
+from decimal import Decimal,ROUND_FLOOR
+from datetime import datetime,timezone,timedelta
+from zoneinfo import ZoneInfo
+from core.time_utils import normalize_epoch_seconds
+from services.strategy_engine import dec,target_stop_r
+from services.paper_risk_config import (get_starting_capital, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_STOP_DISTANCE_PCT)
+from services.trading_costs import calculate_equity_intraday_charges
+from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
+
+IST=ZoneInfo("Asia/Kolkata")
+ENTRY_WINDOWS=((datetime.strptime("09:45","%H:%M").time(),datetime.strptime("11:30","%H:%M").time()),
+               (datetime.strptime("13:30","%H:%M").time(),datetime.strptime("14:45","%H:%M").time()))
+EOD_CUTOFF=datetime.strptime("15:12","%H:%M").time()
+
+def _round_trip_cost(entry, exit_price, qty, side, fixed=Decimal("0"), slippage=Decimal("0")):
+    charge = calculate_equity_intraday_charges(entry_price=entry, exit_price=exit_price, quantity=int(qty), side=side)
+    return Decimal(charge["total_charges"]) + fixed + slippage * Decimal(qty), charge
+
+def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
+                    risk_pct=str(RISK_PER_TRADE_PCT), max_slots=MAX_OPEN_POSITIONS,
+                    max_daily_losses=MAX_DAILY_LOSSES,
+                    daily_loss_limit_pct=str(DAILY_LOSS_LIMIT_PCT),fixed_cost="0",
+                    slippage_per_share="0", entry_windows=None):
+    if starting_equity is None:
+        configured_capital = get_starting_capital()
+        if configured_capital is None:
+            raise RuntimeError("Paper capital is not configured. Set PAPER_STARTING_CAPITAL before running a replay.")
+        starting_equity = str(configured_capital)
+    equity=dec(starting_equity);risk_fraction=dec(risk_pct)/100
+    fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
+    daily_loss_fraction=dec(daily_loss_limit_pct)/100
+    active_entry_windows = ENTRY_WINDOWS if entry_windows is None else tuple(entry_windows)
+    if not active_entry_windows or any(start >= end for start, end in active_entry_windows):
+        raise ValueError("entry_windows must contain valid (start, end) time pairs")
+    if not Decimal(0)<daily_loss_fraction<=Decimal(".05"):
+        raise ValueError("daily_loss_limit_pct must be >0 and <=5%")
+    if equity<=0 or not Decimal(0)<risk_fraction<=Decimal(".01"):
+        raise ValueError("equity must be positive and risk_pct must be >0 and <=1%")
+    if not 1<=max_slots<=4 or max_daily_losses<1:
+        raise ValueError("invalid slot or daily-loss limits")
+    indexes={}
+    timeline_set=set()
+    rejected_signals=[]
+    for symbol,rows in candles_by_symbol.items():
+        indexed={}
+        for candle in rows:
+            try:ts=normalize_epoch_seconds(candle["timestamp"])
+            except (KeyError,TypeError,ValueError) as exc:raise ValueError(f"Invalid candle timestamp for {symbol}") from exc
+            if ts in indexed:raise ValueError(f"Duplicate candle timestamp for {symbol}")
+            local=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST)
+            if ts%300 or local.weekday()>=5 or not (datetime.strptime("09:15","%H:%M").time()<=local.time().replace(tzinfo=None)<=datetime.strptime("15:25","%H:%M").time()):
+                raise ValueError(f"Out-of-session or misaligned 5-minute candle for {symbol}: {ts}")
+            o,h,l,cl=[dec(candle[k]) for k in ("open","high","low","close")]
+            if min(o,h,l,cl)<=0 or h<max(o,cl) or l>min(o,cl) or h<l:
+                raise ValueError(f"Invalid OHLC values for {symbol} at {ts}")
+            indexed[ts]=candle;timeline_set.add(ts)
+        if list(indexed)!=sorted(indexed):
+            raise ValueError(f"Candles must be chronological for {symbol}")
+        indexes[symbol]=indexed
+    rejection_counts=defaultdict(int)
+
+    def reject(signal, reason, **details):
+        row={"symbol":signal.get("symbol"),
+             "signal_timestamp":signal.get("_signal_timestamp", signal.get("timestamp")),
+             "reason":reason}
+        row.update(details)
+        rejected_signals.append(row)
+        rejection_counts[reason]+=1
+
+    by_time=defaultdict(list)
+    for signal in signals:
+        if signal.get("status")!="SIGNAL":continue
+        symbol=signal.get("symbol")
+        try:signal_ts=normalize_epoch_seconds(signal["timestamp"])
+        except (KeyError,TypeError,ValueError) as exc:raise ValueError("Signal timestamp must be a valid epoch seconds or milliseconds value") from exc
+        if symbol not in indexes or signal_ts not in indexes[symbol]:
+            reject(signal,"SIGNAL_TRIGGER_CANDLE_NOT_IN_DATA")
+            continue
+        execution_ts=signal_ts+300
+        if execution_ts not in indexes[symbol]:
+            reject(signal,"NO_NEXT_COMPLETED_5M_BAR_FOR_EXECUTION")
+            continue
+        by_time[execution_ts].append({**signal,"_signal_timestamp":signal_ts})
+    timeline=sorted(timeline_set)
+    open_trades=[];closed=[];unresolved_overnight=[]
+    entered_signals=0
+    daily_losses=defaultdict(int);daily_net=defaultdict(lambda:Decimal(0))
+    daily_start_equity={};traded_symbols=defaultdict(set);equity_curve=[]
+    last_close_by_symbol = {}
+
+    def exit_excursion_metrics(position, net_pnl):
+        return finalize_excursion_metrics(
+            {"mfe_r":position.get("mfe_r","0"),
+             "mae_r":position.get("mae_r","0"),
+             "time_in_r_buckets":position.get("time_in_r_buckets",{})},
+            realised_net_pnl=net_pnl,one_r=position["one_r"],quantity=position["qty"],
+        )
+
+    def unrealized_net_pnl(session_date=None):
+        total = Decimal(0)
+        marked_positions = [(position, last_close_by_symbol.get(position["symbol"]))
+                            for position in open_trades]
+        marked_positions.extend((position, position.get("mark_price"))
+                                for position in unresolved_overnight)
+        for position, mark in marked_positions:
+            if session_date is not None and position["session_date"] != session_date:
+                continue
+            if mark is None:
+                continue
+            entry_price = dec(position["entry"])
+            quantity = int(position["qty"])
+            side = position["side"]
+            gross = (mark - entry_price) * quantity * (1 if side == "LONG" else -1)
+            costs, _ = _round_trip_cost(entry_price, mark, quantity, side, fixed, slippage)
+            total += gross - costs
+        return total
+
+    for ts in timeline:
+        local_dt=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST)
+        bar_end=(datetime.fromtimestamp(ts,timezone.utc)+timedelta(minutes=5)).astimezone(IST)
+        day=bar_end.date().isoformat()
+        daily_start_equity.setdefault(day,equity)
+        for symbol, indexed in indexes.items():
+            candle_at_time = indexed.get(ts)
+            if candle_at_time is not None:
+                last_close_by_symbol[symbol] = dec(candle_at_time["close"])
+        # Do not carry an unresolved position into a later exchange session.
+        for p in list(open_trades):
+            if p["session_date"]<day:
+                unresolved_overnight.append({**p,"mark_price":last_close_by_symbol.get(p["symbol"]),
+                    "reason":"NO_VERIFIED_EOD_EXIT_CANDLE"})
+                open_trades.remove(p)
+        # Existing exits are evaluated before new signals at the same bar close.
+        for p in list(open_trades):
+            c=indexes[p["symbol"]].get(ts)
+            if not c:continue
+            hi,lo=dec(c["high"]),dec(c["low"])
+            entry_for_excursion=dec(p["entry"]);risk_for_excursion=dec(p["one_r"])
+            favorable_extreme=hi if p["side"]=="LONG" else lo
+            adverse_extreme=lo if p["side"]=="LONG" else hi
+            favorable_move=(favorable_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-favorable_extreme)
+            adverse_move=(adverse_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-adverse_extreme)
+            favorable_cost=_round_trip_cost(entry_for_excursion,favorable_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            adverse_cost=_round_trip_cost(entry_for_excursion,adverse_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            p["mfe_r"]=str(max(dec(p.get("mfe_r","0")),max(Decimal(0),(favorable_move-favorable_cost)/risk_for_excursion)))
+            p["mae_r"]=str(min(dec(p.get("mae_r","0")),min(Decimal(0),(adverse_move-adverse_cost)/risk_for_excursion)))
+            close_price=dec(c["close"])
+            close_move=(close_price-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-close_price)
+            close_cost=_round_trip_cost(entry_for_excursion,close_price,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            close_r=(close_move-close_cost)/risk_for_excursion
+            buckets=p.setdefault("time_in_r_buckets",{})
+            bucket=bucket_for_r(close_r)
+            buckets[bucket]=round(float(buckets.get(bucket,0.0))+300.0,3)
+            stop=dec(p["stop"])
+            stop_hit=lo<=stop if p["side"]=="LONG" else hi>=stop
+            if stop_hit:
+                raw_open=dec(c["open"])
+                px=min(stop,raw_open) if p["side"]=="LONG" else max(stop,raw_open)
+                gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
+                net=gross-costs;equity+=net;daily_net[day]+=net
+                if net<0:daily_losses[day]+=1
+                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
+                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
+                open_trades.remove(p)
+                continue
+            entry=dec(p["entry"]);one_r=dec(p["one_r"])
+            favorable=hi if p["side"]=="LONG" else lo
+            move=favorable-entry if p["side"]=="LONG" else entry-favorable
+            friction=(_round_trip_cost(entry,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
+            net_peak=max(Decimal(0),(move-friction)/one_r)
+            p["peak_r"]=max(dec(p["peak_r"]),net_peak)
+            trailing=target_stop_r(p["peak_r"],entry,one_r,p["side"],friction_per_share=friction)
+            if trailing:
+                candidate=dec(trailing["stop_price"]);old=dec(p["stop"])
+                tightened = candidate>old if p["side"]=="LONG" else candidate<old
+                if tightened:
+                    p["stop"]=str(candidate)
+                    # OHLC bars do not reveal whether the favorable or adverse
+                    # extreme happened first. Use the conservative ordering:
+                    # assume the favorable extreme activates the trail first,
+                    # then test the same bar's adverse extreme against it.
+                    trailing_stop_hit = lo<=candidate if p["side"]=="LONG" else hi>=candidate
+                    if trailing_stop_hit:
+                        # The trailing stop is created only after the bar's
+                        # favorable extreme; the opening price predates that stop.
+                        exit_price = candidate
+                        gross=(exit_price-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                        costs, charge_breakdown = _round_trip_cost(entry,exit_price,p["qty"],p["side"],fixed,slippage)
+                        net=gross-costs;equity+=net;daily_net[day]+=net
+                        if net<0:daily_losses[day]+=1
+                        closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_timestamp":ts,
+                            "gross_pnl":str(gross),"costs":str(costs),
+                            "charge_breakdown":charge_breakdown,"net_pnl":str(net),
+                            "exit_reason":"TRAILING_STOP_SAME_BAR"})
+                        open_trades.remove(p)
+            if p in open_trades and bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
+                px=dec(c["close"])
+                gross=(px-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                costs, charge_breakdown = _round_trip_cost(entry,px,p["qty"],p["side"],fixed,slippage)
+                net=gross-costs;equity+=net;daily_net[day]+=net
+                if net<0:daily_losses[day]+=1
+                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
+                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
+                    "exit_reason":"EOD_SQUARE_OFF"})
+                open_trades.remove(p)
+        for signal in by_time.get(ts,[]):
+            if unresolved_overnight:
+                reject(signal,"UNRESOLVED_PRIOR_SESSION_POSITION")
+                continue
+            if len(open_trades)>=max_slots:
+                reject(signal,"MAX_OPEN_POSITIONS")
+                continue
+            if daily_losses[day]>=max_daily_losses:
+                reject(signal,"MAX_DAILY_LOSSES_REACHED")
+                continue
+            session_pnl = daily_net[day] + unrealized_net_pnl(day)
+            if session_pnl<=-daily_start_equity[day]*daily_loss_fraction:
+                reject(signal,"DAILY_NET_LOSS_LIMIT_REACHED",
+                       realized_net_pnl=str(daily_net[day]),
+                       unrealized_net_pnl=str(unrealized_net_pnl(day)))
+                continue
+            entry_time=local_dt.time().replace(tzinfo=None)
+            if not any(start<=entry_time<end for start,end in active_entry_windows):
+                reject(signal,"OUTSIDE_ENTRY_WINDOW",execution_time=entry_time.isoformat())
+                continue
+            symbol=signal["symbol"]
+            if symbol not in indexes:
+                reject(signal,"SYMBOL_CANDLES_UNAVAILABLE")
+                continue
+            if symbol in traded_symbols[day]:
+                reject(signal,"SYMBOL_ALREADY_TRADED_TODAY")
+                continue
+            if any(p["symbol"]==symbol for p in open_trades):
+                reject(signal,"SYMBOL_POSITION_ALREADY_OPEN")
+                continue
+            side=signal.get("side")
+            if side not in {"LONG","SHORT"}:
+                reject(signal,"INVALID_SIGNAL_SIDE")
+                continue
+            candle=indexes[symbol][ts]
+            reference=dec(signal["entry"]);stop=dec(signal["stop"]);target=dec(signal["target"])
+            # Signal is known only after its trigger candle closes. Execute at the
+            # next candle open with adverse entry slippage, never at the trigger close.
+            raw_open=dec(candle["open"])
+            entry=raw_open+slippage if side=="LONG" else raw_open-slippage
+            if entry<=0 or stop<=0 or target<=0 or entry==stop:
+                reject(signal,"INVALID_ENTRY_STOP_OR_TARGET")
+                continue
+            if (side=="LONG" and not stop<entry<target) or (side=="SHORT" and not target<entry<stop):
+                reject(signal,"INVALID_STOP_TARGET_DIRECTION")
+                continue
+            if abs(target-entry)/abs(entry-stop)<Decimal("2.0"):
+                reject(signal,"GAP_ERODED_MINIMUM_REWARD_RISK",execution_timestamp=ts,
+                       actual_reward_r=str(abs(target-entry)/abs(entry-stop)))
+                continue
+            stop_distance_pct=abs(entry-stop)/entry*100
+            if stop_distance_pct>MAX_STOP_DISTANCE_PCT:
+                reject(signal,"PHASE_1_STOP_DISTANCE",execution_timestamp=ts,
+                       stop_distance_pct=str(stop_distance_pct),
+                       maximum_stop_distance_pct=str(MAX_STOP_DISTANCE_PCT))
+                continue
+            risk_budget=equity*risk_fraction
+            stop_cost_per_share=_round_trip_cost(entry,stop,1,side,fixed,slippage)[0]
+            cost_inclusive_per_share=abs(entry-stop)+stop_cost_per_share
+            available_risk=risk_budget-fixed
+            if available_risk<=0 or cost_inclusive_per_share<=0:
+                reject(signal,"FIXED_COST_EXCEEDS_RISK_BUDGET",execution_timestamp=ts,
+                       risk_budget=str(risk_budget),fixed_cost=str(fixed))
+                continue
+            qty=int((available_risk/cost_inclusive_per_share).to_integral_value(rounding=ROUND_FLOOR))
+            qty=min(qty,int((equity*Decimal(".98")/entry).to_integral_value(rounding=ROUND_FLOOR)))
+            if qty<1:
+                reject(signal,"POSITION_SIZE_ZERO_AFTER_RISK_AND_CASH_CAPS",execution_timestamp=ts,
+                       risk_budget=str(risk_budget),cash_equity=str(equity),entry_price=str(entry),
+                       cost_inclusive_per_share=str(cost_inclusive_per_share))
+                continue
+            proposed_stop_risk=cost_inclusive_per_share*qty+fixed
+            existing_stop_risk=Decimal(0)
+            for position in open_trades:
+                p_entry=dec(position["entry"]); p_stop=dec(position["stop"])
+                p_qty=Decimal(position["qty"])
+                residual=max(Decimal(0),p_entry-p_stop) if position["side"]=="LONG" else max(Decimal(0),p_stop-p_entry)
+                if residual<=0:
+                    residual=dec(position["one_r"])*Decimal(".35")
+                existing_stop_risk += residual*p_qty+_round_trip_cost(p_entry,p_stop,int(p_qty),position["side"],fixed,slippage)[0]
+            active_stop_risk_cap=equity*GLOBAL_ACTIVE_STOP_RISK_PCT/100
+            if existing_stop_risk+proposed_stop_risk>active_stop_risk_cap:
+                reject(signal,"GLOBAL_ACTIVE_STOP_RISK_LIMIT",execution_timestamp=ts,
+                       existing_active_stop_risk=str(existing_stop_risk),
+                       proposed_stop_risk=str(proposed_stop_risk),
+                       active_stop_risk_cap=str(active_stop_risk_cap))
+                continue
+            open_trades.append({"symbol":symbol,"side":side,"entry":str(entry),"stop":str(stop),
+                "initial_stop":str(stop),"target":str(target),"one_r":str(abs(entry-stop)),
+                "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
+                "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
+                "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),"risk_budget":str(risk_budget),
+                "estimated_stop_risk":str(cost_inclusive_per_share*qty+fixed)})
+            traded_symbols[day].add(symbol)
+            entered_signals+=1
+        open_unrealized = unrealized_net_pnl()
+        marked_equity = equity + open_unrealized
+        equity_curve.append({"timestamp":ts,"bar_end_timestamp":int(bar_end.timestamp()),
+            "equity":str(marked_equity),"realized_equity":str(equity),
+            "unrealized_net_pnl":str(open_unrealized),
+            "open_positions":len(open_trades)})
+    wins=sum(1 for x in closed if dec(x["net_pnl"])>0)
+    losses=sum(1 for x in closed if dec(x["net_pnl"])<0)
+    gross_profit=sum((dec(x["net_pnl"]) for x in closed if dec(x["net_pnl"])>0),Decimal(0))
+    gross_loss=-sum((dec(x["net_pnl"]) for x in closed if dec(x["net_pnl"])<0),Decimal(0))
+    peak=dec(starting_equity);max_dd=Decimal(0)
+    for row in equity_curve:
+        v=dec(row["equity"]);peak=max(peak,v)
+        if peak>0:max_dd=max(max_dd,(peak-v)/peak*100)
+    avg_win=gross_profit/Decimal(wins) if wins else Decimal(0)
+    avg_loss=gross_loss/Decimal(losses) if losses else Decimal(0)
+    expectancy=sum((dec(x["net_pnl"]) for x in closed),Decimal(0))/Decimal(len(closed)) if closed else Decimal(0)
+    stop_exits=sum(1 for x in closed if x.get("exit_reason") in {"STOP","TRAILING_STOP_SAME_BAR"})
+    trailing_stop_exits=sum(1 for x in closed if x.get("exit_reason")=="TRAILING_STOP_SAME_BAR")
+    target_exits=sum(1 for x in closed if x.get("exit_reason")=="TARGET")
+    eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
+    r_values=[dec(x["net_pnl"])/dec(x["estimated_stop_risk"]) for x in closed if dec(x.get("estimated_stop_risk",0))>0]
+    expectancy_r=sum(r_values,Decimal(0))/Decimal(len(r_values)) if r_values else Decimal(0)
+    gross_pnl_total=sum((dec(x.get("gross_pnl",0)) for x in closed),Decimal(0))
+    total_charges=sum((dec(x.get("costs",0)) for x in closed),Decimal(0))
+    charge_fields=("brokerage","exchange_transaction_charges","clearing_charges",
+                   "sebi_turnover_fee","nse_ipft","stt","stamp_duty","gst")
+    charge_breakdown_totals={
+        name:str(sum((dec(x.get("charge_breakdown",{}).get(name,0)) for x in closed),Decimal(0)))
+        for name in charge_fields
+    }
+    ending_unrealized = unrealized_net_pnl()
+    ending_marked_equity = equity + ending_unrealized
+    excursion_fields=("mfe_r","mae_r","realised_r","profit_given_back_r")
+    excursion_summary={}
+    for field in excursion_fields:
+        values=[dec(trade[field]) for trade in closed if trade.get(field) is not None]
+        excursion_summary["average_"+field]=str(sum(values,Decimal(0))/Decimal(len(values))) if values else None
+    time_bucket_totals=defaultdict(float)
+    for trade in closed:
+        for name,seconds in (trade.get("time_in_r_buckets") or {}).items():
+            time_bucket_totals[name]+=float(seconds)
+    excursion_summary["time_in_r_buckets_seconds"]={k:round(v,3) for k,v in sorted(time_bucket_totals.items())}
+    excursion_summary["measured_trades"]=sum(1 for trade in closed if trade.get("realised_r") is not None)
+    return {"mode":"HISTORICAL_RESEARCH_ONLY","excursion_summary":excursion_summary,"starting_equity":str(starting_equity),"ending_equity":str(equity),
+      "ending_equity_mark_to_market":str(ending_marked_equity),
+      "ending_unrealized_net_pnl":str(ending_unrealized),
+      "closed_trades":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),
+      "gross_pnl_total":str(gross_pnl_total),"total_charges":str(total_charges),
+      "net_pnl_total":str(gross_pnl_total-total_charges),"charge_breakdown_totals":charge_breakdown_totals,
+      "unresolved_overnight":unresolved_overnight,"rejected_signals":rejected_signals,"wins":wins,"losses":losses,
+      "win_rate_pct":str(Decimal(wins)/len(closed)*100 if closed else Decimal(0)),
+      "profit_factor":str(gross_profit/gross_loss if gross_loss else Decimal("Infinity") if gross_profit else Decimal(0)),
+      "average_win_net":str(avg_win),"average_loss_net":str(avg_loss),
+      "expectancy_net_per_trade":str(expectancy),"expectancy_r":str(expectancy_r),
+      "stop_exits":stop_exits,"trailing_stop_exits":trailing_stop_exits,
+      "target_exits":target_exits,"eod_exits":eod_exits,
+      "max_drawdown_pct":str(max_dd),"drawdown_basis":"MARK_TO_MARKET_NET_OF_ESTIMATED_EXIT_CHARGES",
+      "trades":closed,"equity_curve":equity_curve,
+      "signal_diagnostics":{
+        "generated":sum(1 for x in signals if x.get("status")=="SIGNAL"),
+        "entered":entered_signals,"rejected":len(rejected_signals),
+        "closed":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),
+        "rejections_by_reason":dict(sorted(rejection_counts.items())),
+      },
+      "cost_assumptions":{"model":"FYERS_NSE_EQUITY_INTRADAY_ITEMISED",
+        "brokerage":"0.03% per executed order capped at ₹20",
+        "includes":["brokerage","NSE transaction charges","STT sell side","GST","SEBI turnover fee","stamp duty buy side","NSE IPFT"],
+        "fixed_round_trip_adjustment":str(fixed),"slippage_per_share_per_side":str(slippage),
+        "note":"Estimated from FYERS published NSE equity intraday rates. Paise rounding and contract-note clearing adjustments may differ; reconcile actual broker charges against the FYERS contract note."},
+      "warning":"Replay uses supplied timestamped signals. Entries execute on the next 5-minute bar open with adverse entry slippage; 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop/target ambiguity assumes stop first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit. Excursion MFE/MAE use bar extremes; time-in-R buckets use each 5-minute close and are approximate because OHLC does not reveal intrabar sequence."}

@@ -1,0 +1,53 @@
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[1]
+STATIC = ROOT / "static"
+
+
+def test_dashboard_has_no_manual_refresh_controls():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'id="refresh-button"' not in html
+    assert 'data-action="refresh"' not in html
+    for control_id in ("refresh-data-feed", "start-data-feed-check", "run-premarket"):
+        assert f'id="{control_id}"' not in html
+
+
+def test_no_page_contains_a_manual_refresh_or_reload_button():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    pages = re.findall(r'<section class="page-view[^"]*" id="page-[^"]+">(.*?)</section>', html, re.S)
+    assert len(pages) == 11
+    for page in pages:
+        buttons = re.findall(r'<button\b[^>]*>.*?</button>', page, re.S | re.I)
+        assert not any(re.search(r"refresh|reload", button, re.I) for button in buttons)
+
+
+def test_dashboard_assets_use_the_same_cache_version():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    css = re.search(r'href="/static/styles\.css\?v=([^"]+)"', html)
+    js = re.search(r'src="/static/app\.js\?v=([^"]+)"', html)
+    assert css is not None and js is not None
+    assert css.group(1) == js.group(1)
+
+
+def test_dashboard_has_one_canonical_action_style_block():
+    css = (STATIC / "styles.css").read_text(encoding="utf-8")
+    marker = "/* Canonical dashboard action system — consistent across every page */"
+    assert css.count(marker) == 1
+    assert "--dashboard-action-height:36px" in css
+    assert ".top-actions>.button" in css
+    assert ".page-view .panel-header>.button" in css
+    assert ".page-view .scanner-heading-actions" in css
+    assert ".dialog-actions>.button" in css
+    assert "@media(max-width:760px)" in css
+    assert "@media(max-width:420px)" in css
+
+
+def test_dashboard_action_groups_use_shared_button_classes():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'id="freeze-button"' in html
+    assert 'id="run-scan"' in html
+    assert 'id="run-historical-validation"' in html
+    assert 'id="run-missed-audit"' in html
+    assert 'class="audit-actions"' in html
+    assert 'class="dialog-actions"' in html

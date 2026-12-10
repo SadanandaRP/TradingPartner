@@ -1,0 +1,74 @@
+"""Scanner daily prefilter and zero-candidate validation tests."""
+from decimal import Decimal
+
+
+def _daily_rows(volume=600_000):
+    return [
+        {"close": "100", "high": "102", "low": "98", "open": "99", "volume": str(volume)}
+        for _ in range(21)
+    ]
+
+
+def test_daily_prefilter_reuses_daily_features_before_intraday_history(monkeypatch):
+    from routers import strategy
+
+    monkeypatch.setattr(strategy, "_daily_context", lambda daily: (4.0, 4.0, [105.0, 95.0]))
+    monkeypatch.setattr(strategy, "relative_strength_score",
+                        lambda daily, index, lookback: Decimal("60") if lookback == 20 else Decimal("55"))
+
+    context, reason = strategy._daily_candidate_prefilter(
+        "RELIANCE", _daily_rows(), [{"close": "100"}] * 21, "12"
+    )
+
+    assert reason is None
+    assert context["sector"] == strategy.SECTOR_MAP["RELIANCE"]
+    assert context["relative_strength"] == Decimal("57.5")
+    assert context["adr_pct"] == 4.0
+    assert context["average_turnover"] == Decimal("60000000")
+
+
+def test_daily_prefilter_rejects_low_turnover_without_calculating_other_features(monkeypatch):
+    from routers import strategy
+
+    monkeypatch.setattr(strategy, "_daily_context", lambda daily: (_ for _ in ()).throw(
+        AssertionError("low-turnover symbols should be rejected before other calculations")
+    ))
+
+    context, reason = strategy._daily_candidate_prefilter(
+        "RELIANCE", _daily_rows(volume=100_000), [{"close": "100"}] * 21, "12"
+    )
+
+    assert context is None
+    assert reason == "AVERAGE_DAILY_TURNOVER_BELOW_5_CRORE"
+
+
+def test_daily_prefilter_keeps_existing_adr_and_relative_strength_gates(monkeypatch):
+    from routers import strategy
+
+    monkeypatch.setattr(strategy, "_daily_context", lambda daily: (1.0, 1.0, []))
+    context, reason = strategy._daily_candidate_prefilter(
+        "RELIANCE", _daily_rows(), [{"close": "100"}] * 21, "12"
+    )
+    assert context is None
+    assert reason == "AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR"
+
+    monkeypatch.setattr(strategy, "_daily_context", lambda daily: (4.0, 4.0, []))
+    monkeypatch.setattr(strategy, "relative_strength_score", lambda *args, **kwargs: None)
+    context, reason = strategy._daily_candidate_prefilter(
+        "RELIANCE", _daily_rows(), [{"close": "100"}] * 21, "12"
+    )
+    assert context is None
+    assert reason == "RELATIVE_STRENGTH_HISTORY_UNAVAILABLE"
+
+
+def test_fully_covered_zero_candidate_scan_is_not_marked_degraded():
+    from routers.strategy import _scan_validation_status
+
+    assert _scan_validation_status(validation_failed=0, coverage_complete=True) == "PASS"
+
+
+def test_incomplete_or_failed_scan_validation_remains_degraded():
+    from routers.strategy import _scan_validation_status
+
+    assert _scan_validation_status(validation_failed=1, coverage_complete=True) == "DEGRADED"
+    assert _scan_validation_status(validation_failed=0, coverage_complete=False) == "DEGRADED"

@@ -1,0 +1,160 @@
+from types import SimpleNamespace
+import pytest
+import core.database as database
+from core.database import initialize_database
+from services.entry_authority import authorize_paper_entry
+from recovery.kill_switch import activate
+
+@pytest.fixture
+def isolated_db(tmp_path,monkeypatch):
+    import services.clock_health as clock_health
+    monkeypatch.setattr(database,"settings",SimpleNamespace(database_path=str(tmp_path/"authority.db")))
+    monkeypatch.setattr(clock_health,"get_clock_health",lambda:{"status":"VALID"})
+    initialize_database()
+
+def valid_quote():
+    return {"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS",
+            "last_trade_age_seconds":1,"spread_pct":"0.04","volume":10000,
+            "entry_eligible":True,"bid":"99.95","ask":"100.00",
+            "bid_depth_qty":1000,"ask_depth_qty":1000,"bid_top_qty":500,"ask_top_qty":500,
+            "depth_valid":True,"depth_source":"FYERS_DEPTH"}
+
+def test_phase_one_authority_stays_blocked_until_health_telemetry_is_verified(isolated_db):
+    result=authorize_paper_entry(quote=valid_quote())
+    assert result["authorized"] is False
+    assert result["live_orders_enabled"] is False
+    assert "strategy_health" in result["failed_gates"]
+
+def test_authority_blocks_stale_or_degraded_data(isolated_db):
+    q=valid_quote();q["last_trade_age_seconds"]=30
+    result=authorize_paper_entry(quote=q)
+    assert result["authorized"] is False
+    assert "data_quality" in result["failed_gates"]
+
+def test_authority_blocks_kill_switch_and_health_failure(isolated_db):
+    from core.database import connect
+    with connect() as db: activate(db,level="EXECUTION_GATEWAY",actor="test",reason="freeze")
+    result=authorize_paper_entry(quote=valid_quote(),strategy_health="SUSPENDED")
+    assert result["authorized"] is False
+    assert {"kill_switch","strategy_health"}.issubset(set(result["failed_gates"]))
+
+def test_authority_blocks_calibration_failure_and_non_phase_one(isolated_db):
+    assert not authorize_paper_entry(quote=valid_quote(),risk_model_status="CALIBRATION_FAILURE")["authorized"]
+    insufficient=authorize_paper_entry(quote=valid_quote(),risk_model_status="INSUFFICIENT_DATA")
+    assert insufficient["gates"]["risk_model"]["passed"] is False
+    assert "risk_model" in insufficient["failed_gates"]
+    assert not authorize_paper_entry(quote=valid_quote(),phase="PHASE_2_TIER_1")["authorized"]
+
+def test_authority_blocks_when_verified_l2_depth_is_unavailable(isolated_db):
+    q=valid_quote();q.pop("bid_depth_qty");q.pop("ask_depth_qty")
+    result=authorize_paper_entry(quote=q)
+    assert result["authorized"] is False
+    assert "execution_depth" in result["failed_gates"]
+
+def test_authority_blocks_until_health_monitoring_has_verified_sample_and_telemetry(isolated_db):
+    result=authorize_paper_entry(quote=valid_quote())
+    assert result["authorized"] is False
+    assert result["gates"]["strategy_health"]["reason"]=="REQUIRED_MONITORING_TELEMETRY_UNAVAILABLE"
+
+def test_explicit_health_label_cannot_bypass_verified_health_decision(isolated_db):
+    result=authorize_paper_entry(quote=valid_quote(),strategy_health="HEALTHY")
+    assert result["authorized"] is False
+    assert "strategy_health" in result["failed_gates"]
+
+def test_final_authority_rechecks_exchange_calendar_and_ist_entry_window(isolated_db,monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import services.market_session as market_session
+    monkeypatch.setattr(market_session,"load_nse_holidays",
+        lambda:{"available":True,"holidays":set(),"path":"test-calendar"})
+    inside=datetime(2026,12,7,10,0,tzinfo=ZoneInfo("Asia/Kolkata"))
+    outside=datetime(2026,12,7,14,46,tzinfo=ZoneInfo("Asia/Kolkata"))
+    kwargs={"quote":valid_quote(),"strategy_health":"HEALTHY",
+            "instrument_valid":True,"candles_complete":True}
+    allowed=authorize_paper_entry(**kwargs,now=inside)
+    blocked=authorize_paper_entry(**kwargs,now=outside)
+    assert allowed["gates"]["exchange_session"]["passed"] is True
+    assert allowed["gates"]["clock_sync"]["passed"] is True
+    assert blocked["gates"]["exchange_session"]["passed"] is False
+
+def test_final_authority_blocks_verified_nse_holiday(isolated_db,monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import services.market_session as market_session
+    holiday="2026-12-07"
+    monkeypatch.setattr(market_session,"load_nse_holidays",
+        lambda:{"available":True,"holidays":{holiday},"path":"test-calendar"})
+    result=authorize_paper_entry(quote=valid_quote(),strategy_health="HEALTHY",
+        instrument_valid=True,candles_complete=True,
+        now=datetime(2026,12,7,10,0,tzinfo=ZoneInfo("Asia/Kolkata")))
+    assert result["gates"]["exchange_session"]["passed"] is False
+
+
+def test_entry_authority_rejects_non_fyers_or_mismatched_symbol_quotes(isolated_db):
+    q=valid_quote();q["source"]="DEMO"
+    result=authorize_paper_entry(quote=q)
+    assert "market_data_source" in result["failed_gates"]
+    q=valid_quote();q["fyers_symbol"]="NSE:OTHER-EQ"
+    result=authorize_paper_entry(quote=q)
+    assert "market_data_source" in result["failed_gates"]
+
+def test_caller_cannot_self_assert_a_valid_risk_model(isolated_db):
+    result=authorize_paper_entry(quote=valid_quote(),risk_model_status="VALID",
+        entry_kind="MANUAL",candles_required=False,instrument_valid=True)
+    assert result["gates"]["risk_model"]["passed"] is False
+    assert result["gates"]["risk_model"]["status"]=="INSUFFICIENT_DATA"
+    assert result["gates"]["risk_model"]["reason"].startswith("RISK_MODEL_STATUS_NOT_BACKED_BY_VERIFIED_CALIBRATION")
+
+def test_depth_quantities_without_fyers_depth_provenance_do_not_pass(isolated_db):
+    quote=valid_quote();quote.pop("depth_source")
+    result=authorize_paper_entry(quote=quote)
+    assert "execution_depth" in result["failed_gates"]
+
+
+def test_entry_authority_requires_signed_registry_and_connected_risk_engine(isolated_db):
+    result = authorize_paper_entry(
+        quote=valid_quote(), entry_kind="MANUAL", candles_required=False,
+        instrument_valid=True,
+    )
+    assert result["gates"]["calibration_evidence"]["passed"] is False
+    assert result["gates"]["calibration_evidence"]["status"] == "INSUFFICIENT_DATA"
+    assert result["gates"]["portfolio_risk_engine"]["passed"] is False
+    assert result["gates"]["paper_release_approval"]["passed"] is False
+    assert result["gates"]["paper_release_approval"]["status"] == "NOT_APPROVED"
+    assert result["gates"]["risk_model"]["passed"] is False
+    assert "calibration_evidence" in result["failed_gates"]
+    assert "risk_model" in result["failed_gates"]
+    assert result["live_orders_enabled"] is False
+
+
+def test_automatic_paper_mode_needs_no_per_trade_owner_or_release_approval(isolated_db,monkeypatch):
+    import services.clock_health as clock_health
+    import services.market_session as market_session
+    import core.journal as journal
+    monkeypatch.setattr(clock_health,"get_clock_health",lambda:{"status":"VALID"})
+    monkeypatch.setattr(market_session,"market_session_status",lambda *args,**kwargs:{
+        "status":"OPEN","calendar_verified":True,"is_trading_day":True,
+        "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
+    monkeypatch.setattr(journal,"verify_chain",lambda:{"valid":True})
+    result=authorize_paper_entry(
+        quote=valid_quote(),instrument_valid=True,candles_complete=True,
+        automatic_paper_mode=True)
+    assert result["authorized"] is True
+    assert result["mode"]=="AUTOMATIC_PAPER_EXPERIMENT"
+    assert result["gates"]["automatic_paper_mode"]["passed"] is True
+    assert result["gates"]["calibration_evidence"]["passed"] is True
+    assert result["gates"]["paper_release_approval"]["passed"] is True
+    assert result["live_orders_enabled"] is False
+    assert result["risk_cap_pct"] == "0.50"
+    assert result["max_positions"] == 2
+
+
+def test_automatic_paper_mode_still_blocks_invalid_market_data(isolated_db):
+    quote=valid_quote()
+    quote["last_trade_age_seconds"]=30
+    result=authorize_paper_entry(
+        quote=quote,instrument_valid=True,candles_complete=True,
+        automatic_paper_mode=True)
+    assert result["authorized"] is False
+    assert "data_quality" in result["failed_gates"]
+    assert result["live_orders_enabled"] is False
