@@ -48,6 +48,9 @@ def evaluate_entry_policy(
     available_cash = max(Decimal("0"), account_equity - committed)
     if not isinstance(max_open_positions, int) or isinstance(max_open_positions, bool) or max_open_positions < 1:
         raise ValueError("MAX_OPEN_POSITIONS_MUST_BE_POSITIVE_INTEGER")
+    if not isinstance(max_quantity, int) or isinstance(max_quantity, bool) or max_quantity < 1:
+        raise ValueError("MAX_QUANTITY_MUST_BE_POSITIVE_INTEGER")
+    effective_max_quantity = min(max_quantity, MAX_PAPER_QUANTITY)
     # Reserve an equal share of the permitted cash pool for each configured slot.
     # This prevents the first entry from consuming the cash intended for slot two.
     per_slot_cash = account_equity * CASH_UTILIZATION_CAP / Decimal(max_open_positions)
@@ -55,14 +58,14 @@ def evaluate_entry_policy(
     sizing = size_quantity_for_risk(
         equity=account_equity, entry_price=entry, stop_price=stop,
         side=terms["side"], risk_pct=risk_pct, available_funds=candidate_cash,
-        max_quantity=max_quantity,
+        max_quantity=effective_max_quantity,
         participation_cap_pct=participation_cap_pct, bar_volume=volume,
         spread_pct=quote["spread_pct"], entry_price_is_executable=True,
     )
     depth = quote.get("ask_top_qty") if terms["side"] == "LONG" else quote.get("bid_top_qty")
     if not isinstance(depth, int) or isinstance(depth, bool) or depth <= 0:
         raise ValueError("NO_VERIFIED_ENTRY_TOP_OF_BOOK_DEPTH")
-    quantity = min(int(max_quantity), int(sizing["quantity"]), depth)
+    quantity = min(effective_max_quantity, int(sizing["quantity"]), depth)
     if quantity < 1:
         raise ValueError(sizing.get("reason") or "QUANTITY_ZERO_AFTER_COST_AND_CAPS")
 
