@@ -3,8 +3,25 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
+from dotenv import dotenv_values
+
 EXPECTED_FYERS_REDIRECT = "http://127.0.0.1:8501/api/fyers/callback"
 DEFAULT_STOCK_UNIVERSE_SIZE = 50
+
+
+def configured_stock_universe_size(env_file: str | Path | None = None, *, environ=None):
+    """Read STOCK_UNIVERSE_SIZE from the project .env before inherited OS values.
+
+    The local .env is the operator-controlled source for the stock universe.
+    Other application settings retain the normal process-environment precedence.
+    """
+    project_env = Path(env_file) if env_file is not None else Path(__file__).resolve().parents[1] / ".env"
+    local_value = dotenv_values(project_env).get("STOCK_UNIVERSE_SIZE")
+    if local_value is not None and str(local_value).strip():
+        return local_value
+
+    process_environment = os.environ if environ is None else environ
+    return process_environment.get("STOCK_UNIVERSE_SIZE")
 
 
 def resolve_stock_universe_size(raw_value: str | int | None, *, available_count: int | None = None) -> int:
@@ -22,6 +39,7 @@ def resolve_stock_universe_size(raw_value: str | int | None, *, available_count:
         )
     return size
 
+
 def validate_fyers_redirect_uri(value: str) -> None:
     """Validate the exact loopback OAuth callback; never allow a public host."""
     parsed = urlparse(value)
@@ -33,6 +51,7 @@ def validate_fyers_redirect_uri(value: str) -> None:
             "FYERS_REDIRECT_URI must be exactly " + EXPECTED_FYERS_REDIRECT
         )
 
+
 @dataclass(frozen=True)
 class Settings:
     app_env: str = os.getenv("APP_ENV", "LOCAL_DEV_ONLY")
@@ -41,7 +60,7 @@ class Settings:
     database_path: str = os.getenv("DATABASE_PATH", "data/tradingpartner.db")
     paper_only: bool = os.getenv("PAPER_ONLY", "true").lower() == "true"
     fyers_redirect_uri: str = os.getenv("FYERS_REDIRECT_URI", EXPECTED_FYERS_REDIRECT)
-    stock_universe_size: int = resolve_stock_universe_size(os.getenv("STOCK_UNIVERSE_SIZE"))
+    stock_universe_size: int = resolve_stock_universe_size(configured_stock_universe_size())
     live_orders_enabled: bool = False
 
     def validate_stock_universe_size(self, available_count: int) -> int:
@@ -58,6 +77,7 @@ class Settings:
         validate_fyers_redirect_uri(self.fyers_redirect_uri)
         resolve_stock_universe_size(self.stock_universe_size)
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+
 
 settings = Settings()
 settings.validate()

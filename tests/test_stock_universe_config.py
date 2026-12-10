@@ -1,4 +1,8 @@
-from core.config import DEFAULT_STOCK_UNIVERSE_SIZE, resolve_stock_universe_size
+from core.config import (
+    DEFAULT_STOCK_UNIVERSE_SIZE,
+    configured_stock_universe_size,
+    resolve_stock_universe_size,
+)
 from services.market_data import _AVAILABLE_WATCHLIST, _configured_watchlist
 
 
@@ -49,3 +53,24 @@ def test_core_config_rejects_unavailable_roster_sizes_and_noncanonical_integers(
         except RuntimeError:
             continue
         raise AssertionError(f"invalid STOCK_UNIVERSE_SIZE accepted: {raw!r}")
+
+
+def test_project_env_overrides_stale_windows_environment_variable(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("STOCK_UNIVERSE_SIZE=50\n", encoding="utf-8")
+
+    assert configured_stock_universe_size(env_file, environ={"STOCK_UNIVERSE_SIZE": "26"}) == "50"
+
+
+def test_process_environment_is_fallback_when_project_env_does_not_define_universe(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("APP_ENV=LOCAL_DEV_ONLY\n", encoding="utf-8")
+
+    assert configured_stock_universe_size(env_file, environ={"STOCK_UNIVERSE_SIZE": "26"}) == "26"
+
+
+def test_blank_project_env_value_falls_back_to_process_environment(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("STOCK_UNIVERSE_SIZE=\n", encoding="utf-8")
+
+    assert configured_stock_universe_size(env_file, environ={"STOCK_UNIVERSE_SIZE": "26"}) == "26"
