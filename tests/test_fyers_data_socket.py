@@ -407,7 +407,9 @@ def test_strategy_history_uses_validated_local_session_bars(monkeypatch):
     rows = history.fetch_strategy_history("RELIANCE", "5", 20, now=now)
     assert [row["timestamp"] for row in rows] == [previous, current]
     assert rows[-1]["close"] == "102"
-    assert rows[-1]["volume"] == "900"  # Provider completed OHLCV volume remains authoritative.
+    # Current-session equity OHLCV comes from the canonical local 1m -> 5m
+    # aggregation; provider history must not overwrite its volume.
+    assert rows[-1]["volume"] == "250"
 
 
 def test_stale_socket_quote_uses_rest_recovery(monkeypatch):
