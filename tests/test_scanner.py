@@ -77,7 +77,8 @@ def test_instrument_master_auto_refreshes_from_official_fyers_json(tmp_path, mon
     assert result["valid"] is True
     assert result["source"] == "FYERS_OFFICIAL_DAILY_NSE_CM_JSON"
     assert result["active_equity_count"] == 500
-    assert len(result["tick_sizes"]) == 26
+    from services.market_data import WATCHLIST
+    assert len(result["tick_sizes"]) == len(WATCHLIST)
     assert path.is_file()
 
 
@@ -96,7 +97,8 @@ def test_instrument_master_accepts_unchanged_records_with_older_last_update(tmp_
     result = scanner.load_instrument_tick_sizes()
 
     assert result["valid"] is True
-    assert len(result["tick_sizes"]) == 26
+    from services.market_data import WATCHLIST
+    assert len(result["tick_sizes"]) == len(WATCHLIST)
     assert result["active_equity_count"] == 500
 
 
@@ -201,22 +203,25 @@ def test_scan_symbol_validation_accepts_entire_configured_watchlist():
 
 
 
-def test_ranking_covers_all_26_configured_symbols_without_sector_cap_loss():
+def test_ranking_covers_all_50_configured_symbols_without_sector_cap_loss():
+    from services.market_data import WATCHLIST
+
+    universe_size = len(WATCHLIST)
     rows = [
         {
             "symbol": f"STOCK{i:02d}",
-            "sector": f"SECTOR{i % 6}",
+            "sector": f"SECTOR{i % 10}",
             "liquidity_score": "80",
             "adr_score": "70",
             "tod_rvol": "1.5",
             "spread_pct": "0.03",
         }
-        for i in range(26)
+        for i in range(universe_size)
     ]
 
-    ranked = rank_candidates(rows, sector_cap=5, limit=26)
+    ranked = rank_candidates(rows, sector_cap=5, limit=universe_size)
 
-    assert len(ranked) == 26
+    assert len(ranked) == universe_size
     assert {row["symbol"] for row in ranked} == {row["symbol"] for row in rows}
 
 
