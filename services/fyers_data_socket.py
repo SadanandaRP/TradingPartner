@@ -94,6 +94,7 @@ _MESSAGE_QUEUE = queue.Queue(maxsize=_MESSAGE_QUEUE_MAXSIZE)
 _pipeline_stop = threading.Event()
 _message_worker_thread = None
 _candle_finalizer_thread = None
+_last_finalized_minute_boundary: dict[str, int] = {}
 _queue_diagnostics = {
     "capacity": _MESSAGE_QUEUE_MAXSIZE, "enqueued": 0, "processed": 0,
     "overflow_count": 0, "last_queue_age_ms": None,
@@ -133,16 +134,28 @@ def _candle_boundary_finalizer():
     while not _pipeline_stop.wait(1.0):
         if _stopping.is_set():
             continue
+        now_epoch = time.time()
         with _LOCK:
-            symbols = [
-                symbol for (symbol, minutes), rows in _candles.items()
-                if minutes == 1 and rows
-            ]
-        for symbol in symbols:
+            due_symbols = []
+            for symbol in _SYMBOLS:
+                minute_rows = _candles.get((symbol, 1), {})
+                completed_stamps = [
+                    stamp for stamp in minute_rows
+                    if stamp + 60 <= now_epoch
+                ]
+                latest_completed = max(completed_stamps) if completed_stamps else None
+                if (latest_completed is not None
+                        and latest_completed > _last_finalized_minute_boundary.get(symbol, 0)):
+                    due_symbols.append((symbol, latest_completed))
+        for symbol, boundary_stamp in due_symbols:
             if _pipeline_stop.is_set():
                 break
             try:
                 _rebuild_derived_candles(symbol)
+                with _LOCK:
+                    _last_finalized_minute_boundary[symbol] = max(
+                        boundary_stamp, _last_finalized_minute_boundary.get(symbol, 0)
+                    )
             except Exception:
                 _logger.exception("Candle boundary finalization failed for a symbol.")
 
@@ -1144,6 +1157,7 @@ def _reset_active_candle_state_for_startup():
     with _LOCK:
         _candles.clear()
         _history_candles.clear()
+        _last_finalized_minute_boundary.clear()
         _last_day_volume.clear()
         _last_volume_date.clear()
         _last_volume_timestamp.clear()
