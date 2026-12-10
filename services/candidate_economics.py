@@ -52,7 +52,7 @@ def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantit
         "cost_model":"FYERS_NSE_EQUITY_INTRADAY_PUBLISHED_RATES_PLUS_OBSERVED_SPREAD_SLIPPAGE"}
 
 
-def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="0.50",
+def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="2.00",
                            available_funds=None, participation_cap_pct=None, bar_volume=None,
                            spread_pct="0", entry_price_is_executable=False):
     """Size using Phase-1 risk budget, available cash and volume participation."""
