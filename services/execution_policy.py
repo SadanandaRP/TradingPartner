@@ -49,7 +49,7 @@ def evaluate_entry_policy(
         raise ValueError("MAX_OPEN_POSITIONS_MUST_BE_POSITIVE_INTEGER")
     # Reserve an equal share of the permitted cash pool for each configured slot.
     # This prevents the first entry from consuming the cash intended for slot two.
-    per_slot_cash = account_equity / Decimal(max_open_positions)
+    per_slot_cash = account_equity * CASH_UTILIZATION_CAP / Decimal(max_open_positions)
     candidate_cash = min(available_cash, per_slot_cash)
     sizing = size_quantity_for_risk(
         equity=account_equity, entry_price=entry, stop_price=stop,
