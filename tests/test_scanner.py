@@ -290,3 +290,14 @@ def test_trailing_session_integrity_reports_insufficient_bars_without_timestamps
     assert result["valid"] is False
     assert result["session_bar_counts"]["ABC"][sessions[7]] == 71
     assert result["rejected_session_reasons"]["ABC"][sessions[7]] == "INSUFFICIENT_SESSION_BARS"
+
+
+def test_default_candidate_ranking_scales_down_to_smaller_configured_universe(monkeypatch):
+    from services import market_data
+
+    monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ"})
+    rows = [
+        {"symbol": "AAA", "sector": "BANKS", "liquidity_score": "90", "adr_score": "80", "tod_rvol": "2", "spread_pct": ".01"},
+        {"symbol": "BBB", "sector": "IT", "liquidity_score": "80", "adr_score": "70", "tod_rvol": "2", "spread_pct": ".01"},
+    ]
+    assert [row["symbol"] for row in rank_candidates(rows)] == ["AAA"]
