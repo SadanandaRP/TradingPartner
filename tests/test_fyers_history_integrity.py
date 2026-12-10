@@ -20,10 +20,12 @@ def isolate_history_cache(monkeypatch, tmp_path):
     history._CACHE.clear()
     history._HISTORY_DIAGNOSTICS.clear()
     history._SESSION_PREFIX_DIAGNOSTICS.clear()
+    history._GAP_RECOVERY_ATTEMPTS.clear()
     yield
     history._CACHE.clear()
     history._HISTORY_DIAGNOSTICS.clear()
     history._SESSION_PREFIX_DIAGNOSTICS.clear()
+    history._GAP_RECOVERY_ATTEMPTS.clear()
 
 class FakeFyers:
     def __init__(self,candles):self.candles=candles
@@ -517,3 +519,89 @@ def test_strategy_history_excludes_forming_provider_intraday_bar(monkeypatch):
     # strategy inputs; current-session equity bars must come from local 1m.
     assert completed["timestamp"] not in stamps
     assert forming["timestamp"] not in stamps
+
+
+
+def test_confirmed_5m_gap_triggers_one_bounded_1m_backfill_and_rebuild(monkeypatch):
+    from services import fyers_data_socket as socket
+
+    symbol = "NSE:RELIANCE-EQ"
+    session = datetime(2026, 12, 8, 9, 15, tzinfo=IST)
+    base = int(session.timestamp())
+    now = session.replace(minute=21)
+    now_epoch = int(now.timestamp())
+
+    with socket._LOCK:
+        for timeframe in (1, 5, 15):
+            socket._candles.pop((symbol, timeframe), None)
+            socket._history_candles.pop((symbol, timeframe), None)
+    monkeypatch.setattr(socket.time, "time", lambda: now_epoch)
+
+    # Four observed 1m bars leave one constituent missing from the provider-
+    # confirmed 09:15 5m bucket.
+    with socket._LOCK:
+        socket._candles[(symbol, 1)] = {
+            base + offset * 60: {
+                "timestamp": base + offset * 60,
+                "open": 100 + offset, "high": 101 + offset,
+                "low": 99 + offset, "close": 100.5 + offset,
+                "volume": 10, "ticks": 1, "complete": False,
+                "volume_baseline_valid": True,
+                "volume_integrity_invalidated": False,
+                "timestamp_source": "EXCHANGE_LAST_TRADE_TIME",
+                "source": "FYERS_SOCKET_1M",
+            }
+            for offset in (0, 1, 3, 4)
+        }
+    socket._rebuild_derived_candles(symbol)
+    incomplete = socket.candle_snapshot(symbol, 5, completed_only=False)
+    assert incomplete[0]["complete"] is False
+
+    provider_5m = [{
+        "timestamp": base, "open": "100", "high": "105",
+        "low": "99", "close": "104.5", "volume": "50",
+    }]
+    calls = []
+
+    def fake_fetch(fetch_symbol, resolution, days, **kwargs):
+        calls.append((fetch_symbol, resolution, days, kwargs))
+        one_minute_rows = [{
+            "timestamp": base + offset * 60,
+            "open": 100 + offset, "high": 101 + offset,
+            "low": 99 + offset, "close": 100.5 + offset,
+            "volume": 10,
+        } for offset in range(5)]
+        # Mirror fetch_history's existing _capture_history_sample behaviour.
+        socket.record_history_bootstrap(
+            fetch_symbol, 1, one_minute_rows, replace_existing=True
+        )
+        return one_minute_rows
+
+    monkeypatch.setattr(history, "fetch_history", fake_fetch)
+
+    recovered = history._recover_confirmed_1m_gaps(
+        symbol, provider_5m, now.date(), now,
+        budget_wait_seconds=1.5,
+    )
+
+    assert recovered is True
+    assert len(calls) == 1
+    assert calls[0][1:3] == ("1", 3)
+    assert calls[0][3]["use_cache"] is False
+    rebuilt = socket.candle_snapshot(symbol, 5, completed_only=False)
+    assert rebuilt[0]["complete"] is True
+    assert rebuilt[0]["constituent_count"] == 5
+    # REST recovery restores OHLCV completeness, but does not invent live
+    # tick/volume-baseline evidence for the recovered constituent.
+    assert rebuilt[0]["volume_baseline_valid"] is False
+
+    assert history._recover_confirmed_1m_gaps(
+        symbol, provider_5m, now.date(), now,
+        budget_wait_seconds=1.5,
+    ) is False
+    assert len(calls) == 1
+
+    with socket._LOCK:
+        for timeframe in (1, 5, 15):
+            socket._candles.pop((symbol, timeframe), None)
+            socket._history_candles.pop((symbol, timeframe), None)

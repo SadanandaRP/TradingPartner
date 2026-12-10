@@ -15,6 +15,9 @@ _CACHE_LOCK=threading.RLock()
 _CACHE_KEY_LOCKS={}
 _HISTORY_DIAGNOSTICS={}
 _SESSION_PREFIX_DIAGNOSTICS={}
+# One bounded 1m recovery attempt per symbol/session, and only after an
+# existing provider 5m candle proves that the local aggregate is incomplete.
+_GAP_RECOVERY_ATTEMPTS={}
 _DAILY_DISK_CACHE_DIR=Path("data")/"fyers_history_cache"
 
 def _daily_cache_path(key):
@@ -370,6 +373,87 @@ def session_prefix_diagnostics(session_date=None):
     return sorted(rows, key=lambda row: (row["resolution"], row["symbol"]))
 
 
+def _recover_confirmed_1m_gaps(
+    symbol: str, provider_session, local_date, moment, *,
+    budget_wait_seconds: float, wait_deadline_monotonic: float | None = None,
+) -> bool:
+    """Backfill absent 1m constituents only when FYERS 5m history confirms a gap.
+
+    Uses the existing REST adapter and its existing 1m bootstrap/cache path.
+    It makes at most one bounded request per equity symbol per session; it
+    never fabricates candles or substitutes REST 5m bars for canonical bars.
+    """
+    from services.fyers_data_socket import candle_snapshot
+
+    provider_rows = [
+        row for row in (provider_session or [])
+        if epoch_ist_date(row.get("timestamp")) == local_date
+        and int(row.get("timestamp", 0)) + 300 <= moment.timestamp()
+    ]
+    if not provider_rows:
+        return False
+
+    local_rows = candle_snapshot(symbol, 5, completed_only=False)
+    local_by_timestamp = {
+        int(row["timestamp"]): row for row in local_rows
+        if isinstance(row, dict) and row.get("timestamp") is not None
+    }
+    confirmed_gaps = [
+        int(row["timestamp"]) for row in provider_rows
+        if (
+            int(row["timestamp"]) not in local_by_timestamp
+            or local_by_timestamp[int(row["timestamp"])].get("complete") is not True
+        )
+    ]
+    if not confirmed_gaps:
+        return False
+
+    wait_seconds = max(0.0, float(budget_wait_seconds))
+    if wait_deadline_monotonic is not None:
+        wait_seconds = min(
+            wait_seconds,
+            max(0.0, wait_deadline_monotonic - time.monotonic()),
+        )
+    if wait_seconds <= 0:
+        return False
+
+    key = (canonical_symbol(symbol), local_date.isoformat())
+    with _CACHE_LOCK:
+        if key in _GAP_RECOVERY_ATTEMPTS:
+            return False
+        _GAP_RECOVERY_ATTEMPTS[key] = {
+            "attempted_at": moment.isoformat(),
+            "confirmed_missing_5m_timestamps": sorted(set(confirmed_gaps)),
+        }
+        if len(_GAP_RECOVERY_ATTEMPTS) > 1000:
+            for old_key in list(_GAP_RECOVERY_ATTEMPTS)[:500]:
+                _GAP_RECOVERY_ATTEMPTS.pop(old_key, None)
+
+    try:
+        # A fresh, bounded 1m request is made only for a provider-confirmed
+        # missing/incomplete 5m bucket. fetch_history already validates rows,
+        # caches provenance and seeds absent current-session 1m bars.
+        recovered_rows = fetch_history(
+            symbol, "1", 3, end_date=local_date, use_cache=False,
+            budget_wait_seconds=wait_seconds,
+        )
+    except MarketDataUnavailable:
+        return False
+    if not recovered_rows:
+        return False
+
+    recovered_local = candle_snapshot(symbol, 5, completed_only=False)
+    recovered_by_timestamp = {
+        int(row["timestamp"]): row for row in recovered_local
+        if isinstance(row, dict) and row.get("timestamp") is not None
+    }
+    return all(
+        stamp in recovered_by_timestamp
+        and recovered_by_timestamp[stamp].get("complete") is True
+        for stamp in confirmed_gaps
+    )
+
+
 def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None, require_session_prefix: bool = False, force_history_refresh: bool = False, refresh_incomplete_prefix: bool = True):
     """Return session history with validated local stream bars preferred for today.
 
@@ -470,6 +554,28 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         if epoch_ist_date(row["timestamp"]) == local_date
         and row["timestamp"] + minutes * 60 <= moment.timestamp()
     ]
+    # If an official completed 5m candle exists but its canonical local
+    # aggregate is absent/incomplete, make one bounded 1m REST repair attempt.
+    # The existing bootstrap callback seeds only missing 1m timestamps and
+    # rebuilds 5m/15m through the existing aggregator.
+    if socket_usable and not is_market_index and resolution == "5":
+        if _recover_confirmed_1m_gaps(
+            canonical, provider_session, local_date, moment,
+            budget_wait_seconds=budget_wait_seconds,
+            wait_deadline_monotonic=wait_deadline_monotonic,
+        ):
+            local_bars = candle_snapshot(canonical_symbol(symbol), minutes, completed_only=True)
+            session_bars = [
+                row for row in local_bars
+                if epoch_ist_date(row["timestamp"]) == local_date
+                and row.get("complete")
+                and (row.get("volume_baseline_valid") or index_without_traded_volume)
+                and row.get("ticks", 0) > 0
+            ]
+            local_age = (
+                moment.timestamp() - (session_bars[-1]["timestamp"] + minutes * 60)
+                if session_bars else None
+            )
     provider_age = None
     if provider_session:
         latest_provider = max(provider_session, key=lambda row: row["timestamp"])
