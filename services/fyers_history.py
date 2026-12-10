@@ -338,7 +338,7 @@ def session_prefix_diagnostics(session_date=None):
     return sorted(rows, key=lambda row: (row["resolution"], row["symbol"]))
 
 
-def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None, require_session_prefix: bool = False):
+def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None, require_session_prefix: bool = False, force_history_refresh: bool = False, refresh_incomplete_prefix: bool = True):
     """Return session history with validated local stream bars preferred for today.
 
     Historical REST candles remain the bootstrap and recovery source. Equity
@@ -395,6 +395,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             symbol, resolution, days, end_date=local_date, use_cache=True,
             budget_wait_seconds=remaining_wait,
             cache_ttl_seconds=45.0 if is_market_index and resolution in {"5", "15"} else None,
+            use_cache=not force_history_refresh,
         )
     historical = [row for row in cached_history if epoch_ist_date(row["timestamp"]) < local_date]
     # Daily candles and any future supported non-intraday resolutions are
@@ -463,7 +464,8 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     # tail. Refresh a small two-day provider window only when the local stream
     # cannot supply a fresh completed candle. This avoids stale 8-hour cache
     # rows without adding REST calls for symbols with healthy socket candles.
-    if age is None or age < 0 or age > max_age or (require_session_prefix and not provider_prefix_complete):
+    if (age is None or age < 0 or age > max_age
+            or (require_session_prefix and refresh_incomplete_prefix and not provider_prefix_complete)):
         tail_wait = budget_wait_seconds
         if wait_deadline_monotonic is not None:
             tail_wait = min(
