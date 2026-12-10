@@ -476,3 +476,19 @@ def test_session_prefix_diagnostics_report_complete_and_missing_opening_bars():
     rows={row["symbol"]:row for row in history.session_prefix_diagnostics(start.date())}
     assert rows["NSE:HDFCBANK-EQ"]["status"]=="INCOMPLETE"
     assert rows["NSE:HDFCBANK-EQ"]["missing_bars_through_latest"]==1
+
+
+
+def test_strategy_history_excludes_forming_provider_intraday_bar(monkeypatch):
+    import services.fyers_data_socket as socket
+    now=datetime(2026,12,8,10,2,tzinfo=IST)
+    previous={"timestamp":int(datetime(2026,12,7,15,20,tzinfo=IST).timestamp()),"open":"99","high":"101","low":"98","close":"100","volume":"900"}
+    completed={"timestamp":int(datetime(2026,12,8,9,55,tzinfo=IST).timestamp()),"open":"100","high":"102","low":"99","close":"101","volume":"1000"}
+    forming={"timestamp":int(datetime(2026,12,8,10,0,tzinfo=IST).timestamp()),"open":"101","high":"103","low":"100","close":"102","volume":"1100"}
+    monkeypatch.setattr(history,"fetch_history",lambda *args,**kwargs:[previous,completed,forming])
+    monkeypatch.setattr(socket,"snapshot",lambda:{"connected":False,"recovery_required":False,"reconnect_gap_detected":False})
+    monkeypatch.setattr(socket,"candle_snapshot",lambda *args,**kwargs:[])
+    rows=history.fetch_strategy_history("NSE:RELIANCE-EQ","5",1,now=now)
+    stamps=[row["timestamp"] for row in rows]
+    assert previous["timestamp"] in stamps and completed["timestamp"] in stamps
+    assert forming["timestamp"] not in stamps

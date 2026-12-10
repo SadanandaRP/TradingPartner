@@ -70,6 +70,16 @@ _startup_scan_pending = True
 _prefix_bootstrap_lock = threading.Lock()
 _prefix_bootstrap_state = {"session_date": None, "attempts": {}, "failures": {}}
 
+
+def _prefix_bootstrap_retry_delay(failure_count: int) -> float:
+    """Return a 60-second initial retry with exponential backoff capped at 15m."""
+    try:
+        failures = max(0, int(failure_count))
+    except (TypeError, ValueError, OverflowError):
+        failures = 0
+    return min(60.0 * (2 ** max(0, failures - 1)), 900.0)
+
+
 _BUDGET_KEYS = ("automatic_research_scan_date", "automatic_research_scans_today", "automatic_research_last_scan_epoch", "automatic_research_quota_paused")
 
 
@@ -457,7 +467,7 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
         candidate = next((
             symbol for symbol in pending
             if symbol not in attempts or now_monotonic - attempts[symbol] >=
-            min(60.0 * (2 ** int(failures.get(symbol, 0))), 900.0)
+            _prefix_bootstrap_retry_delay(failures.get(symbol, 0))
         ), None)
         if candidate is None:
             return {"status": "COOLDOWN", "symbol": None,

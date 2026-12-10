@@ -531,7 +531,10 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             # would discard fresh local bars when the provider prefix needed repair.
 
     if not session_bars or age is None or age < 0 or age > max_age:
-        return cached_history
+        # Exclude an in-progress intraday provider candle from strategy inputs.
+        completed_provider = historical + provider_session
+        by_timestamp = {int(row["timestamp"]): dict(row) for row in completed_provider}
+        return sorted(by_timestamp.values(), key=lambda row: int(row["timestamp"]))
     normalized = [
         {"timestamp": row["timestamp"], "open": str(row["open"]),
          "high": str(row["high"]), "low": str(row["low"]),

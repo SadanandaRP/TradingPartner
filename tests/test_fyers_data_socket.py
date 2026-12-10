@@ -923,3 +923,29 @@ def test_startup_candle_reset_discards_stored_generation_from_active_memory():
         assert stream._last_observation_timestamp == {}
         assert stream._candle_trace["accepted_ticks"] == 0
         assert stream._candle_trace["symbols"] == {}
+
+
+
+def test_repeated_same_trade_update_does_not_invalidate_verified_volume_baseline(monkeypatch):
+    stamp = int(datetime(2026, 12, 4, 9, 15, 10, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 20)
+    with stream._LOCK:
+        stream._candles.clear()
+        stream._last_day_volume.clear()
+        stream._last_volume_date.clear()
+        stream._last_volume_timestamp.clear()
+        stream._last_trade_timestamp.clear()
+        stream._last_trade_qty.clear()
+        stream._state["connected"] = True
+        stream._state["recovery_required"] = False
+    def send(trade_time, total, quantity, price):
+        return stream.handle_message({"type":"sf","symbol":"NSE:RELIANCE-EQ","ltp":price,
+            "last_traded_time":trade_time,"vol_traded_today":total,"last_traded_qty":quantity})
+    assert send(stamp,5000,10,100.0) is True
+    assert send(stamp+5,5025,25,100.1) is True
+    before=stream.candle_snapshot("NSE:RELIANCE-EQ",5,completed_only=False)[0]
+    assert before["volume_baseline_valid"] is True and before["volume"]==25
+    assert send(stamp+5,5025,25,100.1) is True
+    after=stream.candle_snapshot("NSE:RELIANCE-EQ",5,completed_only=False)[0]
+    assert after["volume_baseline_valid"] is True and after["volume"]==25
+    assert after["volume_source"]=="FYERS_LAST_TRADE_QTY_VERIFIED"

@@ -35,6 +35,7 @@ _last_day_volume: dict[str, int] = {}
 _last_volume_date: dict[str, str] = {}
 _last_volume_timestamp: dict[str, int] = {}
 _last_trade_timestamp: dict[str, int] = {}
+_last_trade_qty: dict[str, int] = {}
 _last_observation_timestamp: dict[str, int] = {}
 # Bounded, payload-free diagnostics for the tick -> candle pipeline.
 _candle_trace = {
@@ -127,6 +128,7 @@ def _update_candles(
     with _LOCK:
         previous_total = _last_day_volume.get(symbol)
         previous_stamp = _last_volume_timestamp.get(symbol)
+        previous_last_qty = _last_trade_qty.get(symbol)
         previous_date = _last_volume_date.get(symbol)
         volume_reset = False
         if previous_date != session_date:
@@ -146,6 +148,12 @@ def _update_candles(
         verified_trade_delta = bool(
             not index_without_volume and not volume_reset and last_qty > 0
             and cumulative_delta == last_qty
+        )
+        duplicate_trade_observation = bool(
+            not index_without_volume and not volume_reset
+            and previous_total is not None and previous_stamp is not None
+            and stamp == previous_stamp and cumulative_delta == 0
+            and last_qty > 0 and last_qty == previous_last_qty
         )
         for minutes in (1, 5, 15):
             interval = minutes * 60
@@ -193,7 +201,8 @@ def _update_candles(
                 bar["volume_integrity_invalidated"] = True
                 bar["volume_baseline_valid"] = False
                 bar["volume_source"] = "CUMULATIVE_VOLUME_RESET"
-            elif same_interval_observation and not bar.get("volume_integrity_invalidated"):
+            elif (same_interval_observation and not bar.get("volume_integrity_invalidated")
+                  and not duplicate_trade_observation):
                 if bar.get("volume_baseline_valid") is True and verified_trade_delta:
                     bar["volume_source"] = "FYERS_LAST_TRADE_QTY_VERIFIED"
                 else:
@@ -222,6 +231,7 @@ def _update_candles(
             _last_day_volume[symbol] = volume_total
             _last_volume_date[symbol] = session_date
             _last_volume_timestamp[symbol] = stamp
+            _last_trade_qty[symbol] = last_qty
     # Candles remain process-local; no candle files or SQLite writes are made.
     _trace_candle(symbol, "accepted", stamp=stamp)
 
@@ -800,6 +810,7 @@ def _on_error(message):
             _last_volume_date.clear()
             _last_volume_timestamp.clear()
             _last_trade_timestamp.clear()
+            _last_trade_qty.clear()
             _last_observation_timestamp.clear()
             _state.update(status="DEGRADED", connected=False, recovery_required=True,
                           reconnect_gap_detected=True, last_error=type(message).__name__,
@@ -839,6 +850,7 @@ def _reset_active_candle_state_for_startup():
         _last_volume_date.clear()
         _last_volume_timestamp.clear()
         _last_trade_timestamp.clear()
+        _last_trade_qty.clear()
         _last_observation_timestamp.clear()
         _quotes.clear()
         _depth_quotes.clear()

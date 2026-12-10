@@ -8,6 +8,7 @@ from core.config import settings
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import finalize_excursion_metrics
+from services.paper_risk_config import MAX_OPEN_POSITIONS
 
 def positions():
     with connect() as db:return [dict(r) for r in db.execute("SELECT * FROM positions ORDER BY opened_at DESC")]
@@ -21,6 +22,14 @@ def _positive_decimal(value, name):
         raise ValueError(f"{name} must be finite and greater than zero")
     return result
 
+def _validate_max_open_positions(value):
+    """Prevent callers from widening the configured Phase 1 two-slot limit."""
+    if (not isinstance(value, int) or isinstance(value, bool)
+            or not 1 <= value <= MAX_OPEN_POSITIONS):
+        raise ValueError(f"max_open_positions must be between 1 and {MAX_OPEN_POSITIONS}")
+    return value
+
+
 def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,session_key=None,
                   tick_size=None,entry_metadata=None,quote_snapshot=None,
                   require_market_session=False,max_open_positions=2):
@@ -30,8 +39,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
     """
     if not settings.paper_only or settings.live_orders_enabled:
         raise RuntimeError("Paper broker refuses operation outside PAPER_ONLY mode")
-    if not isinstance(max_open_positions,int) or isinstance(max_open_positions,bool) or not 1<=max_open_positions<=4:
-        raise ValueError("max_open_positions must be between 1 and 4")
+    max_open_positions = _validate_max_open_positions(max_open_positions)
     if side not in {"LONG","SHORT"}:raise ValueError("Invalid side")
     if not isinstance(qty,int) or isinstance(qty,bool) or qty<1 or qty>1000:
         raise ValueError("Quantity must be 1..1000")

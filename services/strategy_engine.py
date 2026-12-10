@@ -188,19 +188,19 @@ def setup_no_signal_reason(diagnostics):
     return "NO_QUALIFYING_SETUP_AFTER_VALIDATION"
 
 def target_stop_r(peak_r, entry, one_r, side, friction_per_share=0):
-    """Cost-aware profit lock: +1.55R BE+F, +2R lock 1.80R+F,
-    +2.5R lock 2.15R+F, >=3R peak minus .45R+F, no peak-R cap."""
+    """Cost-aware profit lock; cap the ladder's peak-R input at 10R."""
     if side not in {"LONG","SHORT"}:raise ValueError("side must be LONG or SHORT")
     peak=dec(peak_r);e=dec(entry);r=dec(one_r);f=dec(friction_per_share)
     if peak<0 or e<=0 or r<=0 or f<0:raise ValueError("invalid peak, entry, R distance or friction")
     if peak<D("1.55"):return None
-    if peak<D(2):locked=D(0)
-    elif peak<D("2.5"):locked=D("1.80")
-    elif peak<D(3):locked=D("2.15")
-    else:locked=max(D("2.15"),peak-D(".45"))
+    lock_peak=min(peak,D(10))
+    if lock_peak<D(2):locked=D(0)
+    elif lock_peak<D("2.5"):locked=D("1.80")
+    elif lock_peak<D(3):locked=D("2.15")
+    else:locked=max(D("2.15"),lock_peak-D(".45"))
     px=e+(locked*r+f if side=="LONG" else -(locked*r+f))
     if px<=0:raise ValueError("Cost-adjusted protective stop must remain positive")
-    return {"locked_r":locked,"stop_price":px,"peak_r":peak}
+    return {"locked_r":locked,"stop_price":px,"peak_r":peak,"lock_peak_r":lock_peak}
 
 def size_position(equity,entry,stop,risk_pct=.5,available_funds=None,margin_per_share=None,
                   participation_cap=None,volume=None,fee_rate=None,fixed_cost="0"):
