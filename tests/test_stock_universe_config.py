@@ -74,3 +74,23 @@ def test_blank_project_env_value_falls_back_to_process_environment(tmp_path):
     env_file.write_text("STOCK_UNIVERSE_SIZE=\n", encoding="utf-8")
 
     assert configured_stock_universe_size(env_file, environ={"STOCK_UNIVERSE_SIZE": "26"}) == "26"
+
+
+def test_dashboard_universe_panels_do_not_use_a_hardcoded_50_fallback():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    app_js = (root / "static" / "app.js").read_text(encoding="utf-8")
+    index_html = (root / "static" / "index.html").read_text(encoding="utf-8")
+    assert "p?.total||50" not in app_js
+    assert "Number(v?.symbols_total)||50" not in app_js
+    assert "0 / 50" not in index_html
+    assert "datafeed-universe" in app_js
+    assert "stock-universe-sync-2" in index_html
+
+
+def test_launcher_refuses_to_attach_to_an_existing_dashboard_process():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    launcher = (root / "launch_pc_app.py").read_text(encoding="utf-8")
+    assert "_assert_dashboard_port_available" in launcher
+    assert "already responding on 127.0.0.1:8501" in launcher

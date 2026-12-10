@@ -440,6 +440,10 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   },
   "equity_universe_size": len(WATCHLIST),
    "equity_universe_name": "NIFTY 50",
+   "stock_universe": {"configured_equities": len(WATCHLIST), "available_equities": len(WATCHLIST) if len(WATCHLIST) == 50 else 50,
+    "equity_symbols": list(WATCHLIST.keys()), "index_symbols": ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"],
+    "expected_total_subscriptions": len(WATCHLIST) + 2, "configuration_source": "PROJECT_DOTENV_OR_PROCESS_ENV",
+    "live_orders_enabled": False, "entry_authorized": False},
    "scanner_expected_symbols": len(scanner_symbols),
   "scanner_fresh_quotes": scanner_audit.get("fresh_quotes", 0),
   "scanner_missing_5m_symbols": scanner_audit.get("symbols_missing_5m", []),
@@ -623,6 +627,20 @@ def _apply_scanner_startup_readiness(payload):
  payload["scanner_startup_entry_authorized"] = False
  payload["live_orders_enabled"] = False
  return payload
+
+
+@router.get('/config/universe')
+def stock_universe_configuration():
+ """Return configured equities and separately counted index subscriptions."""
+ from services.market_data import _AVAILABLE_WATCHLIST, STOCK_UNIVERSE_SIZE, WATCHLIST
+ from core.config import configured_stock_universe_size
+ raw = configured_stock_universe_size()
+ return {"universe_name": "NIFTY 50", "configured_equity_count": STOCK_UNIVERSE_SIZE,
+  "available_equity_count": len(_AVAILABLE_WATCHLIST), "equity_symbols": list(WATCHLIST.keys()),
+  "index_symbols": ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"],
+  "expected_total_subscriptions": STOCK_UNIVERSE_SIZE + 2,
+  "configuration_source": "PROJECT_DOTENV" if raw is not None and str(raw).strip() else "PROCESS_ENV_OR_DEFAULT",
+  "paper_only": True, "live_orders_enabled": False, "entry_authorized": False}
 
 
 @router.get('/data-feed/quality')

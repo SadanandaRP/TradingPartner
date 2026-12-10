@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=stock-universe-config-sync-1">
+<link rel="stylesheet" href="/static/styles.css?v=stock-universe-sync-2">
 </head>
 <body>
 <div class="app-shell">
@@ -154,7 +154,7 @@
   <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>Pre-market engine</b><small>Scheduled for 08:30 IST on NSE trading days</small></div></div><div class="scanner-status-items">
    <article class="scanner-stat"><span>ENGINE STATUS</span><b id="premarket-status">WAITING</b></article>
    <article class="scanner-stat"><span>LAST RUN</span><b id="premarket-last">—</b></article>
-   <article class="scanner-stat"><span>INSTRUMENTS READY</span><b id="premarket-ready">0 / 50</b></article>
+   <article class="scanner-stat"><span>INSTRUMENTS READY</span><b id="premarket-ready">0 / —</b></article>
    <article class="scanner-stat scanner-stat-guard"><span>EXECUTION</span><b>RESEARCH ONLY</b><small>Paper entries remain separately gated</small></article>
   </div></div>
   <div class="metric-grid">
@@ -181,7 +181,7 @@
   <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>Historical research engine</b><small>FYERS completed candles · no order routing</small></div></div><div class="scanner-status-items">
    <article class="scanner-stat"><span>JOB STATUS</span><b id="historical-status">NOT RUN</b></article>
    <article class="scanner-stat"><span>PROGRESS</span><b id="historical-progress">0%</b></article>
-   <article class="scanner-stat"><span>SYMBOLS LOADED</span><b id="historical-symbols">0 / 50</b></article>
+   <article class="scanner-stat"><span>SYMBOLS LOADED</span><b id="historical-symbols">0 / —</b></article>
    <article class="scanner-stat scanner-stat-guard"><span>EXECUTION</span><b>DISABLED</b><small>Cannot open paper positions</small></article>
   </div></div>
   <article class="panel scan-progress-panel"><div class="panel-header"><div><div class="section-kicker">REPLAY PIPELINE</div><h3 id="historical-stage">Waiting to start</h3><p class="scanner-panel-copy" id="historical-detail">Loads completed FYERS daily and intraday candles under the shared REST quota.</p></div><span class="range-pill" id="historical-journal">NOT PERSISTED</span></div><div class="scan-progress-track"><div class="scan-progress-fill" id="historical-progress-bar" style="width:0%"></div></div><div class="panel-foot"><span>Point-in-time replay</span><span class="panel-foot-spacer"></span><span>No synthetic candles</span></div></article>
@@ -255,7 +255,7 @@
   <article class="panel">
    <div class="panel-header"><div><div class="section-kicker">PER-INSTRUMENT FEED AUDIT</div><h3>Quote, trade-time and candle integrity</h3><p class="scanner-panel-copy" id="datafeed-reason">Waiting for feed.</p><p class="scanner-panel-copy" id="datafeed-check-reason">Fresh check not started.</p></div><span class="range-pill" id="datafeed-asof">NOT CHECKED</span></div>
    <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>QUOTE</th><th>QUOTE AGE</th><th>LAST TRADE</th><th>TRADE AGE</th><th>1M BARS</th><th>5M BARS</th><th>15M BARS</th></tr></thead><tbody id="datafeed-symbols"><tr><td colspan="8" class="empty-cell">Waiting for data…</td></tr></tbody></table></div>
-   <div class="scanner-table-foot"><span id="datafeed-error">No data.</span><span>No REST requests</span></div>
+   <div class="scanner-table-foot"><span id="datafeed-error">No data.</span><span id="datafeed-universe">— equities · — total subscriptions</span><span>No REST requests</span></div>
   </article>
   
  </section>
@@ -266,7 +266,7 @@
   </div>
   <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>Chronological replay</b><small>Quota-paced FYERS historical data · no order routing</small></div></div><div class="scanner-status-items">
    <article class="scanner-stat"><span>AUDIT STATUS</span><b id="missed-audit-status">NOT RUN</b></article>
-   <article class="scanner-stat"><span>INSTRUMENTS CHECKED</span><b id="missed-audit-progress">0 / 50</b></article>
+   <article class="scanner-stat"><span>INSTRUMENTS CHECKED</span><b id="missed-audit-progress">0 / —</b></article>
    <article class="scanner-stat"><span>POTENTIAL SETUPS</span><b id="missed-audit-count">0</b></article>
    <article class="scanner-stat scanner-stat-guard"><span>EXECUTION</span><b>DISABLED</b><small>Audit cannot open paper positions</small></article>
   </div></div>
@@ -329,6 +329,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=stock-universe-config-sync-1" defer></script>
+<script src="/static/app.js?v=stock-universe-sync-2" defer></script>
 </body>
 </html>

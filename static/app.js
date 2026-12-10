@@ -140,8 +140,8 @@ function renderOverviewCommandCenter(){
  set('overview-vix-value',quoteValue(vix));set('overview-vix-change',quoteChange(vix));
  const equityQuotes=quotes.filter(q=>!String(q.fyers_symbol||'').endsWith('-INDEX'));
  const freshEquities=equityQuotes.filter(q=>q.quote_fresh===true||q.socket_live===true).length;
- const configuredEquityCount=Number(feed.equity_universe_size??d.data_quality?.equity_universe_size??0);set('overview-universe-value',String(equityQuotes.length||'—')+' / '+(configuredEquityCount||'—'));
- set('overview-universe-detail',freshEquities+' fresh');
+ const configuredEquityCount=Number(feed.equity_universe_size??d.data_quality?.equity_universe_size??0);set('overview-universe-value',String(configuredEquityCount||'—')+' EQUITIES');
+ set('overview-universe-detail',freshEquities+' fresh · '+equityQuotes.length+' quote rows returned');
  setStatus('overview-check-app',appGood?'HEALTHY':healthStatus,appGood?'good':'bad');
  setStatus('overview-check-fyers',fyersLabel,fyersConnected?'good':'bad');
  const preStatus=String(first(p,['status'],'NOT RUN')).toUpperCase();
@@ -321,7 +321,8 @@ function renderPremarket(p){
  const count=bias=>ready.filter(x=>x.bias===bias).length;
  set('premarket-status',first(p,['status'],'WAITING'));
  set('premarket-last',time(p?.last_run_at));
- set('premarket-ready',ready.length+' / '+(p?.total||50));
+ const configuredEquities=Number(state.dataFeedQuality?.equity_universe_size??state.dashboard?.data_quality?.equity_universe_size??0);
+ set('premarket-ready',ready.length+' / '+(Number(p?.total)||configuredEquities||'—'));
  set('premarket-bullish',count('BULLISH'));
  set('premarket-bearish',count('BEARISH'));
  set('premarket-mixed',count('MIXED'));
@@ -406,7 +407,9 @@ function renderScanValidation(v){
 function renderMissedAudit(v){
  state.missedAudit=v||{};
  const status=String(v?.status||'NOT RUN').toUpperCase();
- const total=Number(v?.symbols_total)||50,done=Number(v?.symbols_done)||0;
+ const configuredEquities=Number(state.dataFeedQuality?.equity_universe_size??state.dashboard?.data_quality?.equity_universe_size??0);
+ const total=v?.symbols_total!==null&&v?.symbols_total!==undefined?Number(v.symbols_total):configuredEquities;
+ const done=Number(v?.symbols_done)||0;
  const setups=Array.isArray(v?.potential_setups)?v.potential_setups:[];
  const results=Array.isArray(v?.results)?v.results:[];
  const failures=Array.isArray(v?.failures)?v.failures:[];
@@ -415,7 +418,7 @@ function renderMissedAudit(v){
  const outside=setups.filter(x=>x.classification==='OUTSIDE_ENTRY_WINDOW').length;
  const runButton=$('run-missed-audit');if(runButton){runButton.disabled=status==='RUNNING'||status==='QUEUED';runButton.textContent=runButton.disabled?'Audit running…':'Run missed trade audit ↗';}
  set('missed-audit-status',status);
- set('missed-audit-progress',done+' / '+(total||50));
+ set('missed-audit-progress',done+' / '+(total||'—'));
  set('missed-audit-count',setups.length);
  set('missed-audit-clock-eligible',eligible);
  set('missed-audit-outside-window',outside);
@@ -766,6 +769,7 @@ function renderDataFeedQuality(payload){
   endpointBody.innerHTML=endpoints.length?endpoints.map(([name,count])=>'<tr><td>'+esc(name.toUpperCase())+'</td><td class="mono">'+esc(count)+'</td></tr>').join('')
    :'<tr><td colspan="2" class="empty-cell">'+(usage.storage_status==='UNAVAILABLE'?'Usage ledger unavailable.':'No FYERS REST requests recorded today.')+'</td></tr>';
  }
+ set('datafeed-universe',Number(p.equity_universe_size||0)+' equities · '+Number(p.symbols_expected||0)+' total subscriptions');
  set('datafeed-status',String(p.live_feed_status||p.status||'UNKNOWN').replaceAll('_',' '));
  set('datafeed-check-status',String(p.fresh_check_status||'NOT_STARTED').replaceAll('_',' '));
  set('datafeed-check-progress',String(p.fresh_check_quotes??0)+' / '+String(p.fresh_check_expected_symbols??0)

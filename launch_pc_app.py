@@ -1,4 +1,5 @@
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -32,7 +33,16 @@ def wait_for_server(process, timeout_seconds=30):
     raise TimeoutError("TradingPartner did not become healthy within 30 seconds.")
 
 
+def _assert_dashboard_port_available():
+    """Prevent an older server from being mistaken for this launch's child."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.5)
+        if probe.connect_ex(("127.0.0.1", 8501)) == 0:
+            raise RuntimeError("TradingPartner is already responding on 127.0.0.1:8501. Stop the existing process before launching the updated app.")
+
+
 def main():
+    _assert_dashboard_port_available()
     process = subprocess.Popen(
         [
             sys.executable,
