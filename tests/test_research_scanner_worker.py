@@ -845,3 +845,47 @@ def test_session_prefix_bootstrap_does_not_fetch_without_fresh_live_quality(monk
     })
     assert result["status"] == "WAITING_FOR_DATA_QUALITY"
     assert result["entry_authorized"] is False
+
+
+
+def test_market_data_readiness_bootstraps_prefix_even_when_socket_candles_pass(monkeypatch):
+    import services.fyers_connection as connection
+    import services.fyers_data_socket as socket
+    import routers.api as api
+    import services.market_data as market_data
+    import services.scanner as scanner
+    from services import research_scanner_worker as worker
+
+    monkeypatch.setattr(connection, "fyers_status", lambda: {"connected": True})
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": True, "recovery_required": False,
+        "symbol_health": {
+            "NSE:AAA-EQ": {"quote_fresh": True},
+            "NSE:BBB-EQ": {"quote_fresh": True},
+        },
+    })
+    monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ", "BBB": "NSE:BBB-EQ"})
+    quality = {
+        "status": "HEALTHY",
+        "live_feed_status": "HEALTHY",
+        "scanner_feed_status": "VALID",
+        "fresh_check_status": "VALID",
+        "feed_diagnostics": {
+            "strategy_session_prefix": {
+                "status": "INCOMPLETE", "valid_symbols": 1, "expected_symbols": 2,
+            }
+        },
+    }
+    monkeypatch.setattr(api, "data_feed_quality", lambda: quality)
+    calls = []
+    monkeypatch.setattr(worker, "_bootstrap_one_session_prefix", lambda current: (
+        calls.append(current) or {"status": "INCOMPLETE", "entry_authorized": False}
+    ))
+    monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda: {"valid": True})
+
+    result = worker._check_market_data_readiness()
+
+    assert calls == [quality]
+    assert result["status"] == "WAITING_FOR_SESSION_PREFIX"
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
