@@ -18,7 +18,7 @@ import time
 NTP_EPOCH_DELTA = 2208988800
 # Use independent NTP operators. Both providers must pass the same strict
 # offset, inter-source skew and measurement-uncertainty checks below.
-NTP_SERVERS = ("time.windows.com", "time.google.com")
+NTP_SERVERS = ("time.windows.com", "time.google.com", "time.cloudflare.com")
 MAX_OFFSET_SECONDS = 0.050
 MAX_INTER_SOURCE_SKEW_SECONDS = 0.050
 MAX_ROUND_TRIP_SECONDS = 1.0
