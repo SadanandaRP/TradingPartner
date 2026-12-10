@@ -24,6 +24,8 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     from services.fyers_data_socket import snapshot as socket_snapshot, candle_snapshot
     from core.time_utils import IST
     moment = now or datetime.now(timezone.utc)
+    if not isinstance(symbol, str) or not symbol.strip():
+        return {"valid": False, "reason": "CANDLE_EVIDENCE_SYMBOL_MISSING"}
     try:
         expected = int(expected_trigger_bar_timestamp)
     except (TypeError, ValueError, OverflowError):
