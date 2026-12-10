@@ -34,9 +34,9 @@ def test_candidate_15m_snapshot_uses_per_symbol_observation_time(monkeypatch):
     )
 
     assert result["status"] == "READY"
-    assert calls["snapshot_now"] == observed_at
+    assert calls["bundle_now"] == observed_at
     assert calls["completed_now"] == observed_at
-    assert calls["snapshot_now"] != scan_started
+    assert calls["bundle_now"] != scan_started
 
 
 def test_candidate_evaluation_exception_is_counted_as_validation_failure():
