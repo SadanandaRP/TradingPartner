@@ -435,6 +435,7 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
         fetch_strategy_history(
             candidate, "5", 1, now=moment,
             budget_wait_seconds=1.5, require_session_prefix=True,
+            force_history_refresh=True, refresh_incomplete_prefix=False,
         )
     except Exception as exc:
         _logger.warning("Session-prefix bootstrap unavailable for %s: %s",
