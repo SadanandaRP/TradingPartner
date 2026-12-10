@@ -24,7 +24,8 @@ from recovery.kill_switch import entries_blocked
 from services.scan_validation import (validate_candles, verify_indicators,
     validate_setup_decision, verify_decision_replay)
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
-from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MINIMUM_REWARD_RISK, get_starting_capital
+from services.paper_risk_config import (RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS,
+    MINIMUM_REWARD_RISK, CASH_UTILIZATION_CAP, get_starting_capital)
 
 router=APIRouter()
 
@@ -900,7 +901,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         estimate = size_quantity_for_risk(
                             equity=starting_capital, entry_price=result["entry_reference"],
                             stop_price=result["stop_loss"], side=result["side"],
-                            risk_pct=RISK_PER_TRADE_PCT, available_funds=starting_capital,
+                            risk_pct=RISK_PER_TRADE_PCT,
+                            available_funds=starting_capital * CASH_UTILIZATION_CAP / Decimal(MAX_OPEN_POSITIONS),
                             spread_pct=ctx["research_quote"]["spread_pct"], entry_price_is_executable=False)
                         if estimate["quantity"] > 0:
                             economics = round_trip_net_reward_risk(
