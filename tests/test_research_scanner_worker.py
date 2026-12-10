@@ -798,7 +798,7 @@ def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(m
     monkeypatch.setattr(worker, "_prefix_bootstrap_state", {
         "session_date": None, "attempts": {},
     })
-    clock = iter((100.0, 101.0, 131.0))
+    clock = iter((100.0, 101.0, 112.0))
     monkeypatch.setattr(worker.time, "monotonic", lambda: next(clock))
     observed = {"symbols": [], "valid": set()}
 
