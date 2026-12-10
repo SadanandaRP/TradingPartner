@@ -114,8 +114,11 @@ def test_local_candles_aggregate_ohlcv_without_inventing_initial_volume(monkeypa
     assert len(one) == 2
     assert one[0]["volume"] == 0  # no baseline or last-trade quantity on first tick
     assert one[1]["volume"] == 20
-    assert one[1]["volume_source"] == "FYERS_LAST_TRADE_QTY_PARTIAL"
-    assert one[1]["volume_baseline_valid"] is False
+    # The prior socket observation was in the preceding 1m interval. The
+    # cumulative-volume delta exactly matches this trade's quantity, so this
+    # newly observed 1m bar has a verified volume baseline.
+    assert one[1]["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
+    assert one[1]["volume_baseline_valid"] is True
     assert five[0]["open"] == 100
     assert five[0]["high"] == 103
     assert five[0]["low"] == 100
