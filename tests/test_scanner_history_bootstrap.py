@@ -204,6 +204,7 @@ def test_preflight_can_force_one_history_dispatch_without_prefix_repair_retry(mo
 
     complete = [candle(15, 100), candle(20, 101), candle(25, 102)]
     calls = []
+    monkeypatch.setattr(history, "_SESSION_PREFIX_DIAGNOSTICS", {})
 
     def fake_fetch(symbol, resolution, days, **kwargs):
         calls.append((days, kwargs.get("use_cache", True)))
