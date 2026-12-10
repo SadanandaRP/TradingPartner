@@ -109,3 +109,9 @@ def test_stale_vix_keeps_market_regime_non_authorizing_even_with_fresh_index(mon
     assert result["regime"] == "ABNORMAL_MARKET"
     assert result["entries_allowed"] is False
     assert result["classification_reasons"] == ["FRESH_COMPLETED_VIX_5M_REQUIRED"]
+
+
+def test_breadth_minimum_scales_to_small_configured_universes():
+    assert market_intelligence._minimum_breadth_coverage(50) == 20
+    assert market_intelligence._minimum_breadth_coverage(26) == 20
+    assert market_intelligence._minimum_breadth_coverage(8) == 8
