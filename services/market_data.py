@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 import time
 import threading
 from collections import deque
@@ -14,7 +15,7 @@ from core.time_utils import require_aware
 
 UNIVERSE_NAME = "NIFTY 50"
 UNIVERSE_AS_OF = "2026-12-08"
-WATCHLIST = {
+_AVAILABLE_WATCHLIST = {
     "RELIANCE": "NSE:RELIANCE-EQ",
     "HDFCBANK": "NSE:HDFCBANK-EQ",
     "BHARTIARTL": "NSE:BHARTIARTL-EQ",
@@ -66,6 +67,28 @@ WATCHLIST = {
     "MAXHEALTH": "NSE:MAXHEALTH-EQ",
     "TMPV": "NSE:TMPV-EQ",
 }
+
+def _resolve_stock_universe_size(raw_value: str | None, *, available_count: int) -> int:
+    """Validate the requested equity count against the maintained NIFTY 50 roster."""
+    raw = "50" if raw_value is None or not str(raw_value).strip() else str(raw_value).strip()
+    try:
+        size = int(raw)
+    except (TypeError, ValueError):
+        raise RuntimeError("STOCK_UNIVERSE_SIZE must be a whole number between 1 and 50.") from None
+    if str(size) != raw or not 1 <= size <= available_count:
+        raise RuntimeError(
+            f"STOCK_UNIVERSE_SIZE must be between 1 and {available_count}; received {raw!r}."
+        )
+    return size
+
+
+STOCK_UNIVERSE_SIZE = _resolve_stock_universe_size(
+    os.getenv("STOCK_UNIVERSE_SIZE"), available_count=len(_AVAILABLE_WATCHLIST)
+)
+# The configured universe is the first N symbols in the maintained, deterministic
+# NIFTY 50 order. Index instruments are subscribed separately by the data socket.
+WATCHLIST = dict(list(_AVAILABLE_WATCHLIST.items())[:STOCK_UNIVERSE_SIZE])
+
 SECTOR_MAP = {
     "RELIANCE": "ENERGY", "ONGC": "ENERGY", "COALINDIA": "ENERGY", "ADANIENT": "DIVERSIFIED",
     "HDFCBANK": "BANKS", "ICICIBANK": "BANKS", "SBIN": "BANKS", "KOTAKBANK": "BANKS", "AXISBANK": "BANKS",
@@ -85,6 +108,7 @@ SECTOR_MAP = {
     "NTPC": "UTILITIES", "POWERGRID": "UTILITIES",
     "ULTRACEMCO": "CEMENT", "ASIANPAINT": "PAINTS",
 }
+SECTOR_MAP = {symbol: sector for symbol, sector in SECTOR_MAP.items() if symbol in WATCHLIST}
 
 MAX_QUOTE_AGE_SECONDS = 15
 MAX_FUTURE_CLOCK_SKEW_SECONDS = 0.0
