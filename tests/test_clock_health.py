@@ -17,7 +17,7 @@ def test_two_consistent_ntp_sources_within_limits_authorize_clock(monkeypatch):
     assert result["max_absolute_offset_ms"] == 10.0
     assert result["inter_source_skew_ms"] == 20.0
     assert result["required_sources"] == 2
-    assert result["configured_sources"] == 2
+    assert result["configured_sources"] == 3
     assert tuple(result["sources"]) == clock_health.NTP_SERVERS
 
 
@@ -62,9 +62,9 @@ def test_wall_clock_step_invalidates_cached_ntp_result(monkeypatch):
     assert len(calls) == 2 * clock_health.NTP_SAMPLES_PER_SOURCE
 
 
-def test_one_configured_provider_timeout_fails_closed(monkeypatch):
+def test_two_provider_timeouts_fail_closed_when_only_one_source_remains(monkeypatch):
     def query(host):
-        if host == "time.google.com":
+        if host in {"time.google.com", "time.cloudflare.com"}:
             raise TimeoutError("provider unavailable")
         return _measurement(0.008, delay=0.030)
 
@@ -73,8 +73,9 @@ def test_one_configured_provider_timeout_fails_closed(monkeypatch):
     assert result["status"] == "UNVERIFIED"
     assert len(result["sources"]) == 1
     assert result["required_sources"] == 2
-    assert result["configured_sources"] == 2
+    assert result["configured_sources"] == 3
     assert "TimeoutError" in result["errors"]["time.google.com"]
+    assert "TimeoutError" in result["errors"]["time.cloudflare.com"]
 
 
 def test_both_configured_sources_must_agree_within_skew_limit(monkeypatch):
@@ -267,3 +268,19 @@ def test_ntp_clock_filter_does_not_hide_persistently_high_uncertainty(monkeypatc
     assert result["reason"] == "NTP_MEASUREMENT_UNCERTAINTY_EXCEEDS_50MS"
     assert result["max_measurement_uncertainty_ms"] == 60.0
 
+
+
+def test_clock_verification_remains_valid_with_any_two_independent_sources(monkeypatch):
+    def query(host):
+        if host == "time.google.com":
+            raise TimeoutError("one provider unavailable")
+        return _measurement(0.006 if host == "time.windows.com" else -0.006)
+
+    monkeypatch.setattr(clock_health, "_query_ntp", query)
+    result = clock_health.get_clock_health(force=True)
+
+    assert result["status"] == "VALID"
+    assert result["required_sources"] == 2
+    assert result["configured_sources"] == 3
+    assert set(result["sources"]) == {"time.windows.com", "time.cloudflare.com"}
+    assert "time.google.com" in result["errors"]
