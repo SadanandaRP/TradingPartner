@@ -59,7 +59,7 @@ def test_wall_clock_step_invalidates_cached_ntp_result(monkeypatch):
     monkeypatch.setattr(clock_health.time, "time", lambda: 1001.1)
     result = clock_health.get_clock_health()
     assert result["status"] == "VALID"
-    assert len(calls) == 2 * clock_health.NTP_SAMPLES_PER_SOURCE
+    assert len(calls) == len(clock_health.NTP_SERVERS) * clock_health.NTP_SAMPLES_PER_SOURCE
 
 
 def test_two_provider_timeouts_fail_closed_when_only_one_source_remains(monkeypatch):
