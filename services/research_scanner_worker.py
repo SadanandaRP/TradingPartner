@@ -469,11 +469,15 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
         # fetch_history also attempts to populate this cache as a side effect.
         # Verify the accepted count explicitly: a successful REST response may
         # contain no completed same-session bars (especially around the open).
+        from services.fyers_data_socket import record_history_bootstrap
+        # Clear the previous in-memory bootstrap before requesting fresh data.
+        # If FYERS fails or returns unusable rows, stale candles stay unavailable
+        # rather than being mistaken for a successful reconstruction.
+        record_history_bootstrap(candidate, 5, [], replace_existing=True)
         provider_rows = fetch_history(
             candidate, "5", 1, end_date=local_date,
             use_cache=False, budget_wait_seconds=1.5,
         )
-        from services.fyers_data_socket import record_history_bootstrap
         accepted_bootstrap_bars = record_history_bootstrap(
             candidate, 5, provider_rows, replace_existing=True
         )
