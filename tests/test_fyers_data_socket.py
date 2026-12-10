@@ -912,7 +912,9 @@ def test_socket_disconnect_is_counted_once_and_reconnect_gap_survives_transport_
     stream._recover_history_after_connect()
     snapshot = stream.snapshot()
     assert snapshot["connected"] is True
-    assert snapshot["recovery_required"] is False
+    # Transport reconnection does not clear the integrity latch. A new
+    # feed generation is required before recovery can be considered complete.
+    assert snapshot["recovery_required"] is True
     assert snapshot["reconnect_gap_detected"] is True
     assert snapshot["socket_diagnostics"]["reconnect_count"] == 1
 
