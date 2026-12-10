@@ -223,7 +223,7 @@
    <article class="metric-card"><div class="metric-label">Fresh quotes</div><div class="metric-value" id="datafeed-fresh-quotes">—</div><div class="metric-foot" id="datafeed-quote-coverage">Quote freshness ≤ 15 seconds</div></article>
    <article class="metric-card"><div class="metric-label">Fresh last trades</div><div class="metric-value" id="datafeed-fresh-trades">—</div><div class="metric-foot" id="datafeed-trade-coverage">Exchange trade-time freshness ≤ 15 seconds</div></article>
    <article class="metric-card"><div class="metric-label">Symbols with local 1m candles</div><div class="metric-value" id="datafeed-1m-symbols">—</div><div class="metric-foot">Built from observed socket ticks</div></article>
-   <article class="metric-card"><div class="metric-label">Symbols with local 5m candles</div><div class="metric-value" id="datafeed-5m-symbols">—</div><div class="metric-foot">No missing bars synthesized</div></article>
+   <article class="metric-card"><div class="metric-label">Symbols with local 5m candles</div><div class="metric-value" id="datafeed-5m-symbols">—</div><div class="metric-foot">Symbol presence only; baseline and session-prefix gates are validated separately. No missing bars synthesized.</div></article>
   </div>
   <article class="panel">
    <div class="panel-header"><div><div class="section-kicker">FYERS API USAGE</div><h3>Today's REST request ledger</h3><p class="scanner-panel-copy" id="datafeed-rest-note">Persistent daily totals · IST</p></div><span class="range-pill" id="datafeed-rest-date">TODAY · IST</span></div>
@@ -329,6 +329,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=feed-bootstrap-clock-label-1" defer></script>
+<script src="/static/app.js?v=feed-bootstrap-clock-label-2" defer></script>
 </body>
 </html>
