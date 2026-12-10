@@ -23,7 +23,7 @@ def test_candidate_15m_snapshot_uses_per_symbol_observation_time(monkeypatch):
         calls["completed_now"] = now
         return candles
 
-    monkeypatch.setattr(strategy, "strategy_15m_snapshot", snapshot)
+    monkeypatch.setattr(strategy, "strategy_candle_bundle", bundle)
     monkeypatch.setattr(strategy, "_completed", completed)
     monkeypatch.setattr(strategy, "time_of_day_relative_volume_diagnostic", lambda *a, **k: {
         "value": 1.2, "diagnostics": {"status": "VALID"}
