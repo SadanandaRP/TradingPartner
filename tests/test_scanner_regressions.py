@@ -69,9 +69,9 @@ def test_breadth_coverage_blocker_updates_all_diagnostic_fields():
         "classification_reasons": ["EXISTING_MARKET_BLOCKER"],
         "block_reasons": ["EXISTING_MARKET_BLOCKER"],
     }
-    result = strategy._apply_breadth_coverage_blocker(regime, 18, 26)
+    result = strategy._apply_breadth_coverage_blocker(regime, 18, 50)
     assert result["observed_regime"] == "STRONG_BULLISH"
     assert result["regime"] == "ABNORMAL_MARKET"
     assert result["entries_allowed"] is False
     assert result["block_reasons"] == result["classification_reasons"]
-    assert "INSUFFICIENT_LIVE_BREADTH_COVERAGE:18/26_REQUIRED_20" in result["block_reasons"]
+    assert "INSUFFICIENT_LIVE_BREADTH_COVERAGE:18/50_REQUIRED_20" in result["block_reasons"]
