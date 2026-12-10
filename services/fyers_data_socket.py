@@ -9,6 +9,7 @@ import logging
 import math
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -21,6 +22,12 @@ _INDEX_MAX_FEED_AGE_SECONDS = 60
 _INDEX_FUTURE_TOLERANCE_SECONDS = 2
 _SYMBOLS = tuple(WATCHLIST.values()) + _INDEX_SYMBOLS
 _LOCK = threading.RLock()
+# Preserve event order within a symbol while allowing different symbols to progress
+# independently. The two derived timeframes have separate bounded worker tasks.
+_SYMBOL_EVENT_LOCKS = {symbol: threading.RLock() for symbol in _SYMBOLS}
+_CANDLE_AGGREGATION_EXECUTOR = ThreadPoolExecutor(
+    max_workers=8, thread_name_prefix="TradingPartnerCandle"
+)
 # Serialize start/stop transitions; the data lock remains dedicated to snapshots.
 _lifecycle_lock = threading.RLock()
 _socket = None
@@ -108,11 +115,126 @@ def _epoch(value):
         return None
 
 
+def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) -> dict[int, dict]:
+    """Build one timeframe exclusively from exact, ordered 1m source candles."""
+    interval = minutes * 60
+    grouped = {}
+    for row in rows:
+        try:
+            stamp = int(row["timestamp"])
+            bucket = stamp - (stamp % interval)
+            grouped.setdefault(bucket, {})[stamp] = row
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+
+    result = {}
+    is_index = symbol in _INDEX_SYMBOLS
+    for bucket, constituents in grouped.items():
+        ordered = [constituents[key] for key in sorted(constituents)]
+        if not ordered:
+            continue
+        expected_stamps = list(range(bucket, bucket + interval, 60))
+        actual_stamps = [int(row["timestamp"]) for row in ordered]
+        complete = bool(
+            len(ordered) == minutes
+            and actual_stamps == expected_stamps
+            and bucket + interval <= now_epoch
+        )
+        baseline_valid = bool(
+            is_index or (
+                len(ordered) == minutes
+                and all(row.get("volume_baseline_valid") is True
+                        and row.get("volume_integrity_invalidated") is not True
+                        for row in ordered)
+            )
+        )
+        invalidated = any(row.get("volume_integrity_invalidated") is True for row in ordered)
+        try:
+            prices = [
+                float(row[key])
+                for row in ordered
+                for key in ("open", "high", "low", "close")
+            ]
+            volumes = [int(row.get("volume") or 0) for row in ordered]
+            if not all(math.isfinite(value) and value > 0 for value in prices):
+                continue
+            if any(value < 0 for value in volumes):
+                continue
+            op = float(ordered[0]["open"])
+            close = float(ordered[-1]["close"])
+            high = max(float(row["high"]) for row in ordered)
+            low = min(float(row["low"]) for row in ordered)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        result[bucket] = {
+            "timestamp": bucket,
+            "open": op,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": sum(volumes),
+            "ticks": sum(int(row.get("ticks") or 0) for row in ordered),
+            "complete": complete,
+            "contiguous_from_previous": True,
+            "volume_baseline_valid": baseline_valid,
+            "volume_integrity_invalidated": invalidated,
+            "volume_source": (
+                "NOT_APPLICABLE_INDEX_NO_VOLUME" if is_index
+                else "DERIVED_FROM_VALIDATED_1M" if baseline_valid
+                else "DERIVED_FROM_1M_BASELINE_UNVERIFIED"
+            ),
+            "timestamp_source": ordered[0].get("timestamp_source", "DERIVED_FROM_1M"),
+            "source": "LOCAL_1M_AGGREGATION",
+            "source_timeframe": "1m",
+            "constituent_count": len(ordered),
+            "expected_constituent_count": minutes,
+        }
+    previous = None
+    for stamp in sorted(result):
+        row = result[stamp]
+        row["contiguous_from_previous"] = (
+            previous is None or stamp == previous + interval
+        )
+        previous = stamp
+    return result
+
+
+def _rebuild_derived_candles(symbol: str) -> None:
+    """Run independent 5m and 15m aggregation tasks over an immutable 1m snapshot."""
+    with _LOCK:
+        source_rows = [
+            dict(row) for row in _candles.get((symbol, 1), {}).values()
+        ]
+    if not source_rows:
+        return
+    now_epoch = time.time()
+    futures = {
+        minutes: _CANDLE_AGGREGATION_EXECUTOR.submit(
+            _aggregate_minute_rows, symbol, minutes, source_rows, now_epoch
+        )
+        for minutes in (5, 15)
+    }
+    # Both timeframe calculations execute concurrently. Publication is atomic
+    # per timeframe, and symbol-level event locks prevent older updates winning.
+    rebuilt = {minutes: future.result() for minutes, future in futures.items()}
+    with _LOCK:
+        for minutes, rows in rebuilt.items():
+            key = (symbol, minutes)
+            previous = _candles.get(key, {})
+            _candle_trace["bars_created"] += sum(
+                1 for stamp in rows if stamp not in previous
+            )
+            if len(rows) > 1000:
+                keep = sorted(rows)[-1000:]
+                rows = {stamp: rows[stamp] for stamp in keep}
+            _candles[key] = rows
+
+
 def _update_candles(
     symbol: str, price: float, volume_total: int, stamp: int,
     last_qty: int = 0, *, timestamp_source: str = "EXCHANGE_LAST_TRADE_TIME",
 ):
-    """Build observed 1m/5m/15m bars without assigning cross-interval volume."""
+    """Build the canonical 1m candle, then derive 5m and 15m in parallel."""
     local = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST)
     if local.weekday() >= 5:
         _trace_candle(symbol, "rejected", "NON_TRADING_DAY", stamp=stamp)
@@ -128,7 +250,6 @@ def _update_candles(
     with _LOCK:
         previous_total = _last_day_volume.get(symbol)
         previous_stamp = _last_volume_timestamp.get(symbol)
-        previous_last_qty = _last_trade_qty.get(symbol)
         previous_date = _last_volume_date.get(symbol)
         volume_reset = False
         if previous_date != session_date:
@@ -141,119 +262,113 @@ def _update_candles(
         cumulative_delta = (
             volume_total - previous_total if previous_total is not None else None
         )
-        # FYERS supplies cumulative session volume and the latest trade
-        # quantity. At a new interval boundary, require an exact first-trade
-        # match to establish the bar baseline. Within an already-established
-        # interval, cumulative deltas may aggregate multiple trades; validate
-        # that the latest trade quantity does not exceed that aggregate.
         verified_trade_delta = bool(
             not index_without_volume and not volume_reset and last_qty > 0
             and cumulative_delta == last_qty
         )
-        # A repeated SymbolUpdate can carry the same exchange trade and
-        # cumulative volume. Treat it as a duplicate even when recovery seeded
-        # the cumulative baseline but did not have the prior last-trade quantity.
         duplicate_trade_observation = bool(
             not index_without_volume and not volume_reset
             and previous_total is not None and previous_stamp is not None
             and stamp == previous_stamp and cumulative_delta == 0
             and last_qty > 0
         )
-        # Cumulative session volume is authoritative for all volume added
-        # between two observations in the same candle. last_traded_qty is the
-        # most recent trade, not necessarily the sum of every trade delivered
-        # between callbacks. It is therefore a lower-bound consistency check.
         same_interval_volume_verified = bool(
             not index_without_volume and not volume_reset
             and last_qty > 0 and cumulative_delta is not None
             and cumulative_delta >= last_qty
         )
-        for minutes in (1, 5, 15):
-            interval = minutes * 60
-            start = stamp - (stamp % interval)
-            key = (symbol, minutes)
-            current = _candles.setdefault(key, {})
-            bar_existed = start in current
-            same_interval_observation = bool(
-                not index_without_volume and previous_total is not None
-                and previous_stamp is not None
-                and previous_stamp - (previous_stamp % interval) == start
-            )
+        interval = 60
+        start = stamp - (stamp % interval)
+        key = (symbol, 1)
+        current = _candles.setdefault(key, {})
+        bar_existed = start in current
+        same_interval_observation = bool(
+            not index_without_volume and previous_total is not None
+            and previous_stamp is not None
+            and previous_stamp - (previous_stamp % interval) == start
+        )
+        if index_without_volume:
+            bar_delta = 0
+        elif same_interval_observation:
+            bar_delta = max(0, cumulative_delta)
+        else:
+            bar_delta = max(0, last_qty)
+        bar = current.get(start)
+        if bar is None:
+            previous = current[max(current)] if current else None
+            contiguous = previous is None or start == previous["timestamp"] + 60
             if index_without_volume:
-                bar_delta = 0
-            elif same_interval_observation:
-                bar_delta = max(0, cumulative_delta)
+                volume_source = "NOT_APPLICABLE_INDEX_NO_VOLUME"
+            elif verified_trade_delta:
+                volume_source = "FYERS_LAST_TRADE_QTY_VERIFIED"
+            elif last_qty > 0:
+                volume_source = "FYERS_LAST_TRADE_QTY_PARTIAL"
             else:
-                # The first observed trade in a new interval is accepted as a
-                # complete volume baseline only when the cumulative-volume
-                # change exactly equals this trade's reported quantity.
-                bar_delta = max(0, last_qty)
-            bar = current.get(start)
-            if bar is None:
-                previous = current[max(current)] if current else None
-                contiguous = previous is None or start == previous["timestamp"] + interval
-                if index_without_volume:
-                    volume_source = "NOT_APPLICABLE_INDEX_NO_VOLUME"
-                elif verified_trade_delta:
-                    volume_source = "FYERS_LAST_TRADE_QTY_VERIFIED"
-                elif last_qty > 0:
-                    volume_source = "FYERS_LAST_TRADE_QTY_PARTIAL"
-                else:
-                    volume_source = "PARTIAL_BASELINE"
-                bar = {
-                    "timestamp": start, "open": price, "high": price, "low": price,
-                    "close": price, "volume": 0, "ticks": 0,
-                    "complete": False, "contiguous_from_previous": contiguous,
-                    "volume_baseline_valid": verified_trade_delta,
-                    "volume_integrity_invalidated": volume_reset,
-                    "volume_source": volume_source,
-                    "timestamp_source": timestamp_source,
-                }
-                current[start] = bar
-            elif volume_reset:
-                bar["volume_integrity_invalidated"] = True
+                volume_source = "PARTIAL_BASELINE"
+            bar = {
+                "timestamp": start, "open": price, "high": price, "low": price,
+                "close": price, "volume": 0, "ticks": 0,
+                "complete": False, "contiguous_from_previous": contiguous,
+                "volume_baseline_valid": verified_trade_delta,
+                "volume_integrity_invalidated": volume_reset,
+                "volume_source": volume_source,
+                "timestamp_source": timestamp_source,
+                "source": "FYERS_SOCKET_1M",
+                "source_timeframe": "1m",
+                "constituent_count": 1,
+                "expected_constituent_count": 1,
+            }
+            current[start] = bar
+        elif volume_reset:
+            bar["volume_integrity_invalidated"] = True
+            bar["volume_baseline_valid"] = False
+            bar["volume_source"] = "CUMULATIVE_VOLUME_RESET"
+        elif (same_interval_observation and not bar.get("volume_integrity_invalidated")
+              and not duplicate_trade_observation):
+            if bar.get("volume_baseline_valid") is True and same_interval_volume_verified:
+                bar["volume_source"] = (
+                    "FYERS_LAST_TRADE_QTY_VERIFIED"
+                    if cumulative_delta == last_qty
+                    else "FYERS_CUMULATIVE_VOLUME_DELTA_VERIFIED"
+                )
+            else:
                 bar["volume_baseline_valid"] = False
-                bar["volume_source"] = "CUMULATIVE_VOLUME_RESET"
-            elif (same_interval_observation and not bar.get("volume_integrity_invalidated")
-                  and not duplicate_trade_observation):
-                if (bar.get("volume_baseline_valid") is True
-                        and same_interval_volume_verified):
-                    bar["volume_source"] = (
-                        "FYERS_LAST_TRADE_QTY_VERIFIED"
-                        if cumulative_delta == last_qty
-                        else "FYERS_CUMULATIVE_VOLUME_DELTA_VERIFIED"
-                    )
-                else:
-                    # The bar cannot recover after an unobserved opening
-                    # segment: its earlier volume is unknown. A bad update
-                    # also invalidates the remainder of this interval.
-                    bar["volume_baseline_valid"] = False
-                    bar["volume_source"] = (
-                        "FYERS_CUMULATIVE_DELTA_MISMATCH"
-                        if last_qty > 0 and cumulative_delta < last_qty
-                        else "FYERS_CUMULATIVE_DELTA_PARTIAL"
-                    )
-            bar["high"] = max(bar["high"], price)
-            bar["low"] = min(bar["low"], price)
-            bar["close"] = price
-            bar["ticks"] += 1
-            bar["volume"] += bar_delta
-            bar["complete"] = time.time() >= start + interval
-            if len(current) > 1200:
-                for old in sorted(current)[:-1000]:
-                    current.pop(old, None)
-            if not bar_existed:
-                _candle_trace["bars_created"] += 1
+                bar["volume_source"] = (
+                    "FYERS_CUMULATIVE_DELTA_MISMATCH"
+                    if last_qty > 0 and cumulative_delta < last_qty
+                    else "FYERS_CUMULATIVE_DELTA_PARTIAL"
+                )
+        bar["high"] = max(bar["high"], price)
+        bar["low"] = min(bar["low"], price)
+        bar["close"] = price
+        bar["ticks"] += 1
+        bar["volume"] += bar_delta
+        bar["complete"] = time.time() >= start + 60
+        if len(current) > 1200:
+            for old in sorted(current)[:-1000]:
+                current.pop(old, None)
+        if not bar_existed:
+            _candle_trace["bars_created"] += 1
         if not index_without_volume:
             _last_day_volume[symbol] = volume_total
             _last_volume_date[symbol] = session_date
             _last_volume_timestamp[symbol] = stamp
             _last_trade_qty[symbol] = last_qty
-    # Candles remain process-local; no candle files or SQLite writes are made.
+    _rebuild_derived_candles(symbol)
     _trace_candle(symbol, "accepted", stamp=stamp)
 
 
 def handle_message(message):
+    """Serialize updates per symbol while allowing independent symbols to run concurrently."""
+    symbol = message.get("symbol") if isinstance(message, dict) else None
+    symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
+    if symbol_lock is None:
+        return _handle_message_ordered(message)
+    with symbol_lock:
+        return _handle_message_ordered(message)
+
+
+def _handle_message_ordered(message):
     """Normalize documented FYERS SymbolUpdate messages without fabricating index trade times."""
     if _stopping.is_set():
         return False
@@ -265,7 +380,14 @@ def handle_message(message):
     if not isinstance(symbol, str) or symbol not in _SYMBOLS:
         _trace_candle(symbol, "rejected", "UNKNOWN_OR_INVALID_SYMBOL", message_type=message_type)
         return False
-    _trace_candle(symbol, "received", message_type=message_type)
+    if message_type == "dp":
+        # Depth traffic is tracked as transport telemetry but must not replace
+        # the last trade/candle pipeline state shown for this symbol.
+        with _LOCK:
+            counts = _candle_trace["messages_by_type"]
+            counts["dp"] = int(counts.get("dp", 0)) + 1
+    else:
+        _trace_candle(symbol, "received", message_type=message_type)
     is_index = symbol in _INDEX_SYMBOLS
     if message_type == "dp":
         if is_index or symbol not in WATCHLIST.values():
@@ -370,16 +492,17 @@ def handle_message(message):
         if traded_at is not None:
             _last_trade_timestamp[symbol] = traded_at
         _quotes[symbol] = quote
-        if is_index or 0 <= received_at - traded_at <= 15:
-            _update_candles(
-                symbol, ltp, volume, observation_at, last_qty,
-                timestamp_source=timestamp_source,
-            )
-        else:
+        should_update_candles = bool(is_index or 0 <= received_at - traded_at <= 15)
+        if not should_update_candles:
             _trace_candle(symbol, "rejected", "STALE_OR_FUTURE_EXCHANGE_TRADE", stamp=traded_at)
         _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()
         _state["messages_received"] += 1
         _state["symbols_seen"] = len(_quotes)
+    if should_update_candles:
+        _update_candles(
+            symbol, ltp, volume, observation_at, last_qty,
+            timestamp_source=timestamp_source,
+        )
     return True
 
 
@@ -512,7 +635,11 @@ def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = Tru
     rows.sort(key=lambda row: row["timestamp"])
     if completed_only:
         now = int(time.time())
-        rows = [row for row in rows if row["timestamp"] + minutes * 60 <= now]
+        rows = [
+            row for row in rows
+            if row["timestamp"] + minutes * 60 <= now
+            and (minutes == 1 or row.get("complete") is True)
+        ]
         for row in rows:
             row["complete"] = True
     return rows
@@ -664,7 +791,11 @@ def snapshot():
             for minutes in (1, 5, 15):
                 bars = sorted(_candles.get((symbol, minutes), {}).values(),
                               key=lambda row: row["timestamp"])
-                completed = [bar for bar in bars if bar["timestamp"] + minutes * 60 <= now]
+                completed = [
+                    bar for bar in bars
+                    if bar["timestamp"] + minutes * 60 <= now
+                    and (minutes == 1 or bar.get("complete") is True)
+                ]
                 latest = completed[-1] if completed else None
                 in_progress = [bar for bar in bars if bar["timestamp"] + minutes * 60 > now]
                 latest_observed = bars[-1] if bars else None
