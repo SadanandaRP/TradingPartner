@@ -399,12 +399,25 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
     )
 
     moment = now or datetime.now(timezone.utc)
-    local_date = moment.astimezone(_ist).date()
+    local_moment = moment.astimezone(_ist)
+    local_date = local_moment.date()
     local_date_key = local_date.isoformat()
     if (str(quality.get("fresh_check_status") or "").upper() != "VALID"
             or str(quality.get("live_feed_status") or "").upper() != "HEALTHY"):
         return {"status": "WAITING_FOR_LIVE_FEED", "symbol": None,
                 "entry_authorized": False, "live_orders_enabled": False}
+
+    # A 09:15 five-minute candle cannot be completed before 09:20 IST.
+    # Avoid dispatching history requests that the completed-bar validator
+    # must reject during this interval.
+    if (local_moment.hour, local_moment.minute) < (9, 20):
+        return {
+            "status": "WAITING_FOR_FIRST_COMPLETED_5M_BAR",
+            "symbol": None,
+            "reason": "The first NSE 5-minute candle is not complete until 09:20 IST.",
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
 
     rows = session_prefix_diagnostics(local_date_key)
     valid_prefix = {
@@ -453,17 +466,29 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
         _prefix_bootstrap_state["last_attempt_at"] = now_monotonic
 
     try:
+        # fetch_history also attempts to populate this cache as a side effect.
+        # Verify the accepted count explicitly: a successful REST response may
+        # contain no completed same-session bars (especially around the open).
+        provider_rows = fetch_history(
+            candidate, "5", 1, end_date=local_date,
+            use_cache=False, budget_wait_seconds=1.5,
+        )
+        from services.fyers_data_socket import record_history_bootstrap
+        accepted_bootstrap_bars = record_history_bootstrap(candidate, 5, provider_rows)
+        if accepted_bootstrap_bars < 1:
+            return {
+                "status": "WAITING_FOR_COMPLETED_HISTORY",
+                "symbol": candidate,
+                "refresh_kind": "SESSION_PREFIX" if candidate in missing_prefix else "FRESH_5M_TAIL",
+                "provider_rows_received": len(provider_rows) if isinstance(provider_rows, (list, tuple)) else 0,
+                "bootstrap_bars_accepted": accepted_bootstrap_bars,
+                "pending_symbols": pending,
+                "entry_authorized": False,
+                "live_orders_enabled": False,
+            }
         if candidate in missing_prefix:
-            # Bootstrap provider history into the socket's explicit history
-            # cache first. The strategy adapter then reads the same one-day
-            # cache entry and records the authoritative 09:15 prefix result.
-            # Keeping these steps explicit prevents a successful strategy
-            # history return from being mistaken for proof that the feed's
-            # history-bootstrap cache was actually populated.
-            provider_rows = fetch_history(
-                candidate, "5", 1, end_date=local_date,
-                use_cache=False, budget_wait_seconds=1.5,
-            )
+            # The strategy adapter reads the same one-day provider cache and
+            # records the authoritative 09:15 prefix result.
             fetch_strategy_history(
                 candidate, "5", 1, now=moment,
                 budget_wait_seconds=1.5, require_session_prefix=True,
@@ -471,13 +496,6 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
             )
             refresh_kind = "SESSION_PREFIX"
         else:
-            # The prefix is already valid; only the recent completed 5m tail is
-            # stale. One bounded one-day request refreshes the socket's separate
-            # provider-history cache without downloading multi-week history.
-            fetch_history(
-                candidate, "5", 1, end_date=local_date,
-                use_cache=False, budget_wait_seconds=1.5,
-            )
             refresh_kind = "FRESH_5M_TAIL"
     except Exception as exc:
         _logger.warning("5m history bootstrap unavailable for %s: %s",
