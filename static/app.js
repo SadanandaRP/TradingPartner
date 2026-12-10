@@ -671,7 +671,7 @@ function applySocketPayload(payload){
   state.quotes=Array.from(bySymbol.values());
   if(state.dashboard)state.dashboard.quotes=state.quotes;
   renderQuotes(state.quotes);
-  const fresh=Number(payload.fresh_symbols)||0,expected=Number(payload.symbols_expected)||50;
+  const fresh=Number(payload.fresh_symbols)||0,expected=Number(payload.symbols_expected??0);
   const stamp=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());
   set('last-updated','LIVE MARKET DATA · '+fresh+'/'+expected+' SYMBOLS FRESH');
  }else if(!payload?.connected){
@@ -910,7 +910,7 @@ function renderHistorical(payload){
  set('historical-report-timestamp',timestampLabel+' · '+formatReportTimestamp(timestampValue));
  set('historical-status',String(payload?.status||'NOT RUN').replaceAll('_',' '));
  set('historical-progress',String(payload?.progress??0)+'%');
- set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??50));
+ set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??'—'));
  set('historical-stage',String(payload?.stage||'Waiting to start').replaceAll('_',' '));
  set('historical-detail',payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.');
  const bar=$('historical-progress-bar');if(bar)bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';

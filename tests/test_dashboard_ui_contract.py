@@ -59,3 +59,12 @@ def test_overview_uses_api_configured_equity_universe_count():
     assert 'id="overview-universe-value">— / —' in html
     assert "equity_universe_size" in js
     assert "+' / 50'" not in js
+
+
+def test_dashboard_never_falls_back_to_a_hardcoded_stock_universe_size():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "Number(payload.symbols_expected??0)" in js
+    assert "payload?.symbols_expected??'—'" in js
+    assert "payload.symbols_expected)||50" not in js
+    assert "payload?.symbols_expected??50" not in js
+
