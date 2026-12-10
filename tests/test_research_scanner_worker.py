@@ -1006,8 +1006,9 @@ def test_stale_5m_tail_is_refreshed_even_when_session_prefix_is_already_valid(mo
 
     result = worker._bootstrap_one_session_prefix(quality, now=moment)
 
-    assert result["status"] == "HISTORY_REFRESHED"
+    assert result["status"] == "WAITING_FOR_COMPLETED_HISTORY"
     assert result["refresh_kind"] == "FRESH_5M_TAIL"
+    assert result["bootstrap_bars_accepted"] == 0
     assert result["symbol"] == "NSE:AAA-EQ"
     assert len(calls) == 1
     assert calls[0][1:3] == ("5", 1)
