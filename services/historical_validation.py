@@ -117,8 +117,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     diagnostics = {"symbols_requested": len(candles_by_symbol), "symbols_valid": 0,
                    "bars_evaluated": 0, "signals": 0, "symbols_skipped": {},
                    "regime_proxy": _classify_daily_regime(index_daily)}
-    if len(candles_by_symbol) > 26:
-        raise ValueError("Historical replay is limited to 26 symbols.")
+    from services.market_data import WATCHLIST
+    max_symbols = len(WATCHLIST)
+    if len(candles_by_symbol) > max_symbols:
+        raise ValueError(
+            f"Historical replay is limited to the configured universe ({max_symbols} symbols)."
+        )
     total_symbols = max(1, len(candles_by_symbol))
     # Historical symbol replays are independent. Use a small process pool for
     # CPU-bound Python work (threads would contend on the GIL); merge results
