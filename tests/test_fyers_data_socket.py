@@ -829,7 +829,12 @@ def test_socket_message_callback_records_latency_and_exception_without_payload(m
         raise RuntimeError("test callback failure")
     monkeypatch.setattr(stream, "handle_message", fail)
 
+    stream._stopping.clear()
+    stream._pipeline_stop.clear()
     stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ", "sensitive": "never-store"})
+    deadline = time.time() + 2.0
+    while time.time() < deadline and stream.snapshot()["socket_diagnostics"]["callback_errors"] == 0:
+        time.sleep(0.01)
 
     diagnostics = stream.snapshot()["socket_diagnostics"]
     assert diagnostics["raw_messages_received"] == 1

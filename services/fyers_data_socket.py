@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import math
+import queue
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -85,6 +86,93 @@ def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
 _recovery_cancel = threading.Event()
 _stopping = threading.Event()
 _recovery_lock = threading.Lock()
+
+# The SDK callback only enqueues immutable message copies. A bounded queue keeps
+# callback latency predictable; overflow latches a fail-closed data-gap state.
+_MESSAGE_QUEUE_MAXSIZE = 20000
+_MESSAGE_QUEUE = queue.Queue(maxsize=_MESSAGE_QUEUE_MAXSIZE)
+_pipeline_stop = threading.Event()
+_message_worker_thread = None
+_candle_finalizer_thread = None
+_queue_diagnostics = {
+    "capacity": _MESSAGE_QUEUE_MAXSIZE, "enqueued": 0, "processed": 0,
+    "overflow_count": 0, "last_queue_age_ms": None,
+    "max_queue_age_ms": 0.0, "overflow_latched": False,
+}
+
+
+def _message_queue_worker():
+    while not _pipeline_stop.is_set():
+        try:
+            queued_at, message = _MESSAGE_QUEUE.get(timeout=0.25)
+        except queue.Empty:
+            continue
+        try:
+            if _pipeline_stop.is_set():
+                continue
+            age_ms = max(0.0, (time.perf_counter() - queued_at) * 1000.0)
+            with _LOCK:
+                _queue_diagnostics["last_queue_age_ms"] = round(age_ms, 3)
+                _queue_diagnostics["max_queue_age_ms"] = round(
+                    max(float(_queue_diagnostics["max_queue_age_ms"]), age_ms), 3
+                )
+            handle_message(message)
+            with _LOCK:
+                _queue_diagnostics["processed"] += 1
+        except Exception:
+            with _LOCK:
+                _socket_diagnostics["callback_errors"] += 1
+            _logger.exception("Queued FYERS market-data message processing failed.")
+        finally:
+            _MESSAGE_QUEUE.task_done()
+
+
+def _candle_boundary_finalizer():
+    # Re-evaluate already-observed 1m bars after wall-clock boundaries. This
+    # closes eligible 5m/15m buckets without creating candles for empty periods.
+    while not _pipeline_stop.wait(1.0):
+        if _stopping.is_set():
+            continue
+        with _LOCK:
+            symbols = [
+                symbol for (symbol, minutes), rows in _candles.items()
+                if minutes == 1 and rows
+            ]
+        for symbol in symbols:
+            if _pipeline_stop.is_set():
+                break
+            try:
+                _rebuild_derived_candles(symbol)
+            except Exception:
+                _logger.exception("Candle boundary finalization failed for a symbol.")
+
+
+def _ensure_pipeline_workers():
+    global _message_worker_thread, _candle_finalizer_thread
+    with _lifecycle_lock:
+        _pipeline_stop.clear()
+        if not _message_worker_thread or not _message_worker_thread.is_alive():
+            _message_worker_thread = threading.Thread(
+                target=_message_queue_worker,
+                name="TradingPartnerFyersMessageQueue", daemon=True,
+            )
+            _message_worker_thread.start()
+        if not _candle_finalizer_thread or not _candle_finalizer_thread.is_alive():
+            _candle_finalizer_thread = threading.Thread(
+                target=_candle_boundary_finalizer,
+                name="TradingPartnerCandleBoundaryFinalizer", daemon=True,
+            )
+            _candle_finalizer_thread.start()
+
+
+def _clear_message_queue():
+    while True:
+        try:
+            _MESSAGE_QUEUE.get_nowait()
+            _MESSAGE_QUEUE.task_done()
+        except queue.Empty:
+            return
+
 _state = {
     "status": "STOPPED", "connected": False, "started_at": None,
     "last_message_at": None, "last_error": None, "messages_received": 0,
@@ -624,6 +712,31 @@ def record_history_bootstrap(
             if len(target) > 1200:
                 for old in sorted(target)[:-1000]:
                     target.pop(old, None)
+    # Seed only completed current-session 1m history into the canonical
+    # aggregation input. Provenance and unverified historical volume remain
+    # explicit; this is not represented as live socket activity.
+    if minutes == 1:
+        today = datetime.now(_IST).date()
+        with _LOCK:
+            seed_rows = [
+                dict(row) for row in _history_candles.get(key, {}).values()
+                if datetime.fromtimestamp(row["timestamp"], timezone.utc).astimezone(_IST).date() == today
+            ]
+            live_rows = _candles.setdefault((str(symbol), 1), {})
+            for row in seed_rows:
+                stamp = int(row["timestamp"])
+                if stamp not in live_rows:
+                    live_rows[stamp] = {
+                        **row, "ticks": 0, "source": "FYERS_HISTORY_BOOTSTRAP_1M",
+                        "source_timeframe": "1m", "complete": True,
+                        "volume_baseline_valid": False,
+                        "volume_integrity_invalidated": False,
+                    }
+            if len(live_rows) > 1200:
+                for old in sorted(live_rows)[:-1000]:
+                    live_rows.pop(old, None)
+        if seed_rows:
+            _rebuild_derived_candles(str(symbol))
     return len(accepted)
 
 
@@ -855,6 +968,10 @@ def snapshot():
                 bar["timestamp"] + 300 <= now for bar in _candles.get((symbol, 5), {}).values())),
             "local_15m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
                 bar["timestamp"] + 900 <= now for bar in _candles.get((symbol, 15), {}).values())),
+            "message_queue_diagnostics": {
+                **dict(_queue_diagnostics),
+                "pending": _MESSAGE_QUEUE.qsize(),
+            },
             "socket_diagnostics": {
                 **dict(_socket_diagnostics),
                 "subscription_requests": dict(_socket_diagnostics["subscription_requests"]),
@@ -906,6 +1023,15 @@ def _recover_history_after_connect():
                 local_day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date()
                 if local_day == today and stamp + minutes * 60 > now_epoch:
                     bar["volume_baseline_valid"] = False
+        with _LOCK:
+        if _queue_diagnostics.get("overflow_latched"):
+            _state.update(
+                status="DEGRADED", connected=True, recovery_required=True,
+                reconnect_gap_detected=True,
+                last_error="MESSAGE_QUEUE_OVERFLOW_REQUIRES_RESTART",
+            )
+            return
+    with _LOCK:
         _state.update(
             status="CONNECTED",
             connected=True,
@@ -925,20 +1051,41 @@ def _recover_history_after_connect():
         _logger.exception("Automatic fresh data-feed quality check could not start.")
 
 def _on_message(message):
+    """Fast SDK callback: enqueue only; never parse or aggregate on this thread."""
     started = time.perf_counter()
     with _LOCK:
         _socket_diagnostics["raw_messages_received"] += 1
-    failed = False
     try:
-        handle_message(message)
+        if _stopping.is_set() or _pipeline_stop.is_set():
+            return
+        _ensure_pipeline_workers()
+        if not isinstance(message, dict):
+            # Retain malformed-message accounting through the normal parser.
+            payload = message
+        else:
+            payload = dict(message)
+        _MESSAGE_QUEUE.put_nowait((time.perf_counter(), payload))
+        with _LOCK:
+            _queue_diagnostics["enqueued"] += 1
+    except queue.Full:
+        with _LOCK:
+            _queue_diagnostics["overflow_count"] += 1
+            _queue_diagnostics["overflow_latched"] = True
+            _state.update(
+                status="DEGRADED", connected=False, recovery_required=True,
+                reconnect_gap_detected=True,
+                last_error="MESSAGE_QUEUE_OVERFLOW_REQUIRES_RESTART",
+            )
+        _logger.error(
+            "FYERS message queue capacity reached; data integrity is latched degraded."
+        )
     except Exception:
-        failed = True
-        _logger.exception("FYERS Data Socket message normalization failed.")
+        with _LOCK:
+            _socket_diagnostics["callback_errors"] += 1
+        _logger.exception("FYERS message callback could not enqueue a message.")
     finally:
         elapsed_ms = max(0.0, (time.perf_counter() - started) * 1000.0)
         with _LOCK:
-            if failed:
-                _socket_diagnostics["callback_errors"] += 1
             _socket_diagnostics["callback_duration_ms_last"] = round(elapsed_ms, 3)
             _socket_diagnostics["callback_duration_ms_max"] = round(
                 max(float(_socket_diagnostics.get("callback_duration_ms_max") or 0.0), elapsed_ms), 3
@@ -1095,6 +1242,14 @@ def _start_fyers_data_socket():
         worker = threading.Thread(target=run, name="TradingPartnerFyersDataSocket", daemon=True)
         _recovery_cancel.clear()
         _stopping.clear()
+        _clear_message_queue()
+        with _LOCK:
+            _queue_diagnostics.update(
+                enqueued=0, processed=0, overflow_count=0,
+                last_queue_age_ms=None, max_queue_age_ms=0.0,
+                overflow_latched=False,
+            )
+        _ensure_pipeline_workers()
         with _LOCK:
             _socket = socket
             _thread = worker
@@ -1118,6 +1273,8 @@ def _stop_fyers_data_socket():
     global _socket, _thread
     _stopping.set()
     _recovery_cancel.set()
+    _pipeline_stop.set()
+    _clear_message_queue()
 
     # Do not let a callback holding the data lock stall FastAPI shutdown.
     acquired = _LOCK.acquire(timeout=0.05)
