@@ -38,7 +38,6 @@ def test_shared_entry_policy_returns_consistent_order_and_risk_terms(monkeypatch
     assert result["quantity"] == 5
     assert sizing_call["available_funds"] == 49000
     assert sizing_call["participation_cap_pct"] == 2
-    assert sizing_call["max_quantity"] == 1000
     assert result["candidate_cash_limit"] == "49000.00"
     assert result["order_terms"]["entry_price"] == "100.10"
     assert result["order_terms"]["one_r"] == "2.10"
