@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-import os
 import time
 import threading
 from collections import deque
@@ -12,6 +11,7 @@ from typing import Iterable
 
 from services.fyers_connection import get_fyers_client
 from core.time_utils import require_aware
+from core.config import resolve_stock_universe_size, settings
 
 UNIVERSE_NAME = "NIFTY 50"
 UNIVERSE_AS_OF = "2026-12-08"
@@ -68,30 +68,16 @@ _AVAILABLE_WATCHLIST = {
     "TMPV": "NSE:TMPV-EQ",
 }
 
-def _resolve_stock_universe_size(raw_value: str | None, *, available_count: int) -> int:
-    """Validate the requested equity count against the maintained NIFTY 50 roster."""
-    raw = str(available_count) if raw_value is None or not str(raw_value).strip() else str(raw_value).strip()
-    try:
-        size = int(raw)
-    except (TypeError, ValueError):
-        raise RuntimeError(f"STOCK_UNIVERSE_SIZE must be a whole number between 1 and {available_count}.") from None
-    if str(size) != raw or not 1 <= size <= available_count:
-        raise RuntimeError(
-            f"STOCK_UNIVERSE_SIZE must be between 1 and {available_count}; received {raw!r}."
-        )
-    return size
-
-
-def _configured_watchlist(available: dict, raw_size: str | None) -> tuple[int, dict]:
-    size = _resolve_stock_universe_size(raw_size, available_count=len(available))
+def _configured_watchlist(available: dict, requested_size: int | str | None = None) -> tuple[int, dict]:
+    """Select the configured prefix of the maintained, deterministic roster."""
+    raw_size = settings.stock_universe_size if requested_size is None else requested_size
+    size = settings.validate_stock_universe_size(len(available)) if requested_size is None else resolve_stock_universe_size(raw_size, available_count=len(available))
     return size, dict(list(available.items())[:size])
 
 
-# The configured universe is the first N symbols in the maintained, deterministic
-# NIFTY 50 order. Index instruments are subscribed separately by the data socket.
-STOCK_UNIVERSE_SIZE, WATCHLIST = _configured_watchlist(
-    _AVAILABLE_WATCHLIST, os.getenv("STOCK_UNIVERSE_SIZE")
-)
+# The universe size is parsed once by core.config; this module only applies it
+# to the maintained roster. Index instruments are subscribed separately.
+STOCK_UNIVERSE_SIZE, WATCHLIST = _configured_watchlist(_AVAILABLE_WATCHLIST)
 
 SECTOR_MAP = {
     "RELIANCE": "ENERGY", "ONGC": "ENERGY", "COALINDIA": "ENERGY", "ADANIENT": "DIVERSIFIED",

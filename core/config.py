@@ -4,6 +4,23 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 EXPECTED_FYERS_REDIRECT = "http://127.0.0.1:8501/api/fyers/callback"
+DEFAULT_STOCK_UNIVERSE_SIZE = 50
+
+
+def resolve_stock_universe_size(raw_value: str | int | None, *, available_count: int | None = None) -> int:
+    """Parse the single configured equity-universe size and enforce its roster bounds."""
+    raw = str(DEFAULT_STOCK_UNIVERSE_SIZE if raw_value is None or not str(raw_value).strip() else raw_value).strip()
+    try:
+        size = int(raw)
+    except (TypeError, ValueError):
+        upper = f" and {available_count}" if available_count is not None else ""
+        raise RuntimeError(f"STOCK_UNIVERSE_SIZE must be a whole number between 1{upper}.") from None
+    if str(size) != raw or size < 1 or (available_count is not None and size > available_count):
+        upper = f" and {available_count}" if available_count is not None else ""
+        raise RuntimeError(
+            f"STOCK_UNIVERSE_SIZE must be between 1{upper}; received {raw!r}."
+        )
+    return size
 
 def validate_fyers_redirect_uri(value: str) -> None:
     """Validate the exact loopback OAuth callback; never allow a public host."""
@@ -24,7 +41,12 @@ class Settings:
     database_path: str = os.getenv("DATABASE_PATH", "data/tradingpartner.db")
     paper_only: bool = os.getenv("PAPER_ONLY", "true").lower() == "true"
     fyers_redirect_uri: str = os.getenv("FYERS_REDIRECT_URI", EXPECTED_FYERS_REDIRECT)
+    stock_universe_size: int = resolve_stock_universe_size(os.getenv("STOCK_UNIVERSE_SIZE"))
     live_orders_enabled: bool = False
+
+    def validate_stock_universe_size(self, available_count: int) -> int:
+        """Validate the central setting against the maintained instrument roster."""
+        return resolve_stock_universe_size(self.stock_universe_size, available_count=available_count)
 
     def validate(self):
         if self.app_env != "LOCAL_DEV_ONLY" or not self.paper_only or self.live_orders_enabled:
@@ -34,6 +56,7 @@ class Settings:
         if self.port != 8501:
             raise RuntimeError("LOCAL_DEV_ONLY dashboard port must be 8501")
         validate_fyers_redirect_uri(self.fyers_redirect_uri)
+        resolve_stock_universe_size(self.stock_universe_size)
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
 
 settings = Settings()
