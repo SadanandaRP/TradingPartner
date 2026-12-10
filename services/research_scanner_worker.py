@@ -474,7 +474,9 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
             use_cache=False, budget_wait_seconds=1.5,
         )
         from services.fyers_data_socket import record_history_bootstrap
-        accepted_bootstrap_bars = record_history_bootstrap(candidate, 5, provider_rows)
+        accepted_bootstrap_bars = record_history_bootstrap(
+            candidate, 5, provider_rows, replace_existing=True
+        )
         if accepted_bootstrap_bars < 1:
             return {
                 "status": "WAITING_FOR_COMPLETED_HISTORY",
