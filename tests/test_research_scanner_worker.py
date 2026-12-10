@@ -359,6 +359,8 @@ def test_market_data_readiness_returns_ready_with_fresh_master_cache(monkeypatch
     monkeypatch.setattr(api, "data_feed_quality", lambda: {
         "status": "VALID", "scanner_feed_status": "VALID", "fresh_check_status": "VALID",
     })
+    import monitoring.market_data_audit as feed_audit
+    monkeypatch.setattr(feed_audit, "audit_socket_feed", lambda *args, **kwargs: {"status": "VALID"})
     monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ"})
     monkeypatch.setattr(worker, "_last_readiness_master_result", {"valid": True})
     monkeypatch.setattr(worker, "_last_readiness_master_check_epoch", __import__("time").time())
