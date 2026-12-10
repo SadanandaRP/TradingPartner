@@ -67,3 +67,7 @@ Encrypted durable token custody; licensed NSE data entitlement verification; pro
 
 ## Audit
 SQLite is stored under `data/` and excluded from Git. Exports derive from the local paper ledger. Back up the database before testing recovery.
+
+## Latest engineering audit
+
+The source-level deep audit, current CI failures, identified data-feed/recovery risks, REST request-accounting notes, and safe remediation sequence are documented in [docs/DEEP_AUDIT_2026-12-11.md](docs/DEEP_AUDIT_2026-12-11.md). The audit does not claim unused code has been safely removed; repository-wide reference analysis is required before deletion.
