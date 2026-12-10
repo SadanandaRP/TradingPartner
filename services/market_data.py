@@ -82,12 +82,16 @@ def _resolve_stock_universe_size(raw_value: str | None, *, available_count: int)
     return size
 
 
-STOCK_UNIVERSE_SIZE = _resolve_stock_universe_size(
-    os.getenv("STOCK_UNIVERSE_SIZE"), available_count=len(_AVAILABLE_WATCHLIST)
-)
+def _configured_watchlist(available: dict, raw_size: str | None) -> tuple[int, dict]:
+    size = _resolve_stock_universe_size(raw_size, available_count=len(available))
+    return size, dict(list(available.items())[:size])
+
+
 # The configured universe is the first N symbols in the maintained, deterministic
 # NIFTY 50 order. Index instruments are subscribed separately by the data socket.
-WATCHLIST = dict(list(_AVAILABLE_WATCHLIST.items())[:STOCK_UNIVERSE_SIZE])
+STOCK_UNIVERSE_SIZE, WATCHLIST = _configured_watchlist(
+    _AVAILABLE_WATCHLIST, os.getenv("STOCK_UNIVERSE_SIZE")
+)
 
 SECTOR_MAP = {
     "RELIANCE": "ENERGY", "ONGC": "ENERGY", "COALINDIA": "ENERGY", "ADANIENT": "DIVERSIFIED",
