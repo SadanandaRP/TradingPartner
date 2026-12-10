@@ -472,9 +472,12 @@ def _check_market_data_readiness():
     # Bootstrap the official 09:15 5m history prefix before applying the
     # scanner-ready gate. The diagnostic endpoint remains read-only; this
     # bounded preflight runs only in the scanner worker after live-feed proof.
+    feed_diagnostics = quality.get("feed_diagnostics") if isinstance(quality.get("feed_diagnostics"), dict) else {}
+    prefix_diagnostics = feed_diagnostics.get("strategy_session_prefix") if isinstance(feed_diagnostics.get("strategy_session_prefix"), dict) else {}
+    prefix_status = str(prefix_diagnostics.get("status") or "NOT_OBSERVED").upper()
     if (quality.get("fresh_check_status") == "VALID"
             and quality.get("live_feed_status") == "HEALTHY"
-            and quality.get("scanner_feed_status") != "VALID"):
+            and (quality.get("scanner_feed_status") != "VALID" or prefix_status != "VALID")):
         bootstrap = _bootstrap_one_session_prefix(quality)
         if bootstrap.get("status") not in {"WAITING_FOR_LIVE_FEED", "COOLDOWN", "COMPLETE"}:
             quality = data_feed_quality()
