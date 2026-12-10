@@ -191,3 +191,35 @@ def test_fresh_provider_tail_does_not_hide_missing_0915_session_prefix(monkeypat
     assert [row["timestamp"] for row in result if datetime.fromtimestamp(
         row["timestamp"], IST
     ).date() == now.date()] == [row["timestamp"] for row in complete]
+
+
+
+def test_preflight_can_force_one_history_dispatch_without_prefix_repair_retry(monkeypatch):
+    now = datetime(2026, 12, 8, 9, 31, tzinfo=IST)
+
+    def candle(minute, close):
+        stamp = int(datetime(2026, 12, 8, 9, minute, tzinfo=IST).timestamp())
+        return {"timestamp": stamp, "open": str(close), "high": str(close + 1),
+                "low": str(close - 1), "close": str(close), "volume": "1000"}
+
+    complete = [candle(15, 100), candle(20, 101), candle(25, 102)]
+    calls = []
+
+    def fake_fetch(symbol, resolution, days, **kwargs):
+        calls.append((days, kwargs.get("use_cache", True)))
+        return complete
+
+    monkeypatch.setattr(history, "fetch_history", fake_fetch)
+    _disconnected_socket(monkeypatch)
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [])
+
+    result = history.fetch_strategy_history(
+        "NSE:RELIANCE-EQ", "5", 1, now=now,
+        require_session_prefix=True, force_history_refresh=True,
+        refresh_incomplete_prefix=False,
+    )
+
+    assert len(result) == 3
+    assert calls == [(1, False)]
+    diagnostic = history.session_prefix_diagnostics(now.date())
+    assert diagnostic[0]["status"] == "VALID"
