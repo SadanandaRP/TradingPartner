@@ -57,6 +57,9 @@ def _socket_state(**overrides):
 def test_data_feed_quality_reports_quote_trade_and_candle_coverage_without_entry_authority():
     result = api._build_data_feed_quality(_socket_state(), now_epoch=1000, expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"])
 
+    from services.market_data import WATCHLIST
+    assert result["equity_universe_size"] == len(WATCHLIST)
+    assert result["equity_universe_name"] == "NIFTY 50"
     assert result["status"] == "DEGRADED"
     assert result["scanner_feed_status"] == "DEGRADED"
     assert result["scanner_missing_5m_symbols"] == ["NSE:HDFCBANK-EQ"]
