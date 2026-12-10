@@ -173,7 +173,7 @@ def test_composite_score_rejects_out_of_range_components(liquidity, adr):
         scanner.composite_score(liquidity_score=liquidity, adr_score=adr)
 
 
-@pytest.mark.parametrize("kwargs", [{"sector_cap":0},{"sector_cap":27},{"limit":0},{"limit":27}])
+@pytest.mark.parametrize("kwargs", [{"sector_cap":0},{"sector_cap":51},{"limit":0},{"limit":51}])
 def test_rank_candidates_rejects_invalid_limits(kwargs):
     with pytest.raises(ValueError):
         scanner.rank_candidates([], **kwargs)
