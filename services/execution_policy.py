@@ -44,7 +44,7 @@ def evaluate_entry_policy(
          for p in positions if p.get("status") == "OPEN"),
         Decimal("0"),
     )
-    available_cash = max(Decimal("0"), account_equity - committed)
+    available_cash = max(Decimal("0"), account_equity * CASH_UTILIZATION_CAP - committed)
     if not isinstance(max_open_positions, int) or isinstance(max_open_positions, bool) or max_open_positions < 1:
         raise ValueError("MAX_OPEN_POSITIONS_MUST_BE_POSITIVE_INTEGER")
     # Reserve an equal share of the permitted cash pool for each configured slot.
