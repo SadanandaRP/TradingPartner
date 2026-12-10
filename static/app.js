@@ -83,10 +83,10 @@ function renderDashboard(d){
  const starting=first(p,['starting_capital','initial_capital','starting_balance']);
  const realized=first(p,['realized_net_pnl','net_pnl','total_net_pnl','realized_pnl']);
  const open=first(gold.positions,['open'],Array.isArray(d?.positions)?d.positions.filter(x=>x.status==='OPEN').length:null);
- const cap=first(gold.positions,['capacity'],4);
+ const cap=first(gold.positions,['capacity'],null);
  const pnl=first(p,['realized_net_pnl','net_pnl','total_net_pnl','realized_pnl']);
  set('metric-balance',money(balance));set('metric-capital','Capital '+money(starting));set('metric-pnl',money(pnl));$('metric-pnl').className='metric-value '+cls(pnl);
- set('metric-pnl-note','Closed trades');set('metric-open',open===null?'—':String(open));set('metric-capacity',open===null?'—':open+' / '+cap+' slots');
+ set('metric-pnl-note','Closed trades');set('metric-open',open===null?'—':String(open));set('metric-capacity',open===null?'—':open+' / '+(cap===null?'—':cap)+' slots');
  const winRate=first(p,['win_rate','win_rate_pct']);set('metric-winrate',pct(winRate));
  set('metric-trades',String(first(p,['closed_trades','total_trades','trade_count'],0))+' closed');
  const regime=first(reg,['regime','name'],'UNKNOWN');set('regime-value',String(regime).replaceAll('_',' '));set('regime-badge',regime);
@@ -910,6 +910,24 @@ function renderDataFeedQuality(payload){
   }).join(''):'<tr><td colspan="8" class="empty-cell">No symbol-level socket observations yet.</td></tr>';
  }
 }
+async function startFreshDataFeedCheck(){
+ const button=$('datafeed-start-check');
+ if(button?.disabled)return;
+ if(button){button.disabled=true;button.textContent='Starting…';}
+ try{
+  const result=await api('/api/data-feed/quality/start',{method:'POST'},12000);
+  set('datafeed-check-status',result.status||'RUNNING');
+  set('datafeed-check-progress','0 / '+(result.expected_symbols??'—'));
+  set('datafeed-check-reason',result.message||'Fresh observation started; waiting for new FYERS socket quotes.');
+  toast(result.message||'Fresh data-feed observation started.');
+  await refreshDataFeedQuality();
+ }catch(error){
+  set('datafeed-check-reason','Unable to start fresh check: '+error.message);
+  toast('Fresh data check could not start: '+error.message);
+ }finally{
+  if(button){button.disabled=false;button.textContent='Start fresh check';}
+ }
+}
 async function refreshDataFeedQuality(){
  try{renderDataFeedQuality(await api('/api/data-feed/quality',{},10000));}
  catch(error){set('datafeed-reason','Feed quality endpoint unavailable: '+error.message);}
@@ -1040,8 +1058,9 @@ async function refreshAll(){
   if(val(10))renderExcursionAnalytics(val(10));
   renderOverviewCommandCenter();
   if(successCount){
-   set('last-updated','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
-   if(successCount<tasks.length)toast('Refresh partially completed. Some services did not respond.');
+   const updatedAt=new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+   set('last-updated',(successCount===tasks.length?'ALL SOURCES UPDATED ':'PARTIAL REFRESH · '+successCount+'/'+tasks.length+' SOURCES UPDATED · ')+updatedAt);
+   if(successCount<tasks.length)toast('Refresh partially completed. Some panels retain their previous data; check their individual status.');
   }else{
    set('last-updated','REFRESH FAILED · CHECK SERVER');
    toast('Refresh failed. Check that the TradingPartner server is running.');
@@ -1055,6 +1074,9 @@ async function refreshAll(){
 
  }
 }
+
+const freshCheckButton=$('datafeed-start-check');
+if(freshCheckButton)freshCheckButton.addEventListener('click',startFreshDataFeedCheck);
 
 const freezeButton=$('freeze-button');
 async function initial(){
