@@ -431,13 +431,13 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
             _prefix_bootstrap_state["last_attempt_at"] = None
         attempts = _prefix_bootstrap_state.setdefault("attempts", {})
         last_attempt_at = _prefix_bootstrap_state.get("last_attempt_at")
-        # At most two bootstrap dispatch starts per minute across the entire
+        # At most five bootstrap dispatch starts per minute across the entire
         # watchlist. The shared FYERS limiter remains the final quota guard.
         if (last_attempt_at is not None
-                and now_monotonic - float(last_attempt_at) < 30.0):
+                and now_monotonic - float(last_attempt_at) < 12.0):
             return {"status": "COOLDOWN", "symbol": None,
                     "pending_symbols": pending,
-                    "retry_after_seconds": round(30.0 - (now_monotonic - float(last_attempt_at)), 1),
+                    "retry_after_seconds": round(12.0 - (now_monotonic - float(last_attempt_at)), 1),
                     "entry_authorized": False, "live_orders_enabled": False}
         candidate = next((
             symbol for symbol in pending
