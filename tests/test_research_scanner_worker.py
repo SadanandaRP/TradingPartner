@@ -310,6 +310,8 @@ def test_market_data_readiness_blocks_insufficient_fresh_quotes(monkeypatch):
     monkeypatch.setattr(api, "data_feed_quality", lambda: {
         "status": "HEALTHY", "scanner_feed_status": "VALID", "fresh_check_status": "VALID",
     })
+    import monitoring.market_data_audit as feed_audit
+    monkeypatch.setattr(feed_audit, "audit_socket_feed", lambda *args, **kwargs: {"status": "VALID"})
     monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ", "BBB": "NSE:BBB-EQ"})
     from services.research_scanner_worker import _check_market_data_readiness
 
@@ -335,6 +337,8 @@ def test_market_data_readiness_blocks_invalid_instrument_master(monkeypatch):
     monkeypatch.setattr(api, "data_feed_quality", lambda: {
         "status": "HEALTHY", "scanner_feed_status": "VALID", "fresh_check_status": "VALID",
     })
+    import monitoring.market_data_audit as feed_audit
+    monkeypatch.setattr(feed_audit, "audit_socket_feed", lambda *args, **kwargs: {"status": "VALID"})
     monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ"})
     monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda: {"valid": False, "detail": "master stale"})
     monkeypatch.setattr(worker, "_last_readiness_master_result", None)
@@ -389,6 +393,8 @@ def test_market_data_readiness_refreshes_expired_instrument_master_cache(monkeyp
     monkeypatch.setattr(api, "data_feed_quality", lambda: {
         "status": "HEALTHY", "scanner_feed_status": "VALID", "fresh_check_status": "VALID",
     })
+    import monitoring.market_data_audit as feed_audit
+    monkeypatch.setattr(feed_audit, "audit_socket_feed", lambda *args, **kwargs: {"status": "VALID"})
     monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ"})
     monkeypatch.setattr(worker, "_last_readiness_master_result", {"valid": True})
     monkeypatch.setattr(worker, "_last_readiness_master_check_epoch", 1.0)
