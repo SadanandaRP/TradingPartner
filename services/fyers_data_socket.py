@@ -1176,6 +1176,18 @@ def _start_fyers_data_socket():
     # Every app/socket start begins a new live-candle generation. Disk rows
     # remain untouched, but only newly observed socket ticks can build local bars.
     _reset_active_candle_state_for_startup()
+    # Start queue/finalizer workers for every socket generation, including
+    # in-process restarts after a previous bounded shutdown.
+    _stopping.clear()
+    _recovery_cancel.clear()
+    _clear_message_queue()
+    with _LOCK:
+        _queue_diagnostics.update(
+            enqueued=0, processed=0, overflow_count=0,
+            last_queue_age_ms=None, max_queue_age_ms=0.0,
+            overflow_latched=False,
+        )
+    _ensure_pipeline_workers()
 
     try:
         from fyers_apiv3.FyersWebsocket import data_ws
