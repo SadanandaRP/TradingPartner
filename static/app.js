@@ -408,7 +408,8 @@ function renderMissedAudit(v){
  state.missedAudit=v||{};
  const status=String(v?.status||'NOT RUN').toUpperCase();
  const configuredEquities=Number(state.dataFeedQuality?.equity_universe_size??state.dashboard?.data_quality?.equity_universe_size??0);
- const total=v?.symbols_total!==null&&v?.symbols_total!==undefined?Number(v.symbols_total):configuredEquities;
+ const reportedTotal=Number(v?.symbols_total);
+ const total=Number.isFinite(reportedTotal)&&reportedTotal>0?reportedTotal:configuredEquities;
  const done=Number(v?.symbols_done)||0;
  const setups=Array.isArray(v?.potential_setups)?v.potential_setups:[];
  const results=Array.isArray(v?.results)?v.results:[];

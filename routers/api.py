@@ -440,7 +440,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   },
   "equity_universe_size": len(WATCHLIST),
    "equity_universe_name": "NIFTY 50",
-   "stock_universe": {"configured_equities": len(WATCHLIST), "available_equities": len(WATCHLIST) if len(WATCHLIST) == 50 else 50,
+   "stock_universe": {"configured_equities": len(WATCHLIST), "available_equities": 50,
     "equity_symbols": list(WATCHLIST.keys()), "index_symbols": ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"],
     "expected_total_subscriptions": len(WATCHLIST) + 2, "configuration_source": "PROJECT_DOTENV_OR_PROCESS_ENV",
     "live_orders_enabled": False, "entry_authorized": False},
