@@ -65,6 +65,11 @@ _last_scan_completed_epoch = None
 _last_readiness_master_check_epoch = 0.0
 _last_readiness_master_result = None
 _startup_scan_pending = True
+# Session-prefix bootstrap is research-only. It runs only after a fresh socket
+# observation passes, one equity at a time, before the scanner's data gate.
+_prefix_bootstrap_lock = threading.Lock()
+_prefix_bootstrap_state = {"session_date": None, "attempts": {}}
+
 _BUDGET_KEYS = ("automatic_research_scan_date", "automatic_research_scans_today", "automatic_research_last_scan_epoch", "automatic_research_quota_paused")
 
 
@@ -366,6 +371,71 @@ def _data_quality_readiness(quality: dict) -> dict:
     }
 
 
+def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
+    """Warm one missing 5m provider session prefix without running strategy entries.
+
+    The scanner must not wait for session history that can only be collected
+    inside the scan it is preventing. This bounded preflight reuses the same
+    history adapter/cache and never creates paper positions or grants authority.
+    """
+    from services.market_data import WATCHLIST
+    from services.fyers_history import fetch_strategy_history, session_prefix_diagnostics
+
+    moment = now or datetime.now(timezone.utc)
+    local_date = moment.astimezone(_ist).date().isoformat()
+    if (str(quality.get("fresh_check_status") or "").upper() != "VALID"
+            or str(quality.get("live_feed_status") or "").upper() != "HEALTHY"):
+        return {"status": "WAITING_FOR_LIVE_FEED", "symbol": None,
+                "entry_authorized": False, "live_orders_enabled": False}
+
+    rows = session_prefix_diagnostics(local_date)
+    valid = {row.get("symbol") for row in rows
+             if row.get("resolution") == "5" and row.get("status") == "VALID"}
+    symbols = list(dict.fromkeys(WATCHLIST.values()))
+    candidate = next((symbol for symbol in symbols if symbol not in valid), None)
+    if candidate is None:
+        return {"status": "COMPLETE", "symbol": None,
+                "valid_symbols": len(valid), "expected_symbols": len(symbols),
+                "entry_authorized": False, "live_orders_enabled": False}
+
+    now_monotonic = time.monotonic()
+    with _prefix_bootstrap_lock:
+        if _prefix_bootstrap_state.get("session_date") != local_date:
+            _prefix_bootstrap_state["session_date"] = local_date
+            _prefix_bootstrap_state["attempts"] = {}
+        attempts = _prefix_bootstrap_state["attempts"]
+        last_attempt = attempts.get(candidate)
+        if last_attempt is not None and now_monotonic - last_attempt < 60.0:
+            return {"status": "COOLDOWN", "symbol": candidate,
+                    "valid_symbols": len(valid), "expected_symbols": len(symbols),
+                    "entry_authorized": False, "live_orders_enabled": False}
+        attempts[candidate] = now_monotonic
+
+    try:
+        # Same strategy adapter and opening-prefix rule as the actual scan.
+        # Its existing history cache is reused; no dashboard request is made.
+        fetch_strategy_history(
+            candidate, "5", 23, now=moment,
+            budget_wait_seconds=1.5, require_session_prefix=True,
+        )
+    except Exception as exc:
+        _logger.warning("Session-prefix bootstrap unavailable for %s: %s",
+                        candidate, str(exc)[:180])
+        return {"status": "RETRY_LATER", "symbol": candidate,
+                "error": type(exc).__name__,
+                "entry_authorized": False, "live_orders_enabled": False}
+
+    refreshed = session_prefix_diagnostics(local_date)
+    current = next((row for row in refreshed
+                    if row.get("symbol") == candidate and row.get("resolution") == "5"), None)
+    return {"status": "VALID" if current and current.get("status") == "VALID" else "INCOMPLETE",
+            "symbol": candidate, "diagnostic": current,
+            "valid_symbols": sum(1 for row in refreshed
+                                 if row.get("resolution") == "5" and row.get("status") == "VALID"),
+            "expected_symbols": len(symbols),
+            "entry_authorized": False, "live_orders_enabled": False}
+
+
 def _check_market_data_readiness():
     """Fail closed until FYERS, the official master and live breadth feed are ready."""
     global _last_readiness_master_check_epoch, _last_readiness_master_result
@@ -380,7 +450,17 @@ def _check_market_data_readiness():
     if not feed.get("connected") or feed.get("recovery_required"):
         return {"status": "WAITING_FOR_SOCKET", "reason": "FYERS market-data socket is connecting or recovering.", "entry_authorized": False, "live_orders_enabled": False}
     from routers.api import data_feed_quality
-    quality_readiness = _data_quality_readiness(data_feed_quality())
+    quality = data_feed_quality()
+    # Bootstrap the official 09:15 5m history prefix before applying the
+    # scanner-ready gate. The diagnostic endpoint remains read-only; this
+    # bounded preflight runs only in the scanner worker after live-feed proof.
+    if (quality.get("fresh_check_status") == "VALID"
+            and quality.get("live_feed_status") == "HEALTHY"
+            and quality.get("scanner_feed_status") != "VALID"):
+        bootstrap = _bootstrap_one_session_prefix(quality)
+        if bootstrap.get("status") not in {"WAITING_FOR_LIVE_FEED", "COOLDOWN", "COMPLETE"}:
+            quality = data_feed_quality()
+    quality_readiness = _data_quality_readiness(quality)
     if quality_readiness.get("status") != "READY":
         return quality_readiness
     health = feed.get("symbol_health") or {}
