@@ -352,6 +352,21 @@ def _data_quality_readiness(quality: dict) -> dict:
             "entry_authorized": False,
             "live_orders_enabled": False,
         }
+    diagnostics = quality.get("feed_diagnostics") if isinstance(quality.get("feed_diagnostics"), dict) else {}
+    prefix = diagnostics.get("strategy_session_prefix") if isinstance(diagnostics.get("strategy_session_prefix"), dict) else None
+    if prefix is not None and str(prefix.get("status") or "NOT_OBSERVED").upper() != "VALID":
+        return {
+            "status": "WAITING_FOR_SESSION_PREFIX",
+            "reason": (
+                "The official 09:15 completed 5m session prefix is not yet validated "
+                f"({prefix.get('valid_symbols', 0)}/{prefix.get('expected_symbols', 0)} equities)."
+            ),
+            "fresh_check_status": fresh_status,
+            "scanner_feed_status": scanner_status,
+            "strategy_session_prefix_status": str(prefix.get("status") or "NOT_OBSERVED").upper(),
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
     if scanner_status != "VALID" or overall_status not in {"HEALTHY", "VALID"}:
         return {
             "status": "WAITING_FOR_DATA_QUALITY",
