@@ -874,14 +874,13 @@ def snapshot():
 
 
 def _recover_history_after_connect():
-    """Finish transport recovery without a bulk historical REST fan-out.
+    """Finish socket transport recovery without blocking on history downloads.
 
-    Historical candles are fetched on demand by the strategy history adapter.
-    Backfilling 5m/15m history for the entire 28-symbol universe here required
-    50+ REST calls, exceeding the shared 12/minute budget and leaving the
-    WebSocket permanently DEGRADED. The socket is usable once the transport is
-    connected; per-symbol freshness and candle continuity remain independent
-    gates. No missing bars are synthesized.
+    A separate startup bootstrap worker loads the 26-stock 1m/5m/15m history
+    using the shared REST limiter and a bounded request pace. Socket recovery
+    remains transport-only: it never fans out REST calls or synthesizes gaps.
+    Per-symbol freshness, candle continuity and the scanner bootstrap gate are
+    evaluated independently.
     """
     if _recovery_cancel.is_set():
         return
