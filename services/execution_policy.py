@@ -20,7 +20,7 @@ from services.portfolio_observations import (
 
 def evaluate_entry_policy(
     *, signal: dict, quote: dict, equity, positions: list[dict],
-    active_bar: dict, sector_map: dict, risk_pct="0.50",
+    active_bar: dict, sector_map: dict, risk_pct="2.00",
     minimum_reward_risk="2.00", max_open_positions=2,
     participation_cap_pct=MAX_PARTICIPATION_PCT, daily_stats=None,
 ) -> dict:
