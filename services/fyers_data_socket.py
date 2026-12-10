@@ -88,9 +88,18 @@ _stopping = threading.Event()
 # The SDK callback only enqueues immutable message copies. A bounded queue keeps
 # callback latency predictable; overflow latches a fail-closed data-gap state.
 _MESSAGE_QUEUE_MAXSIZE = 20000
-_MESSAGE_QUEUE = queue.Queue(maxsize=_MESSAGE_QUEUE_MAXSIZE)
+_MESSAGE_QUEUE_WORKERS = 8
+_MESSAGE_QUEUE_SHARD_SIZE = (_MESSAGE_QUEUE_MAXSIZE + _MESSAGE_QUEUE_WORKERS - 1) // _MESSAGE_QUEUE_WORKERS
+_MESSAGE_QUEUES = tuple(
+    queue.Queue(maxsize=_MESSAGE_QUEUE_SHARD_SIZE)
+    for _ in range(_MESSAGE_QUEUE_WORKERS)
+)
+_SYMBOL_QUEUE_INDEX = {
+    symbol: index % _MESSAGE_QUEUE_WORKERS
+    for index, symbol in enumerate(_SYMBOLS)
+}
 _pipeline_stop = threading.Event()
-_message_worker_thread = None
+_message_worker_threads = {}
 _candle_finalizer_thread = None
 _last_finalized_minute_boundary: dict[str, int] = {}
 _queue_diagnostics = {
@@ -100,10 +109,11 @@ _queue_diagnostics = {
 }
 
 
-def _message_queue_worker():
+def _message_queue_worker(message_queue):
+    """Consume one FIFO shard; a symbol is always routed to the same shard."""
     while not _pipeline_stop.is_set():
         try:
-            queued_at, message = _MESSAGE_QUEUE.get(timeout=0.25)
+            queued_at, message = message_queue.get(timeout=0.25)
         except queue.Empty:
             continue
         try:
@@ -123,7 +133,12 @@ def _message_queue_worker():
                 _socket_diagnostics["callback_errors"] += 1
             _logger.exception("Queued FYERS market-data message processing failed.")
         finally:
-            _MESSAGE_QUEUE.task_done()
+            message_queue.task_done()
+
+
+def _message_queue_for_symbol(symbol):
+    """Return the stable FIFO shard assigned to a symbol."""
+    return _MESSAGE_QUEUES[_SYMBOL_QUEUE_INDEX.get(symbol, 0)]
 
 
 def _candle_boundary_finalizer():
@@ -159,15 +174,20 @@ def _candle_boundary_finalizer():
 
 
 def _ensure_pipeline_workers():
-    global _message_worker_thread, _candle_finalizer_thread
+    global _message_worker_threads, _candle_finalizer_thread
     with _lifecycle_lock:
         _pipeline_stop.clear()
-        if not _message_worker_thread or not _message_worker_thread.is_alive():
-            _message_worker_thread = threading.Thread(
-                target=_message_queue_worker,
-                name="TradingPartnerFyersMessageQueue", daemon=True,
-            )
-            _message_worker_thread.start()
+        for index, message_queue in enumerate(_MESSAGE_QUEUES):
+            worker = _message_worker_threads.get(index)
+            if worker is None or not worker.is_alive():
+                worker = threading.Thread(
+                    target=_message_queue_worker,
+                    args=(message_queue,),
+                    name=f"TradingPartnerFyersMessageQueue-{index}",
+                    daemon=True,
+                )
+                _message_worker_threads[index] = worker
+                worker.start()
         if not _candle_finalizer_thread or not _candle_finalizer_thread.is_alive():
             _candle_finalizer_thread = threading.Thread(
                 target=_candle_boundary_finalizer,
@@ -177,12 +197,13 @@ def _ensure_pipeline_workers():
 
 
 def _clear_message_queue():
-    while True:
-        try:
-            _MESSAGE_QUEUE.get_nowait()
-            _MESSAGE_QUEUE.task_done()
-        except queue.Empty:
-            return
+    for message_queue in _MESSAGE_QUEUES:
+        while True:
+            try:
+                message_queue.get_nowait()
+                message_queue.task_done()
+            except queue.Empty:
+                break
 
 _state = {
     "status": "STOPPED", "connected": False, "started_at": None,
@@ -298,34 +319,38 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
 
 
 def _rebuild_derived_candles(symbol: str) -> None:
-    """Run independent 5m and 15m aggregation tasks over an immutable 1m snapshot."""
-    with _LOCK:
-        source_rows = [
-            dict(row) for row in _candles.get((symbol, 1), {}).values()
-        ]
-    if not source_rows:
+    """Run independent 5m and 15m tasks and publish under the symbol event lock."""
+    symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
+    if symbol_lock is None:
         return
-    now_epoch = time.time()
-    futures = {
-        minutes: _CANDLE_AGGREGATION_EXECUTOR.submit(
-            _aggregate_minute_rows, symbol, minutes, source_rows, now_epoch
-        )
-        for minutes in (5, 15)
-    }
-    # Both timeframe calculations execute concurrently. Publication is atomic
-    # per timeframe, and symbol-level event locks prevent older updates winning.
-    rebuilt = {minutes: future.result() for minutes, future in futures.items()}
-    with _LOCK:
-        for minutes, rows in rebuilt.items():
-            key = (symbol, minutes)
-            previous = _candles.get(key, {})
-            _candle_trace["bars_created"] += sum(
-                1 for stamp in rows if stamp not in previous
+    with symbol_lock:
+        with _LOCK:
+            source_rows = [
+                dict(row) for row in _candles.get((symbol, 1), {}).values()
+            ]
+        if not source_rows:
+            return
+        now_epoch = time.time()
+        futures = {
+            minutes: _CANDLE_AGGREGATION_EXECUTOR.submit(
+                _aggregate_minute_rows, symbol, minutes, source_rows, now_epoch
             )
-            if len(rows) > 1000:
-                keep = sorted(rows)[-1000:]
-                rows = {stamp: rows[stamp] for stamp in keep}
-            _candles[key] = rows
+            for minutes in (5, 15)
+        }
+        # Both timeframe calculations run concurrently over one immutable
+        # snapshot. Publication cannot race a newer same-symbol trade update.
+        rebuilt = {minutes: future.result() for minutes, future in futures.items()}
+        with _LOCK:
+            for minutes, rows in rebuilt.items():
+                key = (symbol, minutes)
+                previous = _candles.get(key, {})
+                _candle_trace["bars_created"] += sum(
+                    1 for stamp in rows if stamp not in previous
+                )
+                if len(rows) > 1000:
+                    keep = sorted(rows)[-1000:]
+                    rows = {stamp: rows[stamp] for stamp in keep}
+                _candles[key] = rows
 
 
 def _update_candles(
@@ -982,7 +1007,7 @@ def snapshot():
                 bar["timestamp"] + 900 <= now for bar in _candles.get((symbol, 15), {}).values())),
             "message_queue_diagnostics": {
                 **dict(_queue_diagnostics),
-                "pending": _MESSAGE_QUEUE.qsize(),
+                "pending": sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES),
             },
             "socket_diagnostics": {
                 **dict(_socket_diagnostics),
@@ -1074,7 +1099,9 @@ def _on_message(message):
             payload = message
         else:
             payload = dict(message)
-        _MESSAGE_QUEUE.put_nowait((time.perf_counter(), payload))
+        _message_queue_for_symbol(
+            payload.get("symbol") if isinstance(payload, dict) else None
+        ).put_nowait((time.perf_counter(), payload))
         with _LOCK:
             _queue_diagnostics["enqueued"] += 1
     except queue.Full:

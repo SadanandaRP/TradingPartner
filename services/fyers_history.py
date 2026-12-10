@@ -545,8 +545,11 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             # would discard fresh local bars when the provider prefix needed repair.
 
     if not session_bars or age is None or age < 0 or age > max_age:
-        # Exclude an in-progress intraday provider candle from strategy inputs.
-        completed_provider = historical + provider_session
+        # Current-session provider rows are strategy inputs only for the two
+        # explicitly supported market indices. Equity current-session bars
+        # must come from the local canonical 1m aggregation pipeline; provider
+        # rows may still be used for historical context and prefix diagnostics.
+        completed_provider = historical + (provider_session if is_market_index else [])
         by_timestamp = {int(row["timestamp"]): dict(row) for row in completed_provider}
         return sorted(by_timestamp.values(), key=lambda row: int(row["timestamp"]))
     normalized = [

@@ -1185,3 +1185,63 @@ def test_completed_one_minute_snapshot_does_not_need_a_later_trade(monkeypatch):
     rows = stream.candle_snapshot(symbol, 1, completed_only=True)
     assert len(rows) == 1
     assert rows[0]["complete"] is True
+
+
+
+def test_derived_rebuild_waits_for_symbol_event_lock():
+    import threading
+
+    symbol = "NSE:RELIANCE-EQ"
+    completed = threading.Event()
+
+    def rebuild():
+        stream._rebuild_derived_candles(symbol)
+        completed.set()
+
+    with stream._SYMBOL_EVENT_LOCKS[symbol]:
+        worker = threading.Thread(target=rebuild, daemon=True)
+        worker.start()
+        assert completed.wait(0.05) is False
+    assert completed.wait(2.0) is True
+    worker.join(timeout=1.0)
+
+
+def test_message_queue_shards_process_independent_symbols_concurrently(monkeypatch):
+    import threading
+
+    first_symbol = "NSE:RELIANCE-EQ"
+    second_symbol = "NSE:HDFCBANK-EQ"
+    first_queue = stream._message_queue_for_symbol(first_symbol)
+    second_queue = stream._message_queue_for_symbol(second_symbol)
+    assert first_queue is not second_queue
+
+    barrier = threading.Barrier(2)
+    processed = []
+    processed_lock = threading.Lock()
+
+    def fake_handle(message):
+        barrier.wait(timeout=2.0)
+        with processed_lock:
+            processed.append(message["symbol"])
+        return True
+
+    monkeypatch.setattr(stream, "handle_message", fake_handle)
+    stream._pipeline_stop.clear()
+    workers = [
+        threading.Thread(target=stream._message_queue_worker, args=(first_queue,), daemon=True),
+        threading.Thread(target=stream._message_queue_worker, args=(second_queue,), daemon=True),
+    ]
+    for worker in workers:
+        worker.start()
+    first_queue.put_nowait((time.perf_counter(), {"symbol": first_symbol}))
+    second_queue.put_nowait((time.perf_counter(), {"symbol": second_symbol}))
+    try:
+        deadline = time.monotonic() + 3.0
+        while len(processed) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert set(processed) == {first_symbol, second_symbol}
+    finally:
+        stream._pipeline_stop.set()
+        for worker in workers:
+            worker.join(timeout=1.0)
+        stream._pipeline_stop.clear()
