@@ -39,6 +39,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 "symbols_missing_5m": [], "symbols_missing_15m": []}
     stale_quotes = []
     missing_5m = []
+    missing_5m_reasons = {}
     missing_15m = []
     not_yet_due_15m = []
     stale_trades = []
@@ -82,6 +83,30 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         )
         if not (local_5m_valid or history_5m_valid):
             missing_5m.append(symbol)
+            reasons = []
+            if not local_5m_valid:
+                if not isinstance(local_5m_count, int) or isinstance(local_5m_count, bool) or local_5m_count < 1:
+                    reasons.append("NO_COMPLETED_LOCAL_5M_BAR")
+                elif symbol.endswith("-INDEX") is False and five.get("latest_volume_baseline_valid") is not True:
+                    reasons.append("LOCAL_5M_VOLUME_BASELINE_UNVERIFIED")
+                if not isinstance(age5, (int, float)) or isinstance(age5, bool) or not math.isfinite(age5):
+                    reasons.append("LOCAL_5M_COMPLETED_AGE_UNAVAILABLE")
+                elif age5 < 0:
+                    reasons.append("LOCAL_5M_TIMESTAMP_IN_FUTURE")
+                elif age5 > max_5m_age_seconds:
+                    reasons.append("LOCAL_5M_BAR_STALE")
+            if not history_5m_valid:
+                if not isinstance(history_5m_count, int) or isinstance(history_5m_count, bool) or history_5m_count < 1:
+                    reasons.append("NO_HISTORY_BOOTSTRAP_BAR")
+                elif five_history.get("source") != "FYERS_HISTORY_BOOTSTRAP":
+                    reasons.append("HISTORY_BOOTSTRAP_SOURCE_UNVERIFIED")
+                if not isinstance(history_age5, (int, float)) or isinstance(history_age5, bool) or not math.isfinite(history_age5):
+                    reasons.append("HISTORY_5M_COMPLETED_AGE_UNAVAILABLE")
+                elif history_age5 < 0:
+                    reasons.append("HISTORY_5M_TIMESTAMP_IN_FUTURE")
+                elif history_age5 > max_5m_age_seconds:
+                    reasons.append("HISTORY_5M_BAR_STALE")
+            missing_5m_reasons[symbol] = reasons or ["5M_COVERAGE_VALIDATION_FAILED"]
         # India VIX is deliberately 5m-only in the socket recovery contract.
         if symbol in required_15m and not fifteen_due:
             not_yet_due_15m.append(symbol)
@@ -123,6 +148,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         "stale_or_missing_quotes": stale_quotes,
         "stale_or_missing_last_trades": stale_trades,
         "symbols_missing_5m": missing_5m,
+        "symbols_missing_5m_reasons": missing_5m_reasons,
         "symbols_missing_15m": missing_15m,
         "symbols_using_15m_5m_fallback": sorted(s for s in required_15m if isinstance((health.get(s) or {}).get("candles"), dict) and isinstance(((health.get(s) or {}).get("candles") or {}).get("15m"), dict) and (((((health.get(s) or {}).get("candles") or {}).get("15m") or {}).get("history_derived_from_5m") or {}).get("source") == "FYERS_HISTORY_5M_DERIVED_15M") and s not in missing_15m),
         "symbols_15m_not_yet_due": not_yet_due_15m,
