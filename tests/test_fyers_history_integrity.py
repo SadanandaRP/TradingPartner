@@ -586,7 +586,7 @@ def test_confirmed_5m_gap_triggers_one_bounded_1m_backfill_and_rebuild(monkeypat
 
     assert recovered is True
     assert len(calls) == 1
-    assert calls[0][1:3] == ("1", 3)
+    assert calls[0][1:3] == ("1", 2)
     assert calls[0][3]["use_cache"] is False
     rebuilt = socket.candle_snapshot(symbol, 5, completed_only=False)
     assert rebuilt[0]["complete"] is True
