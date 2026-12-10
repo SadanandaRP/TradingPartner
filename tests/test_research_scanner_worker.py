@@ -853,6 +853,8 @@ def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(m
 
 
 def test_session_prefix_bootstrap_waits_until_first_five_minute_bar_is_complete(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
     from services import research_scanner_worker as worker
     from services import fyers_history as history
 
@@ -871,6 +873,8 @@ def test_session_prefix_bootstrap_waits_until_first_five_minute_bar_is_complete(
 
 
 def test_session_prefix_bootstrap_does_not_claim_success_when_no_history_bar_is_accepted(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
     import services.fyers_data_socket as socket
     from services import research_scanner_worker as worker
     from services import fyers_history as history
