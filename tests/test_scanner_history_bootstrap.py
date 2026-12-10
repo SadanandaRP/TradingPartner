@@ -98,8 +98,7 @@ def test_16_day_history_retains_two_window_behavior_without_scanner_deadline(mon
         now=datetime(2026, 12, 8, 10, 0, tzinfo=IST),
     )
 
-    # The two bootstrap windows are followed by one small tail check because
-    # no current-session candle exists in either cache or socket.
+    # Equity live-session tails are local-only; no REST repair is dispatched.
     assert calls == [(8, 1.5), (8, 1.5)]
 
 
@@ -107,7 +106,7 @@ def test_16_day_history_retains_two_window_behavior_without_scanner_deadline(mon
     {"connected": False, "recovery_required": False, "reconnect_gap_detected": False},
     {"connected": True, "recovery_required": True, "reconnect_gap_detected": True},
 ])
-def test_unavailable_or_recovering_socket_refreshes_stale_provider_tail(monkeypatch, socket_state):
+def test_unavailable_or_recovering_equity_socket_does_not_refresh_provider_tail(monkeypatch, socket_state):
     from core.time_utils import normalize_epoch_seconds
 
     now = datetime(2026, 12, 8, 11, 6, tzinfo=IST)
@@ -159,6 +158,36 @@ def test_equity_provider_tail_is_not_promoted_to_live_data_when_socket_is_down(m
 
     assert all(row["timestamp"] != fresh_ts for row in result)
     assert calls == [8, 8, 7]
+
+
+
+def test_equity_15m_provider_tail_is_not_used_as_live_session_fallback(monkeypatch):
+    from core.time_utils import normalize_epoch_seconds
+
+    now = datetime(2026, 12, 8, 11, 6, tzinfo=IST)
+    provider_stamp = normalize_epoch_seconds(
+        datetime(2026, 12, 8, 10, 45, tzinfo=IST).timestamp()
+    )
+    provider_row = {
+        "timestamp": provider_stamp, "open": "101", "high": "102",
+        "low": "100", "close": "101", "volume": "1200",
+    }
+    calls = []
+
+    def fake_fetch(symbol, resolution, days, **kwargs):
+        calls.append((resolution, days))
+        return [provider_row]
+
+    monkeypatch.setattr(history, "fetch_history", fake_fetch)
+    _disconnected_socket(monkeypatch)
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [])
+
+    result = history.fetch_strategy_history(
+        "NSE:RELIANCE-EQ", "15", 30, now=now,
+    )
+
+    assert result == []
+    assert calls == [("15", 30)]
 
 
 def test_fresh_provider_tail_does_not_hide_missing_0915_session_prefix(monkeypatch):
