@@ -759,3 +759,89 @@ def test_scanner_slot_cannot_be_released_by_a_non_owner_thread():
     assert worker.release_scan_slot() is True
     assert worker.acquire_scan_slot() is True
     assert worker.release_scan_slot() is True
+
+
+
+def test_data_quality_readiness_blocks_unvalidated_strategy_session_prefix():
+    from services.research_scanner_worker import _data_quality_readiness
+
+    result = _data_quality_readiness({
+        "status": "HEALTHY",
+        "scanner_feed_status": "VALID",
+        "fresh_check_status": "VALID",
+        "feed_diagnostics": {
+            "strategy_session_prefix": {
+                "status": "INCOMPLETE",
+                "valid_symbols": 24,
+                "expected_symbols": 26,
+            }
+        },
+    })
+    assert result["status"] == "WAITING_FOR_SESSION_PREFIX"
+    assert "24/26" in result["reason"]
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
+def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(monkeypatch):
+    from datetime import datetime
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+    from services import research_scanner_worker as worker
+    import services.market_data as market_data
+    import services.fyers_history as history
+
+    monkeypatch.setattr(market_data, "WATCHLIST", {
+        "AAA": "NSE:AAA-EQ",
+        "BBB": "NSE:BBB-EQ",
+    })
+    monkeypatch.setattr(worker, "_prefix_bootstrap_state", {
+        "session_date": None, "attempts": {},
+    })
+    clock = iter((100.0, 101.0))
+    monkeypatch.setattr(worker.time, "monotonic", lambda: next(clock))
+    observed = {"symbols": [], "valid": set()}
+
+    def diagnostics(session_date):
+        return [
+            {"symbol": symbol, "resolution": "5", "status": "VALID"}
+            for symbol in sorted(observed["valid"])
+        ]
+
+    def fetch(symbol, resolution, days, **kwargs):
+        observed["symbols"].append(symbol)
+        assert resolution == "5"
+        assert days == 1
+        assert kwargs["require_session_prefix"] is True
+        observed["valid"].add(symbol)
+        return []
+
+    monkeypatch.setattr(history, "session_prefix_diagnostics", diagnostics)
+    monkeypatch.setattr(history, "fetch_strategy_history", fetch)
+    quality = {"fresh_check_status": "VALID", "live_feed_status": "HEALTHY"}
+    moment = datetime(2026, 12, 10, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+    first = worker._bootstrap_one_session_prefix(quality, now=moment)
+    second = worker._bootstrap_one_session_prefix(quality, now=moment)
+
+    assert observed["symbols"] == ["NSE:AAA-EQ", "NSE:BBB-EQ"]
+    assert first["status"] == "VALID"
+    assert second["status"] == "VALID"
+    assert second["valid_symbols"] == 2
+    assert first["entry_authorized"] is False
+    assert second["live_orders_enabled"] is False
+
+
+def test_session_prefix_bootstrap_does_not_fetch_without_fresh_live_quality(monkeypatch):
+    from services import research_scanner_worker as worker
+
+    monkeypatch.setattr(worker, "_bootstrap_one_session_prefix", lambda *args, **kwargs: (
+        (_ for _ in ()).throw(AssertionError("not used"))
+    ))
+    result = worker._data_quality_readiness({
+        "status": "HEALTHY",
+        "scanner_feed_status": "VALID",
+        "fresh_check_status": "RUNNING",
+    })
+    assert result["status"] == "WAITING_FOR_DATA_QUALITY"
+    assert result["entry_authorized"] is False
