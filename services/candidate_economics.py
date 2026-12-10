@@ -68,7 +68,7 @@ def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="2
     budget = eq*D(str(risk_pct))/D(100)
     qty = int((budget/distance).to_integral_value(rounding=ROUND_FLOOR))
     if available_funds is not None:
-        qty = min(qty, int((D(str(available_funds))*CASH_UTILIZATION_CAP/entry).to_integral_value(rounding=ROUND_FLOOR)))
+        qty = min(qty, int((D(str(available_funds))/entry).to_integral_value(rounding=ROUND_FLOOR)))
     if participation_cap_pct is not None and bar_volume is not None:
         qty = min(qty, int((D(str(bar_volume))*D(str(participation_cap_pct))/100).to_integral_value(rounding=ROUND_FLOOR)))
     qty = max(0, qty)
