@@ -433,6 +433,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   "scanner_expected_symbols": len(scanner_symbols),
   "scanner_fresh_quotes": scanner_audit.get("fresh_quotes", 0),
   "scanner_missing_5m_symbols": scanner_audit.get("symbols_missing_5m", []),
+  "scanner_missing_5m_reasons": scanner_audit.get("symbols_missing_5m_reasons", {}),
   "scanner_missing_15m_symbols": scanner_audit.get("symbols_missing_15m", []),
   "scanner_15m_derived_symbols": scanner_audit.get("symbols_using_15m_5m_fallback", []),
   "last_message_at": last_message,
