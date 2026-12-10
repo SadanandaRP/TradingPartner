@@ -813,6 +813,8 @@ def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(m
         assert resolution == "5"
         assert days == 1
         assert kwargs["require_session_prefix"] is True
+        assert kwargs["force_history_refresh"] is True
+        assert kwargs["refresh_incomplete_prefix"] is False
         observed["valid"].add(symbol)
         return []
 
