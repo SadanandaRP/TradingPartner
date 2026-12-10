@@ -84,7 +84,7 @@ def _run():
                     detail=f"Loading historical 5-minute candles for {symbol}")
             try:
                 # Reuse validated same-day disk/memory history cache. Forcing a REST
-                # download bypassed both caches and queued 26 needless requests
+                # download bypassed both caches and queued unnecessary per-symbol REST requests
                 # behind the shared FYERS quota limiter.
                 rows = fetch_history(symbol, "5", 20, use_cache=True, budget_wait_seconds=65)
                 history_integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", 20)
