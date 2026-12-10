@@ -18,6 +18,15 @@ def test_phase_one_sizing_includes_stop_charges_and_half_percent_budget():
     assert Decimal(sized["risk_budget_rupees"]) == Decimal("500")
 
 
+def test_dynamic_sizing_is_not_limited_to_former_1000_share_ceiling():
+    sized = size_quantity_for_risk(
+        equity="10000000", entry_price="100", stop_price="99", side="LONG",
+        risk_pct="0.50", available_funds="10000000",
+    )
+    assert sized["quantity"] > 1000
+    assert Decimal(sized["estimated_stop_risk_rupees"]) <= Decimal("50000")
+
+
 def test_net_reward_risk_rejects_wrong_stop_direction():
     with pytest.raises(ValueError):
         round_trip_net_reward_risk(entry_price="100", stop_price="101", target_price="103", quantity=10, side="LONG")
