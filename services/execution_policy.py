@@ -9,6 +9,9 @@ from decimal import Decimal
 from services.execution_contract import build_executable_order_terms
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
 from services.risk import assess_new_entry
+from services.paper_risk_config import (
+    CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT, MAX_PAPER_QUANTITY,
+)
 from services.portfolio_observations import (
     build_portfolio_liquidity_book,
     build_pairwise_correlation_matrix,
@@ -19,7 +22,8 @@ def evaluate_entry_policy(
     *, signal: dict, quote: dict, equity, positions: list[dict],
     active_bar: dict, sector_map: dict, risk_pct="0.50",
     minimum_reward_risk="2.00", max_open_positions=2,
-    participation_cap_pct="2", max_quantity=1000, daily_stats=None,
+    participation_cap_pct=MAX_PARTICIPATION_PCT,
+    max_quantity=MAX_PAPER_QUANTITY, daily_stats=None,
 ) -> dict:
     """Return shared order sizing/economics/risk decision; never submits an order."""
     if not isinstance(positions, list):
@@ -42,9 +46,16 @@ def evaluate_entry_policy(
         Decimal("0"),
     )
     available_cash = max(Decimal("0"), account_equity - committed)
+    if not isinstance(max_open_positions, int) or isinstance(max_open_positions, bool) or max_open_positions < 1:
+        raise ValueError("MAX_OPEN_POSITIONS_MUST_BE_POSITIVE_INTEGER")
+    # Reserve an equal share of the permitted cash pool for each configured slot.
+    # This prevents the first entry from consuming the cash intended for slot two.
+    per_slot_cash = account_equity * CASH_UTILIZATION_CAP / Decimal(max_open_positions)
+    candidate_cash = min(available_cash, per_slot_cash)
     sizing = size_quantity_for_risk(
         equity=account_equity, entry_price=entry, stop_price=stop,
-        side=terms["side"], risk_pct=risk_pct, available_funds=available_cash,
+        side=terms["side"], risk_pct=risk_pct, available_funds=candidate_cash,
+        max_quantity=max_quantity,
         participation_cap_pct=participation_cap_pct, bar_volume=volume,
         spread_pct=quote["spread_pct"], entry_price_is_executable=True,
     )
@@ -84,6 +95,7 @@ def evaluate_entry_policy(
     return {
         "approved": True, "order_terms": terms, "quantity": quantity,
         "sizing": sizing, "economics": economics, "risk": risk,
-        "available_cash": str(available_cash), "committed_notional": str(committed),
+        "available_cash": str(available_cash), "candidate_cash_limit": str(candidate_cash),
+        "per_slot_cash_limit": str(per_slot_cash), "committed_notional": str(committed),
         "position_snapshot_count": len(positions),
     }
