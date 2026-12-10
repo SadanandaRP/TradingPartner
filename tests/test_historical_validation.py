@@ -280,3 +280,31 @@ def test_parallel_replay_falls_back_to_sequential_when_process_pool_cannot_start
 
     assert result["diagnostics"]["symbols_requested"] == 2
     assert result["diagnostics"]["symbols_valid"] == 2
+
+def test_historical_replay_accepts_full_configured_universe_and_rejects_overflow():
+    from services.market_data import WATCHLIST
+
+    symbols = list(WATCHLIST)
+    candles = {symbol: [] for symbol in symbols}
+    daily = {symbol: [] for symbol in symbols}
+    ticks = {symbol: ".05" for symbol in symbols}
+
+    result = generate_point_in_time_signals(
+        candles, daily, ticks, [], _allow_process_pool=False
+    )
+    assert result["diagnostics"]["symbols_requested"] == len(WATCHLIST)
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+    overflow = {**candles, "EXTRA_SYMBOL": []}
+    try:
+        generate_point_in_time_signals(
+            overflow, {**daily, "EXTRA_SYMBOL": []},
+            {**ticks, "EXTRA_SYMBOL": ".05"}, [],
+            _allow_process_pool=False,
+        )
+    except ValueError as exc:
+        assert f"configured universe ({len(WATCHLIST)} symbols)" in str(exc)
+    else:
+        raise AssertionError("historical replay must reject symbols outside configured universe")
+
