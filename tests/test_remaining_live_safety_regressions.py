@@ -127,12 +127,12 @@ def test_local_candles_aggregate_ohlcv_without_inventing_initial_volume(monkeypa
     # The first cumulative observation occurred after the interval opened.
     # A later delta cannot reconstruct the unobserved beginning of the bar.
     assert five[0]["volume_baseline_valid"] is False
-    assert five[0]["volume_source"] == "FYERS_CUMULATIVE_DELTA_PARTIAL"
+    assert five[0]["volume_source"] == "DERIVED_FROM_1M_BASELINE_UNVERIFIED"
     assert len(fifteen) == 1
     assert fifteen[0]["close"] == 103
     assert fifteen[0]["volume"] == 20
     assert fifteen[0]["volume_baseline_valid"] is False
-    assert fifteen[0]["volume_source"] == "FYERS_CUMULATIVE_DELTA_PARTIAL"
+    assert fifteen[0]["volume_source"] == "DERIVED_FROM_1M_BASELINE_UNVERIFIED"
 
 
 def test_candle_snapshot_rejects_unsupported_resolution():

@@ -1063,7 +1063,8 @@ def test_missing_1m_constituent_keeps_5m_and_15m_aggregates_incomplete(monkeypat
     assert first_five["complete"] is False
     assert fifteen[0]["constituent_count"] == 14
     assert fifteen[0]["complete"] is False
-    assert stream.candle_snapshot(symbol, 5, completed_only=True) == []
+    completed_five = stream.candle_snapshot(symbol, 5, completed_only=True)
+    assert [row["timestamp"] for row in completed_five] == [base + 300, base + 600]
     assert stream.candle_snapshot(symbol, 15, completed_only=True) == []
 
 
