@@ -788,108 +788,26 @@ def test_socket_disconnect_is_counted_once_and_reconnect_gap_survives_transport_
 
 
 
-def test_completed_candle_persistence_runs_outside_socket_lock(monkeypatch):
-    now = int(datetime(2026, 12, 9, 12, 1, 10, tzinfo=IST).timestamp())
-    stamp = now - 15
-    monkeypatch.setattr(stream.time, "time", lambda: now)
-    persisted = []
-
-    def assert_lock_released(symbol, rows):
-        assert not stream._LOCK._is_owned()
-        persisted.append((symbol, rows))
-        return len(rows)
-
-    monkeypatch.setattr(stream, "save_completed_candles", assert_lock_released)
-    with stream._LOCK:
-        stream._quotes.pop("NSE:NIFTY50-INDEX", None)
-        stream._candles.pop(("NSE:NIFTY50-INDEX", 1), None)
-        stream._last_observation_timestamp.pop("NSE:NIFTY50-INDEX", None)
-        stream._state.update(connected=True, recovery_required=False,
-                             reconnect_gap_detected=False)
-    assert stream.handle_message({
-        "type": "if", "symbol": "NSE:NIFTY50-INDEX", "ltp": 25000,
-        "exch_feed_time": stamp,
-    }) is True
-    assert persisted
-    assert persisted[0][0] == "NSE:NIFTY50-INDEX"
-    assert any(minutes == 1 for minutes, _ in persisted[0][1])
-
-
-def test_completed_candle_is_not_rewritten_for_unchanged_market_values(monkeypatch):
+def test_socket_builds_candles_in_memory_without_persistence_hooks(monkeypatch):
     stamp = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
     monkeypatch.setattr(stream.time, "time", lambda: stamp + 61)
-    writes = []
-    monkeypatch.setattr(stream, "save_completed_candles",
-        lambda symbol, rows: writes.append((symbol, rows)) or len(rows))
     with stream._LOCK:
         stream._quotes.pop("NSE:NIFTY50-INDEX", None)
-        stream._candles.pop(("NSE:NIFTY50-INDEX", 1), None)
-        stream._candles.pop(("NSE:NIFTY50-INDEX", 5), None)
-        stream._candles.pop(("NSE:NIFTY50-INDEX", 15), None)
+        for minutes in (1, 5, 15):
+            stream._candles.pop(("NSE:NIFTY50-INDEX", minutes), None)
         stream._last_observation_timestamp.pop("NSE:NIFTY50-INDEX", None)
         stream._state.update(connected=True, recovery_required=False)
-    stream._persisted_candle_fingerprints.clear()
+    assert not hasattr(stream, "save_completed_candles")
+    assert not hasattr(stream, "_persisted_candle_fingerprints")
     message = {
-        "type": "if", "symbol": "NSE:NIFTY50-INDEX", "ltp": 25000.0,
-        "exch_feed_time": stamp + 1,
+        "type": "if", "symbol": "NSE:NIFTY50-INDEX",
+        "ltp": 25000.0, "exch_feed_time": stamp + 1,
     }
     assert stream.handle_message(message) is True
-    assert stream.handle_message({**message, "exch_feed_time": stamp + 61,
-                                  "ltp": 25001.0}) is True
-    initial_writes = len(writes)
-    assert initial_writes > 0
-    # A later tick in the next minute must not rewrite the already-persisted
-    # completed bar whose OHLCV/integrity values did not change.
-    assert stream.handle_message({**message, "exch_feed_time": stamp + 62,
-                                  "ltp": 25001.0}) is True
-    assert len(writes) == initial_writes
-
-
-def test_failed_or_partial_candle_persistence_is_retried(monkeypatch):
-    stamp = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
-    monkeypatch.setattr(stream.time, "time", lambda: stamp + 61)
-    calls = []
-    def fail_ack(symbol, rows):
-        calls.append((symbol, rows))
-        return 0 if len(calls) == 1 else len(rows)
-    monkeypatch.setattr(stream, "save_completed_candles", fail_ack)
     with stream._LOCK:
-        stream._quotes.pop("NSE:NIFTY50-INDEX", None)
-        for minutes in (1, 5, 15):
-            stream._candles.pop(("NSE:NIFTY50-INDEX", minutes), None)
-        stream._last_observation_timestamp.pop("NSE:NIFTY50-INDEX", None)
-        stream._state.update(connected=True, recovery_required=False)
-    stream._persisted_candle_fingerprints.clear()
-    message = {"type": "if", "symbol": "NSE:NIFTY50-INDEX",
-               "ltp": 25000.0, "exch_feed_time": stamp + 1}
-    assert stream.handle_message(message) is True
-    assert len(calls) == 1
-    # Same candle content: the failed write must still be retried.
-    assert stream.handle_message(message) is True
-    assert len(calls) == 2
-    assert stream.snapshot()["socket_diagnostics"]["persistence_errors"] >= 1
-
-
-def test_candle_fingerprint_includes_tick_count(monkeypatch):
-    stamp = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
-    monkeypatch.setattr(stream.time, "time", lambda: stamp + 61)
-    writes = []
-    monkeypatch.setattr(stream, "save_completed_candles",
-        lambda symbol, rows: writes.append((symbol, rows)) or len(rows))
-    with stream._LOCK:
-        stream._quotes.pop("NSE:NIFTY50-INDEX", None)
-        for minutes in (1, 5, 15):
-            stream._candles.pop(("NSE:NIFTY50-INDEX", minutes), None)
-        stream._last_observation_timestamp.pop("NSE:NIFTY50-INDEX", None)
-        stream._state.update(connected=True, recovery_required=False)
-    stream._persisted_candle_fingerprints.clear()
-    message = {"type": "if", "symbol": "NSE:NIFTY50-INDEX",
-               "ltp": 25000.0, "exch_feed_time": stamp + 1}
-    assert stream.handle_message(message) is True
-    before = sum(len(rows) for _, rows in writes)
-    assert stream.handle_message({**message, "exch_feed_time": stamp + 2}) is True
-    after = sum(len(rows) for _, rows in writes)
-    assert after > before
+        bar = stream._candles[("NSE:NIFTY50-INDEX", 1)][stamp]
+        assert bar["close"] == 25000.0
+        assert bar["ticks"] == 1
 
 
 def test_reconnect_invalidates_old_quote_and_depth_even_inside_freshness_ttl(monkeypatch):
@@ -938,7 +856,6 @@ def test_startup_candle_reset_discards_stored_generation_from_active_memory():
             1796558400: {"timestamp": 1796558400, "open": 100, "high": 101,
                          "low": 99, "close": 100, "volume": 500, "complete": True}
         }
-        stream._persisted_candle_fingerprints[(symbol, 5, 1796558400)] = ("old",)
         stream._last_day_volume[symbol] = 500
         stream._last_volume_date[symbol] = "2026-12-10"
         stream._last_volume_timestamp[symbol] = 1796558400
@@ -946,14 +863,12 @@ def test_startup_candle_reset_discards_stored_generation_from_active_memory():
         stream._last_observation_timestamp[symbol] = 1796558400
         stream._candle_trace["accepted_ticks"] = 12
         stream._candle_trace["symbols"] = {symbol: {"accepted_ticks": 12}}
-        stream._state["persisted_candles_restored"] = 1
 
     stream._reset_active_candle_state_for_startup()
 
     with stream._LOCK:
         assert stream._candles == {}
         assert stream._history_candles == {}
-        assert stream._persisted_candle_fingerprints == {}
         assert stream._last_day_volume == {}
         assert stream._last_volume_date == {}
         assert stream._last_volume_timestamp == {}
@@ -961,4 +876,3 @@ def test_startup_candle_reset_discards_stored_generation_from_active_memory():
         assert stream._last_observation_timestamp == {}
         assert stream._candle_trace["accepted_ticks"] == 0
         assert stream._candle_trace["symbols"] == {}
-        assert stream._state["persisted_candles_restored"] == 0
