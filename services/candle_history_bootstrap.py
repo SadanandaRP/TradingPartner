@@ -102,19 +102,21 @@ def _load_timeframe(symbol: str, timeframe: str, end_date: date) -> int:
         )
         from services.fyers_data_socket import history_bootstrap_snapshot
         coverage = history_bootstrap_snapshot(symbol, 1)
-        if coverage.get("sessions_covered", 0) < 2:
-            # A four-calendar-day range can contain only one session around
-            # extended exchange holidays. Expand once, then retain only the
-            # latest two actual sessions in the bootstrap cache.
+        if coverage.get("sessions_covered", 0) < 1:
+            # Retry a wider range only when no validated session was accepted.
+            # One actual session is sufficient to seed the local 1m -> 5m -> 15m
+            # pipeline; requiring two sessions needlessly retries newer listings
+            # and symbols with limited provider history, delaying the whole
+            # sequential universe bootstrap.
             rows = fetch_history(
                 symbol, "1", 3, end_date=end_date, use_cache=True,
                 budget_wait_seconds=5.0,
             )
             coverage = history_bootstrap_snapshot(symbol, 1)
         loaded = coverage["completed_candles"]
-        if coverage.get("sessions_covered", 0) < 2:
+        if coverage.get("sessions_covered", 0) < 1:
             raise RuntimeError(
-                f"Only {coverage.get('sessions_covered', 0)}/2 trading sessions of completed 1m history were accepted for {symbol}."
+                f"No completed 1m history session was accepted for {symbol}."
             )
         return loaded
     if timeframe == "5":

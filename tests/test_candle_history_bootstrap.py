@@ -39,3 +39,36 @@ def test_startup_bootstrap_covers_all_52_socket_symbols():
     from services.fyers_data_socket import _INDEX_SYMBOLS
 
     assert set(_SYMBOLS) == set(WATCHLIST.values()) | set(_INDEX_SYMBOLS)
+
+
+
+def test_startup_1m_history_accepts_one_valid_session_without_redundant_retry(monkeypatch):
+    from services import fyers_data_socket
+    from services import fyers_history
+    from services.candle_history_bootstrap import _load_timeframe
+
+    end = date(2026, 12, 11)
+    calls = []
+
+    def fake_fetch(symbol, resolution, days, **kwargs):
+        calls.append((symbol, resolution, days))
+        return [{
+            "timestamp": 1_797_057_300,
+            "open": "100", "high": "101", "low": "99",
+            "close": "100.5", "volume": "10",
+        }]
+
+    monkeypatch.setattr(fyers_history, "fetch_history", fake_fetch)
+    monkeypatch.setattr(
+        fyers_data_socket, "history_bootstrap_snapshot",
+        lambda symbol, minutes: {
+            "completed_candles": 375,
+            "sessions_covered": 1,
+            "session_dates": [end.isoformat()],
+        },
+    )
+
+    loaded = _load_timeframe("NSE:RELIANCE-EQ", "1", end)
+
+    assert loaded == 375
+    assert calls == [("NSE:RELIANCE-EQ", "1", 2)]
