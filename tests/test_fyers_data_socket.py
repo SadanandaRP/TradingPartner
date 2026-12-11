@@ -1555,8 +1555,8 @@ def test_message_queue_shards_process_independent_symbols_concurrently(monkeypat
     monkeypatch.setattr(stream, "handle_message", fake_handle)
     stream._pipeline_stop.clear()
     workers = [
-        threading.Thread(target=stream._message_queue_worker, args=(first_queue,), daemon=True),
-        threading.Thread(target=stream._message_queue_worker, args=(second_queue,), daemon=True),
+        threading.Thread(target=stream._message_queue_worker, args=(first_queue, 0), daemon=True),
+        threading.Thread(target=stream._message_queue_worker, args=(second_queue, 1), daemon=True),
     ]
     for worker in workers:
         worker.start()

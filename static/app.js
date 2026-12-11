@@ -876,6 +876,19 @@ function renderDataFeedQuality(payload){
  const diagBody=$('datafeed-diagnostic-rows');
  if(diagBody)diagBody.innerHTML=diagRows.map(([name,status,detail])=>'<tr><td>'+esc(name)+'</td><td>'+esc(status)+'</td><td>'+esc(detail)+'</td></tr>').join('');
 
+ const qualityBody=$('datafeed-candle-quality-rows');
+ if(qualityBody){
+  const traceRows=Array.isArray(candles.per_symbol_candle_diagnostics)?candles.per_symbol_candle_diagnostics:[];
+  const qualityRows=[];
+  for(const row of traceRows){
+   for(const tf of ['1m','5m','15m']){
+    const q=row[tf]||{};
+    qualityRows.push('<tr><td>'+esc(row.symbol)+'</td><td>'+esc(tf)+'</td><td>'+esc(q.price_quality||'UNKNOWN')+'</td><td>'+esc(q.volume_quality||'UNKNOWN')+'</td><td>'+esc(q.coverage_status||'UNKNOWN')+'</td><td>'+esc(q.freshness||'UNKNOWN')+'</td><td>'+esc(q.source_provenance||'UNKNOWN')+'</td><td>'+esc(q.price_only_usable===true?'YES':'NO')+'</td><td>'+esc(q.strategy_eligible===true?'YES':'NO')+'</td></tr>');
+   }
+  }
+  qualityBody.innerHTML=qualityRows.length?qualityRows.join(''):'<tr><td colspan="9" class="empty-cell">No independent candle-quality diagnostics returned.</td></tr>';
+ }
+
  const queueShardBody=$('datafeed-queue-shard-rows');
  if(queueShardBody){
   const queue=d.feed_diagnostics?.message_queue||{};

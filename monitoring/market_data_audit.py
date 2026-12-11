@@ -93,6 +93,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         frames = row.get("candles") if isinstance(row.get("candles"), dict) else {}
         one = frames.get("1m") if isinstance(frames.get("1m"), dict) else {}
         one_count = one.get("completed_candles", 0)
+        one_quality = one.get("latest_quality") if isinstance(one.get("latest_quality"), dict) else {}
         one_live = (isinstance(one_count, int) and not isinstance(one_count, bool)
                     and one_count > 0 and one.get("all_constituents_socket_observed") is True)
         if one_live:
@@ -195,8 +196,25 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         if symbol in expected:
             per_symbol_candle_diagnostics.append({
                 "symbol": symbol,
+                "1m": {
+                    "price_quality": one_quality.get("price_quality", "UNKNOWN"),
+                    "volume_quality": one_quality.get("volume_quality", "UNKNOWN"),
+                    "coverage_status": one_quality.get("coverage_status", "UNKNOWN"),
+                    "freshness": one_quality.get("freshness", "UNKNOWN"),
+                    "source_provenance": one_quality.get("source_provenance", "UNKNOWN"),
+                    "price_only_usable": one_quality.get("price_only_usable") is True,
+                    "strategy_eligible": one_quality.get("strategy_eligible") is True,
+                    "reasons": list(one_quality.get("reasons") or []),
+                },
                 "5m": {
                     "valid": symbol in valid_local_5m,
+                    "price_quality": (five.get("latest_quality") or {}).get("price_quality", "UNKNOWN"),
+                    "volume_quality": (five.get("latest_quality") or {}).get("volume_quality", "UNKNOWN"),
+                    "coverage_status": (five.get("latest_quality") or {}).get("coverage_status", "UNKNOWN"),
+                    "freshness": (five.get("latest_quality") or {}).get("freshness", "UNKNOWN"),
+                    "source_provenance": (five.get("latest_quality") or {}).get("source_provenance", "UNKNOWN"),
+                    "price_only_usable": (five.get("latest_quality") or {}).get("price_only_usable") is True,
+                    "strategy_eligible": (five.get("latest_quality") or {}).get("strategy_eligible") is True,
                     "reasons": list(missing_5m_reasons.get(symbol) or ([] if symbol in valid_local_5m else ["LIVE_5M_NOT_VALIDATED"])),
                     "completed_count": five.get("completed_candles", 0),
                     "age_seconds": age5,
@@ -210,6 +228,13 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 "15m": {
                     "required": symbol in required_15m,
                     "valid": symbol in valid_local_15m,
+                    "price_quality": (fifteen.get("latest_quality") or {}).get("price_quality", "UNKNOWN"),
+                    "volume_quality": (fifteen.get("latest_quality") or {}).get("volume_quality", "UNKNOWN"),
+                    "coverage_status": (fifteen.get("latest_quality") or {}).get("coverage_status", "UNKNOWN"),
+                    "freshness": (fifteen.get("latest_quality") or {}).get("freshness", "UNKNOWN"),
+                    "source_provenance": (fifteen.get("latest_quality") or {}).get("source_provenance", "UNKNOWN"),
+                    "price_only_usable": (fifteen.get("latest_quality") or {}).get("price_only_usable") is True,
+                    "strategy_eligible": (fifteen.get("latest_quality") or {}).get("strategy_eligible") is True,
                     "reasons": list(missing_15m_reasons.get(symbol) or ([] if symbol in valid_local_15m else (["NOT_REQUIRED"] if symbol not in required_15m else ["LIVE_15M_NOT_VALIDATED"]))),
                     "completed_count": fifteen.get("completed_candles", 0) if symbol in required_15m else 0,
                     "age_seconds": age15 if symbol in required_15m else None,
@@ -263,6 +288,16 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         "symbols_missing_5m_reasons": missing_5m_reasons,
         "symbols_missing_15m_reasons": missing_15m_reasons,
         "per_symbol_candle_diagnostics": per_symbol_candle_diagnostics,
+        "symbols_price_valid_volume_unverified_5m": sorted(
+            row["symbol"] for row in per_symbol_candle_diagnostics
+            if row.get("5m", {}).get("price_quality") == "VALID"
+            and row.get("5m", {}).get("volume_quality") in ("PARTIAL", "UNKNOWN")
+        ),
+        "symbols_price_valid_volume_unverified_15m": sorted(
+            row["symbol"] for row in per_symbol_candle_diagnostics
+            if row.get("15m", {}).get("price_quality") == "VALID"
+            and row.get("15m", {}).get("volume_quality") in ("PARTIAL", "UNKNOWN")
+        ),
         "symbols_with_local_5m_candle_records": local_5m_present,
         "symbols_with_valid_local_5m": valid_local_5m,
         "local_5m_candle_records_count": len(local_5m_present),

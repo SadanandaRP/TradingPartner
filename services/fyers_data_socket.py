@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from services.market_data import WATCHLIST
+from services.candle_integrity import classify_candle
 
 _logger = logging.getLogger("tradingpartner.fyers_socket")
 _IST = ZoneInfo("Asia/Kolkata")
@@ -949,8 +950,8 @@ def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = Tru
     with _LOCK:
         rows = [dict(row) for row in _candles.get((symbol, minutes), {}).values()]
     rows.sort(key=lambda row: row["timestamp"])
+    now = time.time()
     if completed_only:
-        now = int(time.time())
         rows = [
             row for row in rows
             if row["timestamp"] + minutes * 60 <= now
@@ -958,6 +959,12 @@ def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = Tru
         ]
         for row in rows:
             row["complete"] = True
+    max_age = {1: 120.0, 5: 360.0, 15: 1200.0}[minutes]
+    for row in rows:
+        row["quality"] = classify_candle(
+            row, minutes, now_epoch=now, is_index=symbol in _INDEX_SYMBOLS,
+            max_age_seconds=max_age,
+        )
     return rows
 
 
@@ -1232,6 +1239,20 @@ def snapshot():
                     "latest_completed_timestamp": latest["timestamp"] if latest else None,
                     "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
                     "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
+                    "latest_quality": classify_candle(
+                        latest, minutes, now_epoch=now, is_index=symbol in _INDEX_SYMBOLS,
+                        max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
+                    ),
+                    "quality_counts": {
+                        quality: sum(
+                            1 for item in completed
+                            if classify_candle(
+                                item, minutes, now_epoch=now, is_index=symbol in _INDEX_SYMBOLS,
+                                max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
+                            )["price_quality"] == quality
+                        )
+                        for quality in ("VALID", "INVALID")
+                    },
                     "all_constituents_socket_observed": bool(
                         latest and (
                             latest.get("all_constituents_socket_observed") is True
@@ -1295,6 +1316,11 @@ def snapshot():
                 "completed_minutes": len(minute_stamps),
                 "expected_minutes_from_open": expected_minutes,
                 "missing_minutes": len(expected_stamps - set(minute_stamps)),
+                "coverage_status": (
+                    "CONTIGUOUS_OBSERVED" if minute_stamps and expected_stamps == set(minute_stamps)
+                    else "UNOBSERVED_INTERVALS" if minute_stamps else "NO_OBSERVATIONS"
+                ),
+                "unobserved_intervals_are_not_proof_of_feed_loss": True,
                 "first_timestamp": minute_stamps[0] if minute_stamps else None,
                 "latest_timestamp": minute_stamps[-1] if minute_stamps else None,
                 "source": "OBSERVED_1M_ROWS_ONLY",

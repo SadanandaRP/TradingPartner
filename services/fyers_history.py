@@ -384,6 +384,7 @@ def _recover_confirmed_1m_gaps(
     never fabricates candles or substitutes REST 5m bars for canonical bars.
     """
     from services.fyers_data_socket import candle_snapshot
+    from services.candle_integrity import confirmed_recovery_candidates
 
     provider_rows = [
         row for row in (provider_session or [])
@@ -408,13 +409,14 @@ def _recover_confirmed_1m_gaps(
         int(row["timestamp"]): row for row in local_rows
         if isinstance(row, dict) and row.get("timestamp") is not None
     }
-    confirmed_gaps = [
-        int(row["timestamp"]) for row in provider_rows
-        if (
-            int(row["timestamp"]) not in local_by_timestamp
-            or local_by_timestamp[int(row["timestamp"])].get("complete") is not True
-        )
+    complete_local_timestamps = [
+        stamp for stamp, row in local_by_timestamp.items()
+        if row.get("complete") is True
     ]
+    confirmed_gaps = confirmed_recovery_candidates(
+        [int(row["timestamp"]) for row in provider_rows],
+        complete_local_timestamps,
+    )
     if not confirmed_gaps:
         return False
 
