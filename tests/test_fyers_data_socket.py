@@ -2153,6 +2153,16 @@ def test_event_worker_keeps_processing_while_sequential_candle_pass_is_blocked(m
     monkeypatch.setattr(stream, "_pipeline_stop", stop)
     monkeypatch.setattr(stream, "_candle_builder_wakeup", wakeup)
 
+    stamp = int(datetime(2026, 12, 4, 9, 15, 10, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 1)
+    with stream._LOCK:
+        stream._quotes.pop("NSE:RELIANCE-EQ", None)
+        stream._candles.pop(("NSE:RELIANCE-EQ", 1), None)
+        stream._last_day_volume.pop("NSE:RELIANCE-EQ", None)
+        stream._last_volume_date.pop("NSE:RELIANCE-EQ", None)
+        stream._last_volume_timestamp.pop("NSE:RELIANCE-EQ", None)
+        stream._last_trade_timestamp.pop("NSE:RELIANCE-EQ", None)
+
     builder_entered = threading.Event()
     release_builder = threading.Event()
     event_processed = threading.Event()
@@ -2160,7 +2170,15 @@ def test_event_worker_keeps_processing_while_sequential_candle_pass_is_blocked(m
         stream, "_finalize_due_candles",
         lambda: (builder_entered.set(), release_builder.wait(timeout=2)),
     )
-    monkeypatch.setattr(stream, "handle_message", lambda message: event_processed.set())
+    original_handle_message = stream.handle_message
+
+    def process_live_tick(message):
+        result = original_handle_message(message)
+        if result:
+            event_processed.set()
+        return result
+
+    monkeypatch.setattr(stream, "handle_message", process_live_tick)
 
     builder = threading.Thread(target=stream._candle_builder_worker, daemon=True)
     builder.start()
@@ -2172,12 +2190,23 @@ def test_event_worker_keeps_processing_while_sequential_candle_pass_is_blocked(m
         target=stream._message_queue_worker, args=(message_queue, 0), daemon=True
     )
     event_worker.start()
-    message_queue.put((time.perf_counter(), {"symbol": "NSE:RELIANCE-EQ", "type": "sf"}))
+    live_tick = {
+        "type": "sf", "symbol": "NSE:RELIANCE-EQ", "ltp": 100.0,
+        "last_traded_time": stamp, "exch_feed_time": stamp,
+        "vol_traded_today": 1000, "open_price": 99.0,
+        "high_price": 100.0, "low_price": 98.5, "prev_close_price": 98.0,
+    }
+    message_queue.put((time.perf_counter(), live_tick))
 
     try:
         assert event_processed.wait(timeout=1), (
             "FYERS event processing must continue while candle construction is busy"
         )
+        bars = stream.candle_snapshot(
+            "NSE:RELIANCE-EQ", 1, completed_only=False
+        )
+        assert len(bars) == 1
+        assert bars[0]["close"] == 100.0
     finally:
         stop.set()
         release_builder.set()
