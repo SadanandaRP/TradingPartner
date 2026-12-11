@@ -2083,3 +2083,15 @@ def test_queue_overflow_latches_and_subsequent_messages_are_counted(monkeypatch)
     assert stream.snapshot()["message_queue_diagnostics"]["overflow_count"] == 1
     stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ"})
     assert stream.snapshot()["message_queue_diagnostics"]["dropped_after_overflow"] == 1
+
+
+
+def test_trace_captures_per_symbol_message_types_and_rejection_reasons(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    monkeypatch.setitem(stream._candle_trace["symbols"], symbol, {})
+    stream._trace_candle(symbol, "received", message_type="sf")
+    stream._trace_candle(symbol, "rejected", "MISSING_OR_INVALID_LAST_TRADE_TIME")
+    row = stream._candle_trace["symbols"][symbol]
+    assert row["messages_by_type"]["sf"] == 1
+    assert row["rejected_ticks"] == 1
+    assert row["rejections_by_reason"]["MISSING_OR_INVALID_LAST_TRADE_TIME"] == 1

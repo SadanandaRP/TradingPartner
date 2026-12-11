@@ -449,7 +449,9 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
       "last_event":((symbols.get(symbol) or {}).get("candle_trace") or {}).get("last_event"),
       "last_reason":((symbols.get(symbol) or {}).get("candle_trace") or {}).get("last_reason"),
       "accepted_ticks":int(((symbols.get(symbol) or {}).get("candle_trace") or {}).get("accepted_ticks") or 0),
-      "rejected_ticks":int(((symbols.get(symbol) or {}).get("candle_trace") or {}).get("rejected_ticks") or 0)}
+      "rejected_ticks":int(((symbols.get(symbol) or {}).get("candle_trace") or {}).get("rejected_ticks") or 0),
+      "candle_pipeline":(symbols.get(symbol) or {}).get("candle_pipeline") or {},
+      "local_1m_session_continuity":(symbols.get(symbol) or {}).get("local_1m_session_continuity") or {}}
      for symbol in scanner_symbols
     ],
    },

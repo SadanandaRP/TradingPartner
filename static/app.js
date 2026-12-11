@@ -824,8 +824,19 @@ function renderDataFeedQuality(payload){
    :'—';
   const subscription=String(item.subscription_call_status||'NOT_REQUESTED');
   const callbackCount=Number(item.raw_callback_count||0);
-  return '<tr><td>'+safe(item.symbol)+'</td><td>'+safe(subscription)+(item.subscription_call_method?' · '+safe(item.subscription_call_method):'')+'</td><td>'+callbackCount+'</td><td>'+safe(item.last_raw_callback_message_type)+'</td><td>'+callbackTime+'</td><td>'+safe(item.subscription_call_error_type)+'</td></tr>';
- }).join('')||'<tr><td colspan="6">No socket symbol diagnostics yet.</td></tr>';
+  const pipeline=item.candle_pipeline||{};
+  const types=pipeline.messages_by_type||{};
+  const tradeMessages=Number(types.sf||0)+Number(types['if']||0);
+  const accepted=Number(pipeline.accepted_trade_updates||0);
+  const rejected=Number(pipeline.rejected_trade_updates||0);
+  const reasons=Object.entries(pipeline.rejections_by_reason||{}).map(([reason,count])=>reason+' '+count).join(', ');
+  const continuity=item.local_1m_session_continuity||{};
+  const gaps=Number(continuity.recent_missing_minutes||0);
+  const missing=Array.isArray(continuity.recent_missing_timestamps)?continuity.recent_missing_timestamps:[];
+  const missingText=missing.slice(-5).map(stamp=>new Date(Number(stamp)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})).join(', ');
+  const callbackType=String(item.last_raw_callback_message_type||'—');
+  return '<tr><td>'+safe(item.symbol)+'</td><td>'+safe(subscription)+(item.subscription_call_method?' · '+safe(item.subscription_call_method):'')+'</td><td>'+callbackCount+'</td><td>'+tradeMessages+' ('+Number(types.sf||0)+' sf / '+Number(types['if']||0)+' if)</td><td>'+accepted+' · 1m '+Number(pipeline.one_minute_bars_created||0)+'</td><td>'+rejected+(reasons?' · '+safe(reasons):'')+'</td><td>'+gaps+(missingText?' · '+safe(missingText):'')+'</td><td>'+safe(callbackType)+' · '+callbackTime+'</td><td>'+safe(item.subscription_call_error_type)+'</td></tr>';
+ }).join('')||'<tr><td colspan="9">No socket symbol diagnostics yet.</td></tr>';
  const body=$('datafeed-symbols');
  if(body)body.innerHTML=rows.map(row=>{
   const details=row.missing.map(symbol=>{

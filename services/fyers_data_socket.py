@@ -85,6 +85,13 @@ def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
         })
         row["accepted_ticks"] = int(row.get("accepted_ticks", 0)) + (event == "accepted")
         row["rejected_ticks"] = int(row.get("rejected_ticks", 0)) + (event == "rejected")
+        if message_type:
+            type_counts = row.setdefault("messages_by_type", {})
+            type_counts[key] = int(type_counts.get(key, 0)) + 1
+        if event == "rejected":
+            reasons = row.setdefault("rejections_by_reason", {})
+            reasons[reason] = int(reasons.get(reason, 0)) + 1
+            row["last_rejection_reason"] = reason
         _candle_trace["last_event_at"] = now
 
 _recovery_cancel = threading.Event()
@@ -969,6 +976,8 @@ def _update_candles_locked(
                 current.pop(old, None)
         if not bar_existed:
             _candle_trace["bars_created"] += 1
+            trace_row = _candle_trace["symbols"].setdefault(symbol, {})
+            trace_row["one_minute_bars_created"] = int(trace_row.get("one_minute_bars_created", 0)) + 1
         if not index_without_volume:
             _last_day_volume[symbol] = volume_total
             _last_volume_date[symbol] = session_date
@@ -1572,6 +1581,8 @@ def snapshot():
             depth = _depth_quotes.get(symbol)
             depth_age = (now - depth["received_at"]) if depth else None
             trace = dict(_candle_trace["symbols"].get(symbol) or {})
+            trace["messages_by_type"] = dict(trace.get("messages_by_type") or {})
+            trace["rejections_by_reason"] = dict(trace.get("rejections_by_reason") or {})
             last_event_age = (now - trace["last_event_at"]) if isinstance(trace.get("last_event_at"), (int, float)) else None
             callback = dict(_socket_diagnostics.get("symbol_callbacks", {}).get(symbol) or {})
             subscription = dict(
@@ -1681,11 +1692,23 @@ def snapshot():
                 if minute_stamps else 0
             )
             expected_stamps = set(range(session_open, session_open + expected_minutes * 60, 60))
+            latest_closed_minute = int(now // 60) * 60 - 60
+            recent_window_start = max(
+                session_open,
+                latest_closed_minute - 29 * 60 if latest_closed_minute >= session_open else session_open,
+            )
+            recent_expected = set(range(recent_window_start, latest_closed_minute + 1, 60))
+            recent_missing = sorted(recent_expected - set(minute_stamps))
             minute_continuity = {
                 "status": "VALID" if minute_stamps and expected_stamps == set(minute_stamps) else "DEGRADED",
                 "completed_minutes": len(minute_stamps),
                 "expected_minutes_from_open": expected_minutes,
                 "missing_minutes": len(expected_stamps - set(minute_stamps)),
+                "recent_window_start": recent_window_start if recent_expected else None,
+                "recent_window_end": latest_closed_minute if recent_expected else None,
+                "recent_expected_minutes": len(recent_expected),
+                "recent_missing_minutes": len(recent_missing),
+                "recent_missing_timestamps": recent_missing[:30],
                 "coverage_status": (
                     "CONTIGUOUS_OBSERVED" if minute_stamps and expected_stamps == set(minute_stamps)
                     else "UNOBSERVED_INTERVALS" if minute_stamps else "NO_OBSERVATIONS"
@@ -1698,6 +1721,16 @@ def snapshot():
             symbol_health[symbol] = {
                 "local_1m_session_continuity": minute_continuity,
                 "candle_trace": trace,
+                "candle_pipeline": {
+                    "messages_by_type": dict(trace.get("messages_by_type") or {}),
+                    "accepted_trade_updates": int(trace.get("accepted_ticks") or 0),
+                    "rejected_trade_updates": int(trace.get("rejected_ticks") or 0),
+                    "rejections_by_reason": dict(trace.get("rejections_by_reason") or {}),
+                    "last_rejection_reason": trace.get("last_rejection_reason"),
+                    "one_minute_bars_created": int(trace.get("one_minute_bars_created") or 0),
+                    "last_exchange_timestamp": trace.get("last_exchange_timestamp"),
+                    "last_event": trace.get("last_event"),
+                },
                 "last_event_age_seconds": round(last_event_age, 1) if last_event_age is not None else None,
                 "depth_seen": bool(depth),
                 "depth_age_seconds": round(depth_age, 1) if depth_age is not None else None,
