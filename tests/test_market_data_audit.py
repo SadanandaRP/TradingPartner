@@ -123,6 +123,27 @@ def test_socket_feed_audit_does_not_accept_stale_history_bootstrap():
     ]
     assert result["symbols_missing_15m"] == []
 
+def test_audit_exposes_required_15m_universe_and_local_coverage_counts():
+    row = _symbol_health()
+    result = audit_socket_feed(
+        {
+            "connected": True,
+            "message_queue_diagnostics": {
+                "last_queue_age_ms": 1, "oldest_pending_age_ms": 0,
+                "pending": 0, "overflow_latched": False,
+            },
+            "recovery_required": False,
+            "symbol_health": {"NSE:RELIANCE-EQ": row},
+        },
+        expected_symbols=["NSE:RELIANCE-EQ"],
+        required_15m_symbols=["NSE:RELIANCE-EQ"],
+        now_epoch=1000,
+    )
+    assert result["required_15m_symbols_count"] == 1
+    assert result["symbols_with_local_15m_candle_records"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_with_valid_local_15m"] == ["NSE:RELIANCE-EQ"]
+
+
 def test_equity_local_5m_requires_a_valid_volume_delta_but_index_does_not():
     equity = _symbol_health()
     equity["candles"]["5m"]["latest_volume_baseline_valid"] = False
