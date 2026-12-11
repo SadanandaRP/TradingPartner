@@ -50,6 +50,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
     missing_5m_reasons = {}
     missing_15m = []
     local_15m_present = []
+    live_local_15m_present = []
     valid_local_15m = []
     not_yet_due_15m = []
     stale_trades = []
@@ -93,6 +94,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         local_5m_valid = (
             isinstance(local_5m_count, int) and not isinstance(local_5m_count, bool)
             and local_5m_count >= 1
+            and five.get("all_constituents_socket_observed") is True
             and (symbol.endswith("-INDEX") or five.get("latest_volume_baseline_valid") is True)
             and isinstance(age5, (int, float)) and not isinstance(age5, bool)
             and math.isfinite(age5) and 0 <= age5 <= max_5m_age_seconds
@@ -118,6 +120,8 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
             if not local_5m_valid:
                 if not isinstance(local_5m_count, int) or isinstance(local_5m_count, bool) or local_5m_count < 1:
                     reasons.append("NO_COMPLETED_LOCAL_5M_BAR")
+                elif five.get("all_constituents_socket_observed") is not True:
+                    reasons.append("LOCAL_5M_CONTAINS_NON_SOCKET_1M_CONSTITUENTS")
                 elif symbol.endswith("-INDEX") is False and five.get("latest_volume_baseline_valid") is not True:
                     reasons.append("LOCAL_5M_VOLUME_BASELINE_UNVERIFIED")
                 if not isinstance(age5, (int, float)) or isinstance(age5, bool) or not math.isfinite(age5):
@@ -137,11 +141,15 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
             local_15m_count = fifteen.get("completed_candles", 0)
             if isinstance(local_15m_count, int) and not isinstance(local_15m_count, bool) and local_15m_count > 0:
                 local_15m_present.append(symbol)
+            if fifteen.get("all_constituents_socket_observed") is True:
+                live_local_15m_present.append(symbol)
             local_15m_valid = (
                 isinstance(age15, (int, float)) and not isinstance(age15, bool)
                 and math.isfinite(age15) and 0 <= age15 <= max_15m_age_seconds
                 and isinstance(local_15m_count, int) and not isinstance(local_15m_count, bool)
                 and local_15m_count >= 1
+                and fifteen.get("all_constituents_socket_observed") is True
+                and (symbol.endswith("-INDEX") or fifteen.get("latest_volume_baseline_valid") is True)
             )
             if local_15m_valid:
                 valid_local_15m.append(symbol)
@@ -194,8 +202,10 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         "required_15m_symbols_count": len(required_15m),
         "symbols_missing_15m": missing_15m,
         "symbols_with_local_15m_candle_records": local_15m_present,
+        "symbols_with_live_local_15m_candle_records": live_local_15m_present,
         "symbols_with_valid_local_15m": valid_local_15m,
         "local_15m_candle_records_count": len(local_15m_present),
+        "live_local_15m_candle_records_count": len(live_local_15m_present),
         "valid_local_15m_symbols_count": len(valid_local_15m),
         "symbols_using_15m_5m_fallback": sorted(s for s in required_15m if isinstance((health.get(s) or {}).get("candles"), dict) and isinstance(((health.get(s) or {}).get("candles") or {}).get("15m"), dict) and (((((health.get(s) or {}).get("candles") or {}).get("15m") or {}).get("history_derived_from_5m") or {}).get("source") == "FYERS_HISTORY_5M_DERIVED_15M") and s not in missing_15m),
         "symbols_15m_not_yet_due": not_yet_due_15m,
