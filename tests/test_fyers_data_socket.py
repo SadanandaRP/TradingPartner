@@ -1402,3 +1402,31 @@ def test_first_socket_observation_without_quantity_never_promotes_volume_baselin
     stream._update_candles(symbol, 100.1, 1015, first + 10, 15)
     row = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
     assert row["volume_baseline_valid"] is False
+
+
+def test_quote_seeded_same_trade_observation_preserves_provisional_volume_for_recovery(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    first = int(datetime(2026, 12, 11, 9, 15, 10, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: first + 30)
+    with stream._LOCK:
+        for minutes in (1, 5, 15):
+            stream._candles.pop((symbol, minutes), None)
+        stream._last_day_volume[symbol] = 1000
+        stream._last_volume_date[symbol] = "2026-12-11"
+        stream._last_volume_timestamp[symbol] = first
+        stream._last_trade_timestamp[symbol] = first
+
+    # The recovery worker has already seeded the anchor from this same quote.
+    # The first socket callback is therefore a duplicate cumulative observation.
+    stream._update_candles(symbol, 100.0, 1000, first, 10)
+    provisional = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
+    assert provisional["volume"] == 10
+    assert provisional["volume_baseline_valid"] is False
+    assert provisional["volume_source"] == "FYERS_LAST_TRADE_QTY_PARTIAL"
+
+    # A subsequent same-minute trade verifies the provisional contribution.
+    stream._update_candles(symbol, 100.1, 1015, first + 10, 15)
+    recovered = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
+    assert recovered["volume"] == 25
+    assert recovered["volume_baseline_valid"] is True
+    assert recovered["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
