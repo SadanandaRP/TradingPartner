@@ -1102,8 +1102,28 @@ def _handle_message_ordered(message):
         if traded_at is None:
             _trace_candle(symbol, "rejected", "MISSING_OR_INVALID_LAST_TRADE_TIME")
             return False
-        observation_at = traded_at
-        timestamp_source = "EXCHANGE_LAST_TRADE_TIME"
+        # FYERS SymbolUpdate can repeat the last-trade timestamp across many
+        # live price updates. Prefer the exchange feed-event timestamp for
+        # candle placement so observed ticks populate their actual minute;
+        # keep last_traded_time separately for trade freshness/order checks.
+        raw_feed_time = message.get("exch_feed_time")
+        exchange_feed_time = _epoch(raw_feed_time)
+        if raw_feed_time is not None and exchange_feed_time is None:
+            _trace_candle(symbol, "rejected", "INVALID_EXCHANGE_FEED_TIME")
+            return False
+        if exchange_feed_time is not None:
+            feed_age = received_at - exchange_feed_time
+            if feed_age < -_INDEX_FUTURE_TOLERANCE_SECONDS:
+                _trace_candle(symbol, "rejected", "FUTURE_EXCHANGE_FEED_TIME", stamp=exchange_feed_time)
+                return False
+            if feed_age > 15:
+                _trace_candle(symbol, "rejected", "STALE_EXCHANGE_FEED_TIME", stamp=exchange_feed_time)
+                return False
+            observation_at = exchange_feed_time
+            timestamp_source = "EXCHANGE_FEED_TIME"
+        else:
+            observation_at = traded_at
+            timestamp_source = "EXCHANGE_LAST_TRADE_TIME"
         try:
             volume = max(0, int(message.get("vol_traded_today", 0) or 0))
         except (TypeError, ValueError, OverflowError):
@@ -1138,7 +1158,10 @@ def _handle_message_ordered(message):
         if traded_at is not None:
             _last_trade_timestamp[symbol] = traded_at
         _quotes[symbol] = quote
-        should_update_candles = bool(is_index or 0 <= received_at - traded_at <= 15)
+        should_update_candles = bool(
+            0 <= received_at - observation_at <= 15
+            and observation_at - received_at <= _INDEX_FUTURE_TOLERANCE_SECONDS
+        )
         if not should_update_candles:
             _trace_candle(symbol, "rejected", "STALE_OR_FUTURE_EXCHANGE_TRADE", stamp=traded_at)
         _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()

@@ -2140,3 +2140,41 @@ def test_trace_captures_per_symbol_message_types_and_rejection_reasons(monkeypat
     assert row["messages_by_type"]["sf"] == 1
     assert row["rejected_ticks"] == 1
     assert row["rejections_by_reason"]["MISSING_OR_INVALID_LAST_TRADE_TIME"] == 1
+
+
+def test_equity_candles_use_fresh_exchange_feed_time_when_last_trade_time_repeats(monkeypatch):
+    base = int(datetime(2026, 12, 4, 9, 15, 10, tzinfo=IST).timestamp())
+    fake_now = [base + 1]
+    monkeypatch.setattr(stream.time, "time", lambda: fake_now[0])
+    symbol = "NSE:RELIANCE-EQ"
+    with stream._LOCK:
+        stream._quotes.clear()
+        stream._candles.clear()
+        stream._last_day_volume.clear()
+        stream._last_volume_date.clear()
+        stream._last_volume_timestamp.clear()
+        stream._last_trade_timestamp.clear()
+        stream._state.update(connected=True, recovery_required=False)
+
+    first = {
+        "type": "sf", "symbol": symbol, "ltp": 100.0,
+        "last_traded_time": base, "exch_feed_time": base,
+        "vol_traded_today": 1000, "last_traded_qty": 0,
+    }
+    assert stream.handle_message(first) is True
+
+    # A quote update can carry a newer exchange feed time while its most
+    # recent actual trade timestamp remains unchanged. It is still a real
+    # observed tick and belongs in the later minute's OHLC, not the old minute.
+    second_feed_time = base + 65
+    fake_now[0] = second_feed_time + 1
+    second = {**first, "ltp": 101.0, "exch_feed_time": second_feed_time}
+    assert stream.handle_message(second) is True
+
+    rows = stream.candle_snapshot(symbol, 1, completed_only=False)
+    starts = {row["timestamp"] for row in rows}
+    assert base - base % 60 in starts
+    assert second_feed_time - second_feed_time % 60 in starts
+    later = next(row for row in rows if row["timestamp"] == second_feed_time - second_feed_time % 60)
+    assert later["open"] == 101.0
+    assert later["timestamp_source"] == "EXCHANGE_FEED_TIME"
