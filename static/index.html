@@ -22,7 +22,7 @@
   <button class="nav-item" data-page="system"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2M4 4l3 1M20 4l-3 1"/></svg></span>System Health</button>
   <button class="nav-item" data-page="premarket"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></span>Pre-Market</button>
   <button class="nav-item" data-page="markets"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18 8 12l4 3 8-9"/><path d="M15 6h5v5"/></svg></span>Market Watch</button>
-  <button class="nav-item" data-page="datafeed"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9a13 13 0 0 1 18 0M6.5 12.5a8 8 0 0 1 11 0M10 16a3 3 0 0 1 4 0"/><circle cx="12" cy="19" r="1.2"/></svg></span>Data Feed Quality</button>
+  <button class="nav-item" data-page="datafeed"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9a13 13 0 0 1 18 0M6.5 12.5a8 8 0 0 1 11 0M10 16a3 3 0 0 1 4 0"/><circle cx="12" cy="19" r="1.2"/></svg></span>Candles</button>
   <button class="nav-item" data-page="scanner"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5M8 10.5h5M10.5 8v5"/></svg></span>Strategy Scanner</button>
   <button class="nav-item" data-page="positions"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4z"/><path d="M8 9h8M8 13h5M8 16h3"/></svg></span>Positions</button>
   <div class="nav-caption nav-caption-spaced">VALIDATION &amp; AUDIT</div>
@@ -203,72 +203,16 @@
   <article class="panel"><div class="panel-header"><div><div class="section-kicker">METHODOLOGY / LIMITATIONS</div><h3>Research interpretation</h3></div><span class="range-pill">NO ENTRY AUTHORITY</span></div><ul id="historical-limitations" class="audit-list"><li>Not run.</li></ul><p id="historical-warning" class="scanner-panel-copy">Research only.</p></article>
  </section>
  <section class="page-view" id="page-datafeed">
-  <div class="scanner-heading">
-   <div class="scanner-heading-copy"><div class="section-kicker">LIVE MARKET DATA / QUALITY CONTROL</div><h2>Data feed quality</h2></div>
-    <button class="button" id="datafeed-start-check" type="button">Start fresh check</button>
-
-  </div>
-  <div class="scanner-statusbar"><div class="scanner-status-intro"><span class="scanner-status-indicator"></span><div><b>FYERS read-only stream</b><small>Transport, quote freshness and candle coverage</small></div></div><div class="scanner-status-items">
-   <article class="scanner-stat"><span>FRESH CHECK</span><b id="datafeed-check-status">NOT STARTED</b></article>
-   <article class="scanner-stat"><span>NEW QUOTES / REQUIRED</span><b id="datafeed-check-progress">—</b></article>
-   <article class="scanner-stat"><span>LIVE FEED STATUS</span><b id="datafeed-status">CHECKING</b></article>
-    <article class="scanner-stat"><span>TRADE / CANDLE READINESS</span><b id="datafeed-scanner-status">CHECKING</b></article>
-   <article class="scanner-stat"><span>AUTOMATIC SCANNER GATE</span><b id="datafeed-scanner-startup-status">CHECKING</b></article>
-   <article class="scanner-stat"><span>FRESH / REQUIRED</span><b id="datafeed-scanner-universe">—</b></article>
-   <article class="scanner-stat"><span>MISSING COVERAGE · 5M / 15M</span><b><span id="datafeed-missing-5m">—</span> / <span id="datafeed-missing-15m">—</span></b></article>
-   <article class="scanner-stat"><span>TRANSPORT</span><b id="datafeed-transport">—</b></article>
-   <article class="scanner-stat"><span>LAST MESSAGE AGE</span><b id="datafeed-last-message">—</b></article>
-   <article class="scanner-stat scanner-stat-guard"><span>EXECUTION</span><b>DISABLED</b><small>Diagnostics cannot authorize entries</small></article>
-  </div></div>
+  <div class="section-top"><div><div class="section-kicker">LIVE MARKET DATA</div><h2>Candle pipeline</h2><p class="scanner-panel-copy">Sequential construction from observed FYERS socket ticks. No synthetic candles.</p></div></div>
   <div class="metric-grid">
-   <article class="metric-card"><div class="metric-label">Fresh quotes</div><div class="metric-value" id="datafeed-fresh-quotes">—</div><div class="metric-foot" id="datafeed-quote-coverage">Quote freshness ≤ 15 seconds</div></article>
-   <article class="metric-card"><div class="metric-label">Fresh last trades</div><div class="metric-value" id="datafeed-fresh-trades">—</div><div class="metric-foot" id="datafeed-trade-coverage">Exchange trade-time freshness ≤ 15 seconds</div></article>
-   <article class="metric-card"><div class="metric-label">Symbols with local 1m candles</div><div class="metric-value" id="datafeed-1m-symbols">—</div><div class="metric-foot">Built from observed socket ticks</div></article>
-    <article class="metric-card"><div class="metric-label">Missing live 1m candles</div><div class="metric-value" id="datafeed-missing-1m">—</div><div class="metric-foot" id="datafeed-missing-1m-detail">Expected symbols without a completed socket-built 1m candle</div></article>
-   <article class="metric-card"><div class="metric-label">Local 5m candle records</div><div class="metric-value" id="datafeed-5m-symbols">—</div><div class="metric-foot">Record presence only; this is not proof of validated live 5m coverage.</div></article>
-    <article class="metric-card"><div class="metric-label">Validated local 5m coverage</div><div class="metric-value" id="datafeed-5m-validation">—</div><div class="metric-foot">Requires all five 1m constituents to be socket-observed, completed and volume-validated for equities.</div></article>
-   <article class="metric-card"><div class="metric-label">Symbols with live 15m candles</div><div class="metric-value" id="datafeed-15m-symbols">—</div><div class="metric-foot">Built only from socket-observed 1m constituents; history-seeded minutes are not counted as live.</div></article>
-   <article class="metric-card"><div class="metric-label">Validated local 15m coverage</div><div class="metric-value" id="datafeed-15m-validation">—</div><div class="metric-foot">Requires all fifteen 1m constituents to be socket-observed, completed and volume-validated for equities.</div></article>
+   <article class="metric-card"><div class="metric-label">FYERS SOCKET</div><div class="metric-value metric-value-small" id="datafeed-status">WAITING</div></article>
+   <article class="metric-card"><div class="metric-label">1-MINUTE CANDLES</div><div class="metric-value metric-value-small" id="datafeed-1m-symbols">0 / 26</div></article>
+   <article class="metric-card"><div class="metric-label">5-MINUTE CANDLES</div><div class="metric-value metric-value-small" id="datafeed-5m-symbols">0 / 26</div></article>
+   <article class="metric-card"><div class="metric-label">15-MINUTE CANDLES</div><div class="metric-value metric-value-small" id="datafeed-15m-symbols">0 / 26</div></article>
   </div>
-  <article class="panel">
-   <div class="panel-header"><div><div class="section-kicker">FYERS API USAGE</div><h3>Today's REST request ledger</h3><p class="scanner-panel-copy" id="datafeed-rest-note">Persistent daily totals · IST</p></div><span class="range-pill" id="datafeed-rest-date">TODAY · IST</span></div>
-   <div class="metric-grid">
-    <article class="metric-card metric-primary"><div class="metric-label">Today's total REST calls</div><div class="metric-value" id="datafeed-rest-total">—</div><div class="metric-foot">Every actual dispatch attempt, including retries</div></article>
-    <article class="metric-card"><div class="metric-label">History requests</div><div class="metric-value" id="datafeed-rest-history">—</div></article>
-    <article class="metric-card"><div class="metric-label">Quote requests</div><div class="metric-value" id="datafeed-rest-quotes">—</div></article>
-    <article class="metric-card"><div class="metric-label">Depth requests</div><div class="metric-value" id="datafeed-rest-depth">—</div></article>
-   </div>
-   <div class="table-scroll"><table class="wide-table"><thead><tr><th>ENDPOINT</th><th>REQUEST ATTEMPTS TODAY</th></tr></thead><tbody id="datafeed-rest-endpoints"><tr><td colspan="2" class="empty-cell">Waiting for usage ledger…</td></tr></tbody></table></div>
+  <article class="panel"><div class="panel-header"><div><div class="section-kicker">AUTOMATIC SCANNER</div><h3 id="datafeed-scanner-status">WAITING</h3><p class="scanner-panel-copy" id="datafeed-reason">Waiting for live candles.</p></div><span class="range-pill" id="datafeed-asof">LIVE</span></div>
+   <div class="table-scroll"><table class="wide-table"><thead><tr><th>TIMEFRAME</th><th>READY</th><th>WAITING</th></tr></thead><tbody id="datafeed-symbols"><tr><td>1m</td><td>—</td><td>—</td></tr><tr><td>5m</td><td>—</td><td>—</td></tr><tr><td>15m</td><td>—</td><td>—</td></tr></tbody></table></div>
   </article>
-  <article class="panel">
-   <div class="panel-header"><div><div class="section-kicker">ROOT-CAUSE DIAGNOSTICS</div><h3>Why the feed is healthy or degraded</h3><p class="scanner-panel-copy" id="datafeed-diagnostic-summary">Waiting for diagnostics.</p></div><span class="range-pill" id="datafeed-session-status">SESSION UNKNOWN</span></div>
-   <div class="metric-grid">
-    <article class="metric-card"><div class="metric-label">Socket transport</div><div class="metric-value" id="datafeed-diag-transport">—</div><div class="metric-foot" id="datafeed-diag-message">Last message age —</div></article>
-    <article class="metric-card"><div class="metric-label">Quote coverage</div><div class="metric-value" id="datafeed-diag-quotes">—</div><div class="metric-foot">15-second freshness limit</div></article>
-    <article class="metric-card"><div class="metric-label">Last-trade coverage</div><div class="metric-value" id="datafeed-diag-trades">—</div><div class="metric-foot">Equity last-trade timestamps</div></article>
-    <article class="metric-card"><div class="metric-label">Candle coverage</div><div class="metric-value" id="datafeed-diag-candles">—</div><div class="metric-foot" id="datafeed-diag-candle-detail">5m / 15m gaps</div></article>
-   </div>
-   <div class="table-scroll"><table class="wide-table"><thead><tr><th>DIAGNOSTIC</th><th>STATUS</th><th>DETAIL</th></tr></thead><tbody id="datafeed-diagnostic-rows"><tr><td colspan="3" class="empty-cell">Waiting for diagnostic details…</td></tr></tbody></table></div>
-   <div class="panel-header" style="margin-top:18px"><div><div class="section-kicker">CANDLE INTEGRITY TRACE</div><h3>Per-symbol 5m / 15m validation</h3><p class="scanner-panel-copy">Latest constituent timestamps, socket provenance and volume-baseline status. Diagnostic only; no missing bars are synthesized.</p></div></div>
-   <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>5M STATUS / CAUSE</th><th>5M CONSTITUENTS</th><th>15M STATUS / CAUSE</th><th>15M CONSTITUENTS</th></tr></thead><tbody id="datafeed-candle-trace-rows"><tr><td colspan="5" class="empty-cell">Waiting for per-symbol candle trace…</td></tr></tbody></table></div>
-   <div class="panel-header" style="margin-top:18px"><div><div class="section-kicker">INDEPENDENT CANDLE QUALITY</div><h3>Price · volume · coverage · provenance</h3><p class="scanner-panel-copy">Price validity is reported separately from volume confidence. Price-only usability does not authorize strategy use.</p></div></div>
-   <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>TIMEFRAME</th><th>PRICE</th><th>VOLUME</th><th>COVERAGE</th><th>FRESHNESS</th><th>PROVENANCE</th><th>PRICE-ONLY</th><th>STRATEGY</th></tr></thead><tbody id="datafeed-candle-quality-rows"><tr><td colspan="9" class="empty-cell">Waiting for independent candle-quality diagnostics…</td></tr></tbody></table></div>
-   <div class="panel-header" style="margin-top:18px"><div><div class="section-kicker">TICK PIPELINE RELIABILITY</div><h3>Queue shard diagnostics</h3><p class="scanner-panel-copy">Per-shard backlog, peak depth, processing lag and worker errors. Any overflow latches the feed degraded until a fresh feed generation.</p></div></div>
-   <div class="table-scroll"><table class="wide-table"><thead><tr><th>SHARD</th><th>PENDING / CAPACITY</th><th>PEAK PENDING</th><th>LAST QUEUE AGE</th><th>MAX QUEUE AGE</th><th>PROCESSED</th><th>OVERFLOW</th><th>WORKER ERRORS</th></tr></thead><tbody id="datafeed-queue-shard-rows"><tr><td colspan="8" class="empty-cell">Waiting for queue diagnostics…</td></tr></tbody></table></div>
-   <div class="metric-grid">
-    <article class="metric-card"><div class="metric-label">Socket messages</div><div class="metric-value" id="datafeed-socket-messages">—</div><div class="metric-foot" id="datafeed-socket-types">sf / if / dp</div></article>
-    <article class="metric-card"><div class="metric-label">Accepted / rejected ticks</div><div class="metric-value" id="datafeed-socket-ticks">—</div><div class="metric-foot" id="datafeed-socket-rejects">Rejection reasons</div></article>
-    <article class="metric-card"><div class="metric-label">Callback latency</div><div class="metric-value" id="datafeed-socket-latency">—</div><div class="metric-foot" id="datafeed-socket-errors">Callback errors</div></article>
-    <article class="metric-card"><div class="metric-label">Reconnects</div><div class="metric-value" id="datafeed-socket-reconnects">—</div><div class="metric-foot" id="datafeed-socket-reconnect-duration">Last recovery duration</div></article>
-   </div>
-   <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>LAST UPDATE</th><th>MESSAGE</th><th>TIMESTAMP SOURCE</th><th>DEPTH</th><th>LAST PIPELINE EVENT</th><th>ACCEPTED / REJECTED</th></tr></thead><tbody id="datafeed-socket-symbols"><tr><td colspan="7" class="empty-cell">Waiting for per-symbol socket diagnostics…</td></tr></tbody></table></div>
-  </article>
-  <article class="panel">
-   <div class="panel-header"><div><div class="section-kicker">PER-INSTRUMENT FEED AUDIT</div><h3>Quote, trade-time and candle integrity</h3><p class="scanner-panel-copy" id="datafeed-reason">Waiting for feed.</p><p class="scanner-panel-copy" id="datafeed-check-reason">Fresh check not started.</p></div><span class="range-pill" id="datafeed-asof">NOT CHECKED</span></div>
-   <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>QUOTE</th><th>QUOTE AGE</th><th>LAST TRADE</th><th>TRADE AGE</th><th>1M BARS</th><th>5M BARS</th><th>15M BARS</th></tr></thead><tbody id="datafeed-symbols"><tr><td colspan="8" class="empty-cell">Waiting for data…</td></tr></tbody></table></div>
-   <div class="scanner-table-foot"><span id="datafeed-error">No data.</span><span id="datafeed-universe">— equities · — total subscriptions</span><span>No REST requests</span></div>
-  </article>
-  
  </section>
  <section class="page-view" id="page-missedaudit">
   <div class="scanner-heading">

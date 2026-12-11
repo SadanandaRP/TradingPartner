@@ -773,212 +773,23 @@ function formatAge(value){
 function renderDataFeedQuality(payload){
  state.dataFeedQuality=payload||{};
  const p=payload||{};
- const usage=p.fyers_rest_usage||{};
- set('datafeed-rest-total',usage.storage_status==='UNAVAILABLE'?'UNAVAILABLE':String(usage.rest_requests??0));
- set('datafeed-rest-history',String(usage.history_requests??0));
- set('datafeed-rest-quotes',String(usage.quotes_requests??0));
- set('datafeed-rest-depth',String(usage.depth_requests??0));
- set('datafeed-rest-date','IST · '+String(usage.date_ist||'—'));
- set('datafeed-rest-note',usage.note||'Persistent daily totals · IST');
- const endpointBody=$('datafeed-rest-endpoints');
- if(endpointBody){
-  const endpoints=Object.entries(usage.by_endpoint||{}).sort((a,b)=>b[1]-a[1]);
-  endpointBody.innerHTML=endpoints.length?endpoints.map(([name,count])=>'<tr><td>'+esc(name.toUpperCase())+'</td><td class="mono">'+esc(count)+'</td></tr>').join('')
-   :'<tr><td colspan="2" class="empty-cell">'+(usage.storage_status==='UNAVAILABLE'?'Usage ledger unavailable.':'No FYERS REST requests recorded today.')+'</td></tr>';
- }
- set('datafeed-universe',Number(p.equity_universe_size||0)+' equities · '+Number(p.symbols_expected||0)+' total subscriptions');
- set('datafeed-status',String(p.live_feed_status||p.status||'UNKNOWN').replaceAll('_',' '));
- set('datafeed-check-status',String(p.fresh_check_status||'NOT_STARTED').replaceAll('_',' '));
- set('datafeed-check-progress',String(p.fresh_check_quotes??0)+' / '+String(p.fresh_check_expected_symbols??0)
-  +(p.fresh_check_elapsed_seconds!==null&&p.fresh_check_elapsed_seconds!==undefined?' · '+p.fresh_check_elapsed_seconds+'s':''));
- set('datafeed-check-reason',p.fresh_check_reason||'No fresh check has been started.');
- set('datafeed-check-reason',(p.fresh_check_reason||'No fresh check has been started.')+' '+(p.scanner_startup_reason||''));
- set('datafeed-scanner-status',String(p.scanner_feed_status||'UNKNOWN').replaceAll('_',' '));
- set('datafeed-scanner-startup-status',String(p.scanner_startup_status||'UNKNOWN').replaceAll('_',' '));
- set('datafeed-scanner-universe',String(p.scanner_fresh_quotes??0)+' / '+String(p.scanner_expected_symbols??0));
- set('datafeed-missing-1m',String((p.scanner_missing_1m_symbols||[]).length));
- set('datafeed-missing-1m-detail',String((p.scanner_missing_1m_symbols||[]).join(', ')||'No missing symbols reported'));
- set('datafeed-missing-5m',String((p.scanner_missing_5m_symbols||[]).length));
- set('datafeed-missing-15m',String((p.scanner_missing_15m_symbols||[]).length));
- set('datafeed-transport',String(p.transport_status||'UNKNOWN').replaceAll('_',' '));
- set('datafeed-last-message',formatAge(p.last_message_age_seconds));
- set('datafeed-fresh-quotes',String(p.fresh_quote_symbols??0)+' / '+String(p.symbols_expected??0));
- set('datafeed-quote-coverage',compact(p.quote_coverage_pct)+'% of expected symbols');
- const equityFresh=Number(p.equity_fresh_last_trade_symbols??0);
- const equityExpected=Number(p.equity_expected_trade_symbols??0);
- const indexFresh=Number(p.index_fresh_last_trade_symbols??0);
- const indexExpected=Number(p.index_expected_trade_symbols??0);
- set('datafeed-fresh-trades',equityFresh+' / '+equityExpected);
- set('datafeed-trade-coverage',
-  'Equities · ≤ 15s | Index timestamps: '+indexFresh+' / '+indexExpected+' (diagnostic only)'
-  +' | Overall: '+String(p.fresh_last_trade_symbols??0)+' / '+String(p.symbols_expected??0));
- set('datafeed-1m-symbols',String(p.local_1m_completed_symbols??0)+' completed / '+String(p.local_1m_candle_symbols??0)+' observed');
- set('datafeed-5m-symbols',String(p.local_5m_completed_symbols??0)+' completed / '+String(p.local_5m_candle_symbols??0)+' observed');
- set('datafeed-reason',(p.reason||'No live-feed explanation returned.')+' '+(p.scanner_feed_reason||'')+' Validated 5m-derived 15m fallback: '+String((p.scanner_15m_derived_symbols||[]).length)+' symbols.');
- set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
- set('datafeed-error',p.last_error||'No socket error reported.');
- const d=p.feed_diagnostics||{};
- const session=d.market_session||p.market_session||{};
- const transport=d.transport||{};
- const quotes=d.live_quotes||{};
- const trades=d.last_trades||{};
- const candles=d.candles||{};
- const present5=Array.isArray(candles.symbols_with_local_5m_candle_records)?candles.symbols_with_local_5m_candle_records.length:null;
- const valid5=Array.isArray(candles.symbols_with_valid_local_5m)?candles.symbols_with_valid_local_5m.length:null;
- const expected5=Number(candles.expected_symbols??p.scanner_expected_symbols??p.symbols_expected??0);
- set('datafeed-5m-validation',valid5===null?'Audit unavailable':valid5+' valid / '+expected5+' expected');
- if(present5!==null)set('datafeed-5m-symbols',present5+' with records / '+expected5+' expected');
- const present15=Array.isArray(candles.symbols_with_live_local_15m_candle_records)?candles.symbols_with_live_local_15m_candle_records.length:null;
- const allRecords15=Array.isArray(candles.symbols_with_local_15m_candle_records)?candles.symbols_with_local_15m_candle_records.length:null;
- const valid15=Array.isArray(candles.symbols_with_valid_local_15m)?candles.symbols_with_valid_local_15m.length:null;
- const required15=Number(candles.required_15m_symbols_count??0);
- const notDue15=Array.isArray(candles.symbols_15m_not_yet_due)?candles.symbols_15m_not_yet_due.length:0;
- set('datafeed-15m-symbols',present15===null?'Audit unavailable':present15+' live / '+required15+' required'+(allRecords15!==null&&allRecords15>present15?' ('+(allRecords15-present15)+' history/mixed)':''));
- set('datafeed-15m-validation',valid15===null?'Audit unavailable':(notDue15===required15&&required15>0?'Not yet due':valid15+' valid / '+required15+' required'));
-
- set('datafeed-session-status',String(session.status||'UNKNOWN').replaceAll('_',' '));
- set('datafeed-diagnostic-summary',String(p.reason||'No live-feed explanation returned.')+' '+String(p.scanner_feed_reason||''));
- set('datafeed-diag-transport',String(transport.status||p.transport_status||'UNKNOWN').replaceAll('_',' '));
- set('datafeed-diag-message','Last message age '+formatAge(transport.last_message_age_seconds??p.last_message_age_seconds));
- set('datafeed-diag-quotes',String(quotes.fresh??0)+' / '+String(quotes.expected??0));
- set('datafeed-diag-trades',String(trades.fresh??0)+' / '+String(trades.required??0));
- const missing1=(candles.missing_1m_symbols||[]),missing5=(candles.missing_5m_symbols||[]),missing15=(candles.missing_15m_symbols||[]);
- set('datafeed-diag-candles',missing1.length+' / '+missing5.length+' / '+missing15.length+' missing');
- set('datafeed-diag-candle-detail','1m / 5m / 15m missing symbols');
- const live1=(candles.symbols_with_live_local_1m_candle_records||[]).length;
- const required1=Number(candles.required_1m_symbols_count??candles.expected_symbols??0);
- const notDue1=(candles.symbols_1m_not_yet_due||[]).length;
- const diagRows=[
-  ['1m candle presence',missing1.length?'DEGRADED':(notDue1===required1&&required1>0?'NOT YET DUE':'COVERED'),live1+' / '+required1+' expected symbols have completed socket-built 1m candles; missing: '+String(missing1.join(', ')||'None')+'. '+(notDue1?'Not yet due: '+notDue1+' symbols.':'')],
- ['5m candle presence vs validation',
-   valid5!==null&&present5!==null&&valid5===present5?'MATCH':'DIFFERENT',
-   (present5===null?'Presence count unavailable':present5+' symbols have local records')+'; '+(valid5===null?'validated count unavailable':valid5+' pass freshness and volume-baseline checks')+'. Missing validated symbols: '+String(missing5.length)+'.'],
-  ['15m candle presence vs validation',
-   valid15!==null&&present15!==null&&valid15===present15?'MATCH':'DIFFERENT',
-   (present15===null?'Live presence count unavailable':present15+' required symbols have fully socket-observed 1m constituents')+'; '+(valid15===null?'validated count unavailable':valid15+' pass completed-bar freshness and volume checks')+'. '+(notDue15?'Not yet due: '+notDue15+' symbols.':'')],
-  ['NSE session',session.status||'UNKNOWN',session.reason||'Session status unavailable'],
-  ['WebSocket',transport.connected?'CONNECTED':'DISCONNECTED','State '+String(transport.status||'UNKNOWN')+'; recovery_required='+String(!!transport.recovery_required)+'; reconnect_gap='+String(!!transport.reconnect_gap_detected)],
-  ['Socket messages',transport.message_fresh?'FRESH':'STALE / MISSING','Last message age '+formatAge(transport.last_message_age_seconds)+'; last error '+String(transport.last_error||'None')],
-  ['Live quotes',(quotes.stale_or_missing_symbols||[]).length?'DEGRADED':'FRESH',String((quotes.stale_or_missing_symbols||[]).join(', ')||'All expected quotes fresh')],
-  ['Equity last trades',(trades.stale_or_missing_symbols||[]).length?'DEGRADED':'FRESH',String((trades.stale_or_missing_symbols||[]).join(', ')||'All required last trades fresh')],
-  ['1-minute candles',missing1.length?'DEGRADED':(notDue1===required1&&required1>0?'NOT YET DUE':'COVERED'),String(missing1.join(', ')||'No missing symbols')+(notDue1?' · not yet due: '+notDue1:'')],
- ['5-minute candles',missing5.length?'DEGRADED':'COVERED',String(missing5.join(', ')||'No missing symbols; freshness limit '+String(candles.max_5m_age_seconds??360)+'s')+' · live validation failures: '+String((candles.expected_symbols??0)-(valid5??0))+'; history fallback: '+String((candles.symbols_using_5m_history_fallback||[]).length)],
-  ['15-minute candles',missing15.length?'DEGRADED':'COVERED',String(missing15.join(', ')||'No missing required symbols; freshness limit '+String(candles.max_15m_age_seconds??1200)+'s')+' · validation reasons: '+Object.entries(candles.missing_15m_reasons||{}).map(([symbol,reasons])=>symbol+': '+reasons.join('/')).join('; ')],
-  ['Strategy session prefix',d.strategy_session_prefix?.status||'NOT OBSERVED',
-   String(d.strategy_session_prefix?.valid_symbols??0)+' / '+String(d.strategy_session_prefix?.expected_symbols??0)+' valid; missing/incomplete: '+String((d.strategy_session_prefix?.missing_or_incomplete_symbols||[]).join(', ')||'None')+'. '+String(d.strategy_session_prefix?.note||'Checked by strategy history adapter when history is requested.')],
-  ['Tick queue',(d.feed_diagnostics?.message_queue?.health||'UNKNOWN'),
-   'Pending '+String(d.feed_diagnostics?.message_queue?.pending??'—')+'/'+String(d.feed_diagnostics?.message_queue?.capacity??'—')+
-   ' · oldest '+String(d.feed_diagnostics?.message_queue?.oldest_pending_age_ms??'—')+' ms · overflow '+String(d.feed_diagnostics?.message_queue?.overflow_count??0)+
-   ' · dropped after overflow '+String(d.feed_diagnostics?.message_queue?.dropped_after_overflow??0)+
-   ' · worker errors '+String(d.feed_diagnostics?.message_queue?.worker_errors??0)],
-  ['Entry authority','DISABLED','Feed diagnostics never authorize entries; paper risk and strategy gates remain independent']
+ const diagnostics=p.feed_diagnostics||{};
+ const candles=diagnostics.candles||{};
+ const expected=Number(p.scanner_expected_symbols??p.equity_universe_size??26);
+ const rows=[
+  ['1m',Number(p.local_1m_completed_symbols??0),Array.isArray(candles.missing_1m_symbols)?candles.missing_1m_symbols.length:Math.max(0,expected-Number(p.local_1m_completed_symbols??0))],
+  ['5m',Number(p.local_5m_completed_symbols??0),Array.isArray(candles.missing_5m_symbols)?candles.missing_5m_symbols.length:Math.max(0,expected-Number(p.local_5m_completed_symbols??0))],
+  ['15m',Number(p.local_15m_completed_symbols??0),Array.isArray(candles.missing_15m_symbols)?candles.missing_15m_symbols.length:Math.max(0,expected-Number(p.local_15m_completed_symbols??0))]
  ];
- const diagBody=$('datafeed-diagnostic-rows');
- if(diagBody)diagBody.innerHTML=diagRows.map(([name,status,detail])=>'<tr><td>'+esc(name)+'</td><td>'+esc(status)+'</td><td>'+esc(detail)+'</td></tr>').join('');
-
- const qualityBody=$('datafeed-candle-quality-rows');
- if(qualityBody){
-  const traceRows=Array.isArray(candles.per_symbol_candle_diagnostics)?candles.per_symbol_candle_diagnostics:[];
-  const qualityRows=[];
-  for(const row of traceRows){
-   for(const tf of ['1m','5m','15m']){
-    const q=row[tf]||{};
-    qualityRows.push('<tr><td>'+esc(row.symbol)+'</td><td>'+esc(tf)+'</td><td>'+esc(q.price_quality||'UNKNOWN')+'</td><td>'+esc(q.volume_quality||'UNKNOWN')+'</td><td>'+esc(q.coverage_status||'UNKNOWN')+'</td><td>'+esc(q.freshness||'UNKNOWN')+'</td><td>'+esc(q.source_provenance||'UNKNOWN')+'</td><td>'+esc(q.price_only_usable===true?'YES':'NO')+'</td><td>'+esc(q.strategy_eligible===true?'YES':'NO')+'</td></tr>');
-   }
-  }
-  qualityBody.innerHTML=qualityRows.length?qualityRows.join(''):'<tr><td colspan="9" class="empty-cell">No independent candle-quality diagnostics returned.</td></tr>';
- }
-
- const queueShardBody=$('datafeed-queue-shard-rows');
- if(queueShardBody){
-  const queue=d.feed_diagnostics?.message_queue||{};
-  const shards=queue.shards&&typeof queue.shards==='object'?Object.entries(queue.shards):[];
-  queueShardBody.innerHTML=shards.length?shards.map(([id,row])=>'<tr><td>'+esc(id)+'</td><td>'+esc(String(row.pending??0)+' / '+String(row.capacity??'—'))+'</td><td>'+esc(row.max_pending??0)+'</td><td>'+esc(row.last_queue_age_ms==null?'—':row.last_queue_age_ms+' ms')+'</td><td>'+esc(row.max_queue_age_ms==null?'—':row.max_queue_age_ms+' ms')+'</td><td>'+esc(row.processed??0)+'</td><td>'+esc(row.overflow_count??0)+'</td><td>'+esc(row.worker_errors??0)+'</td></tr>').join(''):'<tr><td colspan="8" class="empty-cell">Per-shard queue diagnostics unavailable.</td></tr>';
- }
-
- const candleTraceBody=$('datafeed-candle-trace-rows');
- if(candleTraceBody){
-  const traceRows=Array.isArray(candles.per_symbol_candle_diagnostics)?candles.per_symbol_candle_diagnostics:[];
-  const renderFrame=(frame,tf)=>{
-   if(!frame)return 'No '+tf+' diagnostic';
-   const cause=(frame.reasons||[]).join(', ')|| (frame.valid?'VALID':'NOT VALIDATED');
-   const constituents=Array.isArray(frame.constituents)?frame.constituents:[];
-   const stamps=constituents.map(x=>{
-    const dt=x.timestamp?new Date(Number(x.timestamp)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'—';
-    const source=x.source==='FYERS_SOCKET_1M'?'WS':x.source==='FYERS_HISTORY_BOOTSTRAP_1M'?'HIST':'OTHER';
-    const volume=x.volume_baseline_valid?'VOL✓':x.volume_integrity_invalidated?'VOL!':'VOL?';
-    return dt+' '+source+' '+volume;
-   });
-   const coverage=String(frame.socket_constituents??0)+'/'+String(frame.expected_constituents??0)+' socket minutes';
-   const baseline='baseline '+(frame.volume_baseline_valid?'VALID':'UNVERIFIED')+' · '+String(frame.volume_source||'source unknown');
-   return cause+' · '+coverage+' · '+baseline+(stamps.length?' · '+stamps.join(' | '):' · constituent timestamps unavailable');
-  };
-  candleTraceBody.innerHTML=traceRows.length?traceRows.map(row=>'<tr><td>'+esc(row.symbol)+'</td><td>'+esc(renderFrame(row['5m'],'5m'))+'</td><td>'+esc((row['5m']?.constituents||[]).map(x=>x.timestamp?new Date(Number(x.timestamp)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'—').join(', ')||'No constituent trace')+'</td><td>'+esc(renderFrame(row['15m'],'15m'))+'</td><td>'+esc((row['15m']?.constituents||[]).map(x=>x.timestamp?new Date(Number(x.timestamp)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'—').join(', ')||'No constituent trace')+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No candle diagnostics returned.</td></tr>';
- }
- const socket=d.socket||{};
- const messageTypes=socket.message_types||{};
- const rejectionReasons=socket.rejections_by_reason||{};
- const rejectionSummary=Object.entries(rejectionReasons).map(([reason,count])=>reason+' '+count).join(', ');
- set('datafeed-socket-messages',String(socket.raw_messages_received??p.messages_received??0));
- set('datafeed-socket-types','sf '+String(messageTypes.sf??0)+' · if '+String(messageTypes.if??0)+' · dp '+String(messageTypes.dp??socket.depth_messages_received??0)+' · other '+String(messageTypes.OTHER??0));
- set('datafeed-socket-ticks',String(socket.accepted_ticks??0)+' / '+String(socket.rejected_ticks??0));
- set('datafeed-socket-rejects',rejectionSummary||'No rejected ticks recorded');
- set('datafeed-socket-latency',socket.callback_duration_ms_last===null||socket.callback_duration_ms_last===undefined?'—':String(socket.callback_duration_ms_last)+' ms');
- set('datafeed-socket-errors','Max '+String(socket.callback_duration_ms_max??0)+' ms · errors '+String(socket.callback_errors??0));
- set('datafeed-socket-reconnects',String(socket.reconnect_count??0));
- set('datafeed-socket-reconnect-duration',socket.last_reconnect_duration_seconds===null||socket.last_reconnect_duration_seconds===undefined?'No completed reconnect':'Last reconnect '+String(socket.last_reconnect_duration_seconds)+'s · subscription ACK '+String(socket.subscription_acknowledgement||'not exposed'));
- const socketRows=$('datafeed-socket-symbols');
- if(socketRows){
-  const rows=Array.isArray(socket.per_symbol)?socket.per_symbol:[];
-  socketRows.innerHTML=rows.length?rows.map(row=>'<tr><td>'+esc(row.symbol)+'</td><td>'+esc(formatAge(row.last_event_age_seconds??row.quote_age_seconds))+'</td><td>'+esc(row.last_message_type||'—')+'</td><td>'+esc(row.timestamp_source||'—')+'</td><td>'+esc(row.depth_fresh?(row.depth_valid?'FRESH / VALID':'FRESH / INVALID'):row.depth_age_seconds===null||row.depth_age_seconds===undefined?'NOT SEEN':'STALE')+'</td><td>'+esc((row.last_event||'—')+(row.last_reason?' · '+row.last_reason:''))+'</td><td>'+esc(String(row.accepted_ticks??0)+' / '+String(row.rejected_ticks??0))+'</td></tr>').join('')
-   :'<tr><td colspan="7" class="empty-cell">No per-symbol socket events yet.</td></tr>';
- }
-
+ set('datafeed-status',String(p.transport_status||p.live_feed_status||'UNKNOWN').replaceAll('_',' '));
+ set('datafeed-1m-symbols',rows[0][1]+' / '+expected);
+ set('datafeed-5m-symbols',rows[1][1]+' / '+expected);
+ set('datafeed-15m-symbols',rows[2][1]+' / '+expected);
+ set('datafeed-scanner-status',String(p.scanner_startup_status||p.scanner_feed_status||'WAITING').replaceAll('_',' '));
+ set('datafeed-reason',p.scanner_startup_reason||p.scanner_feed_reason||p.reason||'Waiting for completed live candles.');
+ set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
  const body=$('datafeed-symbols');
- if(body){
-  const rows=Array.isArray(p.symbols)?p.symbols:[];
-  body.innerHTML=rows.length?rows.map(row=>{
-   const frame=key=>row.candles?.[key]||{};
-   const candle=key=>{
-    const x=frame(key);
-    const history=x.history_bootstrap||{};
-    const historyLabel=Number(history.completed_candles)>0
-     ?' · HIST '+String(history.completed_candles)+' / '+formatAge(history.latest_completed_age_seconds)
-     :'';
-    const derived=x.history_derived_from_5m||{};
-    const derivedLabel=key==='15m'&&derived.source==='FYERS_HISTORY_5M_DERIVED_15M'
-     &&Number(derived.completed_candles)>0
-     ?' · 5M→15M VALIDATED '+String(derived.completed_candles)+' / '+formatAge(derived.latest_completed_age_seconds)
-     :'';
-    const volumeLabel=x.volume_source==='NOT_APPLICABLE_INDEX_NO_VOLUME'
-     ?' · VOLUME N/A'
-     :(x.volume_baseline_valid?' · BASELINE OK':' · BASELINE —');
-    const timeLabel=x.timestamp_source==='SOCKET_RECEIVE_TIME'
-     ?' · TIME RX'
-     :x.timestamp_source==='EXCHANGE_LAST_TRADE_TIME'?' · TIME EXCH':'';
-    const trace=row.candle_trace||{};
-    const traceLabel=trace.last_event==='rejected'
-     ?' · TRACE '+String(trace.last_reason||'REJECTED')
-     :trace.last_event==='accepted'?' · TRACE TICK OK'
-     :trace.last_event==='received'?' · TRACE WAITING':'';
-    const forming=Number(x.in_progress_candles||0)>0?' · FORMING '+String(x.in_progress_candles):'';
-    return 'LOCAL '+String(x.completed_candles??0)+' / '+String(x.candles??0)
-     +' · '+formatAge(x.latest_completed_age_seconds)
-     +forming+volumeLabel+timeLabel+historyLabel+derivedLabel+traceLabel;
-   };
-   const quote=row.quote_fresh===true?'FRESH':row.quote_seen?'STALE':'MISSING';
-   const trade=row.last_trade_fresh===true?'FRESH':row.last_trade_age_seconds!==null?'STALE':'MISSING';
-   const quoteClass=quote==='FRESH'?'good':'bad',tradeClass=trade==='FRESH'?'good':'bad';
-   return '<tr><td><span class="table-symbol">'+esc(row.symbol)+'</span></td>'
-    +'<td><span class="depth-pill '+quoteClass+'">'+quote+'</span></td>'
-    +'<td class="mono">'+esc(formatAge(row.quote_age_seconds))+'</td>'
-    +'<td><span class="depth-pill '+tradeClass+'">'+trade+'</span></td>'
-    +'<td class="mono">'+esc(formatAge(row.last_trade_age_seconds))+'</td>'
-    +'<td class="mono">'+esc(candle('1m'))+'</td>'
-    +'<td class="mono">'+esc(candle('5m'))+'</td>'
-    +'<td class="mono">'+esc(candle('15m'))+'</td></tr>';
-  }).join(''):'<tr><td colspan="8" class="empty-cell">No symbol-level socket observations yet.</td></tr>';
- }
+ if(body)body.innerHTML=rows.map(([tf,ready,missing])=>'<tr><td>'+tf+'</td><td>'+ready+' / '+expected+'</td><td>'+missing+'</td></tr>').join('');
 }
 async function startFreshDataFeedCheck(){
  const button=$('datafeed-start-check');

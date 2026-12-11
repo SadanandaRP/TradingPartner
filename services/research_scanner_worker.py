@@ -579,73 +579,74 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
 
 
 def _check_market_data_readiness():
-    """Fail closed until FYERS, the official master and live breadth feed are ready."""
-    global _last_readiness_master_check_epoch, _last_readiness_master_result
+    """Wait only for the live socket and sequential local 1m/5m/15m candles."""
     from services.fyers_connection import fyers_status
     from services.fyers_data_socket import snapshot as socket_snapshot
-    from services.candle_history_bootstrap import snapshot as candle_history_snapshot
     from services.market_data import WATCHLIST
     from services.scanner import load_instrument_tick_sizes
+
     connection = fyers_status()
     if not connection.get("connected"):
-        return {"status": "WAITING_FOR_FYERS", "reason": "FYERS read-only authorization is not connected.", "entry_authorized": False, "live_orders_enabled": False}
+        return {"status": "WAITING_FOR_FYERS",
+                "reason": "Connect FYERS read-only market data.",
+                "entry_authorized": False, "live_orders_enabled": False}
+
     feed = socket_snapshot()
-    if feed.get("reconnect_gap_detected"):
-        return {"status": "WAITING_FOR_RECONNECT_GAP_RECOVERY",
-                "reason": "FYERS reconnected after a data gap. Live candles remain blocked until a fresh feed generation is initialized.",
-                "reconnect_gap_detected": True, "entry_authorized": False, "live_orders_enabled": False}
-    if not feed.get("connected") or feed.get("recovery_required"):
-        return {"status": "WAITING_FOR_SOCKET", "reason": "FYERS market-data socket is connecting or recovering.", "entry_authorized": False, "live_orders_enabled": False}
-    candle_history = candle_history_snapshot()
-    if candle_history.get("status") != "COMPLETE":
-        return {
-            "status": "WAITING_FOR_CANDLE_HISTORY_BOOTSTRAP",
-            "reason": "Initial FYERS 1m, 5m and 15m history is still loading or retrying; strategy scans and paper entries remain blocked.",
-            "candle_history_bootstrap": candle_history,
-            "entry_authorized": False,
-            "live_orders_enabled": False,
-        }
-    from routers.api import data_feed_quality
-    quality = data_feed_quality()
-    # Bootstrap the official 09:15 5m history prefix before applying the
-    # scanner-ready gate. The diagnostic endpoint remains read-only; this
-    # bounded preflight runs only in the scanner worker after live-feed proof.
-    feed_diagnostics = quality.get("feed_diagnostics") if isinstance(quality.get("feed_diagnostics"), dict) else {}
-    prefix_diagnostics = feed_diagnostics.get("strategy_session_prefix") if isinstance(feed_diagnostics.get("strategy_session_prefix"), dict) else {}
-    prefix_status = str(prefix_diagnostics.get("status") or "NOT_OBSERVED").upper()
-    if (quality.get("fresh_check_status") == "VALID"
-            and quality.get("live_feed_status") == "HEALTHY"
-            and (quality.get("scanner_feed_status") != "VALID" or prefix_status != "VALID")):
-        bootstrap = _bootstrap_one_session_prefix(quality)
-        if bootstrap.get("status") not in {"WAITING_FOR_LIVE_FEED", "COOLDOWN", "COMPLETE"}:
-            quality = data_feed_quality()
-    quality_readiness = _data_quality_readiness(quality)
-    if quality_readiness.get("status") != "READY":
-        return quality_readiness
-    health = feed.get("symbol_health") or {}
-    fresh = sum(1 for symbol in WATCHLIST.values() if (health.get(symbol) or {}).get("quote_fresh"))
-    required = len(WATCHLIST)
-    if fresh < required:
-        return {"status": "WAITING_FOR_LIVE_QUOTES", "reason": f"Waiting for fresh FYERS ticks: {fresh}/{len(WATCHLIST)}; at least {required} are required.", "fresh_symbols": fresh, "required_fresh_symbols": required, "entry_authorized": False, "live_orders_enabled": False}
-    from monitoring.market_data_audit import audit_socket_feed
-    feed_integrity = audit_socket_feed(
-        feed, expected_symbols=list(WATCHLIST.values()),
-        required_trade_symbols=list(WATCHLIST.values()),
-        required_15m_symbols=list(WATCHLIST.values()),
-        now_epoch=time.time(), require_1m_continuity=True,
-    )
-    if feed_integrity.get("status") != "VALID":
-        return {"status": "WAITING_FOR_LIVE_CANDLE_INTEGRITY",
-                "reason": "Live 1m continuity, locally derived 5m/15m coverage, or socket queue health is not valid.",
-                "feed_integrity": feed_integrity, "entry_authorized": False, "live_orders_enabled": False}
+    if feed.get("reconnect_gap_detected") or feed.get("recovery_required"):
+        return {"status": "WAITING_FOR_SOCKET",
+                "reason": "FYERS socket is reconnecting; waiting for fresh live candles.",
+                "entry_authorized": False, "live_orders_enabled": False}
+    if not feed.get("connected"):
+        return {"status": "WAITING_FOR_SOCKET",
+                "reason": "Waiting for the FYERS market-data socket.",
+                "entry_authorized": False, "live_orders_enabled": False}
+
+    health = feed.get("symbol_health") if isinstance(feed.get("symbol_health"), dict) else {}
+    frames_ready = {"1m": [], "5m": [], "15m": []}
+    frames_missing = {"1m": [], "5m": [], "15m": []}
+    for symbol in WATCHLIST.values():
+        row = health.get(symbol) if isinstance(health.get(symbol), dict) else {}
+        candles = row.get("candles") if isinstance(row.get("candles"), dict) else {}
+        for timeframe in ("1m", "5m", "15m"):
+            frame = candles.get(timeframe) if isinstance(candles.get(timeframe), dict) else {}
+            count = frame.get("completed_candles", 0)
+            observed = frame.get("all_constituents_socket_observed") is True
+            ready = (isinstance(count, int) and not isinstance(count, bool)
+                     and count > 0 and observed)
+            (frames_ready if ready else frames_missing)[timeframe].append(symbol)
+
+    # Do not start strategy evaluation until each stage has completed for the
+    # configured 26-stock universe. No history-prefix, volume-baseline,
+    # quote-matrix, queue-score or duplicate data-quality gate is run here.
+    for timeframe in ("1m", "5m", "15m"):
+        if frames_missing[timeframe]:
+            return {
+                "status": "WAITING_FOR_CANDLES",
+                "stage": timeframe,
+                "reason": (f"Building {timeframe} candles: "
+                           f"{len(frames_ready[timeframe])}/{len(WATCHLIST)} symbols ready."),
+                "candles_ready": {key: len(value) for key, value in frames_ready.items()},
+                "candles_missing": {key: list(value) for key, value in frames_missing.items()},
+                "entry_authorized": False, "live_orders_enabled": False,
+            }
+
     now = time.time()
     if _last_readiness_master_result is None or now - _last_readiness_master_check_epoch >= 30:
         _last_readiness_master_result = load_instrument_tick_sizes()
         _last_readiness_master_check_epoch = now
     master = _last_readiness_master_result
     if not master.get("valid"):
-        return {"status": "WAITING_FOR_INSTRUMENT_MASTER", "reason": master.get("detail") or master.get("reason") or "Official FYERS instrument master is not valid.", "entry_authorized": False, "live_orders_enabled": False}
-    return {"status": "READY", "reason": "FYERS connected, live breadth feed fresh, and instrument master validated.", "fresh_symbols": fresh, "required_fresh_symbols": required, "entry_authorized": False, "live_orders_enabled": False}
+        return {"status": "WAITING_FOR_INSTRUMENT_MASTER",
+                "reason": master.get("detail") or master.get("reason")
+                          or "Official FYERS instrument master is not valid.",
+                "entry_authorized": False, "live_orders_enabled": False}
+
+    return {
+        "status": "READY",
+        "reason": "All configured symbols have completed live 1m, 5m and 15m candles. Starting scanner.",
+        "candles_ready": {key: len(value) for key, value in frames_ready.items()},
+        "entry_authorized": False, "live_orders_enabled": False,
+    }
 
 def _run():
     global _startup_scan_pending

@@ -393,7 +393,7 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
 
 
 def _rebuild_derived_candles(symbol: str) -> None:
-    """Run independent 5m and 15m tasks and publish under the symbol event lock."""
+    """Build completed timeframes in strict order: 1m -> 5m -> 15m."""
     symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
     if symbol_lock is None:
         return
@@ -405,17 +405,14 @@ def _rebuild_derived_candles(symbol: str) -> None:
         if not source_rows:
             return
         now_epoch = time.time()
-        futures = {
-            minutes: _CANDLE_AGGREGATION_EXECUTOR.submit(
-                _aggregate_minute_rows, symbol, minutes, source_rows, now_epoch
-            )
-            for minutes in (5, 15)
-        }
-        # Both timeframe calculations run concurrently over one immutable
-        # snapshot. Publication cannot race a newer same-symbol trade update.
-        rebuilt = {minutes: future.result() for minutes, future in futures.items()}
+        # 5m is completed first. 15m is then built from the same canonical
+        # 1m source set; neither timeframe is synthesized from partial bars.
+        rebuilt = {}
+        rebuilt[5] = _aggregate_minute_rows(symbol, 5, source_rows, now_epoch)
+        rebuilt[15] = _aggregate_minute_rows(symbol, 15, source_rows, now_epoch)
         with _LOCK:
-            for minutes, rows in rebuilt.items():
+            for minutes in (5, 15):
+                rows = rebuilt[minutes]
                 key = (symbol, minutes)
                 previous = _candles.get(key, {})
                 _candle_trace["bars_created"] += sum(
@@ -431,7 +428,7 @@ def _update_candles(
     symbol: str, price: float, volume_total: int, stamp: int,
     last_qty: int = 0, *, timestamp_source: str = "EXCHANGE_LAST_TRADE_TIME",
 ):
-    """Build the canonical 1m candle, then derive 5m and 15m in parallel."""
+    """Build the canonical 1m candle, then derive 5m followed by 15m."""
     local = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST)
     if local.weekday() >= 5:
         _trace_candle(symbol, "rejected", "NON_TRADING_DAY", stamp=stamp)
