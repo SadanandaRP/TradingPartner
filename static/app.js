@@ -814,6 +814,18 @@ function renderDataFeedQuality(payload){
  [['candle-build-1m-fill',pct1],['candle-build-5m-fill',pct5],['candle-build-15m-fill',pct15]].forEach(([id,pct])=>{const bar=$(id);if(bar)bar.style.width=pct+'%';});
  set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
  const symbolRows=Array.isArray(p.symbols)?p.symbols:[];
+ const socketRows=Array.isArray(p.feed_diagnostics?.socket?.per_symbol)?p.feed_diagnostics.socket.per_symbol:[];
+ const healthBody=$('datafeed-symbol-health');
+ const safe=value=>String(value??'—').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+ if(healthBody)healthBody.innerHTML=socketRows.map(item=>{
+  const callbackAt=Number(item.last_raw_callback_at);
+  const callbackTime=Number.isFinite(callbackAt)&&callbackAt>0
+   ?new Date(callbackAt*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'})
+   :'—';
+  const subscription=String(item.subscription_call_status||'NOT_REQUESTED');
+  const callbackCount=Number(item.raw_callback_count||0);
+  return '<tr><td>'+safe(item.symbol)+'</td><td>'+safe(subscription)+(item.subscription_call_method?' · '+safe(item.subscription_call_method):'')+'</td><td>'+callbackCount+'</td><td>'+safe(item.last_raw_callback_message_type)+'</td><td>'+callbackTime+'</td><td>'+safe(item.subscription_call_error_type)+'</td></tr>';
+ }).join('')||'<tr><td colspan="6">No socket symbol diagnostics yet.</td></tr>';
  const body=$('datafeed-symbols');
  if(body)body.innerHTML=rows.map(row=>{
   const details=row.missing.map(symbol=>{
