@@ -193,7 +193,9 @@ def _finalize_due_candles():
                 initial_pass or latest_completed > _last_finalized_minute_boundary.get(symbol, 0)
             ):
                 due_by_symbol[symbol] = latest_completed
-        ordered_symbols = list(_SYMBOLS) if initial_pass else [
+        # The initial stock pass covers the configured equity universe;
+        # index instruments remain in normal live finalization/audit coverage.
+        ordered_symbols = list(WATCHLIST.values()) if initial_pass else [
             symbol for symbol in _SYMBOLS if symbol in due_by_symbol
         ]
     for index, symbol in enumerate(ordered_symbols, start=1):
@@ -226,7 +228,7 @@ def _finalize_due_candles():
         with _LOCK:
             _CANDLE_BUILD_STATE.update(
                 active_symbol=None, stage="INITIAL_PASS_COMPLETE",
-                initial_pass_symbols_checked=len(_SYMBOLS),
+                initial_pass_symbols_checked=len(WATCHLIST),
                 initial_pass_complete=True,
                 initial_pass_completed_at=time.time(),
             )
