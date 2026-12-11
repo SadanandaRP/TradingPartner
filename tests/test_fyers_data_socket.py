@@ -1430,3 +1430,41 @@ def test_quote_seeded_same_trade_observation_preserves_provisional_volume_for_re
     assert recovered["volume"] == 25
     assert recovered["volume_baseline_valid"] is True
     assert recovered["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
+
+def test_live_trade_replaces_history_seeded_minute_before_volume_validation(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    first = int(datetime(2026, 12, 11, 9, 15, 10, tzinfo=IST).timestamp())
+    minute_start = first - first % 60
+    monkeypatch.setattr(stream.time, "time", lambda: first + 120)
+    with stream._LOCK:
+        for minutes in (1, 5, 15):
+            stream._candles.pop((symbol, minutes), None)
+        # The provider bootstrap inserted a completed OHLCV placeholder with
+        # no socket ticks. The preceding cumulative-volume anchor is known.
+        stream._candles[(symbol, 1)] = {
+            minute_start: {
+                "timestamp": minute_start, "open": 99.0, "high": 101.0,
+                "low": 98.0, "close": 100.0, "volume": 500,
+                "ticks": 0, "complete": True,
+                "volume_baseline_valid": False,
+                "volume_integrity_invalidated": False,
+                "volume_source": "FYERS_HISTORY_VOLUME_NOT_TOD_BASELINE",
+                "timestamp_source": "FYERS_HISTORY_CANDLE_TIMESTAMP",
+                "source": "FYERS_HISTORY_BOOTSTRAP_1M",
+            }
+        }
+        stream._last_day_volume[symbol] = 1000
+        stream._last_volume_date[symbol] = "2026-12-11"
+        stream._last_volume_timestamp[symbol] = minute_start - 1
+
+    stream._update_candles(symbol, 100.5, 1010, first, 10)
+    live = next(
+        row for row in stream.candle_snapshot(symbol, 1, completed_only=False)
+        if row["timestamp"] == minute_start
+    )
+    assert live["source"] == "FYERS_SOCKET_1M"
+    assert live["ticks"] == 1
+    assert live["open"] == 100.5
+    assert live["volume"] == 10
+    assert live["volume_baseline_valid"] is True
+    assert live["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
