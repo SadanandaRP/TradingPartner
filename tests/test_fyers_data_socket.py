@@ -305,6 +305,36 @@ def test_derived_candles_require_exact_socket_observed_minute_constituents():
     assert next(iter(gap_15m.values()))["complete"] is False
 
 
+def test_partial_derived_buckets_are_not_counted_as_completed_symbols(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    stamp = int(datetime(2026, 12, 11, 9, 15, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 20 * 60)
+    with stream._LOCK:
+        old = {
+            minutes: stream._candles.get((symbol, minutes))
+            for minutes in (5, 15)
+        }
+        stream._candles[(symbol, 5)] = {
+            stamp: {"timestamp": stamp, "complete": False, "ticks": 2}
+        }
+        stream._candles[(symbol, 15)] = {
+            stamp: {"timestamp": stamp, "complete": False, "ticks": 2}
+        }
+    try:
+        state = stream.snapshot()
+        assert state["local_5m_candle_symbols"] >= 1
+        assert state["local_15m_candle_symbols"] >= 1
+        assert state["local_5m_completed_symbols"] == 0
+        assert state["local_15m_completed_symbols"] == 0
+    finally:
+        with stream._LOCK:
+            for minutes, rows in old.items():
+                if rows is None:
+                    stream._candles.pop((symbol, minutes), None)
+                else:
+                    stream._candles[(symbol, minutes)] = rows
+
+
 def test_one_minute_history_bootstrap_keeps_two_latest_completed_sessions(monkeypatch):
     now = datetime(2026, 12, 10, 10, 0, tzinfo=IST).timestamp()
     monkeypatch.setattr(stream.time, "time", lambda: now)
