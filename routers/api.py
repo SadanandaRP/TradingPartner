@@ -232,6 +232,51 @@ def _nse_feed_session(now_epoch):
           "session_date":None,"calendar_verified":False}
 
 
+def _candle_quality_coverage(symbol_rows, expected_symbols):
+ """Separate symbol presence from recent freshness and source continuity."""
+ thresholds = {"1m": 120.0, "5m": 360.0, "15m": 1200.0}
+ result = {}
+ for timeframe, max_age in thresholds.items():
+  available, recent, continuous = [], [], []
+  for symbol in expected_symbols:
+   item = symbol_rows.get(symbol) or {}
+   frame = (item.get("candles") or {}).get(timeframe) or {}
+   if int(frame.get("completed_candles") or 0) > 0:
+    available.append(symbol)
+   quality = frame.get("latest_quality") or {}
+   age = frame.get("latest_completed_age_seconds")
+   observed_complete = (
+    quality.get("price_quality") == "VALID"
+    and quality.get("coverage_status") == "COMPLETE"
+    and quality.get("source_provenance") == "OBSERVED"
+   )
+   if (observed_complete and quality.get("freshness") == "FRESH"
+       and isinstance(age, (int, float)) and 0 <= age <= max_age):
+    recent.append(symbol)
+   if timeframe == "1m":
+    continuity = item.get("local_1m_session_continuity") or {}
+    if (int(continuity.get("recent_expected_minutes") or 0) > 0
+        and int(continuity.get("recent_missing_minutes") or 0) == 0):
+     continuous.append(symbol)
+   elif observed_complete:
+    continuous.append(symbol)
+  result[timeframe] = {
+   "symbols_with_any_completed_candle": len(available),
+   "symbols_with_recent_valid_candle": len(recent),
+   "symbols_with_continuous_source": len(continuous),
+   "symbols_missing_recent_valid_candle": [s for s in expected_symbols if s not in recent],
+   "symbols_missing_continuous_source": [s for s in expected_symbols if s not in continuous],
+   "symbols_with_any_completed_candle_list": available,
+   "window_max_age_seconds": max_age,
+   "continuity_definition": (
+    "No missing observed completed 1m intervals in the latest rolling 30-minute window"
+    if timeframe == "1m" else
+    "Latest completed candle has exact, complete, observed source constituents"
+   ),
+  }
+ return result
+
+
 def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=None):
  """Report transport, quote and scanner-ready feed health from socket cache only."""
  import time
@@ -372,10 +417,12 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    "last_trade_age_seconds": item.get("last_trade_age_seconds"),
    "last_trade_fresh": bool(item.get("last_trade_fresh")),
    "candle_trace": dict(item.get("candle_trace") or {}),
+   "local_1m_session_continuity": dict(item.get("local_1m_session_continuity") or {}),
    "candles": {
     interval: {
      "candles": int((frames.get(interval) or {}).get("candles") or 0),
      "completed_candles": int((frames.get(interval) or {}).get("completed_candles") or 0),
+     "latest_quality": dict((frames.get(interval) or {}).get("latest_quality") or {}),
      "in_progress_candles": int((frames.get(interval) or {}).get("in_progress_candles") or 0),
      "latest_observed_timestamp": (frames.get(interval) or {}).get("latest_observed_timestamp"),
      "latest_observed_age_seconds": (frames.get(interval) or {}).get("latest_observed_age_seconds"),
@@ -394,6 +441,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     for interval in ("1m", "5m", "15m")
    },
   })
+ candle_quality_coverage = _candle_quality_coverage(symbols, scanner_symbols)
  return {
   "status": status,
   "reason": reason,
@@ -570,8 +618,9 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     for timeframe in ("5m", "15m")
    },
    "worker_count": 1,
-   "description": "The worker audits all symbols in three universe-wide passes: all 1m, then all 5m from 1m, then all 15m from 5m. Pass completion means audited, not that every symbol produced a candle. Coverage counts actual completed local candles; missing candles are never synthesized.",
+   "description": "The worker audits all symbols in three universe-wide passes: all 1m, then all 5m from 1m, then all 15m from 5m. Pass completion means audited. Completed-symbol counts mean at least one completed candle exists; they do not mean recent or continuous coverage. See candle_quality_coverage for freshness and source continuity. Missing candles are never synthesized.",
   },
+  "candle_quality_coverage": candle_quality_coverage,
   "candle_missing_symbols": {
    timeframe: [
     symbol for symbol in scanner_symbols

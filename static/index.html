@@ -206,22 +206,22 @@
   <div class="section-top"><div><div class="section-kicker">LIVE MARKET DATA</div><h2>Candle pipeline</h2><p class="scanner-panel-copy">Sequential construction from observed FYERS socket ticks. No synthetic candles.</p></div></div>
   <div class="metric-grid">
    <article class="metric-card"><div class="metric-label">FYERS SOCKET</div><div class="metric-value metric-value-small" id="datafeed-status">WAITING</div></article>
-   <article class="metric-card"><div class="metric-label">1-MINUTE CANDLES</div><div class="metric-value metric-value-small" id="datafeed-1m-symbols">0 / 26</div></article>
-   <article class="metric-card"><div class="metric-label">5-MINUTE CANDLES</div><div class="metric-value metric-value-small" id="datafeed-5m-symbols">0 / 26</div></article>
-   <article class="metric-card"><div class="metric-label">15-MINUTE CANDLES</div><div class="metric-value metric-value-small" id="datafeed-15m-symbols">0 / 26</div></article>
+   <article class="metric-card"><div class="metric-label">1M SYMBOL AVAILABILITY</div><div class="metric-value metric-value-small" id="datafeed-1m-symbols">0 / 26</div></article>
+   <article class="metric-card"><div class="metric-label">5M SYMBOL AVAILABILITY</div><div class="metric-value metric-value-small" id="datafeed-5m-symbols">0 / 26</div></article>
+   <article class="metric-card"><div class="metric-label">15M SYMBOL AVAILABILITY</div><div class="metric-value metric-value-small" id="datafeed-15m-symbols">0 / 26</div></article>
   </div>
   <article class="panel scan-progress-panel"><div class="panel-header"><div><div class="section-kicker">SEQUENTIAL CANDLE BUILD</div><h3>Stock-by-stock progress</h3><p class="scanner-panel-copy">One worker · all 1m symbols → all 5m symbols → all 15m symbols</p></div><span class="mini-badge" id="candle-build-mode">SEQUENTIAL</span></div>
    <div class="scan-progress-meta"><b id="candle-build-active">Waiting for socket ticks</b><span id="candle-build-summary">0 / 26 symbols</span></div>
    <div class="scan-progress-meta"><b>Missing-symbol audit</b><span id="candle-build-audit-status">WAITING FOR INITIAL CANDLE PASS</span></div>
-   <div class="scan-progress-meta"><b>1-minute coverage</b><span id="candle-build-1m">0 / 26 · 0%</span></div>
+   <div class="scan-progress-meta"><b>1-minute symbol availability (≥1 completed candle)</b><span id="candle-build-1m">0 / 26 · 0%</span></div>
    <div class="scan-progress-track"><div id="candle-build-1m-fill" class="scan-progress-fill"></div></div>
-   <div class="scan-progress-meta"><b>5-minute coverage</b><span id="candle-build-5m">0 / 26 · 0%</span></div>
+   <div class="scan-progress-meta"><b>5-minute symbol availability (≥1 completed candle)</b><span id="candle-build-5m">0 / 26 · 0%</span></div>
    <div class="scan-progress-track"><div id="candle-build-5m-fill" class="scan-progress-fill"></div></div>
-   <div class="scan-progress-meta"><b>15-minute coverage</b><span id="candle-build-15m">0 / 26 · 0%</span></div>
-   <div class="scan-progress-track"><div id="candle-build-15m-fill" class="scan-progress-fill"></div></div><p class="scanner-panel-copy">Progress is based on actual completed local candles, not estimates. Gaps remain visible and do not pause the scanner.</p>
+   <div class="scan-progress-meta"><b>15-minute symbol availability (≥1 completed candle)</b><span id="candle-build-15m">0 / 26 · 0%</span></div>
+   <div class="scan-progress-track"><div id="candle-build-15m-fill" class="scan-progress-fill"></div></div><p class="scanner-panel-copy">Bars show symbols with at least one completed local candle only. Recent-valid and continuous/source-valid counts are shown separately below; gaps remain visible and do not pause the scanner.</p>
   </article>
   <article class="panel"><div class="panel-header"><div><div class="section-kicker">AUTOMATIC SCANNER</div><h3 id="datafeed-scanner-status">WAITING</h3><p class="scanner-panel-copy" id="datafeed-reason">Waiting for live candles.</p></div><span class="range-pill" id="datafeed-asof">LIVE</span></div>
-   <div class="table-scroll"><table class="wide-table"><thead><tr><th>TIMEFRAME</th><th>AVAILABLE</th><th>MISSING SYMBOLS / CONSTRUCTION BLOCKER</th></tr></thead><tbody id="datafeed-symbols"><tr><td>1m</td><td>—</td><td>—</td></tr><tr><td>5m</td><td>—</td><td>—</td></tr><tr><td>15m</td><td>—</td><td>—</td></tr></tbody></table></div>
+   <div class="table-scroll"><table class="wide-table"><thead><tr><th>TIMEFRAME</th><th>SYMBOL / DATA QUALITY</th><th>SYMBOLS NEEDING RECENT OR CONTINUOUS DATA / CONSTRUCTION DETAILS</th></tr></thead><tbody id="datafeed-symbols"><tr><td>1m</td><td>—</td><td>—</td></tr><tr><td>5m</td><td>—</td><td>—</td></tr><tr><td>15m</td><td>—</td><td>—</td></tr></tbody></table></div>
   </article>
   <article class="panel"><div class="panel-header"><div><div class="section-kicker">FYERS SOCKET / PER-SYMBOL TRACE</div><h3>Subscription and incoming updates</h3><p class="scanner-panel-copy">CALL RETURNED is SDK-call evidence, not a server acknowledgement. Incoming callbacks confirm that data reached this process.</p></div></div>
    <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>SUBSCRIPTION</th><th>CALLBACKS</th><th>SF / IF</th><th>ACCEPTED</th><th>REJECTED / REASONS</th><th>1M GAPS (RECENT 30 MIN)</th><th>LAST CALLBACK</th><th>ERROR</th></tr></thead><tbody id="datafeed-symbol-health"><tr><td colspan="9">Waiting for socket diagnostics.</td></tr></tbody></table></div>

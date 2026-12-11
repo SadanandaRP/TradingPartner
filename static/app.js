@@ -781,18 +781,24 @@ function renderDataFeedQuality(payload){
  const progress=p.candle_construction_progress||{};
  const counts=progress.completed_symbols||{};
  const percentages=progress.percentages||{};
+ const qualityCoverage=p.candle_quality_coverage||{};
  const total=Number(progress.total_symbols??expected)||expected;
  const coverageTotal=Number(progress.coverage_total_symbols??expected)||expected;
  const auditStatus=String(p.candle_missing_symbols_status||'WAITING').replaceAll('_',' ');
  const rows=['1m','5m','15m'].map(tf=>{
   const symbols=Array.isArray(missing[tf])?missing[tf]:[];
-  const ready=Math.max(0,expected-symbols.length);
-  return {tf,ready,missing:symbols};
+  const metrics=qualityCoverage[tf]||{};
+  const available=Number(metrics.symbols_with_any_completed_candle??Math.max(0,expected-symbols.length));
+  const recent=Number(metrics.symbols_with_recent_valid_candle??0);
+  const continuous=Number(metrics.symbols_with_continuous_source??0);
+  const missingRecent=Array.isArray(metrics.symbols_missing_recent_valid_candle)?metrics.symbols_missing_recent_valid_candle:[];
+  const missingContinuity=Array.isArray(metrics.symbols_missing_continuous_source)?metrics.symbols_missing_continuous_source:[];
+  return {tf,ready:available,recent,continuous,missing:[...new Set([...symbols,...missingRecent,...missingContinuity])],metrics};
  });
  set('datafeed-status',String(p.transport_status||p.live_feed_status||'UNKNOWN').replaceAll('_',' '));
- set('datafeed-1m-symbols',rows[0].ready+' / '+expected);
- set('datafeed-5m-symbols',rows[1].ready+' / '+expected);
- set('datafeed-15m-symbols',rows[2].ready+' / '+expected);
+ set('datafeed-1m-symbols',rows[0].ready+' / '+expected+' · recent '+rows[0].recent+' · continuous '+rows[0].continuous);
+ set('datafeed-5m-symbols',rows[1].ready+' / '+expected+' · recent '+rows[1].recent+' · source-valid '+rows[1].continuous);
+ set('datafeed-15m-symbols',rows[2].ready+' / '+expected+' · recent '+rows[2].recent+' · source-valid '+rows[2].continuous);
  set('datafeed-scanner-status',String(p.scanner_startup_status||'UNKNOWN').replaceAll('_',' '));
  set('datafeed-reason',p.scanner_startup_reason||p.candle_missing_symbols_note||'Missing candles are informational only.');
  const checked=Number(progress.initial_pass_symbols_checked||0);
@@ -807,7 +813,7 @@ function renderDataFeedQuality(payload){
  set('candle-build-audit-status',auditStatus);
  set('candle-build-summary',phase
   ?((stage.startsWith('UPDATING_')?'LIVE UPDATE ':'BUILDING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+total+' symbols audited · '+(phase==='1m'?'5m and 15m waiting':phase==='5m'?'15m waiting':'final pass'))
-  :(passComplete?'ALL THREE PASSES AUDITED · '+total+' symbols per timeframe · BUILT: 1m '+(counts['1m']??0)+' / '+coverageTotal+', 5m '+(counts['5m']??0)+' / '+coverageTotal+', 15m '+(counts['15m']??0)+' / '+coverageTotal:('INITIAL PASS · '+checked+' / '+total+' symbols processed · '+stage.replaceAll('_',' '))));
+  :(passComplete?'ALL THREE PASSES AUDITED · '+total+' symbols per timeframe · SYMBOL AVAILABILITY (≥1 completed candle): 1m '+(counts['1m']??0)+' / '+coverageTotal+', 5m '+(counts['5m']??0)+' / '+coverageTotal+', 15m '+(counts['15m']??0)+' / '+coverageTotal:('INITIAL PASS · '+checked+' / '+total+' symbols processed · '+stage.replaceAll('_',' '))));
  const pct1=Math.max(0,Math.min(100,Number(percentages['1m'])||0));
  const pct5=Math.max(0,Math.min(100,Number(percentages['5m'])||0));
  const pct15=Math.max(0,Math.min(100,Number(percentages['15m'])||0));
@@ -864,7 +870,7 @@ function renderDataFeedQuality(payload){
     :'';
    return symbol+' ('+String(diagnostic.reason||diagnostic.status||'UNKNOWN')+coverage+consecutive+missing+forming+pending+')';
   });
-  return '<tr><td>'+row.tf+'</td><td>'+row.ready+' / '+expected+'</td><td>'+(details.length?details.join('; '):'None')+'</td></tr>';
+  return '<tr><td>'+row.tf+'</td><td>Any candle '+row.ready+' / '+expected+' · recent valid '+row.recent+' / '+expected+' · continuous/source-valid '+row.continuous+' / '+expected+'</td><td>'+(details.length?details.join('; '):'None')+'</td></tr>';
  }).join('');
 }
 async function startFreshDataFeedCheck(){
