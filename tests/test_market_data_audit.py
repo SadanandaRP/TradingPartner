@@ -34,6 +34,10 @@ def test_socket_feed_audit_requires_fresh_quotes_and_completed_candles():
     result = audit_socket_feed(snapshot, expected_symbols=expected, now_epoch=1000)
     assert result["status"] == "VALID"
     assert result["fresh_quotes"] == 2
+    assert result["symbols_with_local_5m_candle_records"] == expected
+    assert result["symbols_with_valid_local_5m"] == expected
+    assert result["local_5m_candle_records_count"] == 2
+    assert result["valid_local_5m_symbols_count"] == 2
     assert result["entry_authorized"] is False
 
 
