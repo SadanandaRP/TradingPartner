@@ -481,6 +481,7 @@ def _update_candles(
             contiguous = previous is None or start == previous["timestamp"] + 60
             initial_volume_mismatch = bool(
                 not index_without_volume and not volume_reset
+                and not duplicate_trade_observation
                 and last_qty > 0 and cumulative_delta is not None
                 and cumulative_delta < last_qty
             )
