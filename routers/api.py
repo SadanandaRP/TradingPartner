@@ -427,6 +427,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
      for symbol in scanner_symbols
     ],
    },
+   "message_queue": dict(socket_state.get("message_queue_diagnostics") or {}),
    "live_quotes": {"expected":len(scanner_symbols),"fresh":len(scanner_symbols)-len(stale_live_quotes),
     "stale_or_missing_symbols":stale_live_quotes,"max_age_seconds":15.0},
    "last_trades": {"required":len(required_trade_symbols),
