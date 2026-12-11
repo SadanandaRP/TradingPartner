@@ -340,6 +340,18 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
             "socket_observed_constituent_count": len(socket_observed),
             "history_constituent_count": len(history_seeded),
             "all_constituents_socket_observed": all_socket_observed,
+            "constituent_diagnostics": [
+                {
+                    "timestamp": int(row.get("timestamp", 0)),
+                    "source": row.get("source"),
+                    "ticks": int(row.get("ticks") or 0),
+                    "volume_baseline_valid": row.get("volume_baseline_valid") is True,
+                    "volume_integrity_invalidated": row.get("volume_integrity_invalidated") is True,
+                    "volume_source": row.get("volume_source"),
+                    "timestamp_source": row.get("timestamp_source"),
+                }
+                for row in ordered
+            ],
         }
     previous = None
     for stamp in sorted(result):
@@ -1214,6 +1226,8 @@ def snapshot():
                     ),
                     "latest_volume_source": latest.get("volume_source") if latest else None,
                     "latest_timestamp_source": latest.get("timestamp_source") if latest else None,
+                    "latest_completed_constituents": list(latest.get("constituent_diagnostics") or []) if latest else [],
+                    "latest_observed_constituents": list(latest_observed.get("constituent_diagnostics") or []) if latest_observed else [],
                     "history_bootstrap": {
                         "completed_candles": len(history_completed),
                         "latest_completed_timestamp": history_latest["timestamp"] if history_latest else None,
