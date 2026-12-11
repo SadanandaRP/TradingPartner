@@ -273,7 +273,8 @@ def test_equity_local_history_overlay_keeps_only_provider_opening_prefix(monkeyp
     provider = [row(9, 15, 100), row(9, 20, 101), row(9, 25, 102),
                 row(10, 0, 103), row(10, 5, 104)]
     local = [dict(row(9, 30, 105), complete=True, ticks=1,
-                  volume_baseline_valid=True)]
+                  volume_baseline_valid=True,
+                  all_constituents_socket_observed=True)]
     monkeypatch.setattr(history, "fetch_history", lambda *a, **k: provider)
     monkeypatch.setattr(socket, "snapshot", lambda: {
         "connected": True, "recovery_required": False, "reconnect_gap_detected": False,
