@@ -1748,3 +1748,37 @@ def test_live_trade_replaces_history_seeded_minute_before_volume_validation(monk
     assert live["volume"] == 10
     assert live["volume_baseline_valid"] is True
     assert live["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
+
+
+
+def test_queue_diagnostics_expose_per_shard_backlog_and_health():
+    state = stream.snapshot()
+    diagnostics = state["message_queue_diagnostics"]
+    assert diagnostics["capacity"] == stream._MESSAGE_QUEUE_MAXSIZE
+    assert len(diagnostics["shards"]) == stream._MESSAGE_QUEUE_WORKERS
+    assert all("max_pending" in shard and "max_queue_age_ms" in shard
+               for shard in diagnostics["shards"].values())
+    assert diagnostics["health"] in {"HEALTHY", "DEGRADED", "BLOCKED"}
+
+
+def test_queue_overflow_latches_and_subsequent_messages_are_counted(monkeypatch):
+    import queue
+
+    target = queue.Queue(maxsize=1)
+    target.put_nowait((time.perf_counter(), {"type": "sf"}))
+    monkeypatch.setattr(stream, "_ensure_pipeline_workers", lambda: None)
+    monkeypatch.setattr(stream, "_message_queue_for_symbol", lambda symbol: target)
+    monkeypatch.setattr(stream, "_stopping", __import__("threading").Event())
+    monkeypatch.setattr(stream, "_pipeline_stop", __import__("threading").Event())
+    with stream._LOCK:
+        stream._queue_diagnostics.update(
+            overflow_count=0, dropped_after_overflow=0,
+            overflow_latched=False,
+        )
+        for shard in stream._queue_shard_diagnostics.values():
+            shard["overflow_count"] = 0
+    stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ"})
+    assert stream.snapshot()["message_queue_diagnostics"]["overflow_latched"] is True
+    assert stream.snapshot()["message_queue_diagnostics"]["overflow_count"] == 1
+    stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ"})
+    assert stream.snapshot()["message_queue_diagnostics"]["dropped_after_overflow"] == 1
