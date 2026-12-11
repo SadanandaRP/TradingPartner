@@ -1267,6 +1267,33 @@ def test_strategy_15m_snapshot_does_not_bypass_reconnect_gap(monkeypatch):
     assert stream.strategy_15m_snapshot("NSE:RELIANCE-EQ", [], now=now) == []
 
 
+def test_strategy_15m_snapshot_rejects_history_mixed_index_bar(monkeypatch):
+    now = datetime(2026, 12, 8, 12, 20, tzinfo=IST)
+    row = {
+        "timestamp": int(now.replace(hour=12, minute=0).timestamp()),
+        "open": 100, "high": 102, "low": 99, "close": 101,
+        "volume": 0, "complete": True, "volume_baseline_valid": False,
+        "volume_integrity_invalidated": False, "ticks": 15,
+        "all_constituents_socket_observed": False,
+    }
+    monkeypatch.setattr(stream, "snapshot", lambda: {
+        "connected": True, "recovery_required": False,
+        "reconnect_gap_detected": False,
+    })
+    monkeypatch.setattr(stream, "candle_snapshot", lambda *a, **k: [dict(row)])
+    assert stream.strategy_15m_snapshot(
+        "NSE:NIFTY50-INDEX", [], now=now
+    ) == []
+
+    row["all_constituents_socket_observed"] = True
+    monkeypatch.setattr(stream, "candle_snapshot", lambda *a, **k: [dict(row)])
+    accepted = stream.strategy_15m_snapshot(
+        "NSE:NIFTY50-INDEX", [], now=now
+    )
+    assert len(accepted) == 1
+    assert accepted[0]["timestamp"] == row["timestamp"]
+
+
 def test_startup_candle_reset_discards_stored_generation_from_active_memory():
     symbol = "NSE:RELIANCE-EQ"
     with stream._LOCK:
