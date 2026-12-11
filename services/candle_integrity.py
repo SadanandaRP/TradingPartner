@@ -81,7 +81,7 @@ def classify_candle(row, timeframe_minutes, *, now_epoch, is_index=False,
                 exact_constituents = exact_constituents and actual == exact
         except (KeyError, TypeError, ValueError, OverflowError):
             exact_constituents = False
-    clock_complete = stamp is not None and stamp + interval <= float(now_epoch)
+    clock_complete = stamp is not None and aligned and stamp + interval <= float(now_epoch)
     if timeframe_minutes == 1:
         coverage_complete = clock_complete and count >= 1
     else:
@@ -99,16 +99,22 @@ def classify_candle(row, timeframe_minutes, *, now_epoch, is_index=False,
         ticks, socket_count, history_count = 0, 0, 0
     if timeframe_minutes == 1:
         socket_observed = source == "FYERS_SOCKET_1M" and ticks > 0
+        socket_partial = socket_observed
         history_count = 1 if source == "FYERS_HISTORY_BOOTSTRAP_1M" else 0
     else:
         socket_observed = (
             row.get("all_constituents_socket_observed") is True
             or (isinstance(socket_count, int) and socket_count == expected)
         )
+        socket_partial = isinstance(socket_count, int) and socket_count > 0
     if row.get("no_trade_confirmed") is True:
         provenance = "NO_TRADE_CONFIRMED"
     elif socket_observed:
         provenance = "OBSERVED"
+    elif socket_partial and history_count > 0:
+        provenance = "MIXED_OR_UNVERIFIED"
+    elif socket_partial:
+        provenance = "MIXED_OR_UNVERIFIED"
     elif history_count > 0 or source.startswith("FYERS_HISTORY"):
         provenance = "HISTORICAL_RECOVERED"
     elif source == "LOCAL_1M_AGGREGATION":
@@ -120,6 +126,9 @@ def classify_candle(row, timeframe_minutes, *, now_epoch, is_index=False,
     invalidated = row.get("volume_integrity_invalidated") is True
     if is_index or row.get("volume_source") == "NOT_APPLICABLE_INDEX_NO_VOLUME":
         volume_quality = "NOT_APPLICABLE"
+    elif volume is None or volume < 0:
+        volume_quality = "UNKNOWN"
+        reasons.append("VOLUME_VALUE_INVALID")
     elif invalidated:
         volume_quality = "UNKNOWN"
         reasons.append("VOLUME_INTEGRITY_INVALIDATED")
@@ -146,7 +155,7 @@ def classify_candle(row, timeframe_minutes, *, now_epoch, is_index=False,
             freshness = "FRESH"
 
     price_only_usable = (
-        price_quality == "VALID" and coverage_status == "COMPLETE"
+        price_quality == "VALID" and aligned and coverage_status == "COMPLETE"
         and freshness == "FRESH" and provenance in ("OBSERVED", "HISTORICAL_RECOVERED")
     )
     strategy_eligible = (

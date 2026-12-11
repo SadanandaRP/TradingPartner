@@ -65,3 +65,25 @@ def test_absence_does_not_prove_no_trade_or_feed_loss():
 
 def test_recovery_candidates_are_provider_confirmed_and_idempotent():
     assert confirmed_recovery_candidates([60, 120, 180, 240], [60, 180], [240]) == [120]
+
+
+def test_misaligned_timestamp_cannot_be_price_only_usable():
+    result = classify_candle(_bar(timestamp=601), 1, now_epoch=662)
+    assert result["price_quality"] == "VALID"
+    assert result["coverage_status"] == "UNKNOWN"
+    assert result["price_only_usable"] is False
+
+
+def test_mixed_socket_and_history_constituents_are_not_mislabeled_as_observed():
+    row = _bar(
+        timestamp=600, source="LOCAL_1M_AGGREGATION", complete=True,
+        expected_constituent_count=5, constituent_count=5,
+        socket_observed_constituent_count=3, history_constituent_count=2,
+        all_constituents_socket_observed=False,
+        constituent_diagnostics=[
+            {"timestamp": stamp} for stamp in (600, 660, 720, 780, 840)
+        ],
+    )
+    result = classify_candle(row, 5, now_epoch=901, max_age_seconds=360)
+    assert result["source_provenance"] == "MIXED_OR_UNVERIFIED"
+    assert result["strategy_eligible"] is False
