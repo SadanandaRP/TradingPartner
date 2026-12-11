@@ -505,6 +505,25 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   "local_15m_completed_symbols": int(socket_state.get("local_15m_completed_symbols") or 0),
   "candle_diagnostics": dict(socket_state.get("candle_diagnostics") or {}),
   "symbols": rows,
+  "candle_construction_progress": {
+   "mode": "SEQUENTIAL",
+   "active_symbol": (socket_state.get("candle_build_progress") or {}).get("active_symbol"),
+   "last_symbol": (socket_state.get("candle_build_progress") or {}).get("last_symbol"),
+   "stage": (socket_state.get("candle_build_progress") or {}).get("stage", "IDLE"),
+   "total_symbols": len(required_trade_symbols),
+   "completed_symbols": {
+    "1m": int(socket_state.get("local_1m_completed_symbols") or 0),
+    "5m": int(socket_state.get("local_5m_completed_symbols") or 0),
+    "15m": int(socket_state.get("local_15m_completed_symbols") or 0),
+   },
+   "percentages": {
+    "1m": round(100 * int(socket_state.get("local_1m_completed_symbols") or 0) / max(1, len(required_trade_symbols)), 1),
+    "5m": round(100 * int(socket_state.get("local_5m_completed_symbols") or 0) / max(1, len(required_trade_symbols)), 1),
+    "15m": round(100 * int(socket_state.get("local_15m_completed_symbols") or 0) / max(1, len(required_trade_symbols)), 1),
+   },
+   "worker_count": 1,
+   "description": "Coverage progress counts symbols with at least one completed locally constructed candle. Missing candles are not synthesized.",
+  },
   "candle_missing_symbols": {
    "1m": list(scanner_audit.get("symbols_missing_1m") or []),
    "5m": list(scanner_audit.get("symbols_missing_live_5m") or scanner_audit.get("symbols_missing_5m") or []),
