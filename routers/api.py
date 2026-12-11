@@ -531,6 +531,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    "stage": (socket_state.get("candle_build_progress") or {}).get("stage", "IDLE"),
    "initial_pass_complete": initial_candle_pass_complete,
    "initial_pass_symbols_checked": int(candle_build_progress.get("initial_pass_symbols_checked") or 0),
+   "timeframe_symbols_checked": dict(candle_build_progress.get("timeframe_symbols_checked") or {"1m": 0, "5m": 0, "15m": 0}),
    "initial_pass_started_at": candle_build_progress.get("initial_pass_started_at"),
    "initial_pass_completed_at": candle_build_progress.get("initial_pass_completed_at"),
    "total_symbols": len(required_trade_symbols),
@@ -546,7 +547,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     for timeframe in ("1m", "5m", "15m")
    },
    "worker_count": 1,
-   "description": "Coverage progress counts symbols with at least one completed locally constructed candle. Missing candles are not synthesized.",
+   "description": "Initial construction visits every symbol in three separate passes: all 1m, then all 5m from 1m, then all 15m from 5m. Coverage counts actual completed local candles; missing candles are not synthesized.",
   },
   "candle_missing_symbols": {
    "1m": list(scanner_audit.get("symbols_missing_1m") or []) if initial_candle_pass_complete else [],

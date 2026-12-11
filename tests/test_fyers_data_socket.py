@@ -1376,9 +1376,7 @@ def test_repeated_same_trade_update_does_not_invalidate_verified_volume_baseline
     assert derived["constituent_count"] == 1
 
 
-def test_parallel_5m_and_15m_aggregate_exact_validated_1m_constituents(monkeypatch):
-    import threading
-
+def test_5m_then_15m_aggregate_exact_validated_1m_constituents(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
     base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
     now = base + 901
@@ -1391,13 +1389,9 @@ def test_parallel_5m_and_15m_aggregate_exact_validated_1m_constituents(monkeypat
         stream._candles[(symbol, 1)] = {
             base + offset * 60: {
                 "timestamp": base + offset * 60,
-                "open": 100 + offset,
-                "high": 102 + offset,
-                "low": 99 + offset,
-                "close": 101 + offset,
-                "volume": 10,
-                "ticks": 1,
-                "complete": True,
+                "open": 100 + offset, "high": 102 + offset,
+                "low": 99 + offset, "close": 101 + offset,
+                "volume": 10, "ticks": 1, "complete": True,
                 "volume_baseline_valid": True,
                 "volume_integrity_invalidated": False,
                 "source": "FYERS_SOCKET_1M",
@@ -1406,21 +1400,26 @@ def test_parallel_5m_and_15m_aggregate_exact_validated_1m_constituents(monkeypat
             for offset in range(15)
         }
 
-    barrier = threading.Barrier(2)
-    original = stream._aggregate_minute_rows
-    started = []
+    build_order = []
+    original_5m = stream._aggregate_minute_rows
+    original_15m = stream._aggregate_five_minute_rows
 
-    def concurrent_aggregate(symbol_arg, minutes, rows, now_epoch):
-        started.append(minutes)
-        barrier.wait(timeout=2)
-        return original(symbol_arg, minutes, rows, now_epoch)
+    def build_5m(symbol_arg, minutes, rows, now_epoch):
+        build_order.append(("5m", symbol_arg))
+        return original_5m(symbol_arg, minutes, rows, now_epoch)
 
-    monkeypatch.setattr(stream, "_aggregate_minute_rows", concurrent_aggregate)
+    def build_15m(symbol_arg, rows, now_epoch):
+        build_order.append(("15m", symbol_arg))
+        assert (symbol_arg, 5) in stream._candles
+        return original_15m(symbol_arg, rows, now_epoch)
+
+    monkeypatch.setattr(stream, "_aggregate_minute_rows", build_5m)
+    monkeypatch.setattr(stream, "_aggregate_five_minute_rows", build_15m)
     stream._rebuild_derived_candles(symbol)
 
     five = stream.candle_snapshot(symbol, 5, completed_only=False)
     fifteen = stream.candle_snapshot(symbol, 15, completed_only=False)
-    assert sorted(started) == [5, 15]
+    assert build_order == [("5m", symbol), ("15m", symbol)]
     assert len(five) == 3
     assert [row["volume"] for row in five] == [50, 50, 50]
     assert all(row["complete"] is True for row in five)
@@ -1436,6 +1435,48 @@ def test_parallel_5m_and_15m_aggregate_exact_validated_1m_constituents(monkeypat
     assert fifteen[0]["low"] == 99
     assert fifteen[0]["complete"] is True
     assert fifteen[0]["volume_baseline_valid"] is True
+
+
+def test_initial_candle_build_finishes_timeframes_in_separate_universe_passes(monkeypatch):
+    import threading
+
+    symbols = ("NSE:AAA-EQ", "NSE:BBB-EQ", "NSE:CCC-EQ")
+    monkeypatch.setattr(stream, "WATCHLIST", {symbol: symbol for symbol in symbols})
+    monkeypatch.setattr(stream, "_SYMBOLS", symbols)
+    monkeypatch.setattr(stream, "_pipeline_stop", threading.Event())
+    monkeypatch.setattr(stream, "_stopping", threading.Event())
+    monkeypatch.setattr(stream, "_CANDLE_BUILD_STATE", {
+        "active_symbol": None, "last_symbol": None, "stage": "IDLE",
+        "started_at": None, "completed_at": None,
+        "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
+        "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
+        "initial_pass_started_at": None, "initial_pass_completed_at": None,
+    })
+    monkeypatch.setattr(stream, "_last_finalized_minute_boundary", {})
+    calls = []
+
+    def build_5m(symbol):
+        assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["1m"] == len(symbols)
+        assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["15m"] == 0
+        calls.append(("5m", symbol))
+
+    def build_15m(symbol):
+        assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] == len(symbols)
+        calls.append(("15m", symbol))
+
+    monkeypatch.setattr(stream, "_rebuild_5m_candles_unlocked", build_5m)
+    monkeypatch.setattr(stream, "_rebuild_15m_candles_unlocked", build_15m)
+    stream._finalize_due_candles()
+
+    assert calls == (
+        [("5m", symbol) for symbol in symbols]
+        + [("15m", symbol) for symbol in symbols]
+    )
+    assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"] == {
+        "1m": 3, "5m": 3, "15m": 3,
+    }
+    assert stream._CANDLE_BUILD_STATE["initial_pass_complete"] is True
+    assert stream._CANDLE_BUILD_STATE["stage"] == "INITIAL_PASS_COMPLETE"
 
 
 def test_missing_1m_constituent_keeps_5m_and_15m_aggregates_incomplete(monkeypatch):

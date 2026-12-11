@@ -30,6 +30,7 @@ _CANDLE_BUILD_STATE = {
     "active_symbol": None, "last_symbol": None, "stage": "IDLE",
     "started_at": None, "completed_at": None,
     "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
+    "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
     "initial_pass_started_at": None, "initial_pass_completed_at": None,
 }
 # Serialize start/stop transitions; the data lock remains dedicated to snapshots.
@@ -175,7 +176,7 @@ def _message_queue_for_symbol(symbol):
 
 
 def _finalize_due_candles():
-    """Run one initial stock-by-stock construction pass, then finalize due bars."""
+    """Build the initial universe in three complete passes: 1m, then 5m, then 15m."""
     if _stopping.is_set() or _pipeline_stop.is_set():
         return
     now_epoch = time.time()
@@ -183,7 +184,7 @@ def _finalize_due_candles():
         initial_pass = not bool(_CANDLE_BUILD_STATE.get("initial_pass_complete"))
         if initial_pass and _CANDLE_BUILD_STATE.get("initial_pass_started_at") is None:
             _CANDLE_BUILD_STATE["initial_pass_started_at"] = now_epoch
-            _CANDLE_BUILD_STATE["stage"] = "INITIAL_STOCK_PASS"
+            _CANDLE_BUILD_STATE["stage"] = "BUILDING_1M"
         due_by_symbol = {}
         for symbol in _SYMBOLS:
             minute_rows = _candles.get((symbol, 1), {})
@@ -193,45 +194,87 @@ def _finalize_due_candles():
                 initial_pass or latest_completed > _last_finalized_minute_boundary.get(symbol, 0)
             ):
                 due_by_symbol[symbol] = latest_completed
-        # The initial stock pass covers the configured equity universe;
-        # index instruments remain in normal live finalization/audit coverage.
-        ordered_symbols = list(WATCHLIST.values()) if initial_pass else [
-            symbol for symbol in _SYMBOLS if symbol in due_by_symbol
-        ]
-    for index, symbol in enumerate(ordered_symbols, start=1):
-        if _pipeline_stop.is_set():
-            return
-        boundary_stamp = due_by_symbol.get(symbol)
-        if initial_pass:
-            with _LOCK:
-                _CANDLE_BUILD_STATE.update(
-                    active_symbol=symbol, stage="INITIAL_STOCK_PASS",
-                    initial_pass_symbols_checked=index - 1,
-                )
-        try:
-            if boundary_stamp is not None:
-                _rebuild_derived_candles(symbol)
-                with _LOCK:
-                    _last_finalized_minute_boundary[symbol] = max(
-                        boundary_stamp, _last_finalized_minute_boundary.get(symbol, 0)
-                    )
-            if initial_pass:
+
+    if initial_pass:
+        symbols = list(WATCHLIST.values())
+        with _LOCK:
+            _CANDLE_BUILD_STATE["timeframe_symbols_checked"] = {
+                "1m": 0, "5m": 0, "15m": 0,
+            }
+            _CANDLE_BUILD_STATE["stage"] = "BUILDING_1M"
+
+        # PASS 1: visit every symbol's canonical 1m source before higher frames.
+        for index, symbol in enumerate(symbols, start=1):
+            if _pipeline_stop.is_set():
+                return
+            with _CANDLE_BUILD_LOCK:
                 with _LOCK:
                     _CANDLE_BUILD_STATE.update(
+                        active_symbol=symbol, stage="BUILDING_1M",
+                        initial_pass_symbols_checked=index - 1,
+                    )
+                    boundary = due_by_symbol.get(symbol)
+                    if boundary is not None:
+                        _last_finalized_minute_boundary[symbol] = max(
+                            boundary, _last_finalized_minute_boundary.get(symbol, 0)
+                        )
+                    _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["1m"] = index
+                    _CANDLE_BUILD_STATE.update(
                         active_symbol=None, last_symbol=symbol,
-                        stage="INITIAL_STOCK_PASS",
                         initial_pass_symbols_checked=index,
                     )
-        except Exception:
-            _logger.exception("Candle boundary finalization failed for %s.", symbol)
-    if initial_pass:
+
+        # PASS 2: only after all 1m symbols are visited, build all 5m frames.
+        for index, symbol in enumerate(symbols, start=1):
+            if _pipeline_stop.is_set():
+                return
+            with _CANDLE_BUILD_LOCK:
+                with _LOCK:
+                    _CANDLE_BUILD_STATE.update(active_symbol=symbol, stage="BUILDING_5M")
+                try:
+                    _rebuild_5m_candles_unlocked(symbol)
+                except Exception:
+                    _logger.exception("5m candle construction failed for %s.", symbol)
+                with _LOCK:
+                    _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] = index
+                    _CANDLE_BUILD_STATE.update(active_symbol=None, last_symbol=symbol)
+
+        # PASS 3: only after all 5m symbols are visited, build 15m from 5m rows.
+        for index, symbol in enumerate(symbols, start=1):
+            if _pipeline_stop.is_set():
+                return
+            with _CANDLE_BUILD_LOCK:
+                with _LOCK:
+                    _CANDLE_BUILD_STATE.update(active_symbol=symbol, stage="BUILDING_15M")
+                try:
+                    _rebuild_15m_candles_unlocked(symbol)
+                except Exception:
+                    _logger.exception("15m candle construction failed for %s.", symbol)
+                with _LOCK:
+                    _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["15m"] = index
+                    _CANDLE_BUILD_STATE.update(active_symbol=None, last_symbol=symbol)
+
         with _LOCK:
             _CANDLE_BUILD_STATE.update(
                 active_symbol=None, stage="INITIAL_PASS_COMPLETE",
-                initial_pass_symbols_checked=len(WATCHLIST),
+                initial_pass_symbols_checked=len(symbols),
                 initial_pass_complete=True,
                 initial_pass_completed_at=time.time(),
             )
+        return
+
+    # Ongoing updates retain the same per-symbol dependency: 1m -> 5m -> 15m.
+    for symbol, boundary_stamp in due_by_symbol.items():
+        if _pipeline_stop.is_set():
+            return
+        try:
+            _rebuild_derived_candles(symbol)
+            with _LOCK:
+                _last_finalized_minute_boundary[symbol] = max(
+                    boundary_stamp, _last_finalized_minute_boundary.get(symbol, 0)
+                )
+        except Exception:
+            _logger.exception("Candle boundary finalization failed for %s.", symbol)
 
 
 def _ensure_pipeline_workers():
@@ -525,8 +568,21 @@ def _aggregate_five_minute_rows(symbol: str, rows, now_epoch: float) -> dict[int
     return result
 
 
-def _rebuild_derived_candles_unlocked(symbol: str) -> None:
-    """Build completed timeframes in strict dependency order: 1m -> 5m -> 15m."""
+def _store_derived_rows(symbol: str, minutes: int, rows: dict[int, dict]) -> None:
+    with _LOCK:
+        key = (symbol, minutes)
+        previous = _candles.get(key, {})
+        _candle_trace["bars_created"] += sum(
+            1 for stamp in rows if stamp not in previous
+        )
+        if len(rows) > 1000:
+            keep = sorted(rows)[-1000:]
+            rows = {stamp: rows[stamp] for stamp in keep}
+        _candles[key] = rows
+
+
+def _rebuild_5m_candles_unlocked(symbol: str) -> None:
+    """Build 5m candles from this symbol's canonical observed 1m rows."""
     symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
     if symbol_lock is None:
         return
@@ -537,29 +593,31 @@ def _rebuild_derived_candles_unlocked(symbol: str) -> None:
             ]
         if not source_rows:
             return
-        now_epoch = time.time()
-        # Strict dependency chain: 1m source -> completed 5m -> 15m.
-        # The 15m builder consumes only the just-built 5m output; it never
-        # independently aggregates the 1m source.
-        rebuilt = {}
+        rows = _aggregate_minute_rows(symbol, 5, source_rows, time.time())
+        _store_derived_rows(symbol, 5, rows)
+
+
+def _rebuild_15m_candles_unlocked(symbol: str) -> None:
+    """Build 15m candles only from this symbol's already-built 5m rows."""
+    symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
+    if symbol_lock is None:
+        return
+    with symbol_lock:
         with _LOCK:
-            _CANDLE_BUILD_STATE["stage"] = "BUILDING_5M"
-        rebuilt[5] = _aggregate_minute_rows(symbol, 5, source_rows, now_epoch)
-        with _LOCK:
-            _CANDLE_BUILD_STATE["stage"] = "BUILDING_15M"
-        rebuilt[15] = _aggregate_five_minute_rows(symbol, rebuilt[5], now_epoch)
-        with _LOCK:
-            for minutes in (5, 15):
-                rows = rebuilt[minutes]
-                key = (symbol, minutes)
-                previous = _candles.get(key, {})
-                _candle_trace["bars_created"] += sum(
-                    1 for stamp in rows if stamp not in previous
-                )
-                if len(rows) > 1000:
-                    keep = sorted(rows)[-1000:]
-                    rows = {stamp: rows[stamp] for stamp in keep}
-                _candles[key] = rows
+            five_minute_rows = {
+                stamp: dict(row)
+                for stamp, row in _candles.get((symbol, 5), {}).items()
+            }
+        if not five_minute_rows:
+            return
+        rows = _aggregate_five_minute_rows(symbol, five_minute_rows, time.time())
+        _store_derived_rows(symbol, 15, rows)
+
+
+def _rebuild_derived_candles_unlocked(symbol: str) -> None:
+    """Build one symbol's derived frames in dependency order: 1m -> 5m -> 15m."""
+    _rebuild_5m_candles_unlocked(symbol)
+    _rebuild_15m_candles_unlocked(symbol)
 
 
 def _rebuild_derived_candles(symbol: str) -> None:
@@ -589,7 +647,7 @@ def _update_candles_locked(
     symbol: str, price: float, volume_total: int, stamp: int,
     last_qty: int = 0, *, timestamp_source: str = "EXCHANGE_LAST_TRADE_TIME",
 ):
-    """Build the canonical 1m candle, then derive 5m followed by 15m."""
+    """Build or update only the canonical observed 1m source candle."""
     local = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST)
     if local.weekday() >= 5:
         _trace_candle(symbol, "rejected", "NON_TRADING_DAY", stamp=stamp)
