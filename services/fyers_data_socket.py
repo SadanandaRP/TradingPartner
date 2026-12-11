@@ -579,10 +579,10 @@ def _aggregate_five_minute_rows(symbol: str, rows, now_epoch: float) -> dict[int
 
 
 def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None) -> dict:
-    """Explain why the latest closed 5m/15m bucket is or is not available.
+    """Report completed, missing, and still-forming source intervals.
 
-    Diagnostics inspect canonical local source rows only. They never create,
-    repair, or fill missing candles.
+    The current source interval is never reported as missing before it closes.
+    Diagnostics are read-only and never synthesize or repair candle rows.
     """
     if minutes not in (5, 15):
         raise ValueError("Derived candle diagnostics support only 5m and 15m.")
@@ -601,52 +601,74 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None) -> 
 
     source_name = f"{source_minutes}m"
     missing_reason = f"MISSING_{source_minutes}M_INTERVALS"
+    expected_count = minutes // source_minutes
     if not raw_source:
         return {
             "status": "BLOCKED", "reason": f"NO_{source_minutes}M_SOURCE_CANDLES",
-            "source_timeframe": source_name, "expected_source_count": minutes // source_minutes,
-            "observed_source_count": 0, "missing_source_timestamps": [],
-            "bucket_timestamp": None,
-        }
-
-    eligible = []
-    for row in raw_source:
-        try:
-            stamp = int(row["timestamp"])
-            if stamp % source_interval or stamp + source_interval > now:
-                continue
-            if source_minutes == 5 and row.get("complete") is not True:
-                continue
-            eligible.append(row)
-        except (KeyError, TypeError, ValueError, OverflowError):
-            continue
-    if not eligible:
-        return {
-            "status": "WAITING", "reason": f"WAITING_FOR_COMPLETED_{source_minutes}M_SOURCE",
-            "source_timeframe": source_name, "expected_source_count": minutes // source_minutes,
-            "observed_source_count": 0, "missing_source_timestamps": [],
+            "source_timeframe": source_name, "expected_source_count": expected_count,
+            "observed_source_count": 0, "completed_source_count": 0,
+            "forming_source_timestamps": [], "pending_source_timestamps": [],
+            "missing_source_timestamps": [], "consecutive_completed_source_count": 0,
             "bucket_timestamp": None,
         }
 
     grouped = {}
-    for row in eligible:
-        stamp = int(row["timestamp"])
-        bucket = stamp - (stamp % target_interval)
-        grouped.setdefault(bucket, {})[stamp] = row
-    closed_buckets = [
-        stamp for stamp in grouped if stamp + target_interval <= now
-    ]
-    bucket = max(closed_buckets) if closed_buckets else max(grouped)
+    for row in raw_source:
+        try:
+            stamp = int(row["timestamp"])
+            if stamp % source_interval:
+                continue
+            bucket = stamp - (stamp % target_interval)
+            grouped.setdefault(bucket, {})[stamp] = row
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    if not grouped:
+        return {
+            "status": "BLOCKED", "reason": f"NO_{source_minutes}M_SOURCE_CANDLES",
+            "source_timeframe": source_name, "expected_source_count": expected_count,
+            "observed_source_count": 0, "completed_source_count": 0,
+            "forming_source_timestamps": [], "pending_source_timestamps": [],
+            "missing_source_timestamps": [], "consecutive_completed_source_count": 0,
+            "bucket_timestamp": None,
+        }
+
+    bucket = max(grouped)
     expected = list(range(bucket, bucket + target_interval, source_interval))
     present = grouped[bucket]
-    missing = [stamp for stamp in expected if stamp not in present]
-    if bucket + target_interval > now:
+    completed = [
+        stamp for stamp in expected
+        if stamp in present
+        and stamp + source_interval <= now
+        and (source_minutes != 5 or present[stamp].get("complete") is True)
+    ]
+    forming = [
+        stamp for stamp in expected
+        if stamp in present and stamp + source_interval > now
+    ]
+    pending = [
+        stamp for stamp in expected
+        if stamp + source_interval > now
+    ]
+    missing = [
+        stamp for stamp in expected
+        if stamp + source_interval <= now and stamp not in completed
+    ]
+
+    consecutive = 0
+    for stamp in expected:
+        if stamp not in completed:
+            break
+        consecutive += 1
+
+    bucket_closed = bucket + target_interval <= now
+    if not bucket_closed:
         status, reason = "WAITING", f"WAITING_FOR_{minutes}M_BUCKET_CLOSE"
     elif missing:
         status, reason = "BLOCKED", missing_reason
     else:
         values_valid = True
-        for row in present.values():
+        for stamp in completed:
+            row = present[stamp]
             try:
                 op, high, low, close = [
                     float(row[field]) for field in ("open", "high", "low", "close")
@@ -671,9 +693,13 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None) -> 
     return {
         "status": status, "reason": reason,
         "source_timeframe": source_name,
-        "expected_source_count": len(expected),
-        "observed_source_count": len(present),
+        "expected_source_count": expected_count,
+        "observed_source_count": len(completed),
+        "completed_source_count": len(completed),
+        "forming_source_timestamps": forming,
+        "pending_source_timestamps": pending,
         "missing_source_timestamps": missing,
+        "consecutive_completed_source_count": consecutive,
         "bucket_timestamp": bucket,
     }
 

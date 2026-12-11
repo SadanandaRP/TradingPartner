@@ -820,10 +820,20 @@ function renderDataFeedQuality(payload){
    const item=symbolRows.find(entry=>entry.symbol===symbol);
    const diagnostic=item&&item.candles&&item.candles[row.tf]&&item.candles[row.tf].construction_diagnostic;
    if(!diagnostic)return symbol;
+   const clock=stamp=>new Date(stamp*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});
    const missing=Array.isArray(diagnostic.missing_source_timestamps)&&diagnostic.missing_source_timestamps.length
-    ?' · missing '+diagnostic.missing_source_timestamps.map(stamp=>new Date(stamp*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})).join(', ')
+    ?' · missing completed '+diagnostic.missing_source_timestamps.map(clock).join(', ')
     :'';
-   return symbol+' ('+String(diagnostic.reason||diagnostic.status||'UNKNOWN')+missing+')';
+   const forming=Array.isArray(diagnostic.forming_source_timestamps)&&diagnostic.forming_source_timestamps.length
+    ?' · forming '+diagnostic.forming_source_timestamps.map(clock).join(', ')
+    :'';
+   const pending=Array.isArray(diagnostic.pending_source_timestamps)&&diagnostic.pending_source_timestamps.length
+    ?' · not closed '+diagnostic.pending_source_timestamps.filter(stamp=>!(diagnostic.forming_source_timestamps||[]).includes(stamp)).map(clock).join(', ')
+    :'';
+   const coverage=Number.isFinite(Number(diagnostic.observed_source_count))
+    ?' · source '+Number(diagnostic.observed_source_count)+'/'+Number(diagnostic.expected_source_count||0)+' completed'
+    :'';
+   return symbol+' ('+String(diagnostic.reason||diagnostic.status||'UNKNOWN')+coverage+missing+forming+pending+')';
   });
   return '<tr><td>'+row.tf+'</td><td>'+row.ready+' / '+expected+'</td><td>'+(details.length?details.join('; '):'None')+'</td></tr>';
  }).join('');

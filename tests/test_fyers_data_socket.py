@@ -1597,6 +1597,58 @@ def test_derived_candle_diagnostic_reports_exact_missing_minute_intervals(monkey
     assert diagnostic["missing_source_timestamps"] == [base + 120]
 
 
+
+def test_open_5m_bucket_separates_missing_completed_minutes_from_forming_minute(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
+    now = base + 241  # 4 minutes into the 5-minute bucket; minute 5 is still forming.
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    with stream._LOCK:
+        stream._candles.pop((symbol, 1), None)
+        stream._candles.pop((symbol, 5), None)
+        stream._candles[(symbol, 1)] = {
+            base + offset * 60: {
+                "timestamp": base + offset * 60,
+                "open": 100, "high": 101, "low": 99, "close": 100,
+                "volume": 10, "ticks": 1, "complete": True,
+                "source": "FYERS_SOCKET_1M",
+            }
+            for offset in (2, 3, 4)
+        }
+    diagnostic = stream._derived_candle_diagnostic(symbol, 5, now_epoch=now)
+    assert diagnostic["status"] == "WAITING"
+    assert diagnostic["reason"] == "WAITING_FOR_5M_BUCKET_CLOSE"
+    assert diagnostic["expected_source_count"] == 5
+    assert diagnostic["observed_source_count"] == 2
+    assert diagnostic["missing_source_timestamps"] == [base, base + 60]
+    assert diagnostic["forming_source_timestamps"] == [base + 240]
+    assert diagnostic["pending_source_timestamps"] == [base + 240]
+    assert diagnostic["consecutive_completed_source_count"] == 0
+
+
+def test_open_5m_bucket_does_not_mark_current_minute_missing(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
+    now = base + 241
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    with stream._LOCK:
+        stream._candles.pop((symbol, 1), None)
+        stream._candles.pop((symbol, 5), None)
+        stream._candles[(symbol, 1)] = {
+            base + offset * 60: {
+                "timestamp": base + offset * 60,
+                "open": 100, "high": 101, "low": 99, "close": 100,
+                "volume": 10, "ticks": 1, "complete": True,
+                "source": "FYERS_SOCKET_1M",
+            }
+            for offset in range(4)
+        }
+    diagnostic = stream._derived_candle_diagnostic(symbol, 5, now_epoch=now)
+    assert diagnostic["observed_source_count"] == 4
+    assert diagnostic["missing_source_timestamps"] == []
+    assert diagnostic["forming_source_timestamps"] == []  # No tick observed in minute 5.
+    assert diagnostic["pending_source_timestamps"] == [base + 240]
+
 def test_derived_candle_diagnostic_marks_built_completed_5m_as_ready(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
     base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
