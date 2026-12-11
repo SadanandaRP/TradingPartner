@@ -88,7 +88,7 @@ def test_history_seeded_15m_record_is_not_live_validated_coverage():
         },
         expected_symbols=["NSE:RELIANCE-EQ"],
         required_15m_symbols=["NSE:RELIANCE-EQ"],
-        now_epoch=1000,
+        now_epoch=datetime(2026, 12, 8, 9, 31, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp(),
     )
     assert result["symbols_with_local_15m_candle_records"] == ["NSE:RELIANCE-EQ"]
     assert result["symbols_with_live_local_15m_candle_records"] == []
