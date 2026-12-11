@@ -773,8 +773,14 @@ function formatAge(value){
 function renderDataFeedQuality(payload){
  state.dataFeedQuality=payload||{};
  const p=payload||{};
- const expected=Number(p.scanner_expected_symbols??p.equity_universe_size??26);
+ const expected=Number(p.scanner_expected_symbols??p.symbols_expected??52);
  const missing=p.candle_missing_symbols||{};
+ const progress=p.candle_construction_progress||{};
+ const counts=progress.completed_symbols||{};
+ const percentages=progress.percentages||{};
+ const total=Number(progress.total_symbols??expected)||expected;
+ const coverageTotal=Number(progress.coverage_total_symbols??expected)||expected;
+ const auditStatus=String(p.candle_missing_symbols_status||'WAITING').replaceAll('_',' ');
  const rows=['1m','5m','15m'].map(tf=>{
   const symbols=Array.isArray(missing[tf])?missing[tf]:[];
   const ready=Math.max(0,expected-symbols.length);
@@ -786,26 +792,25 @@ function renderDataFeedQuality(payload){
  set('datafeed-15m-symbols',rows[2].ready+' / '+expected);
  set('datafeed-scanner-status',String(p.scanner_startup_status||'UNKNOWN').replaceAll('_',' '));
  set('datafeed-reason',p.scanner_startup_reason||p.candle_missing_symbols_note||'Missing candles are informational only.');
- const progress=p.candle_construction_progress||{}, counts=progress.completed_symbols||{}, percentages=progress.percentages||{};
- const total=Number(progress.total_symbols??expected)||expected;
  const checked=Number(progress.initial_pass_symbols_checked||0);
  const phaseCounts=progress.timeframe_symbols_checked||{};
  const passComplete=progress.initial_pass_complete===true;
  const active=progress.active_symbol||null;
  const stage=String(progress.stage||'IDLE');
- const phase=stage==='BUILDING_1M'?'1m':stage==='BUILDING_5M'?'5m':stage==='BUILDING_15M'?'15m':null;
+ const phase=stage.endsWith('_1M')?'1m':stage.endsWith('_5M')?'5m':stage.endsWith('_15M')?'15m':null;
  const phaseChecked=phase?Number(phaseCounts[phase]||0):checked;
  set('candle-build-mode',String(progress.mode||'SEQUENTIAL'));
- set('candle-build-active',active?('BUILDING · '+active):('LAST PROCESSED · '+(progress.last_symbol||'Waiting for socket ticks')));
- set('candle-build-summary',passComplete
-  ?('ALL THREE PASSES COMPLETE · '+total+' symbols checked per timeframe')
-  :(phase?('BUILDING '+phase.toUpperCase()+' · '+phaseChecked+' / '+total+' symbols visited · '+(phase==='1m'?'5m and 15m waiting':phase==='5m'?'15m waiting':'final pass')):('INITIAL PASS · '+checked+' / '+total+' symbols checked · '+stage.replaceAll('_',' '))));
+ set('candle-build-active',active?('BUILDING · '+active):('LAST PROCESSED · '+(progress.last_symbol||'Waiting for completed 1m source')));
+ set('candle-build-audit-status',auditStatus);
+ set('candle-build-summary',phase
+  ?((stage.startsWith('UPDATING_')?'LIVE UPDATE ':'BUILDING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+total+' symbols audited · '+(phase==='1m'?'5m and 15m waiting':phase==='5m'?'15m waiting':'final pass'))
+  :(passComplete?'ALL THREE PASSES COMPLETE · '+total+' symbols processed per timeframe':('INITIAL PASS · '+checked+' / '+total+' symbols processed · '+stage.replaceAll('_',' '))));
  const pct1=Math.max(0,Math.min(100,Number(percentages['1m'])||0));
  const pct5=Math.max(0,Math.min(100,Number(percentages['5m'])||0));
  const pct15=Math.max(0,Math.min(100,Number(percentages['15m'])||0));
- set('candle-build-1m',String(counts['1m']??0)+' / '+total+' · '+pct1.toFixed(1)+'%');
- set('candle-build-5m',String(counts['5m']??0)+' / '+total+' · '+pct5.toFixed(1)+'%');
- set('candle-build-15m',String(counts['15m']??0)+' / '+total+' · '+pct15.toFixed(1)+'%');
+ set('candle-build-1m',String(counts['1m']??0)+' / '+coverageTotal+' · '+pct1.toFixed(1)+'%');
+ set('candle-build-5m',String(counts['5m']??0)+' / '+coverageTotal+' · '+pct5.toFixed(1)+'%');
+ set('candle-build-15m',String(counts['15m']??0)+' / '+coverageTotal+' · '+pct15.toFixed(1)+'%');
  [['candle-build-1m-fill',pct1],['candle-build-5m-fill',pct5],['candle-build-15m-fill',pct15]].forEach(([id,pct])=>{const bar=$(id);if(bar)bar.style.width=pct+'%';});
  set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
  const body=$('datafeed-symbols');

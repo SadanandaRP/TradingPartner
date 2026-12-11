@@ -534,30 +534,37 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    "timeframe_symbols_checked": dict(candle_build_progress.get("timeframe_symbols_checked") or {"1m": 0, "5m": 0, "15m": 0}),
    "initial_pass_started_at": candle_build_progress.get("initial_pass_started_at"),
    "initial_pass_completed_at": candle_build_progress.get("initial_pass_completed_at"),
-   "total_symbols": len(required_trade_symbols),
+   "total_symbols": len(scanner_symbols),
+   "coverage_total_symbols": len(scanner_symbols),
    "completed_symbols": {
-    timeframe: sum(1 for symbol in required_trade_symbols
+    timeframe: sum(1 for symbol in scanner_symbols
                    if int(((symbols.get(symbol) or {}).get("candles") or {}).get(timeframe, {}).get("completed_candles") or 0) > 0)
     for timeframe in ("1m", "5m", "15m")
    },
    "percentages": {
-    timeframe: round(100 * sum(1 for symbol in required_trade_symbols
+    timeframe: round(100 * sum(1 for symbol in scanner_symbols
                    if int(((symbols.get(symbol) or {}).get("candles") or {}).get(timeframe, {}).get("completed_candles") or 0) > 0)
-                   / max(1, len(required_trade_symbols)), 1)
+                   / max(1, len(scanner_symbols)), 1)
     for timeframe in ("1m", "5m", "15m")
    },
    "worker_count": 1,
    "description": "Initial construction visits every symbol in three separate passes: all 1m, then all 5m from 1m, then all 15m from 5m. Coverage counts actual completed local candles; missing candles are not synthesized.",
   },
   "candle_missing_symbols": {
-   "1m": list(scanner_audit.get("symbols_missing_1m") or []) if initial_candle_pass_complete else [],
-   "5m": list(scanner_audit.get("symbols_missing_live_5m") or scanner_audit.get("symbols_missing_5m") or []) if initial_candle_pass_complete else [],
-   "15m": list(scanner_audit.get("symbols_missing_15m") or []) if initial_candle_pass_complete else [],
+   timeframe: [
+    symbol for symbol in scanner_symbols
+    if int((((symbols.get(symbol) or {}).get("candles") or {}).get(timeframe) or {}).get("completed_candles") or 0) <= 0
+   ]
+   for timeframe in ("1m", "5m", "15m")
   },
-  "candle_missing_symbols_status": "COMPLETE" if initial_candle_pass_complete else "WAITING_FOR_INITIAL_CANDLE_PASS",
-  "candle_missing_symbols_note": ("Read-only coverage report. Missing candles never block or pause the automatic scanner."
-   if initial_candle_pass_complete else
-   "Missing-symbol audit runs after the initial sequential candle pass. The automatic scanner is independent and is not paused."),
+  "candle_missing_symbols_status": (
+   "COMPLETE" if initial_candle_pass_complete
+   else "WAITING_FOR_1M_SOURCE" if candle_build_progress.get("stage") == "WAITING_FOR_1M_SOURCE"
+   else "BUILDING"
+  ),
+  "candle_missing_symbols_note": (
+   "Read-only local-candle coverage across all subscribed symbols. Missing candles are never synthesized and never pause the automatic scanner."
+  ),
   "rest_requests_made": 0,
   "entry_authorized": False,
   "live_orders_enabled": False,

@@ -176,106 +176,115 @@ def _message_queue_for_symbol(symbol):
 
 
 def _finalize_due_candles():
-    """Build the initial universe in three complete passes: 1m, then 5m, then 15m."""
+    """Run universe-wide candle passes in strict 1m -> 5m -> 15m order.
+
+    The first audit is deferred until at least one completed 1m bar exists.
+    Thereafter every newly completed 1m boundary triggers a full sequential
+    universe pass. Missing source bars are never synthesized and never block
+    the independent automatic scanner.
+    """
     if _stopping.is_set() or _pipeline_stop.is_set():
         return
+
+    symbols = list(_SYMBOLS)
     now_epoch = time.time()
     with _LOCK:
         initial_pass = not bool(_CANDLE_BUILD_STATE.get("initial_pass_complete"))
-        if initial_pass and _CANDLE_BUILD_STATE.get("initial_pass_started_at") is None:
-            _CANDLE_BUILD_STATE["initial_pass_started_at"] = now_epoch
-            _CANDLE_BUILD_STATE["stage"] = "BUILDING_1M"
         due_by_symbol = {}
-        for symbol in _SYMBOLS:
+        for symbol in symbols:
             minute_rows = _candles.get((symbol, 1), {})
-            completed_stamps = [stamp for stamp in minute_rows if stamp + 60 <= now_epoch]
+            completed_stamps = [
+                int(stamp) for stamp in minute_rows
+                if int(stamp) + 60 <= now_epoch
+            ]
             latest_completed = max(completed_stamps) if completed_stamps else None
             if latest_completed is not None and (
-                initial_pass or latest_completed > _last_finalized_minute_boundary.get(symbol, 0)
+                initial_pass
+                or latest_completed > _last_finalized_minute_boundary.get(symbol, 0)
             ):
                 due_by_symbol[symbol] = latest_completed
 
-    if initial_pass:
-        symbols = list(WATCHLIST.values())
-        with _LOCK:
-            _CANDLE_BUILD_STATE["timeframe_symbols_checked"] = {
-                "1m": 0, "5m": 0, "15m": 0,
-            }
-            _CANDLE_BUILD_STATE["stage"] = "BUILDING_1M"
-
-        # PASS 1: visit every symbol's canonical 1m source before higher frames.
-        for index, symbol in enumerate(symbols, start=1):
-            if _pipeline_stop.is_set():
-                return
-            with _CANDLE_BUILD_LOCK:
-                with _LOCK:
-                    _CANDLE_BUILD_STATE.update(
-                        active_symbol=symbol, stage="BUILDING_1M",
-                        initial_pass_symbols_checked=index - 1,
-                    )
-                    boundary = due_by_symbol.get(symbol)
-                    if boundary is not None:
-                        _last_finalized_minute_boundary[symbol] = max(
-                            boundary, _last_finalized_minute_boundary.get(symbol, 0)
-                        )
-                    _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["1m"] = index
-                    _CANDLE_BUILD_STATE.update(
-                        active_symbol=None, last_symbol=symbol,
-                        initial_pass_symbols_checked=index,
-                    )
-
-        # PASS 2: only after all 1m symbols are visited, build all 5m frames.
-        for index, symbol in enumerate(symbols, start=1):
-            if _pipeline_stop.is_set():
-                return
-            with _CANDLE_BUILD_LOCK:
-                with _LOCK:
-                    _CANDLE_BUILD_STATE.update(active_symbol=symbol, stage="BUILDING_5M")
-                try:
-                    _rebuild_5m_candles_unlocked(symbol)
-                except Exception:
-                    _logger.exception("5m candle construction failed for %s.", symbol)
-                with _LOCK:
-                    _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] = index
-                    _CANDLE_BUILD_STATE.update(active_symbol=None, last_symbol=symbol)
-
-        # PASS 3: only after all 5m symbols are visited, build 15m from 5m rows.
-        for index, symbol in enumerate(symbols, start=1):
-            if _pipeline_stop.is_set():
-                return
-            with _CANDLE_BUILD_LOCK:
-                with _LOCK:
-                    _CANDLE_BUILD_STATE.update(active_symbol=symbol, stage="BUILDING_15M")
-                try:
-                    _rebuild_15m_candles_unlocked(symbol)
-                except Exception:
-                    _logger.exception("15m candle construction failed for %s.", symbol)
-                with _LOCK:
-                    _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["15m"] = index
-                    _CANDLE_BUILD_STATE.update(active_symbol=None, last_symbol=symbol)
-
-        with _LOCK:
-            _CANDLE_BUILD_STATE.update(
-                active_symbol=None, stage="INITIAL_PASS_COMPLETE",
-                initial_pass_symbols_checked=len(symbols),
-                initial_pass_complete=True,
-                initial_pass_completed_at=time.time(),
-            )
-        return
-
-    # Ongoing updates retain the same per-symbol dependency: 1m -> 5m -> 15m.
-    for symbol, boundary_stamp in due_by_symbol.items():
-        if _pipeline_stop.is_set():
+        # Do not mark empty passes complete before the socket has produced
+        # any completed 1m source data. The scanner remains independent.
+        if not due_by_symbol:
+            if initial_pass and _CANDLE_BUILD_STATE.get("initial_pass_started_at") is None:
+                _CANDLE_BUILD_STATE["stage"] = "WAITING_FOR_1M_SOURCE"
             return
-        try:
-            _rebuild_derived_candles(symbol)
-            with _LOCK:
-                _last_finalized_minute_boundary[symbol] = max(
-                    boundary_stamp, _last_finalized_minute_boundary.get(symbol, 0)
-                )
-        except Exception:
-            _logger.exception("Candle boundary finalization failed for %s.", symbol)
 
+        _CANDLE_BUILD_STATE["timeframe_symbols_checked"] = {
+            "1m": 0, "5m": 0, "15m": 0,
+        }
+        if initial_pass and _CANDLE_BUILD_STATE.get("initial_pass_started_at") is None:
+            _CANDLE_BUILD_STATE["initial_pass_started_at"] = now_epoch
+
+    pass_prefix = "BUILDING" if initial_pass else "UPDATING"
+
+    # PASS 1: audit every symbol's canonical completed 1m source.
+    # 1m OHLC is created only from observed socket ticks in _update_candles_locked.
+    for index, symbol in enumerate(symbols, start=1):
+        if _pipeline_stop.is_set() or _stopping.is_set():
+            return
+        with _CANDLE_BUILD_LOCK:
+            with _LOCK:
+                _CANDLE_BUILD_STATE.update(
+                    active_symbol=symbol, stage=f"{pass_prefix}_1M",
+                    initial_pass_symbols_checked=index - 1,
+                )
+                boundary = due_by_symbol.get(symbol)
+                if boundary is not None:
+                    _last_finalized_minute_boundary[symbol] = max(
+                        boundary, _last_finalized_minute_boundary.get(symbol, 0)
+                    )
+                _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["1m"] = index
+                _CANDLE_BUILD_STATE.update(
+                    active_symbol=None, last_symbol=symbol,
+                    initial_pass_symbols_checked=index,
+                )
+
+    # PASS 2: only after the complete 1m universe pass, rebuild every 5m symbol.
+    for index, symbol in enumerate(symbols, start=1):
+        if _pipeline_stop.is_set() or _stopping.is_set():
+            return
+        with _CANDLE_BUILD_LOCK:
+            with _LOCK:
+                _CANDLE_BUILD_STATE.update(
+                    active_symbol=symbol, stage=f"{pass_prefix}_5M"
+                )
+            try:
+                _rebuild_5m_candles_unlocked(symbol)
+            except Exception:
+                _logger.exception("5m candle construction failed for %s.", symbol)
+            with _LOCK:
+                _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] = index
+                _CANDLE_BUILD_STATE.update(active_symbol=None, last_symbol=symbol)
+
+    # PASS 3: only after every 5m symbol is processed, build 15m from 5m rows.
+    for index, symbol in enumerate(symbols, start=1):
+        if _pipeline_stop.is_set() or _stopping.is_set():
+            return
+        with _CANDLE_BUILD_LOCK:
+            with _LOCK:
+                _CANDLE_BUILD_STATE.update(
+                    active_symbol=symbol, stage=f"{pass_prefix}_15M"
+                )
+            try:
+                _rebuild_15m_candles_unlocked(symbol)
+            except Exception:
+                _logger.exception("15m candle construction failed for %s.", symbol)
+            with _LOCK:
+                _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["15m"] = index
+                _CANDLE_BUILD_STATE.update(active_symbol=None, last_symbol=symbol)
+
+    with _LOCK:
+        completed_at = time.time()
+        _CANDLE_BUILD_STATE.update(
+            active_symbol=None,
+            stage="INITIAL_PASS_COMPLETE" if initial_pass else "IDLE",
+            initial_pass_symbols_checked=len(symbols),
+            initial_pass_complete=True,
+            completed_at=completed_at,
+            **({"initial_pass_completed_at": completed_at} if initial_pass else {}),
+        )
 
 def _ensure_pipeline_workers():
     """Start the one FIFO event/candle worker; no parallel candle finalizer."""
@@ -1834,6 +1843,13 @@ def _reset_active_candle_state_locked():
             messages_by_type={}, accepted_ticks=0, rejected_ticks=0,
             rejections_by_reason={}, bars_created=0, last_event_at=None,
             symbols={},
+        )
+        _CANDLE_BUILD_STATE.update(
+            active_symbol=None, last_symbol=None, stage="WAITING_FOR_1M_SOURCE",
+            started_at=None, completed_at=None,
+            initial_pass_complete=False, initial_pass_symbols_checked=0,
+            timeframe_symbols_checked={"1m": 0, "5m": 0, "15m": 0},
+            initial_pass_started_at=None, initial_pass_completed_at=None,
         )
         # Only a fresh feed generation with a cleared candle cache may clear
         # a previous reconnect gap. SDK auto-reconnect never calls this path.

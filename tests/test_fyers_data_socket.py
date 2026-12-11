@@ -1437,10 +1437,10 @@ def test_5m_then_15m_aggregate_exact_validated_1m_constituents(monkeypatch):
     assert fifteen[0]["volume_baseline_valid"] is True
 
 
-def test_initial_candle_build_finishes_timeframes_in_separate_universe_passes(monkeypatch):
+def test_initial_candle_pass_waits_for_completed_1m_source(monkeypatch):
     import threading
 
-    symbols = ("NSE:AAA-EQ", "NSE:BBB-EQ", "NSE:CCC-EQ")
+    symbols = ("NSE:AAA-EQ", "NSE:BBB-EQ")
     monkeypatch.setattr(stream, "WATCHLIST", {symbol: symbol for symbol in symbols})
     monkeypatch.setattr(stream, "_SYMBOLS", symbols)
     monkeypatch.setattr(stream, "_pipeline_stop", threading.Event())
@@ -1452,7 +1452,50 @@ def test_initial_candle_build_finishes_timeframes_in_separate_universe_passes(mo
         "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
         "initial_pass_started_at": None, "initial_pass_completed_at": None,
     })
+    monkeypatch.setattr(stream, "_candles", {})
     monkeypatch.setattr(stream, "_last_finalized_minute_boundary", {})
+    monkeypatch.setattr(stream.time, "time", lambda: 1_800_000_000.0)
+
+    calls = []
+    monkeypatch.setattr(stream, "_rebuild_5m_candles_unlocked",
+                        lambda symbol: calls.append(("5m", symbol)))
+    monkeypatch.setattr(stream, "_rebuild_15m_candles_unlocked",
+                        lambda symbol: calls.append(("15m", symbol)))
+
+    stream._finalize_due_candles()
+
+    assert calls == []
+    assert stream._CANDLE_BUILD_STATE["initial_pass_complete"] is False
+    assert stream._CANDLE_BUILD_STATE["stage"] == "WAITING_FOR_1M_SOURCE"
+
+
+def test_initial_candle_build_finishes_timeframes_in_separate_universe_passes(monkeypatch):
+    import threading
+
+    symbols = ("NSE:AAA-EQ", "NSE:BBB-EQ", "NSE:CCC-EQ")
+    stamp = 1_800_000_000
+    monkeypatch.setattr(stream, "WATCHLIST", {symbol: symbol for symbol in symbols})
+    monkeypatch.setattr(stream, "_SYMBOLS", symbols)
+    monkeypatch.setattr(stream, "_pipeline_stop", threading.Event())
+    monkeypatch.setattr(stream, "_stopping", threading.Event())
+    monkeypatch.setattr(stream, "_CANDLE_BUILD_STATE", {
+        "active_symbol": None, "last_symbol": None, "stage": "IDLE",
+        "started_at": None, "completed_at": None,
+        "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
+        "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
+        "initial_pass_started_at": None, "initial_pass_completed_at": None,
+    })
+    monkeypatch.setattr(stream, "_candles", {
+        (symbols[0], 1): {
+            stamp: {
+                "timestamp": stamp, "open": 100, "high": 101,
+                "low": 99, "close": 100, "volume": 10,
+                "ticks": 1, "source": "FYERS_SOCKET_1M",
+            }
+        }
+    })
+    monkeypatch.setattr(stream, "_last_finalized_minute_boundary", {})
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 61)
     calls = []
 
     def build_5m(symbol):
@@ -1478,6 +1521,53 @@ def test_initial_candle_build_finishes_timeframes_in_separate_universe_passes(mo
     assert stream._CANDLE_BUILD_STATE["initial_pass_complete"] is True
     assert stream._CANDLE_BUILD_STATE["stage"] == "INITIAL_PASS_COMPLETE"
 
+
+def test_every_live_update_uses_universe_wide_timeframe_passes(monkeypatch):
+    import threading
+
+    symbols = ("NSE:AAA-EQ", "NSE:BBB-EQ", "NSE:CCC-EQ")
+    first = 1_800_000_000
+    latest = first + 60
+    monkeypatch.setattr(stream, "WATCHLIST", {symbol: symbol for symbol in symbols})
+    monkeypatch.setattr(stream, "_SYMBOLS", symbols)
+    monkeypatch.setattr(stream, "_pipeline_stop", threading.Event())
+    monkeypatch.setattr(stream, "_stopping", threading.Event())
+    monkeypatch.setattr(stream, "_CANDLE_BUILD_STATE", {
+        "active_symbol": None, "last_symbol": None, "stage": "INITIAL_PASS_COMPLETE",
+        "started_at": None, "completed_at": None,
+        "initial_pass_complete": True, "initial_pass_symbols_checked": 3,
+        "timeframe_symbols_checked": {"1m": 3, "5m": 3, "15m": 3},
+        "initial_pass_started_at": first, "initial_pass_completed_at": first + 10,
+    })
+    monkeypatch.setattr(stream, "_candles", {
+        (symbols[0], 1): {
+            first: {"timestamp": first},
+            latest: {"timestamp": latest},
+        }
+    })
+    monkeypatch.setattr(stream, "_last_finalized_minute_boundary", {symbols[0]: first})
+    monkeypatch.setattr(stream.time, "time", lambda: latest + 61)
+    calls = []
+
+    def build_5m(symbol):
+        assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["1m"] == 3
+        assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["15m"] == 0
+        calls.append(("5m", symbol))
+
+    def build_15m(symbol):
+        assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] == 3
+        calls.append(("15m", symbol))
+
+    monkeypatch.setattr(stream, "_rebuild_5m_candles_unlocked", build_5m)
+    monkeypatch.setattr(stream, "_rebuild_15m_candles_unlocked", build_15m)
+    stream._finalize_due_candles()
+
+    assert calls == (
+        [("5m", symbol) for symbol in symbols]
+        + [("15m", symbol) for symbol in symbols]
+    )
+    assert stream._CANDLE_BUILD_STATE["initial_pass_complete"] is True
+    assert stream._CANDLE_BUILD_STATE["stage"] == "IDLE"
 
 def test_missing_1m_constituent_keeps_5m_and_15m_aggregates_incomplete(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
