@@ -305,6 +305,35 @@ def test_derived_candles_require_exact_socket_observed_minute_constituents():
     assert next(iter(gap_15m.values()))["complete"] is False
 
 
+def test_one_minute_and_derived_candles_report_mixed_timestamp_sources(monkeypatch):
+    symbol = "NSE:NIFTY50-INDEX"
+    start = int(datetime(2026, 12, 11, 9, 15, 10, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: start + 30)
+    with stream._LOCK:
+        for minutes in (1, 5, 15):
+            stream._candles.pop((symbol, minutes), None)
+        stream._last_observation_timestamp.pop(symbol, None)
+
+    stream._update_candles(
+        symbol, 100.0, 0, start, 0,
+        timestamp_source="EXCHANGE_FEED_TIME",
+    )
+    stream._update_candles(
+        symbol, 100.1, 0, start + 10, 0,
+        timestamp_source="SOCKET_RECEIVE_TIME",
+    )
+    one = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
+    assert one["timestamp_source"] == "MIXED_1M_TIMESTAMP_SOURCES"
+    assert one["timestamp_sources"] == [
+        "EXCHANGE_FEED_TIME", "SOCKET_RECEIVE_TIME"
+    ]
+    derived = stream.candle_snapshot(symbol, 5, completed_only=False)[0]
+    assert derived["timestamp_source"] == "MIXED_1M_TIMESTAMP_SOURCES"
+    assert derived["timestamp_sources"] == [
+        "EXCHANGE_FEED_TIME", "SOCKET_RECEIVE_TIME"
+    ]
+
+
 def test_partial_derived_buckets_are_not_counted_as_completed_symbols(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
     stamp = int(datetime(2026, 12, 11, 9, 15, tzinfo=IST).timestamp())
