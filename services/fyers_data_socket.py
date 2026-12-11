@@ -261,8 +261,21 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
             and actual_stamps == expected_stamps
             and bucket + interval <= now_epoch
         )
+        socket_observed = [
+            row for row in ordered
+            if row.get("source") == "FYERS_SOCKET_1M"
+            and isinstance(row.get("ticks"), int)
+            and not isinstance(row.get("ticks"), bool)
+            and row.get("ticks", 0) > 0
+        ]
+        history_seeded = [
+            row for row in ordered
+            if row.get("source") == "FYERS_HISTORY_BOOTSTRAP_1M"
+        ]
+        all_socket_observed = len(socket_observed) == minutes
         baseline_valid = bool(
             not is_index
+            and all_socket_observed
             and len(ordered) == minutes
             and all(row.get("volume_baseline_valid") is True
                     and row.get("volume_integrity_invalidated") is not True
@@ -308,6 +321,9 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
             "source_timeframe": "1m",
             "constituent_count": len(ordered),
             "expected_constituent_count": minutes,
+            "socket_observed_constituent_count": len(socket_observed),
+            "history_constituent_count": len(history_seeded),
+            "all_constituents_socket_observed": all_socket_observed,
         }
     previous = None
     for stamp in sorted(result):
@@ -460,6 +476,12 @@ def _update_candles(
                 "close": price, "volume": 0, "ticks": 0,
                 "complete": False, "contiguous_from_previous": contiguous,
                 "volume_baseline_valid": verified_trade_delta,
+                # A bar may be promoted after later updates only when its
+                # first contribution was anchored by an exact cumulative
+                # delta, or by the same trade already observed by recovery.
+                "volume_anchor_confirmed": bool(
+                    verified_trade_delta or duplicate_trade_observation
+                ),
                 "volume_integrity_invalidated": volume_reset,
                 "volume_source": volume_source,
                 "timestamp_source": timestamp_source,
@@ -481,14 +503,11 @@ def _update_candles(
             # A later observation in the same minute can validate the interval
             # when its cumulative-volume delta covers the reported last trade.
             # Do not promote bars with no initial quantity or any reset latch.
-            provisional_first_trade = bool(
-                bar.get("volume_baseline_valid") is not True
-                and bar.get("volume_source") == "FYERS_LAST_TRADE_QTY_PARTIAL"
-                and int(bar.get("volume") or 0) > 0
+            volume_anchor_confirmed = (
+                bar.get("volume_baseline_valid") is True
+                or bar.get("volume_anchor_confirmed") is True
             )
-            if same_interval_volume_verified and (
-                bar.get("volume_baseline_valid") is True or provisional_first_trade
-            ):
+            if same_interval_volume_verified and volume_anchor_confirmed:
                 bar["volume_baseline_valid"] = True
                 bar["volume_source"] = (
                     "FYERS_LAST_TRADE_QTY_VERIFIED"
@@ -497,11 +516,15 @@ def _update_candles(
                 )
             else:
                 bar["volume_baseline_valid"] = False
-                bar["volume_source"] = (
-                    "FYERS_CUMULATIVE_DELTA_MISMATCH"
-                    if last_qty > 0 and cumulative_delta < last_qty
-                    else "FYERS_CUMULATIVE_DELTA_PARTIAL"
-                )
+                if last_qty > 0 and cumulative_delta < last_qty:
+                    # A quantity mismatch is irreversible for this minute:
+                    # later deltas cannot reconstruct the missing/ambiguous
+                    # volume attribution.
+                    bar["volume_integrity_invalidated"] = True
+                    bar["volume_anchor_confirmed"] = False
+                    bar["volume_source"] = "FYERS_CUMULATIVE_DELTA_MISMATCH"
+                else:
+                    bar["volume_source"] = "FYERS_CUMULATIVE_DELTA_PARTIAL"
         bar["high"] = max(bar["high"], price)
         bar["low"] = min(bar["low"], price)
         bar["close"] = price
@@ -1147,6 +1170,10 @@ def snapshot():
                 if session_open <= int(row.get("timestamp", 0))
                 and int(row.get("timestamp", 0)) + 60 <= now
                 and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(_IST).date() == today
+                and row.get("source") == "FYERS_SOCKET_1M"
+                and isinstance(row.get("ticks"), int)
+                and not isinstance(row.get("ticks"), bool)
+                and row.get("ticks", 0) > 0
             ]
             minute_stamps = sorted({int(row["timestamp"]) for row in minute_rows})
             expected_minutes = (
