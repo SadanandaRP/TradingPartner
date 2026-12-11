@@ -250,30 +250,11 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
  # require a completed 15m candle once the first 15m interval has closed.
  required_15m_symbols = [s for s in scanner_symbols if s != "NSE:INDIAVIX-INDEX"]
  required_trade_symbols = [s for s in scanner_symbols if not s.endswith("-INDEX")]
- candle_build_progress = socket_state.get("candle_build_progress") or {}
- initial_candle_pass_complete = candle_build_progress.get("initial_pass_complete") is True
- # Missing-symbol audit is deferred until the initial sequential stock pass.
- # Scanner readiness continues to be evaluated independently.
- scanner_audit = (audit_socket_feed(
+ scanner_audit = audit_socket_feed(
   socket_state, expected_symbols=scanner_symbols, now_epoch=now,
   required_15m_symbols=required_15m_symbols,
   required_trade_symbols=required_trade_symbols,
- ) if initial_candle_pass_complete else {
-  "status": "PENDING_INITIAL_CANDLE_PASS",
-  "expected_symbols": len(scanner_symbols), "fresh_quotes": 0,
-  "stale_or_missing_quotes": [], "stale_or_missing_last_trades": [],
-  "symbols_missing_1m": [], "symbols_missing_5m": [], "symbols_missing_live_5m": [],
-  "symbols_missing_15m": [], "symbols_missing_5m_reasons": {},
-  "symbols_missing_15m_reasons": {}, "symbols_with_live_local_1m_candle_records": [],
-  "symbols_1m_not_yet_due": [], "required_1m_symbols_count": len(required_trade_symbols),
-  "required_15m_symbols_count": len(required_15m_symbols),
-  "symbols_price_valid_volume_unverified_5m": [],
-  "symbols_price_valid_volume_unverified_15m": [],
-  "symbols_with_local_5m_candle_records": [], "symbols_with_valid_local_5m": [],
-  "symbols_with_local_15m_candle_records": [], "symbols_with_live_local_15m_candle_records": [],
-  "symbols_with_valid_local_15m": [], "symbols_15m_not_yet_due": [],
-  "symbols_using_15m_5m_fallback": [], "per_symbol_candle_diagnostics": [],
- })
+ )
  try:
   from services.fyers_history import session_prefix_diagnostics
   prefix_rows = session_prefix_diagnostics(market_session.get("session_date"))
@@ -529,10 +510,6 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    "active_symbol": (socket_state.get("candle_build_progress") or {}).get("active_symbol"),
    "last_symbol": (socket_state.get("candle_build_progress") or {}).get("last_symbol"),
    "stage": (socket_state.get("candle_build_progress") or {}).get("stage", "IDLE"),
-   "initial_pass_complete": initial_candle_pass_complete,
-   "initial_pass_symbols_checked": int(candle_build_progress.get("initial_pass_symbols_checked") or 0),
-   "initial_pass_started_at": candle_build_progress.get("initial_pass_started_at"),
-   "initial_pass_completed_at": candle_build_progress.get("initial_pass_completed_at"),
    "total_symbols": len(required_trade_symbols),
    "completed_symbols": {
     timeframe: sum(1 for symbol in required_trade_symbols
@@ -549,14 +526,11 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    "description": "Coverage progress counts symbols with at least one completed locally constructed candle. Missing candles are not synthesized.",
   },
   "candle_missing_symbols": {
-   "1m": list(scanner_audit.get("symbols_missing_1m") or []) if initial_candle_pass_complete else [],
-   "5m": list(scanner_audit.get("symbols_missing_live_5m") or scanner_audit.get("symbols_missing_5m") or []) if initial_candle_pass_complete else [],
-   "15m": list(scanner_audit.get("symbols_missing_15m") or []) if initial_candle_pass_complete else [],
+   "1m": list(scanner_audit.get("symbols_missing_1m") or []),
+   "5m": list(scanner_audit.get("symbols_missing_live_5m") or scanner_audit.get("symbols_missing_5m") or []),
+   "15m": list(scanner_audit.get("symbols_missing_15m") or []),
   },
-  "candle_missing_symbols_status": "COMPLETE" if initial_candle_pass_complete else "WAITING_FOR_INITIAL_CANDLE_PASS",
-  "candle_missing_symbols_note": ("Read-only coverage report. Missing candles never block or pause the automatic scanner."
-   if initial_candle_pass_complete else
-   "Missing-symbol audit runs after the initial sequential candle pass. The automatic scanner is independent and is not paused."),
+  "candle_missing_symbols_note": "Read-only coverage report. Missing candles never block or pause the automatic scanner.",
   "rest_requests_made": 0,
   "entry_authorized": False,
   "live_orders_enabled": False,
