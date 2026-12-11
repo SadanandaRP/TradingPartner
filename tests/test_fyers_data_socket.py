@@ -646,7 +646,8 @@ def test_strategy_history_uses_validated_local_session_bars(monkeypatch):
     monkeypatch.setattr(stream, "snapshot", lambda: {"connected": True, "recovery_required": False})
     monkeypatch.setattr(stream, "candle_snapshot", lambda *a, **k: [
         {"timestamp": current, "open": 101, "high": 103, "low": 100, "close": 102,
-         "volume": 250, "ticks": 4, "complete": True, "volume_baseline_valid": True}
+         "volume": 250, "ticks": 4, "complete": True, "volume_baseline_valid": True,
+         "all_constituents_socket_observed": True}
     ])
     rows = history.fetch_strategy_history("RELIANCE", "5", 20, now=now)
     assert [row["timestamp"] for row in rows] == [previous, current]
@@ -1257,6 +1258,7 @@ def test_strategy_15m_snapshot_does_not_bypass_reconnect_gap(monkeypatch):
         "open": 100, "high": 102, "low": 99, "close": 101, "volume": 500,
         "complete": True, "volume_baseline_valid": True,
         "volume_integrity_invalidated": False,
+        "all_constituents_socket_observed": True, "ticks": 15,
     }
     monkeypatch.setattr(stream, "snapshot", lambda: {
         "connected": True, "recovery_required": False, "reconnect_gap_detected": True,
@@ -1552,6 +1554,7 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
         "low": 99.0, "close": 101.0, "volume": 500,
         "complete": True, "volume_baseline_valid": True,
         "volume_integrity_invalidated": False, "ticks": 5,
+        "all_constituents_socket_observed": True,
         "source": "LOCAL_1M_AGGREGATION",
     }
     fifteen = {
@@ -1559,6 +1562,7 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
         "low": 98.0, "close": 102.0, "volume": 1500,
         "complete": True, "volume_baseline_valid": True,
         "volume_integrity_invalidated": False, "ticks": 15,
+        "all_constituents_socket_observed": True,
         "source": "LOCAL_1M_AGGREGATION",
     }
     with stream._LOCK:
