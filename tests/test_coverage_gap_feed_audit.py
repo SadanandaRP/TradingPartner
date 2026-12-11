@@ -19,8 +19,8 @@ def _healthy_row(age=2):
         "last_trade_fresh": True,
         "last_trade_age_seconds": age,
         "candles": {
-            "5m": {"latest_completed_age_seconds": 30, "completed_candles": 3, "latest_volume_baseline_valid": True},
-            "15m": {"latest_completed_age_seconds": 60, "completed_candles": 2},
+            "5m": {"latest_completed_age_seconds": 30, "completed_candles": 3, "latest_volume_baseline_valid": True, "all_constituents_socket_observed": True},
+            "15m": {"latest_completed_age_seconds": 60, "completed_candles": 2, "latest_volume_baseline_valid": True, "all_constituents_socket_observed": True},
         },
     }
 
@@ -30,7 +30,7 @@ def test_socket_audit_healthy_deduplicated_universe_and_vix_exception():
         {"connected": True, "recovery_required": False, "message_queue_diagnostics": _healthy_queue(), "symbol_health": {
             "NSE:ABC-EQ": _healthy_row(), "NSE:INDIAVIX-INDEX": {
                 "quote_fresh": True, "quote_age_seconds": 1,
-                "candles": {"5m": {"latest_completed_age_seconds": 5, "completed_candles": 1}},
+                "candles": {"5m": {"latest_completed_age_seconds": 5, "completed_candles": 1, "all_constituents_socket_observed": True}},
             },
         }},
         expected_symbols=["NSE:ABC-EQ", "NSE:ABC-EQ", "NSE:INDIAVIX-INDEX"],
@@ -132,7 +132,7 @@ def test_socket_audit_requires_15m_after_first_interval_and_reports_not_yet_due(
     from zoneinfo import ZoneInfo
     ist = ZoneInfo("Asia/Kolkata")
     healthy = _healthy_row()
-    healthy["candles"]["15m"] = {"completed_candles": 0}
+    healthy["candles"]["15m"] = {"completed_candles": 0, "all_constituents_socket_observed": True}
     before = datetime(2026, 12, 8, 9, 29, tzinfo=ist).timestamp()
     after = datetime(2026, 12, 8, 9, 31, tzinfo=ist).timestamp()
     early = audit_socket_feed(
