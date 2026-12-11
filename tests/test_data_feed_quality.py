@@ -313,40 +313,30 @@ def test_fresh_check_marks_disconnected_without_attempting_reconnect():
 
 
 
-def test_scanner_startup_status_is_not_ready_when_fresh_check_not_started():
+def test_scanner_startup_is_ready_when_socket_is_connected_even_if_candle_quality_is_degraded():
     result = api._apply_scanner_startup_readiness({
-        "status": "HEALTHY", "live_feed_status": "HEALTHY",
-        "scanner_feed_status": "VALID", "fresh_check_status": "NOT_STARTED",
-        "entry_authorized": False,
-    })
-    assert result["scanner_feed_status"] == "VALID"
-    assert result["scanner_startup_status"] == "WAITING_FOR_FRESH_CHECK"
-    assert "must be VALID" in result["scanner_startup_reason"]
-    assert result["scanner_startup_entry_authorized"] is False
-    assert result["live_orders_enabled"] is False
-
-
-def test_scanner_startup_status_ready_only_after_fresh_and_scanner_checks_pass():
-    result = api._apply_scanner_startup_readiness({
-        "status": "HEALTHY", "live_feed_status": "HEALTHY",
-        "scanner_feed_status": "VALID", "fresh_check_status": "VALID",
+        "transport_connected": True,
+        "live_feed_status": "DEGRADED",
+        "scanner_feed_status": "DEGRADED",
+        "fresh_check_status": "NOT_STARTED",
         "entry_authorized": False,
     })
     assert result["scanner_startup_status"] == "READY"
+    assert "informational only" in result["scanner_startup_reason"]
     assert result["scanner_startup_entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
 
-def test_scanner_startup_status_blocks_degraded_live_or_scanner_feed_even_after_fresh_check():
+def test_scanner_startup_waits_for_disconnected_or_recovering_socket():
     for payload in (
-        {"status": "DEGRADED", "live_feed_status": "DEGRADED", "scanner_feed_status": "VALID"},
-        {"status": "HEALTHY", "live_feed_status": "HEALTHY", "scanner_feed_status": "DEGRADED"},
+        {"transport_connected": False},
+        {"transport_connected": True, "recovery_required": True},
+        {"transport_connected": True, "reconnect_gap_detected": True},
     ):
-        result = api._apply_scanner_startup_readiness({**payload, "fresh_check_status": "VALID"})
-        assert result["scanner_startup_status"] == "WAITING_FOR_DATA_QUALITY"
+        result = api._apply_scanner_startup_readiness(payload)
+        assert result["scanner_startup_status"] == "WAITING_FOR_SOCKET"
         assert result["scanner_startup_entry_authorized"] is False
         assert result["live_orders_enabled"] is False
-
 
 
 def test_automatic_fresh_check_starts_only_after_socket_connect(monkeypatch):

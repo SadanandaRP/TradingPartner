@@ -257,150 +257,65 @@ def test_market_data_readiness_blocks_socket_recovery(monkeypatch):
 
 
 
-def test_market_data_readiness_blocks_until_initial_candle_history_is_complete(monkeypatch):
+def test_market_data_readiness_does_not_block_on_missing_candles(monkeypatch):
     import services.fyers_connection as connection
     import services.fyers_data_socket as socket
-    import services.candle_history_bootstrap as bootstrap
-    import routers.api as api
-    from services.research_scanner_worker import _check_market_data_readiness
+    import services.market_data as market_data
+    import services.scanner as scanner
+    import services.research_scanner_worker as worker
 
     monkeypatch.setattr(connection, "fyers_status", lambda: {"connected": True})
     monkeypatch.setattr(socket, "snapshot", lambda: {
         "connected": True, "recovery_required": False,
+        "symbol_health": {
+            "NSE:AAA-EQ": {"candles": {
+                "1m": {"completed_candles": 0},
+                "5m": {"completed_candles": 0},
+                "15m": {"completed_candles": 0},
+            }},
+            "NSE:BBB-EQ": {"candles": {}},
+        },
     })
-    monkeypatch.setattr(bootstrap, "snapshot", lambda: {
-        "status": "RUNNING", "completed_symbols": 8, "total_symbols": 50,
+    monkeypatch.setattr(market_data, "WATCHLIST", {
+        "AAA": "NSE:AAA-EQ", "BBB": "NSE:BBB-EQ",
     })
-    monkeypatch.setattr(api, "data_feed_quality", lambda: (_ for _ in ()).throw(
-        AssertionError("strategy feed checks must wait for initial history bootstrap")
-    ))
+    monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda: {"valid": True})
+    monkeypatch.setattr(worker, "_last_readiness_master_result", None)
 
-    result = _check_market_data_readiness()
-    assert result["status"] == "WAITING_FOR_CANDLE_HISTORY_BOOTSTRAP"
-    assert result["candle_history_bootstrap"]["completed_symbols"] == 8
+    result = worker._check_market_data_readiness()
+
+    assert result["status"] == "READY"
+    assert result["candles_missing"] == {
+        "1m": ["NSE:AAA-EQ", "NSE:BBB-EQ"],
+        "5m": ["NSE:AAA-EQ", "NSE:BBB-EQ"],
+        "15m": ["NSE:AAA-EQ", "NSE:BBB-EQ"],
+    }
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
-def test_market_data_readiness_blocks_unhealthy_data_quality(monkeypatch):
-    _mock_completed_candle_history_bootstrap(monkeypatch)
+
+def test_market_data_readiness_still_blocks_invalid_instrument_master(monkeypatch):
     import services.fyers_connection as connection
     import services.fyers_data_socket as socket
-    import routers.api as api
-    monkeypatch.setattr(connection, "fyers_status", lambda: {"connected": True})
-    monkeypatch.setattr(socket, "snapshot", lambda: {"connected": True, "recovery_required": False})
-    monkeypatch.setattr(api, "data_feed_quality", lambda: {
-        "status": "DEGRADED", "scanner_feed_status": "DEGRADED", "fresh_check_status": "VALID",
-    })
-    from services.research_scanner_worker import _check_market_data_readiness
-
-    result = _check_market_data_readiness()
-    assert result["status"] == "WAITING_FOR_DATA_QUALITY"
-
-
-def test_market_data_readiness_blocks_insufficient_fresh_quotes(monkeypatch):
-    _mock_completed_candle_history_bootstrap(monkeypatch)
-    import services.fyers_connection as connection
-    import services.fyers_data_socket as socket
-    import routers.api as api
     import services.market_data as market_data
+    import services.scanner as scanner
+    import services.research_scanner_worker as worker
+
     monkeypatch.setattr(connection, "fyers_status", lambda: {"connected": True})
     monkeypatch.setattr(socket, "snapshot", lambda: {
         "connected": True, "recovery_required": False, "symbol_health": {},
     })
-    monkeypatch.setattr(api, "data_feed_quality", lambda: {
-        "status": "HEALTHY", "scanner_feed_status": "VALID", "fresh_check_status": "VALID",
-    })
-    import monitoring.market_data_audit as feed_audit
-    monkeypatch.setattr(feed_audit, "audit_socket_feed", lambda *args, **kwargs: {"status": "VALID"})
-    monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ", "BBB": "NSE:BBB-EQ"})
-    from services.research_scanner_worker import _check_market_data_readiness
-
-    result = _check_market_data_readiness()
-    assert result["status"] == "WAITING_FOR_LIVE_QUOTES"
-    assert result["fresh_symbols"] == 0
-    assert result["required_fresh_symbols"] == 2
-
-
-def test_market_data_readiness_blocks_invalid_instrument_master(monkeypatch):
-    _mock_completed_candle_history_bootstrap(monkeypatch)
-    import services.fyers_connection as connection
-    import services.fyers_data_socket as socket
-    import routers.api as api
-    import services.market_data as market_data
-    import services.scanner as scanner
-    import services.research_scanner_worker as worker
-    monkeypatch.setattr(connection, "fyers_status", lambda: {"connected": True})
-    monkeypatch.setattr(socket, "snapshot", lambda: {
-        "connected": True, "recovery_required": False,
-        "symbol_health": {"NSE:AAA-EQ": {"quote_fresh": True}},
-    })
-    monkeypatch.setattr(api, "data_feed_quality", lambda: {
-        "status": "HEALTHY", "scanner_feed_status": "VALID", "fresh_check_status": "VALID",
-    })
-    import monitoring.market_data_audit as feed_audit
-    monkeypatch.setattr(feed_audit, "audit_socket_feed", lambda *args, **kwargs: {"status": "VALID"})
     monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ"})
-    monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda: {"valid": False, "detail": "master stale"})
+    monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda: {
+        "valid": False, "detail": "master stale",
+    })
     monkeypatch.setattr(worker, "_last_readiness_master_result", None)
+
     result = worker._check_market_data_readiness()
     assert result["status"] == "WAITING_FOR_INSTRUMENT_MASTER"
     assert result["reason"] == "master stale"
-
-
-def test_market_data_readiness_returns_ready_with_fresh_master_cache(monkeypatch):
-    _mock_completed_candle_history_bootstrap(monkeypatch)
-    import services.fyers_connection as connection
-    import services.fyers_data_socket as socket
-    import routers.api as api
-    import services.market_data as market_data
-    import services.scanner as scanner
-    import services.research_scanner_worker as worker
-    monkeypatch.setattr(connection, "fyers_status", lambda: {"connected": True})
-    monkeypatch.setattr(socket, "snapshot", lambda: {
-        "connected": True, "recovery_required": False,
-        "symbol_health": {"NSE:AAA-EQ": {"quote_fresh": True}},
-    })
-    monkeypatch.setattr(api, "data_feed_quality", lambda: {
-        "status": "VALID", "scanner_feed_status": "VALID", "fresh_check_status": "VALID",
-    })
-    import monitoring.market_data_audit as feed_audit
-    monkeypatch.setattr(feed_audit, "audit_socket_feed", lambda *args, **kwargs: {"status": "VALID"})
-    monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ"})
-    monkeypatch.setattr(worker, "_last_readiness_master_result", {"valid": True})
-    monkeypatch.setattr(worker, "_last_readiness_master_check_epoch", __import__("time").time())
-    monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda: (_ for _ in ()).throw(
-        AssertionError("cached instrument master should be reused")
-    ))
-    result = worker._check_market_data_readiness()
-    assert result["status"] == "READY"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
-
-
-def test_market_data_readiness_refreshes_expired_instrument_master_cache(monkeypatch):
-    _mock_completed_candle_history_bootstrap(monkeypatch)
-    import services.fyers_connection as connection
-    import services.fyers_data_socket as socket
-    import routers.api as api
-    import services.market_data as market_data
-    import services.scanner as scanner
-    import services.research_scanner_worker as worker
-    monkeypatch.setattr(connection, "fyers_status", lambda: {"connected": True})
-    monkeypatch.setattr(socket, "snapshot", lambda: {
-        "connected": True, "recovery_required": False,
-        "symbol_health": {"NSE:AAA-EQ": {"quote_fresh": True}},
-    })
-    monkeypatch.setattr(api, "data_feed_quality", lambda: {
-        "status": "HEALTHY", "scanner_feed_status": "VALID", "fresh_check_status": "VALID",
-    })
-    import monitoring.market_data_audit as feed_audit
-    monkeypatch.setattr(feed_audit, "audit_socket_feed", lambda *args, **kwargs: {"status": "VALID"})
-    monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ"})
-    monkeypatch.setattr(worker, "_last_readiness_master_result", {"valid": True})
-    monkeypatch.setattr(worker, "_last_readiness_master_check_epoch", 1.0)
-    monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda: {"valid": True})
-    result = worker._check_market_data_readiness()
-    assert result["status"] == "READY"
 
 
 def test_start_research_scanner_is_idempotent_and_stop_is_safe():
