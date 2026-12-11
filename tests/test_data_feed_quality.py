@@ -629,3 +629,33 @@ def test_socket_candle_message_pipeline_uses_one_fifo_worker():
     assert len(fyers_data_socket._MESSAGE_QUEUES) == 1
     assert fyers_data_socket._SYMBOL_QUEUE_INDEX
     assert set(fyers_data_socket._SYMBOL_QUEUE_INDEX.values()) == {0}
+
+
+
+def test_candle_construction_progress_uses_expected_equity_symbol_coverage():
+    state = _socket_state(
+        local_1m_completed_symbols=999,
+        local_5m_completed_symbols=999,
+        local_15m_completed_symbols=999,
+        candle_build_progress={"active_symbol": "NSE:RELIANCE-EQ", "stage": "BUILDING_1M_5M_15M"},
+    )
+    result = api._build_data_feed_quality(
+        state, now_epoch=1000,
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
+    )
+    progress = result["candle_construction_progress"]
+    assert progress["mode"] == "SEQUENTIAL"
+    assert progress["worker_count"] == 1
+    assert progress["total_symbols"] == 2
+    assert progress["active_symbol"] == "NSE:RELIANCE-EQ"
+    assert progress["completed_symbols"] == {"1m": 1, "5m": 1, "15m": 1}
+    assert progress["percentages"] == {"1m": 50.0, "5m": 50.0, "15m": 50.0}
+
+
+def test_socket_candle_message_pipeline_uses_one_fifo_worker():
+    from services import fyers_data_socket
+
+    assert fyers_data_socket._MESSAGE_QUEUE_WORKERS == 1
+    assert len(fyers_data_socket._MESSAGE_QUEUES) == 1
+    assert fyers_data_socket._SYMBOL_QUEUE_INDEX
+    assert set(fyers_data_socket._SYMBOL_QUEUE_INDEX.values()) == {0}
