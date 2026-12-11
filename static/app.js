@@ -788,15 +788,10 @@ function renderDataFeedQuality(payload){
  set('datafeed-reason',p.scanner_startup_reason||p.candle_missing_symbols_note||'Missing candles are informational only.');
  const progress=p.candle_construction_progress||{}, counts=progress.completed_symbols||{}, percentages=progress.percentages||{};
  const total=Number(progress.total_symbols??expected)||expected;
- const checked=Number(progress.initial_pass_symbols_checked||0);
- const passComplete=progress.initial_pass_complete===true;
  const active=progress.active_symbol||null;
  set('candle-build-mode',String(progress.mode||'SEQUENTIAL'));
  set('candle-build-active',active?('BUILDING · '+active):('LAST PROCESSED · '+(progress.last_symbol||'Waiting for socket ticks')));
- set('candle-build-summary',passComplete
-  ?('INITIAL PASS COMPLETE · '+checked+' / '+total+' symbols checked')
-  :('INITIAL PASS · '+checked+' / '+total+' symbols checked · '+String(progress.stage||'IDLE').replaceAll('_',' ')));
- set('candle-build-audit-status',passComplete?'MISSING-SYMBOL AUDIT COMPLETE':'MISSING-SYMBOL AUDIT WAITING');
+ set('candle-build-summary',String(counts['1m']??0)+' / '+total+' symbols · '+String(progress.stage||'IDLE').replaceAll('_',' '));
  const pct1=Math.max(0,Math.min(100,Number(percentages['1m'])||0));
  const pct5=Math.max(0,Math.min(100,Number(percentages['5m'])||0));
  const pct15=Math.max(0,Math.min(100,Number(percentages['15m'])||0));
