@@ -1250,9 +1250,11 @@ def snapshot():
                 and int(bar.get("ticks") or 0) > 0
                 for bar in _candles.get((symbol, 1), {}).values())),
             "local_5m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
-                bar["timestamp"] + 300 <= now for bar in _candles.get((symbol, 5), {}).values())),
+                bar.get("complete") is True and bar["timestamp"] + 300 <= now
+                for bar in _candles.get((symbol, 5), {}).values())),
             "local_15m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
-                bar["timestamp"] + 900 <= now for bar in _candles.get((symbol, 15), {}).values())),
+                bar.get("complete") is True and bar["timestamp"] + 900 <= now
+                for bar in _candles.get((symbol, 15), {}).values())),
             "message_queue_diagnostics": {
                 **dict(_queue_diagnostics),
                 "pending": sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES),
