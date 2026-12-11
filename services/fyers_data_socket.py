@@ -478,17 +478,23 @@ def _update_candles(
                 volume_source = "FYERS_LAST_TRADE_QTY_PARTIAL"
             else:
                 volume_source = "PARTIAL_BASELINE"
+            initial_volume_anchor_confirmed = bool(
+                duplicate_trade_observation
+                or (verified_trade_delta and not same_interval_observation)
+            )
             bar = {
                 "timestamp": start, "open": price, "high": price, "low": price,
                 "close": price, "volume": 0, "ticks": 0,
                 "complete": False, "contiguous_from_previous": contiguous,
-                "volume_baseline_valid": verified_trade_delta and not initial_volume_mismatch,
-                # A bar may be promoted after later updates only when its
-                # first contribution was anchored by an exact cumulative
-                # delta, or by the same trade already observed by recovery.
-                "volume_anchor_confirmed": bool(
-                    (verified_trade_delta or duplicate_trade_observation)
+                "volume_baseline_valid": bool(
+                    verified_trade_delta and not same_interval_observation
                     and not initial_volume_mismatch
+                ),
+                # A later delta can validate the minute only if its first
+                # contribution was anchored at a clean minute boundary, or
+                # was the exact same trade already observed by recovery.
+                "volume_anchor_confirmed": (
+                    initial_volume_anchor_confirmed and not initial_volume_mismatch
                 ),
                 "volume_integrity_invalidated": volume_reset or initial_volume_mismatch,
                 "volume_source": volume_source,
