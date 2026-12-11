@@ -356,3 +356,33 @@ def test_socket_feed_audit_can_require_exact_1m_session_continuity():
     }, expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000, require_1m_continuity=True)
     assert result["status"] == "DEGRADED"
     assert result["symbols_missing_1m_continuity"] == ["NSE:RELIANCE-EQ"]
+
+
+def test_audit_reports_missing_live_1m_symbols_and_respects_first_close():
+    expected = ["NSE:RELIANCE-EQ", "NSE:TCS-EQ", "NSE:INFY-EQ"]
+    rows = {symbol: _symbol_health() for symbol in expected}
+    rows["NSE:RELIANCE-EQ"]["candles"]["1m"] = {
+        "completed_candles": 3, "all_constituents_socket_observed": True,
+    }
+    rows["NSE:TCS-EQ"]["candles"]["1m"] = {
+        "completed_candles": 2, "all_constituents_socket_observed": False,
+    }
+    rows["NSE:INFY-EQ"]["candles"]["1m"] = {
+        "completed_candles": 0, "all_constituents_socket_observed": False,
+    }
+    snapshot = {
+        "connected": True,
+        "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False},
+        "recovery_required": False, "symbol_health": rows,
+    }
+    after_first_minute = datetime(2026, 12, 8, 9, 17, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp()
+    result = audit_socket_feed(snapshot, expected_symbols=expected, now_epoch=after_first_minute)
+    assert result["symbols_with_live_local_1m_candle_records"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_missing_1m"] == ["NSE:TCS-EQ", "NSE:INFY-EQ"]
+    assert result["required_1m_symbols_count"] == 3
+    assert result["entry_authorized"] is False
+
+    before_first_minute = datetime(2026, 12, 8, 9, 15, 30, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp()
+    early = audit_socket_feed(snapshot, expected_symbols=expected, now_epoch=before_first_minute)
+    assert early["symbols_missing_1m"] == []
+    assert early["symbols_1m_not_yet_due"] == expected
