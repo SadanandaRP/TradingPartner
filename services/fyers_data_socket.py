@@ -781,13 +781,16 @@ def _update_candles_locked(
 
 
 def handle_message(message):
-    """Process one queued FYERS event at a time in the single FIFO worker."""
+    """Process one queued FYERS event under the global candle-state owner."""
     symbol = message.get("symbol") if isinstance(message, dict) else None
     symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
-    if symbol_lock is None:
-        return _handle_message_ordered(message)
-    with symbol_lock:
-        return _handle_message_ordered(message)
+    # Always acquire locks in global -> symbol order. The same global lock is
+    # used by history seeding, recovery, reset and derived-candle construction.
+    with _CANDLE_BUILD_LOCK:
+        if symbol_lock is None:
+            return _handle_message_ordered(message)
+        with symbol_lock:
+            return _handle_message_ordered(message)
 
 
 def _handle_message_ordered(message):
