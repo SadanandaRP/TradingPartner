@@ -798,7 +798,7 @@ function renderDataFeedQuality(payload){
  set('candle-build-1m',String(counts['1m']??0)+' / '+total+' · '+pct1.toFixed(1)+'%');
  set('candle-build-5m',String(counts['5m']??0)+' / '+total+' · '+pct5.toFixed(1)+'%');
  set('candle-build-15m',String(counts['15m']??0)+' / '+total+' · '+pct15.toFixed(1)+'%');
- const progressBar=$('candle-build-progress-fill');if(progressBar)progressBar.style.width=pct1+'%';
+ [['candle-build-1m-fill',pct1],['candle-build-5m-fill',pct5],['candle-build-15m-fill',pct15]].forEach(([id,pct])=>{const bar=$(id);if(bar)bar.style.width=pct+'%';});
  set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
  const body=$('datafeed-symbols');
  if(body)body.innerHTML=rows.map(row=>'<tr><td>'+row.tf+'</td><td>'+row.ready+' / '+expected+'</td><td>'+(row.missing.length?row.missing.join(', '):'None')+'</td></tr>').join('');
