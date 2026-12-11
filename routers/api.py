@@ -442,6 +442,8 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     "required_15m_symbols_count": scanner_audit.get("required_15m_symbols_count", len(required_15m_symbols)),
     "missing_5m_symbols": scanner_audit.get("symbols_missing_5m") or [],
     "missing_5m_reasons": scanner_audit.get("symbols_missing_5m_reasons") or {},
+    "missing_15m_reasons": scanner_audit.get("symbols_missing_15m_reasons") or {},
+    "per_symbol_candle_diagnostics": scanner_audit.get("per_symbol_candle_diagnostics") or [],
     "symbols_with_local_5m_candle_records": scanner_audit.get("symbols_with_local_5m_candle_records") or [],
     "symbols_with_valid_local_5m": scanner_audit.get("symbols_with_valid_local_5m") or [],
     "missing_15m_symbols": scanner_audit.get("symbols_missing_15m") or [],
