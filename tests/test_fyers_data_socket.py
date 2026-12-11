@@ -169,7 +169,7 @@ def test_volume_without_an_in_minute_cumulative_anchor_never_becomes_valid(monke
     assert bar["volume_anchor_confirmed"] is False
 
 
-def test_recovery_duplicate_trade_anchor_can_validate_following_in_minute_delta(monkeypatch):
+def test_recovery_duplicate_trade_anchor_cannot_validate_full_minute_volume(monkeypatch):
     start = int(datetime(2026, 12, 4, 9, 20, 5, tzinfo=IST).timestamp())
     fake_now = [start + 1]
     monkeypatch.setattr(stream.time, "time", lambda: fake_now[0])
@@ -196,7 +196,8 @@ def test_recovery_duplicate_trade_anchor_can_validate_following_in_minute_delta(
     }) is True
     bar = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
     assert bar["volume"] == 30
-    assert bar["volume_baseline_valid"] is True
+    assert bar["volume_baseline_valid"] is False
+    assert bar["volume_anchor_confirmed"] is False
 
 
 def test_first_trade_quantity_exceeding_cumulative_delta_invalidates_new_minute(monkeypatch):
@@ -1667,12 +1668,13 @@ def test_quote_seeded_same_trade_observation_preserves_provisional_volume_for_re
     assert provisional["volume_baseline_valid"] is False
     assert provisional["volume_source"] == "FYERS_LAST_TRADE_QTY_PARTIAL"
 
-    # A subsequent same-minute trade verifies the provisional contribution.
+    # The duplicate quote anchor is already inside this minute; it cannot
+    # prove the volume accumulated before that anchor.
     stream._update_candles(symbol, 100.1, 1015, first + 10, 15)
     recovered = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
     assert recovered["volume"] == 25
-    assert recovered["volume_baseline_valid"] is True
-    assert recovered["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
+    assert recovered["volume_baseline_valid"] is False
+    assert recovered["volume_anchor_confirmed"] is False
 
 def test_live_trade_replaces_history_seeded_minute_before_volume_validation(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
