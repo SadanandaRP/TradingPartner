@@ -1197,13 +1197,24 @@ def snapshot():
                     "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
                     "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
                     "all_constituents_socket_observed": bool(
-                        latest and latest.get("all_constituents_socket_observed") is True
+                        latest and (
+                            latest.get("all_constituents_socket_observed") is True
+                            if minutes > 1
+                            else latest.get("source") == "FYERS_SOCKET_1M"
+                            and isinstance(latest.get("ticks"), int)
+                            and not isinstance(latest.get("ticks"), bool)
+                            and latest.get("ticks", 0) > 0
+                        )
                     ),
                     "socket_observed_constituent_count": (
-                        latest.get("socket_observed_constituent_count") if latest else None
+                        latest.get("socket_observed_constituent_count")
+                        if latest and minutes > 1
+                        else (1 if latest and latest.get("source") == "FYERS_SOCKET_1M" else 0)
                     ),
                     "history_constituent_count": (
-                        latest.get("history_constituent_count") if latest else None
+                        latest.get("history_constituent_count")
+                        if latest and minutes > 1
+                        else (1 if latest and latest.get("source") == "FYERS_HISTORY_BOOTSTRAP_1M" else 0)
                     ),
                     "latest_volume_source": latest.get("volume_source") if latest else None,
                     "latest_timestamp_source": latest.get("timestamp_source") if latest else None,
