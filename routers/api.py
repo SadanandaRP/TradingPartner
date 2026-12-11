@@ -512,14 +512,15 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    "stage": (socket_state.get("candle_build_progress") or {}).get("stage", "IDLE"),
    "total_symbols": len(required_trade_symbols),
    "completed_symbols": {
-    "1m": int(socket_state.get("local_1m_completed_symbols") or 0),
-    "5m": int(socket_state.get("local_5m_completed_symbols") or 0),
-    "15m": int(socket_state.get("local_15m_completed_symbols") or 0),
+    timeframe: sum(1 for symbol in required_trade_symbols
+                   if int(((symbols.get(symbol) or {}).get("candles") or {}).get(timeframe, {}).get("completed_candles") or 0) > 0)
+    for timeframe in ("1m", "5m", "15m")
    },
    "percentages": {
-    "1m": round(100 * int(socket_state.get("local_1m_completed_symbols") or 0) / max(1, len(required_trade_symbols)), 1),
-    "5m": round(100 * int(socket_state.get("local_5m_completed_symbols") or 0) / max(1, len(required_trade_symbols)), 1),
-    "15m": round(100 * int(socket_state.get("local_15m_completed_symbols") or 0) / max(1, len(required_trade_symbols)), 1),
+    timeframe: round(100 * sum(1 for symbol in required_trade_symbols
+                   if int(((symbols.get(symbol) or {}).get("candles") or {}).get(timeframe, {}).get("completed_candles") or 0) > 0)
+                   / max(1, len(required_trade_symbols)), 1)
+    for timeframe in ("1m", "5m", "15m")
    },
    "worker_count": 1,
    "description": "Coverage progress counts symbols with at least one completed locally constructed candle. Missing candles are not synthesized.",
