@@ -101,7 +101,6 @@ _SYMBOL_QUEUE_INDEX = {
 }
 _pipeline_stop = threading.Event()
 _message_worker_threads = {}
-_candle_finalizer_thread = None
 _last_finalized_minute_boundary: dict[str, int] = {}
 _queue_diagnostics = {
     "capacity": _MESSAGE_QUEUE_MAXSIZE, "enqueued": 0, "processed": 0,
@@ -127,6 +126,7 @@ def _message_queue_worker(message_queue, shard_index):
         try:
             queued_at, message = message_queue.get(timeout=0.25)
         except queue.Empty:
+            _finalize_due_candles()
             continue
         try:
             if _pipeline_stop.is_set():
@@ -164,59 +164,52 @@ def _message_queue_for_symbol(symbol):
     return _MESSAGE_QUEUES[_SYMBOL_QUEUE_INDEX.get(symbol, 0)]
 
 
-def _candle_boundary_finalizer():
-    # Re-evaluate already-observed 1m bars after wall-clock boundaries. This
-    # closes eligible 5m/15m buckets without creating candles for empty periods.
-    while not _pipeline_stop.wait(1.0):
-        if _stopping.is_set():
-            continue
-        now_epoch = time.time()
-        with _LOCK:
-            due_symbols = []
-            for symbol in _SYMBOLS:
-                minute_rows = _candles.get((symbol, 1), {})
-                completed_stamps = [
-                    stamp for stamp in minute_rows
-                    if stamp + 60 <= now_epoch
-                ]
-                latest_completed = max(completed_stamps) if completed_stamps else None
-                if (latest_completed is not None
-                        and latest_completed > _last_finalized_minute_boundary.get(symbol, 0)):
-                    due_symbols.append((symbol, latest_completed))
-        for symbol, boundary_stamp in due_symbols:
-            if _pipeline_stop.is_set():
-                break
-            try:
-                _rebuild_derived_candles(symbol)
-                with _LOCK:
-                    _last_finalized_minute_boundary[symbol] = max(
-                        boundary_stamp, _last_finalized_minute_boundary.get(symbol, 0)
-                    )
-            except Exception:
-                _logger.exception("Candle boundary finalization failed for a symbol.")
+def _finalize_due_candles():
+    """Finalize already-observed bars inside the single FIFO processing worker."""
+    if _stopping.is_set() or _pipeline_stop.is_set():
+        return
+    now_epoch = time.time()
+    with _LOCK:
+        due_symbols = []
+        for symbol in _SYMBOLS:
+            minute_rows = _candles.get((symbol, 1), {})
+            completed_stamps = [
+                stamp for stamp in minute_rows
+                if stamp + 60 <= now_epoch
+            ]
+            latest_completed = max(completed_stamps) if completed_stamps else None
+            if (latest_completed is not None
+                    and latest_completed > _last_finalized_minute_boundary.get(symbol, 0)):
+                due_symbols.append((symbol, latest_completed))
+    for symbol, boundary_stamp in due_symbols:
+        if _pipeline_stop.is_set():
+            break
+        try:
+            _rebuild_derived_candles(symbol)
+            with _LOCK:
+                _last_finalized_minute_boundary[symbol] = max(
+                    boundary_stamp, _last_finalized_minute_boundary.get(symbol, 0)
+                )
+        except Exception:
+            _logger.exception("Candle boundary finalization failed for a symbol.")
 
 
 def _ensure_pipeline_workers():
-    global _message_worker_threads, _candle_finalizer_thread
+    """Start the one FIFO event/candle worker; no parallel candle finalizer."""
+    global _message_worker_threads
     with _lifecycle_lock:
         _pipeline_stop.clear()
-        for index, message_queue in enumerate(_MESSAGE_QUEUES):
-            worker = _message_worker_threads.get(index)
-            if worker is None or not worker.is_alive():
-                worker = threading.Thread(
-                    target=_message_queue_worker,
-                    args=(message_queue, index),
-                    name=f"TradingPartnerFyersMessageQueue-{index}",
-                    daemon=True,
-                )
-                _message_worker_threads[index] = worker
-                worker.start()
-        if not _candle_finalizer_thread or not _candle_finalizer_thread.is_alive():
-            _candle_finalizer_thread = threading.Thread(
-                target=_candle_boundary_finalizer,
-                name="TradingPartnerCandleBoundaryFinalizer", daemon=True,
+        message_queue = _MESSAGE_QUEUES[0]
+        worker = _message_worker_threads.get(0)
+        if worker is None or not worker.is_alive():
+            worker = threading.Thread(
+                target=_message_queue_worker,
+                args=(message_queue, 0),
+                name="TradingPartnerFyersSequentialWorker",
+                daemon=True,
             )
-            _candle_finalizer_thread.start()
+            _message_worker_threads[0] = worker
+            worker.start()
 
 
 def _clear_message_queue():
