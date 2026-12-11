@@ -43,6 +43,8 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 "symbols_missing_5m": [], "symbols_missing_15m": []}
     stale_quotes = []
     missing_5m = []
+    missing_live_5m = []
+    history_fallback_5m = []
     local_5m_present = []
     valid_local_5m = []
     missing_5m_reasons = {}
@@ -97,11 +99,21 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         )
         if local_5m_valid:
             valid_local_5m.append(symbol)
-        # Provider history warms indicators only; it cannot satisfy current
-        # session live socket candle readiness.
-        history_5m_valid = False
+        # Validated provider OHLCV can recover completed-bar history coverage,
+        # but never substitutes for validated live socket/volume-baseline readiness.
+        history_5m_valid = (
+            isinstance(history_5m_count, int) and not isinstance(history_5m_count, bool)
+            and history_5m_count >= 1
+            and isinstance(history_age5, (int, float)) and not isinstance(history_age5, bool)
+            and math.isfinite(history_age5) and 0 <= history_age5 <= max_5m_age_seconds
+            and five_history.get("source") == "FYERS_HISTORY_BOOTSTRAP"
+        )
         if not local_5m_valid:
-            missing_5m.append(symbol)
+            missing_live_5m.append(symbol)
+            if history_5m_valid:
+                history_fallback_5m.append(symbol)
+            else:
+                missing_5m.append(symbol)
             reasons = []
             if not local_5m_valid:
                 if not isinstance(local_5m_count, int) or isinstance(local_5m_count, bool) or local_5m_count < 1:
@@ -114,7 +126,8 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                     reasons.append("LOCAL_5M_TIMESTAMP_IN_FUTURE")
                 elif age5 > max_5m_age_seconds:
                     reasons.append("LOCAL_5M_BAR_STALE")
-            missing_5m_reasons[symbol] = reasons or ["5M_COVERAGE_VALIDATION_FAILED"]
+            if not history_5m_valid:
+                missing_5m_reasons[symbol] = reasons or ["5M_COVERAGE_VALIDATION_FAILED"]
         # India VIX is deliberately 5m-only in the socket recovery contract.
         if symbol in required_15m and not fifteen_due:
             not_yet_due_15m.append(symbol)
@@ -155,7 +168,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
     reconnect_gap = snapshot.get("reconnect_gap_detected") is True
     healthy = (snapshot.get("connected") is True and snapshot.get("recovery_required") is not True
                and not reconnect_gap and queue_valid and not stale_quotes and not stale_trades
-               and not missing_5m and not missing_15m and not missing_1m_continuity)
+               and not missing_live_5m and not missing_15m and not missing_1m_continuity)
     return {
         "status": "VALID" if healthy else "DEGRADED",
         "connected": snapshot.get("connected") is True,
@@ -171,6 +184,8 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         "stale_or_missing_quotes": stale_quotes,
         "stale_or_missing_last_trades": stale_trades,
         "symbols_missing_5m": missing_5m,
+        "symbols_missing_live_5m": missing_live_5m,
+        "symbols_using_5m_history_fallback": history_fallback_5m,
         "symbols_missing_5m_reasons": missing_5m_reasons,
         "symbols_with_local_5m_candle_records": local_5m_present,
         "symbols_with_valid_local_5m": valid_local_5m,
