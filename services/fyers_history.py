@@ -557,8 +557,9 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         latest = session_bars[-1]
         local_age = moment.timestamp() - (latest["timestamp"] + minutes * 60)
 
-    # Only index data may use a fresh provider tail when the socket is unavailable.
-    # Equity live-session candles are local-only; missing bars remain missing.
+    # A fresh, contiguous provider session prefix may cover a completed-bar gap
+    # when canonical local aggregation is unavailable. It remains provider-owned
+    # and provenance-labelled; it is never promoted into the socket candle cache.
     provider_session = [
         row for row in cached_history
         if epoch_ist_date(row["timestamp"]) == local_date
@@ -600,9 +601,13 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     # 1m -> derived timeframe pipeline. Provider candles remain valid for
     # historical context and the explicitly requested 09:15 prefix check,
     # but are never promoted as a live-session fallback for equities.
+    # A completed FYERS History API candle is independently validated
+    # OHLCV evidence. It may cover a missing current-session interval when
+    # the canonical socket aggregate is unavailable; provenance is retained
+    # so it is never confused with a locally observed live candle.
     provider_fresh = (
-        is_market_index and provider_age is not None
-        and 0 <= provider_age <= max_age
+        provider_age is not None and 0 <= provider_age <= max_age
+        and provider_prefix_complete
     )
     if local_fresh:
         age = local_age
@@ -690,15 +695,24 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             # would discard fresh local bars when the provider prefix needed repair.
 
     if not session_bars or age is None or age < 0 or age > max_age:
-        # Current-session provider rows are strategy inputs only for the two
-        # explicitly supported market indices. Equity current-session bars
-        # must come from the local canonical 1m aggregation pipeline; provider
-        # rows may still be used for historical context and prefix diagnostics.
+        # Provider rows may be used as a completed-bar fallback only when the
+        # entire observed session prefix is contiguous and fresh. They remain
+        # distinguishable from local socket candles and cannot authorize entries.
         allowed_provider_session = (
-            provider_session if is_market_index else
+            provider_session if provider_fresh else
             _provider_opening_prefix(provider_session, local_date, minutes)
             if require_session_prefix else []
         )
+        allowed_provider_session = [
+            {
+                **dict(row),
+                "source": "FYERS_REST_HISTORY",
+                "volume_provenance_valid": True,
+                "volume_source": "FYERS_REST_COMPLETED_OHLCV",
+                "timestamp_source": "FYERS_HISTORY_CANDLE_TIMESTAMP",
+            }
+            for row in allowed_provider_session
+        ]
         completed_provider = historical + allowed_provider_session
         by_timestamp = {int(row["timestamp"]): dict(row) for row in completed_provider}
         return sorted(by_timestamp.values(), key=lambda row: int(row["timestamp"]))
