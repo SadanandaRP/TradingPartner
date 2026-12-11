@@ -655,10 +655,13 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None) -> 
     ]
 
     consecutive = 0
-    for stamp in expected:
-        if stamp not in completed:
-            break
-        consecutive += 1
+    if completed:
+        latest_completed = max(completed)
+        cursor = latest_completed
+        completed_set = set(completed)
+        while cursor in completed_set:
+            consecutive += 1
+            cursor -= source_interval
 
     bucket_closed = bucket + target_interval <= now
     if not bucket_closed:

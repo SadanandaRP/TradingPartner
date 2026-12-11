@@ -833,7 +833,10 @@ function renderDataFeedQuality(payload){
    const coverage=Number.isFinite(Number(diagnostic.observed_source_count))
     ?' · source '+Number(diagnostic.observed_source_count)+'/'+Number(diagnostic.expected_source_count||0)+' completed'
     :'';
-   return symbol+' ('+String(diagnostic.reason||diagnostic.status||'UNKNOWN')+coverage+missing+forming+pending+')';
+   const consecutive=Number.isFinite(Number(diagnostic.consecutive_completed_source_count))
+    ?' · consecutive '+Number(diagnostic.consecutive_completed_source_count)
+    :'';
+   return symbol+' ('+String(diagnostic.reason||diagnostic.status||'UNKNOWN')+coverage+consecutive+missing+forming+pending+')';
   });
   return '<tr><td>'+row.tf+'</td><td>'+row.ready+' / '+expected+'</td><td>'+(details.length?details.join('; '):'None')+'</td></tr>';
  }).join('');
