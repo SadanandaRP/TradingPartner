@@ -256,6 +256,7 @@ def test_same_minute_quote_anchor_cannot_validate_a_recreated_bar(monkeypatch):
     assert live["volume"] == 10
     assert live["volume_baseline_valid"] is False
     assert live["volume_anchor_confirmed"] is False
+    assert live["volume_source"] == "FYERS_LAST_TRADE_QTY_PARTIAL"
 
 
 def test_derived_candles_require_exact_socket_observed_minute_constituents():
