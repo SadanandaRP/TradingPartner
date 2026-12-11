@@ -259,7 +259,7 @@ def _candle_quality_coverage(symbol_rows, expected_symbols):
     continuity = item.get("local_1m_session_continuity") or {}
     expected = int(continuity.get("recent_expected_minutes") or 0)
     missing = int(continuity.get("recent_missing_minutes") or 0)
-    completed = int(continuity.get("completed_minutes") or 0)
+    completed = int(continuity.get("completed_minutes") or frame.get("completed_candles") or 0)
     is_continuous = expected > 0 and missing == 0 and completed > 0
     reason = (
      "NO_OBSERVED_1M_CANDLES" if completed == 0 else
