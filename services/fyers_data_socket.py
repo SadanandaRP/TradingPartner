@@ -961,6 +961,7 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None) -> dic
                         or stamp + minutes * 60 > observed_at.timestamp()
                         or row.get("complete") is not True
                         or row.get("volume_integrity_invalidated") is True
+                        or row.get("all_constituents_socket_observed") is not True
                         or int(row.get("ticks") or 0) <= 0):
                     continue
                 if not is_index and row.get("volume_baseline_valid") is not True:
@@ -1077,6 +1078,10 @@ def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
             if row.get("complete") is not True:
                 continue
             if row.get("volume_integrity_invalidated") is True:
+                continue
+            if row.get("all_constituents_socket_observed") is not True:
+                continue
+            if int(row.get("ticks") or 0) <= 0:
                 continue
             if not is_index and row.get("volume_baseline_valid") is not True:
                 continue
