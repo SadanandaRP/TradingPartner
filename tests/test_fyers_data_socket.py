@@ -954,6 +954,7 @@ def test_scanner_15m_snapshot_reuses_data_feed_current_session_bars(monkeypatch)
         "open": 110, "high": 114, "low": 109, "close": 113,
         "volume": 600, "complete": True, "volume_baseline_valid": True,
         "volume_integrity_invalidated": False,
+        "all_constituents_socket_observed": True, "ticks": 15,
     }
     monkeypatch.setattr(stream, "candle_snapshot", lambda symbol, minutes, completed_only=True:
                         [dict(current_15m)] if symbol == "NSE:RELIANCE-EQ" and minutes == 15 else [])
@@ -1390,6 +1391,7 @@ def test_parallel_5m_and_15m_aggregate_exact_validated_1m_constituents(monkeypat
                 "complete": True,
                 "volume_baseline_valid": True,
                 "volume_integrity_invalidated": False,
+                "source": "FYERS_SOCKET_1M",
                 "timestamp_source": "EXCHANGE_LAST_TRADE_TIME",
             }
             for offset in range(15)
