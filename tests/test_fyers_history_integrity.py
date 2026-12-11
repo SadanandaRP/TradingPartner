@@ -258,7 +258,8 @@ def test_strategy_history_uses_latest_completed_5m_socket_bar_through_scanner_fr
                    "low": "99", "close": "101", "volume": "1000"}]
     live_bar = {"timestamp": current, "open": 110, "high": 112, "low": 109,
                 "close": 111, "volume": 500, "complete": True,
-                "volume_baseline_valid": True, "ticks": 3}
+                "volume_baseline_valid": True, "ticks": 3,
+                "all_constituents_socket_observed": True}
     monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: historical)
     monkeypatch.setattr(socket, "snapshot", lambda: {
         "connected": True, "recovery_required": False, "reconnect_gap_detected": False
@@ -378,10 +379,12 @@ def test_strategy_history_preserves_provider_opening_prefix_and_overlays_socket_
     local_bars = [
         {"timestamp": stamp(9, 30), "open": 102, "high": 105, "low": 101,
          "close": 104, "volume": 50, "complete": True,
-         "volume_baseline_valid": True, "ticks": 2},
+         "volume_baseline_valid": True, "ticks": 2,
+         "all_constituents_socket_observed": True},
         {"timestamp": stamp(9, 35), "open": 104, "high": 106, "low": 103,
          "close": 105, "volume": 60, "complete": True,
-         "volume_baseline_valid": True, "ticks": 3},
+         "volume_baseline_valid": True, "ticks": 3,
+         "all_constituents_socket_observed": True},
     ]
 
     monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: [prior] + provider_session)
@@ -450,7 +453,8 @@ def test_strategy_history_accepts_fresh_index_socket_bars_without_volume_baselin
             "open": 100, "high": 102, "low": 99, "close": 101,
             "volume": 0, "complete": True, "volume_baseline_valid": False,
             "volume_source": "NOT_APPLICABLE_INDEX_NO_VOLUME",
-            "timestamp_source": "SOCKET_RECEIVE_TIME", "ticks": 2}
+            "timestamp_source": "SOCKET_RECEIVE_TIME", "ticks": 2,
+            "all_constituents_socket_observed": True}
     monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: [prior])
     monkeypatch.setattr(socket, "snapshot", lambda: {
         "connected": True, "recovery_required": False, "reconnect_gap_detected": False
