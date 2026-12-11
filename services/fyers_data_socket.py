@@ -1647,13 +1647,10 @@ def _recover_history_after_connect():
         return _recover_history_after_connect_locked()
 
 def _recover_history_after_connect_locked():
-    """Finish socket transport recovery without blocking on history downloads.
+    """Finish socket transport recovery inline without a second worker.
 
-    A separate startup bootstrap worker loads the configured 50-stock NIFTY 50 1m/5m/15m history
-    using the shared REST limiter and a bounded request pace. Socket recovery
-    remains transport-only: it never fans out REST calls or synthesizes gaps.
-    Per-symbol freshness, candle continuity and the scanner bootstrap gate are
-    evaluated independently.
+    Recovery updates transport/volume-baseline state only. It never downloads
+    history, creates candles, or starts a competing candle-construction path.
     """
     if _recovery_cancel.is_set():
         return
@@ -1948,8 +1945,10 @@ def _start_fyers_data_socket():
             # are 52 unique symbols; repeated depth subscriptions reuse the
             # same equity symbols and remain within FYERS Standard's 100-symbol cap.
             socket.subscribe(symbols=list(WATCHLIST.values()), data_type="DepthUpdate")
-            threading.Thread(target=_recover_history_after_connect,
-                name="TradingPartnerFyersHistoryBackfill", daemon=True).start()
+            # Recovery is a small state-only operation. Run it inline on
+            # the SDK connect callback; do not create a second history/backfill
+            # worker alongside the single sequential candle worker.
+            _recover_history_after_connect()
             socket.keep_running()
 
         socket = data_ws.FyersDataSocket(
