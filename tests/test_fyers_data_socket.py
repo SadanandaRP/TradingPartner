@@ -139,6 +139,66 @@ def test_socket_volume_baseline_requires_matching_cumulative_and_last_trade_quan
 
 
 
+def test_volume_without_an_in_minute_cumulative_anchor_never_becomes_valid(monkeypatch):
+    start = int(datetime(2026, 12, 4, 9, 20, 5, tzinfo=IST).timestamp())
+    fake_now = [start + 1]
+    monkeypatch.setattr(stream.time, "time", lambda: fake_now[0])
+    symbol = "NSE:RELIANCE-EQ"
+    with stream._LOCK:
+        stream._candles.clear()
+        stream._last_day_volume.clear()
+        stream._last_volume_date.clear()
+        stream._last_volume_timestamp.clear()
+        stream._last_trade_timestamp.clear()
+        stream._state.update(connected=True, recovery_required=False)
+
+    def send(offset, total, qty):
+        stamp = start + offset
+        fake_now[0] = stamp + 1
+        return stream.handle_message({
+            "type": "sf", "symbol": symbol, "ltp": 100 + offset / 1000,
+            "last_traded_time": stamp, "vol_traded_today": total,
+            "last_traded_qty": qty,
+        })
+
+    assert send(0, 100, 10) is True
+    assert send(15, 130, 20) is True
+    bar = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
+    assert bar["volume"] == 40
+    assert bar["volume_baseline_valid"] is False
+    assert bar["volume_anchor_confirmed"] is False
+
+
+def test_recovery_duplicate_trade_anchor_can_validate_following_in_minute_delta(monkeypatch):
+    start = int(datetime(2026, 12, 4, 9, 20, 5, tzinfo=IST).timestamp())
+    fake_now = [start + 1]
+    monkeypatch.setattr(stream.time, "time", lambda: fake_now[0])
+    symbol = "NSE:RELIANCE-EQ"
+    session_date = datetime.fromtimestamp(start, IST).date().isoformat()
+    with stream._LOCK:
+        stream._candles.clear()
+        stream._last_day_volume[symbol] = 100
+        stream._last_volume_date[symbol] = session_date
+        stream._last_volume_timestamp[symbol] = start
+        stream._last_trade_timestamp.clear()
+        stream._state.update(connected=True, recovery_required=False)
+
+    assert stream.handle_message({
+        "type": "sf", "symbol": symbol, "ltp": 100,
+        "last_traded_time": start, "vol_traded_today": 100,
+        "last_traded_qty": 10,
+    }) is True
+    fake_now[0] = start + 16
+    assert stream.handle_message({
+        "type": "sf", "symbol": symbol, "ltp": 100.1,
+        "last_traded_time": start + 15, "vol_traded_today": 120,
+        "last_traded_qty": 15,
+    }) is True
+    bar = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
+    assert bar["volume"] == 30
+    assert bar["volume_baseline_valid"] is True
+
+
 def test_one_minute_history_bootstrap_keeps_two_latest_completed_sessions(monkeypatch):
     now = datetime(2026, 12, 10, 10, 0, tzinfo=IST).timestamp()
     monkeypatch.setattr(stream.time, "time", lambda: now)
@@ -199,6 +259,9 @@ def test_current_session_one_minute_history_seeds_provenance_aware_aggregation(m
     assert len(derived) == 1
     assert derived[0]["source"] == "LOCAL_1M_AGGREGATION"
     assert derived[0]["constituent_count"] == 5
+    assert derived[0]["socket_observed_constituent_count"] == 0
+    assert derived[0]["history_constituent_count"] == 5
+    assert derived[0]["all_constituents_socket_observed"] is False
     assert derived[0]["volume_baseline_valid"] is False
 
 
