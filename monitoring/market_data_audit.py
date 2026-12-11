@@ -43,8 +43,12 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 "symbols_missing_5m": [], "symbols_missing_15m": []}
     stale_quotes = []
     missing_5m = []
+    local_5m_present = []
+    valid_local_5m = []
     missing_5m_reasons = {}
     missing_15m = []
+    local_15m_present = []
+    valid_local_15m = []
     not_yet_due_15m = []
     stale_trades = []
     missing_1m_continuity = []
@@ -82,6 +86,8 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         history_age5 = five_history.get("latest_completed_age_seconds")
         local_5m_count = five.get("completed_candles", 0)
         history_5m_count = five_history.get("completed_candles", 0)
+        if isinstance(local_5m_count, int) and not isinstance(local_5m_count, bool) and local_5m_count > 0:
+            local_5m_present.append(symbol)
         local_5m_valid = (
             isinstance(local_5m_count, int) and not isinstance(local_5m_count, bool)
             and local_5m_count >= 1
@@ -89,6 +95,8 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
             and isinstance(age5, (int, float)) and not isinstance(age5, bool)
             and math.isfinite(age5) and 0 <= age5 <= max_5m_age_seconds
         )
+        if local_5m_valid:
+            valid_local_5m.append(symbol)
         # Provider history warms indicators only; it cannot satisfy current
         # session live socket candle readiness.
         history_5m_valid = False
@@ -115,11 +123,17 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
             fifteen_history = fifteen.get("history_bootstrap") if isinstance(fifteen.get("history_bootstrap"), dict) else {}
             age15 = fifteen.get("latest_completed_age_seconds")
             history_age15 = fifteen_history.get("latest_completed_age_seconds")
+            local_15m_count = fifteen.get("completed_candles", 0)
+            if isinstance(local_15m_count, int) and not isinstance(local_15m_count, bool) and local_15m_count > 0:
+                local_15m_present.append(symbol)
             local_15m_valid = (
                 isinstance(age15, (int, float)) and not isinstance(age15, bool)
                 and math.isfinite(age15) and 0 <= age15 <= max_15m_age_seconds
-                and fifteen.get("completed_candles", 0) >= 1
+                and isinstance(local_15m_count, int) and not isinstance(local_15m_count, bool)
+                and local_15m_count >= 1
             )
+            if local_15m_valid:
+                valid_local_15m.append(symbol)
             # Current-session 15m coverage is satisfied only by the local
             # canonical 1m -> 15m aggregation path.
             if not local_15m_valid:
@@ -158,7 +172,15 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         "stale_or_missing_last_trades": stale_trades,
         "symbols_missing_5m": missing_5m,
         "symbols_missing_5m_reasons": missing_5m_reasons,
+        "symbols_with_local_5m_candle_records": local_5m_present,
+        "symbols_with_valid_local_5m": valid_local_5m,
+        "local_5m_candle_records_count": len(local_5m_present),
+        "valid_local_5m_symbols_count": len(valid_local_5m),
         "symbols_missing_15m": missing_15m,
+        "symbols_with_local_15m_candle_records": local_15m_present,
+        "symbols_with_valid_local_15m": valid_local_15m,
+        "local_15m_candle_records_count": len(local_15m_present),
+        "valid_local_15m_symbols_count": len(valid_local_15m),
         "symbols_using_15m_5m_fallback": sorted(s for s in required_15m if isinstance((health.get(s) or {}).get("candles"), dict) and isinstance(((health.get(s) or {}).get("candles") or {}).get("15m"), dict) and (((((health.get(s) or {}).get("candles") or {}).get("15m") or {}).get("history_derived_from_5m") or {}).get("source") == "FYERS_HISTORY_5M_DERIVED_15M") and s not in missing_15m),
         "symbols_15m_not_yet_due": not_yet_due_15m,
         "quote_age_seconds": quote_ages,
