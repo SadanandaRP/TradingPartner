@@ -804,7 +804,7 @@ function renderDataFeedQuality(payload){
  set('candle-build-audit-status',auditStatus);
  set('candle-build-summary',phase
   ?((stage.startsWith('UPDATING_')?'LIVE UPDATE ':'BUILDING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+total+' symbols audited · '+(phase==='1m'?'5m and 15m waiting':phase==='5m'?'15m waiting':'final pass'))
-  :(passComplete?'ALL THREE PASSES COMPLETE · '+total+' symbols processed per timeframe':('INITIAL PASS · '+checked+' / '+total+' symbols processed · '+stage.replaceAll('_',' '))));
+  :(passComplete?'ALL THREE PASSES AUDITED · '+total+' symbols per timeframe · BUILT: 1m '+(counts['1m']??0)+' / '+coverageTotal+', 5m '+(counts['5m']??0)+' / '+coverageTotal+', 15m '+(counts['15m']??0)+' / '+coverageTotal:('INITIAL PASS · '+checked+' / '+total+' symbols processed · '+stage.replaceAll('_',' '))));
  const pct1=Math.max(0,Math.min(100,Number(percentages['1m'])||0));
  const pct5=Math.max(0,Math.min(100,Number(percentages['5m'])||0));
  const pct15=Math.max(0,Math.min(100,Number(percentages['15m'])||0));
@@ -813,8 +813,20 @@ function renderDataFeedQuality(payload){
  set('candle-build-15m',String(counts['15m']??0)+' / '+coverageTotal+' · '+pct15.toFixed(1)+'%');
  [['candle-build-1m-fill',pct1],['candle-build-5m-fill',pct5],['candle-build-15m-fill',pct15]].forEach(([id,pct])=>{const bar=$(id);if(bar)bar.style.width=pct+'%';});
  set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
+ const symbolRows=Array.isArray(p.symbols)?p.symbols:[];
  const body=$('datafeed-symbols');
- if(body)body.innerHTML=rows.map(row=>'<tr><td>'+row.tf+'</td><td>'+row.ready+' / '+expected+'</td><td>'+(row.missing.length?row.missing.join(', '):'None')+'</td></tr>').join('');
+ if(body)body.innerHTML=rows.map(row=>{
+  const details=row.missing.map(symbol=>{
+   const item=symbolRows.find(entry=>entry.symbol===symbol);
+   const diagnostic=item&&item.candles&&item.candles[row.tf]&&item.candles[row.tf].construction_diagnostic;
+   if(!diagnostic)return symbol;
+   const missing=Array.isArray(diagnostic.missing_source_timestamps)&&diagnostic.missing_source_timestamps.length
+    ?' · missing '+diagnostic.missing_source_timestamps.map(stamp=>new Date(stamp*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})).join(', ')
+    :'';
+   return symbol+' ('+String(diagnostic.reason||diagnostic.status||'UNKNOWN')+missing+')';
+  });
+  return '<tr><td>'+row.tf+'</td><td>'+row.ready+' / '+expected+'</td><td>'+(details.length?details.join('; '):'None')+'</td></tr>';
+ }).join('');
 }
 async function startFreshDataFeedCheck(){
  const button=$('datafeed-start-check');

@@ -1569,6 +1569,61 @@ def test_every_live_update_uses_universe_wide_timeframe_passes(monkeypatch):
     assert stream._CANDLE_BUILD_STATE["initial_pass_complete"] is True
     assert stream._CANDLE_BUILD_STATE["stage"] == "IDLE"
 
+
+def test_derived_candle_diagnostic_reports_exact_missing_minute_intervals(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
+    now = base + 301
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    with stream._LOCK:
+        stream._candles.pop((symbol, 1), None)
+        stream._candles.pop((symbol, 5), None)
+        stream._candles[(symbol, 1)] = {
+            base + offset * 60: {
+                "timestamp": base + offset * 60,
+                "open": 100, "high": 101, "low": 99, "close": 100,
+                "volume": 10, "ticks": 1, "complete": True,
+                "volume_baseline_valid": True,
+                "volume_integrity_invalidated": False,
+                "source": "FYERS_SOCKET_1M",
+            }
+            for offset in (0, 1, 3, 4)
+        }
+    diagnostic = stream._derived_candle_diagnostic(symbol, 5, now_epoch=now)
+    assert diagnostic["status"] == "BLOCKED"
+    assert diagnostic["reason"] == "MISSING_1M_INTERVALS"
+    assert diagnostic["expected_source_count"] == 5
+    assert diagnostic["observed_source_count"] == 4
+    assert diagnostic["missing_source_timestamps"] == [base + 120]
+
+
+def test_derived_candle_diagnostic_marks_built_completed_5m_as_ready(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
+    now = base + 301
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    with stream._LOCK:
+        stream._candles.pop((symbol, 1), None)
+        stream._candles.pop((symbol, 5), None)
+        stream._candles[(symbol, 1)] = {
+            base + offset * 60: {
+                "timestamp": base + offset * 60,
+                "open": 100 + offset, "high": 101 + offset,
+                "low": 99 + offset, "close": 100 + offset,
+                "volume": 10, "ticks": 1, "complete": True,
+                "volume_baseline_valid": True,
+                "volume_integrity_invalidated": False,
+                "source": "FYERS_SOCKET_1M",
+            }
+            for offset in range(5)
+        }
+    stream._rebuild_5m_candles_unlocked(symbol)
+    diagnostic = stream._derived_candle_diagnostic(symbol, 5, now_epoch=now)
+    assert diagnostic["status"] == "READY"
+    assert diagnostic["reason"] == "COMPLETED_LOCAL_CANDLE_BUILT"
+    assert diagnostic["missing_source_timestamps"] == []
+
+
 def test_missing_1m_constituent_keeps_5m_and_15m_aggregates_incomplete(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
     base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())

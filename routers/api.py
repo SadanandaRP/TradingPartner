@@ -389,6 +389,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
      "timestamp_source": (frames.get(interval) or {}).get("latest_timestamp_source"),
      "history_bootstrap": dict((frames.get(interval) or {}).get("history_bootstrap") or {}),
      "history_derived_from_5m": dict((frames.get(interval) or {}).get("history_derived_from_5m") or {}),
+     "construction_diagnostic": dict((frames.get(interval) or {}).get("construction_diagnostic") or {}),
     }
     for interval in ("1m", "5m", "15m")
    },
@@ -547,8 +548,21 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
                    / max(1, len(scanner_symbols)), 1)
     for timeframe in ("1m", "5m", "15m")
    },
+   "diagnostic_reason_counts": {
+    timeframe: {
+     reason: sum(
+      1 for symbol in scanner_symbols
+      if (((symbols.get(symbol) or {}).get("candles") or {}).get(timeframe) or {}).get("construction_diagnostic", {}).get("reason") == reason
+     )
+     for reason in sorted({
+      str(((((symbols.get(symbol) or {}).get("candles") or {}).get(timeframe) or {}).get("construction_diagnostic") or {}).get("reason") or "UNKNOWN")
+      for symbol in scanner_symbols
+     })
+    }
+    for timeframe in ("5m", "15m")
+   },
    "worker_count": 1,
-   "description": "Initial construction visits every symbol in three separate passes: all 1m, then all 5m from 1m, then all 15m from 5m. Coverage counts actual completed local candles; missing candles are not synthesized.",
+   "description": "The worker audits all symbols in three universe-wide passes: all 1m, then all 5m from 1m, then all 15m from 5m. Pass completion means audited, not that every symbol produced a candle. Coverage counts actual completed local candles; missing candles are never synthesized.",
   },
   "candle_missing_symbols": {
    timeframe: [

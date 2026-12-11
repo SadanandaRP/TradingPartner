@@ -577,6 +577,107 @@ def _aggregate_five_minute_rows(symbol: str, rows, now_epoch: float) -> dict[int
     return result
 
 
+
+def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None) -> dict:
+    """Explain why the latest closed 5m/15m bucket is or is not available.
+
+    Diagnostics inspect canonical local source rows only. They never create,
+    repair, or fill missing candles.
+    """
+    if minutes not in (5, 15):
+        raise ValueError("Derived candle diagnostics support only 5m and 15m.")
+    now = time.time() if now_epoch is None else float(now_epoch)
+    source_minutes = 1 if minutes == 5 else 5
+    source_interval = source_minutes * 60
+    target_interval = minutes * 60
+    with _LOCK:
+        raw_source = [
+            dict(row) for row in _candles.get((symbol, source_minutes), {}).values()
+        ]
+        target_rows = {
+            int(stamp): dict(row)
+            for stamp, row in _candles.get((symbol, minutes), {}).items()
+        }
+
+    source_name = f"{source_minutes}m"
+    missing_reason = f"MISSING_{source_minutes}M_INTERVALS"
+    if not raw_source:
+        return {
+            "status": "BLOCKED", "reason": f"NO_{source_minutes}M_SOURCE_CANDLES",
+            "source_timeframe": source_name, "expected_source_count": minutes // source_minutes,
+            "observed_source_count": 0, "missing_source_timestamps": [],
+            "bucket_timestamp": None,
+        }
+
+    eligible = []
+    for row in raw_source:
+        try:
+            stamp = int(row["timestamp"])
+            if stamp % source_interval or stamp + source_interval > now:
+                continue
+            if source_minutes == 5 and row.get("complete") is not True:
+                continue
+            eligible.append(row)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    if not eligible:
+        return {
+            "status": "WAITING", "reason": f"WAITING_FOR_COMPLETED_{source_minutes}M_SOURCE",
+            "source_timeframe": source_name, "expected_source_count": minutes // source_minutes,
+            "observed_source_count": 0, "missing_source_timestamps": [],
+            "bucket_timestamp": None,
+        }
+
+    grouped = {}
+    for row in eligible:
+        stamp = int(row["timestamp"])
+        bucket = stamp - (stamp % target_interval)
+        grouped.setdefault(bucket, {})[stamp] = row
+    closed_buckets = [
+        stamp for stamp in grouped if stamp + target_interval <= now
+    ]
+    bucket = max(closed_buckets) if closed_buckets else max(grouped)
+    expected = list(range(bucket, bucket + target_interval, source_interval))
+    present = grouped[bucket]
+    missing = [stamp for stamp in expected if stamp not in present]
+    if bucket + target_interval > now:
+        status, reason = "WAITING", f"WAITING_FOR_{minutes}M_BUCKET_CLOSE"
+    elif missing:
+        status, reason = "BLOCKED", missing_reason
+    else:
+        values_valid = True
+        for row in present.values():
+            try:
+                op, high, low, close = [
+                    float(row[field]) for field in ("open", "high", "low", "close")
+                ]
+                volume = int(row.get("volume") or 0)
+                if (not all(math.isfinite(value) and value > 0 for value in (op, high, low, close))
+                        or volume < 0 or high < max(op, close, low)
+                        or low > min(op, close, high)):
+                    values_valid = False
+                    break
+            except (KeyError, TypeError, ValueError, OverflowError):
+                values_valid = False
+                break
+        built = target_rows.get(bucket)
+        if not values_valid:
+            status, reason = "BLOCKED", f"INVALID_{source_minutes}M_SOURCE_OHLCV"
+        elif built is not None and built.get("complete") is True:
+            status, reason = "READY", "COMPLETED_LOCAL_CANDLE_BUILT"
+        else:
+            status, reason = "BLOCKED", "AGGREGATION_NOT_PUBLISHED"
+
+    return {
+        "status": status, "reason": reason,
+        "source_timeframe": source_name,
+        "expected_source_count": len(expected),
+        "observed_source_count": len(present),
+        "missing_source_timestamps": missing,
+        "bucket_timestamp": bucket,
+    }
+
+
 def _store_derived_rows(symbol: str, minutes: int, rows: dict[int, dict]) -> None:
     with _LOCK:
         key = (symbol, minutes)
@@ -1464,6 +1565,7 @@ def snapshot():
                 ]
                 history_latest = history_completed[-1] if history_completed else None
                 frames[f"{minutes}m"] = {
+                    **({"construction_diagnostic": _derived_candle_diagnostic(symbol, minutes, now_epoch=now)} if minutes in (5, 15) else {}),
                     **({"history_derived_from_5m": _history_derived_15m_quality(symbol, now_epoch=now)} if minutes == 15 else {}),
                     "candles": len(bars),
                     "completed_candles": len(completed),
