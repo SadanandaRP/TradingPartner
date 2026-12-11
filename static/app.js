@@ -821,6 +821,11 @@ function renderDataFeedQuality(payload){
  const quotes=d.live_quotes||{};
  const trades=d.last_trades||{};
  const candles=d.candles||{};
+ const present5=Array.isArray(candles.symbols_with_local_5m_candle_records)?candles.symbols_with_local_5m_candle_records.length:null;
+ const valid5=Array.isArray(candles.symbols_with_valid_local_5m)?candles.symbols_with_valid_local_5m.length:null;
+ const expected5=Number(candles.expected_symbols??p.scanner_expected_symbols??p.symbols_expected??0);
+ set('datafeed-5m-validation',valid5===null?'Audit unavailable':valid5+' valid / '+expected5+' expected');
+ if(present5!==null)set('datafeed-5m-symbols',present5+' with records / '+expected5+' expected');
  set('datafeed-session-status',String(session.status||'UNKNOWN').replaceAll('_',' '));
  set('datafeed-diagnostic-summary',String(p.reason||'No live-feed explanation returned.')+' '+String(p.scanner_feed_reason||''));
  set('datafeed-diag-transport',String(transport.status||p.transport_status||'UNKNOWN').replaceAll('_',' '));
@@ -831,6 +836,9 @@ function renderDataFeedQuality(payload){
  set('datafeed-diag-candles',missing5.length+' / '+missing15.length+' missing');
  set('datafeed-diag-candle-detail','5m / 15m missing symbols');
  const diagRows=[
+  ['5m candle presence vs validation',
+   valid5!==null&&present5!==null&&valid5===present5?'MATCH':'DIFFERENT',
+   (present5===null?'Presence count unavailable':present5+' symbols have local records')+'; '+(valid5===null?'validated count unavailable':valid5+' pass freshness and volume-baseline checks')+'. Missing validated symbols: '+String(missing5.length)+'.'],
   ['NSE session',session.status||'UNKNOWN',session.reason||'Session status unavailable'],
   ['WebSocket',transport.connected?'CONNECTED':'DISCONNECTED','State '+String(transport.status||'UNKNOWN')+'; recovery_required='+String(!!transport.recovery_required)+'; reconnect_gap='+String(!!transport.reconnect_gap_detected)],
   ['Socket messages',transport.message_fresh?'FRESH':'STALE / MISSING','Last message age '+formatAge(transport.last_message_age_seconds)+'; last error '+String(transport.last_error||'None')],
