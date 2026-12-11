@@ -10,7 +10,6 @@ import math
 import queue
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -24,12 +23,13 @@ _INDEX_MAX_FEED_AGE_SECONDS = 60
 _INDEX_FUTURE_TOLERANCE_SECONDS = 2
 _SYMBOLS = tuple(WATCHLIST.values()) + _INDEX_SYMBOLS
 _LOCK = threading.RLock()
-# Preserve event order within a symbol while allowing different symbols to progress
-# independently. The two derived timeframes have separate bounded worker tasks.
+# One global candle-build lock guarantees that only one symbol is aggregated at a time.
 _SYMBOL_EVENT_LOCKS = {symbol: threading.RLock() for symbol in _SYMBOLS}
-_CANDLE_AGGREGATION_EXECUTOR = ThreadPoolExecutor(
-    max_workers=8, thread_name_prefix="TradingPartnerCandle"
-)
+_CANDLE_BUILD_LOCK = threading.RLock()
+_CANDLE_BUILD_STATE = {
+    "active_symbol": None, "last_symbol": None, "stage": "IDLE",
+    "started_at": None, "completed_at": None,
+}
 # Serialize start/stop transitions; the data lock remains dedicated to snapshots.
 _lifecycle_lock = threading.RLock()
 _socket = None
@@ -89,7 +89,7 @@ _stopping = threading.Event()
 # The SDK callback only enqueues immutable message copies. A bounded queue keeps
 # callback latency predictable; overflow latches a fail-closed data-gap state.
 _MESSAGE_QUEUE_MAXSIZE = 20000
-_MESSAGE_QUEUE_WORKERS = 8
+_MESSAGE_QUEUE_WORKERS = 1
 _MESSAGE_QUEUE_SHARD_SIZE = (_MESSAGE_QUEUE_MAXSIZE + _MESSAGE_QUEUE_WORKERS - 1) // _MESSAGE_QUEUE_WORKERS
 _MESSAGE_QUEUES = tuple(
     queue.Queue(maxsize=_MESSAGE_QUEUE_SHARD_SIZE)
@@ -392,7 +392,7 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
     return result
 
 
-def _rebuild_derived_candles(symbol: str) -> None:
+def _rebuild_derived_candles_unlocked(symbol: str) -> None:
     """Build completed timeframes in strict order: 1m -> 5m -> 15m."""
     symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
     if symbol_lock is None:
@@ -422,6 +422,24 @@ def _rebuild_derived_candles(symbol: str) -> None:
                     keep = sorted(rows)[-1000:]
                     rows = {stamp: rows[stamp] for stamp in keep}
                 _candles[key] = rows
+
+
+def _rebuild_derived_candles(symbol: str) -> None:
+    """Serialize candle aggregation globally; never build two symbols in parallel."""
+    with _CANDLE_BUILD_LOCK:
+        with _LOCK:
+            _CANDLE_BUILD_STATE.update(
+                active_symbol=symbol, stage="BUILDING_1M_5M_15M",
+                started_at=time.time(),
+            )
+        try:
+            _rebuild_derived_candles_unlocked(symbol)
+        finally:
+            with _LOCK:
+                _CANDLE_BUILD_STATE.update(
+                    active_symbol=None, last_symbol=symbol,
+                    stage="IDLE", completed_at=time.time(),
+                )
 
 
 def _update_candles(
@@ -619,7 +637,7 @@ def _update_candles(
 
 
 def handle_message(message):
-    """Serialize updates per symbol while allowing independent symbols to run concurrently."""
+    """Process one queued FYERS event at a time in the single FIFO worker."""
     symbol = message.get("symbol") if isinstance(message, dict) else None
     symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
     if symbol_lock is None:
@@ -1364,6 +1382,12 @@ def snapshot():
             "local_15m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
                 bar.get("complete") is True and bar["timestamp"] + 900 <= now
                 for bar in _candles.get((symbol, 15), {}).values())),
+            "candle_build_progress": {
+                **dict(_CANDLE_BUILD_STATE),
+                "mode": "SEQUENTIAL",
+                "worker_count": 1,
+                "symbols_total": len(WATCHLIST),
+            },
             "message_queue_diagnostics": {
                 **dict(_queue_diagnostics),
                 "pending": sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES),
@@ -1403,7 +1427,7 @@ def snapshot():
             },
             "symbols_with_local_candles": sorted({key[0] for key, bars in _candles.items() if bars}),
             "rest_fallback_enabled": True,
-            "note": "Per-symbol feed freshness and candle coverage are diagnostics. Gaps or invalid volume baselines never authorize entries.",
+            "note": "FYERS events and candle aggregation are processed sequentially. Per-symbol feed freshness and candle coverage are diagnostics. Gaps or invalid volume baselines never authorize entries.",
         }
 
 
