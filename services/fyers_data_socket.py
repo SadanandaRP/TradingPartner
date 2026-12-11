@@ -486,7 +486,7 @@ def _update_candles(
                 volume_source = "NOT_APPLICABLE_INDEX_NO_VOLUME"
             elif initial_volume_mismatch:
                 volume_source = "FYERS_CUMULATIVE_DELTA_MISMATCH"
-            elif verified_trade_delta:
+            elif verified_trade_delta and not same_interval_observation:
                 volume_source = "FYERS_LAST_TRADE_QTY_VERIFIED"
             elif last_qty > 0:
                 volume_source = "FYERS_LAST_TRADE_QTY_PARTIAL"
