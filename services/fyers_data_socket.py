@@ -425,8 +425,108 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
     return result
 
 
+
+def _aggregate_five_minute_rows(symbol: str, rows, now_epoch: float) -> dict[int, dict]:
+    """Build 15m candles strictly from three ordered, completed 5m candles."""
+    interval = 900
+    grouped = {}
+    for row in rows.values() if isinstance(rows, dict) else rows:
+        try:
+            stamp = int(row["timestamp"])
+            if stamp % 300:
+                continue
+            bucket = stamp - (stamp % interval)
+            grouped.setdefault(bucket, {})[stamp] = row
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+
+    result = {}
+    is_index = symbol in _INDEX_SYMBOLS
+    for bucket, constituents in grouped.items():
+        ordered = [constituents[key] for key in sorted(constituents)]
+        expected_stamps = [bucket, bucket + 300, bucket + 600]
+        actual_stamps = [int(row["timestamp"]) for row in ordered]
+        if len(ordered) != 3 or actual_stamps != expected_stamps:
+            continue
+        try:
+            prices = [
+                float(row[key]) for row in ordered
+                for key in ("open", "high", "low", "close")
+            ]
+            volumes = [int(row.get("volume") or 0) for row in ordered]
+            if not all(math.isfinite(value) and value > 0 for value in prices):
+                continue
+            if any(value < 0 for value in volumes):
+                continue
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        timestamp_sources = sorted({
+            str(source)
+            for row in ordered
+            for source in (
+                row.get("timestamp_sources")
+                if isinstance(row.get("timestamp_sources"), (list, tuple))
+                and row.get("timestamp_sources")
+                else [row.get("timestamp_source", "DERIVED_FROM_5M")]
+            )
+            if source
+        })
+        socket_count = sum(int(row.get("socket_observed_constituent_count") or 0) for row in ordered)
+        history_count = sum(int(row.get("history_constituent_count") or 0) for row in ordered)
+        all_socket_observed = all(row.get("all_constituents_socket_observed") is True for row in ordered)
+        baseline_valid = bool(
+            not is_index and all(row.get("volume_baseline_valid") is True
+                                 and row.get("volume_integrity_invalidated") is not True
+                                 for row in ordered)
+        )
+        result[bucket] = {
+            "timestamp": bucket,
+            "open": float(ordered[0]["open"]),
+            "high": max(float(row["high"]) for row in ordered),
+            "low": min(float(row["low"]) for row in ordered),
+            "close": float(ordered[-1]["close"]),
+            "volume": sum(volumes),
+            "ticks": sum(int(row.get("ticks") or 0) for row in ordered),
+            "complete": bool(
+                all(row.get("complete") is True for row in ordered)
+                and bucket + interval <= now_epoch
+            ),
+            "contiguous_from_previous": True,
+            "volume_baseline_valid": baseline_valid,
+            "volume_integrity_invalidated": any(
+                row.get("volume_integrity_invalidated") is True for row in ordered
+            ),
+            "volume_source": (
+                "NOT_APPLICABLE_INDEX_NO_VOLUME" if is_index
+                else "DERIVED_FROM_VALIDATED_5M" if baseline_valid
+                else "DERIVED_FROM_5M_BASELINE_UNVERIFIED"
+            ),
+            "timestamp_source": timestamp_sources[0] if len(timestamp_sources) == 1
+                else "MIXED_5M_TIMESTAMP_SOURCES",
+            "timestamp_sources": timestamp_sources,
+            "source": "LOCAL_5M_AGGREGATION",
+            "source_timeframe": "5m",
+            "constituent_count": 3,
+            "expected_constituent_count": 3,
+            "socket_observed_constituent_count": socket_count,
+            "history_constituent_count": history_count,
+            "all_constituents_socket_observed": all_socket_observed,
+            "constituent_diagnostics": [
+                diagnostic
+                for row in ordered
+                for diagnostic in (row.get("constituent_diagnostics") or [])
+            ],
+        }
+    previous = None
+    for stamp in sorted(result):
+        row = result[stamp]
+        row["contiguous_from_previous"] = previous is None or stamp == previous + interval
+        previous = stamp
+    return result
+
+
 def _rebuild_derived_candles_unlocked(symbol: str) -> None:
-    """Build completed timeframes in strict order: 1m -> 5m -> 15m."""
+    """Build completed timeframes in strict dependency order: 1m -> 5m -> 15m."""
     symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
     if symbol_lock is None:
         return
@@ -438,15 +538,16 @@ def _rebuild_derived_candles_unlocked(symbol: str) -> None:
         if not source_rows:
             return
         now_epoch = time.time()
-        # 5m is completed first. 15m is then built from the same canonical
-        # 1m source set; neither timeframe is synthesized from partial bars.
+        # Strict dependency chain: 1m source -> completed 5m -> 15m.
+        # The 15m builder consumes only the just-built 5m output; it never
+        # independently aggregates the 1m source.
         rebuilt = {}
         with _LOCK:
             _CANDLE_BUILD_STATE["stage"] = "BUILDING_5M"
         rebuilt[5] = _aggregate_minute_rows(symbol, 5, source_rows, now_epoch)
         with _LOCK:
             _CANDLE_BUILD_STATE["stage"] = "BUILDING_15M"
-        rebuilt[15] = _aggregate_minute_rows(symbol, 15, source_rows, now_epoch)
+        rebuilt[15] = _aggregate_five_minute_rows(symbol, rebuilt[5], now_epoch)
         with _LOCK:
             for minutes in (5, 15):
                 rows = rebuilt[minutes]
@@ -1185,8 +1286,8 @@ def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
     socket_by_stamp = {int(row["timestamp"]): row for row in accepted_current}
-    # Current-session 15m bars are sourced only from the parallel 1m->15m
-    # aggregation worker. Provider 5m history is not promoted into live 15m bars.
+    # Current-session 15m bars are sourced only from the sequential 1m->5m->15m
+    # builder. Provider 5m history is not promoted into live 15m bars.
     combined = historical_15m + list(socket_by_stamp.values())
     combined.sort(key=lambda row: int(row["timestamp"]))
     return combined

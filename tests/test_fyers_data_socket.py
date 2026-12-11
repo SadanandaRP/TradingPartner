@@ -276,16 +276,22 @@ def test_derived_candles_require_exact_socket_observed_minute_constituents():
     ]
     now = start + 15 * 60 + 1
     five = stream._aggregate_minute_rows("NSE:RELIANCE-EQ", 5, rows, now)
-    fifteen = stream._aggregate_minute_rows("NSE:RELIANCE-EQ", 15, rows, now)
     assert len(five) == 3
     assert all(row["complete"] for row in five.values())
     assert all(row["all_constituents_socket_observed"] for row in five.values())
     assert all(row["volume_baseline_valid"] for row in five.values())
+
+    # 15m is a downstream stage: it receives only the 5m output, never 1m rows.
+    fifteen = stream._aggregate_five_minute_rows("NSE:RELIANCE-EQ", five, now)
     assert len(fifteen) == 1
     live_15m = next(iter(fifteen.values()))
     assert live_15m["complete"] is True
+    assert live_15m["source"] == "LOCAL_5M_AGGREGATION"
+    assert live_15m["source_timeframe"] == "5m"
+    assert live_15m["constituent_count"] == 3
     assert live_15m["socket_observed_constituent_count"] == 15
     assert live_15m["all_constituents_socket_observed"] is True
+    assert live_15m["volume_baseline_valid"] is True
     assert live_15m["volume"] == 150
 
     mixed = [dict(row) for row in rows]
@@ -294,7 +300,8 @@ def test_derived_candles_require_exact_socket_observed_minute_constituents():
         ticks=0,
         volume_baseline_valid=False,
     )
-    mixed_15m = stream._aggregate_minute_rows("NSE:RELIANCE-EQ", 15, mixed, now)
+    mixed_5m = stream._aggregate_minute_rows("NSE:RELIANCE-EQ", 5, mixed, now)
+    mixed_15m = stream._aggregate_five_minute_rows("NSE:RELIANCE-EQ", mixed_5m, now)
     mixed_bar = next(iter(mixed_15m.values()))
     assert mixed_bar["complete"] is True
     assert mixed_bar["socket_observed_constituent_count"] == 14
@@ -303,7 +310,8 @@ def test_derived_candles_require_exact_socket_observed_minute_constituents():
     assert mixed_bar["volume_baseline_valid"] is False
 
     missing = rows[:7] + rows[8:]
-    gap_15m = stream._aggregate_minute_rows("NSE:RELIANCE-EQ", 15, missing, now)
+    gap_5m = stream._aggregate_minute_rows("NSE:RELIANCE-EQ", 5, missing, now)
+    gap_15m = stream._aggregate_five_minute_rows("NSE:RELIANCE-EQ", gap_5m, now)
     assert next(iter(gap_15m.values()))["complete"] is False
 
 
