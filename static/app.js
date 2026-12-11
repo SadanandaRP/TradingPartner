@@ -796,6 +796,8 @@ function renderDataFeedQuality(payload){
  set('datafeed-scanner-status',String(p.scanner_feed_status||'UNKNOWN').replaceAll('_',' '));
  set('datafeed-scanner-startup-status',String(p.scanner_startup_status||'UNKNOWN').replaceAll('_',' '));
  set('datafeed-scanner-universe',String(p.scanner_fresh_quotes??0)+' / '+String(p.scanner_expected_symbols??0));
+ set('datafeed-missing-1m',String((p.scanner_missing_1m_symbols||[]).length));
+ set('datafeed-missing-1m-detail',String((p.scanner_missing_1m_symbols||[]).join(', ')||'No missing symbols reported'));
  set('datafeed-missing-5m',String((p.scanner_missing_5m_symbols||[]).length));
  set('datafeed-missing-15m',String((p.scanner_missing_15m_symbols||[]).length));
  set('datafeed-transport',String(p.transport_status||'UNKNOWN').replaceAll('_',' '));
@@ -840,11 +842,15 @@ function renderDataFeedQuality(payload){
  set('datafeed-diag-message','Last message age '+formatAge(transport.last_message_age_seconds??p.last_message_age_seconds));
  set('datafeed-diag-quotes',String(quotes.fresh??0)+' / '+String(quotes.expected??0));
  set('datafeed-diag-trades',String(trades.fresh??0)+' / '+String(trades.required??0));
- const missing5=(candles.missing_5m_symbols||[]),missing15=(candles.missing_15m_symbols||[]);
- set('datafeed-diag-candles',missing5.length+' / '+missing15.length+' missing');
- set('datafeed-diag-candle-detail','5m / 15m missing symbols');
+ const missing1=(candles.missing_1m_symbols||[]),missing5=(candles.missing_5m_symbols||[]),missing15=(candles.missing_15m_symbols||[]);
+ set('datafeed-diag-candles',missing1.length+' / '+missing5.length+' / '+missing15.length+' missing');
+ set('datafeed-diag-candle-detail','1m / 5m / 15m missing symbols');
+ const live1=(candles.symbols_with_live_local_1m_candle_records||[]).length;
+ const required1=Number(candles.required_1m_symbols_count??candles.expected_symbols??0);
+ const notDue1=(candles.symbols_1m_not_yet_due||[]).length;
  const diagRows=[
-  ['5m candle presence vs validation',
+  ['1m candle presence',missing1.length?'DEGRADED':(notDue1===required1&&required1>0?'NOT YET DUE':'COVERED'),live1+' / '+required1+' expected symbols have completed socket-built 1m candles; missing: '+String(missing1.join(', ')||'None')+'. '+(notDue1?'Not yet due: '+notDue1+' symbols.':'')],
+ ['5m candle presence vs validation',
    valid5!==null&&present5!==null&&valid5===present5?'MATCH':'DIFFERENT',
    (present5===null?'Presence count unavailable':present5+' symbols have local records')+'; '+(valid5===null?'validated count unavailable':valid5+' pass freshness and volume-baseline checks')+'. Missing validated symbols: '+String(missing5.length)+'.'],
   ['15m candle presence vs validation',
@@ -855,7 +861,8 @@ function renderDataFeedQuality(payload){
   ['Socket messages',transport.message_fresh?'FRESH':'STALE / MISSING','Last message age '+formatAge(transport.last_message_age_seconds)+'; last error '+String(transport.last_error||'None')],
   ['Live quotes',(quotes.stale_or_missing_symbols||[]).length?'DEGRADED':'FRESH',String((quotes.stale_or_missing_symbols||[]).join(', ')||'All expected quotes fresh')],
   ['Equity last trades',(trades.stale_or_missing_symbols||[]).length?'DEGRADED':'FRESH',String((trades.stale_or_missing_symbols||[]).join(', ')||'All required last trades fresh')],
-  ['5-minute candles',missing5.length?'DEGRADED':'COVERED',String(missing5.join(', ')||'No missing symbols; freshness limit '+String(candles.max_5m_age_seconds??360)+'s')],
+  ['1-minute candles',missing1.length?'DEGRADED':(notDue1===required1&&required1>0?'NOT YET DUE':'COVERED'),String(missing1.join(', ')||'No missing symbols')+(notDue1?' · not yet due: '+notDue1:'')],
+ ['5-minute candles',missing5.length?'DEGRADED':'COVERED',String(missing5.join(', ')||'No missing symbols; freshness limit '+String(candles.max_5m_age_seconds??360)+'s')],
   ['15-minute candles',missing15.length?'DEGRADED':'COVERED',String(missing15.join(', ')||'No missing required symbols; freshness limit '+String(candles.max_15m_age_seconds??1200)+'s')],
   ['Strategy session prefix',d.strategy_session_prefix?.status||'NOT OBSERVED',
    String(d.strategy_session_prefix?.valid_symbols??0)+' / '+String(d.strategy_session_prefix?.expected_symbols??0)+' valid; missing/incomplete: '+String((d.strategy_session_prefix?.missing_or_incomplete_symbols||[]).join(', ')||'None')+'. '+String(d.strategy_session_prefix?.note||'Checked by strategy history adapter when history is requested.')],
