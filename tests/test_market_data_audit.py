@@ -386,3 +386,30 @@ def test_audit_reports_missing_live_1m_symbols_and_respects_first_close():
     early = audit_socket_feed(snapshot, expected_symbols=expected, now_epoch=before_first_minute)
     assert early["symbols_missing_1m"] == []
     assert early["symbols_1m_not_yet_due"] == expected
+
+
+
+def test_socket_feed_audit_emits_15m_diagnostics_for_non_required_symbols():
+    row = _symbol_health()
+    result = audit_socket_feed(
+        {
+            "connected": True,
+            "message_queue_diagnostics": {
+                "last_queue_age_ms": 1, "oldest_pending_age_ms": 0,
+                "pending": 0, "overflow_latched": False,
+            },
+            "recovery_required": False,
+            "symbol_health": {"NSE:RELIANCE-EQ": row},
+        },
+        expected_symbols=["NSE:RELIANCE-EQ"],
+        required_15m_symbols=[],
+        now_epoch=1000,
+    )
+
+    diagnostics = result["per_symbol_candle_diagnostics"][0]["15m"]
+    assert diagnostics["required"] is False
+    assert diagnostics["valid"] is False
+    assert diagnostics["price_quality"] == "UNKNOWN"
+    assert diagnostics["completed_count"] == 0
+    assert diagnostics["age_seconds"] is None
+    assert diagnostics["reasons"] == ["NOT_REQUIRED"]

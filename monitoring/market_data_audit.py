@@ -151,12 +151,15 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                     reasons.append("LOCAL_5M_BAR_STALE")
             if not history_5m_valid:
                 missing_5m_reasons[symbol] = reasons or ["5M_COVERAGE_VALIDATION_FAILED"]
+        # 15m is optional for symbols outside the required 15m universe,
+        # but diagnostics below are emitted for every expected symbol.
+        # Always initialize its frame so non-required symbols remain auditable.
+        fifteen = frames.get("15m") if isinstance(frames.get("15m"), dict) else {}
+        age15 = fifteen.get("latest_completed_age_seconds")
         # India VIX is deliberately 5m-only in the socket recovery contract.
         # Measure 15m record presence independently of whether the timeframe
         # has reached its validation start time.
         if symbol in required_15m:
-            fifteen = frames.get("15m") if isinstance(frames.get("15m"), dict) else {}
-            age15 = fifteen.get("latest_completed_age_seconds")
             local_15m_count = fifteen.get("completed_candles", 0)
             if isinstance(local_15m_count, int) and not isinstance(local_15m_count, bool) and local_15m_count > 0:
                 local_15m_present.append(symbol)
