@@ -199,6 +199,31 @@ def test_recovery_duplicate_trade_anchor_can_validate_following_in_minute_delta(
     assert bar["volume_baseline_valid"] is True
 
 
+def test_first_trade_quantity_exceeding_cumulative_delta_invalidates_new_minute(monkeypatch):
+    stamp = int(datetime(2026, 12, 4, 9, 20, 5, tzinfo=IST).timestamp())
+    fake_now = [stamp + 1]
+    monkeypatch.setattr(stream.time, "time", lambda: fake_now[0])
+    symbol = "NSE:RELIANCE-EQ"
+    session_date = datetime.fromtimestamp(stamp, IST).date().isoformat()
+    with stream._LOCK:
+        stream._candles.clear()
+        stream._last_day_volume[symbol] = 100
+        stream._last_volume_date[symbol] = session_date
+        stream._last_volume_timestamp[symbol] = stamp - 15
+        stream._last_trade_timestamp.clear()
+        stream._state.update(connected=True, recovery_required=False)
+    assert stream.handle_message({
+        "type": "sf", "symbol": symbol, "ltp": 100,
+        "last_traded_time": stamp, "vol_traded_today": 105,
+        "last_traded_qty": 10,
+    }) is True
+    bar = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
+    assert bar["volume_baseline_valid"] is False
+    assert bar["volume_integrity_invalidated"] is True
+    assert bar["volume_anchor_confirmed"] is False
+    assert bar["volume_source"] == "FYERS_CUMULATIVE_DELTA_MISMATCH"
+
+
 def test_derived_candles_require_exact_socket_observed_minute_constituents():
     start = int(datetime(2026, 12, 4, 9, 15, tzinfo=IST).timestamp())
     rows = [
@@ -1471,7 +1496,7 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
 
 
 
-def test_first_socket_observation_can_recover_volume_baseline_on_verified_same_minute_delta(monkeypatch):
+def test_first_socket_observation_without_in_minute_anchor_never_promotes_volume_baseline(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
     first = int(datetime(2026, 12, 11, 9, 15, 10, tzinfo=IST).timestamp())
     monkeypatch.setattr(stream.time, "time", lambda: first + 30)
@@ -1491,13 +1516,13 @@ def test_first_socket_observation_can_recover_volume_baseline_on_verified_same_m
     assert provisional["volume"] == 10
     assert provisional["volume_source"] == "FYERS_LAST_TRADE_QTY_PARTIAL"
 
-    # The next same-minute update's cumulative delta exactly matches its
-    # reported last-trade quantity, validating the provisional interval.
+    # The next delta covers only trades after the first observed update.
+    # It cannot prove that no earlier trades in this minute were missed.
     stream._update_candles(symbol, 100.1, 1015, first + 10, 15)
     recovered = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
-    assert recovered["volume_baseline_valid"] is True
+    assert recovered["volume_baseline_valid"] is False
     assert recovered["volume"] == 25
-    assert recovered["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
+    assert recovered["volume_anchor_confirmed"] is False
 
 
 def test_first_socket_observation_without_quantity_never_promotes_volume_baseline(monkeypatch):
