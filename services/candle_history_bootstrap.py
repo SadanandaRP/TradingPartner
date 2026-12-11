@@ -22,7 +22,11 @@ _stop = threading.Event()
 _thread = None
 _lock = threading.RLock()
 _lifecycle_lock = threading.RLock()
-_SYMBOLS = tuple(dict.fromkeys(WATCHLIST.values()))
+_SYMBOLS = tuple(dict.fromkeys((
+    *WATCHLIST.values(),
+    "NSE:NIFTY50-INDEX",
+    "NSE:INDIAVIX-INDEX",
+)))
 _state = {
     "status": "NOT_STARTED",
     "started_at": None,
@@ -209,6 +213,12 @@ def start_candle_history_bootstrap():
         if _thread and _thread.is_alive():
             return snapshot()
         _stop.clear()
+        _publish(
+            status="STARTING",
+            started_at=datetime.now(timezone.utc).isoformat(),
+            completed_at=None,
+            last_error=None,
+        )
         _thread = threading.Thread(
             target=_run, name="TradingPartnerCandleHistoryBootstrap", daemon=True
         )

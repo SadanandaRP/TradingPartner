@@ -27,14 +27,16 @@ async def lifespan(app: FastAPI):
     """Start background services once and stop them with a bounded shutdown."""
     from services.paper_guardian_worker import start_guardian_worker
     from services.fyers_data_socket import start_fyers_data_socket
+    from services.candle_history_bootstrap import start_candle_history_bootstrap
     from services.research_scanner_worker import start_research_scanner
     from services.premarket_intelligence import start_premarket_worker
     from services.deferred_research_scheduler import start_scheduler
 
     start_guardian_worker()
-    # Start the read-only market-data stream before the automatic scanner so
-    # its first cycle can use WebSocket data when the connection is available.
-    # The scanner retains its validated REST fallback during connection/recovery.
+    # Mark the full-universe 1m history bootstrap active before socket callbacks
+    # can trigger the first derived-candle pass. The bootstrap waits for FYERS
+    # connectivity; the socket remains read-only and the scanner remains independent.
+    start_candle_history_bootstrap()
     start_fyers_data_socket()
     start_research_scanner()
     start_premarket_worker()
@@ -57,11 +59,13 @@ async def _stop_background_services():
     from services.paper_guardian_worker import stop_guardian_worker
     from services.research_scanner_worker import stop_research_scanner
     from services.fyers_data_socket import stop_fyers_data_socket
+    from services.candle_history_bootstrap import stop_candle_history_bootstrap
     from services.premarket_intelligence import stop_premarket_worker
     from services.deferred_research_scheduler import stop_scheduler
 
     tasks = (
         ("fyers_socket", stop_fyers_data_socket),
+        ("candle_history_bootstrap", stop_candle_history_bootstrap),
         ("paper_guardian", stop_guardian_worker),
         ("research_scanner", stop_research_scanner),
         ("premarket_intelligence", stop_premarket_worker),

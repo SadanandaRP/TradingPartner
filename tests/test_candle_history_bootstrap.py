@@ -2,6 +2,7 @@
 from datetime import date, timedelta
 
 from services.candle_history_bootstrap import _fetch_5m_windows
+from services.market_data import WATCHLIST
 
 
 def test_startup_5m_history_uses_three_contiguous_bounded_windows():
@@ -31,3 +32,10 @@ def test_startup_5m_history_rejects_empty_window():
     import pytest
     with pytest.raises(RuntimeError, match="empty 5m history window"):
         _fetch_5m_windows("NSE:RELIANCE-EQ", date(2026, 12, 10), fetch=fake_fetch)
+
+
+def test_startup_bootstrap_covers_all_52_socket_symbols():
+    from services.candle_history_bootstrap import _SYMBOLS
+    from services.fyers_data_socket import _INDEX_SYMBOLS
+
+    assert set(_SYMBOLS) == set(WATCHLIST.values()) | set(_INDEX_SYMBOLS)

@@ -1524,6 +1524,45 @@ def test_initial_candle_pass_waits_for_completed_1m_source(monkeypatch):
     assert stream._CANDLE_BUILD_STATE["stage"] == "WAITING_FOR_1M_SOURCE"
 
 
+def test_initial_candle_pass_waits_for_full_universe_1m_history_bootstrap(monkeypatch):
+    import threading
+
+    symbols = ("NSE:AAA-EQ", "NSE:BBB-EQ")
+    stamp = 1_800_000_000
+    monkeypatch.setattr(stream, "WATCHLIST", {symbol: symbol for symbol in symbols})
+    monkeypatch.setattr(stream, "_SYMBOLS", symbols)
+    monkeypatch.setattr(stream, "_pipeline_stop", threading.Event())
+    monkeypatch.setattr(stream, "_stopping", threading.Event())
+    monkeypatch.setattr(stream, "_CANDLE_BUILD_STATE", {
+        "active_symbol": None, "last_symbol": None, "stage": "IDLE",
+        "started_at": None, "completed_at": None,
+        "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
+        "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
+        "initial_pass_started_at": None, "initial_pass_completed_at": None,
+    })
+    monkeypatch.setattr(stream, "_candles", {
+        (symbols[0], 1): {stamp: {
+            "timestamp": stamp, "open": 100, "high": 101,
+            "low": 99, "close": 100, "volume": 10,
+            "ticks": 1, "source": "FYERS_SOCKET_1M",
+        }}
+    })
+    monkeypatch.setattr(stream, "_last_finalized_minute_boundary", {})
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 61)
+    monkeypatch.setattr(stream, "_initial_1m_history_pass_ready", lambda: False)
+    calls = []
+    monkeypatch.setattr(stream, "_rebuild_5m_candles_unlocked",
+                        lambda symbol: calls.append(("5m", symbol)))
+    monkeypatch.setattr(stream, "_rebuild_15m_candles_unlocked",
+                        lambda symbol: calls.append(("15m", symbol)))
+
+    stream._finalize_due_candles()
+
+    assert calls == []
+    assert stream._CANDLE_BUILD_STATE["initial_pass_complete"] is False
+    assert stream._CANDLE_BUILD_STATE["stage"] == "WAITING_FOR_1M_HISTORY_BOOTSTRAP"
+
+
 def test_initial_candle_build_finishes_timeframes_in_separate_universe_passes(monkeypatch):
     import threading
 
