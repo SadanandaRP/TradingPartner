@@ -191,6 +191,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         "symbols_with_valid_local_5m": valid_local_5m,
         "local_5m_candle_records_count": len(local_5m_present),
         "valid_local_5m_symbols_count": len(valid_local_5m),
+        "required_15m_symbols_count": len(required_15m),
         "symbols_missing_15m": missing_15m,
         "symbols_with_local_15m_candle_records": local_15m_present,
         "symbols_with_valid_local_15m": valid_local_15m,
