@@ -495,8 +495,7 @@ def _update_candles(
             else:
                 volume_source = "PARTIAL_BASELINE"
             initial_volume_anchor_confirmed = bool(
-                duplicate_trade_observation
-                or (verified_trade_delta and not same_interval_observation)
+                verified_trade_delta and not same_interval_observation
             )
             bar = {
                 "timestamp": start, "open": price, "high": price, "low": price,
@@ -506,9 +505,9 @@ def _update_candles(
                     verified_trade_delta and not same_interval_observation
                     and not initial_volume_mismatch
                 ),
-                # A later delta can validate the minute only if its first
-                # contribution was anchored at a clean minute boundary, or
-                # was the exact same trade already observed by recovery.
+                # A later delta can validate the minute only when its first
+                # contribution is proven against a cumulative-volume
+                # observation from before this minute began.
                 "volume_anchor_confirmed": (
                     initial_volume_anchor_confirmed and not initial_volume_mismatch
                 ),
