@@ -65,7 +65,9 @@ def test_socket_feed_audit_rejects_history_bootstrap_as_live_candle_coverage():
         expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
     )
     assert result["status"] == "DEGRADED"
-    assert result["symbols_missing_5m"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_missing_live_5m"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_using_5m_history_fallback"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_missing_5m"] == []
 
 
 def test_history_seeded_15m_record_is_not_live_validated_coverage():
