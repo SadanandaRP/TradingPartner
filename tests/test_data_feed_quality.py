@@ -22,8 +22,8 @@ def _socket_state(**overrides):
             "last_trade_fresh": True,
             "candles": {
                 "1m": {"candles": 12, "completed_candles": 10, "latest_completed_timestamp": 100, "latest_completed_age_seconds": 4, "latest_volume_baseline_valid": True},
-                "5m": {"candles": 8, "completed_candles": 7, "latest_completed_timestamp": 90, "latest_completed_age_seconds": 20, "latest_volume_baseline_valid": True},
-                "15m": {"candles": 3, "completed_candles": 2, "latest_completed_timestamp": 60, "latest_completed_age_seconds": 80, "latest_volume_baseline_valid": False},
+                "5m": {"candles": 8, "completed_candles": 7, "latest_completed_timestamp": 90, "latest_completed_age_seconds": 20, "latest_volume_baseline_valid": True, "all_constituents_socket_observed": True},
+                "15m": {"candles": 3, "completed_candles": 2, "latest_completed_timestamp": 60, "latest_completed_age_seconds": 80, "latest_volume_baseline_valid": True, "all_constituents_socket_observed": True},
             },
         },
         "NSE:HDFCBANK-EQ": {
@@ -118,8 +118,8 @@ def test_data_feed_quality_marks_healthy_only_when_transport_and_coverage_are_he
     hdfc["last_trade_fresh"] = True
     hdfc["last_trade_age_seconds"] = 1.0
     hdfc["candles"] = {
-        "5m": {"candles": 2, "completed_candles": 1, "latest_completed_age_seconds": 30, "latest_volume_baseline_valid": True},
-        "15m": {"candles": 2, "completed_candles": 1, "latest_completed_age_seconds": 90},
+        "5m": {"candles": 2, "completed_candles": 1, "latest_completed_age_seconds": 30, "latest_volume_baseline_valid": True, "all_constituents_socket_observed": True},
+        "15m": {"candles": 2, "completed_candles": 1, "latest_completed_age_seconds": 90, "latest_volume_baseline_valid": True, "all_constituents_socket_observed": True},
     }
     result = api._build_data_feed_quality(
         state, now_epoch=1000,
@@ -540,9 +540,12 @@ def test_reconnected_transport_can_recover_quality_while_gap_stays_auditable():
         row["candles"] = {
             "5m": {"candles": 2, "completed_candles": 1,
                    "latest_completed_age_seconds": 30,
-                   "latest_volume_baseline_valid": True},
+                   "latest_volume_baseline_valid": True,
+                   "all_constituents_socket_observed": True},
             "15m": {"candles": 2, "completed_candles": 1,
-                    "latest_completed_age_seconds": 90},
+                    "latest_completed_age_seconds": 90,
+                    "latest_volume_baseline_valid": True,
+                    "all_constituents_socket_observed": True},
         }
     result = api._build_data_feed_quality(
         state, now_epoch=1000,
