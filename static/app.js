@@ -876,6 +876,13 @@ function renderDataFeedQuality(payload){
  const diagBody=$('datafeed-diagnostic-rows');
  if(diagBody)diagBody.innerHTML=diagRows.map(([name,status,detail])=>'<tr><td>'+esc(name)+'</td><td>'+esc(status)+'</td><td>'+esc(detail)+'</td></tr>').join('');
 
+ const queueShardBody=$('datafeed-queue-shard-rows');
+ if(queueShardBody){
+  const queue=d.feed_diagnostics?.message_queue||{};
+  const shards=queue.shards&&typeof queue.shards==='object'?Object.entries(queue.shards):[];
+  queueShardBody.innerHTML=shards.length?shards.map(([id,row])=>'<tr><td>'+esc(id)+'</td><td>'+esc(String(row.pending??0)+' / '+String(row.capacity??'—'))+'</td><td>'+esc(row.max_pending??0)+'</td><td>'+esc(row.last_queue_age_ms==null?'—':row.last_queue_age_ms+' ms')+'</td><td>'+esc(row.max_queue_age_ms==null?'—':row.max_queue_age_ms+' ms')+'</td><td>'+esc(row.processed??0)+'</td><td>'+esc(row.overflow_count??0)+'</td><td>'+esc(row.worker_errors??0)+'</td></tr>').join(''):'<tr><td colspan="8" class="empty-cell">Per-shard queue diagnostics unavailable.</td></tr>';
+ }
+
  const candleTraceBody=$('datafeed-candle-trace-rows');
  if(candleTraceBody){
   const traceRows=Array.isArray(candles.per_symbol_candle_diagnostics)?candles.per_symbol_candle_diagnostics:[];
