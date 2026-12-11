@@ -922,6 +922,48 @@ def test_socket_disconnect_is_counted_once_and_reconnect_gap_survives_transport_
 
 
 
+def test_sdk_auto_reconnect_starts_clean_candle_generation(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    with stream._LOCK:
+        stream._candles[(symbol, 1)] = {100: {"timestamp": 100}}
+        stream._candles[(symbol, 5)] = {100: {"timestamp": 100}}
+        stream._history_candles[(symbol, 5)] = {100: {"timestamp": 100}}
+        stream._quotes[symbol] = {"ltp": 100}
+        stream._state.update(
+            connected=False, recovery_required=True,
+            reconnect_gap_detected=True, feed_generation=12,
+        )
+
+    assert stream._begin_reconnect_generation_if_needed() is True
+
+    with stream._LOCK:
+        assert (symbol, 1) not in stream._candles
+        assert (symbol, 5) not in stream._candles
+        assert (symbol, 5) not in stream._history_candles
+        assert symbol not in stream._quotes
+        assert stream._state["feed_generation"] == 13
+        assert stream._state["reconnect_gap_detected"] is False
+        assert stream._state["recovery_required"] is True
+        assert stream._state["status"] == "BOOTSTRAPPING"
+
+
+def test_sdk_connect_without_reconnect_gap_does_not_reset_candle_generation():
+    symbol = "NSE:RELIANCE-EQ"
+    row = {"timestamp": 100}
+    with stream._LOCK:
+        stream._candles[(symbol, 1)] = {100: row}
+        stream._state.update(
+            connected=False, recovery_required=True,
+            reconnect_gap_detected=False, feed_generation=4,
+        )
+
+    assert stream._begin_reconnect_generation_if_needed() is False
+
+    with stream._LOCK:
+        assert stream._candles[(symbol, 1)][100] is row
+        assert stream._state["feed_generation"] == 4
+
+
 def test_socket_builds_candles_in_memory_without_persistence_hooks(monkeypatch):
     stamp = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
     monkeypatch.setattr(stream.time, "time", lambda: stamp + 61)
