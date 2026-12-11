@@ -34,7 +34,9 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                       else set(str(s) for s in required_trade_symbols) & set(expected))
     try:
         local_now = datetime.fromtimestamp(float(now_epoch), _IST)
-        fifteen_due = local_now.weekday() < 5 and local_now.time().replace(tzinfo=None) >= local_time(9, 30)
+        session_weekday = local_now.weekday() < 5
+        one_due = session_weekday and local_now.time().replace(tzinfo=None) >= local_time(9, 16)
+        fifteen_due = session_weekday and local_now.time().replace(tzinfo=None) >= local_time(9, 30)
     except (TypeError, ValueError, OverflowError, OSError):
         fifteen_due = True
     if not expected:
@@ -54,6 +56,9 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
     valid_local_15m = []
     not_yet_due_15m = []
     stale_trades = []
+    live_1m_present = []
+    missing_1m = []
+    not_yet_due_1m = []
     missing_1m_continuity = []
     quote_ages = {}
     for symbol in expected:
@@ -83,6 +88,16 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         ):
             missing_1m_continuity.append(symbol)
         frames = row.get("candles") if isinstance(row.get("candles"), dict) else {}
+        one = frames.get("1m") if isinstance(frames.get("1m"), dict) else {}
+        one_count = one.get("completed_candles", 0)
+        one_live = (isinstance(one_count, int) and not isinstance(one_count, bool)
+                    and one_count > 0 and one.get("all_constituents_socket_observed") is True)
+        if one_live:
+            live_1m_present.append(symbol)
+        if not one_due:
+            not_yet_due_1m.append(symbol)
+        elif not one_live:
+            missing_1m.append(symbol)
         five = frames.get("5m") if isinstance(frames.get("5m"), dict) else {}
         five_history = five.get("history_bootstrap") if isinstance(five.get("history_bootstrap"), dict) else {}
         age5 = five.get("latest_completed_age_seconds")
@@ -186,6 +201,10 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         "queue_last_age_ms": queue_last_age,
         "queue_oldest_pending_age_ms": queue_oldest_age,
         "queue_pending": queue_pending,
+        "symbols_missing_1m": missing_1m,
+        "symbols_with_live_local_1m_candle_records": live_1m_present,
+        "symbols_1m_not_yet_due": not_yet_due_1m,
+        "required_1m_symbols_count": len(expected),
         "symbols_missing_1m_continuity": missing_1m_continuity,
         "expected_symbols": len(expected),
         "fresh_quotes": fresh_count,
