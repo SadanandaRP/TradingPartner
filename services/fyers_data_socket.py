@@ -282,6 +282,21 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
                     for row in ordered)
         )
         invalidated = any(row.get("volume_integrity_invalidated") is True for row in ordered)
+        timestamp_sources = sorted({
+            str(source)
+            for row in ordered
+            for source in (
+                row.get("timestamp_sources")
+                if isinstance(row.get("timestamp_sources"), (list, tuple))
+                and row.get("timestamp_sources")
+                else [row.get("timestamp_source", "DERIVED_FROM_1M")]
+            )
+            if source
+        })
+        aggregate_timestamp_source = (
+            timestamp_sources[0] if len(timestamp_sources) == 1
+            else "MIXED_1M_TIMESTAMP_SOURCES"
+        )
         try:
             prices = [
                 float(row[key])
@@ -316,7 +331,8 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
                 else "DERIVED_FROM_VALIDATED_1M" if baseline_valid
                 else "DERIVED_FROM_1M_BASELINE_UNVERIFIED"
             ),
-            "timestamp_source": ordered[0].get("timestamp_source", "DERIVED_FROM_1M"),
+            "timestamp_source": aggregate_timestamp_source,
+            "timestamp_sources": timestamp_sources,
             "source": "LOCAL_1M_AGGREGATION",
             "source_timeframe": "1m",
             "constituent_count": len(ordered),
@@ -542,6 +558,17 @@ def _update_candles(
         bar["high"] = max(bar["high"], price)
         bar["low"] = min(bar["low"], price)
         bar["close"] = price
+        observed_timestamp_sources = set(
+            bar.get("timestamp_sources")
+            or ([bar.get("timestamp_source")] if bar.get("timestamp_source") else [])
+        )
+        observed_timestamp_sources.add(timestamp_source)
+        bar["timestamp_sources"] = sorted(observed_timestamp_sources)
+        bar["timestamp_source"] = (
+            next(iter(observed_timestamp_sources))
+            if len(observed_timestamp_sources) == 1
+            else "MIXED_1M_TIMESTAMP_SOURCES"
+        )
         bar["ticks"] += 1
         bar["volume"] += bar_delta
         bar["complete"] = time.time() >= start + 60
