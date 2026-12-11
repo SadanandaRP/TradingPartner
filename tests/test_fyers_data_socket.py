@@ -1524,7 +1524,7 @@ def test_initial_candle_pass_waits_for_completed_1m_source(monkeypatch):
     assert stream._CANDLE_BUILD_STATE["stage"] == "WAITING_FOR_1M_SOURCE"
 
 
-def test_initial_candle_pass_waits_for_full_universe_1m_history_bootstrap(monkeypatch):
+def test_initial_candle_pass_does_not_wait_for_full_universe_history_bootstrap(monkeypatch):
     import threading
 
     symbols = ("NSE:AAA-EQ", "NSE:BBB-EQ")
@@ -1558,9 +1558,15 @@ def test_initial_candle_pass_waits_for_full_universe_1m_history_bootstrap(monkey
 
     stream._finalize_due_candles()
 
-    assert calls == []
-    assert stream._CANDLE_BUILD_STATE["initial_pass_complete"] is False
-    assert stream._CANDLE_BUILD_STATE["stage"] == "WAITING_FOR_1M_HISTORY_BOOTSTRAP"
+    assert calls == [
+        ("5m", symbols[0]), ("5m", symbols[1]),
+        ("15m", symbols[0]), ("15m", symbols[1]),
+    ]
+    assert stream._CANDLE_BUILD_STATE["initial_pass_complete"] is True
+    assert stream._CANDLE_BUILD_STATE["stage"] == "INITIAL_PASS_COMPLETE"
+    assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"] == {
+        "1m": 2, "5m": 2, "15m": 2,
+    }
 
 
 def test_initial_candle_build_finishes_timeframes_in_separate_universe_passes(monkeypatch):

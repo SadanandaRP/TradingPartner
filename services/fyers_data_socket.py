@@ -184,25 +184,14 @@ def _message_queue_for_symbol(symbol):
 
 
 def _initial_1m_history_pass_ready() -> bool:
-    """Return true only after startup 1m history has been loaded for the full universe.
+    """Keep live candle construction independent of the optional REST bootstrap.
 
-    If the bootstrap service is not running (for isolated use/tests), retain the
-    socket-only behavior. Once startup bootstrap is active, do not begin the
-    universe-wide 5m/15m passes while any symbol's 1m history task is pending.
+    The canonical live pipeline is built from observed socket ticks. A slow,
+    rate-limited, or retrying history bootstrap must never hold the sequential
+    1m -> 5m -> 15m audit hostage. Validated provider history remains isolated
+    in its own cache and is not required to start the live candle passes.
     """
-    try:
-        from services.candle_history_bootstrap import snapshot as history_snapshot
-        state = history_snapshot()
-    except Exception:
-        # A diagnostic dependency must not disable the live socket-only path.
-        return True
-    status = str(state.get("status") or "NOT_STARTED").upper()
-    if status in {"NOT_STARTED", "STOPPED"}:
-        return True
-    frame = (state.get("timeframes") or {}).get("1m") or {}
-    total = int(frame.get("total_symbols") or state.get("total_symbols") or 0)
-    completed = int(frame.get("completed_symbols") or 0)
-    return total > 0 and completed >= total
+    return True
 
 
 def _finalize_due_candles():
@@ -240,12 +229,9 @@ def _finalize_due_candles():
             if initial_pass and _CANDLE_BUILD_STATE.get("initial_pass_started_at") is None:
                 _CANDLE_BUILD_STATE["stage"] = "WAITING_FOR_1M_SOURCE"
             return
-        # Startup history is loaded as a complete universe-wide 1m pass. Do
-        # not start the 5m pass early while later symbols are still receiving
-        # their broker-provided 1m session prefix.
-        if initial_pass and not _initial_1m_history_pass_ready():
-            _CANDLE_BUILD_STATE["stage"] = "WAITING_FOR_1M_HISTORY_BOOTSTRAP"
-            return
+        # REST history bootstrap is deliberately non-blocking. The live
+        # sequential passes audit only the canonical observed 1m socket rows;
+        # provider history remains separate and cannot delay candle progress.
 
         _CANDLE_BUILD_STATE["timeframe_symbols_checked"] = {
             "1m": 0, "5m": 0, "15m": 0,
