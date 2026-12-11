@@ -862,8 +862,8 @@ function renderDataFeedQuality(payload){
   ['Live quotes',(quotes.stale_or_missing_symbols||[]).length?'DEGRADED':'FRESH',String((quotes.stale_or_missing_symbols||[]).join(', ')||'All expected quotes fresh')],
   ['Equity last trades',(trades.stale_or_missing_symbols||[]).length?'DEGRADED':'FRESH',String((trades.stale_or_missing_symbols||[]).join(', ')||'All required last trades fresh')],
   ['1-minute candles',missing1.length?'DEGRADED':(notDue1===required1&&required1>0?'NOT YET DUE':'COVERED'),String(missing1.join(', ')||'No missing symbols')+(notDue1?' · not yet due: '+notDue1:'')],
- ['5-minute candles',missing5.length?'DEGRADED':'COVERED',String(missing5.join(', ')||'No missing symbols; freshness limit '+String(candles.max_5m_age_seconds??360)+'s')],
-  ['15-minute candles',missing15.length?'DEGRADED':'COVERED',String(missing15.join(', ')||'No missing required symbols; freshness limit '+String(candles.max_15m_age_seconds??1200)+'s')],
+ ['5-minute candles',missing5.length?'DEGRADED':'COVERED',String(missing5.join(', ')||'No missing symbols; freshness limit '+String(candles.max_5m_age_seconds??360)+'s')+' · live validation failures: '+String((candles.expected_symbols??0)-(valid5??0))+'; history fallback: '+String((candles.symbols_using_5m_history_fallback||[]).length)],
+  ['15-minute candles',missing15.length?'DEGRADED':'COVERED',String(missing15.join(', ')||'No missing required symbols; freshness limit '+String(candles.max_15m_age_seconds??1200)+'s')+' · validation reasons: '+Object.entries(candles.missing_15m_reasons||{}).map(([symbol,reasons])=>symbol+': '+reasons.join('/')).join('; ')],
   ['Strategy session prefix',d.strategy_session_prefix?.status||'NOT OBSERVED',
    String(d.strategy_session_prefix?.valid_symbols??0)+' / '+String(d.strategy_session_prefix?.expected_symbols??0)+' valid; missing/incomplete: '+String((d.strategy_session_prefix?.missing_or_incomplete_symbols||[]).join(', ')||'None')+'. '+String(d.strategy_session_prefix?.note||'Checked by strategy history adapter when history is requested.')],
   ['Entry authority','DISABLED','Feed diagnostics never authorize entries; paper risk and strategy gates remain independent']
@@ -871,6 +871,25 @@ function renderDataFeedQuality(payload){
  const diagBody=$('datafeed-diagnostic-rows');
  if(diagBody)diagBody.innerHTML=diagRows.map(([name,status,detail])=>'<tr><td>'+esc(name)+'</td><td>'+esc(status)+'</td><td>'+esc(detail)+'</td></tr>').join('');
 
+ const candleTraceBody=$('datafeed-candle-trace-rows');
+ if(candleTraceBody){
+  const traceRows=Array.isArray(candles.per_symbol_candle_diagnostics)?candles.per_symbol_candle_diagnostics:[];
+  const renderFrame=(frame,tf)=>{
+   if(!frame)return 'No '+tf+' diagnostic';
+   const cause=(frame.reasons||[]).join(', ')|| (frame.valid?'VALID':'NOT VALIDATED');
+   const constituents=Array.isArray(frame.constituents)?frame.constituents:[];
+   const stamps=constituents.map(x=>{
+    const dt=x.timestamp?new Date(Number(x.timestamp)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'—';
+    const source=x.source==='FYERS_SOCKET_1M'?'WS':x.source==='FYERS_HISTORY_BOOTSTRAP_1M'?'HIST':'OTHER';
+    const volume=x.volume_baseline_valid?'VOL✓':x.volume_integrity_invalidated?'VOL!':'VOL?';
+    return dt+' '+source+' '+volume;
+   });
+   const coverage=String(frame.socket_constituents??0)+'/'+String(frame.expected_constituents??0)+' socket minutes';
+   const baseline='baseline '+(frame.volume_baseline_valid?'VALID':'UNVERIFIED')+' · '+String(frame.volume_source||'source unknown');
+   return cause+' · '+coverage+' · '+baseline+(stamps.length?' · '+stamps.join(' | '):' · constituent timestamps unavailable');
+  };
+  candleTraceBody.innerHTML=traceRows.length?traceRows.map(row=>'<tr><td>'+esc(row.symbol)+'</td><td>'+esc(renderFrame(row['5m'],'5m'))+'</td><td>'+esc((row['5m']?.constituents||[]).map(x=>x.timestamp?new Date(Number(x.timestamp)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'—').join(', ')||'No constituent trace')+'</td><td>'+esc(renderFrame(row['15m'],'15m'))+'</td><td>'+esc((row['15m']?.constituents||[]).map(x=>x.timestamp?new Date(Number(x.timestamp)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'—').join(', ')||'No constituent trace')+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No candle diagnostics returned.</td></tr>';
+ }
  const socket=d.socket||{};
  const messageTypes=socket.message_types||{};
  const rejectionReasons=socket.rejections_by_reason||{};
