@@ -111,7 +111,9 @@ _SYMBOL_QUEUE_INDEX = {
     for index, symbol in enumerate(_SYMBOLS)
 }
 _pipeline_stop = threading.Event()
+_candle_builder_wakeup = threading.Event()
 _message_worker_threads = {}
+_candle_builder_thread = None
 _last_finalized_minute_boundary: dict[str, int] = {}
 _queue_diagnostics = {
     "capacity": _MESSAGE_QUEUE_MAXSIZE, "enqueued": 0, "processed": 0,
@@ -131,15 +133,16 @@ _queue_shard_diagnostics = {
 
 
 def _message_queue_worker(message_queue, shard_index):
-    """Consume socket events and candle boundaries on one sequential worker."""
+    """Consume FYERS events only; never run a universe candle pass here.
+
+    Keeping this worker dedicated to event ingestion means a long 5m/15m
+    universe pass cannot stop queued ticks from reaching the live 1m builder.
+    """
     shard_key = str(shard_index)
-    last_boundary_scan = 0.0
     while not _pipeline_stop.is_set():
         try:
             queued_at, message = message_queue.get(timeout=0.25)
         except queue.Empty:
-            _finalize_due_candles()
-            last_boundary_scan = time.monotonic()
             continue
         try:
             if _pipeline_stop.is_set():
@@ -157,12 +160,7 @@ def _message_queue_worker(message_queue, shard_index):
                     max(float(_queue_diagnostics["max_queue_age_ms"]), age_ms), 3
                 )
             handle_message(message)
-            # A busy socket must not starve candle-boundary construction.
-            # Due symbols are processed serially on this same worker.
-            now_monotonic = time.monotonic()
-            if now_monotonic - last_boundary_scan >= 0.25:
-                _finalize_due_candles()
-                last_boundary_scan = now_monotonic
+            _candle_builder_wakeup.set()
             with _LOCK:
                 _queue_diagnostics["processed"] += 1
                 shard = _queue_shard_diagnostics[shard_key]
@@ -177,6 +175,18 @@ def _message_queue_worker(message_queue, shard_index):
         finally:
             message_queue.task_done()
 
+
+def _candle_builder_worker():
+    """Run the sole sequential 1m -> 5m -> 15m candle builder."""
+    while not _pipeline_stop.is_set():
+        _candle_builder_wakeup.wait(timeout=0.25)
+        _candle_builder_wakeup.clear()
+        if _pipeline_stop.is_set():
+            return
+        try:
+            _finalize_due_candles()
+        except Exception:
+            _logger.exception("Sequential FYERS candle pass failed.")
 
 def _message_queue_for_symbol(symbol):
     """Return the stable FIFO shard assigned to a symbol."""
@@ -309,8 +319,8 @@ def _finalize_due_candles():
         )
 
 def _ensure_pipeline_workers():
-    """Start the one FIFO event/candle worker; no parallel candle finalizer."""
-    global _message_worker_threads
+    """Start one event worker and one independent sequential candle builder."""
+    global _message_worker_threads, _candle_builder_thread
     with _lifecycle_lock:
         _pipeline_stop.clear()
         message_queue = _MESSAGE_QUEUES[0]
@@ -319,11 +329,19 @@ def _ensure_pipeline_workers():
             worker = threading.Thread(
                 target=_message_queue_worker,
                 args=(message_queue, 0),
-                name="TradingPartnerFyersSequentialWorker",
+                name="TradingPartnerFyersEventWorker",
                 daemon=True,
             )
             _message_worker_threads[0] = worker
             worker.start()
+        if _candle_builder_thread is None or not _candle_builder_thread.is_alive():
+            _candle_builder_wakeup.set()
+            _candle_builder_thread = threading.Thread(
+                target=_candle_builder_worker,
+                name="TradingPartnerFyersSequentialCandleBuilder",
+                daemon=True,
+            )
+            _candle_builder_thread.start()
 
 
 def _clear_message_queue():
@@ -800,9 +818,13 @@ def _rebuild_derived_candles(symbol: str) -> None:
 
 
 def _update_candles(*args, **kwargs):
-    """Serialize live 1m mutation with history seeding and derived aggregation."""
-    with _CANDLE_BUILD_LOCK:
-        return _update_candles_locked(*args, **kwargs)
+    """Apply a live 1m update without waiting for a universe candle pass.
+
+    The shared cache is protected by _LOCK inside the update path. Derived
+    aggregation snapshots source rows under that lock and computes after
+    releasing it, so socket ticks do not wait for 5m/15m aggregation.
+    """
+    return _update_candles_locked(*args, **kwargs)
 
 def _update_candles_locked(
     symbol: str, price: float, volume_total: int, stamp: int,
@@ -996,22 +1018,19 @@ def _update_candles_locked(
             _last_day_volume[symbol] = volume_total
             _last_volume_date[symbol] = session_date
             _last_volume_timestamp[symbol] = stamp
-    # Derived 5m/15m bars are built only by the single FIFO worker's
-    # sequential boundary pass. Never rebuild derived timeframes per tick.
+    # Derived 5m/15m bars are built only by the dedicated sequential
+    # candle-builder worker. Never rebuild derived timeframes per tick.
     _trace_candle(symbol, "accepted", stamp=stamp)
 
 
 def handle_message(message):
-    """Process one queued FYERS event under the global candle-state owner."""
-    symbol = message.get("symbol") if isinstance(message, dict) else None
-    symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
-    # Always acquire locks in global -> symbol order. The same global lock is
-    # used by history seeding, recovery, reset and derived-candle construction.
-    with _CANDLE_BUILD_LOCK:
-        if symbol_lock is None:
-            return _handle_message_ordered(message)
-        with symbol_lock:
-            return _handle_message_ordered(message)
+    """Process one FYERS event without taking the derived-builder lock.
+
+    Tick updates serialize on the short-lived shared-data lock. The builder
+    snapshots source rows under that lock and aggregates outside it, allowing
+    live 1m updates to continue while 5m/15m passes run.
+    """
+    return _handle_message_ordered(message)
 
 
 def _handle_message_ordered(message):

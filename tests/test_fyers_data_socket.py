@@ -2140,3 +2140,47 @@ def test_trace_captures_per_symbol_message_types_and_rejection_reasons(monkeypat
     assert row["messages_by_type"]["sf"] == 1
     assert row["rejected_ticks"] == 1
     assert row["rejections_by_reason"]["MISSING_OR_INVALID_LAST_TRADE_TIME"] == 1
+
+
+def test_event_worker_keeps_processing_while_sequential_candle_pass_is_blocked(monkeypatch):
+    """A slow universe candle pass must not stall the FYERS event consumer."""
+    import queue
+    import threading
+    import time
+
+    stop = threading.Event()
+    wakeup = threading.Event()
+    monkeypatch.setattr(stream, "_pipeline_stop", stop)
+    monkeypatch.setattr(stream, "_candle_builder_wakeup", wakeup)
+
+    builder_entered = threading.Event()
+    release_builder = threading.Event()
+    event_processed = threading.Event()
+    monkeypatch.setattr(
+        stream, "_finalize_due_candles",
+        lambda: (builder_entered.set(), release_builder.wait(timeout=2)),
+    )
+    monkeypatch.setattr(stream, "handle_message", lambda message: event_processed.set())
+
+    builder = threading.Thread(target=stream._candle_builder_worker, daemon=True)
+    builder.start()
+    wakeup.set()
+    assert builder_entered.wait(timeout=1)
+
+    message_queue = queue.Queue()
+    event_worker = threading.Thread(
+        target=stream._message_queue_worker, args=(message_queue, 0), daemon=True
+    )
+    event_worker.start()
+    message_queue.put((time.perf_counter(), {"symbol": "NSE:RELIANCE-EQ", "type": "sf"}))
+
+    try:
+        assert event_processed.wait(timeout=1), (
+            "FYERS event processing must continue while candle construction is busy"
+        )
+    finally:
+        stop.set()
+        release_builder.set()
+        wakeup.set()
+        event_worker.join(timeout=1)
+        builder.join(timeout=1)
