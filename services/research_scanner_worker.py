@@ -580,6 +580,7 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
 
 def _check_market_data_readiness():
     """Wait only for the live socket and sequential local 1m/5m/15m candles."""
+    global _last_readiness_master_result, _last_readiness_master_check_epoch
     from services.fyers_connection import fyers_status
     from services.fyers_data_socket import snapshot as socket_snapshot
     from services.market_data import WATCHLIST
