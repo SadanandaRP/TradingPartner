@@ -557,8 +557,9 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         latest = session_bars[-1]
         local_age = moment.timestamp() - (latest["timestamp"] + minutes * 60)
 
-    # Only index data may use a fresh provider tail when the socket is unavailable.
-    # Equity live-session candles are local-only; missing bars remain missing.
+    # A fresh, contiguous provider session prefix may cover a completed-bar gap
+    # when canonical local aggregation is unavailable. It remains provider-owned
+    # and provenance-labelled; it is never promoted into the socket candle cache.
     provider_session = [
         row for row in cached_history
         if epoch_ist_date(row["timestamp"]) == local_date
@@ -606,6 +607,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     # so it is never confused with a locally observed live candle.
     provider_fresh = (
         provider_age is not None and 0 <= provider_age <= max_age
+        and provider_prefix_complete
     )
     if local_fresh:
         age = local_age
@@ -693,10 +695,9 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             # would discard fresh local bars when the provider prefix needed repair.
 
     if not session_bars or age is None or age < 0 or age > max_age:
-        # Current-session provider rows are strategy inputs only for the two
-        # explicitly supported market indices. Equity current-session bars
-        # must come from the local canonical 1m aggregation pipeline; provider
-        # rows may still be used for historical context and prefix diagnostics.
+        # Provider rows may be used as a completed-bar fallback only when the
+        # entire observed session prefix is contiguous and fresh. They remain
+        # distinguishable from local socket candles and cannot authorize entries.
         allowed_provider_session = (
             provider_session if provider_fresh else
             _provider_opening_prefix(provider_session, local_date, minutes)
