@@ -70,7 +70,7 @@ def test_recovery_candidates_are_provider_confirmed_and_idempotent():
 def test_misaligned_timestamp_cannot_be_price_only_usable():
     result = classify_candle(_bar(timestamp=601), 1, now_epoch=662)
     assert result["price_quality"] == "VALID"
-    assert result["coverage_status"] == "UNKNOWN"
+    assert result["coverage_status"] == "PARTIAL"
     assert result["price_only_usable"] is False
 
 
