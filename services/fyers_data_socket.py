@@ -104,13 +104,24 @@ _candle_finalizer_thread = None
 _last_finalized_minute_boundary: dict[str, int] = {}
 _queue_diagnostics = {
     "capacity": _MESSAGE_QUEUE_MAXSIZE, "enqueued": 0, "processed": 0,
-    "overflow_count": 0, "last_queue_age_ms": None,
+    "overflow_count": 0, "dropped_after_overflow": 0,
+    "worker_errors": 0, "last_queue_age_ms": None,
     "max_queue_age_ms": 0.0, "overflow_latched": False,
+}
+_queue_shard_diagnostics = {
+    str(index): {
+        "capacity": _MESSAGE_QUEUE_SHARD_SIZE, "enqueued": 0,
+        "processed": 0, "worker_errors": 0, "overflow_count": 0,
+        "pending": 0, "max_pending": 0, "last_processed_at": None,
+        "last_queue_age_ms": None, "max_queue_age_ms": 0.0,
+    }
+    for index in range(_MESSAGE_QUEUE_WORKERS)
 }
 
 
-def _message_queue_worker(message_queue):
+def _message_queue_worker(message_queue, shard_index):
     """Consume one FIFO shard; a symbol is always routed to the same shard."""
+    shard_key = str(shard_index)
     while not _pipeline_stop.is_set():
         try:
             queued_at, message = message_queue.get(timeout=0.25)
@@ -121,6 +132,12 @@ def _message_queue_worker(message_queue):
                 continue
             age_ms = max(0.0, (time.perf_counter() - queued_at) * 1000.0)
             with _LOCK:
+                shard = _queue_shard_diagnostics[shard_key]
+                shard["pending"] = message_queue.qsize()
+                shard["last_queue_age_ms"] = round(age_ms, 3)
+                shard["max_queue_age_ms"] = round(
+                    max(float(shard["max_queue_age_ms"]), age_ms), 3
+                )
                 _queue_diagnostics["last_queue_age_ms"] = round(age_ms, 3)
                 _queue_diagnostics["max_queue_age_ms"] = round(
                     max(float(_queue_diagnostics["max_queue_age_ms"]), age_ms), 3
@@ -128,9 +145,14 @@ def _message_queue_worker(message_queue):
             handle_message(message)
             with _LOCK:
                 _queue_diagnostics["processed"] += 1
+                shard = _queue_shard_diagnostics[shard_key]
+                shard["processed"] += 1
+                shard["pending"] = message_queue.qsize()
+                shard["last_processed_at"] = time.time()
         except Exception:
             with _LOCK:
-                _socket_diagnostics["callback_errors"] += 1
+                _queue_diagnostics["worker_errors"] += 1
+                _queue_shard_diagnostics[shard_key]["worker_errors"] += 1
             _logger.exception("Queued FYERS market-data message processing failed.")
         finally:
             message_queue.task_done()
@@ -182,7 +204,7 @@ def _ensure_pipeline_workers():
             if worker is None or not worker.is_alive():
                 worker = threading.Thread(
                     target=_message_queue_worker,
-                    args=(message_queue,),
+                    args=(message_queue, index),
                     name=f"TradingPartnerFyersMessageQueue-{index}",
                     daemon=True,
                 )
@@ -346,6 +368,12 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
                     "source": row.get("source"),
                     "ticks": int(row.get("ticks") or 0),
                     "volume_baseline_valid": row.get("volume_baseline_valid") is True,
+                    "volume_baseline_reason": (
+                        "NOT_APPLICABLE_INDEX" if symbol in _INDEX_SYMBOLS
+                        else "VALIDATED" if row.get("volume_baseline_valid") is True
+                        else "INTEGRITY_INVALIDATED" if row.get("volume_integrity_invalidated") is True
+                        else str(row.get("volume_source") or "BASELINE_UNAVAILABLE")
+                    ),
                     "volume_integrity_invalidated": row.get("volume_integrity_invalidated") is True,
                     "volume_source": row.get("volume_source"),
                     "timestamp_source": row.get("timestamp_source"),
@@ -1225,6 +1253,12 @@ def snapshot():
                         else (1 if latest and latest.get("source") == "FYERS_HISTORY_BOOTSTRAP_1M" else 0)
                     ),
                     "latest_volume_source": latest.get("volume_source") if latest else None,
+                    "latest_volume_baseline_reason": (
+                        "NOT_APPLICABLE_INDEX" if symbol in _INDEX_SYMBOLS
+                        else "VALIDATED" if latest and latest.get("volume_baseline_valid") is True
+                        else "INTEGRITY_INVALIDATED" if latest and latest.get("volume_integrity_invalidated") is True
+                        else str(latest.get("volume_source") or "BASELINE_UNAVAILABLE") if latest else None
+                    ),
                     "latest_timestamp_source": latest.get("timestamp_source") if latest else None,
                     "latest_completed_constituents": list(latest.get("constituent_diagnostics") or []) if latest else [],
                     "latest_observed_constituents": list(latest_observed.get("constituent_diagnostics") or []) if latest_observed else [],
@@ -1311,6 +1345,22 @@ def snapshot():
                 **dict(_queue_diagnostics),
                 "pending": sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES),
                 "oldest_pending_age_ms": _oldest_pending_queue_age_ms(),
+                "shards": {
+                    str(index): {
+                        **dict(_queue_shard_diagnostics[str(index)]),
+                        "pending": message_queue.qsize(),
+                    }
+                    for index, message_queue in enumerate(_MESSAGE_QUEUES)
+                },
+                "health": (
+                    "BLOCKED" if _queue_diagnostics.get("overflow_latched")
+                    else "DEGRADED" if (
+                        sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES)
+                        >= max(1, int(_MESSAGE_QUEUE_MAXSIZE * 0.8))
+                        or _oldest_pending_queue_age_ms() >= 1000
+                    )
+                    else "HEALTHY"
+                ),
             },
             "socket_diagnostics": {
                 **dict(_socket_diagnostics),
@@ -1401,15 +1451,35 @@ def _on_message(message):
             payload = message
         else:
             payload = dict(message)
-        _message_queue_for_symbol(
+        with _LOCK:
+            if _queue_diagnostics.get("overflow_latched"):
+                _queue_diagnostics["dropped_after_overflow"] += 1
+                return
+        message_queue = _message_queue_for_symbol(
             payload.get("symbol") if isinstance(payload, dict) else None
-        ).put_nowait((time.perf_counter(), payload))
+        )
+        shard_index = next(
+            index for index, candidate in enumerate(_MESSAGE_QUEUES)
+            if candidate is message_queue
+        )
+        message_queue.put_nowait((time.perf_counter(), payload))
         with _LOCK:
             _queue_diagnostics["enqueued"] += 1
+            shard = _queue_shard_diagnostics[str(shard_index)]
+            shard["enqueued"] += 1
+            pending = message_queue.qsize()
+            shard["pending"] = pending
+            shard["max_pending"] = max(int(shard["max_pending"]), pending)
     except queue.Full:
         with _LOCK:
             _queue_diagnostics["overflow_count"] += 1
             _queue_diagnostics["overflow_latched"] = True
+            if "message_queue" in locals():
+                shard_index = next(
+                    index for index, candidate in enumerate(_MESSAGE_QUEUES)
+                    if candidate is message_queue
+                )
+                _queue_shard_diagnostics[str(shard_index)]["overflow_count"] += 1
             _state.update(
                 status="DEGRADED", connected=False, recovery_required=True,
                 reconnect_gap_detected=True,
@@ -1546,9 +1616,16 @@ def _start_fyers_data_socket():
     with _LOCK:
         _queue_diagnostics.update(
             enqueued=0, processed=0, overflow_count=0,
+            dropped_after_overflow=0, worker_errors=0,
             last_queue_age_ms=None, max_queue_age_ms=0.0,
             overflow_latched=False,
         )
+        for shard in _queue_shard_diagnostics.values():
+            shard.update(
+                enqueued=0, processed=0, worker_errors=0, overflow_count=0,
+                pending=0, max_pending=0, last_processed_at=None,
+                last_queue_age_ms=None, max_queue_age_ms=0.0,
+            )
     _ensure_pipeline_workers()
 
     try:
@@ -1625,9 +1702,16 @@ def _start_fyers_data_socket():
         with _LOCK:
             _queue_diagnostics.update(
                 enqueued=0, processed=0, overflow_count=0,
+                dropped_after_overflow=0, worker_errors=0,
                 last_queue_age_ms=None, max_queue_age_ms=0.0,
                 overflow_latched=False,
             )
+            for shard in _queue_shard_diagnostics.values():
+                shard.update(
+                    enqueued=0, processed=0, worker_errors=0, overflow_count=0,
+                    pending=0, max_pending=0, last_processed_at=None,
+                    last_queue_age_ms=None, max_queue_age_ms=0.0,
+                )
         _ensure_pipeline_workers()
         with _LOCK:
             _socket = socket
