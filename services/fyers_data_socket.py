@@ -414,7 +414,19 @@ def _update_candles(
         if index_without_volume:
             bar_delta = 0
         elif same_interval_observation:
-            bar_delta = max(0, cumulative_delta)
+            # The recovery worker can seed the cumulative-volume anchor from
+            # the first fresh quote before the candle worker processes that
+            # same exchange trade. That first socket event is then a duplicate
+            # cumulative observation (delta == 0), but its last-trade quantity
+            # is still the only observed contribution for a newly-created
+            # minute bar. Retain it provisionally so the next same-minute
+            # cumulative delta can validate the interval instead of leaving
+            # the bar permanently at zero volume.
+            bar_delta = (
+                max(0, last_qty)
+                if duplicate_trade_observation and not bar_existed
+                else max(0, cumulative_delta)
+            )
         else:
             bar_delta = max(0, last_qty)
         bar = current.get(start)
