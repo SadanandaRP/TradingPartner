@@ -463,8 +463,15 @@ def _update_candles(
         if bar is None:
             previous = current[max(current)] if current else None
             contiguous = previous is None or start == previous["timestamp"] + 60
+            initial_volume_mismatch = bool(
+                not index_without_volume and not volume_reset
+                and last_qty > 0 and cumulative_delta is not None
+                and cumulative_delta < last_qty
+            )
             if index_without_volume:
                 volume_source = "NOT_APPLICABLE_INDEX_NO_VOLUME"
+            elif initial_volume_mismatch:
+                volume_source = "FYERS_CUMULATIVE_DELTA_MISMATCH"
             elif verified_trade_delta:
                 volume_source = "FYERS_LAST_TRADE_QTY_VERIFIED"
             elif last_qty > 0:
@@ -475,14 +482,15 @@ def _update_candles(
                 "timestamp": start, "open": price, "high": price, "low": price,
                 "close": price, "volume": 0, "ticks": 0,
                 "complete": False, "contiguous_from_previous": contiguous,
-                "volume_baseline_valid": verified_trade_delta,
+                "volume_baseline_valid": verified_trade_delta and not initial_volume_mismatch,
                 # A bar may be promoted after later updates only when its
                 # first contribution was anchored by an exact cumulative
                 # delta, or by the same trade already observed by recovery.
                 "volume_anchor_confirmed": bool(
-                    verified_trade_delta or duplicate_trade_observation
+                    (verified_trade_delta or duplicate_trade_observation)
+                    and not initial_volume_mismatch
                 ),
-                "volume_integrity_invalidated": volume_reset,
+                "volume_integrity_invalidated": volume_reset or initial_volume_mismatch,
                 "volume_source": volume_source,
                 "timestamp_source": timestamp_source,
                 "source": "FYERS_SOCKET_1M",
