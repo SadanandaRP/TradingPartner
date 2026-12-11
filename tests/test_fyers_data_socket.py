@@ -310,10 +310,8 @@ def test_partial_derived_buckets_are_not_counted_as_completed_symbols(monkeypatc
     stamp = int(datetime(2026, 12, 11, 9, 15, tzinfo=IST).timestamp())
     monkeypatch.setattr(stream.time, "time", lambda: stamp + 20 * 60)
     with stream._LOCK:
-        old = {
-            minutes: stream._candles.get((symbol, minutes))
-            for minutes in (5, 15)
-        }
+        old = {key: dict(rows) for key, rows in stream._candles.items()}
+        stream._candles.clear()
         stream._candles[(symbol, 5)] = {
             stamp: {"timestamp": stamp, "complete": False, "ticks": 2}
         }
@@ -322,17 +320,14 @@ def test_partial_derived_buckets_are_not_counted_as_completed_symbols(monkeypatc
         }
     try:
         state = stream.snapshot()
-        assert state["local_5m_candle_symbols"] >= 1
-        assert state["local_15m_candle_symbols"] >= 1
+        assert state["local_5m_candle_symbols"] == 1
+        assert state["local_15m_candle_symbols"] == 1
         assert state["local_5m_completed_symbols"] == 0
         assert state["local_15m_completed_symbols"] == 0
     finally:
         with stream._LOCK:
-            for minutes, rows in old.items():
-                if rows is None:
-                    stream._candles.pop((symbol, minutes), None)
-                else:
-                    stream._candles[(symbol, minutes)] = rows
+            stream._candles.clear()
+            stream._candles.update(old)
 
 
 def test_one_minute_history_bootstrap_keeps_two_latest_completed_sessions(monkeypatch):
