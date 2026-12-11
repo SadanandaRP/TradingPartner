@@ -215,7 +215,7 @@
     <article class="scanner-stat"><span>TRADE / CANDLE READINESS</span><b id="datafeed-scanner-status">CHECKING</b></article>
    <article class="scanner-stat"><span>AUTOMATIC SCANNER GATE</span><b id="datafeed-scanner-startup-status">CHECKING</b></article>
    <article class="scanner-stat"><span>FRESH / REQUIRED</span><b id="datafeed-scanner-universe">—</b></article>
-   <article class="scanner-stat"><span>SYMBOLS FAILING VALIDATION · 5M / 15M</span><b><span id="datafeed-missing-5m">—</span> / <span id="datafeed-missing-15m">—</span></b></article>
+   <article class="scanner-stat"><span>MISSING COVERAGE · 5M / 15M</span><b><span id="datafeed-missing-5m">—</span> / <span id="datafeed-missing-15m">—</span></b></article>
    <article class="scanner-stat"><span>TRANSPORT</span><b id="datafeed-transport">—</b></article>
    <article class="scanner-stat"><span>LAST MESSAGE AGE</span><b id="datafeed-last-message">—</b></article>
    <article class="scanner-stat scanner-stat-guard"><span>EXECUTION</span><b>DISABLED</b><small>Diagnostics cannot authorize entries</small></article>
@@ -249,6 +249,8 @@
     <article class="metric-card"><div class="metric-label">Candle coverage</div><div class="metric-value" id="datafeed-diag-candles">—</div><div class="metric-foot" id="datafeed-diag-candle-detail">5m / 15m gaps</div></article>
    </div>
    <div class="table-scroll"><table class="wide-table"><thead><tr><th>DIAGNOSTIC</th><th>STATUS</th><th>DETAIL</th></tr></thead><tbody id="datafeed-diagnostic-rows"><tr><td colspan="3" class="empty-cell">Waiting for diagnostic details…</td></tr></tbody></table></div>
+   <div class="panel-header" style="margin-top:18px"><div><div class="section-kicker">CANDLE INTEGRITY TRACE</div><h3>Per-symbol 5m / 15m validation</h3><p class="scanner-panel-copy">Latest constituent timestamps, socket provenance and volume-baseline status. Diagnostic only; no missing bars are synthesized.</p></div></div>
+   <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>5M STATUS / CAUSE</th><th>5M CONSTITUENTS</th><th>15M STATUS / CAUSE</th><th>15M CONSTITUENTS</th></tr></thead><tbody id="datafeed-candle-trace-rows"><tr><td colspan="5" class="empty-cell">Waiting for per-symbol candle trace…</td></tr></tbody></table></div>
    <div class="metric-grid">
     <article class="metric-card"><div class="metric-label">Socket messages</div><div class="metric-value" id="datafeed-socket-messages">—</div><div class="metric-foot" id="datafeed-socket-types">sf / if / dp</div></article>
     <article class="metric-card"><div class="metric-label">Accepted / rejected ticks</div><div class="metric-value" id="datafeed-socket-ticks">—</div><div class="metric-foot" id="datafeed-socket-rejects">Rejection reasons</div></article>
