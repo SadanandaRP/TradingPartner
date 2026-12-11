@@ -215,7 +215,7 @@
     <article class="scanner-stat"><span>TRADE / CANDLE READINESS</span><b id="datafeed-scanner-status">CHECKING</b></article>
    <article class="scanner-stat"><span>AUTOMATIC SCANNER GATE</span><b id="datafeed-scanner-startup-status">CHECKING</b></article>
    <article class="scanner-stat"><span>FRESH / REQUIRED</span><b id="datafeed-scanner-universe">—</b></article>
-   <article class="scanner-stat"><span>SYMBOLS MISSING 5M / 15M</span><b><span id="datafeed-missing-5m">—</span> / <span id="datafeed-missing-15m">—</span></b></article>
+   <article class="scanner-stat"><span>SYMBOLS FAILING VALIDATION · 5M / 15M</span><b><span id="datafeed-missing-5m">—</span> / <span id="datafeed-missing-15m">—</span></b></article>
    <article class="scanner-stat"><span>TRANSPORT</span><b id="datafeed-transport">—</b></article>
    <article class="scanner-stat"><span>LAST MESSAGE AGE</span><b id="datafeed-last-message">—</b></article>
    <article class="scanner-stat scanner-stat-guard"><span>EXECUTION</span><b>DISABLED</b><small>Diagnostics cannot authorize entries</small></article>
@@ -224,7 +224,8 @@
    <article class="metric-card"><div class="metric-label">Fresh quotes</div><div class="metric-value" id="datafeed-fresh-quotes">—</div><div class="metric-foot" id="datafeed-quote-coverage">Quote freshness ≤ 15 seconds</div></article>
    <article class="metric-card"><div class="metric-label">Fresh last trades</div><div class="metric-value" id="datafeed-fresh-trades">—</div><div class="metric-foot" id="datafeed-trade-coverage">Exchange trade-time freshness ≤ 15 seconds</div></article>
    <article class="metric-card"><div class="metric-label">Symbols with local 1m candles</div><div class="metric-value" id="datafeed-1m-symbols">—</div><div class="metric-foot">Built from observed socket ticks</div></article>
-   <article class="metric-card"><div class="metric-label">Symbols with local 5m candles</div><div class="metric-value" id="datafeed-5m-symbols">—</div><div class="metric-foot">Symbol presence only; baseline and session-prefix gates are validated separately. No missing bars synthesized.</div></article>
+   <article class="metric-card"><div class="metric-label">Local 5m candle records</div><div class="metric-value" id="datafeed-5m-symbols">—</div><div class="metric-foot">Record presence only; this is not proof of validated live 5m coverage.</div></article>
+    <article class="metric-card"><div class="metric-label">Validated local 5m coverage</div><div class="metric-value" id="datafeed-5m-validation">—</div><div class="metric-foot">Requires completed, fresh candles and a verified equity volume baseline.</div></article>
   </div>
   <article class="panel">
    <div class="panel-header"><div><div class="section-kicker">FYERS API USAGE</div><h3>Today's REST request ledger</h3><p class="scanner-panel-copy" id="datafeed-rest-note">Persistent daily totals · IST</p></div><span class="range-pill" id="datafeed-rest-date">TODAY · IST</span></div>
