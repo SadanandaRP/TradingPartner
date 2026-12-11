@@ -449,7 +449,21 @@ def _update_candles(
             bar["volume_source"] = "CUMULATIVE_VOLUME_RESET"
         elif (same_interval_observation and not bar.get("volume_integrity_invalidated")
               and not duplicate_trade_observation):
-            if bar.get("volume_baseline_valid") is True and same_interval_volume_verified:
+            # A symbol's first socket observation can arrive before this
+            # process has a cumulative-volume anchor. In that case we retain
+            # the reported last-trade quantity as a provisional contribution.
+            # A later observation in the same minute can validate the interval
+            # when its cumulative-volume delta covers the reported last trade.
+            # Do not promote bars with no initial quantity or any reset latch.
+            provisional_first_trade = bool(
+                bar.get("volume_baseline_valid") is not True
+                and bar.get("volume_source") == "FYERS_LAST_TRADE_QTY_PARTIAL"
+                and int(bar.get("volume") or 0) > 0
+            )
+            if same_interval_volume_verified and (
+                bar.get("volume_baseline_valid") is True or provisional_first_trade
+            ):
+                bar["volume_baseline_valid"] = True
                 bar["volume_source"] = (
                     "FYERS_LAST_TRADE_QTY_VERIFIED"
                     if cumulative_delta == last_qty
