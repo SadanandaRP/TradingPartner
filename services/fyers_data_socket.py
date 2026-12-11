@@ -120,13 +120,15 @@ _queue_shard_diagnostics = {
 
 
 def _message_queue_worker(message_queue, shard_index):
-    """Consume one FIFO shard; a symbol is always routed to the same shard."""
+    """Consume socket events and candle boundaries on one sequential worker."""
     shard_key = str(shard_index)
+    last_boundary_scan = 0.0
     while not _pipeline_stop.is_set():
         try:
             queued_at, message = message_queue.get(timeout=0.25)
         except queue.Empty:
             _finalize_due_candles()
+            last_boundary_scan = time.monotonic()
             continue
         try:
             if _pipeline_stop.is_set():
@@ -144,6 +146,12 @@ def _message_queue_worker(message_queue, shard_index):
                     max(float(_queue_diagnostics["max_queue_age_ms"]), age_ms), 3
                 )
             handle_message(message)
+            # A busy socket must not starve candle-boundary construction.
+            # Due symbols are processed serially on this same worker.
+            now_monotonic = time.monotonic()
+            if now_monotonic - last_boundary_scan >= 0.25:
+                _finalize_due_candles()
+                last_boundary_scan = now_monotonic
             with _LOCK:
                 _queue_diagnostics["processed"] += 1
                 shard = _queue_shard_diagnostics[shard_key]
@@ -401,7 +409,11 @@ def _rebuild_derived_candles_unlocked(symbol: str) -> None:
         # 5m is completed first. 15m is then built from the same canonical
         # 1m source set; neither timeframe is synthesized from partial bars.
         rebuilt = {}
+        with _LOCK:
+            _CANDLE_BUILD_STATE["stage"] = "BUILDING_5M"
         rebuilt[5] = _aggregate_minute_rows(symbol, 5, source_rows, now_epoch)
+        with _LOCK:
+            _CANDLE_BUILD_STATE["stage"] = "BUILDING_15M"
         rebuilt[15] = _aggregate_minute_rows(symbol, 15, source_rows, now_epoch)
         with _LOCK:
             for minutes in (5, 15):
@@ -418,11 +430,11 @@ def _rebuild_derived_candles_unlocked(symbol: str) -> None:
 
 
 def _rebuild_derived_candles(symbol: str) -> None:
-    """Serialize candle aggregation globally; never build two symbols in parallel."""
+    """Build one symbol's derived frames under the single worker's global lock."""
     with _CANDLE_BUILD_LOCK:
         with _LOCK:
             _CANDLE_BUILD_STATE.update(
-                active_symbol=symbol, stage="BUILDING_1M_5M_15M",
+                active_symbol=symbol, stage="BUILDING_5M",
                 started_at=time.time(),
             )
         try:
@@ -625,7 +637,8 @@ def _update_candles(
             _last_day_volume[symbol] = volume_total
             _last_volume_date[symbol] = session_date
             _last_volume_timestamp[symbol] = stamp
-    _rebuild_derived_candles(symbol)
+    # Derived 5m/15m bars are built only by the single FIFO worker's
+    # sequential boundary pass. Never rebuild derived timeframes per tick.
     _trace_candle(symbol, "accepted", stamp=stamp)
 
 
@@ -924,8 +937,8 @@ def record_history_bootstrap(
             if len(live_rows) > 1200:
                 for old in sorted(live_rows)[:-1000]:
                     live_rows.pop(old, None)
-        if seed_rows:
-            _rebuild_derived_candles(str(symbol))
+        # The sequential FIFO worker derives 5m/15m bars at the next
+        # completed-minute boundary; bootstrap never starts a second builder.
     return len(accepted)
 
 
