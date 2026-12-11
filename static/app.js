@@ -826,6 +826,13 @@ function renderDataFeedQuality(payload){
  const expected5=Number(candles.expected_symbols??p.scanner_expected_symbols??p.symbols_expected??0);
  set('datafeed-5m-validation',valid5===null?'Audit unavailable':valid5+' valid / '+expected5+' expected');
  if(present5!==null)set('datafeed-5m-symbols',present5+' with records / '+expected5+' expected');
+ const present15=Array.isArray(candles.symbols_with_local_15m_candle_records)?candles.symbols_with_local_15m_candle_records.length:null;
+ const valid15=Array.isArray(candles.symbols_with_valid_local_15m)?candles.symbols_with_valid_local_15m.length:null;
+ const required15=Number(candles.required_15m_symbols_count??0);
+ const notDue15=Array.isArray(candles.symbols_15m_not_yet_due)?candles.symbols_15m_not_yet_due.length:0;
+ set('datafeed-15m-symbols',present15===null?'Audit unavailable':present15+' with records / '+required15+' required');
+ set('datafeed-15m-validation',valid15===null?'Audit unavailable':(notDue15===required15&&required15>0?'Not yet due':valid15+' valid / '+required15+' required'));
+
  set('datafeed-session-status',String(session.status||'UNKNOWN').replaceAll('_',' '));
  set('datafeed-diagnostic-summary',String(p.reason||'No live-feed explanation returned.')+' '+String(p.scanner_feed_reason||''));
  set('datafeed-diag-transport',String(transport.status||p.transport_status||'UNKNOWN').replaceAll('_',' '));
@@ -839,6 +846,9 @@ function renderDataFeedQuality(payload){
   ['5m candle presence vs validation',
    valid5!==null&&present5!==null&&valid5===present5?'MATCH':'DIFFERENT',
    (present5===null?'Presence count unavailable':present5+' symbols have local records')+'; '+(valid5===null?'validated count unavailable':valid5+' pass freshness and volume-baseline checks')+'. Missing validated symbols: '+String(missing5.length)+'.'],
+  ['15m candle presence vs validation',
+   valid15!==null&&present15!==null&&valid15===present15?'MATCH':'DIFFERENT',
+   (present15===null?'Presence count unavailable':present15+' required symbols have local 15m records')+'; '+(valid15===null?'validated count unavailable':valid15+' pass completed-bar freshness checks')+'. '+(notDue15?'Not yet due: '+notDue15+' symbols.':'')],
   ['NSE session',session.status||'UNKNOWN',session.reason||'Session status unavailable'],
   ['WebSocket',transport.connected?'CONNECTED':'DISCONNECTED','State '+String(transport.status||'UNKNOWN')+'; recovery_required='+String(!!transport.recovery_required)+'; reconnect_gap='+String(!!transport.reconnect_gap_detected)],
   ['Socket messages',transport.message_fresh?'FRESH':'STALE / MISSING','Last message age '+formatAge(transport.last_message_age_seconds)+'; last error '+String(transport.last_error||'None')],
