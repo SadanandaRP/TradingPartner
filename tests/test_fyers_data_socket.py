@@ -444,6 +444,7 @@ def test_current_session_one_minute_history_seeds_provenance_aware_aggregation(m
     live_state = stream.snapshot()
     assert live_state["local_1m_candle_symbols"] == 0
     assert live_state["local_1m_completed_symbols"] == 0
+    assert live_state["symbol_health"]["NSE:RELIANCE-EQ"]["candles"]["1m"]["all_constituents_socket_observed"] is False
 
 
 def test_validated_history_bootstrap_is_separate_from_tick_built_candles(monkeypatch):
