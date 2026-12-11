@@ -1312,3 +1312,51 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
             else:
                 stream._candles[(symbol, 15)] = old_15
             stream._state.update(old_state)
+
+
+
+def test_first_socket_observation_can_recover_volume_baseline_on_verified_same_minute_delta(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    first = int(datetime(2026, 12, 11, 9, 15, 10, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: first + 30)
+    with stream._LOCK:
+        stream._candles.pop((symbol, 1), None)
+        stream._candles.pop((symbol, 5), None)
+        stream._candles.pop((symbol, 15), None)
+        stream._last_day_volume.pop(symbol, None)
+        stream._last_volume_date.pop(symbol, None)
+        stream._last_volume_timestamp.pop(symbol, None)
+
+    # First observation has no in-process cumulative-volume anchor. Its
+    # last-trade quantity is retained provisionally, not treated as verified.
+    stream._update_candles(symbol, 100.0, 1000, first, 10)
+    provisional = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
+    assert provisional["volume_baseline_valid"] is False
+    assert provisional["volume"] == 10
+    assert provisional["volume_source"] == "FYERS_LAST_TRADE_QTY_PARTIAL"
+
+    # The next same-minute update's cumulative delta exactly matches its
+    # reported last-trade quantity, validating the provisional interval.
+    stream._update_candles(symbol, 100.1, 1015, first + 10, 15)
+    recovered = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
+    assert recovered["volume_baseline_valid"] is True
+    assert recovered["volume"] == 25
+    assert recovered["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
+
+
+def test_first_socket_observation_without_quantity_never_promotes_volume_baseline(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    first = int(datetime(2026, 12, 11, 9, 15, 10, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: first + 30)
+    with stream._LOCK:
+        stream._candles.pop((symbol, 1), None)
+        stream._candles.pop((symbol, 5), None)
+        stream._candles.pop((symbol, 15), None)
+        stream._last_day_volume.pop(symbol, None)
+        stream._last_volume_date.pop(symbol, None)
+        stream._last_volume_timestamp.pop(symbol, None)
+
+    stream._update_candles(symbol, 100.0, 1000, first, 0)
+    stream._update_candles(symbol, 100.1, 1015, first + 10, 15)
+    row = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
+    assert row["volume_baseline_valid"] is False
