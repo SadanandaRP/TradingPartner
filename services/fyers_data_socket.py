@@ -1368,6 +1368,25 @@ def _reset_active_candle_state_for_startup():
                       feed_generation=int(_state.get("feed_generation") or 0) + 1)
 
 
+def _begin_reconnect_generation_if_needed() -> bool:
+    """Discard pre-outage live candles before accepting a reconnected feed.
+
+    SDK auto-reconnect reuses the same socket object and does not pass through
+    the normal startup reset. Without this reset, reconnect_gap_detected stays
+    latched forever and old pre-outage candles remain in the active cache.
+    A new generation starts empty; strategy readiness must rebuild from fresh
+    socket ticks and the existing validated history-prefix path.
+    """
+    with _LOCK:
+        reconnect_gap = bool(_state.get("reconnect_gap_detected"))
+    if not reconnect_gap:
+        return False
+    # Messages queued before the outage belong to the old feed generation.
+    _clear_message_queue()
+    _reset_active_candle_state_for_startup()
+    return True
+
+
 def _start_fyers_data_socket():
     """Start one SDK-managed socket thread after OAuth has supplied a token."""
     global _socket, _thread
@@ -1409,6 +1428,11 @@ def _start_fyers_data_socket():
                     daemon=True,
                 ).start()
                 return
+            # The SDK's automatic reconnect re-enters on_connect without
+            # calling _start_fyers_data_socket. Start a clean candle generation
+            # before accepting any post-outage messages, otherwise the gap latch
+            # can never clear and stale pre-outage bars remain in the strategy cache.
+            _begin_reconnect_generation_if_needed()
             with _LOCK:
                 if _stopping.is_set():
                     return
