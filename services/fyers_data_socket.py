@@ -29,8 +29,6 @@ _CANDLE_BUILD_LOCK = threading.RLock()
 _CANDLE_BUILD_STATE = {
     "active_symbol": None, "last_symbol": None, "stage": "IDLE",
     "started_at": None, "completed_at": None,
-    "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
-    "initial_pass_started_at": None, "initial_pass_completed_at": None,
 }
 # Serialize start/stop transitions; the data lock remains dedicated to snapshots.
 _lifecycle_lock = threading.RLock()
@@ -175,57 +173,33 @@ def _message_queue_for_symbol(symbol):
 
 
 def _finalize_due_candles():
-    """Run one initial stock-by-stock construction pass, then finalize due bars."""
+    """Finalize already-observed bars inside the single FIFO processing worker."""
     if _stopping.is_set() or _pipeline_stop.is_set():
         return
     now_epoch = time.time()
     with _LOCK:
-        initial_pass = not bool(_CANDLE_BUILD_STATE.get("initial_pass_complete"))
-        if initial_pass and _CANDLE_BUILD_STATE.get("initial_pass_started_at") is None:
-            _CANDLE_BUILD_STATE["initial_pass_started_at"] = now_epoch
-            _CANDLE_BUILD_STATE["stage"] = "INITIAL_STOCK_PASS"
-        due_by_symbol = {}
+        due_symbols = []
         for symbol in _SYMBOLS:
             minute_rows = _candles.get((symbol, 1), {})
             completed_stamps = [
-                stamp for stamp in minute_rows if stamp + 60 <= now_epoch
+                stamp for stamp in minute_rows
+                if stamp + 60 <= now_epoch
             ]
             latest_completed = max(completed_stamps) if completed_stamps else None
-            if latest_completed is not None and (
-                initial_pass or latest_completed > _last_finalized_minute_boundary.get(symbol, 0)
-            ):
-                due_by_symbol[symbol] = latest_completed
-        ordered_symbols = list(_SYMBOLS) if initial_pass else [
-            symbol for symbol in _SYMBOLS if symbol in due_by_symbol
-        ]
-    for index, symbol in enumerate(ordered_symbols, start=1):
+            if (latest_completed is not None
+                    and latest_completed > _last_finalized_minute_boundary.get(symbol, 0)):
+                due_symbols.append((symbol, latest_completed))
+    for symbol, boundary_stamp in due_symbols:
         if _pipeline_stop.is_set():
-            return
-        boundary_stamp = due_by_symbol.get(symbol)
+            break
         try:
-            if boundary_stamp is not None:
-                _rebuild_derived_candles(symbol)
-                with _LOCK:
-                    _last_finalized_minute_boundary[symbol] = max(
-                        boundary_stamp, _last_finalized_minute_boundary.get(symbol, 0)
-                    )
-            if initial_pass:
-                with _LOCK:
-                    _CANDLE_BUILD_STATE.update(
-                        active_symbol=None, last_symbol=symbol,
-                        stage="INITIAL_STOCK_PASS",
-                        initial_pass_symbols_checked=index,
-                    )
+            _rebuild_derived_candles(symbol)
+            with _LOCK:
+                _last_finalized_minute_boundary[symbol] = max(
+                    boundary_stamp, _last_finalized_minute_boundary.get(symbol, 0)
+                )
         except Exception:
-            _logger.exception("Candle boundary finalization failed for %s.", symbol)
-    if initial_pass:
-        with _LOCK:
-            _CANDLE_BUILD_STATE.update(
-                active_symbol=None, stage="INITIAL_PASS_COMPLETE",
-                initial_pass_symbols_checked=len(_SYMBOLS),
-                initial_pass_complete=True,
-                initial_pass_completed_at=time.time(),
-            )
+            _logger.exception("Candle boundary finalization failed for a symbol.")
 
 
 def _ensure_pipeline_workers():
