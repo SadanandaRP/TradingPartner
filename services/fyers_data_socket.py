@@ -446,14 +446,11 @@ def _update_candles(
         if index_without_volume:
             bar_delta = 0
         elif same_interval_observation:
-            # The recovery worker can seed the cumulative-volume anchor from
-            # the first fresh quote before the candle worker processes that
-            # same exchange trade. That first socket event is then a duplicate
-            # cumulative observation (delta == 0), but its last-trade quantity
-            # is still the only observed contribution for a newly-created
-            # minute bar. Retain it provisionally so the next same-minute
-            # cumulative delta can validate the interval instead of leaving
-            # the bar permanently at zero volume.
+            # The recovery worker can seed the cumulative-volume anchor
+            # from a fresh quote before the candle worker processes that same
+            # trade. Retain its last-trade quantity as a provisional volume
+            # contribution, but a same-minute anchor cannot prove the minute's
+            # earlier volume; this bar must remain volume-unvalidated.
             bar_delta = (
                 max(0, last_qty)
                 if duplicate_trade_observation and not bar_existed
@@ -527,12 +524,10 @@ def _update_candles(
             bar["volume_source"] = "CUMULATIVE_VOLUME_RESET"
         elif (same_interval_observation and not bar.get("volume_integrity_invalidated")
               and not duplicate_trade_observation):
-            # A symbol's first socket observation can arrive before this
-            # process has a cumulative-volume anchor. In that case we retain
-            # the reported last-trade quantity as a provisional contribution.
-            # A later observation in the same minute can validate the interval
-            # when its cumulative-volume delta covers the reported last trade.
-            # Do not promote bars with no initial quantity or any reset latch.
+            # A later same-minute delta is attributable only after the
+            # minute's first contribution was anchored by an exact cumulative
+            # delta observed before this minute began. An unanchored first tick
+            # remains partial even if later deltas are internally consistent.
             volume_anchor_confirmed = (
                 bar.get("volume_baseline_valid") is True
                 or bar.get("volume_anchor_confirmed") is True
