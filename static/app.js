@@ -773,23 +773,22 @@ function formatAge(value){
 function renderDataFeedQuality(payload){
  state.dataFeedQuality=payload||{};
  const p=payload||{};
- const diagnostics=p.feed_diagnostics||{};
- const candles=diagnostics.candles||{};
  const expected=Number(p.scanner_expected_symbols??p.equity_universe_size??26);
- const rows=[
-  ['1m',Number(p.local_1m_completed_symbols??0),Array.isArray(candles.missing_1m_symbols)?candles.missing_1m_symbols.length:Math.max(0,expected-Number(p.local_1m_completed_symbols??0))],
-  ['5m',Number(p.local_5m_completed_symbols??0),Array.isArray(candles.missing_5m_symbols)?candles.missing_5m_symbols.length:Math.max(0,expected-Number(p.local_5m_completed_symbols??0))],
-  ['15m',Number(p.local_15m_completed_symbols??0),Array.isArray(candles.missing_15m_symbols)?candles.missing_15m_symbols.length:Math.max(0,expected-Number(p.local_15m_completed_symbols??0))]
- ];
+ const missing=p.candle_missing_symbols||{};
+ const rows=['1m','5m','15m'].map(tf=>{
+  const symbols=Array.isArray(missing[tf])?missing[tf]:[];
+  const ready=Math.max(0,expected-symbols.length);
+  return {tf,ready,missing:symbols};
+ });
  set('datafeed-status',String(p.transport_status||p.live_feed_status||'UNKNOWN').replaceAll('_',' '));
- set('datafeed-1m-symbols',rows[0][1]+' / '+expected);
- set('datafeed-5m-symbols',rows[1][1]+' / '+expected);
- set('datafeed-15m-symbols',rows[2][1]+' / '+expected);
- set('datafeed-scanner-status',String(p.scanner_startup_status||p.scanner_feed_status||'WAITING').replaceAll('_',' '));
- set('datafeed-reason',p.scanner_startup_reason||p.scanner_feed_reason||p.reason||'Waiting for completed live candles.');
+ set('datafeed-1m-symbols',rows[0].ready+' / '+expected);
+ set('datafeed-5m-symbols',rows[1].ready+' / '+expected);
+ set('datafeed-15m-symbols',rows[2].ready+' / '+expected);
+ set('datafeed-scanner-status',String(p.scanner_startup_status||'UNKNOWN').replaceAll('_',' '));
+ set('datafeed-reason',p.scanner_startup_reason||p.candle_missing_symbols_note||'Missing candles are informational only.');
  set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
  const body=$('datafeed-symbols');
- if(body)body.innerHTML=rows.map(([tf,ready,missing])=>'<tr><td>'+tf+'</td><td>'+ready+' / '+expected+'</td><td>'+missing+'</td></tr>').join('');
+ if(body)body.innerHTML=rows.map(row=>'<tr><td>'+row.tf+'</td><td>'+row.ready+' / '+expected+'</td><td>'+(row.missing.length?row.missing.join(', '):'None')+'</td></tr>').join('');
 }
 async function startFreshDataFeedCheck(){
  const button=$('datafeed-start-check');

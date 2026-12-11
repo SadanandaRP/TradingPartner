@@ -505,6 +505,12 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   "local_15m_completed_symbols": int(socket_state.get("local_15m_completed_symbols") or 0),
   "candle_diagnostics": dict(socket_state.get("candle_diagnostics") or {}),
   "symbols": rows,
+  "candle_missing_symbols": {
+   "1m": list(scanner_audit.get("symbols_missing_1m") or []),
+   "5m": list(scanner_audit.get("symbols_missing_live_5m") or scanner_audit.get("symbols_missing_5m") or []),
+   "15m": list(scanner_audit.get("symbols_missing_15m") or []),
+  },
+  "candle_missing_symbols_note": "Read-only coverage report. Missing candles never block or pause the automatic scanner.",
   "rest_requests_made": 0,
   "entry_authorized": False,
   "live_orders_enabled": False,
@@ -639,19 +645,15 @@ def start_data_feed_quality_check():
 
 
 def _apply_scanner_startup_readiness(payload):
- """Expose the complete automatic-scanner gate separately from feed/candle health."""
- fresh = str(payload.get("fresh_check_status") or "NOT_STARTED").upper()
- scanner = str(payload.get("scanner_feed_status") or "UNKNOWN").upper()
- live = str(payload.get("live_feed_status") or payload.get("status") or "UNKNOWN").upper()
- if fresh != "VALID":
-  status = "WAITING_FOR_FRESH_CHECK"
-  reason = f"Fresh observation must be VALID before automatic scanning; current status is {fresh}."
- elif scanner != "VALID" or live not in {"HEALTHY", "VALID"}:
-  status = "WAITING_FOR_DATA_QUALITY"
-  reason = f"Feed/candle readiness is not valid (live={live}, scanner={scanner})."
+ """Report socket availability; candle gaps and fresh-check status are informational."""
+ connected = payload.get("transport_connected") is True
+ recovering = payload.get("recovery_required") is True or payload.get("reconnect_gap_detected") is True
+ if not connected or recovering:
+  status = "WAITING_FOR_SOCKET"
+  reason = "Waiting for a stable FYERS read-only socket connection."
  else:
   status = "READY"
-  reason = "Fresh observation, live feed and scanner trade/candle requirements are VALID."
+  reason = "Scanner may run. Missing 1m/5m/15m candles are displayed for information only."
  payload["scanner_startup_status"] = status
  payload["scanner_startup_reason"] = reason
  payload["scanner_startup_entry_authorized"] = False

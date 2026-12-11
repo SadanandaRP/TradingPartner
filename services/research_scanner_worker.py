@@ -615,20 +615,9 @@ def _check_market_data_readiness():
                      and count > 0 and observed)
             (frames_ready if ready else frames_missing)[timeframe].append(symbol)
 
-    # Do not start strategy evaluation until each stage has completed for the
-    # configured 26-stock universe. No history-prefix, volume-baseline,
-    # quote-matrix, queue-score or duplicate data-quality gate is run here.
-    for timeframe in ("1m", "5m", "15m"):
-        if frames_missing[timeframe]:
-            return {
-                "status": "WAITING_FOR_CANDLES",
-                "stage": timeframe,
-                "reason": (f"Building {timeframe} candles: "
-                           f"{len(frames_ready[timeframe])}/{len(WATCHLIST)} symbols ready."),
-                "candles_ready": {key: len(value) for key, value in frames_ready.items()},
-                "candles_missing": {key: list(value) for key, value in frames_missing.items()},
-                "entry_authorized": False, "live_orders_enabled": False,
-            }
+    # Candle coverage is informational only. Start the scanner when the live
+    # socket is available; never wait for every symbol/timeframe to have a bar.
+    # Missing symbols remain visible in data_readiness for diagnostics.
 
     now = time.time()
     if _last_readiness_master_result is None or now - _last_readiness_master_check_epoch >= 30:
@@ -643,8 +632,9 @@ def _check_market_data_readiness():
 
     return {
         "status": "READY",
-        "reason": "All configured symbols have completed live 1m, 5m and 15m candles. Starting scanner.",
+        "reason": "Scanner started; candle coverage is reported for visibility and does not block scanning.",
         "candles_ready": {key: len(value) for key, value in frames_ready.items()},
+        "candles_missing": {key: list(value) for key, value in frames_missing.items()},
         "entry_authorized": False, "live_orders_enabled": False,
     }
 
