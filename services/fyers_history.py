@@ -548,6 +548,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         row for row in local_bars
         if epoch_ist_date(row["timestamp"]) == local_date
         and row.get("complete")
+        and row.get("all_constituents_socket_observed") is True
         and (row.get("volume_baseline_valid") or index_without_traded_volume)
         and row.get("ticks", 0) > 0
     ]
