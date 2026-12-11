@@ -430,6 +430,20 @@ def _update_candles(
         else:
             bar_delta = max(0, last_qty)
         bar = current.get(start)
+        # A completed FYERS history seed is useful for chart warm-up, but it
+        # is not a live socket observation and cannot establish the interval's
+        # volume baseline. When a genuine socket trade arrives for that same
+        # minute, replace the zero-tick history placeholder with a fresh
+        # socket-built bar. Otherwise the placeholder permanently prevents
+        # the live cumulative-volume checks below from promoting the minute.
+        if (
+            bar is not None
+            and bar.get("source") == "FYERS_HISTORY_BOOTSTRAP_1M"
+            and int(bar.get("ticks") or 0) == 0
+        ):
+            current.pop(start, None)
+            bar = None
+            bar_existed = False
         if bar is None:
             previous = current[max(current)] if current else None
             contiguous = previous is None or start == previous["timestamp"] + 60
