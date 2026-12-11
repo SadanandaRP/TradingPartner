@@ -1151,6 +1151,15 @@ def snapshot():
                     "latest_completed_timestamp": latest["timestamp"] if latest else None,
                     "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
                     "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
+                    "all_constituents_socket_observed": bool(
+                        latest and latest.get("all_constituents_socket_observed") is True
+                    ),
+                    "socket_observed_constituent_count": (
+                        latest.get("socket_observed_constituent_count") if latest else None
+                    ),
+                    "history_constituent_count": (
+                        latest.get("history_constituent_count") if latest else None
+                    ),
                     "latest_volume_source": latest.get("volume_source") if latest else None,
                     "latest_timestamp_source": latest.get("timestamp_source") if latest else None,
                     "history_bootstrap": {
@@ -1215,11 +1224,17 @@ def snapshot():
             "symbols_seen": len(_quotes),
             "fresh_symbols": sum(1 for item in symbol_health.values() if item["quote_fresh"]),
             "symbol_health": symbol_health,
-            "local_1m_candle_symbols": sum(1 for (symbol, minutes), bars in _candles.items() if minutes == 1 and bars),
+            "local_1m_candle_symbols": sum(1 for symbol in _SYMBOLS if any(
+                bar.get("source") == "FYERS_SOCKET_1M"
+                and int(bar.get("ticks") or 0) > 0
+                for bar in _candles.get((symbol, 1), {}).values())),
             "local_5m_candle_symbols": sum(1 for (symbol, minutes), bars in _candles.items() if minutes == 5 and bars),
             "local_15m_candle_symbols": sum(1 for (symbol, minutes), bars in _candles.items() if minutes == 15 and bars),
             "local_1m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
-                bar["timestamp"] + 60 <= now for bar in _candles.get((symbol, 1), {}).values())),
+                bar["timestamp"] + 60 <= now
+                and bar.get("source") == "FYERS_SOCKET_1M"
+                and int(bar.get("ticks") or 0) > 0
+                for bar in _candles.get((symbol, 1), {}).values())),
             "local_5m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
                 bar["timestamp"] + 300 <= now for bar in _candles.get((symbol, 5), {}).values())),
             "local_15m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
