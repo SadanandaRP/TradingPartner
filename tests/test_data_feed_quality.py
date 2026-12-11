@@ -76,6 +76,11 @@ def test_data_feed_quality_reports_quote_trade_and_candle_coverage_without_entry
     assert result["index_missing_last_trade_symbols"] == []
     assert result["quote_coverage_pct"] == 50.0
     assert result["last_message_age_seconds"] == 10.0
+    candle_diag = result["feed_diagnostics"]["candles"]
+    assert candle_diag["expected_symbols"] == 2
+    assert candle_diag["required_15m_symbols_count"] == 2
+    assert candle_diag["symbols_with_live_local_15m_candle_records"] == ["NSE:RELIANCE-EQ"]
+    assert candle_diag["symbols_with_valid_local_15m"] == ["NSE:RELIANCE-EQ"]
     reliance = next(row for row in result["symbols"] if row["symbol"] == "NSE:RELIANCE-EQ")
     hdfcbank = next(row for row in result["symbols"] if row["symbol"] == "NSE:HDFCBANK-EQ")
     assert reliance["candles"]["5m"]["volume_baseline_valid"] is True
