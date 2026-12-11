@@ -1357,6 +1357,10 @@ def snapshot():
                     else "DEGRADED" if (
                         sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES)
                         >= max(1, int(_MESSAGE_QUEUE_MAXSIZE * 0.8))
+                        or any(
+                            message_queue.qsize() >= max(1, int(_MESSAGE_QUEUE_SHARD_SIZE * 0.8))
+                            for message_queue in _MESSAGE_QUEUES
+                        )
                         or _oldest_pending_queue_age_ms() >= 1000
                     )
                     else "HEALTHY"
