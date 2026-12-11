@@ -1115,6 +1115,61 @@ def test_index_feed_rejects_out_of_order_exchange_observations(monkeypatch):
 
 
 
+def test_bulk_subscription_failure_falls_back_per_symbol_and_records_call_status():
+    class FakeSocket:
+        def __init__(self):
+            self.calls = []
+        def subscribe(self, *, symbols, data_type):
+            self.calls.append((tuple(symbols), data_type))
+            if len(symbols) > 1:
+                raise RuntimeError("bulk rejected")
+
+    fake = FakeSocket()
+    monkeypatch_diag = {
+        "subscription_requests": {},
+        "symbol_subscriptions": {},
+        "symbol_callbacks": {},
+    }
+    original = stream._socket_diagnostics
+    stream._socket_diagnostics = {**original, **monkeypatch_diag}
+    try:
+        stream._subscribe_feed_symbols(fake, ("NSE:AAA-EQ", "NSE:BBB-EQ"), "SymbolUpdate")
+        assert fake.calls[0] == (("NSE:AAA-EQ", "NSE:BBB-EQ"), "SymbolUpdate")
+        assert fake.calls[1:] == [
+            (("NSE:AAA-EQ",), "SymbolUpdate"),
+            (("NSE:BBB-EQ",), "SymbolUpdate"),
+        ]
+        rows = stream._socket_diagnostics["symbol_subscriptions"]
+        assert rows["SymbolUpdate:NSE:AAA-EQ"]["status"] == "CALL_RETURNED"
+        assert rows["SymbolUpdate:NSE:AAA-EQ"]["method"] == "INDIVIDUAL_FALLBACK"
+        assert rows["SymbolUpdate:NSE:BBB-EQ"]["status"] == "CALL_RETURNED"
+        assert stream._socket_diagnostics["subscription_requests"]["SymbolUpdate"] == 2
+    finally:
+        stream._socket_diagnostics = original
+
+
+def test_individual_subscription_failures_are_isolated():
+    class FakeSocket:
+        def subscribe(self, *, symbols, data_type):
+            if symbols == ["NSE:BAD-EQ"]:
+                raise ValueError("bad symbol")
+    original = stream._socket_diagnostics
+    stream._socket_diagnostics = {
+        **original, "subscription_requests": {},
+        "symbol_subscriptions": {}, "symbol_callbacks": {},
+    }
+    try:
+        stream._subscribe_feed_symbols(
+            FakeSocket(), ("NSE:GOOD-EQ", "NSE:BAD-EQ"), "SymbolUpdate"
+        )
+        rows = stream._socket_diagnostics["symbol_subscriptions"]
+        assert rows["SymbolUpdate:NSE:GOOD-EQ"]["status"] == "CALL_RETURNED"
+        assert rows["SymbolUpdate:NSE:BAD-EQ"]["status"] == "CALL_FAILED"
+        assert rows["SymbolUpdate:NSE:BAD-EQ"]["error_type"] == "ValueError"
+    finally:
+        stream._socket_diagnostics = original
+
+
 def test_socket_message_callback_records_latency_and_exception_without_payload(monkeypatch):
     monkeypatch.setattr(stream, "_socket_diagnostics", {
         "raw_messages_received": 0, "callback_errors": 0,

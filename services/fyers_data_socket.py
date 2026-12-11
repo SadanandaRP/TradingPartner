@@ -61,6 +61,7 @@ _socket_diagnostics = {
     "reconnect_count": 0, "last_disconnect_at": None,
     "last_connect_at": None, "last_reconnect_duration_seconds": None,
     "subscription_requests": {}, "subscription_acknowledgement": "NOT_EXPOSED_BY_SDK_CALLBACK",
+    "symbol_subscriptions": {}, "symbol_callbacks": {},
 }
 def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
     now = time.time()
@@ -1572,6 +1573,10 @@ def snapshot():
             depth_age = (now - depth["received_at"]) if depth else None
             trace = dict(_candle_trace["symbols"].get(symbol) or {})
             last_event_age = (now - trace["last_event_at"]) if isinstance(trace.get("last_event_at"), (int, float)) else None
+            callback = dict(_socket_diagnostics.get("symbol_callbacks", {}).get(symbol) or {})
+            subscription = dict(
+                _socket_diagnostics.get("symbol_subscriptions", {}).get(f"SymbolUpdate:{symbol}") or {}
+            )
             frames = {}
             for minutes in (1, 5, 15):
                 bars = sorted(_candles.get((symbol, minutes), {}).values(),
@@ -1704,6 +1709,12 @@ def snapshot():
                 "observation_timestamp": quote.get("observation_timestamp") if quote else None,
                 "timestamp_source": quote.get("timestamp_source") if quote else None,
                 "last_message_type": trace.get("last_message_type"),
+                "subscription_call_status": subscription.get("status", "NOT_REQUESTED"),
+                "subscription_call_method": subscription.get("method"),
+                "subscription_call_error_type": subscription.get("error_type"),
+                "raw_callback_count": int(callback.get("count") or 0),
+                "last_raw_callback_at": callback.get("last_callback_at"),
+                "last_raw_callback_message_type": callback.get("last_message_type"),
                 "quote_age_seconds": round(received_age, 1) if received_age is not None else None,
                 "last_trade_age_seconds": round(trade_age, 1) if trade_age is not None else None,
                 "quote_fresh": bool(received_age is not None and 0 <= received_age <= 15),
@@ -1765,7 +1776,24 @@ def snapshot():
             },
             "socket_diagnostics": {
                 **dict(_socket_diagnostics),
-                "subscription_requests": dict(_socket_diagnostics["subscription_requests"]),
+                "subscription_requests": dict(_socket_diagnostics.get("subscription_requests") or {}),
+                "symbol_subscriptions": {
+                    key: dict(value) for key, value in
+                    (_socket_diagnostics.get("symbol_subscriptions") or {}).items()
+                },
+                "symbol_callbacks": {
+                    key: dict(value) for key, value in
+                    (_socket_diagnostics.get("symbol_callbacks") or {}).items()
+                },
+                "subscription_call_returned_symbols": sum(
+                    1 for value in (_socket_diagnostics.get("symbol_subscriptions") or {}).values()
+                    if value.get("status") == "CALL_RETURNED"
+                ),
+                "subscription_call_failed_symbols": sum(
+                    1 for value in (_socket_diagnostics.get("symbol_subscriptions") or {}).values()
+                    if value.get("status") == "CALL_FAILED"
+                ),
+                "symbols_with_raw_callbacks": len(_socket_diagnostics.get("symbol_callbacks") or {}),
             },
             "candle_diagnostics": {
                 "messages_by_type": dict(_candle_trace["messages_by_type"]),
@@ -1840,11 +1868,77 @@ def _recover_history_after_connect_locked():
     except Exception:
         _logger.exception("Automatic fresh data-feed quality check could not start.")
 
+def _subscribe_feed_symbols(socket, symbols, data_type):
+    """Subscribe a feed in bulk, then retry per symbol if the bulk call raises.
+
+    A returned SDK call is recorded as CALL_RETURNED, not as a server
+    acknowledgement; the SDK callback does not expose a subscription ack.
+    """
+    requested = tuple(dict.fromkeys(symbols))
+    if not requested:
+        return
+    try:
+        socket.subscribe(symbols=list(requested), data_type=data_type)
+    except Exception as bulk_error:
+        with _LOCK:
+            for symbol in requested:
+                _socket_diagnostics.setdefault("symbol_subscriptions", {})[
+                    f"{data_type}:{symbol}"
+                ] = {
+                    "status": "BULK_CALL_FAILED",
+                    "method": "BULK",
+                    "error_type": type(bulk_error).__name__,
+                    "requested_at": time.time(),
+                }
+        # A single invalid/rejected symbol must not suppress all other
+        # subscriptions. Individual calls remain on the socket connect thread.
+        for symbol in requested:
+            key = f"{data_type}:{symbol}"
+            try:
+                socket.subscribe(symbols=[symbol], data_type=data_type)
+                row = {
+                    "status": "CALL_RETURNED",
+                    "method": "INDIVIDUAL_FALLBACK",
+                    "error_type": None,
+                    "requested_at": time.time(),
+                }
+            except Exception as exc:
+                row = {
+                    "status": "CALL_FAILED",
+                    "method": "INDIVIDUAL_FALLBACK",
+                    "error_type": type(exc).__name__,
+                    "requested_at": time.time(),
+                }
+            with _LOCK:
+                _socket_diagnostics.setdefault("symbol_subscriptions", {})[key] = row
+    else:
+        requested_at = time.time()
+        with _LOCK:
+            rows = _socket_diagnostics.setdefault("symbol_subscriptions", {})
+            for symbol in requested:
+                rows[f"{data_type}:{symbol}"] = {
+                    "status": "CALL_RETURNED",
+                    "method": "BULK",
+                    "error_type": None,
+                    "requested_at": requested_at,
+                }
+    with _LOCK:
+        _socket_diagnostics.setdefault("subscription_requests", {})[data_type] = len(requested)
+
+
 def _on_message(message):
     """Fast SDK callback: enqueue only; never parse or aggregate on this thread."""
     started = time.perf_counter()
     with _LOCK:
         _socket_diagnostics["raw_messages_received"] += 1
+        if isinstance(message, dict):
+            symbol = message.get("symbol")
+            if isinstance(symbol, str) and symbol in _SYMBOLS:
+                observations = _socket_diagnostics.setdefault("symbol_callbacks", {})
+                row = observations.setdefault(symbol, {"count": 0})
+                row["count"] = int(row.get("count") or 0) + 1
+                row["last_callback_at"] = time.time()
+                row["last_message_type"] = message.get("type")
     try:
         if _stopping.is_set() or _pipeline_stop.is_set():
             return
@@ -2081,17 +2175,15 @@ def _start_fyers_data_socket():
                 _last_volume_timestamp.clear()
                 _last_trade_timestamp.clear()
                 _last_observation_timestamp.clear()
-                _socket_diagnostics["subscription_requests"] = {
-                    "SymbolUpdate": len(_SYMBOLS), "DepthUpdate": len(WATCHLIST.values())
-                }
+                _socket_diagnostics["subscription_requests"] = {}
+                _socket_diagnostics["symbol_subscriptions"] = {}
+                _socket_diagnostics["symbol_callbacks"] = {}
                 _state.update(status="BOOTSTRAPPING", connected=True, recovery_required=True,
                               last_error=None)
-            socket.subscribe(symbols=list(_SYMBOLS), data_type="SymbolUpdate")
+            _subscribe_feed_symbols(socket, _SYMBOLS, "SymbolUpdate")
             # Subscribe to the official five-level depth stream on the same
-            # authenticated socket. The 50 equity symbols plus two indices
-            # are 52 unique symbols; repeated depth subscriptions reuse the
-            # same equity symbols and remain within FYERS Standard's 100-symbol cap.
-            socket.subscribe(symbols=list(WATCHLIST.values()), data_type="DepthUpdate")
+            # authenticated socket. Depth subscriptions cover equities only.
+            _subscribe_feed_symbols(socket, tuple(WATCHLIST.values()), "DepthUpdate")
             # Recovery is a small state-only operation. Run it inline on
             # the SDK connect callback; do not create a second history/backfill
             # worker alongside the single sequential candle worker.
