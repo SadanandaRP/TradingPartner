@@ -325,6 +325,8 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   scanner_issues.append(f"{len(scanner_audit['stale_or_missing_quotes'])} stale/missing quotes")
  if scanner_audit.get("stale_or_missing_last_trades"):
   scanner_issues.append(f"{len(scanner_audit['stale_or_missing_last_trades'])} symbols without a fresh last trade")
+ if scanner_audit.get("symbols_missing_1m"):
+  scanner_issues.append(str(len(scanner_audit["symbols_missing_1m"])) + " symbols missing completed live 1m candles")
  if scanner_audit.get("symbols_missing_5m"):
   scanner_issues.append(f"{len(scanner_audit['symbols_missing_5m'])} symbols missing recent completed 5m candles")
  if scanner_audit.get("symbols_missing_15m"):
@@ -433,6 +435,10 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     "max_age_seconds":15.0},
    "candles": {
     "expected_symbols": scanner_audit.get("expected_symbols", len(scanner_symbols)),
+    "required_1m_symbols_count": scanner_audit.get("required_1m_symbols_count", len(scanner_symbols)),
+    "missing_1m_symbols": scanner_audit.get("symbols_missing_1m") or [],
+    "symbols_with_live_local_1m_candle_records": scanner_audit.get("symbols_with_live_local_1m_candle_records") or [],
+    "symbols_1m_not_yet_due": scanner_audit.get("symbols_1m_not_yet_due") or [],
     "required_15m_symbols_count": scanner_audit.get("required_15m_symbols_count", len(required_15m_symbols)),
     "missing_5m_symbols": scanner_audit.get("symbols_missing_5m") or [],
     "missing_5m_reasons": scanner_audit.get("symbols_missing_5m_reasons") or {},
@@ -464,6 +470,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     "live_orders_enabled": False, "entry_authorized": False},
    "scanner_expected_symbols": len(scanner_symbols),
   "scanner_fresh_quotes": scanner_audit.get("fresh_quotes", 0),
+  "scanner_missing_1m_symbols": scanner_audit.get("symbols_missing_1m", []),
   "scanner_missing_5m_symbols": scanner_audit.get("symbols_missing_5m", []),
   "scanner_missing_5m_reasons": scanner_audit.get("symbols_missing_5m_reasons", {}),
   "scanner_missing_15m_symbols": scanner_audit.get("symbols_missing_15m", []),
