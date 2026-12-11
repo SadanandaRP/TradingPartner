@@ -129,13 +129,11 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
             if not history_5m_valid:
                 missing_5m_reasons[symbol] = reasons or ["5M_COVERAGE_VALIDATION_FAILED"]
         # India VIX is deliberately 5m-only in the socket recovery contract.
-        if symbol in required_15m and not fifteen_due:
-            not_yet_due_15m.append(symbol)
-        elif symbol in required_15m:
+        # Measure 15m record presence independently of whether the timeframe
+        # has reached its validation start time.
+        if symbol in required_15m:
             fifteen = frames.get("15m") if isinstance(frames.get("15m"), dict) else {}
-            fifteen_history = fifteen.get("history_bootstrap") if isinstance(fifteen.get("history_bootstrap"), dict) else {}
             age15 = fifteen.get("latest_completed_age_seconds")
-            history_age15 = fifteen_history.get("latest_completed_age_seconds")
             local_15m_count = fifteen.get("completed_candles", 0)
             if isinstance(local_15m_count, int) and not isinstance(local_15m_count, bool) and local_15m_count > 0:
                 local_15m_present.append(symbol)
@@ -147,9 +145,11 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
             )
             if local_15m_valid:
                 valid_local_15m.append(symbol)
-            # Current-session 15m coverage is satisfied only by the local
-            # canonical 1m -> 15m aggregation path.
-            if not local_15m_valid:
+            if not fifteen_due:
+                not_yet_due_15m.append(symbol)
+            elif not local_15m_valid:
+                # Current-session 15m readiness is satisfied only by the
+                # canonical local 1m -> 15m aggregation path.
                 missing_15m.append(symbol)
     fresh_count = len(expected) - len(stale_quotes)
     queue = snapshot.get("message_queue_diagnostics") if isinstance(snapshot.get("message_queue_diagnostics"), dict) else {}
