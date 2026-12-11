@@ -199,6 +199,54 @@ def test_recovery_duplicate_trade_anchor_can_validate_following_in_minute_delta(
     assert bar["volume_baseline_valid"] is True
 
 
+def test_derived_candles_require_exact_socket_observed_minute_constituents():
+    start = int(datetime(2026, 12, 4, 9, 15, tzinfo=IST).timestamp())
+    rows = [
+        {
+            "timestamp": start + offset * 60,
+            "open": 100 + offset, "high": 101 + offset,
+            "low": 99 + offset, "close": 100.5 + offset,
+            "volume": 10, "ticks": 1, "complete": True,
+            "volume_baseline_valid": True,
+            "volume_integrity_invalidated": False,
+            "source": "FYERS_SOCKET_1M",
+            "timestamp_source": "EXCHANGE_LAST_TRADE_TIME",
+        }
+        for offset in range(15)
+    ]
+    now = start + 15 * 60 + 1
+    five = stream._aggregate_minute_rows("NSE:RELIANCE-EQ", 5, rows, now)
+    fifteen = stream._aggregate_minute_rows("NSE:RELIANCE-EQ", 15, rows, now)
+    assert len(five) == 3
+    assert all(row["complete"] for row in five.values())
+    assert all(row["all_constituents_socket_observed"] for row in five.values())
+    assert all(row["volume_baseline_valid"] for row in five.values())
+    assert len(fifteen) == 1
+    live_15m = next(iter(fifteen.values()))
+    assert live_15m["complete"] is True
+    assert live_15m["socket_observed_constituent_count"] == 15
+    assert live_15m["all_constituents_socket_observed"] is True
+    assert live_15m["volume"] == 150
+
+    mixed = [dict(row) for row in rows]
+    mixed[7].update(
+        source="FYERS_HISTORY_BOOTSTRAP_1M",
+        ticks=0,
+        volume_baseline_valid=False,
+    )
+    mixed_15m = stream._aggregate_minute_rows("NSE:RELIANCE-EQ", 15, mixed, now)
+    mixed_bar = next(iter(mixed_15m.values()))
+    assert mixed_bar["complete"] is True
+    assert mixed_bar["socket_observed_constituent_count"] == 14
+    assert mixed_bar["history_constituent_count"] == 1
+    assert mixed_bar["all_constituents_socket_observed"] is False
+    assert mixed_bar["volume_baseline_valid"] is False
+
+    missing = rows[:7] + rows[8:]
+    gap_15m = stream._aggregate_minute_rows("NSE:RELIANCE-EQ", 15, missing, now)
+    assert next(iter(gap_15m.values()))["complete"] is False
+
+
 def test_one_minute_history_bootstrap_keeps_two_latest_completed_sessions(monkeypatch):
     now = datetime(2026, 12, 10, 10, 0, tzinfo=IST).timestamp()
     monkeypatch.setattr(stream.time, "time", lambda: now)
@@ -263,6 +311,9 @@ def test_current_session_one_minute_history_seeds_provenance_aware_aggregation(m
     assert derived[0]["history_constituent_count"] == 5
     assert derived[0]["all_constituents_socket_observed"] is False
     assert derived[0]["volume_baseline_valid"] is False
+    live_state = stream.snapshot()
+    assert live_state["local_1m_candle_symbols"] == 0
+    assert live_state["local_1m_completed_symbols"] == 0
 
 
 def test_validated_history_bootstrap_is_separate_from_tick_built_candles(monkeypatch):
