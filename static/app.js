@@ -851,7 +851,9 @@ function renderDataFeedQuality(payload){
   const details=row.missing.map(symbol=>{
    const item=symbolRows.find(entry=>entry.symbol===symbol);
    const diagnostic=item&&item.candles&&item.candles[row.tf]&&item.candles[row.tf].construction_diagnostic;
-   if(!diagnostic)return symbol;
+   const reasonMap=row.metrics.symbols_missing_continuous_source_reasons||{};
+   const fallbackReason=reasonMap[symbol]||'SOURCE_NOT_VERIFIED';
+   if(!diagnostic)return symbol+' ('+fallbackReason+')';
    const clock=stamp=>new Date(stamp*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});
    const missing=Array.isArray(diagnostic.missing_source_timestamps)&&diagnostic.missing_source_timestamps.length
     ?' · missing completed '+diagnostic.missing_source_timestamps.map(clock).join(', ')
@@ -868,7 +870,7 @@ function renderDataFeedQuality(payload){
    const consecutive=Number.isFinite(Number(diagnostic.consecutive_completed_source_count))
     ?' · consecutive '+Number(diagnostic.consecutive_completed_source_count)
     :'';
-   return symbol+' ('+String(diagnostic.reason||diagnostic.status||'UNKNOWN')+coverage+consecutive+missing+forming+pending+')';
+   return symbol+' ('+String(diagnostic.reason||diagnostic.status||fallbackReason)+coverage+consecutive+missing+forming+pending+')';
   });
   return '<tr><td>'+row.tf+'</td><td>Any candle '+row.ready+' / '+expected+' · recent valid '+row.recent+' / '+expected+' · continuous/source-valid '+row.continuous+' / '+expected+'</td><td>'+(details.length?details.join('; '):'None')+'</td></tr>';
  }).join('');

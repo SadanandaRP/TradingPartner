@@ -233,11 +233,12 @@ def _nse_feed_session(now_epoch):
 
 
 def _candle_quality_coverage(symbol_rows, expected_symbols):
- """Separate symbol presence from recent freshness and source continuity."""
+ """Separate candle presence, freshness and verified source continuity."""
  thresholds = {"1m": 120.0, "5m": 360.0, "15m": 1200.0}
  result = {}
  for timeframe, max_age in thresholds.items():
   available, recent, continuous = [], [], []
+  missing_reasons = {}
   for symbol in expected_symbols:
    item = symbol_rows.get(symbol) or {}
    frame = (item.get("candles") or {}).get(timeframe) or {}
@@ -253,25 +254,44 @@ def _candle_quality_coverage(symbol_rows, expected_symbols):
    if (observed_complete and quality.get("freshness") == "FRESH"
        and isinstance(age, (int, float)) and 0 <= age <= max_age):
     recent.append(symbol)
+
    if timeframe == "1m":
     continuity = item.get("local_1m_session_continuity") or {}
-    if (int(continuity.get("recent_expected_minutes") or 0) > 0
-        and int(continuity.get("recent_missing_minutes") or 0) == 0):
-     continuous.append(symbol)
-   elif observed_complete:
+    expected = int(continuity.get("recent_expected_minutes") or 0)
+    missing = int(continuity.get("recent_missing_minutes") or 0)
+    completed = int(continuity.get("completed_minutes") or 0)
+    is_continuous = expected > 0 and missing == 0 and completed > 0
+    reason = (
+     "NO_OBSERVED_1M_CANDLES" if completed == 0 else
+     f"UNOBSERVED_1M_INTERVALS_{missing}" if missing else
+     "NO_RECENT_1M_WINDOW" if expected == 0 else "CONTINUOUS_OBSERVED_1M"
+    )
+   else:
+    diagnostic = frame.get("construction_diagnostic") or {}
+    is_continuous = observed_complete
+    reason = (
+     diagnostic.get("reason")
+     or (quality.get("reasons") or [None])[0]
+     or ("SOURCE_CHAIN_VALID" if is_continuous else "SOURCE_CHAIN_NOT_VERIFIED")
+    )
+   if is_continuous:
     continuous.append(symbol)
+   else:
+    missing_reasons[symbol] = str(reason)
+
   result[timeframe] = {
    "symbols_with_any_completed_candle": len(available),
    "symbols_with_recent_valid_candle": len(recent),
    "symbols_with_continuous_source": len(continuous),
    "symbols_missing_recent_valid_candle": [s for s in expected_symbols if s not in recent],
    "symbols_missing_continuous_source": [s for s in expected_symbols if s not in continuous],
+   "symbols_missing_continuous_source_reasons": missing_reasons,
    "symbols_with_any_completed_candle_list": available,
    "window_max_age_seconds": max_age,
    "continuity_definition": (
-    "No missing observed completed 1m intervals in the latest rolling 30-minute window"
+    "Every expected minute in the latest rolling 30-minute window has an observed completed 1m candle; unobserved intervals are not assumed to be feed loss."
     if timeframe == "1m" else
-    "Latest completed candle has exact, complete, observed source constituents"
+    "Latest completed candle has exact, complete, observed source constituents."
    ),
   }
  return result

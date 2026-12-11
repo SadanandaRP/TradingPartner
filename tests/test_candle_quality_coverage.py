@@ -54,3 +54,67 @@ def test_candle_coverage_separates_presence_recentness_and_continuity():
     assert result["15m"]["symbols_with_any_completed_candle"] == 2
     assert result["15m"]["symbols_with_recent_valid_candle"] == 1
     assert result["15m"]["symbols_with_continuous_source"] == 1
+
+
+def test_candle_coverage_explains_unobserved_1m_intervals_instead_of_unknown():
+    symbols = {
+        "A": {
+            "candles": {"1m": _frame()},
+            "local_1m_session_continuity": {
+                "completed_minutes": 9,
+                "recent_expected_minutes": 30,
+                "recent_missing_minutes": 21,
+                "coverage_status": "UNOBSERVED_INTERVALS",
+            },
+        },
+        "B": {
+            "candles": {"1m": {"completed_candles": 0}},
+            "local_1m_session_continuity": {
+                "completed_minutes": 0,
+                "recent_expected_minutes": 30,
+                "recent_missing_minutes": 30,
+                "coverage_status": "NO_OBSERVATIONS",
+            },
+        },
+    }
+    result = _candle_quality_coverage(symbols, ["A", "B"])
+    assert result["1m"]["symbols_with_continuous_source"] == 0
+    assert result["1m"]["symbols_missing_continuous_source_reasons"] == {
+        "A": "UNOBSERVED_1M_INTERVALS_21",
+        "B": "NO_OBSERVED_1M_CANDLES",
+    }
+    assert "not assumed to be feed loss" in result["1m"]["continuity_definition"]
+
+
+def test_derived_continuity_requires_observed_complete_source_chain():
+    symbols = {
+        "A": {
+            "candles": {"5m": {
+                **_frame(),
+                "latest_quality": {
+                    "price_quality": "VALID",
+                    "coverage_status": "COMPLETE",
+                    "source_provenance": "OBSERVED",
+                    "freshness": "FRESH",
+                    "reasons": [],
+                },
+                "construction_diagnostic": {"status": "READY", "reason": "COMPLETED_LOCAL_CANDLE_BUILT"},
+            }},
+        },
+        "B": {
+            "candles": {"5m": {
+                **_frame(),
+                "latest_quality": {
+                    "price_quality": "VALID",
+                    "coverage_status": "PARTIAL",
+                    "source_provenance": "MIXED_OR_UNVERIFIED",
+                    "freshness": "FRESH",
+                    "reasons": ["CONSTITUENT_COVERAGE_INCOMPLETE"],
+                },
+                "construction_diagnostic": {"status": "BLOCKED", "reason": "MISSING_1M_INTERVALS"},
+            }},
+        },
+    }
+    result = _candle_quality_coverage(symbols, ["A", "B"])
+    assert result["5m"]["symbols_with_continuous_source"] == 1
+    assert result["5m"]["symbols_missing_continuous_source_reasons"]["B"] == "MISSING_1M_INTERVALS"
