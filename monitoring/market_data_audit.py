@@ -52,6 +52,8 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
     valid_local_5m = []
     missing_5m_reasons = {}
     missing_15m = []
+    missing_15m_reasons = {}
+    per_symbol_candle_diagnostics = []
     local_15m_present = []
     live_local_15m_present = []
     valid_local_15m = []
@@ -169,12 +171,56 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
             )
             if local_15m_valid:
                 valid_local_15m.append(symbol)
+            fifteen_reasons = []
+            if not local_15m_valid:
+                if not isinstance(local_15m_count, int) or isinstance(local_15m_count, bool) or local_15m_count < 1:
+                    fifteen_reasons.append("NO_COMPLETED_LOCAL_15M_BAR")
+                elif fifteen.get("all_constituents_socket_observed") is not True:
+                    fifteen_reasons.append("LOCAL_15M_CONTAINS_NON_SOCKET_1M_CONSTITUENTS")
+                elif not symbol.endswith("-INDEX") and fifteen.get("latest_volume_baseline_valid") is not True:
+                    fifteen_reasons.append("LOCAL_15M_VOLUME_BASELINE_UNVERIFIED")
+                if not isinstance(age15, (int, float)) or isinstance(age15, bool) or not math.isfinite(age15):
+                    fifteen_reasons.append("LOCAL_15M_COMPLETED_AGE_UNAVAILABLE")
+                elif age15 < 0:
+                    fifteen_reasons.append("LOCAL_15M_TIMESTAMP_IN_FUTURE")
+                elif age15 > max_15m_age_seconds:
+                    fifteen_reasons.append("LOCAL_15M_BAR_STALE")
             if not fifteen_due:
                 not_yet_due_15m.append(symbol)
             elif not local_15m_valid:
                 # Current-session 15m readiness is satisfied only by the
                 # canonical local 1m -> 15m aggregation path.
                 missing_15m.append(symbol)
+                missing_15m_reasons[symbol] = fifteen_reasons or ["15M_COVERAGE_VALIDATION_FAILED"]
+        if symbol in expected:
+            per_symbol_candle_diagnostics.append({
+                "symbol": symbol,
+                "5m": {
+                    "valid": symbol in valid_local_5m,
+                    "reasons": list(missing_5m_reasons.get(symbol) or ([] if symbol in valid_local_5m else ["LIVE_5M_NOT_VALIDATED"])),
+                    "completed_count": five.get("completed_candles", 0),
+                    "age_seconds": age5,
+                    "socket_observed": five.get("all_constituents_socket_observed") is True,
+                    "socket_constituents": five.get("socket_observed_constituent_count", 0),
+                    "expected_constituents": 5,
+                    "volume_baseline_valid": five.get("latest_volume_baseline_valid") is True,
+                    "volume_source": five.get("latest_volume_source"),
+                    "constituents": five.get("latest_completed_constituents") or five.get("latest_observed_constituents") or [],
+                },
+                "15m": {
+                    "required": symbol in required_15m,
+                    "valid": symbol in valid_local_15m,
+                    "reasons": list(missing_15m_reasons.get(symbol) or ([] if symbol in valid_local_15m else (["NOT_REQUIRED"] if symbol not in required_15m else ["LIVE_15M_NOT_VALIDATED"]))),
+                    "completed_count": fifteen.get("completed_candles", 0) if symbol in required_15m else 0,
+                    "age_seconds": age15 if symbol in required_15m else None,
+                    "socket_observed": fifteen.get("all_constituents_socket_observed") is True if symbol in required_15m else False,
+                    "socket_constituents": fifteen.get("socket_observed_constituent_count", 0) if symbol in required_15m else 0,
+                    "expected_constituents": 15,
+                    "volume_baseline_valid": fifteen.get("latest_volume_baseline_valid") is True if symbol in required_15m else False,
+                    "volume_source": fifteen.get("latest_volume_source") if symbol in required_15m else None,
+                    "constituents": (fifteen.get("latest_completed_constituents") or fifteen.get("latest_observed_constituents") or []) if symbol in required_15m else [],
+                },
+            })
     fresh_count = len(expected) - len(stale_quotes)
     queue = snapshot.get("message_queue_diagnostics") if isinstance(snapshot.get("message_queue_diagnostics"), dict) else {}
     queue_last_age = queue.get("last_queue_age_ms")
@@ -215,6 +261,8 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         "symbols_missing_live_5m": missing_live_5m,
         "symbols_using_5m_history_fallback": history_fallback_5m,
         "symbols_missing_5m_reasons": missing_5m_reasons,
+        "symbols_missing_15m_reasons": missing_15m_reasons,
+        "per_symbol_candle_diagnostics": per_symbol_candle_diagnostics,
         "symbols_with_local_5m_candle_records": local_5m_present,
         "symbols_with_valid_local_5m": valid_local_5m,
         "local_5m_candle_records_count": len(local_5m_present),
