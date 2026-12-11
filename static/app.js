@@ -866,6 +866,11 @@ function renderDataFeedQuality(payload){
   ['15-minute candles',missing15.length?'DEGRADED':'COVERED',String(missing15.join(', ')||'No missing required symbols; freshness limit '+String(candles.max_15m_age_seconds??1200)+'s')+' · validation reasons: '+Object.entries(candles.missing_15m_reasons||{}).map(([symbol,reasons])=>symbol+': '+reasons.join('/')).join('; ')],
   ['Strategy session prefix',d.strategy_session_prefix?.status||'NOT OBSERVED',
    String(d.strategy_session_prefix?.valid_symbols??0)+' / '+String(d.strategy_session_prefix?.expected_symbols??0)+' valid; missing/incomplete: '+String((d.strategy_session_prefix?.missing_or_incomplete_symbols||[]).join(', ')||'None')+'. '+String(d.strategy_session_prefix?.note||'Checked by strategy history adapter when history is requested.')],
+  ['Tick queue',(d.feed_diagnostics?.message_queue?.health||'UNKNOWN'),
+   'Pending '+String(d.feed_diagnostics?.message_queue?.pending??'—')+'/'+String(d.feed_diagnostics?.message_queue?.capacity??'—')+
+   ' · oldest '+String(d.feed_diagnostics?.message_queue?.oldest_pending_age_ms??'—')+' ms · overflow '+String(d.feed_diagnostics?.message_queue?.overflow_count??0)+
+   ' · dropped after overflow '+String(d.feed_diagnostics?.message_queue?.dropped_after_overflow??0)+
+   ' · worker errors '+String(d.feed_diagnostics?.message_queue?.worker_errors??0)],
   ['Entry authority','DISABLED','Feed diagnostics never authorize entries; paper risk and strategy gates remain independent']
  ];
  const diagBody=$('datafeed-diagnostic-rows');
