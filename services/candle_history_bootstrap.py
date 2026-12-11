@@ -1,8 +1,9 @@
 """Quota-paced startup bootstrap for FYERS 1m/5m/15m history.
 
 Historical provider candles are retained separately from live tick-built bars.
-The live data socket continues to construct canonical 1m bars and dispatches
-parallel 5m/15m aggregation; this worker only warms the provider history cache.
+The WebSocket receiver remains asynchronous, but every candle-state mutation is
+serialized by the feed candle-build lock. Live derived bars are built strictly
+1m -> 5m -> 15m by the single FIFO worker.
 """
 from __future__ import annotations
 

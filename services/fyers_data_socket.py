@@ -580,7 +580,12 @@ def _rebuild_derived_candles(symbol: str) -> None:
                 )
 
 
-def _update_candles(
+def _update_candles(*args, **kwargs):
+    """Serialize live 1m mutation with history seeding and derived aggregation."""
+    with _CANDLE_BUILD_LOCK:
+        return _update_candles_locked(*args, **kwargs)
+
+def _update_candles_locked(
     symbol: str, price: float, volume_total: int, stamp: int,
     last_qty: int = 0, *, timestamp_source: str = "EXCHANGE_LAST_TRADE_TIME",
 ):
@@ -955,7 +960,12 @@ def depth_snapshot(symbol: str, *, max_age_seconds: float = 30.0):
 
 
 
-def record_history_bootstrap(
+def record_history_bootstrap(*args, **kwargs):
+    """Serialize provider-history writes and 1m seeding with live candle construction."""
+    with _CANDLE_BUILD_LOCK:
+        return _record_history_bootstrap_locked(*args, **kwargs)
+
+def _record_history_bootstrap_locked(
     symbol: str, minutes: int, rows, *, replace_existing: bool = False
 ) -> int:
     """Cache validated, completed same-session FYERS history without REST calls.
@@ -1571,6 +1581,11 @@ def snapshot():
 
 
 def _recover_history_after_connect():
+    """Serialize recovery state changes with the single candle-state owner."""
+    with _CANDLE_BUILD_LOCK:
+        return _recover_history_after_connect_locked()
+
+def _recover_history_after_connect_locked():
     """Finish socket transport recovery without blocking on history downloads.
 
     A separate startup bootstrap worker loads the configured 50-stock NIFTY 50 1m/5m/15m history
@@ -1736,6 +1751,11 @@ def _on_close(message):
 
 
 def _reset_active_candle_state_for_startup():
+    """Serialize feed-generation resets with all other candle-state mutations."""
+    with _CANDLE_BUILD_LOCK:
+        return _reset_active_candle_state_locked()
+
+def _reset_active_candle_state_locked():
     """Start a fresh in-memory candle generation without reading or writing candle files.
 
     Provider history bootstrap is also cleared so the scanner must request a
