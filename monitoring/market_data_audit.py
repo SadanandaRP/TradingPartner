@@ -38,6 +38,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         one_due = session_weekday and local_now.time().replace(tzinfo=None) >= local_time(9, 16)
         fifteen_due = session_weekday and local_now.time().replace(tzinfo=None) >= local_time(9, 30)
     except (TypeError, ValueError, OverflowError, OSError):
+        one_due = True
         fifteen_due = True
     if not expected:
         return {"status": "DEGRADED", "reason": "EMPTY_EXPECTED_UNIVERSE",
