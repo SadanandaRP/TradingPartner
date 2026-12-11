@@ -346,12 +346,20 @@ def test_auto_scanner_invokes_governed_paper_strategy_for_full_watchlist(monkeyp
     symbol_health = {}
     for symbol in expected_feed:
         frames = {
-            "5m": {"completed_candles": 20, "latest_completed_age_seconds": 30},
+            "5m": {
+                "completed_candles": 20, "latest_completed_age_seconds": 30,
+                "all_constituents_socket_observed": True,
+            },
         }
         if not symbol.endswith("-INDEX"):
             frames["5m"]["latest_volume_baseline_valid"] = True
         if not symbol.endswith("INDIAVIX-INDEX"):
-            frames["15m"] = {"completed_candles": 8, "latest_completed_age_seconds": 300}
+            frames["15m"] = {
+                "completed_candles": 8, "latest_completed_age_seconds": 300,
+                "all_constituents_socket_observed": True,
+            }
+            if not symbol.endswith("-INDEX"):
+                frames["15m"]["latest_volume_baseline_valid"] = True
         health = {
             "quote_fresh": True, "quote_age_seconds": 1, "candles": frames,
         }
