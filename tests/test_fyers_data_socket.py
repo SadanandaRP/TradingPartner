@@ -224,6 +224,39 @@ def test_first_trade_quantity_exceeding_cumulative_delta_invalidates_new_minute(
     assert bar["volume_source"] == "FYERS_CUMULATIVE_DELTA_MISMATCH"
 
 
+def test_same_minute_quote_anchor_cannot_validate_a_recreated_bar(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    first = int(datetime(2026, 12, 11, 9, 15, 10, tzinfo=IST).timestamp())
+    minute_start = first - first % 60
+    monkeypatch.setattr(stream.time, "time", lambda: first + 30)
+    with stream._LOCK:
+        for minutes in (1, 5, 15):
+            stream._candles.pop((symbol, minutes), None)
+        stream._candles[(symbol, 1)] = {
+            minute_start: {
+                "timestamp": minute_start, "open": 99.0, "high": 101.0,
+                "low": 98.0, "close": 100.0, "volume": 500,
+                "ticks": 0, "complete": True,
+                "volume_baseline_valid": False,
+                "volume_integrity_invalidated": False,
+                "volume_source": "FYERS_HISTORY_VOLUME_NOT_TOD_BASELINE",
+                "timestamp_source": "FYERS_HISTORY_CANDLE_TIMESTAMP",
+                "source": "FYERS_HISTORY_BOOTSTRAP_1M",
+            }
+        }
+        stream._last_day_volume[symbol] = 1000
+        stream._last_volume_date[symbol] = "2026-12-11"
+        stream._last_volume_timestamp[symbol] = minute_start + 2
+        stream._last_trade_timestamp.pop(symbol, None)
+
+    stream._update_candles(symbol, 100.5, 1010, first, 10)
+    live = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
+    assert live["source"] == "FYERS_SOCKET_1M"
+    assert live["volume"] == 10
+    assert live["volume_baseline_valid"] is False
+    assert live["volume_anchor_confirmed"] is False
+
+
 def test_derived_candles_require_exact_socket_observed_minute_constituents():
     start = int(datetime(2026, 12, 4, 9, 15, tzinfo=IST).timestamp())
     rows = [
