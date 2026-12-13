@@ -797,25 +797,58 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[d
     fallback_symbols = [symbol for symbol in requested if symbol not in stream_rows]
     recovered_rows = {}
     if fallback_symbols:
-        rows = fetch_live_quotes(fallback_symbols)
+        try:
+            rows = fetch_live_quotes(fallback_symbols)
+        except Exception as exc:
+            # A failed batched REST fallback must not abort clean socket symbols.
+            rows = []
+            for symbol in fallback_symbols:
+                recovered_rows[symbol] = {
+                    "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+                    "bid": None, "ask": None, "ltp": None, "spread_pct": None,
+                    "volume": 0, "timestamp": None, "last_trade_timestamp": None,
+                    "quote_age_seconds": None, "last_trade_age_seconds": None,
+                    "snapshot_received_at": None, "snapshot_age_seconds": None,
+                    "quote_fresh": False, "quote_valid": False,
+                    "breadth_valid": False, "breadth_fresh": False,
+                    "entry_eligible": False, "depth_valid": False, "depth_fresh": False,
+                    "depth_source": None, "source": "FYERS_REST_FALLBACK_UNAVAILABLE",
+                    "quality_reasons": ["FYERS_REST_QUOTE_FALLBACK_FAILED"],
+                    "entry_rejection_reasons": ["FYERS_REST_QUOTE_FALLBACK_FAILED"],
+                    "depth_error": type(exc).__name__, "score": None,
+                }
         for quote in rows:
             symbol = quote["fyers_symbol"]
             try:
                 depth = fetch_live_depth(symbol)
                 recovered_rows[symbol] = attach_market_depth(quote, depth)
-            except (MarketDataUnavailable, ValueError) as exc:
+            except Exception as exc:
                 reasons = list(quote.get("entry_rejection_reasons", []))
                 reasons.append("FYERS_DEPTH_VALIDATION_FAILED")
                 recovered_rows[symbol] = {
                     **quote, "quote_valid": False, "quote_fresh": False,
                     "entry_eligible": False, "depth_valid": False, "depth_source": None,
-                    "depth_error": str(exc),
+                    "depth_error": type(exc).__name__,
                     "quality_reasons": list(dict.fromkeys(
                         list(quote.get("quality_reasons", [])) + ["FYERS_DEPTH_VALIDATION_FAILED"]
                     )),
                     "entry_rejection_reasons": list(dict.fromkeys(reasons)),
                 }
-    return [stream_rows.get(symbol) or recovered_rows[symbol] for symbol in requested]
+    for symbol in fallback_symbols:
+        recovered_rows.setdefault(symbol, {
+            "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+            "bid": None, "ask": None, "ltp": None, "spread_pct": None,
+            "volume": 0, "timestamp": None, "last_trade_timestamp": None,
+            "quote_age_seconds": None, "last_trade_age_seconds": None,
+            "snapshot_received_at": None, "snapshot_age_seconds": None,
+            "quote_fresh": False, "quote_valid": False,
+            "breadth_valid": False, "breadth_fresh": False,
+            "entry_eligible": False, "depth_valid": False, "depth_fresh": False,
+            "depth_source": None, "source": "FYERS_REST_FALLBACK_UNAVAILABLE",
+            "quality_reasons": ["FYERS_REST_QUOTE_MISSING"],
+            "entry_rejection_reasons": ["FYERS_REST_QUOTE_MISSING"], "score": None,
+        })
+    return [stream_rows.get(symbol) or recovered_rows.get(symbol) for symbol in requested]
 
 def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterable[str] | None = None) -> dict:
     expected = list(dict.fromkeys(canonical_symbol(s) for s in (expected_symbols or WATCHLIST.keys())))
