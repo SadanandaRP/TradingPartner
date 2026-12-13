@@ -736,7 +736,7 @@ def attach_market_depth(quote: dict, depth: dict) -> dict:
         "entry_rejection_reasons": list(dict.fromkeys(rejection_reasons)),
     }
 
-def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[dict]:
+def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, include_depth: bool = True) -> list[dict]:
     """Prefer fresh stream quotes and recover only missing/invalid symbols by REST.
 
     Streamed observations support research screening, not entry authorization.
@@ -822,6 +822,12 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[d
                 }
         for quote in rows:
             symbol = quote["fyers_symbol"]
+            if not include_depth:
+                recovered_rows[symbol] = {
+                    **quote, "depth_valid": False, "depth_fresh": False,
+                    "depth_source": None,
+                }
+                continue
             try:
                 depth = fetch_live_depth(symbol)
                 recovered_rows[symbol] = attach_market_depth(quote, depth)
@@ -829,8 +835,7 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[d
                 reasons = list(quote.get("entry_rejection_reasons", []))
                 reasons.append("FYERS_DEPTH_VALIDATION_FAILED")
                 recovered_rows[symbol] = {
-                    **quote, "quote_valid": False, "quote_fresh": False,
-                    "entry_eligible": False, "depth_valid": False, "depth_source": None,
+                    **quote, "entry_eligible": False, "depth_valid": False, "depth_source": None,
                     "depth_error": type(exc).__name__,
                     "quality_reasons": list(dict.fromkeys(
                         list(quote.get("quality_reasons", [])) + ["FYERS_DEPTH_VALIDATION_FAILED"]
