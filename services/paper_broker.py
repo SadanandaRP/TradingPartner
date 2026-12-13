@@ -80,7 +80,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         if Decimal(str(quote_snapshot.get("bid")))!=bid_d or Decimal(str(quote_snapshot.get("ask")))!=ask_d:
             raise ValueError("FINAL_FYERS_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
         from services.market_session import market_session_status
-        session=market_session_status()
+        session=market_session_status(clock_report={"status":"NOT_REQUIRED"})
         if not (session.get("calendar_verified") and session.get("is_trading_day")
                 and session.get("market_open")):
             raise ValueError("FINAL_NSE_MARKET_SESSION_NOT_OPEN")
@@ -100,6 +100,23 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             legacy=db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
             if legacy and str(legacy["value"]).upper() not in {"OFF","0","FALSE",""}:
                 raise ValueError("ENTRY_BLOCKED_BY_LEGACY_KILL_SWITCH")
+            if require_market_session:
+                # Revalidate the quote and exchange session inside the same
+                # serialized transaction that commits the paper position.
+                from services.market_data import validate_quote
+                final_quote_check=validate_quote(
+                    bid=quote_snapshot.get("bid"),ask=quote_snapshot.get("ask"),
+                    ltp=quote_snapshot.get("ltp"),volume=quote_snapshot.get("volume"),
+                    timestamp=quote_snapshot.get("timestamp"),
+                    received_at=quote_snapshot.get("response_received_at") or quote_snapshot.get("snapshot_received_at"),
+                    max_age_seconds=15,
+                )
+                if not final_quote_check["entry_eligible"]:
+                    raise ValueError("FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID:"+",".join(final_quote_check["entry_rejection_reasons"]))
+                final_session=market_session_status(clock_report={"status":"NOT_REQUIRED"})
+                if not (final_session.get("calendar_verified") and final_session.get("is_trading_day")
+                        and final_session.get("market_open")):
+                    raise ValueError("FINAL_NSE_SESSION_CLOSED_OR_UNVERIFIED")
             capital_row=db.execute(
                 "SELECT value FROM app_state WHERE key='paper_account_starting_capital'"
             ).fetchone()
