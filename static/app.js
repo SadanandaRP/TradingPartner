@@ -10,7 +10,7 @@ const pages={
  analytics:['Quant analytics',''],
  system:['System health',''],
 
- datafeed:['Data feed quality',''],
+ datafeed:['Candles',''],
  audit:['Audit journal','']
 };
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -107,7 +107,7 @@ function renderOverviewCommandCenter(){
  set('overview-rest-depth',String(rest.depth_requests??'—'));
  set('overview-rest-date','IST · '+String(rest.date_ist||'TODAY'));
  set('overview-rest-period',rest.note||'Daily persisted totals · retries included · WebSocket excluded');
- const feedStatus=String(first(feed,['scanner_startup_status','scanner_feed_status','live_feed_status','status'],'UNKNOWN')).toUpperCase();
+ const feedStatus=String(first(feed,['transport_status','live_feed_status','status'],'UNKNOWN')).toUpperCase();
  const scannerStatus=String(first(s,['last_status','status'],'UNKNOWN')).toUpperCase();
  const scannerReady=['READY','ACTIVE'].includes(scannerStatus)||/SCANNING|RUNNING|COMPLETE|RESEARCH_ONLY|OBSERVE_ONLY|PAPER_ENTRIES_BLOCKED/.test(scannerStatus);
  const appGood=['HEALTHY','OK','READY','UP'].includes(healthStatus);
@@ -122,7 +122,7 @@ function renderOverviewCommandCenter(){
  set('overview-app-detail','Local service');
  setStatus('overview-fyers-status',fyersLabel,fyersConnected?'good':'bad');
  set('overview-fyers-detail','Read-only');
- const feedGood=['VALID','HEALTHY','READY'].includes(feedStatus);
+ const feedGood=['VALID','HEALTHY','READY','CONNECTED','RUNNING'].includes(feedStatus);
  setStatus('overview-feed-status',feedLabel,feedGood?'good':feedStatus.includes('WAITING')?'warn':'bad');
  const freshCount=Number(feed.fresh_check_quotes??feed.fresh_quote_symbols??0);const expectedCount=Number(feed.fresh_check_expected_symbols??feed.symbols_expected??0);const checkState=String(feed.fresh_check_status||'').toUpperCase();set('overview-feed-detail',!checkState||/NOT_STARTED|WAITING/.test(checkState)?'Fresh check pending':freshCount+' / '+(expectedCount||'—')+' fresh');
  setStatus('overview-scanner-status',scannerLabel,scannerReady?'good':/SCANNING|RUNNING/.test(scannerStatus)?'warn':'bad');
@@ -210,8 +210,8 @@ function renderQuotes(rows){
  const depthTone=q=>{
   const status=String(q?.depth_status||'').toUpperCase();
   if(q?.depth_valid&&q?.depth_fresh)return 'good';
-  if(status==='NOT_CHECKED'||status==='STALE')return 'warn';
-  return 'bad';
+  if(status==='NOT_CHECKED'||status==='STALE'||status==='UNAVAILABLE')return 'warn';
+  return 'warn';
  };
  const depthAge=stamp=>{
   const ms=Date.parse(stamp);if(!Number.isFinite(ms))return 'age unknown';
@@ -246,10 +246,9 @@ function renderQuotes(rows){
  const unavailable=list.filter(q=>String(q.depth_status||'').toUpperCase()==='UNAVAILABLE').length;
  const stale=list.filter(q=>String(q.depth_status||'').toUpperCase()==='STALE'||(q.depth_valid===true&&q.depth_fresh!==true)).length;
  // L2 is optional diagnostics; never represent it as entry readiness.
- const eligible=null;
  const invalid=Math.max(0,total-ltp);
  set('quote-quality',ltp+'/'+(total||'—')+' LTP snapshots');
- set('market-data-quality','LTP '+ltp+'/'+(total||'—')+' · L2 valid '+l2+' · pending '+pending+' · unavailable '+unavailable+' · stale '+stale+' · entry-ready '+eligible+(invalid?' · LTP missing '+invalid:''));
+ set('market-data-quality','LTP '+ltp+'/'+(total||'—')+' · optional L2 '+l2+' valid / '+pending+' pending / '+unavailable+' unavailable / '+stale+' stale'+(invalid?' · LTP missing '+invalid:''));
 }
 function renderCompactPositions(rows){
  const open=(Array.isArray(rows)?rows:[]).filter(p=>p.status==='OPEN');
@@ -501,14 +500,13 @@ function renderScanner(s){
  let detail=explicitDetail;
  if(!detail&&(status==='RESEARCH_ONLY'||status==='OBSERVE_ONLY'||status==='COMPLETE'||status==='PAPER_ENTRIES_BLOCKED')){
   detail='Scan completed: '+outcomes.length+' symbol outcomes; '+ranked+' ranked candidates; '+signalCount+' signals and '+watchCount+' watchlist-only setups. ';
-  detail+=ranked===0?'No symbols reached ranking; inspect the per-symbol skip reasons below.':
+  detail+=ranked===0?'No symbols reached ranking; inspect the research rationale and data coverage.':
    signalCount||watchCount?'Review the research decisions below.':'No qualifying setup trigger was found among ranked candidates.';
-  const regime=s?.last_market_regime_details?.regime;
-  if(regime)detail+=' Market regime: '+String(regime).replaceAll('_',' ')+'.';
+
  }
  if(!detail)detail=status==='SCANNING'?'The automatic scanner is evaluating market data and candidate setups.':'No scan diagnostic has been reported yet.';
  const readiness=s?.data_readiness||{};
- const readinessText=readiness.status?('Feed readiness: '+readiness.status+' — '+(readiness.reason||'')):'';
+ const readinessText=readiness.status?('Data availability note: '+readiness.status+' — '+(readiness.reason||'')+' · per-symbol skips only; other clean symbols continue'):'';
  const coverageText=Number(coverage.requested)>0
   ?('Coverage: '+(coverage.daily_validated??0)+'/'+coverage.requested+' daily validated · '+(coverage.intraday_checked??0)+' intraday checked · '+(coverage.candidate_pool??0)+' candidates · '+(coverage.ranked_candidates??0)+' ranked · '+(coverage.final_symbol_outcomes??outcomes.length)+' outcomes · '+(coverage.skipped_symbols??0)+' skipped'+(coverage.diagnostic_rows_synthesized?' · '+coverage.diagnostic_rows_synthesized+' diagnostic rows reconstructed':''))
   :'Coverage: awaiting a completed symbol-level scan';
@@ -521,8 +519,7 @@ function renderScanner(s){
   diagnostic.classList.toggle('is-scanning',status==='SCANNING');
  }
  renderScanProgress(s?.scan_progress||null);
- renderScanValidation(s?.last_scan_validation||null);
- renderRegimeDiagnostics(s?.last_market_regime_details||null);
+
  renderScanResult({status:s?.last_status||'AWAITING SCAN',
   signals:Array.isArray(s?.last_signals)?s.last_signals:[],
   reason:s?.last_reason||'No automatic research decisions yet.',
@@ -796,8 +793,8 @@ function renderDataFeedQuality(payload){
  set('datafeed-1m-symbols',rows[0].ready+' / '+expected+' · recent '+rows[0].recent+' · continuous '+rows[0].continuous);
  set('datafeed-5m-symbols',rows[1].ready+' / '+expected+' · recent '+rows[1].recent+' · source-valid '+rows[1].continuous);
  set('datafeed-15m-symbols',rows[2].ready+' / '+expected+' · recent '+rows[2].recent+' · source-valid '+rows[2].continuous);
- set('datafeed-scanner-status',String(p.scanner_startup_status||'UNKNOWN').replaceAll('_',' '));
- set('datafeed-reason',p.scanner_startup_reason||p.candle_missing_symbols_note||'Missing candles are informational only.');
+ set('datafeed-scanner-status','PER-SYMBOL SCANNING');
+ set('datafeed-reason','The scanner evaluates symbols with usable clean data. Missing symbols are skipped individually and do not pause the scan.');
  const checked=Number(progress.initial_pass_symbols_checked||0);
  const phaseCounts=progress.timeframe_symbols_checked||{};
  const passComplete=progress.initial_pass_complete===true;
