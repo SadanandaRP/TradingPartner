@@ -161,8 +161,9 @@ def _apply_price_queue_overflow():
         if not _queue_diagnostics.get("overflow_latched"):
             _queue_diagnostics["overflow_count"] += 1
             _queue_diagnostics["overflow_latched"] = True
-            _state.update(status="DEGRADED", recovery_required=True,
-                          reconnect_gap_detected=True,
+            # A local dropped-event gap is not a transport reconnect.
+            # Keep the socket connected and let clean symbols continue scanning.
+            _state.update(status="DEGRADED", local_queue_data_gap=True,
                           last_error="MESSAGE_QUEUE_OVERFLOW_DATA_GAP")
     _QUEUE_OVERFLOW_EVENT.clear()
 
@@ -1275,10 +1276,19 @@ def _handle_message_ordered(message):
         _state["messages_received"] += 1
         _state["symbols_seen"] = len(_quotes)
     if should_update_candles:
-        _update_candles(
-            symbol, ltp, volume, observation_at, last_qty,
-            timestamp_source=timestamp_source,
-        )
+        try:
+            _update_candles(
+                symbol, ltp, volume, observation_at, last_qty,
+                timestamp_source=timestamp_source,
+            )
+        except Exception:
+            with _LOCK:
+                _CANDLE_BUILD_STATE["timeframe_failures"]["1m"] += 1
+                failed = _CANDLE_BUILD_STATE["last_pass_failed_symbols"]["1m"]
+                if symbol not in failed:
+                    failed.append(symbol)
+            _logger.exception("1m candle construction failed for %s.", symbol)
+            return False
     return True
 
 
@@ -1972,7 +1982,7 @@ def snapshot():
             **dict(candle_build_state),
             "mode": "SEQUENTIAL",
             "worker_count": 1,
-            "symbols_total": len(WATCHLIST),
+            "symbols_total": len(_SYMBOLS),
         },
         "message_queue_diagnostics": {
             **dict(queue_diagnostics),
@@ -2161,65 +2171,67 @@ def _subscribe_feed_symbols(socket, symbols, data_type):
 
 
 def _on_message(message):
-    """Non-blocking SDK callback: record lightweight telemetry and enqueue a copy."""
-    started = time.perf_counter()
+    """Enqueue SDK events without waiting on application locks or diagnostics."""
     try:
         if _stopping.is_set() or _pipeline_stop.is_set():
             return
         if isinstance(message, dict):
             payload = dict(message)
             symbol = payload.get("symbol")
-            with _CALLBACK_DIAGNOSTICS_LOCK:
-                _CALLBACK_DIAGNOSTICS["raw_messages_received"] += 1
-                if isinstance(symbol, str) and symbol in _SYMBOLS:
-                    observations = _CALLBACK_DIAGNOSTICS["symbol_callbacks"]
-                    row = observations.setdefault(symbol, {"count": 0})
-                    row["count"] = int(row.get("count") or 0) + 1
-                    row["last_callback_at"] = time.time()
-                    row["last_message_type"] = payload.get("type")
             is_depth = payload.get("type") == "dp"
             message_queue = _DEPTH_MESSAGE_QUEUE if is_depth else _message_queue_for_symbol(symbol)
         else:
             payload = message
             is_depth = False
             message_queue = _message_queue_for_symbol(None)
-        with _LOCK:
-            generation = int(_state.get("feed_generation") or 0)
-        message_queue.put_nowait((time.perf_counter(), generation, payload))
-        with _QUEUE_DIAGNOSTICS_LOCK:
-            if is_depth:
-                _DEPTH_QUEUE_DIAGNOSTICS["enqueued"] += 1
-                pending = _DEPTH_MESSAGE_QUEUE.qsize()
-                _DEPTH_QUEUE_DIAGNOSTICS["pending"] = pending
-                _DEPTH_QUEUE_DIAGNOSTICS["max_pending"] = max(int(_DEPTH_QUEUE_DIAGNOSTICS["max_pending"]), pending)
-            else:
-                _queue_diagnostics["enqueued"] += 1
-                shard_index = next(index for index, candidate in enumerate(_MESSAGE_QUEUES) if candidate is message_queue)
-                shard = _queue_shard_diagnostics[str(shard_index)]
-                shard["enqueued"] += 1
-                pending = message_queue.qsize()
-                shard["pending"] = pending
-                shard["max_pending"] = max(int(shard["max_pending"]), pending)
-    except queue.Full:
-        with _QUEUE_DIAGNOSTICS_LOCK:
-            if isinstance(message, dict) and message.get("type") == "dp":
-                _DEPTH_QUEUE_DIAGNOSTICS["overflow_count"] += 1
-                _DEPTH_QUEUE_OVERFLOW_EVENT.set()
-            else:
-                _QUEUE_OVERFLOW_EVENT.set()
-        # The SDK connection remains connected. A queue overflow degrades only
-        # local data integrity; future callbacks continue to be accepted.
-    except Exception:
-        with _CALLBACK_DIAGNOSTICS_LOCK:
-            _CALLBACK_DIAGNOSTICS["callback_errors"] += 1
-    finally:
-        elapsed_ms = max(0.0, (time.perf_counter() - started) * 1000.0)
-        with _CALLBACK_DIAGNOSTICS_LOCK:
-            _CALLBACK_DIAGNOSTICS["callback_duration_ms_last"] = round(elapsed_ms, 3)
-            _CALLBACK_DIAGNOSTICS["callback_duration_ms_max"] = round(
-                max(float(_CALLBACK_DIAGNOSTICS.get("callback_duration_ms_max") or 0.0), elapsed_ms), 3
-            )
 
+        # Integer generation reads are atomic under CPython's GIL. A concurrent
+        # generation change is fenced again by the consumer before event apply.
+        generation = int(_state.get("feed_generation") or 0)
+        message_queue.put_nowait((time.perf_counter(), generation, payload))
+
+        # Best-effort telemetry: callback execution never waits on diagnostics.
+        if _QUEUE_DIAGNOSTICS_LOCK.acquire(blocking=False):
+            try:
+                if is_depth:
+                    _DEPTH_QUEUE_DIAGNOSTICS["enqueued"] += 1
+                    pending = _DEPTH_MESSAGE_QUEUE.qsize()
+                    _DEPTH_QUEUE_DIAGNOSTICS["pending"] = pending
+                    _DEPTH_QUEUE_DIAGNOSTICS["max_pending"] = max(
+                        int(_DEPTH_QUEUE_DIAGNOSTICS["max_pending"]), pending
+                    )
+                else:
+                    _queue_diagnostics["enqueued"] += 1
+                    shard_index = _SYMBOL_QUEUE_INDEX.get(symbol, 0) if isinstance(payload, dict) else 0
+                    shard = _queue_shard_diagnostics[str(shard_index)]
+                    shard["enqueued"] += 1
+                    pending = message_queue.qsize()
+                    shard["pending"] = pending
+                    shard["max_pending"] = max(int(shard["max_pending"]), pending)
+            finally:
+                _QUEUE_DIAGNOSTICS_LOCK.release()
+        if _CALLBACK_DIAGNOSTICS_LOCK.acquire(blocking=False):
+            try:
+                _CALLBACK_DIAGNOSTICS["raw_messages_received"] += 1
+                if isinstance(payload, dict) and isinstance(symbol, str) and symbol in _SYMBOLS:
+                    row = _CALLBACK_DIAGNOSTICS["symbol_callbacks"].setdefault(symbol, {"count": 0})
+                    row["count"] = int(row.get("count") or 0) + 1
+                    row["last_callback_at"] = time.time()
+                    row["last_message_type"] = payload.get("type")
+            finally:
+                _CALLBACK_DIAGNOSTICS_LOCK.release()
+    except queue.Full:
+        if isinstance(message, dict) and message.get("type") == "dp":
+            _DEPTH_QUEUE_OVERFLOW_EVENT.set()
+        else:
+            _QUEUE_OVERFLOW_EVENT.set()
+        # Queue loss affects local data integrity, never socket transport state.
+    except Exception:
+        if _CALLBACK_DIAGNOSTICS_LOCK.acquire(blocking=False):
+            try:
+                _CALLBACK_DIAGNOSTICS["callback_errors"] += 1
+            finally:
+                _CALLBACK_DIAGNOSTICS_LOCK.release()
 
 def _on_error(message):
     # Never log provider payloads; they may contain sensitive connection details.
