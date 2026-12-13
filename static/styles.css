@@ -755,3 +755,27 @@ td{color:#b8c4ce}
 .icon-button.is-refreshing{animation:dashboard-refresh-spin .8s linear infinite;cursor:progress}
 .icon-button:disabled{opacity:.72;cursor:progress}
 @keyframes dashboard-refresh-spin{to{transform:rotate(360deg)}}
+
+/* Architecture-first visual refinement */
+:root{--surface-0:#0a111a;--surface-1:#101a25;--surface-2:#152231;--line-soft:#263747;--text-primary:#e7eef4;--text-muted:#91a2b1}
+.page-view{max-width:100%;padding-bottom:28px}
+.page-view .panel{border-color:var(--line-soft);background:linear-gradient(155deg,rgba(23,36,50,.98),rgba(15,25,36,.98));box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.page-view .section-kicker{letter-spacing:.12em;font-size:8px;color:#8fa6b8}
+.page-view h2{letter-spacing:-.025em}
+.page-view .metric-card{background:linear-gradient(145deg,#172635,#111c28);border-color:#2b4051}
+.page-view .metric-label{font-size:9px;letter-spacing:.075em}
+.page-view .metric-value{font-variant-numeric:tabular-nums;letter-spacing:-.035em}
+.page-view .wide-table th{font-size:8px;letter-spacing:.09em;color:#8fa5b7}
+.page-view .wide-table td{font-size:10px}
+.page-view .panel-foot,.page-view .scanner-panel-copy,.page-view .regime-diagnostic-foot{color:#8ea0af}
+.sidebar .nav-item{min-height:40px}
+.diagnostic-details{margin:0 0 14px;border:1px solid #304355;border-radius:9px;background:#101b27;overflow:hidden}
+.diagnostic-details>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px;cursor:pointer;list-style:none;color:#d8e2ea;font-size:11px;font-weight:650}
+.diagnostic-details>summary::-webkit-details-marker{display:none}
+.diagnostic-details>summary:after{content:"+";color:#8da5b7;font:16px var(--mono)}
+.diagnostic-details[open]>summary:after{content:"−"}
+.diagnostic-details>summary small{margin-left:auto;color:#879aaa;font-size:9px;font-weight:400;text-align:right}
+.diagnostic-details>.panel{margin:0;border:0;border-top:1px solid #2a3d4f;border-radius:0;box-shadow:none}
+.system-diagnostics-panel .overview-scanner-stats{margin-top:4px}
+.system-rest-note{margin-top:10px;color:#91a2b1;font-size:9px;line-height:1.5}
+@media(max-width:720px){.diagnostic-details>summary{align-items:flex-start;flex-direction:column}.diagnostic-details>summary small{margin-left:0;text-align:left}.page-view .panel{padding:13px}.page-view .wide-table{min-width:720px}}
