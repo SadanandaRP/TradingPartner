@@ -1,5 +1,5 @@
 from decimal import Decimal, InvalidOperation
-from datetime import datetime,timezone
+from datetime import datetime,timezone,timedelta
 import uuid
 import json
 from core.database import connect
@@ -8,7 +8,8 @@ from core.config import settings
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import finalize_excursion_metrics
-from services.paper_risk_config import (MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,\n    DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_STOP_DISTANCE_PCT, get_starting_capital)
+from services.paper_risk_config import (MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,
+    DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_STOP_DISTANCE_PCT, get_starting_capital)
 
 def positions():
     with connect() as db:return [dict(r) for r in db.execute("SELECT * FROM positions ORDER BY opened_at DESC")]
@@ -118,7 +119,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             ist=ZoneInfo("Asia/Kolkata")
             session_day=datetime.now(ist).date()
             day_start=datetime.combine(session_day,datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
-            day_end=datetime.combine(session_day.replace(day=session_day.day)+__import__("datetime").timedelta(days=1),
+            day_end=datetime.combine(session_day+timedelta(days=1),
                                      datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
             daily_row=db.execute(
                 "SELECT SUM(CASE WHEN CAST(net_pnl AS REAL)<0 THEN 1 ELSE 0 END) AS losses, "
