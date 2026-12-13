@@ -407,16 +407,18 @@ def _pipeline_watchdog_worker():
     """Restart failed local pipeline workers without touching the socket."""
     while not _pipeline_stop.wait(1.0):
         try:
-            _ensure_pipeline_workers()
+            _ensure_pipeline_workers(from_watchdog=True)
         except Exception:
             _logger.exception("FYERS local pipeline watchdog could not restore a worker.")
 
 
-def _ensure_pipeline_workers():
-    """Start sharded price/depth workers and one sequential candle builder."""
+def _ensure_pipeline_workers(*, from_watchdog=False):
+    """Start sharded workers; watchdog restarts are forbidden during shutdown."""
     global _message_worker_threads, _candle_builder_thread, _DEPTH_QUEUE_WORKER
     global _pipeline_watchdog_thread
     with _lifecycle_lock:
+        if from_watchdog and (_stopping.is_set() or _pipeline_stop.is_set()):
+            return
         _pipeline_stop.clear()
         for shard_index, message_queue in enumerate(_MESSAGE_QUEUES):
             worker = _message_worker_threads.get(shard_index)
