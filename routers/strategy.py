@@ -430,24 +430,26 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     scan_started_monotonic=time.monotonic()
     performance={}
     symbol_scan_timings={}
-    active_kill_levels=_active_kill_levels()
-    if active_kill_levels:
-        return {"status":"BLOCKED","reason":"HIERARCHICAL_KILL_SWITCH_ACTIVE",
-            "active_levels":active_kill_levels,"entry_authorized":False,"signals":[]}
+    # The scanner is research-only: an active entry kill switch must not
+    # suppress market observation. The paper broker rechecks it atomically
+    # immediately before creating a simulated position.
     now=datetime.now(timezone.utc);local=now.astimezone(IST);policy=session_policy(now)
     calendar=load_nse_holidays()
-    if not calendar["available"]:
-        return {"status":"BLOCKED","reason":calendar["reason"],"entry_authorized":False,"signals":[]}
-    if not is_nse_trading_day(local.date(),calendar["holidays"]):
-        return {"status":"BLOCKED","reason":"NOT_A_TRADING_DAY","source":"FYERS","signals":[]}
+    calendar_available=bool(calendar.get("available"))
+    holidays=calendar.get("holidays") or []
+    # If the holiday feed is temporarily unavailable, allow weekday research
+    # using the weekday calendar approximation. Final paper fills still fail
+    # closed unless the authoritative NSE calendar is verified.
+    if not is_nse_trading_day(local.date(),holidays):
+        return {"status":"OBSERVE_ONLY","reason":"NOT_A_TRADING_DAY",
+            "calendar_available":calendar_available,"source":"FYERS","signals":[]}
     requested_universe=list(requested)
     master=load_instrument_tick_sizes()
-    if not master.get("valid"):
-        return {"status":"BLOCKED","reason":master.get("reason"),"instrument_master":master.get("path"),"entry_authorized":False,"signals":[]}
-    missing_ticks=[s for s in requested_universe if s not in master.get("tick_sizes",{})]
-    # Continue with symbols that have a valid active instrument-master entry.
-    # Missing/inactive symbols are reported individually and never fail the scan.
-    requested=[s for s in requested_universe if s in master.get("tick_sizes",{})]
+    tick_sizes=master.get("tick_sizes") or {}
+    missing_ticks=[s for s in requested_universe if s not in tick_sizes]
+    # Missing instrument metadata is a per-symbol skip, not a scan-wide
+    # readiness failure. Symbols with known tick sizes continue independently.
+    requested=[s for s in requested_universe if s in tick_sizes]
     if not requested:
         skipped=[{"symbol":symbol,"status":"SKIPPED",
                   "reason":"SYMBOL_MISSING_FROM_ACTIVE_FYERS_INSTRUMENT_MASTER",
@@ -460,6 +462,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "checks_performed":0,"method":"PER_ELIGIBLE_SYMBOL_VALIDATION"},
             "scan_coverage":{"requested":len(requested_universe),"eligible_symbols":0,
                 "instrument_master_missing_symbols":missing_ticks,
+                "instrument_master_available":bool(master.get("valid")),
                 "requested_symbols":requested_universe,"symbol_skip_reasons":{
                     symbol:"SYMBOL_MISSING_FROM_ACTIVE_FYERS_INSTRUMENT_MASTER"
                     for symbol in requested_universe}},
@@ -468,7 +471,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     session_live = (local.hour, local.minute) >= (9, 15) and (local.hour, local.minute) < (15, 30)
     if not session_live:
         return {"status":"OBSERVE_ONLY","reason":policy["activity"],"source":"FYERS","signals":[]}
-    expected_previous_session=previous_nse_session(local.date(),calendar["holidays"])
+    expected_previous_session=previous_nse_session(local.date(),holidays)
     # NIFTY intraday context is an execution prerequisite, not a prerequisite
     # for researching individual equities. At the open, the first completed
     # 5m/15m bars do not exist yet; retain this as an explicit execution blocker.
@@ -522,7 +525,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # executable entry still requires the separate matching FYERS L2 depth.
     progress("LIVE_BREADTH", "Collecting fresh WebSocket LTP breadth observations; executable depth remains a separate entry gate.")
     try:
-        quotes=fetch_live_quotes_with_depth(requested)
+        quotes=fetch_live_quotes_with_depth(requested, include_depth=False)
         quote_map={q["symbol"]:q for q in quotes if isinstance(q,dict) and q.get("symbol")}
     except Exception as exc:
         # Quote failure removes breadth/executable-quote evidence, but does
@@ -851,7 +854,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 and prepared["today_validation"]["valid"] and prepared["indicator_validation"]
                 and prepared["indicator_validation"]["valid"]):
             decision_items.append((symbol, inputs[symbol]["m5"], inputs[symbol]["m15"], prepared,
-                                   inputs[symbol], master["tick_sizes"][symbol], regime))
+                                   inputs[symbol], tick_sizes[symbol], regime))
     with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(decision_items)) or 1,
                             thread_name_prefix="tp-strategy-evaluation") as pool:
         decision_results=list(pool.map(
@@ -1151,7 +1154,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             for key in sorted(set(symbol_skip_reasons.values()))}},
       "watchlist_only_count":sum(1 for row in results if row.get("status")=="WATCHLIST_ONLY"),
       "sector_cap":5,"entry_authorized":False,"live_orders_enabled":False,
-      "margin_and_mis_leverage":"NOT_VERIFIED","exchange_calendar":calendar["path"],"instrument_master":master["path"],"signals":results,
+      "margin_and_mis_leverage":"NOT_VERIFIED","exchange_calendar":calendar.get("path"),"exchange_calendar_available":calendar_available,"instrument_master":master["path"],"signals":results,
       "warning":"Scanner uses live FYERS data and point-in-time filters. It remains research-only until margin/leverage, holiday calendar, costs and validation gates are independently verified."}
 
 
