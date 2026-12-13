@@ -304,8 +304,8 @@ def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value):
     rs5=relative_strength_score(daily,index_daily,lookback=5)
     relative_strength_available = rs20 is not None and rs5 is not None
     # Missing shared NIFTY daily history must not erase otherwise-clean stock
-    # research. Use a neutral score only for ranking; the scan-wide execution
-    # blocker below prevents any paper entry until dual-RS context is restored.
+    # research. Use a neutral score only for ranking; the strategy can still
+    # evaluate the symbol's own clean setup without a market-wide RS gate.
     relative_strength = (rs20+rs5)/2 if relative_strength_available else Decimal("50")
     return {
         "adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
@@ -472,9 +472,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if not session_live:
         return {"status":"OBSERVE_ONLY","reason":policy["activity"],"source":"FYERS","signals":[]}
     expected_previous_session=previous_nse_session(local.date(),holidays)
-    # NIFTY intraday context is an execution prerequisite, not a prerequisite
-    # for researching individual equities. At the open, the first completed
-    # 5m/15m bars do not exist yet; retain this as an explicit execution blocker.
+    # NIFTY intraday context is diagnostic only. Its absence must not prevent
+    # clean individual equity symbols from being researched or paper-traded.
     market_context_started=time.monotonic()
     index5=[];index15=[];index_context_ready=False;index_context_issue=None
     vix5=[];vix_intraday_fresh=False
@@ -522,7 +521,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         else 20.0
     )
     # Quotes API tt is not last-trade time. Breadth uses fresh received LTP;
-    # executable entry still requires the separate matching FYERS L2 depth.
+    # each paper entry independently requires its own fresh two-sided quote.
     progress("LIVE_BREADTH", "Collecting fresh WebSocket LTP breadth observations; executable depth remains a separate entry gate.")
     try:
         quotes=fetch_live_quotes_with_depth(requested, include_depth=False)
