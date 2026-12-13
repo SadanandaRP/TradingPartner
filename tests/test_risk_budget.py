@@ -69,6 +69,9 @@ def test_gold_dashboard_uses_configured_risk_limits_and_handles_missing_capital(
             class Result:
                 def fetchall(self):
                     return []
+
+                def __iter__(self):
+                    return iter([])
             return Result()
 
         def __enter__(self):
