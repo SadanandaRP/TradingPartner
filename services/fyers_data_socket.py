@@ -2342,12 +2342,9 @@ def _start_fyers_data_socket():
             # Subscribe to the official five-level depth stream on the same
             # authenticated socket. Depth subscriptions cover equities only.
             _subscribe_feed_symbols(socket, tuple(WATCHLIST.values()), "DepthUpdate")
-            # Recovery is a small state-only operation. Run it inline on
-            # the SDK connect callback; do not create a second history/backfill
-            # worker alongside the single sequential candle worker.
+            # Keep the SDK callback short. State-only baseline reconciliation
+            # runs on a daemon helper; it never downloads history or builds candles.
             socket.keep_running()
-            # State reconciliation may wait behind a candle pass; keep it off
-            # the SDK callback so market-data reception can continue.
             threading.Thread(
                 target=_recover_history_after_connect,
                 name="TradingPartnerFyersPostConnectStateCheck",
@@ -2371,21 +2368,6 @@ def _start_fyers_data_socket():
         worker = threading.Thread(target=run, name="TradingPartnerFyersDataSocket", daemon=True)
         _recovery_cancel.clear()
         _stopping.clear()
-        _clear_message_queue()
-        with _LOCK:
-            _queue_diagnostics.update(
-                enqueued=0, processed=0, overflow_count=0,
-                dropped_after_overflow=0, worker_errors=0,
-                last_queue_age_ms=None, max_queue_age_ms=0.0,
-                overflow_latched=False,
-            )
-            for shard in _queue_shard_diagnostics.values():
-                shard.update(
-                    enqueued=0, processed=0, worker_errors=0, overflow_count=0,
-                    pending=0, max_pending=0, last_processed_at=None,
-                    last_queue_age_ms=None, max_queue_age_ms=0.0,
-                )
-        _ensure_pipeline_workers()
         with _LOCK:
             _socket = socket
             _thread = worker
