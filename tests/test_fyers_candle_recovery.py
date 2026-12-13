@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime
+from types import SimpleNamespace
 
 from core.config import settings
 from services import fyers_candle_recovery as recovery
@@ -21,8 +22,8 @@ def test_disabled_recovery_makes_no_history_requests(monkeypatch):
         calls.append((args, kwargs))
         raise AssertionError("disabled recovery must not call FYERS")
 
-    monkeypatch.setattr(recovery, "fetch_history", forbidden, raising=False)
-    monkeypatch.setattr(settings, "fyers_candle_recovery_enabled", False)
+    monkeypatch.setattr(recovery, "settings", SimpleNamespace(fyers_candle_recovery_enabled=False))
+    monkeypatch.setattr("services.fyers_history.fetch_history", forbidden)
 
     result = recovery.recover_symbols(["NSE:RELIANCE-EQ"])
 
@@ -34,7 +35,7 @@ def test_disabled_recovery_makes_no_history_requests(monkeypatch):
 def test_explicit_recovery_fetches_requested_timeframes_and_wakes_existing_builder(monkeypatch):
     calls = []
     wakeups = []
-    monkeypatch.setattr(settings, "fyers_candle_recovery_enabled", True)
+    monkeypatch.setattr(recovery, "settings", SimpleNamespace(fyers_candle_recovery_enabled=True))
 
     def fake_fetch(symbol, resolution, days, **kwargs):
         calls.append((symbol, resolution, days, kwargs))
@@ -61,7 +62,7 @@ def test_explicit_recovery_fetches_requested_timeframes_and_wakes_existing_build
 
 
 def test_recovery_rejects_unknown_symbols_and_unbounded_history(monkeypatch):
-    monkeypatch.setattr(settings, "fyers_candle_recovery_enabled", True)
+    monkeypatch.setattr(recovery, "settings", SimpleNamespace(fyers_candle_recovery_enabled=True))
 
     try:
         recovery.recover_symbols(["NSE:NOT-IN-UNIVERSE-EQ"])
@@ -76,3 +77,28 @@ def test_recovery_rejects_unknown_symbols_and_unbounded_history(monkeypatch):
         assert "1 or 2" in str(exc)
     else:
         raise AssertionError("recovery history windows must remain bounded")
+
+
+
+def test_scanner_history_does_not_auto_recover_while_feature_is_disabled(monkeypatch):
+    from services import fyers_history as history
+
+    now = datetime(2026, 12, 11, 10, 0, tzinfo=__import__("zoneinfo").ZoneInfo("Asia/Kolkata"))
+    monkeypatch.setattr(
+        history, "settings",
+        SimpleNamespace(fyers_candle_recovery_enabled=False),
+    )
+    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        "services.fyers_data_socket.snapshot",
+        lambda: {"connected": True, "recovery_required": False, "reconnect_gap_detected": False},
+    )
+    monkeypatch.setattr("services.fyers_data_socket.candle_snapshot", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        history, "_recover_confirmed_1m_gaps",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("automatic candle recovery must remain disabled")
+        ),
+    )
+
+    assert history.fetch_strategy_history("RELIANCE", "5", 1, now=now) == []
