@@ -863,7 +863,8 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
     # A missing response row is already represented as invalid, but report its symbol explicitly.
     missing.extend(row["symbol"] for row in rows if "SYMBOL_MISSING_FROM_FYERS_RESPONSE" in row.get("quality_reasons", []))
     complete = bool(expected) and len(rows) == len(expected) and valid == len(expected) and entry_eligible == len(expected)
-    connected = get_fyers_client() is not None
+    from services.fyers_connection import is_fyers_authenticated
+    connected = is_fyers_authenticated()
     return {
         "status": "OK" if complete else "DEGRADED",
         "source": "FYERS" if connected else "DISCONNECTED",

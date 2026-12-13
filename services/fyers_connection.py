@@ -324,6 +324,15 @@ def get_fyers_client():
         return _fyers_client
 
 
+def is_fyers_authenticated() -> bool:
+    """Read authentication state without triggering socket lifecycle changes."""
+    with _lock:
+        return bool(
+            _access_token and _fyers_client
+            and (_token_expiry_monotonic is None or time.monotonic() < _token_expiry_monotonic)
+        )
+
+
 def _rest_worker_client():
     """Create/reuse a REST-only SDK client inside its owning worker thread.
 
