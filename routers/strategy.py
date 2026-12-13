@@ -291,11 +291,17 @@ def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value):
         return None,"AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR"
     rs20=relative_strength_score(daily,index_daily,lookback=20)
     rs5=relative_strength_score(daily,index_daily,lookback=5)
-    if rs20 is None or rs5 is None:
-        return None,"RELATIVE_STRENGTH_HISTORY_UNAVAILABLE"
+    relative_strength_available = rs20 is not None and rs5 is not None
+    # Missing shared NIFTY daily history must not erase otherwise-clean stock
+    # research. Use a neutral score only for ranking; the scan-wide execution
+    # blocker below prevents any paper entry until dual-RS context is restored.
+    relative_strength = (rs20+rs5)/2 if relative_strength_available else Decimal("50")
     return {
         "adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
-        "relative_strength":(rs20+rs5)/2,"sector":SECTOR_MAP[symbol],
+        "relative_strength":relative_strength,
+        "relative_strength_available":relative_strength_available,
+        "relative_strength_reason":None if relative_strength_available else "DUAL_RELATIVE_STRENGTH_HISTORY_UNAVAILABLE",
+        "sector":SECTOR_MAP[symbol],
         "average_turnover":average_turnover,
         "adr_score":max(Decimal(0),min(Decimal(100),(Decimal(str(adr_pct))-Decimal("1"))*Decimal(40))),
     },None
@@ -628,6 +634,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # Reuse immutable scan-wide context instead of rebuilding it for every ranked symbol.
     expected_sessions=_expected_trailing_sessions(expected_previous_session,calendar["holidays"])
     index_completed=[x for x in index_daily if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
+    index_daily_context_ready = (
+        len(index_completed) >= 21
+        and epoch_ist_date(index_completed[-1]["timestamp"]) == expected_previous_session
+    )
+    if not index_daily_context_ready:
+        execution_blockers.append("NIFTY_DAILY_RELATIVE_STRENGTH_CONTEXT_UNAVAILABLE")
     # Cheap daily-only gates run before any per-symbol 5m history request. This
     # preserves every strategy gate while avoiding expensive history work for
     # symbols that cannot enter the candidate pool.
@@ -907,6 +919,16 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
                     elif regime["regime"] in {"STRONG_BEARISH","WEAK_BEARISH"} and result["side"]!="SHORT":
                         result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
+                if result.get("status")=="SIGNAL" and not precheck.get("relative_strength_available", False):
+                    result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
+                        "reason":"Research setup passed, but dual-relative-strength history is unavailable.",
+                        "execution_blockers":["DUAL_RELATIVE_STRENGTH_HISTORY_UNAVAILABLE"],
+                        "score":result.get("score"),"module_scores":result.get("module_scores",{}),
+                        "indicators":result.get("indicators",{}),"risk_checks":result.get("risk_checks",{}),
+                        "trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
+                        "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
+                        "target_price":result.get("target_price"),"one_r":result.get("one_r"),
+                        "runway_r":result.get("runway_r"),"setup_diagnostics":result.get("setup_diagnostics",{})}
                 if result.get("status")=="SIGNAL" and not ctx["research_quote"]["execution_quote_ready"]:
                     result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
                         "reason":"Research setup passed, but a fresh executable two-sided quote was not validated.",
@@ -954,6 +976,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 result.update({"scan_observed_bar_timestamp":m5[-1]["timestamp"] if m5 else None,
                   "research_spread_basis":ctx["research_quote"]["spread_basis"],
                   "execution_quote_ready":ctx["research_quote"]["execution_quote_ready"],
+                  "relative_strength_available":precheck.get("relative_strength_available", False),
+                  "relative_strength_reason":precheck.get("relative_strength_reason"),
                   "source":"FYERS_HYBRID_CANONICAL_FEED","sector":row["sector"],
                   "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
                   "tick_size":str(master["tick_sizes"][symbol]),
