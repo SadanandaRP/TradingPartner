@@ -159,10 +159,13 @@ def _apply_price_queue_overflow():
     """Latch a candle-data gap without changing the underlying socket transport state."""
     if not _QUEUE_OVERFLOW_EVENT.is_set():
         return
-    with _LOCK:
-        if not _queue_diagnostics.get("overflow_latched"):
+    with _QUEUE_DIAGNOSTICS_LOCK:
+        first_overflow = not _queue_diagnostics.get("overflow_latched")
+        if first_overflow:
             _queue_diagnostics["overflow_count"] += 1
             _queue_diagnostics["overflow_latched"] = True
+    if first_overflow:
+        with _LOCK:
             # A local dropped-event gap is not a transport reconnect.
             # Keep the socket connected and let clean symbols continue scanning.
             _state.update(status="DEGRADED", local_queue_data_gap=True,
