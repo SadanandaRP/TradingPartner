@@ -238,13 +238,16 @@ def _parse_fyers_json_master(raw: bytes, *, session_date: str) -> dict:
         active[ticker] = format(tick, "f")
 
     from services.market_data import WATCHLIST
-    missing = [ticker for ticker in WATCHLIST.values() if ticker.upper() not in active]
-    if missing:
-        raise ValueError("FYERS master is missing active watchlist symbols: " + ", ".join(missing))
+    # A missing/inactive configured symbol is a per-symbol availability issue,
+    # not a reason to reject the entire instrument master or stop the scanner.
     if len(active) < 500:
         raise ValueError("FYERS master contains too few active NSE cash equities.")
     return {
-        "tick_sizes": {name: active[ticker.upper()] for name, ticker in WATCHLIST.items()},
+        "tick_sizes": {name: active[ticker.upper()] for name, ticker in WATCHLIST.items()
+                       if ticker.upper() in active},
+        "missing_watchlist_symbols": [
+            name for name, ticker in WATCHLIST.items() if ticker.upper() not in active
+        ],
         "active_equity_count": len(active),
         "master_record_count": len(payload),
     }
@@ -255,8 +258,10 @@ def load_instrument_tick_sizes():
 
     A manually maintained 20-session count environment variable is not needed:
     the downloaded master is checked for a minimum
-    universe size, active-trading flags, valid tick sizes, and every configured
-    watchlist symbol. A configured baseline remains an optional anomaly guard.
+    universe size, active-trading flags, and valid tick sizes. Configured symbols
+    absent from the active master are exposed individually and skipped by the
+    scanner; they do not invalidate the available symbols. A configured baseline
+    remains an optional anomaly guard.
     """
     path = Path(os.getenv(
         "FYERS_INSTRUMENT_MASTER_JSON_FILE",

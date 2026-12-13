@@ -115,7 +115,8 @@ def _research_decisions(result):
         return []
     try:
         from services.market_data import WATCHLIST
-        symbols = list(WATCHLIST.keys())[:requested]
+        symbols = list(coverage.get("requested_symbols") or skipped.keys()
+                       or list(WATCHLIST.keys())[:requested])
     except Exception:
         symbols = list(skipped.keys())
     # Never display an empty result as a successful zero-signal scan. These

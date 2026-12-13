@@ -102,7 +102,7 @@ def test_instrument_master_accepts_unchanged_records_with_older_last_update(tmp_
     assert result["active_equity_count"] == 500
 
 
-def test_instrument_master_rejects_missing_watchlist_symbol(tmp_path, monkeypatch):
+def test_instrument_master_keeps_available_symbols_when_watchlist_member_is_missing(tmp_path, monkeypatch):
     import json
     from datetime import datetime
     from core.time_utils import IST
@@ -123,9 +123,10 @@ def test_instrument_master_rejects_missing_watchlist_symbol(tmp_path, monkeypatc
 
     result = scanner.load_instrument_tick_sizes()
 
-    assert result["valid"] is False
-    assert result["reason"] == "INSTRUMENT_MASTER_REFRESH_OR_VALIDATION_FAILED"
-    assert "NSE:RELIANCE-EQ" in result["detail"]
+    assert result["valid"] is True
+    assert "RELIANCE" not in result["tick_sizes"]
+    assert "RELIANCE" in result["missing_watchlist_symbols"]
+    assert len(result["tick_sizes"]) == len(WATCHLIST) - 1
 
 def test_trailing_sessions_validate_actual_regular_session_timestamps():
     from datetime import datetime, timedelta

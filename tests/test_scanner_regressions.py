@@ -57,9 +57,10 @@ def test_candidate_evaluation_exception_is_counted_as_validation_failure():
     assert skips["HDFCBANK"].startswith("INTRADAY_OR_CANDIDATE_EVALUATION_FAILED:")
 
 
-def test_candidate_evaluation_failure_degrades_scan_status():
-    assert strategy._scan_validation_status(1, True) == "DEGRADED"
+def test_per_symbol_failure_does_not_degrade_other_eligible_scan_outcomes():
+    assert strategy._scan_validation_status(1, True) == "PASS"
     assert strategy._scan_validation_status(0, True) == "PASS"
+    assert strategy._scan_validation_status(0, False) == "DEGRADED"
 
 
 def test_breadth_coverage_blocker_updates_all_diagnostic_fields():

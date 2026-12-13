@@ -301,9 +301,13 @@ def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value):
     },None
 
 
-def _scan_validation_status(validation_failed,coverage_complete):
-    """A fully covered scan with zero candidates is valid, not degraded."""
-    return "PASS" if validation_failed==0 and coverage_complete else "DEGRADED"
+def _scan_validation_status(symbol_failures, eligible_outcomes_complete):
+    """Per-symbol failures are skips/rejections, not failures of other symbols.
+
+    The scan is degraded only when an eligible ranked candidate has no final
+    outcome. Availability of every configured watchlist symbol is not required.
+    """
+    return "PASS" if eligible_outcomes_complete else "DEGRADED"
 
 
 def _record_candidate_evaluation_error(symbol, exc, validation_counts,
@@ -419,12 +423,30 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"BLOCKED","reason":calendar["reason"],"entry_authorized":False,"signals":[]}
     if not is_nse_trading_day(local.date(),calendar["holidays"]):
         return {"status":"BLOCKED","reason":"NOT_A_TRADING_DAY","source":"FYERS","signals":[]}
+    requested_universe=list(requested)
     master=load_instrument_tick_sizes()
     if not master.get("valid"):
         return {"status":"BLOCKED","reason":master.get("reason"),"instrument_master":master.get("path"),"entry_authorized":False,"signals":[]}
-    missing_ticks=[s for s in requested if s not in master["tick_sizes"]]
-    if missing_ticks:
-        return {"status":"BLOCKED","reason":"INSTRUMENT_MASTER_SYMBOLS_MISSING","symbols":missing_ticks,"entry_authorized":False,"signals":[]}
+    missing_ticks=[s for s in requested_universe if s not in master.get("tick_sizes",{})]
+    # Continue with symbols that have a valid active instrument-master entry.
+    # Missing/inactive symbols are reported individually and never fail the scan.
+    requested=[s for s in requested_universe if s in master.get("tick_sizes",{})]
+    if not requested:
+        skipped=[{"symbol":symbol,"status":"SKIPPED",
+                  "reason":"SYMBOL_MISSING_FROM_ACTIVE_FYERS_INSTRUMENT_MASTER",
+                  "source":"FYERS_INSTRUMENT_MASTER","entry_authorized":False}
+                 for symbol in requested_universe]
+        return {"status":"RESEARCH_ONLY","source":"FYERS_HYBRID_CANONICAL_FEED_AND_QUOTES",
+            "reason":"NO_SYMBOLS_HAVE_VALID_ACTIVE_INSTRUMENT_METADATA",
+            "universe_requested":len(requested_universe),"universe_ranked":0,
+            "scan_validation":{"status":"PASS","counts":{},"failure_count":0,
+                "checks_performed":0,"method":"PER_ELIGIBLE_SYMBOL_VALIDATION"},
+            "scan_coverage":{"requested":len(requested_universe),"eligible_symbols":0,
+                "instrument_master_missing_symbols":missing_ticks,
+                "requested_symbols":requested_universe,"symbol_skip_reasons":{
+                    symbol:"SYMBOL_MISSING_FROM_ACTIVE_FYERS_INSTRUMENT_MASTER"
+                    for symbol in requested_universe}},
+            "signals":skipped,"entry_authorized":False,"live_orders_enabled":False}
     # Research runs throughout regular NSE hours; entry policy is enforced separately.
     session_live = (local.hour, local.minute) >= (9, 15) and (local.hour, local.minute) < (15, 30)
     if not session_live:
@@ -555,18 +577,21 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             continue
     performance["daily_history_and_validation_seconds"]=round(time.monotonic()-daily_history_started,3)
     progress("MARKET_REGIME", f"Daily history loaded for {len(daily_by_symbol)}/{len(requested)} symbols; fresh breadth observations {breadth_observations}/{len(requested)}.")
-    coverage_degraded = len(daily_by_symbol)<20 or breadth_observations<20
+    # Breadth is an execution-context quality check, never a scan-universe gate.
+    # Any clean symbol can still be researched when fewer than 20 constituents
+    # currently have fresh breadth observations.
+    breadth_execution_limited = breadth_observations < 20
     progress("CANDIDATE_RANKING", "Calculating market regime and ranking eligible stock setups.")
     regime=_research_market_regime(index5,index15,vix_value,vix_intraday_fresh,
         breadth_up,breadth_down,breadth_observations,index_context_ready,index_context_issue)
     current_session_15m=[x for x in index15 if epoch_ist_date(x["timestamp"])==local.date()]
     regime.setdefault("classification_reasons", [])
     regime["block_reasons"] = list(regime.get("classification_reasons") or [])
-    if coverage_degraded:
+    if breadth_execution_limited:
         _apply_breadth_coverage_blocker(regime, breadth_observations, len(requested))
     # Only a newly completed candle advances hysteresis. Replaying historical
     # bars with current breadth/VIX would introduce look-ahead into confirmation.
-    if current_session_15m and not coverage_degraded:
+    if current_session_15m and not breadth_execution_limited:
         latest_bar_start=normalize_epoch_seconds(current_session_15m[-1]["timestamp"])
         regime_candidate=regime.get("regime","ABNORMAL_MARKET") if regime.get("entries_allowed") else "SIDEWAYS"
         confirmation=confirm_regime(regime_candidate,local.date().isoformat(),latest_bar_start)
@@ -581,7 +606,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # A blocked market regime blocks execution, not research. Continue ranking
     # individual stocks and retain qualifying setups as WATCHLIST_ONLY.
     execution_blockers=[]
-    if coverage_degraded:
+    if breadth_execution_limited:
         execution_blockers.append("INSUFFICIENT_LIVE_BREADTH_COVERAGE")
     if not index_context_ready:
         execution_blockers.append(index_context_issue or "NIFTY_INTRADAY_CONTEXT_NOT_FRESH")
@@ -949,6 +974,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             symbol_skip_reasons.setdefault(symbol,reason)
             results.append({"symbol":symbol,"status":"SKIPPED","reason":reason,
                 "source":"FYERS_RESEARCH_COVERAGE","entry_authorized":False})
+    for symbol in missing_ticks:
+        symbol_skip_reasons[symbol]="SYMBOL_MISSING_FROM_ACTIVE_FYERS_INSTRUMENT_MASTER"
+        results.append({"symbol":symbol,"status":"SKIPPED",
+            "reason":symbol_skip_reasons[symbol],
+            "source":"FYERS_INSTRUMENT_MASTER","entry_authorized":False})
     validation_counts["ranked_candidates"]=len(ranked)
     validation_counts["breadth_missing"]=max(0,20-breadth_observations)
     validation_counts["daily_not_checked"]=max(0,len(requested)-validation_counts["daily_checked"])
@@ -956,8 +986,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     validation_counts["decision_integrity_not_checked"]=max(0,len(ranked)-validation_counts["decision_integrity_checked"])
     validation_counts["decision_replay_not_checked"]=max(0,len(ranked)-validation_counts["decision_replay_checked"])
     validation_counts["indicator_not_checked"]=max(0,len(ranked)-validation_counts["indicator_checked"])
-    if coverage_degraded:
-        validation_failures.append({"stage":"BREADTH_COVERAGE","details":[{"reason":"LIVE_BREADTH_OR_DAILY_COVERAGE_BELOW_MINIMUM","daily_valid":len(daily_by_symbol),"fresh_breadth":breadth_observations,"required":20}]})
     if validation_counts["daily_not_checked"]:
         validation_failures.append({"stage":"DAILY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_REQUESTED_DAILY_SERIES_VALIDATED","requested":len(requested),"checked":validation_counts["daily_checked"]}]})
     if validation_counts["intraday_not_checked"]:
@@ -969,15 +997,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if validation_counts["decision_replay_not_checked"]:
         validation_failures.append({"stage":"DECISION_REPLAY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_REPLAYED","ranked":len(ranked),"checked":validation_counts["decision_replay_checked"]}]})
     validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_integrity_checked"]+validation_counts["decision_replay_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["decision_replay_not_checked"]+validation_counts["decision_replay_failed"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_evaluation_failed"]+validation_counts["feed_sync_failed"]+(1 if coverage_degraded else 0)
-    coverage_complete=(not coverage_degraded
-        and validation_counts["feed_sync_failed"]==0
-        and validation_counts["daily_checked"]==len(requested)
-        and validation_counts["intraday_checked"]==len(daily_items)
-        and validation_counts["indicator_checked"]==len(ranked)
-        and validation_counts["decision_integrity_checked"]==len(ranked)
-        and validation_counts["decision_replay_checked"]==len(ranked)
-        and validation_counts["decision_replay_failed"]==0)
+    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["decision_replay_not_checked"]+validation_counts["decision_replay_failed"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_evaluation_failed"]+validation_counts["feed_sync_failed"]
+    ranked_symbols={row["symbol"] for row in ranked}
+    final_ranked_symbols={row.get("symbol") for row in results if row.get("symbol")}
+    # Completeness applies only to candidates that actually had enough clean
+    # data to enter ranking. Missing universe members and per-symbol rejections
+    # are recorded below but do not invalidate other symbols' decisions.
+    coverage_complete=ranked_symbols.issubset(final_ranked_symbols)
     validation_status=_scan_validation_status(validation_failed,coverage_complete)
     if validation_status!="PASS":
         validation_blocker="SCAN_VALIDATION_"+validation_status
@@ -986,10 +1012,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         for decision in results:
             if decision.get("status")=="SIGNAL":
                 decision["status"]="WATCHLIST_ONLY"
-                decision["reason"]="Setup retained for research; scan-wide independent validation did not pass."
+                decision["reason"]="Setup retained for research; an eligible candidate did not receive a final validation outcome."
                 decision.setdefault("execution_blockers",[]).append(validation_blocker)
     scan_validation={"status":validation_status,
       "counts":validation_counts,"indicator_checks":indicator_quality,"failure_count":len(validation_failures),
+      "failure_scope":"PER_SYMBOL_DIAGNOSTICS_ONLY",
       "failure_samples":validation_failures[:10],"checks_performed":validation_total,
       "method":"OHLCV_TIMESTAMP_CANONICAL_FEED_SYNC_AND_INDEPENDENT_DECIMAL_DECISION_VALIDATION",
       "entry_authorized":False}
@@ -1075,15 +1102,20 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "market_regime":regime,
       "scan_performance":performance,
       "symbol_scan_timings":symbol_scan_timings,
-      "scan_validation":scan_validation,
+      "scan_validation":{**scan_validation,
+        "per_symbol_failures_are_isolated":True,
+        "unavailable_symbols_block_scan":False},
       "execution_gate":{"status":"BLOCKED" if execution_blockers else "REGIME_CONFIRMED",
         "blockers":execution_blockers,"entry_authorized":False,"live_orders_enabled":False},
       "breadth":{"advancers":breadth_up,"decliners":breadth_down,"live_observations":breadth_observations,"source":"FYERS_LTP_VS_PRIOR_COMPLETED_DAILY_CLOSE"},
-      "universe_requested":len(requested),"universe_ranked":len(ranked),
-      "scan_coverage":{"requested":len(requested),"daily_valid":len(daily_by_symbol),"daily_validated":validation_counts["daily_checked"],
-        "fresh_breadth":breadth_observations,"breadth_required":20,
+      "universe_requested":len(requested_universe),"universe_scanned":len(requested),
+      "universe_ranked":len(ranked),
+      "scan_coverage":{"requested":len(requested_universe),"eligible_symbols":len(requested),
+        "requested_symbols":requested_universe,"instrument_master_missing_symbols":missing_ticks,
+        "daily_valid":len(daily_by_symbol),"daily_validated":validation_counts["daily_checked"],
+        "fresh_breadth":breadth_observations,"breadth_execution_minimum":20,
         "breadth_missing_symbols":breadth_missing_symbols,
-        "breadth_status":"READY" if not coverage_degraded else "DEGRADED",
+        "breadth_status":"READY" if not breadth_execution_limited else ("PARTIAL" if breadth_observations else "UNAVAILABLE"),
         "current_session_index_15m_available":bool(current_session_15m),
         "intraday_checked":validation_counts["intraday_checked"],
         "intraday_eligible":len(daily_items),
