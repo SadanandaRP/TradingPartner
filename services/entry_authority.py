@@ -19,9 +19,9 @@ BLOCKING_RISK={"CALIBRATION_FAILURE","STALE","REQUIRES_REVIEW","DEGRADED"}
 BLOCKING_HEALTH={"DEGRADED","SUSPENDED","REVIEW_REQUIRED"}
 
 def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp, *, now=None) -> dict:
-    """Verify local 5m trigger and current-session NIFTY 15m evidence independently."""
+    """Verify only this symbol's completed local 5m trigger and 1m constituents."""
     from services.market_data import canonical_symbol
-    from services.fyers_data_socket import snapshot as socket_snapshot, candle_snapshot
+    from services.fyers_data_socket import candle_snapshot
     from core.time_utils import IST
     moment = now or datetime.now(timezone.utc)
     if not isinstance(symbol, str) or not symbol.strip():
@@ -62,8 +62,8 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     return {
         "valid": True, "reason": None, "symbol": symbol,
         "trigger_bar_timestamp": expected, "trigger_bar_source": latest_five.get("source"),
-        "trigger_bar_constituents": 5, "regime_source": "LOCAL_1M_AGGREGATION",
-        "regime_timeframe": "15m",
+        "trigger_bar_constituents": 5, "candle_source": "LOCAL_1M_AGGREGATION",
+        "timeframe": "5m",
     }
 
 
