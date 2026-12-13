@@ -100,7 +100,7 @@ _stopping = threading.Event()
 # The SDK callback only enqueues immutable message copies. A bounded queue keeps
 # callback latency predictable; overflow latches a fail-closed data-gap state.
 _MESSAGE_QUEUE_MAXSIZE = 20000
-_MESSAGE_QUEUE_WORKERS = 1
+_MESSAGE_QUEUE_WORKERS = 4
 _MESSAGE_QUEUE_SHARD_SIZE = (_MESSAGE_QUEUE_MAXSIZE + _MESSAGE_QUEUE_WORKERS - 1) // _MESSAGE_QUEUE_WORKERS
 _MESSAGE_QUEUES = tuple(
     queue.Queue(maxsize=_MESSAGE_QUEUE_SHARD_SIZE)
@@ -129,8 +129,10 @@ _SYMBOL_QUEUE_INDEX = {
 }
 _pipeline_stop = threading.Event()
 _candle_builder_wakeup = threading.Event()
+_generation_process_lock = threading.RLock()
 _message_worker_threads = {}
 _candle_builder_thread = None
+_pipeline_watchdog_thread = None
 _last_finalized_minute_boundary: dict[str, int] = {}
 _queue_diagnostics = {
     "capacity": _MESSAGE_QUEUE_MAXSIZE, "enqueued": 0, "processed": 0,
@@ -168,7 +170,7 @@ def _message_queue_worker(message_queue, shard_index):
     shard_key = str(shard_index)
     while not _pipeline_stop.is_set():
         try:
-            queued_at, message = message_queue.get(timeout=0.25)
+            queued_at, generation, message = message_queue.get(timeout=0.25)
         except queue.Empty:
             _apply_price_queue_overflow()
             continue
@@ -182,7 +184,13 @@ def _message_queue_worker(message_queue, shard_index):
                 shard["max_queue_age_ms"] = round(max(float(shard["max_queue_age_ms"]), age_ms), 3)
                 _queue_diagnostics["last_queue_age_ms"] = round(age_ms, 3)
                 _queue_diagnostics["max_queue_age_ms"] = round(max(float(_queue_diagnostics["max_queue_age_ms"]), age_ms), 3)
-            handled = handle_message(message)
+            with _generation_process_lock:
+                with _LOCK:
+                    current_generation = int(_state.get("feed_generation") or 0)
+                if generation != current_generation:
+                    handled = False
+                else:
+                    handled = handle_message(message)
             if handled and isinstance(message, dict) and message.get("type") in {"sf", "if"}:
                 _candle_builder_wakeup.set()
             with _QUEUE_DIAGNOSTICS_LOCK:
@@ -204,7 +212,7 @@ def _depth_message_queue_worker():
     """Process depth updates independently so depth bursts cannot starve price ticks."""
     while not _pipeline_stop.is_set():
         try:
-            queued_at, message = _DEPTH_MESSAGE_QUEUE.get(timeout=0.25)
+            queued_at, generation, message = _DEPTH_MESSAGE_QUEUE.get(timeout=0.25)
         except queue.Empty:
             if _DEPTH_QUEUE_OVERFLOW_EVENT.is_set():
                 with _QUEUE_DIAGNOSTICS_LOCK:
@@ -219,7 +227,11 @@ def _depth_message_queue_worker():
                 _DEPTH_QUEUE_DIAGNOSTICS["max_queue_age_ms"] = round(
                     max(float(_DEPTH_QUEUE_DIAGNOSTICS["max_queue_age_ms"]), age_ms), 3
                 )
-            handle_message(message)
+            with _generation_process_lock:
+                with _LOCK:
+                    current_generation = int(_state.get("feed_generation") or 0)
+                if generation == current_generation:
+                    handle_message(message)
             with _QUEUE_DIAGNOSTICS_LOCK:
                 _DEPTH_QUEUE_DIAGNOSTICS["processed"] += 1
                 _DEPTH_QUEUE_DIAGNOSTICS["pending"] = _DEPTH_MESSAGE_QUEUE.qsize()
@@ -377,22 +389,32 @@ def _finalize_due_candles():
             **({"initial_pass_completed_at": completed_at} if initial_pass else {}),
         )
 
+def _pipeline_watchdog_worker():
+    """Restart failed local pipeline workers without touching the socket."""
+    while not _pipeline_stop.wait(1.0):
+        try:
+            _ensure_pipeline_workers()
+        except Exception:
+            _logger.exception("FYERS local pipeline watchdog could not restore a worker.")
+
+
 def _ensure_pipeline_workers():
-    """Start independent price/depth workers and one sequential candle builder."""
+    """Start sharded price/depth workers and one sequential candle builder."""
     global _message_worker_threads, _candle_builder_thread, _DEPTH_QUEUE_WORKER
+    global _pipeline_watchdog_thread
     with _lifecycle_lock:
         _pipeline_stop.clear()
-        message_queue = _MESSAGE_QUEUES[0]
-        worker = _message_worker_threads.get(0)
-        if worker is None or not worker.is_alive():
-            worker = threading.Thread(
-                target=_message_queue_worker,
-                args=(message_queue, 0),
-                name="TradingPartnerFyersEventWorker",
-                daemon=True,
-            )
-            _message_worker_threads[0] = worker
-            worker.start()
+        for shard_index, message_queue in enumerate(_MESSAGE_QUEUES):
+            worker = _message_worker_threads.get(shard_index)
+            if worker is None or not worker.is_alive():
+                worker = threading.Thread(
+                    target=_message_queue_worker,
+                    args=(message_queue, shard_index),
+                    name=f"TradingPartnerFyersEventWorker-{shard_index}",
+                    daemon=True,
+                )
+                _message_worker_threads[shard_index] = worker
+                worker.start()
         if _DEPTH_QUEUE_WORKER is None or not _DEPTH_QUEUE_WORKER.is_alive():
             _DEPTH_QUEUE_WORKER = threading.Thread(
                 target=_depth_message_queue_worker,
@@ -408,6 +430,13 @@ def _ensure_pipeline_workers():
                 daemon=True,
             )
             _candle_builder_thread.start()
+        if _pipeline_watchdog_thread is None or not _pipeline_watchdog_thread.is_alive():
+            _pipeline_watchdog_thread = threading.Thread(
+                target=_pipeline_watchdog_worker,
+                name="TradingPartnerFyersPipelineWatchdog",
+                daemon=True,
+            )
+            _pipeline_watchdog_thread.start()
 
 
 def _clear_message_queue():
@@ -2138,7 +2167,9 @@ def _on_message(message):
             payload = message
             is_depth = False
             message_queue = _message_queue_for_symbol(None)
-        message_queue.put_nowait((time.perf_counter(), payload))
+        with _LOCK:
+            generation = int(_state.get("feed_generation") or 0)
+        message_queue.put_nowait((time.perf_counter(), generation, payload))
         with _QUEUE_DIAGNOSTICS_LOCK:
             if is_depth:
                 _DEPTH_QUEUE_DIAGNOSTICS["enqueued"] += 1
@@ -2184,6 +2215,7 @@ def _on_error(message):
             if _state.get("connected") and not _socket_diagnostics.get("last_disconnect_at"):
                 _socket_diagnostics["reconnect_count"] += 1
             _socket_diagnostics["last_disconnect_at"] = time.time()
+            _state["feed_generation"] = int(_state.get("feed_generation") or 0) + 1
             # L1/L2 snapshots from before the outage must never be paired with
             # post-reconnect data, even if they remain inside their TTL.
             _quotes.clear()
@@ -2206,6 +2238,7 @@ def _on_close(message):
             if _state.get("connected") and not _socket_diagnostics.get("last_disconnect_at"):
                 _socket_diagnostics["reconnect_count"] += 1
             _socket_diagnostics["last_disconnect_at"] = time.time()
+            _state["feed_generation"] = int(_state.get("feed_generation") or 0) + 1
             _quotes.clear()
             _depth_quotes.clear()
             _last_day_volume.clear()
@@ -2219,9 +2252,10 @@ def _on_close(message):
 
 
 def _reset_active_candle_state_for_startup():
-    """Serialize feed-generation resets with all other candle-state mutations."""
-    with _CANDLE_BUILD_LOCK:
-        return _reset_active_candle_state_locked()
+    """Fence in-flight event processing before clearing a feed generation."""
+    with _generation_process_lock:
+        with _CANDLE_BUILD_LOCK:
+            return _reset_active_candle_state_locked()
 
 def _reset_active_candle_state_locked():
     """Start a fresh in-memory candle generation without reading or writing candle files.
