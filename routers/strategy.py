@@ -225,9 +225,12 @@ def _research_market_regime(index5, index15, vix_value, vix_intraday_fresh,
                             breadth_up, breadth_down, breadth_observations,
                             index_context_ready, index_context_issue=None):
     """Classify regime only from fresh intraday context; otherwise retain research-only state."""
-    if breadth_observations > 0 and index_context_ready and vix_intraday_fresh:
-        return market_regime(index5, index15, vix_value, breadth_up, breadth_down, breadth_observations)
     unavailable=[]
+    if breadth_observations > 0 and index_context_ready and vix_intraday_fresh:
+        try:
+            return market_regime(index5, index15, vix_value, breadth_up, breadth_down, breadth_observations)
+        except Exception as exc:
+            unavailable.append("MARKET_REGIME_CALCULATION_FAILED:" + type(exc).__name__)
     if not index_context_ready:
         unavailable.append(index_context_issue or "NIFTY_INTRADAY_CONTEXT_NOT_FRESH")
     if not vix_intraday_fresh:
@@ -486,13 +489,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                                  and index_bundle.get("synchronized"))
         if not index_context_ready:
             index_context_issue="NIFTY_COMPLETED_5M_15M_CONTEXT_NOT_FRESH"
-    except (MarketDataUnavailable,ValueError,TypeError) as exc:
-        index_context_issue="NIFTY_INTRADAY_CONTEXT_UNAVAILABLE: "+str(exc)[:160]
+    except Exception as exc:
+        index_context_issue="NIFTY_INTRADAY_CONTEXT_UNAVAILABLE: "+type(exc).__name__+": "+str(exc)[:140]
     try:
         progress("VIX_CONTEXT", "Checking completed India VIX candles; previous completed daily close is research-only fallback.")
         vix5=_completed(fetch_strategy_history("NSE:INDIAVIX-INDEX","5",20,now=now),5,now)
         vix_intraday_fresh=_bar_feed_fresh(vix5,5,now,360)
-    except (MarketDataUnavailable,ValueError,TypeError):
+    except Exception:
         vix5=[]
     # A daily VIX close can support conservative research filters, but never
     # substitutes for fresh intraday context when authorizing an entry.
@@ -501,7 +504,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         try:
             vix_daily_raw=fetch_history("NSE:INDIAVIX-INDEX","D",35,budget_wait_seconds=1.5)
             vix_daily=[x for x in vix_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
-        except (MarketDataUnavailable,ValueError,TypeError):
+        except Exception:
             # Shared VIX unavailability restricts regime/entry authorization,
             # but must not prevent research of otherwise clean equities.
             vix_daily=[]
@@ -518,13 +521,19 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # Quotes API tt is not last-trade time. Breadth uses fresh received LTP;
     # executable entry still requires the separate matching FYERS L2 depth.
     progress("LIVE_BREADTH", "Collecting fresh WebSocket LTP breadth observations; executable depth remains a separate entry gate.")
-    quotes=fetch_live_quotes_with_depth(requested)
-    quote_map={q["symbol"]:q for q in quotes}
+    try:
+        quotes=fetch_live_quotes_with_depth(requested)
+        quote_map={q["symbol"]:q for q in quotes if isinstance(q,dict) and q.get("symbol")}
+    except Exception as exc:
+        # Quote failure removes breadth/executable-quote evidence, but does
+        # not stop research from clean completed candle history.
+        quote_map={}
+        performance["quote_collection_error"]=type(exc).__name__
     progress("INDEX_DAILY", "Loading previous-session NIFTY daily context.")
     try:
         index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35,budget_wait_seconds=1.5)
         index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
-    except (MarketDataUnavailable,ValueError,TypeError):
+    except Exception:
         index_daily=[]
     if not index_daily or epoch_ist_date(index_daily[-1]["timestamp"])!=expected_previous_session:
         # Relative-strength-dependent candidates will be skipped individually;
@@ -613,7 +622,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if current_session_15m and not breadth_execution_limited:
         latest_bar_start=normalize_epoch_seconds(current_session_15m[-1]["timestamp"])
         regime_candidate=regime.get("regime","ABNORMAL_MARKET") if regime.get("entries_allowed") else "SIDEWAYS"
-        confirmation=confirm_regime(regime_candidate,local.date().isoformat(),latest_bar_start)
+        try:
+            confirmation=confirm_regime(regime_candidate,local.date().isoformat(),latest_bar_start)
+        except Exception as exc:
+            confirmation={"confirmed":False,"confirmations":0,
+                "reason":"REGIME_CONFIRMATION_FAILED:"+type(exc).__name__}
         regime["hysteresis_history"]=[{"bar_timestamp":latest_bar_start,
             "regime":regime.get("regime"),"confirmed":confirmation["confirmed"],
             "confirmations":confirmation["confirmations"]}]
