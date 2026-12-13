@@ -88,7 +88,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
     if entry_kind=="MANUAL":strategy_health="MANUAL_OPERATOR_ENTRY"
     from services.market_data import canonical_symbol
     quote_symbol=quote.get("symbol")
-    source_valid=(quote.get("source")=="FYERS" and isinstance(quote_symbol,str)
+    source_valid=(quote.get("source") in {"FYERS", "FYERS_DATA_SOCKET"} and isinstance(quote_symbol,str)
                   and quote.get("fyers_symbol")==canonical_symbol(quote_symbol))
     age=quote.get("last_trade_age_seconds",quote.get("quote_age_seconds"))
     spread=quote.get("spread_pct")
