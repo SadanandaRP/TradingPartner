@@ -1748,9 +1748,9 @@ def _oldest_pending_queue_age_ms():
 
 
 def connection_snapshot():
-    """Return transport readiness without copying candle/history caches."""
+    """Return lightweight transport and queue-integrity state."""
     with _LOCK:
-        return {
+        result = {
             "connected": bool(_state.get("connected")),
             "status": _state.get("status"),
             "recovery_required": bool(_state.get("recovery_required")),
@@ -1759,6 +1759,17 @@ def connection_snapshot():
             "feed_generation": int(_state.get("feed_generation") or 0),
             "last_error": _state.get("last_error"),
         }
+    with _QUEUE_DIAGNOSTICS_LOCK:
+        result["depth_queue_data_gap"] = bool(
+            _DEPTH_QUEUE_DIAGNOSTICS.get("overflow_latched")
+        )
+    result["local_queue_data_gap"] = bool(
+        result["local_queue_data_gap"] or _QUEUE_OVERFLOW_EVENT.is_set()
+    )
+    result["depth_queue_data_gap"] = bool(
+        result["depth_queue_data_gap"] or _DEPTH_QUEUE_OVERFLOW_EVENT.is_set()
+    )
+    return result
 
 def snapshot():
     # Copy mutable state quickly; expensive diagnostics and candle classification
@@ -2344,8 +2355,17 @@ def _reset_active_candle_state_locked():
         # Only a fresh feed generation with a cleared candle cache may clear
         # a previous reconnect gap. SDK auto-reconnect never calls this path.
         _state.update(reconnect_gap_detected=False, recovery_required=True,
+                      local_queue_data_gap=False,
                       status="BOOTSTRAPPING", last_error=None,
                       feed_generation=int(_state.get("feed_generation") or 0) + 1)
+    # A new feed generation starts with empty queues/caches, so old queue-loss
+    # latches can be cleared. The socket transport itself is never restarted
+    # merely because a local queue overflow occurred.
+    with _QUEUE_DIAGNOSTICS_LOCK:
+        _queue_diagnostics.update(overflow_latched=False, overflow_count=0)
+        _DEPTH_QUEUE_DIAGNOSTICS.update(overflow_latched=False, overflow_count=0)
+        _QUEUE_OVERFLOW_EVENT.clear()
+        _DEPTH_QUEUE_OVERFLOW_EVENT.clear()
 
 
 def _begin_reconnect_generation_if_needed() -> bool:
