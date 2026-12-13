@@ -93,8 +93,7 @@ def _settings() -> tuple[str, str, str]:
 
 @router.get("/status")
 def fyers_status():
-    """Expose safe connection diagnostics; never return credentials or tokens."""
-    _expire_token_if_needed()
+    """Expose safe diagnostics without mutating or stopping the live socket."""
     app_id = os.getenv("FYERS_APP_ID", "").strip()
     app_secret = os.getenv("FYERS_APP_SECRET", "").strip()
     credentials_configured = bool(app_id and app_secret)
@@ -104,14 +103,18 @@ def fyers_status():
     except Exception:
         sdk_installed = False
     with _lock:
-        connected = bool(_access_token and _fyers_client)
+        token_expired = bool(
+            _access_token and _token_expiry_monotonic is not None
+            and time.monotonic() >= _token_expiry_monotonic
+        )
+        connected = bool(_access_token and _fyers_client and not token_expired)
         if connected:
             state = "CONNECTED"
         elif not credentials_configured:
             state = "CONFIGURATION_REQUIRED"
         elif not sdk_installed:
             state = "SDK_MISSING"
-        elif _last_error and "expired" in _last_error.lower():
+        elif token_expired or (_last_error and "expired" in _last_error.lower()):
             state = "TOKEN_EXPIRED"
         elif _last_error:
             state = "ERROR"
