@@ -9,7 +9,7 @@ from decimal import Decimal
 from services.execution_contract import build_executable_order_terms
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
 from services.paper_risk_config import (CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT,
-    MAX_STOP_DISTANCE_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT)
+    GLOBAL_ACTIVE_STOP_RISK_PCT)
 
 
 def evaluate_entry_policy(
@@ -25,9 +25,6 @@ def evaluate_entry_policy(
     entry = Decimal(terms["entry_price"])
     stop = Decimal(terms["stop_loss"])
     account_equity = Decimal(str(equity))
-    stop_distance_pct = abs(entry - stop) / entry * Decimal("100")
-    if stop_distance_pct > MAX_STOP_DISTANCE_PCT:
-        raise ValueError("STOP_DISTANCE_EXCEEDS_CONFIGURED_MAXIMUM")
     if not account_equity.is_finite() or account_equity <= 0:
         raise ValueError("INVALID_ACCOUNT_EQUITY")
     if not isinstance(max_open_positions, int) or isinstance(max_open_positions, bool) or max_open_positions < 1:
