@@ -9,7 +9,7 @@ from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import finalize_excursion_metrics
 from services.paper_risk_config import (MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,
-    DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_STOP_DISTANCE_PCT, get_starting_capital)
+    DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, get_starting_capital)
 
 def positions():
     with connect() as db:return [dict(r) for r in db.execute("SELECT * FROM positions ORDER BY opened_at DESC")]
@@ -99,9 +99,6 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             legacy=db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
             if legacy and str(legacy["value"]).upper() not in {"OFF","0","FALSE",""}:
                 raise ValueError("ENTRY_BLOCKED_BY_LEGACY_KILL_SWITCH")
-            stop_distance_pct=abs(entry-sl)/entry*Decimal("100")
-            if stop_distance_pct>MAX_STOP_DISTANCE_PCT:
-                raise ValueError("STOP_DISTANCE_EXCEEDS_CONFIGURED_MAXIMUM")
             capital_row=db.execute(
                 "SELECT value FROM app_state WHERE key='paper_account_starting_capital'"
             ).fetchone()
@@ -125,7 +122,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 "SELECT SUM(CASE WHEN CAST(net_pnl AS REAL)<0 THEN 1 ELSE 0 END) AS losses, "
                 "COALESCE(SUM(CAST(net_pnl AS REAL)),0) AS net_pnl FROM positions "
                 "WHERE status='CLOSED' AND closed_at>=? AND closed_at<? "
-                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'DEMO-%'",
+                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'",
                 (day_start,day_end)
             ).fetchone()
             if int(daily_row["losses"] or 0)>=MAX_DAILY_LOSSES:
