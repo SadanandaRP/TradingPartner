@@ -106,6 +106,23 @@ _MESSAGE_QUEUES = tuple(
     queue.Queue(maxsize=_MESSAGE_QUEUE_SHARD_SIZE)
     for _ in range(_MESSAGE_QUEUE_WORKERS)
 )
+_DEPTH_MESSAGE_QUEUE = queue.Queue(maxsize=10000)
+_DEPTH_QUEUE_WORKER = None
+_QUEUE_DIAGNOSTICS_LOCK = threading.RLock()
+_CALLBACK_DIAGNOSTICS_LOCK = threading.RLock()
+_CALLBACK_DIAGNOSTICS = {
+    "raw_messages_received": 0, "callback_errors": 0,
+    "callback_duration_ms_last": None, "callback_duration_ms_max": 0.0,
+    "symbol_callbacks": {},
+}
+_QUEUE_OVERFLOW_EVENT = threading.Event()
+_DEPTH_QUEUE_OVERFLOW_EVENT = threading.Event()
+_DEPTH_QUEUE_DIAGNOSTICS = {
+    "capacity": 10000, "enqueued": 0, "processed": 0,
+    "overflow_count": 0, "overflow_latched": False,
+    "worker_errors": 0, "pending": 0, "max_pending": 0,
+    "last_queue_age_ms": None, "max_queue_age_ms": 0.0,
+}
 _SYMBOL_QUEUE_INDEX = {
     symbol: index % _MESSAGE_QUEUE_WORKERS
     for index, symbol in enumerate(_SYMBOLS)
@@ -132,48 +149,90 @@ _queue_shard_diagnostics = {
 }
 
 
-def _message_queue_worker(message_queue, shard_index):
-    """Consume FYERS events only; never run a universe candle pass here.
+def _apply_price_queue_overflow():
+    """Latch a candle-data gap without changing the underlying socket transport state."""
+    if not _QUEUE_OVERFLOW_EVENT.is_set():
+        return
+    with _LOCK:
+        if not _queue_diagnostics.get("overflow_latched"):
+            _queue_diagnostics["overflow_count"] += 1
+            _queue_diagnostics["overflow_latched"] = True
+            _state.update(status="DEGRADED", recovery_required=True,
+                          reconnect_gap_detected=True,
+                          last_error="MESSAGE_QUEUE_OVERFLOW_DATA_GAP")
+    _QUEUE_OVERFLOW_EVENT.clear()
 
-    Keeping this worker dedicated to event ingestion means a long 5m/15m
-    universe pass cannot stop queued ticks from reaching the live 1m builder.
-    """
+
+def _message_queue_worker(message_queue, shard_index):
+    """Consume price/index events only; keep SDK callbacks and candle builds isolated."""
     shard_key = str(shard_index)
     while not _pipeline_stop.is_set():
         try:
             queued_at, message = message_queue.get(timeout=0.25)
         except queue.Empty:
+            _apply_price_queue_overflow()
             continue
         try:
-            if _pipeline_stop.is_set():
-                continue
+            _apply_price_queue_overflow()
             age_ms = max(0.0, (time.perf_counter() - queued_at) * 1000.0)
-            with _LOCK:
+            with _QUEUE_DIAGNOSTICS_LOCK:
                 shard = _queue_shard_diagnostics[shard_key]
                 shard["pending"] = message_queue.qsize()
                 shard["last_queue_age_ms"] = round(age_ms, 3)
-                shard["max_queue_age_ms"] = round(
-                    max(float(shard["max_queue_age_ms"]), age_ms), 3
-                )
+                shard["max_queue_age_ms"] = round(max(float(shard["max_queue_age_ms"]), age_ms), 3)
                 _queue_diagnostics["last_queue_age_ms"] = round(age_ms, 3)
-                _queue_diagnostics["max_queue_age_ms"] = round(
-                    max(float(_queue_diagnostics["max_queue_age_ms"]), age_ms), 3
-                )
-            handle_message(message)
-            _candle_builder_wakeup.set()
-            with _LOCK:
+                _queue_diagnostics["max_queue_age_ms"] = round(max(float(_queue_diagnostics["max_queue_age_ms"]), age_ms), 3)
+            handled = handle_message(message)
+            if handled and isinstance(message, dict) and message.get("type") in {"sf", "if"}:
+                _candle_builder_wakeup.set()
+            with _QUEUE_DIAGNOSTICS_LOCK:
                 _queue_diagnostics["processed"] += 1
                 shard = _queue_shard_diagnostics[shard_key]
                 shard["processed"] += 1
                 shard["pending"] = message_queue.qsize()
                 shard["last_processed_at"] = time.time()
         except Exception:
-            with _LOCK:
+            with _QUEUE_DIAGNOSTICS_LOCK:
                 _queue_diagnostics["worker_errors"] += 1
                 _queue_shard_diagnostics[shard_key]["worker_errors"] += 1
-            _logger.exception("Queued FYERS market-data message processing failed.")
+            _logger.exception("Queued FYERS price message processing failed.")
         finally:
             message_queue.task_done()
+
+
+def _depth_message_queue_worker():
+    """Process depth updates independently so depth bursts cannot starve price ticks."""
+    while not _pipeline_stop.is_set():
+        try:
+            queued_at, message = _DEPTH_MESSAGE_QUEUE.get(timeout=0.25)
+        except queue.Empty:
+            if _DEPTH_QUEUE_OVERFLOW_EVENT.is_set():
+                with _QUEUE_DIAGNOSTICS_LOCK:
+                    _DEPTH_QUEUE_DIAGNOSTICS["overflow_latched"] = True
+                _DEPTH_QUEUE_OVERFLOW_EVENT.clear()
+            continue
+        try:
+            age_ms = max(0.0, (time.perf_counter() - queued_at) * 1000.0)
+            with _QUEUE_DIAGNOSTICS_LOCK:
+                _DEPTH_QUEUE_DIAGNOSTICS["pending"] = _DEPTH_MESSAGE_QUEUE.qsize()
+                _DEPTH_QUEUE_DIAGNOSTICS["last_queue_age_ms"] = round(age_ms, 3)
+                _DEPTH_QUEUE_DIAGNOSTICS["max_queue_age_ms"] = round(
+                    max(float(_DEPTH_QUEUE_DIAGNOSTICS["max_queue_age_ms"]), age_ms), 3
+                )
+            handle_message(message)
+            with _QUEUE_DIAGNOSTICS_LOCK:
+                _DEPTH_QUEUE_DIAGNOSTICS["processed"] += 1
+                _DEPTH_QUEUE_DIAGNOSTICS["pending"] = _DEPTH_MESSAGE_QUEUE.qsize()
+        except Exception:
+            with _QUEUE_DIAGNOSTICS_LOCK:
+                _DEPTH_QUEUE_DIAGNOSTICS["worker_errors"] += 1
+            _logger.exception("Queued FYERS depth message processing failed.")
+        finally:
+            _DEPTH_MESSAGE_QUEUE.task_done()
+            if _DEPTH_QUEUE_OVERFLOW_EVENT.is_set():
+                with _QUEUE_DIAGNOSTICS_LOCK:
+                    _DEPTH_QUEUE_DIAGNOSTICS["overflow_latched"] = True
+                _DEPTH_QUEUE_OVERFLOW_EVENT.clear()
 
 
 def _candle_builder_worker():
@@ -319,8 +378,8 @@ def _finalize_due_candles():
         )
 
 def _ensure_pipeline_workers():
-    """Start one event worker and one independent sequential candle builder."""
-    global _message_worker_threads, _candle_builder_thread
+    """Start independent price/depth workers and one sequential candle builder."""
+    global _message_worker_threads, _candle_builder_thread, _DEPTH_QUEUE_WORKER
     with _lifecycle_lock:
         _pipeline_stop.clear()
         message_queue = _MESSAGE_QUEUES[0]
@@ -334,6 +393,13 @@ def _ensure_pipeline_workers():
             )
             _message_worker_threads[0] = worker
             worker.start()
+        if _DEPTH_QUEUE_WORKER is None or not _DEPTH_QUEUE_WORKER.is_alive():
+            _DEPTH_QUEUE_WORKER = threading.Thread(
+                target=_depth_message_queue_worker,
+                name="TradingPartnerFyersDepthEventWorker",
+                daemon=True,
+            )
+            _DEPTH_QUEUE_WORKER.start()
         if _candle_builder_thread is None or not _candle_builder_thread.is_alive():
             _candle_builder_wakeup.set()
             _candle_builder_thread = threading.Thread(
@@ -345,7 +411,7 @@ def _ensure_pipeline_workers():
 
 
 def _clear_message_queue():
-    for message_queue in _MESSAGE_QUEUES:
+    for message_queue in (*_MESSAGE_QUEUES, _DEPTH_MESSAGE_QUEUE):
         while True:
             try:
                 message_queue.get_nowait()
@@ -1173,7 +1239,7 @@ def _handle_message_ordered(message):
 
 def quote_snapshot(symbol: str, *, max_age_seconds: float = 15.0):
     with _LOCK:
-        if not _state.get("connected") or _state.get("recovery_required"):
+        if not _state.get("connected"):
             return None
         row = _quotes.get(symbol)
         if not row:
@@ -1187,7 +1253,7 @@ def quote_snapshot(symbol: str, *, max_age_seconds: float = 15.0):
 def depth_snapshot(symbol: str, *, max_age_seconds: float = 30.0):
     """Return the latest genuine five-level FYERS depth update for display."""
     with _LOCK:
-        if not _state.get("connected") or _state.get("recovery_required"):
+        if not _state.get("connected"):
             return None
         row = _depth_quotes.get(symbol)
         if not row:
@@ -1606,7 +1672,7 @@ def _history_derived_15m_quality(symbol: str, *, now_epoch: float) -> dict:
 def _oldest_pending_queue_age_ms():
     """Return oldest queued event age without racing queue mutation."""
     oldest = None
-    for message_queue in _MESSAGE_QUEUES:
+    for message_queue in (*_MESSAGE_QUEUES, _DEPTH_MESSAGE_QUEUE):
         with message_queue.mutex:
             if message_queue.queue:
                 queued_at = message_queue.queue[0][0]
@@ -1629,7 +1695,8 @@ def snapshot():
             trace["messages_by_type"] = dict(trace.get("messages_by_type") or {})
             trace["rejections_by_reason"] = dict(trace.get("rejections_by_reason") or {})
             last_event_age = (now - trace["last_event_at"]) if isinstance(trace.get("last_event_at"), (int, float)) else None
-            callback = dict(_socket_diagnostics.get("symbol_callbacks", {}).get(symbol) or {})
+            with _CALLBACK_DIAGNOSTICS_LOCK:
+                callback = dict(_CALLBACK_DIAGNOSTICS["symbol_callbacks"].get(symbol) or {})
             subscription = dict(
                 _socket_diagnostics.get("symbol_subscriptions", {}).get(f"SymbolUpdate:{symbol}") or {}
             )
@@ -1830,6 +1897,8 @@ def snapshot():
             "message_queue_diagnostics": {
                 **dict(_queue_diagnostics),
                 "pending": sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES),
+                "depth_queue": dict(_DEPTH_QUEUE_DIAGNOSTICS),
+                "depth_pending": _DEPTH_MESSAGE_QUEUE.qsize(),
                 "oldest_pending_age_ms": _oldest_pending_queue_age_ms(),
                 "shards": {
                     str(index): {
@@ -1851,9 +1920,19 @@ def snapshot():
                     )
                     else "HEALTHY"
                 ),
+                "depth_health": (
+                    "DEGRADED" if _DEPTH_QUEUE_DIAGNOSTICS.get("overflow_latched")
+                    or _DEPTH_MESSAGE_QUEUE.qsize() >= 8000
+                    else "HEALTHY"
+                ),
             },
             "socket_diagnostics": {
                 **dict(_socket_diagnostics),
+                "raw_messages_received": _CALLBACK_DIAGNOSTICS["raw_messages_received"],
+                "callback_errors": _CALLBACK_DIAGNOSTICS["callback_errors"],
+                "callback_duration_ms_last": _CALLBACK_DIAGNOSTICS["callback_duration_ms_last"],
+                "callback_duration_ms_max": _CALLBACK_DIAGNOSTICS["callback_duration_ms_max"],
+                "symbol_callbacks": {key: dict(value) for key, value in _CALLBACK_DIAGNOSTICS["symbol_callbacks"].items()},
                 "subscription_requests": dict(_socket_diagnostics.get("subscription_requests") or {}),
                 "symbol_subscriptions": {
                     key: dict(value) for key, value in
@@ -2005,74 +2084,61 @@ def _subscribe_feed_symbols(socket, symbols, data_type):
 
 
 def _on_message(message):
-    """Fast SDK callback: enqueue only; never parse or aggregate on this thread."""
+    """Non-blocking SDK callback: record lightweight telemetry and enqueue a copy."""
     started = time.perf_counter()
-    with _LOCK:
-        _socket_diagnostics["raw_messages_received"] += 1
-        if isinstance(message, dict):
-            symbol = message.get("symbol")
-            if isinstance(symbol, str) and symbol in _SYMBOLS:
-                observations = _socket_diagnostics.setdefault("symbol_callbacks", {})
-                row = observations.setdefault(symbol, {"count": 0})
-                row["count"] = int(row.get("count") or 0) + 1
-                row["last_callback_at"] = time.time()
-                row["last_message_type"] = message.get("type")
     try:
         if _stopping.is_set() or _pipeline_stop.is_set():
             return
-        _ensure_pipeline_workers()
-        if not isinstance(message, dict):
-            # Retain malformed-message accounting through the normal parser.
-            payload = message
-        else:
+        if isinstance(message, dict):
             payload = dict(message)
-        with _LOCK:
-            if _queue_diagnostics.get("overflow_latched"):
-                _queue_diagnostics["dropped_after_overflow"] += 1
-                return
-        message_queue = _message_queue_for_symbol(
-            payload.get("symbol") if isinstance(payload, dict) else None
-        )
-        shard_index = next(
-            index for index, candidate in enumerate(_MESSAGE_QUEUES)
-            if candidate is message_queue
-        )
+            symbol = payload.get("symbol")
+            with _CALLBACK_DIAGNOSTICS_LOCK:
+                _CALLBACK_DIAGNOSTICS["raw_messages_received"] += 1
+                if isinstance(symbol, str) and symbol in _SYMBOLS:
+                    observations = _CALLBACK_DIAGNOSTICS["symbol_callbacks"]
+                    row = observations.setdefault(symbol, {"count": 0})
+                    row["count"] = int(row.get("count") or 0) + 1
+                    row["last_callback_at"] = time.time()
+                    row["last_message_type"] = payload.get("type")
+            is_depth = payload.get("type") == "dp"
+            message_queue = _DEPTH_MESSAGE_QUEUE if is_depth else _message_queue_for_symbol(symbol)
+        else:
+            payload = message
+            is_depth = False
+            message_queue = _message_queue_for_symbol(None)
         message_queue.put_nowait((time.perf_counter(), payload))
-        with _LOCK:
-            _queue_diagnostics["enqueued"] += 1
-            shard = _queue_shard_diagnostics[str(shard_index)]
-            shard["enqueued"] += 1
-            pending = message_queue.qsize()
-            shard["pending"] = pending
-            shard["max_pending"] = max(int(shard["max_pending"]), pending)
+        with _QUEUE_DIAGNOSTICS_LOCK:
+            if is_depth:
+                _DEPTH_QUEUE_DIAGNOSTICS["enqueued"] += 1
+                pending = _DEPTH_MESSAGE_QUEUE.qsize()
+                _DEPTH_QUEUE_DIAGNOSTICS["pending"] = pending
+                _DEPTH_QUEUE_DIAGNOSTICS["max_pending"] = max(int(_DEPTH_QUEUE_DIAGNOSTICS["max_pending"]), pending)
+            else:
+                _queue_diagnostics["enqueued"] += 1
+                shard_index = next(index for index, candidate in enumerate(_MESSAGE_QUEUES) if candidate is message_queue)
+                shard = _queue_shard_diagnostics[str(shard_index)]
+                shard["enqueued"] += 1
+                pending = message_queue.qsize()
+                shard["pending"] = pending
+                shard["max_pending"] = max(int(shard["max_pending"]), pending)
     except queue.Full:
-        with _LOCK:
-            _queue_diagnostics["overflow_count"] += 1
-            _queue_diagnostics["overflow_latched"] = True
-            if "message_queue" in locals():
-                shard_index = next(
-                    index for index, candidate in enumerate(_MESSAGE_QUEUES)
-                    if candidate is message_queue
-                )
-                _queue_shard_diagnostics[str(shard_index)]["overflow_count"] += 1
-            _state.update(
-                status="DEGRADED", connected=False, recovery_required=True,
-                reconnect_gap_detected=True,
-                last_error="MESSAGE_QUEUE_OVERFLOW_REQUIRES_RESTART",
-            )
-        _logger.error(
-            "FYERS message queue capacity reached; data integrity is latched degraded."
-        )
+        with _QUEUE_DIAGNOSTICS_LOCK:
+            if isinstance(message, dict) and message.get("type") == "dp":
+                _DEPTH_QUEUE_DIAGNOSTICS["overflow_count"] += 1
+                _DEPTH_QUEUE_OVERFLOW_EVENT.set()
+            else:
+                _QUEUE_OVERFLOW_EVENT.set()
+        # The SDK connection remains connected. A queue overflow degrades only
+        # local data integrity; future callbacks continue to be accepted.
     except Exception:
-        with _LOCK:
-            _socket_diagnostics["callback_errors"] += 1
-        _logger.exception("FYERS message callback could not enqueue a message.")
+        with _CALLBACK_DIAGNOSTICS_LOCK:
+            _CALLBACK_DIAGNOSTICS["callback_errors"] += 1
     finally:
         elapsed_ms = max(0.0, (time.perf_counter() - started) * 1000.0)
-        with _LOCK:
-            _socket_diagnostics["callback_duration_ms_last"] = round(elapsed_ms, 3)
-            _socket_diagnostics["callback_duration_ms_max"] = round(
-                max(float(_socket_diagnostics.get("callback_duration_ms_max") or 0.0), elapsed_ms), 3
+        with _CALLBACK_DIAGNOSTICS_LOCK:
+            _CALLBACK_DIAGNOSTICS["callback_duration_ms_last"] = round(elapsed_ms, 3)
+            _CALLBACK_DIAGNOSTICS["callback_duration_ms_max"] = round(
+                max(float(_CALLBACK_DIAGNOSTICS.get("callback_duration_ms_max") or 0.0), elapsed_ms), 3
             )
 
 
@@ -2201,12 +2267,20 @@ def _start_fyers_data_socket():
     _recovery_cancel.clear()
     _clear_message_queue()
     with _LOCK:
-        _queue_diagnostics.update(
-            enqueued=0, processed=0, overflow_count=0,
-            dropped_after_overflow=0, worker_errors=0,
-            last_queue_age_ms=None, max_queue_age_ms=0.0,
-            overflow_latched=False,
-        )
+        with _QUEUE_DIAGNOSTICS_LOCK:
+            _queue_diagnostics.update(
+                enqueued=0, processed=0, overflow_count=0,
+                dropped_after_overflow=0, worker_errors=0,
+                last_queue_age_ms=None, max_queue_age_ms=0.0,
+                overflow_latched=False,
+            )
+            _DEPTH_QUEUE_DIAGNOSTICS.update(
+                enqueued=0, processed=0, overflow_count=0, overflow_latched=False,
+                worker_errors=0, pending=0, max_pending=0,
+                last_queue_age_ms=None, max_queue_age_ms=0.0,
+            )
+            _QUEUE_OVERFLOW_EVENT.clear()
+            _DEPTH_QUEUE_OVERFLOW_EVENT.clear()
         for shard in _queue_shard_diagnostics.values():
             shard.update(
                 enqueued=0, processed=0, worker_errors=0, overflow_count=0,
@@ -2256,6 +2330,12 @@ def _start_fyers_data_socket():
                 _socket_diagnostics["subscription_requests"] = {}
                 _socket_diagnostics["symbol_subscriptions"] = {}
                 _socket_diagnostics["symbol_callbacks"] = {}
+                with _CALLBACK_DIAGNOSTICS_LOCK:
+                    _CALLBACK_DIAGNOSTICS.update(
+                        raw_messages_received=0, callback_errors=0,
+                        callback_duration_ms_last=None, callback_duration_ms_max=0.0,
+                        symbol_callbacks={},
+                    )
                 _state.update(status="BOOTSTRAPPING", connected=True, recovery_required=True,
                               last_error=None)
             _subscribe_feed_symbols(socket, _SYMBOLS, "SymbolUpdate")
@@ -2265,8 +2345,14 @@ def _start_fyers_data_socket():
             # Recovery is a small state-only operation. Run it inline on
             # the SDK connect callback; do not create a second history/backfill
             # worker alongside the single sequential candle worker.
-            _recover_history_after_connect()
             socket.keep_running()
+            # State reconciliation may wait behind a candle pass; keep it off
+            # the SDK callback so market-data reception can continue.
+            threading.Thread(
+                target=_recover_history_after_connect,
+                name="TradingPartnerFyersPostConnectStateCheck",
+                daemon=True,
+            ).start()
 
         socket = data_ws.FyersDataSocket(
             access_token=token, log_path="", litemode=False,
