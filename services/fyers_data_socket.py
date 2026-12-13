@@ -1681,289 +1681,321 @@ def _oldest_pending_queue_age_ms():
 
 
 def snapshot():
+    # Copy mutable state quickly; expensive diagnostics and candle classification
+    # run after releasing the lock used by live tick ingestion.
     with _LOCK:
         now = time.time()
-        symbol_health = {}
-        for symbol in _SYMBOLS:
-            quote = _quotes.get(symbol)
-            received_age = (now - quote["received_at"]) if quote else None
-            trade_stamp = quote.get("last_trade_timestamp") if quote else None
-            trade_age = (now - trade_stamp) if isinstance(trade_stamp, (int, float)) and not isinstance(trade_stamp, bool) else None
-            depth = _depth_quotes.get(symbol)
-            depth_age = (now - depth["received_at"]) if depth else None
-            trace = dict(_candle_trace["symbols"].get(symbol) or {})
-            trace["messages_by_type"] = dict(trace.get("messages_by_type") or {})
-            trace["rejections_by_reason"] = dict(trace.get("rejections_by_reason") or {})
-            last_event_age = (now - trace["last_event_at"]) if isinstance(trace.get("last_event_at"), (int, float)) else None
-            with _CALLBACK_DIAGNOSTICS_LOCK:
-                callback = dict(_CALLBACK_DIAGNOSTICS["symbol_callbacks"].get(symbol) or {})
-            subscription = dict(
-                _socket_diagnostics.get("symbol_subscriptions", {}).get(f"SymbolUpdate:{symbol}") or {}
-            )
-            frames = {}
-            for minutes in (1, 5, 15):
-                bars = sorted(_candles.get((symbol, minutes), {}).values(),
-                              key=lambda row: row["timestamp"])
-                completed = [
-                    bar for bar in bars
-                    if bar["timestamp"] + minutes * 60 <= now
-                    and (minutes == 1 or bar.get("complete") is True)
-                ]
-                latest = completed[-1] if completed else None
-                in_progress = [bar for bar in bars if bar["timestamp"] + minutes * 60 > now]
-                latest_observed = bars[-1] if bars else None
-                history_rows = sorted(
-                    _history_candles.get((symbol, minutes), {}).values(),
-                    key=lambda row: row["timestamp"],
-                )
-                history_completed = [
-                    bar for bar in history_rows
-                    if bar["timestamp"] + minutes * 60 <= now
-                ]
-                history_latest = history_completed[-1] if history_completed else None
-                frames[f"{minutes}m"] = {
-                    **({"construction_diagnostic": _derived_candle_diagnostic(symbol, minutes, now_epoch=now)} if minutes in (5, 15) else {}),
-                    **({"history_derived_from_5m": _history_derived_15m_quality(symbol, now_epoch=now)} if minutes == 15 else {}),
-                    "candles": len(bars),
-                    "completed_candles": len(completed),
-                    "in_progress_candles": len(in_progress),
-                    "latest_observed_timestamp": latest_observed["timestamp"] if latest_observed else None,
-                    "latest_observed_age_seconds": round(now - latest_observed["timestamp"], 1) if latest_observed else None,
-                    "latest_completed_timestamp": latest["timestamp"] if latest else None,
-                    "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
-                    "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
-                    "latest_quality": classify_candle(
-                        latest, minutes, now_epoch=now, is_index=symbol in _INDEX_SYMBOLS,
-                        max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
-                    ),
-                    "quality_counts": {
-                        quality: sum(
-                            1 for item in completed
-                            if classify_candle(
-                                item, minutes, now_epoch=now, is_index=symbol in _INDEX_SYMBOLS,
-                                max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
-                            )["price_quality"] == quality
-                        )
-                        for quality in ("VALID", "INVALID")
-                    },
-                    "all_constituents_socket_observed": bool(
-                        latest and (
-                            latest.get("all_constituents_socket_observed") is True
-                            if minutes > 1
-                            else latest.get("source") == "FYERS_SOCKET_1M"
-                            and isinstance(latest.get("ticks"), int)
-                            and not isinstance(latest.get("ticks"), bool)
-                            and latest.get("ticks", 0) > 0
-                        )
-                    ),
-                    "socket_observed_constituent_count": (
-                        latest.get("socket_observed_constituent_count")
-                        if latest and minutes > 1
-                        else (1 if latest and latest.get("source") == "FYERS_SOCKET_1M" else 0)
-                    ),
-                    "history_constituent_count": (
-                        latest.get("history_constituent_count")
-                        if latest and minutes > 1
-                        else (1 if latest and latest.get("source") == "FYERS_HISTORY_BOOTSTRAP_1M" else 0)
-                    ),
-                    "latest_volume_source": latest.get("volume_source") if latest else None,
-                    "latest_volume_baseline_reason": (
-                        "NOT_APPLICABLE_INDEX" if symbol in _INDEX_SYMBOLS
-                        else "VALIDATED" if latest and latest.get("volume_baseline_valid") is True
-                        else "INTEGRITY_INVALIDATED" if latest and latest.get("volume_integrity_invalidated") is True
-                        else str(latest.get("volume_source") or "BASELINE_UNAVAILABLE") if latest else None
-                    ),
-                    "latest_timestamp_source": latest.get("timestamp_source") if latest else None,
-                    "latest_completed_constituents": list(latest.get("constituent_diagnostics") or []) if latest else [],
-                    "latest_observed_constituents": list(latest_observed.get("constituent_diagnostics") or []) if latest_observed else [],
-                    "history_bootstrap": {
-                        "completed_candles": len(history_completed),
-                        "latest_completed_timestamp": history_latest["timestamp"] if history_latest else None,
-                        "latest_completed_age_seconds": round(now - (history_latest["timestamp"] + minutes * 60), 1) if history_latest else None,
-                        "source": "FYERS_HISTORY_BOOTSTRAP" if history_latest else None,
-                        "timestamp_source": history_latest.get("timestamp_source") if history_latest else None,
-                    },
-                }
-            today = datetime.now(_IST).date()
-            session_open = int(datetime.combine(
-                today, datetime.min.time(), tzinfo=_IST
-            ).replace(hour=9, minute=15).timestamp())
-            minute_rows = [
-                row for row in _candles.get((symbol, 1), {}).values()
-                if session_open <= int(row.get("timestamp", 0))
-                and int(row.get("timestamp", 0)) + 60 <= now
-                and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(_IST).date() == today
-                and row.get("source") == "FYERS_SOCKET_1M"
-                and isinstance(row.get("ticks"), int)
-                and not isinstance(row.get("ticks"), bool)
-                and row.get("ticks", 0) > 0
-            ]
-            minute_stamps = sorted({int(row["timestamp"]) for row in minute_rows})
-            expected_minutes = (
-                int((minute_stamps[-1] - session_open) // 60) + 1
-                if minute_stamps else 0
-            )
-            expected_stamps = set(range(session_open, session_open + expected_minutes * 60, 60))
-            latest_closed_minute = int(now // 60) * 60 - 60
-            recent_window_start = max(
-                session_open,
-                latest_closed_minute - 29 * 60 if latest_closed_minute >= session_open else session_open,
-            )
-            recent_expected = set(range(recent_window_start, latest_closed_minute + 1, 60))
-            recent_missing = sorted(recent_expected - set(minute_stamps))
-            minute_continuity = {
-                "status": "VALID" if minute_stamps and expected_stamps == set(minute_stamps) else "DEGRADED",
-                "completed_minutes": len(minute_stamps),
-                "expected_minutes_from_open": expected_minutes,
-                "missing_minutes": len(expected_stamps - set(minute_stamps)),
-                "recent_window_start": recent_window_start if recent_expected else None,
-                "recent_window_end": latest_closed_minute if recent_expected else None,
-                "recent_expected_minutes": len(recent_expected),
-                "recent_missing_minutes": len(recent_missing),
-                "recent_missing_timestamps": recent_missing[:30],
-                "coverage_status": (
-                    "CONTIGUOUS_OBSERVED" if minute_stamps and expected_stamps == set(minute_stamps)
-                    else "UNOBSERVED_INTERVALS" if minute_stamps else "NO_OBSERVATIONS"
-                ),
-                "unobserved_intervals_are_not_proof_of_feed_loss": True,
-                "first_timestamp": minute_stamps[0] if minute_stamps else None,
-                "latest_timestamp": minute_stamps[-1] if minute_stamps else None,
-                "source": "OBSERVED_1M_ROWS_ONLY",
-            }
-            symbol_health[symbol] = {
-                "local_1m_session_continuity": minute_continuity,
-                "candle_trace": trace,
-                "candle_pipeline": {
-                    "messages_by_type": dict(trace.get("messages_by_type") or {}),
-                    "accepted_trade_updates": int(trace.get("accepted_ticks") or 0),
-                    "rejected_trade_updates": int(trace.get("rejected_ticks") or 0),
-                    "rejections_by_reason": dict(trace.get("rejections_by_reason") or {}),
-                    "last_rejection_reason": trace.get("last_rejection_reason"),
-                    "one_minute_bars_created": int(trace.get("one_minute_bars_created") or 0),
-                    "last_exchange_timestamp": trace.get("last_exchange_timestamp"),
-                    "last_event": trace.get("last_event"),
-                },
-                "last_event_age_seconds": round(last_event_age, 1) if last_event_age is not None else None,
-                "depth_seen": bool(depth),
-                "depth_age_seconds": round(depth_age, 1) if depth_age is not None else None,
-                "depth_fresh": bool(depth_age is not None and 0 <= depth_age <= 30),
-                "depth_valid": bool(depth and depth.get("valid")),
-                "quote_seen": bool(quote),
-                "quote_received_at": quote.get("received_at") if quote else None,
-                "exchange_feed_time": quote.get("exchange_feed_time") if quote else None,
-                "observation_timestamp": quote.get("observation_timestamp") if quote else None,
-                "timestamp_source": quote.get("timestamp_source") if quote else None,
-                "last_message_type": trace.get("last_message_type"),
-                "subscription_call_status": subscription.get("status", "NOT_REQUESTED"),
-                "subscription_call_method": subscription.get("method"),
-                "subscription_call_error_type": subscription.get("error_type"),
-                "raw_callback_count": int(callback.get("count") or 0),
-                "last_raw_callback_at": callback.get("last_callback_at"),
-                "last_raw_callback_message_type": callback.get("last_message_type"),
-                "quote_age_seconds": round(received_age, 1) if received_age is not None else None,
-                "last_trade_age_seconds": round(trade_age, 1) if trade_age is not None else None,
-                "quote_fresh": bool(received_age is not None and 0 <= received_age <= 15),
-                "last_trade_fresh": bool(trade_age is not None and 0 <= trade_age <= 15),
-                "candles": frames,
-            }
-        return {
-            **_state,
-            "symbols_seen": len(_quotes),
-            "fresh_symbols": sum(1 for item in symbol_health.values() if item["quote_fresh"]),
-            "symbol_health": symbol_health,
-            "local_1m_candle_symbols": sum(1 for symbol in _SYMBOLS if any(
-                bar.get("source") == "FYERS_SOCKET_1M"
-                and int(bar.get("ticks") or 0) > 0
-                for bar in _candles.get((symbol, 1), {}).values())),
-            "local_5m_candle_symbols": sum(1 for (symbol, minutes), bars in _candles.items() if minutes == 5 and bars),
-            "local_15m_candle_symbols": sum(1 for (symbol, minutes), bars in _candles.items() if minutes == 15 and bars),
-            "local_1m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
-                bar["timestamp"] + 60 <= now
-                and bar.get("source") == "FYERS_SOCKET_1M"
-                and int(bar.get("ticks") or 0) > 0
-                for bar in _candles.get((symbol, 1), {}).values())),
-            "local_5m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
-                bar.get("complete") is True and bar["timestamp"] + 300 <= now
-                for bar in _candles.get((symbol, 5), {}).values())),
-            "local_15m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
-                bar.get("complete") is True and bar["timestamp"] + 900 <= now
-                for bar in _candles.get((symbol, 15), {}).values())),
-            "candle_build_progress": {
-                **dict(_CANDLE_BUILD_STATE),
-                "mode": "SEQUENTIAL",
-                "worker_count": 1,
-                "symbols_total": len(WATCHLIST),
+        state_snapshot = dict(_state)
+        quotes = {key: dict(value) for key, value in _quotes.items()}
+        depth_quotes = {key: dict(value) for key, value in _depth_quotes.items()}
+        candles = {key: {stamp: dict(row) for stamp, row in rows.items()} for key, rows in _candles.items()}
+        history_candles = {key: {stamp: dict(row) for stamp, row in rows.items()} for key, rows in _history_candles.items()}
+        candle_trace = {
+            **_candle_trace,
+            "messages_by_type": dict(_candle_trace.get("messages_by_type") or {}),
+            "rejections_by_reason": dict(_candle_trace.get("rejections_by_reason") or {}),
+            "symbols": {
+                symbol: {**row, "messages_by_type": dict(row.get("messages_by_type") or {}),
+                         "rejections_by_reason": dict(row.get("rejections_by_reason") or {})}
+                for symbol, row in (_candle_trace.get("symbols") or {}).items()
             },
-            "message_queue_diagnostics": {
-                **dict(_queue_diagnostics),
-                "pending": sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES),
-                "depth_queue": dict(_DEPTH_QUEUE_DIAGNOSTICS),
-                "depth_pending": _DEPTH_MESSAGE_QUEUE.qsize(),
-                "oldest_pending_age_ms": _oldest_pending_queue_age_ms(),
-                "shards": {
-                    str(index): {
-                        **dict(_queue_shard_diagnostics[str(index)]),
-                        "pending": message_queue.qsize(),
-                    }
-                    for index, message_queue in enumerate(_MESSAGE_QUEUES)
-                },
-                "health": (
-                    "BLOCKED" if _queue_diagnostics.get("overflow_latched")
-                    else "DEGRADED" if (
-                        sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES)
-                        >= max(1, int(_MESSAGE_QUEUE_MAXSIZE * 0.8))
-                        or any(
-                            message_queue.qsize() >= max(1, int(_MESSAGE_QUEUE_SHARD_SIZE * 0.8))
-                            for message_queue in _MESSAGE_QUEUES
-                        )
-                        or _oldest_pending_queue_age_ms() >= 1000
-                    )
-                    else "HEALTHY"
-                ),
-                "depth_health": (
-                    "DEGRADED" if _DEPTH_QUEUE_DIAGNOSTICS.get("overflow_latched")
-                    or _DEPTH_MESSAGE_QUEUE.qsize() >= 8000
-                    else "HEALTHY"
-                ),
-            },
-            "socket_diagnostics": {
-                **dict(_socket_diagnostics),
-                "raw_messages_received": _CALLBACK_DIAGNOSTICS["raw_messages_received"],
-                "callback_errors": _CALLBACK_DIAGNOSTICS["callback_errors"],
-                "callback_duration_ms_last": _CALLBACK_DIAGNOSTICS["callback_duration_ms_last"],
-                "callback_duration_ms_max": _CALLBACK_DIAGNOSTICS["callback_duration_ms_max"],
-                "symbol_callbacks": {key: dict(value) for key, value in _CALLBACK_DIAGNOSTICS["symbol_callbacks"].items()},
-                "subscription_requests": dict(_socket_diagnostics.get("subscription_requests") or {}),
-                "symbol_subscriptions": {
-                    key: dict(value) for key, value in
-                    (_socket_diagnostics.get("symbol_subscriptions") or {}).items()
-                },
-                "symbol_callbacks": {
-                    key: dict(value) for key, value in
-                    (_socket_diagnostics.get("symbol_callbacks") or {}).items()
-                },
-                "subscription_call_returned_symbols": sum(
-                    1 for value in (_socket_diagnostics.get("symbol_subscriptions") or {}).values()
-                    if value.get("status") == "CALL_RETURNED"
-                ),
-                "subscription_call_failed_symbols": sum(
-                    1 for value in (_socket_diagnostics.get("symbol_subscriptions") or {}).values()
-                    if value.get("status") == "CALL_FAILED"
-                ),
-                "symbols_with_raw_callbacks": len(_socket_diagnostics.get("symbol_callbacks") or {}),
-            },
-            "candle_diagnostics": {
-                "messages_by_type": dict(_candle_trace["messages_by_type"]),
-                "accepted_ticks": _candle_trace["accepted_ticks"],
-                "rejected_ticks": _candle_trace["rejected_ticks"],
-                "rejections_by_reason": dict(_candle_trace["rejections_by_reason"]),
-                "bars_created": _candle_trace["bars_created"],
-                "last_event_at": _candle_trace["last_event_at"],
-            },
-            "symbols_with_local_candles": sorted({key[0] for key, bars in _candles.items() if bars}),
-            "rest_fallback_enabled": True,
-            "note": "FYERS events and candle aggregation are processed sequentially. Per-symbol feed freshness and candle coverage are diagnostics. Gaps or invalid volume baselines never authorize entries.",
         }
+        socket_diagnostics = {
+            **_socket_diagnostics,
+            "subscription_requests": dict(_socket_diagnostics.get("subscription_requests") or {}),
+            "symbol_subscriptions": {key: dict(value) for key, value in
+                                     (_socket_diagnostics.get("symbol_subscriptions") or {}).items()},
+        }
+        candle_build_state = {
+            **_CANDLE_BUILD_STATE,
+            "timeframe_symbols_checked": dict(_CANDLE_BUILD_STATE.get("timeframe_symbols_checked") or {}),
+        }
+    with _CALLBACK_DIAGNOSTICS_LOCK:
+        callback_diagnostics = dict(_CALLBACK_DIAGNOSTICS)
+        callback_symbols = {key: dict(value) for key, value in
+                            _CALLBACK_DIAGNOSTICS.get("symbol_callbacks", {}).items()}
+    with _QUEUE_DIAGNOSTICS_LOCK:
+        queue_diagnostics = dict(_queue_diagnostics)
+        queue_shard_diagnostics = {key: dict(value) for key, value in _queue_shard_diagnostics.items()}
+        depth_queue_diagnostics = dict(_DEPTH_QUEUE_DIAGNOSTICS)
+    symbol_health = {}
+    for symbol in _SYMBOLS:
+        quote = quotes.get(symbol)
+        received_age = (now - quote["received_at"]) if quote else None
+        trade_stamp = quote.get("last_trade_timestamp") if quote else None
+        trade_age = (now - trade_stamp) if isinstance(trade_stamp, (int, float)) and not isinstance(trade_stamp, bool) else None
+        depth = depth_quotes.get(symbol)
+        depth_age = (now - depth["received_at"]) if depth else None
+        trace = dict(candle_trace["symbols"].get(symbol) or {})
+        trace["messages_by_type"] = dict(trace.get("messages_by_type") or {})
+        trace["rejections_by_reason"] = dict(trace.get("rejections_by_reason") or {})
+        last_event_age = (now - trace["last_event_at"]) if isinstance(trace.get("last_event_at"), (int, float)) else None
+        with _CALLBACK_DIAGNOSTICS_LOCK:
+            callback = dict(callback_symbols.get(symbol) or {})
+        subscription = dict(
+            socket_diagnostics.get("symbol_subscriptions", {}).get(f"SymbolUpdate:{symbol}") or {}
+        )
+        frames = {}
+        for minutes in (1, 5, 15):
+            bars = sorted(candles.get((symbol, minutes), {}).values(),
+                          key=lambda row: row["timestamp"])
+            completed = [
+                bar for bar in bars
+                if bar["timestamp"] + minutes * 60 <= now
+                and (minutes == 1 or bar.get("complete") is True)
+            ]
+            latest = completed[-1] if completed else None
+            in_progress = [bar for bar in bars if bar["timestamp"] + minutes * 60 > now]
+            latest_observed = bars[-1] if bars else None
+            history_rows = sorted(
+                history_candles.get((symbol, minutes), {}).values(),
+                key=lambda row: row["timestamp"],
+            )
+            history_completed = [
+                bar for bar in history_rows
+                if bar["timestamp"] + minutes * 60 <= now
+            ]
+            history_latest = history_completed[-1] if history_completed else None
+            frames[f"{minutes}m"] = {
+                **({"construction_diagnostic": _derived_candle_diagnostic(symbol, minutes, now_epoch=now)} if minutes in (5, 15) else {}),
+                **({"history_derived_from_5m": _history_derived_15m_quality(symbol, now_epoch=now)} if minutes == 15 else {}),
+                "candles": len(bars),
+                "completed_candles": len(completed),
+                "in_progress_candles": len(in_progress),
+                "latest_observed_timestamp": latest_observed["timestamp"] if latest_observed else None,
+                "latest_observed_age_seconds": round(now - latest_observed["timestamp"], 1) if latest_observed else None,
+                "latest_completed_timestamp": latest["timestamp"] if latest else None,
+                "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
+                "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
+                "latest_quality": classify_candle(
+                    latest, minutes, now_epoch=now, is_index=symbol in _INDEX_SYMBOLS,
+                    max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
+                ),
+                "quality_counts": {
+                    quality: sum(
+                        1 for item in completed
+                        if classify_candle(
+                            item, minutes, now_epoch=now, is_index=symbol in _INDEX_SYMBOLS,
+                            max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
+                        )["price_quality"] == quality
+                    )
+                    for quality in ("VALID", "INVALID")
+                },
+                "all_constituents_socket_observed": bool(
+                    latest and (
+                        latest.get("all_constituents_socket_observed") is True
+                        if minutes > 1
+                        else latest.get("source") == "FYERS_SOCKET_1M"
+                        and isinstance(latest.get("ticks"), int)
+                        and not isinstance(latest.get("ticks"), bool)
+                        and latest.get("ticks", 0) > 0
+                    )
+                ),
+                "socket_observed_constituent_count": (
+                    latest.get("socket_observed_constituent_count")
+                    if latest and minutes > 1
+                    else (1 if latest and latest.get("source") == "FYERS_SOCKET_1M" else 0)
+                ),
+                "history_constituent_count": (
+                    latest.get("history_constituent_count")
+                    if latest and minutes > 1
+                    else (1 if latest and latest.get("source") == "FYERS_HISTORY_BOOTSTRAP_1M" else 0)
+                ),
+                "latest_volume_source": latest.get("volume_source") if latest else None,
+                "latest_volume_baseline_reason": (
+                    "NOT_APPLICABLE_INDEX" if symbol in _INDEX_SYMBOLS
+                    else "VALIDATED" if latest and latest.get("volume_baseline_valid") is True
+                    else "INTEGRITY_INVALIDATED" if latest and latest.get("volume_integrity_invalidated") is True
+                    else str(latest.get("volume_source") or "BASELINE_UNAVAILABLE") if latest else None
+                ),
+                "latest_timestamp_source": latest.get("timestamp_source") if latest else None,
+                "latest_completed_constituents": list(latest.get("constituent_diagnostics") or []) if latest else [],
+                "latest_observed_constituents": list(latest_observed.get("constituent_diagnostics") or []) if latest_observed else [],
+                "history_bootstrap": {
+                    "completed_candles": len(history_completed),
+                    "latest_completed_timestamp": history_latest["timestamp"] if history_latest else None,
+                    "latest_completed_age_seconds": round(now - (history_latest["timestamp"] + minutes * 60), 1) if history_latest else None,
+                    "source": "FYERS_HISTORY_BOOTSTRAP" if history_latest else None,
+                    "timestamp_source": history_latest.get("timestamp_source") if history_latest else None,
+                },
+            }
+        today = datetime.now(_IST).date()
+        session_open = int(datetime.combine(
+            today, datetime.min.time(), tzinfo=_IST
+        ).replace(hour=9, minute=15).timestamp())
+        minute_rows = [
+            row for row in candles.get((symbol, 1), {}).values()
+            if session_open <= int(row.get("timestamp", 0))
+            and int(row.get("timestamp", 0)) + 60 <= now
+            and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(_IST).date() == today
+            and row.get("source") == "FYERS_SOCKET_1M"
+            and isinstance(row.get("ticks"), int)
+            and not isinstance(row.get("ticks"), bool)
+            and row.get("ticks", 0) > 0
+        ]
+        minute_stamps = sorted({int(row["timestamp"]) for row in minute_rows})
+        expected_minutes = (
+            int((minute_stamps[-1] - session_open) // 60) + 1
+            if minute_stamps else 0
+        )
+        expected_stamps = set(range(session_open, session_open + expected_minutes * 60, 60))
+        latest_closed_minute = int(now // 60) * 60 - 60
+        recent_window_start = max(
+            session_open,
+            latest_closed_minute - 29 * 60 if latest_closed_minute >= session_open else session_open,
+        )
+        recent_expected = set(range(recent_window_start, latest_closed_minute + 1, 60))
+        recent_missing = sorted(recent_expected - set(minute_stamps))
+        minute_continuity = {
+            "status": "VALID" if minute_stamps and expected_stamps == set(minute_stamps) else "DEGRADED",
+            "completed_minutes": len(minute_stamps),
+            "expected_minutes_from_open": expected_minutes,
+            "missing_minutes": len(expected_stamps - set(minute_stamps)),
+            "recent_window_start": recent_window_start if recent_expected else None,
+            "recent_window_end": latest_closed_minute if recent_expected else None,
+            "recent_expected_minutes": len(recent_expected),
+            "recent_missing_minutes": len(recent_missing),
+            "recent_missing_timestamps": recent_missing[:30],
+            "coverage_status": (
+                "CONTIGUOUS_OBSERVED" if minute_stamps and expected_stamps == set(minute_stamps)
+                else "UNOBSERVED_INTERVALS" if minute_stamps else "NO_OBSERVATIONS"
+            ),
+            "unobserved_intervals_are_not_proof_of_feed_loss": True,
+            "first_timestamp": minute_stamps[0] if minute_stamps else None,
+            "latest_timestamp": minute_stamps[-1] if minute_stamps else None,
+            "source": "OBSERVED_1M_ROWS_ONLY",
+        }
+        symbol_health[symbol] = {
+            "local_1m_session_continuity": minute_continuity,
+            "candle_trace": trace,
+            "candle_pipeline": {
+                "messages_by_type": dict(trace.get("messages_by_type") or {}),
+                "accepted_trade_updates": int(trace.get("accepted_ticks") or 0),
+                "rejected_trade_updates": int(trace.get("rejected_ticks") or 0),
+                "rejections_by_reason": dict(trace.get("rejections_by_reason") or {}),
+                "last_rejection_reason": trace.get("last_rejection_reason"),
+                "one_minute_bars_created": int(trace.get("one_minute_bars_created") or 0),
+                "last_exchange_timestamp": trace.get("last_exchange_timestamp"),
+                "last_event": trace.get("last_event"),
+            },
+            "last_event_age_seconds": round(last_event_age, 1) if last_event_age is not None else None,
+            "depth_seen": bool(depth),
+            "depth_age_seconds": round(depth_age, 1) if depth_age is not None else None,
+            "depth_fresh": bool(depth_age is not None and 0 <= depth_age <= 30),
+            "depth_valid": bool(depth and depth.get("valid")),
+            "quote_seen": bool(quote),
+            "quote_received_at": quote.get("received_at") if quote else None,
+            "exchange_feed_time": quote.get("exchange_feed_time") if quote else None,
+            "observation_timestamp": quote.get("observation_timestamp") if quote else None,
+            "timestamp_source": quote.get("timestamp_source") if quote else None,
+            "last_message_type": trace.get("last_message_type"),
+            "subscription_call_status": subscription.get("status", "NOT_REQUESTED"),
+            "subscription_call_method": subscription.get("method"),
+            "subscription_call_error_type": subscription.get("error_type"),
+            "raw_callback_count": int(callback.get("count") or 0),
+            "last_raw_callback_at": callback.get("last_callback_at"),
+            "last_raw_callback_message_type": callback.get("last_message_type"),
+            "quote_age_seconds": round(received_age, 1) if received_age is not None else None,
+            "last_trade_age_seconds": round(trade_age, 1) if trade_age is not None else None,
+            "quote_fresh": bool(received_age is not None and 0 <= received_age <= 15),
+            "last_trade_fresh": bool(trade_age is not None and 0 <= trade_age <= 15),
+            "candles": frames,
+        }
+    return {
+        **state_snapshot,
+        "symbols_seen": len(quotes),
+        "fresh_symbols": sum(1 for item in symbol_health.values() if item["quote_fresh"]),
+        "symbol_health": symbol_health,
+        "local_1m_candle_symbols": sum(1 for symbol in _SYMBOLS if any(
+            bar.get("source") == "FYERS_SOCKET_1M"
+            and int(bar.get("ticks") or 0) > 0
+            for bar in candles.get((symbol, 1), {}).values())),
+        "local_5m_candle_symbols": sum(1 for (symbol, minutes), bars in candles.items() if minutes == 5 and bars),
+        "local_15m_candle_symbols": sum(1 for (symbol, minutes), bars in candles.items() if minutes == 15 and bars),
+        "local_1m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
+            bar["timestamp"] + 60 <= now
+            and bar.get("source") == "FYERS_SOCKET_1M"
+            and int(bar.get("ticks") or 0) > 0
+            for bar in candles.get((symbol, 1), {}).values())),
+        "local_5m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
+            bar.get("complete") is True and bar["timestamp"] + 300 <= now
+            for bar in candles.get((symbol, 5), {}).values())),
+        "local_15m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
+            bar.get("complete") is True and bar["timestamp"] + 900 <= now
+            for bar in candles.get((symbol, 15), {}).values())),
+        "candle_build_progress": {
+            **dict(candle_build_state),
+            "mode": "SEQUENTIAL",
+            "worker_count": 1,
+            "symbols_total": len(WATCHLIST),
+        },
+        "message_queue_diagnostics": {
+            **dict(queue_diagnostics),
+            "pending": sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES),
+            "depth_queue": dict(depth_queue_diagnostics),
+            "depth_pending": _DEPTH_MESSAGE_QUEUE.qsize(),
+            "oldest_pending_age_ms": _oldest_pending_queue_age_ms(),
+            "shards": {
+                str(index): {
+                    **dict(queue_shard_diagnostics[str(index)]),
+                    "pending": message_queue.qsize(),
+                }
+                for index, message_queue in enumerate(_MESSAGE_QUEUES)
+            },
+            "health": (
+                "BLOCKED" if queue_diagnostics.get("overflow_latched")
+                else "DEGRADED" if (
+                    sum(message_queue.qsize() for message_queue in _MESSAGE_QUEUES)
+                    >= max(1, int(_MESSAGE_QUEUE_MAXSIZE * 0.8))
+                    or any(
+                        message_queue.qsize() >= max(1, int(_MESSAGE_QUEUE_SHARD_SIZE * 0.8))
+                        for message_queue in _MESSAGE_QUEUES
+                    )
+                    or _oldest_pending_queue_age_ms() >= 1000
+                )
+                else "HEALTHY"
+            ),
+            "depth_health": (
+                "DEGRADED" if depth_queue_diagnostics.get("overflow_latched")
+                or _DEPTH_MESSAGE_QUEUE.qsize() >= 8000
+                else "HEALTHY"
+            ),
+        },
+        "socket_diagnostics": {
+            **dict(socket_diagnostics),
+            "raw_messages_received": callback_diagnostics["raw_messages_received"],
+            "callback_errors": callback_diagnostics["callback_errors"],
+            "callback_duration_ms_last": callback_diagnostics["callback_duration_ms_last"],
+            "callback_duration_ms_max": callback_diagnostics["callback_duration_ms_max"],
+            "symbol_callbacks": callback_symbols,
+            "subscription_requests": dict(socket_diagnostics.get("subscription_requests") or {}),
+            "symbol_subscriptions": {
+                key: dict(value) for key, value in
+                (socket_diagnostics.get("symbol_subscriptions") or {}).items()
+            },
+            
+            "subscription_call_returned_symbols": sum(
+                1 for value in (socket_diagnostics.get("symbol_subscriptions") or {}).values()
+                if value.get("status") == "CALL_RETURNED"
+            ),
+            "subscription_call_failed_symbols": sum(
+                1 for value in (socket_diagnostics.get("symbol_subscriptions") or {}).values()
+                if value.get("status") == "CALL_FAILED"
+            ),
+            "symbols_with_raw_callbacks": len(callback_symbols),
+        },
+        "candle_diagnostics": {
+            "messages_by_type": dict(candle_trace["messages_by_type"]),
+            "accepted_ticks": candle_trace["accepted_ticks"],
+            "rejected_ticks": candle_trace["rejected_ticks"],
+            "rejections_by_reason": dict(candle_trace["rejections_by_reason"]),
+            "bars_created": candle_trace["bars_created"],
+            "last_event_at": candle_trace["last_event_at"],
+        },
+        "symbols_with_local_candles": sorted({key[0] for key, bars in candles.items() if bars}),
+        "rest_fallback_enabled": True,
+        "note": "FYERS events and candle aggregation are processed sequentially. Per-symbol feed freshness and candle coverage are diagnostics. Gaps or invalid volume baselines never authorize entries.",
+    }
 
 
 def _recover_history_after_connect():
