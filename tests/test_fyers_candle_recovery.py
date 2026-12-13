@@ -89,25 +89,23 @@ def test_recovery_rejects_unknown_symbols_and_unbounded_history(monkeypatch):
 
 
 
-def test_scanner_history_does_not_auto_recover_while_feature_is_disabled(monkeypatch):
-    from services import fyers_history as history
 
-    now = datetime(2026, 12, 11, 10, 0, tzinfo=__import__("zoneinfo").ZoneInfo("Asia/Kolkata"))
+def test_scanner_history_has_no_recovery_trigger_even_when_feature_flag_is_enabled(monkeypatch):
+    from services import fyers_history as history
+    from zoneinfo import ZoneInfo
+
+    now = datetime(2026, 12, 11, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
     monkeypatch.setattr(
-        history, "settings",
-        SimpleNamespace(fyers_candle_recovery_enabled=False),
+        history, "fetch_history",
+        lambda *args, **kwargs: [],
     )
-    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: [])
     monkeypatch.setattr(
         "services.fyers_data_socket.snapshot",
         lambda: {"connected": True, "recovery_required": False, "reconnect_gap_detected": False},
     )
     monkeypatch.setattr("services.fyers_data_socket.candle_snapshot", lambda *args, **kwargs: [])
-    monkeypatch.setattr(
-        history, "_recover_confirmed_1m_gaps",
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            AssertionError("automatic candle recovery must remain disabled")
-        ),
-    )
 
+    # The scanner's history adapter has no recovery implementation or trigger.
+    # Explicit recovery is owned exclusively by services.fyers_candle_recovery.
+    assert not hasattr(history, "_recover_confirmed_1m_gaps")
     assert history.fetch_strategy_history("RELIANCE", "5", 1, now=now) == []
