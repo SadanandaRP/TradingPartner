@@ -8,6 +8,7 @@ from decimal import Decimal
 
 from services.execution_contract import build_executable_order_terms
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
+from services.trading_costs import calculate_equity_intraday_charges
 from services.paper_risk_config import (CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT,
     GLOBAL_ACTIVE_STOP_RISK_PCT)
 
@@ -32,10 +33,19 @@ def evaluate_entry_policy(
     open_positions = [p for p in positions if p.get("status") == "OPEN"]
     if len(open_positions) >= max_open_positions:
         raise ValueError("MAX_OPEN_POSITIONS_REACHED")
-    active_stop_risk = sum((
-        abs(Decimal(str(p["entry_price"])) - Decimal(str(p.get("stop_loss") or p.get("initial_stop_loss"))))
-        * Decimal(str(p["quantity"])) for p in open_positions
-    ), Decimal("0"))
+    active_stop_risk = Decimal("0")
+    for position in open_positions:
+        active_entry = Decimal(str(position["entry_price"]))
+        active_stop = Decimal(str(position.get("stop_loss") or position.get("initial_stop_loss")))
+        active_quantity = int(position["quantity"])
+        active_costs = calculate_equity_intraday_charges(
+            entry_price=active_entry, exit_price=active_stop,
+            quantity=active_quantity, side=position["side"],
+        )
+        active_stop_risk += (
+            abs(active_entry - active_stop) * Decimal(active_quantity)
+            + Decimal(str(active_costs["total_charges"]))
+        )
     committed = sum(
         (Decimal(str(p["entry_price"])) * Decimal(str(p["quantity"])) for p in open_positions),
         Decimal("0"),
@@ -55,7 +65,13 @@ def evaluate_entry_policy(
     quantity = int(sizing.get("quantity") or 0)
     if quantity < 1:
         raise ValueError(sizing.get("reason") or "PAPER_QUANTITY_ZERO")
-    candidate_stop_risk = abs(entry - stop) * Decimal(quantity)
+    candidate_stop_costs = calculate_equity_intraday_charges(
+        entry_price=entry, exit_price=stop, quantity=quantity, side=terms["side"]
+    )
+    candidate_stop_risk = (
+        abs(entry - stop) * Decimal(quantity)
+        + Decimal(str(candidate_stop_costs["total_charges"]))
+    )
     active_stop_risk_pct = (active_stop_risk + candidate_stop_risk) / account_equity * Decimal("100")
     if active_stop_risk_pct > GLOBAL_ACTIVE_STOP_RISK_PCT:
         raise ValueError("GLOBAL_ACTIVE_STOP_RISK_CAP_REACHED")
