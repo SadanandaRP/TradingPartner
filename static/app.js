@@ -993,7 +993,7 @@ if(historicalButton)historicalButton.addEventListener('click',async()=>{
 });
 let positionRefreshBusy=false;
 async function refreshPositionSnapshot(){
- if(positionRefreshBusy||document.hidden)return;
+ if(positionRefreshBusy||state.busy||document.hidden)return;
  positionRefreshBusy=true;
  try{
   const [monitor,gold]=await Promise.all([api('/api/paper/monitor',{},10000),api('/api/dashboard/gold',{},10000).catch(()=>state.gold)]);
