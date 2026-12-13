@@ -487,15 +487,20 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         try:
             vix_daily_raw=fetch_history("NSE:INDIAVIX-INDEX","D",35,budget_wait_seconds=1.5)
             vix_daily=[x for x in vix_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
-        except (MarketDataUnavailable,ValueError,TypeError) as exc:
-            return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE",
-                "detail":"India VIX intraday and daily context unavailable: "+str(exc)[:160],
-                "entry_authorized":False,"signals":[]}
-    if not vix_intraday_fresh and (not vix_daily or epoch_ist_date(vix_daily[-1]["timestamp"])!=expected_previous_session):
-        return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE",
-            "detail":"No fresh completed India VIX 5m candle or validated previous-session daily close is available.",
-            "entry_authorized":False,"signals":[]}
-    vix_value=float(vix5[-1]["close"] if vix_intraday_fresh else vix_daily[-1]["close"])
+        except (MarketDataUnavailable,ValueError,TypeError):
+            # Shared VIX unavailability restricts regime/entry authorization,
+            # but must not prevent research of otherwise clean equities.
+            vix_daily=[]
+    vix_daily_fresh = bool(
+        vix_daily and epoch_ist_date(vix_daily[-1]["timestamp"]) == expected_previous_session
+    )
+    # Use a conservative research-only assumption if both VIX sources fail.
+    # Fresh intraday VIX is still required by _research_market_regime for entries.
+    vix_value=float(
+        vix5[-1]["close"] if vix_intraday_fresh
+        else vix_daily[-1]["close"] if vix_daily_fresh
+        else 20.0
+    )
     # Quotes API tt is not last-trade time. Breadth uses fresh received LTP;
     # executable entry still requires the separate matching FYERS L2 depth.
     progress("LIVE_BREADTH", "Collecting fresh WebSocket LTP breadth observations; executable depth remains a separate entry gate.")
@@ -505,12 +510,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     try:
         index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35,budget_wait_seconds=1.5)
         index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
-    except (MarketDataUnavailable,ValueError,TypeError) as exc:
-        return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE",
-            "detail":"NIFTY daily context unavailable: "+str(exc)[:160],"entry_authorized":False,"signals":[]}
+    except (MarketDataUnavailable,ValueError,TypeError):
+        index_daily=[]
     if not index_daily or epoch_ist_date(index_daily[-1]["timestamp"])!=expected_previous_session:
-        return {"status":"BLOCKED","reason":"MARKET_CONTEXT_UNAVAILABLE",
-            "detail":"STALE_OR_MISSING_INDEX_DAILY_CANDLE","entry_authorized":False,"signals":[]}
+        # Relative-strength-dependent candidates will be skipped individually;
+        # the rest of the requested universe still proceeds through research.
+        index_daily=[]
     performance["market_context_seconds"]=round(time.monotonic()-market_context_started,3)
     daily_history_started=time.monotonic()
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;symbol_skip_reasons={}
