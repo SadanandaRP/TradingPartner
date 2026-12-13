@@ -1328,7 +1328,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
         if prior:
             rejected.append({"symbol":symbol,"reason":"ONE_ENTRY_PER_SYMBOL_PER_DAY"});continue
         try:
-            q=next((x for x in fetch_live_quotes_with_depth([symbol]) if x["symbol"]==symbol),None)
+            q=next((x for x in fetch_live_quotes_with_depth([symbol], include_depth=False) if x["symbol"]==symbol),None)
             if not q or not q.get("quote_valid") or not q.get("quote_fresh"):
                 reasons=(q or {}).get("quality_reasons",[])
                 raise ValueError("FRESH_SYMBOL_QUOTE_REQUIRED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
