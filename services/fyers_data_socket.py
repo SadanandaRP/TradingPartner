@@ -32,6 +32,8 @@ _CANDLE_BUILD_STATE = {
     "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
     "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
     "initial_pass_started_at": None, "initial_pass_completed_at": None,
+    "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
+    "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
 }
 # Serialize start/stop transitions; the data lock remains dedicated to snapshots.
 _lifecycle_lock = threading.RLock()
@@ -317,6 +319,8 @@ def _finalize_due_candles():
         _CANDLE_BUILD_STATE["timeframe_symbols_checked"] = {
             "1m": 0, "5m": 0, "15m": 0,
         }
+        _CANDLE_BUILD_STATE["timeframe_failures"] = {"1m": 0, "5m": 0, "15m": 0}
+        _CANDLE_BUILD_STATE["last_pass_failed_symbols"] = {"1m": [], "5m": [], "15m": []}
         if initial_pass and _CANDLE_BUILD_STATE.get("initial_pass_started_at") is None:
             _CANDLE_BUILD_STATE["initial_pass_started_at"] = now_epoch
 
@@ -356,6 +360,9 @@ def _finalize_due_candles():
             try:
                 _rebuild_5m_candles_unlocked(symbol)
             except Exception:
+                with _LOCK:
+                    _CANDLE_BUILD_STATE["timeframe_failures"]["5m"] += 1
+                    _CANDLE_BUILD_STATE["last_pass_failed_symbols"]["5m"].append(symbol)
                 _logger.exception("5m candle construction failed for %s.", symbol)
             with _LOCK:
                 _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] = index
@@ -373,6 +380,9 @@ def _finalize_due_candles():
             try:
                 _rebuild_15m_candles_unlocked(symbol)
             except Exception:
+                with _LOCK:
+                    _CANDLE_BUILD_STATE["timeframe_failures"]["15m"] += 1
+                    _CANDLE_BUILD_STATE["last_pass_failed_symbols"]["15m"].append(symbol)
                 _logger.exception("15m candle construction failed for %s.", symbol)
             with _LOCK:
                 _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["15m"] = index
@@ -382,7 +392,11 @@ def _finalize_due_candles():
         completed_at = time.time()
         _CANDLE_BUILD_STATE.update(
             active_symbol=None,
-            stage="INITIAL_PASS_COMPLETE" if initial_pass else "IDLE",
+            stage=(
+                "INITIAL_PASS_COMPLETE_WITH_ERRORS"
+                if initial_pass and any(_CANDLE_BUILD_STATE["timeframe_failures"].values())
+                else "INITIAL_PASS_COMPLETE" if initial_pass else "IDLE"
+            ),
             initial_pass_symbols_checked=len(symbols),
             initial_pass_complete=True,
             completed_at=completed_at,
@@ -2284,6 +2298,8 @@ def _reset_active_candle_state_locked():
             started_at=None, completed_at=None,
             initial_pass_complete=False, initial_pass_symbols_checked=0,
             timeframe_symbols_checked={"1m": 0, "5m": 0, "15m": 0},
+            timeframe_failures={"1m": 0, "5m": 0, "15m": 0},
+            last_pass_failed_symbols={"1m": [], "5m": [], "15m": []},
             initial_pass_started_at=None, initial_pass_completed_at=None,
         )
         # Only a fresh feed generation with a cleared candle cache may clear
