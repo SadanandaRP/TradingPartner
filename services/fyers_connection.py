@@ -92,7 +92,7 @@ def _settings() -> tuple[str, str, str]:
 
 
 @router.get("/status")
-def fyers_status():
+def fyers_status(*, include_diagnostics: bool = True):
     """Expose safe diagnostics without mutating or stopping the live socket."""
     app_id = os.getenv("FYERS_APP_ID", "").strip()
     app_secret = os.getenv("FYERS_APP_SECRET", "").strip()
@@ -120,7 +120,7 @@ def fyers_status():
             state = "ERROR"
         else:
             state = "NOT_CONNECTED"
-        return {
+        result = {
             "connected": connected,
             "connection_state": state,
             "provider": "FYERS",
@@ -138,10 +138,14 @@ def fyers_status():
                 else "Add FYERS_APP_ID and FYERS_APP_SECRET to local .env" if not credentials_configured
                 else "Install requirements.txt in the active virtual environment"
             ) if not connected else "FYERS read-only market data connected",
-            "data_socket": __import__("services.fyers_data_socket", fromlist=["snapshot"]).snapshot(),
-            "rest_budget": __import__("services.market_data", fromlist=["fyers_rest_budget_snapshot"]).fyers_rest_budget_snapshot(),
-            "rest_usage": __import__("services.fyers_rest_telemetry", fromlist=["snapshot"]).snapshot(),
         }
+        if include_diagnostics:
+            result.update({
+                "data_socket": __import__("services.fyers_data_socket", fromlist=["snapshot"]).snapshot(),
+                "rest_budget": __import__("services.market_data", fromlist=["fyers_rest_budget_snapshot"]).fyers_rest_budget_snapshot(),
+                "rest_usage": __import__("services.fyers_rest_telemetry", fromlist=["snapshot"]).snapshot(),
+            })
+        return result
 
 
 @router.get("/data-socket/status")
