@@ -2517,8 +2517,19 @@ def _start_fyers_data_socket():
             except Exception as exc:
                 if not _stopping.is_set():
                     with _LOCK:
-                        _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
+                        _state.update(status="ERROR", connected=False,
+                                      recovery_required=True, reconnect_gap_detected=True,
+                                      last_error=type(exc).__name__)
                     _logger.error("FYERS Data Socket connection failed (%s).", type(exc).__name__)
+            else:
+                # Some SDK/network failure paths can return without delivering
+                # on_close. Never leave a dead connect worker advertised as live.
+                if not _stopping.is_set():
+                    with _LOCK:
+                        if _socket is socket and _state.get("connected"):
+                            _state.update(status="DISCONNECTED", connected=False,
+                                          recovery_required=True, reconnect_gap_detected=True,
+                                          last_error="FYERS_SOCKET_WORKER_EXITED")
         worker = threading.Thread(target=run, name="TradingPartnerFyersDataSocket", daemon=True)
         _recovery_cancel.clear()
         _stopping.clear()
