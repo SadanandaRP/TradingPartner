@@ -6,6 +6,7 @@ written to disk, returned to the browser, or included in logs.
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 import secrets
 import threading
 import time
@@ -19,6 +20,14 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import RedirectResponse
 
 router = APIRouter()
+
+# REST is isolated from the FYERS WebSocket SDK thread. Each bounded REST
+# worker owns its own synchronous FyersModel client instance.
+_REST_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="TradingPartnerFyersREST")
+_REST_IN_FLIGHT = threading.BoundedSemaphore(4)
+_REST_THREAD_LOCAL = threading.local()
+_REST_CALL_TIMEOUT_SECONDS = 25.0
+_REST_METHODS = frozenset({"history", "quotes", "depth"})
 _lock = threading.RLock()
 _pending_state: str | None = None
 _pending_at: float = 0.0
@@ -282,9 +291,6 @@ def fyers_callback(
 def fyers_quotes(
     symbols: str = Query(default="NSE:RELIANCE-EQ", min_length=1, max_length=1500)
 ):
-    client = get_fyers_client()
-    if client is None:
-        raise HTTPException(status_code=503, detail="FYERS is not connected. Open /api/fyers/login first.")
     requested = [item.strip() for item in symbols.split(",") if item.strip()]
     if not requested or len(requested) > 25 or any(
         not item.startswith("NSE:") or len(item) > 40 for item in requested
@@ -294,7 +300,7 @@ def fyers_quotes(
         from services.market_data import assert_fyers_rest_available, record_fyers_rate_limit, _wait_for_depth_rate_slot
         assert_fyers_rest_available()
         _wait_for_depth_rate_slot()
-        result = client.quotes({"symbols": ",".join(requested)})
+        result = run_fyers_rest_call("quotes", {"symbols": ",".join(requested)})
         if not isinstance(result, dict) or result.get("s") != "ok":
             record_fyers_rate_limit(result)
             raise RuntimeError("FYERS quotes API returned an unsuccessful response")
@@ -312,10 +318,65 @@ def fyers_quotes(
 
 
 def get_fyers_client():
-    """Return the in-memory authenticated FYERS client only while its token is valid."""
+    """Return the OAuth verification client (not used for market-data REST calls)."""
     _expire_token_if_needed()
     with _lock:
         return _fyers_client
+
+
+def _rest_worker_client():
+    """Create/reuse a REST-only SDK client inside its owning worker thread.
+
+    This path intentionally does not call _expire_token_if_needed(), because a
+    REST request must never stop or restart the independent WebSocket lifecycle.
+    """
+    with _lock:
+        token = _access_token
+        expiry = _token_expiry_monotonic
+        app_id = os.getenv("FYERS_APP_ID", "").strip()
+    if not token or not app_id or (expiry is not None and time.monotonic() >= expiry):
+        raise RuntimeError("FYERS REST authentication is unavailable or expired.")
+    cached_token = getattr(_REST_THREAD_LOCAL, "token", None)
+    client = getattr(_REST_THREAD_LOCAL, "client", None)
+    if client is None or cached_token != token:
+        from fyers_apiv3 import fyersModel
+        client = fyersModel.FyersModel(client_id=app_id, token=token, is_async=False, log_path="")
+        _REST_THREAD_LOCAL.token = token
+        _REST_THREAD_LOCAL.client = client
+    return client
+
+
+def _invoke_fyers_rest(method, args, kwargs):
+    client = _rest_worker_client()
+    return getattr(client, method)(*args, **kwargs)
+
+
+def run_fyers_rest_call(method: str, *args, timeout: float | None = None, **kwargs):
+    """Dispatch a read-only FYERS REST request through a bounded REST-only pool.
+
+    At most two SDK requests execute concurrently and at most four are in flight.
+    Timeouts and worker saturation fail the REST caller; neither touches the
+    WebSocket object, its callbacks, its locks, nor its reconnect lifecycle.
+    """
+    if method not in _REST_METHODS:
+        raise ValueError("Unsupported FYERS REST method.")
+    wait_seconds = max(0.0, min(1.0, float(timeout or _REST_CALL_TIMEOUT_SECONDS) / 10.0))
+    if not _REST_IN_FLIGHT.acquire(timeout=wait_seconds):
+        raise TimeoutError("FYERS REST worker capacity is temporarily exhausted.")
+    try:
+        future = _REST_EXECUTOR.submit(_invoke_fyers_rest, method, args, kwargs)
+    except Exception:
+        _REST_IN_FLIGHT.release()
+        raise
+    # Release capacity only when the underlying SDK call really exits. A caller
+    # timeout cannot create an unbounded backlog of abandoned REST operations.
+    future.add_done_callback(lambda _future: _REST_IN_FLIGHT.release())
+    call_timeout = _REST_CALL_TIMEOUT_SECONDS if timeout is None else max(0.1, float(timeout))
+    try:
+        return future.result(timeout=call_timeout)
+    except FutureTimeoutError as exc:
+        raise TimeoutError(f"FYERS REST {method} request timed out.") from exc
+
 
  
 def get_fyers_socket_access_token() -> str | None:

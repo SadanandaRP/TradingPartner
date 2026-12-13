@@ -5,7 +5,7 @@ from decimal import Decimal,InvalidOperation
 from zoneinfo import ZoneInfo
 import threading,time,json,re
 from pathlib import Path
-from services.fyers_connection import get_fyers_client
+from services.fyers_connection import run_fyers_rest_call
 from services.market_data import (MarketDataUnavailable, canonical_symbol,
     assert_fyers_rest_available, record_fyers_rate_limit, _wait_for_depth_rate_slot)
 from core.time_utils import normalize_epoch_seconds,epoch_ist_date
@@ -154,8 +154,6 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 record_cache_hit("history")
                 _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE", requested_days=days)
                 return cached
-        client=get_fyers_client()
-        if client is None:raise MarketDataUnavailable("FYERS disconnected; historical candles unavailable.")
         payload={"symbol":key[0],"resolution":resolution,"date_format":"1",
           "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
         assert_fyers_rest_available()
@@ -165,7 +163,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         _wait_for_depth_rate_slot(max_wait_seconds=wait_seconds)
         from services.fyers_rest_telemetry import record_request, record_outcome
         request_event_id = record_request("history")
-        try:response=client.history(payload)
+        try:response=run_fyers_rest_call("history",payload)
         except Exception as exc:
             record_outcome(request_event_id, "RATE_LIMITED" if any(x in str(exc).lower() for x in ("429", "-360", "rate limit", "too many")) else "ERROR")
             record_fyers_rate_limit({"message": str(exc)})

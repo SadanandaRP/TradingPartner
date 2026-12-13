@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Iterable
 
-from services.fyers_connection import get_fyers_client
+from services.fyers_connection import run_fyers_rest_call
 from core.time_utils import require_aware
 from core.config import resolve_stock_universe_size, settings
 
@@ -390,9 +390,6 @@ def validate_executable_exit_quote(snapshot: dict, *, symbol: str, side: str,
 
 
 def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
-    client = get_fyers_client()
-    if client is None:
-        raise MarketDataUnavailable("FYERS is disconnected. Connect FYERS to load market data.")
     requested = list(dict.fromkeys(canonical_symbol(s) for s in (symbols or WATCHLIST.keys())))
     if not requested:
         return []
@@ -406,7 +403,7 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     try:
         from services.fyers_rest_telemetry import record_request, record_outcome
         request_event_id = record_request("quotes")
-        response = client.quotes({"symbols": ",".join(requested)})
+        response = run_fyers_rest_call("quotes", {"symbols": ",".join(requested)})
     except Exception as exc:
         try:
             from services.fyers_rest_telemetry import record_outcome
@@ -513,9 +510,6 @@ def _fetch_live_depth_uncached(symbol: str) -> dict:
     Validation failures are recorded as failed responses; no synthetic fallback
     or quote substitution is permitted.
     """
-    client = get_fyers_client()
-    if client is None:
-        raise MarketDataUnavailable("FYERS is disconnected; market depth is unavailable.")
     requested = canonical_symbol(symbol)
     assert_fyers_rest_available()
     _wait_for_depth_rate_slot()
@@ -523,7 +517,7 @@ def _fetch_live_depth_uncached(symbol: str) -> dict:
     from services.fyers_rest_telemetry import record_request, record_outcome
     request_id = record_request("depth")
     try:
-        response = client.depth(data={"symbol": requested, "ohlcv_flag": "1"})
+        response = run_fyers_rest_call("depth", data={"symbol": requested, "ohlcv_flag": "1"})
         received_at = datetime.now(timezone.utc).timestamp()
         if not isinstance(response, dict):
             raise MarketDataUnavailable("FYERS depth response was not a JSON object.")
