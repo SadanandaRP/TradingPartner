@@ -646,8 +646,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         len(index_completed) >= 21
         and epoch_ist_date(index_completed[-1]["timestamp"]) == expected_previous_session
     )
-    if not index_daily_context_ready:
-        execution_blockers.append("NIFTY_DAILY_RELATIVE_STRENGTH_CONTEXT_UNAVAILABLE")
     # Cheap daily-only gates run before any per-symbol 5m history request. This
     # preserves every strategy gate while avoiding expensive history work for
     # symbols that cannot enter the candidate pool.
