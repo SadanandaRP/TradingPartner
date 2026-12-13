@@ -8,7 +8,8 @@ from decimal import Decimal
 
 from services.execution_contract import build_executable_order_terms
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
-from services.paper_risk_config import (CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT,\n    MAX_STOP_DISTANCE_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT)
+from services.paper_risk_config import (CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT,
+    MAX_STOP_DISTANCE_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT)
 
 
 def evaluate_entry_policy(
@@ -74,5 +75,7 @@ def evaluate_entry_policy(
         "risk": {"approved": True, "risk_per_trade_pct": str(risk_pct),
                  "max_open_positions": max_open_positions},
         "available_cash": str(available_cash), "committed_notional": str(committed),
-        "position_snapshot_count": len(positions),\n        "active_stop_risk_rupees": str(active_stop_risk + candidate_stop_risk),\n        "active_stop_risk_pct": str(active_stop_risk_pct),
+        "position_snapshot_count": len(positions),
+        "active_stop_risk_rupees": str(active_stop_risk + candidate_stop_risk),
+        "active_stop_risk_pct": str(active_stop_risk_pct),
     }
