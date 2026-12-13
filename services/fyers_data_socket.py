@@ -1744,6 +1744,20 @@ def _oldest_pending_queue_age_ms():
     return round(max(0.0, (time.perf_counter() - oldest) * 1000.0), 3) if oldest is not None else 0.0
 
 
+
+def connection_snapshot():
+    """Return transport readiness without copying candle/history caches."""
+    with _LOCK:
+        return {
+            "connected": bool(_state.get("connected")),
+            "status": _state.get("status"),
+            "recovery_required": bool(_state.get("recovery_required")),
+            "reconnect_gap_detected": bool(_state.get("reconnect_gap_detected")),
+            "local_queue_data_gap": bool(_state.get("local_queue_data_gap")),
+            "feed_generation": int(_state.get("feed_generation") or 0),
+            "last_error": _state.get("last_error"),
+        }
+
 def snapshot():
     # Copy mutable state quickly; expensive diagnostics and candle classification
     # run after releasing the lock used by live tick ingestion.
