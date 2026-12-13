@@ -2292,62 +2292,66 @@ def _start_fyers_data_socket():
     try:
         from fyers_apiv3.FyersWebsocket import data_ws
 
+        def _post_connect_setup():
+            """Perform reset, subscription and state reconciliation off the SDK callback."""
+            try:
+                # Discard pre-outage candle state before new subscriptions begin.
+                _begin_reconnect_generation_if_needed()
+                with _LOCK:
+                    if _stopping.is_set():
+                        return
+                    connected_at = time.time()
+                    disconnected_at = _socket_diagnostics.get("last_disconnect_at")
+                    if disconnected_at is not None:
+                        _socket_diagnostics["last_reconnect_duration_seconds"] = round(
+                            max(0.0, connected_at - disconnected_at), 3
+                        )
+                    _socket_diagnostics["last_connect_at"] = connected_at
+                    _socket_diagnostics["last_disconnect_at"] = None
+                    _quotes.clear()
+                    _depth_quotes.clear()
+                    _last_day_volume.clear()
+                    _last_volume_date.clear()
+                    _last_volume_timestamp.clear()
+                    _last_trade_timestamp.clear()
+                    _last_observation_timestamp.clear()
+                    _socket_diagnostics["subscription_requests"] = {}
+                    _socket_diagnostics["symbol_subscriptions"] = {}
+                    _socket_diagnostics["symbol_callbacks"] = {}
+                    with _CALLBACK_DIAGNOSTICS_LOCK:
+                        _CALLBACK_DIAGNOSTICS.update(
+                            raw_messages_received=0, callback_errors=0,
+                            callback_duration_ms_last=None, callback_duration_ms_max=0.0,
+                            symbol_callbacks={},
+                        )
+                    _state.update(status="BOOTSTRAPPING", connected=True,
+                                  recovery_required=True, last_error=None)
+                _subscribe_feed_symbols(socket, _SYMBOLS, "SymbolUpdate")
+                _subscribe_feed_symbols(socket, tuple(WATCHLIST.values()), "DepthUpdate")
+                _recover_history_after_connect()
+            except Exception as exc:
+                with _LOCK:
+                    _state.update(
+                        status="DEGRADED", connected=True,
+                        recovery_required=True,
+                        last_error="POST_CONNECT_SETUP_" + type(exc).__name__,
+                    )
+                _logger.exception("FYERS post-connect setup failed.")
+
         def on_connect():
             if _stopping.is_set():
-                # A connect callback can race with shutdown. Re-issue close
-                # after the SDK reports the connection is actually established.
                 threading.Thread(
                     target=socket.close_connection,
                     name="TradingPartnerFyersLateSocketCloser",
                     daemon=True,
                 ).start()
                 return
-            # The SDK's automatic reconnect re-enters on_connect without
-            # calling _start_fyers_data_socket. Start a clean candle generation
-            # before accepting any post-outage messages, otherwise the gap latch
-            # can never clear and stale pre-outage bars remain in the strategy cache.
-            _begin_reconnect_generation_if_needed()
-            with _LOCK:
-                if _stopping.is_set():
-                    return
-                connected_at = time.time()
-                disconnected_at = _socket_diagnostics.get("last_disconnect_at")
-                if disconnected_at is not None:
-                    _socket_diagnostics["last_reconnect_duration_seconds"] = round(
-                        max(0.0, connected_at - disconnected_at), 3
-                    )
-                _socket_diagnostics["last_connect_at"] = connected_at
-                _socket_diagnostics["last_disconnect_at"] = None
-                # A new transport generation starts with empty live snapshots;
-                # only callbacks received on this connection may repopulate L1/L2.
-                _quotes.clear()
-                _depth_quotes.clear()
-                _last_day_volume.clear()
-                _last_volume_date.clear()
-                _last_volume_timestamp.clear()
-                _last_trade_timestamp.clear()
-                _last_observation_timestamp.clear()
-                _socket_diagnostics["subscription_requests"] = {}
-                _socket_diagnostics["symbol_subscriptions"] = {}
-                _socket_diagnostics["symbol_callbacks"] = {}
-                with _CALLBACK_DIAGNOSTICS_LOCK:
-                    _CALLBACK_DIAGNOSTICS.update(
-                        raw_messages_received=0, callback_errors=0,
-                        callback_duration_ms_last=None, callback_duration_ms_max=0.0,
-                        symbol_callbacks={},
-                    )
-                _state.update(status="BOOTSTRAPPING", connected=True, recovery_required=True,
-                              last_error=None)
-            _subscribe_feed_symbols(socket, _SYMBOLS, "SymbolUpdate")
-            # Subscribe to the official five-level depth stream on the same
-            # authenticated socket. Depth subscriptions cover equities only.
-            _subscribe_feed_symbols(socket, tuple(WATCHLIST.values()), "DepthUpdate")
-            # Keep the SDK callback short. State-only baseline reconciliation
-            # runs on a daemon helper; it never downloads history or builds candles.
+            # Keep the SDK callback short. Reset, subscribe and reconcile in a
+            # separate worker so none of those operations hold up socket reads.
             socket.keep_running()
             threading.Thread(
-                target=_recover_history_after_connect,
-                name="TradingPartnerFyersPostConnectStateCheck",
+                target=_post_connect_setup,
+                name="TradingPartnerFyersPostConnectSetup",
                 daemon=True,
             ).start()
 
