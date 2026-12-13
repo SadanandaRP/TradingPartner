@@ -6,7 +6,7 @@ import sqlite3
 from core.database import connect
 from core.time_utils import require_aware,parse_utc_datetime
 from services.paper_performance import paper_performance
-from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MAX_STOP_DISTANCE_PCT, MINIMUM_REWARD_RISK)
+from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MINIMUM_REWARD_RISK)
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.candidate_economics import round_trip_net_reward_risk
@@ -165,8 +165,8 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
     if active_risk_issues:reasons.append("OPEN_POSITION_RISK_DATA_MISSING")
     if total_active_risk>global_active_risk_cap:reasons.append("GLOBAL_ACTIVE_STOP_RISK_LIMIT")
     if risk_pct>RISK_PER_TRADE_PCT:reasons.append("PHASE_1_RISK_PER_TRADE")
-    stop_pct=(abs(e-sl)/e*100) if e>0 else Decimal("999")
-    if stop_pct>MAX_STOP_DISTANCE_PCT:reasons.append("PHASE_1_STOP_DISTANCE")
+    # No fixed percentage stop-distance ceiling: position sizing, per-trade
+    # rupee risk, combined active stop-risk and net reward/risk govern eligibility.
     rr=Decimal("0")
     if side is not None and side not in {"LONG","SHORT"}:reasons.append("INVALID_SIDE")
     if target_price is None:reasons.append("TARGET_REQUIRED")
