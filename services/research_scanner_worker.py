@@ -206,7 +206,7 @@ def _run_scan():
     execution = run_paper_strategy(",".join(WATCHLIST.keys()))
     result = execution.get("scan") or {}
     try:
-        from services.fyers_data_socket import connection_snapshot as socket_snapshot
+        from services.fyers_data_socket import snapshot as socket_snapshot
         feed_snapshot = socket_snapshot()
     except Exception:
         feed_snapshot = {}
