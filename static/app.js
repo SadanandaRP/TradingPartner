@@ -9,9 +9,7 @@ const pages={
  positions:['Positions',''],
  analytics:['Quant analytics',''],
  system:['System health',''],
- premarket:['Pre-market',''],
- missedaudit:['Missed trade audit',''],
- historical:['Historical validation',''],
+
  datafeed:['Data feed quality',''],
  audit:['Audit journal','']
 };
@@ -35,7 +33,7 @@ async function api(path,options={},timeout=20000){
  return data;
  }catch(e){if(e.name==='AbortError')throw new Error('Request timed out');throw e}finally{clearTimeout(timer)}
 }
-function navigate(page){if(!pages[page])return;state.page=page;document.body.classList.toggle('overview-active',page==='overview');document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='missedaudit')setTimeout(refreshMissedAudit,0);if(page==='historical')setTimeout(refreshHistorical,0);if(page==='datafeed')setTimeout(refreshDataFeedQuality,0);if(page==='markets'){setTimeout(startMarketStream,0);}else{stopMarketStream();}}
+function navigate(page){if(!pages[page])return;state.page=page;document.body.classList.toggle('overview-active',page==='overview');document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='datafeed')setTimeout(refreshDataFeedQuality,0);if(page==='markets'){setTimeout(startMarketStream,0);}else{stopMarketStream();}}
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
 function updateLocalClock(){const now=new Date();const timeText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(now);const dateText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'2-digit',month:'short',year:'numeric'}).format(now);set('local-clock-time',timeText+' IST');set('local-clock-date',dateText+' · INDIA');}
@@ -111,14 +109,14 @@ function renderOverviewCommandCenter(){
  set('overview-rest-period',rest.note||'Daily persisted totals · retries included · WebSocket excluded');
  const feedStatus=String(first(feed,['scanner_startup_status','scanner_feed_status','live_feed_status','status'],'UNKNOWN')).toUpperCase();
  const scannerStatus=String(first(s,['last_status','status'],'UNKNOWN')).toUpperCase();
- const scannerReady=String(first(feed,['scanner_startup_status'],'UNKNOWN')).toUpperCase()==='READY';
+ const scannerReady=['READY','ACTIVE'].includes(scannerStatus)||/SCANNING|RUNNING|COMPLETE|RESEARCH_ONLY|OBSERVE_ONLY|PAPER_ENTRIES_BLOCKED/.test(scannerStatus);
  const appGood=['HEALTHY','OK','READY','UP'].includes(healthStatus);
  const fyersLabel=fyersConnected?'CONNECTED':'NOT CONNECTED';
  const feedLabel=/WAITING|NOT_STARTED/.test(feedStatus)?'PENDING':feedStatus.replaceAll('_',' ');
  const session=d.market_session||{};
  const sessionRaw=String(first(session,['status','session','state'],'UNKNOWN')).toUpperCase();
  const marketClosed=/CLOSED|POST_SESSION/.test(sessionRaw);
- const scannerLabel=scannerReady?'READY':marketClosed?'PAUSED':scannerStatus.replaceAll('_',' ');
+ const scannerLabel=marketClosed?'PAUSED':/SCANNING|RUNNING/.test(scannerStatus)?'RUNNING':scannerReady?'ACTIVE':scannerStatus.replaceAll('_',' ');
  const setStatus=(id,value,tone)=>{const el=$(id);if(!el)return;el.textContent=value;el.dataset.state=tone||'unknown';};
  setStatus('overview-app-status',healthStatus,appGood?'good':'bad');
  set('overview-app-detail','Local service');
@@ -128,7 +126,7 @@ function renderOverviewCommandCenter(){
  setStatus('overview-feed-status',feedLabel,feedGood?'good':feedStatus.includes('WAITING')?'warn':'bad');
  const freshCount=Number(feed.fresh_check_quotes??feed.fresh_quote_symbols??0);const expectedCount=Number(feed.fresh_check_expected_symbols??feed.symbols_expected??0);const checkState=String(feed.fresh_check_status||'').toUpperCase();set('overview-feed-detail',!checkState||/NOT_STARTED|WAITING/.test(checkState)?'Fresh check pending':freshCount+' / '+(expectedCount||'—')+' fresh');
  setStatus('overview-scanner-status',scannerLabel,scannerReady?'good':/SCANNING|RUNNING/.test(scannerStatus)?'warn':'bad');
- set('overview-scanner-detail',marketClosed?'Paused · market closed':scannerReady?'Ready to scan':'Awaiting readiness');
+ set('overview-scanner-detail',marketClosed?'Market closed':scannerReady?'Per-symbol clean-data scanning':'Scanner status unavailable');
  const sessionShort=/CLOSED|POST_SESSION/.test(sessionRaw)?'CLOSED':/PRE/.test(sessionRaw)?'PRE-MARKET':/OPEN|REGULAR/.test(sessionRaw)?'OPEN':sessionRaw.replaceAll('_',' ');set('overview-session-value',sessionShort);
  set('overview-session-detail',sessionShort==='CLOSED'?'Market closed':sessionShort==='OPEN'?'Market open':sessionShort);
  const quotes=Array.isArray(state.quotes)?state.quotes:[];
@@ -177,7 +175,7 @@ function renderOverviewCommandCenter(){
  const signals=Array.isArray(s.last_signals)?s.last_signals:[];
  set('overview-scan-signals',signals.filter(x=>String(x.status||'').toUpperCase()==='SIGNAL').length);
  set('overview-scan-next',time(s.next_scan_at));
- set('overview-scan-blocker',marketClosed?'Paused · market closed':scannerReady?'No blocker':'Awaiting readiness');
+ set('overview-scan-blocker',marketClosed?'Market closed':(s?.last_scan_error_detail||s?.last_reason||'Available clean symbols are scanned; unavailable symbols are skipped.'));
  set('overview-safety-mode',first(d,['mode'],'UNKNOWN'));
  set('overview-safety-paper',String(d.mode||'').includes('PAPER')?'ENABLED':'NOT CONFIRMED');
  set('overview-safety-live',d.live_orders_enabled===false&&f.live_orders_enabled===false?'DISABLED':'NOT CONFIRMED');
@@ -189,13 +187,12 @@ function renderOverviewCommandCenter(){
 function renderQuotes(rows){
  const list=Array.isArray(rows)?rows:[];
  const now=Date.now();
- // A depth snapshot is only fresh for the same 15-second window used by
- // backend entry validation. Age it out in the UI even between REST checks.
+ // Age optional depth for display only; L2 freshness is not a global entry gate.
  list.forEach(q=>{
   if(q?.depth_valid===true&&q.depth_checked_at){
    const checkedAt=Date.parse(q.depth_checked_at);
    if(!Number.isFinite(checkedAt)||now-checkedAt>15000){
-    q.depth_fresh=false;q.depth_status='STALE';q.entry_eligible=false;
+    q.depth_fresh=false;q.depth_status='STALE';
    }
   }
  });
@@ -223,11 +220,11 @@ function renderQuotes(rows){
  };
  const depthReason=q=>{
   const status=String(q?.depth_status||'').toUpperCase();
-  if(status==='NOT_CHECKED'&&q?.socket_live&&num(q.socket_bid)>0&&num(q.socket_ask)>0)return 'Live FYERS Level-1 best bid/ask from the WebSocket. Full five-level L2 depth is still pending; this quote cannot authorize an entry.';
+  if(status==='NOT_CHECKED'&&q?.socket_live&&num(q.socket_bid)>0&&num(q.socket_ask)>0)return 'Live FYERS Level-1 best bid/ask from the WebSocket. Optional five-level L2 depth has not been checked yet.';
   if(status==='NOT_CHECKED')return 'Waiting for the rotating FYERS five-level depth check. The scheduler checks one symbol about every 7 seconds while this page is open.';
-  if(status==='STALE'&&q?.depth_valid===true&&q?.socket_live)return 'FYERS Level-1 bid/ask is live; last five-level L2 snapshot: '+depthAge(q?.depth_checked_at)+'. Stale depth cannot authorize an entry.';
-  if(status==='STALE')return 'Last genuine FYERS depth snapshot: '+depthAge(q?.depth_checked_at)+'. Shown for reference only; stale depth cannot authorize an entry.';
-  return q?.depth_error||((q?.quality_reasons||[]).concat(q?.entry_rejection_reasons||[]).join(', '))||'Depth is not validated; this row cannot authorize an entry.';
+  if(status==='STALE'&&q?.depth_valid===true&&q?.socket_live)return 'FYERS Level-1 bid/ask is live; optional five-level L2 snapshot: '+depthAge(q?.depth_checked_at)+'.';
+  if(status==='STALE')return 'Last genuine optional FYERS depth snapshot: '+depthAge(q?.depth_checked_at)+'. Shown for reference only.';
+  return q?.depth_error||((q?.quality_reasons||[]).concat(q?.entry_rejection_reasons||[]).join(', '))||'Optional depth is unavailable; quote and symbol eligibility are evaluated independently.';
  };
  const row=q=>{
   const symbol=first(q,['symbol','display_symbol','name'],'—');
@@ -248,8 +245,8 @@ function renderQuotes(rows){
  const pending=list.filter(q=>String(q.depth_status||'').toUpperCase()==='NOT_CHECKED').length;
  const unavailable=list.filter(q=>String(q.depth_status||'').toUpperCase()==='UNAVAILABLE').length;
  const stale=list.filter(q=>String(q.depth_status||'').toUpperCase()==='STALE'||(q.depth_valid===true&&q.depth_fresh!==true)).length;
- // Dashboard depth validation is informational only; entry authorization remains in the backend gates.
- const eligible=0;
+ // L2 is optional diagnostics; never represent it as entry readiness.
+ const eligible=null;
  const invalid=Math.max(0,total-ltp);
  set('quote-quality',ltp+'/'+(total||'—')+' LTP snapshots');
  set('market-data-quality','LTP '+ltp+'/'+(total||'—')+' · L2 valid '+l2+' · pending '+pending+' · unavailable '+unavailable+' · stale '+stale+' · entry-ready '+eligible+(invalid?' · LTP missing '+invalid:''));
@@ -389,8 +386,11 @@ function renderSystem(h,f,s){
  set('fyers-state',first(f,['connection_state'],'UNKNOWN'));
  const fyersRows=[['Provider',first(f,['provider'],'FYERS')],['Data access',first(f,['data_access'],'READ ONLY')],['Credentials configured',f?.credentials_configured?'Yes':'No'],['SDK installed',f?.sdk_installed?'Yes':'No'],['Token expiry',time(f?.token_expires_at)],['Live orders',f?.live_orders_enabled?'Enabled':'Disabled']];
  $('fyers-details').innerHTML=fyersRows.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');
- const items=[['Research scanner',workerScanner.status,workerScanner.worker_alive],['Paper guardian',guardian.status,guardian.worker_alive],['FYERS socket',workers.fyers_read_only_socket?.status,workers.fyers_read_only_socket?.connected]];
- $('worker-details').innerHTML=items.map(([name,status,alive])=>'<div class="health-item"><span>'+name+'</span><span class="health-state '+(alive||status==='HEALTHY'?'':statusClass(status))+'"><i></i>'+esc(status||'UNKNOWN')+'</span></div>').join('');
+ const socket=workers.fyers_read_only_socket||{},restWorker=workers.fyers_rest_executor||workers.fyers_rest_worker||{};
+ const items=[['Research scanner',workerScanner.status,workerScanner.worker_alive],['Paper guardian',guardian.status,guardian.worker_alive],['FYERS WebSocket',socket.status,socket.connected],['REST executor',restWorker.status,restWorker.worker_alive]];
+ const workerHost=$('worker-details');if(workerHost)workerHost.innerHTML=items.map(([name,status,alive])=>'<div class="health-item"><span>'+name+'</span><span class="health-state '+(alive||status==='HEALTHY'?'':statusClass(status))+'"><i></i>'+esc(status||'NOT REPORTED')+'</span></div>').join('');
+ const rest=state.dataFeedQuality?.fyers_rest_usage||{};
+ set('system-rest-date','IST · '+String(rest.date_ist||'TODAY'));set('system-rest-total',rest.storage_status==='UNAVAILABLE'?'UNAVAILABLE':String(rest.rest_requests??'—'));set('system-rest-history',String(rest.history_requests??'—'));set('system-rest-quotes',String(rest.quotes_requests??'—'));set('system-rest-depth',String(rest.depth_requests??'—'));set('system-rest-note',rest.note||'Persisted daily REST totals · retries included · WebSocket traffic excluded. REST activity is isolated from socket reception.');
  const dot=$('sidebar-dot');dot.className='status-dot '+(f?.connected?'':'warn');set('sidebar-connection',f?.connected?'FYERS CONNECTED':'FYERS NOT CONNECTED');set('sidebar-connection-sub',f?.connected?'READ-ONLY FEED ACTIVE':first(f,['next_action'],'Connect to receive market data'));
 }
 function renderScanValidation(v){
@@ -994,47 +994,49 @@ if(historicalButton)historicalButton.addEventListener('click',async()=>{
  catch(error){toast('Unable to start historical validation: '+error.message);}
  finally{historicalButton.disabled=false;}
 });
+let positionRefreshBusy=false;
+async function refreshPositionSnapshot(){
+ if(positionRefreshBusy||document.hidden)return;
+ positionRefreshBusy=true;
+ try{
+  const [monitor,gold]=await Promise.all([api('/api/paper/monitor',{},10000),api('/api/dashboard/gold',{},10000).catch(()=>state.gold)]);
+  if(gold)state.gold=gold;
+  renderMonitor(monitor,state.gold);
+  renderOverviewCommandCenter();
+ }catch(error){/* The primary refresh reports service-level failures. */}
+ finally{positionRefreshBusy=false;}
+}
 async function refreshAll(){
  if(state.busy)return;
  state.busy=true;
-
  try{
   const tasks=await Promise.allSettled([
    api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
-   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),api('/api/strategy/scan/research/status'),api('/api/premarket/status'),api('/api/strategy/historical-validation/status'),api('/api/data-feed/quality'),api('/api/analytics/excursions')
+   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),
+   api('/api/strategy/scan/research/status'),api('/api/data-feed/quality'),api('/api/analytics/excursions')
   ]);
   const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
   const successCount=tasks.filter(t=>t.status==='fulfilled').length;
-  // Resolve the shared account snapshot before rendering dependent overview metrics.
   if(val(1))state.gold=val(1);
   if(val(0))renderDashboard(val(0));else showError('Dashboard');
   if(val(2))renderMonitor(val(2),state.gold);
   if(val(3))renderAnalytics(val(3));
   if(val(5))state.fyers=val(5);
+  if(val(7))state.dataFeedQuality=val(7);
   if(val(4)||val(5)||val(6))renderSystem(val(4),val(5),val(6));
   if(state.gold||val(0))renderAudit(state.gold,val(0));
   if(val(6))renderScanner(val(6));
-  if(val(7))renderPremarket(val(7));
-  if(val(8))renderHistorical(val(8));
-  if(val(9))state.dataFeedQuality=val(9);
-  if(val(10))renderExcursionAnalytics(val(10));
+  if(val(8))renderExcursionAnalytics(val(8));
   renderOverviewCommandCenter();
   if(successCount){
    const updatedAt=new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
    set('last-updated',(successCount===tasks.length?'ALL SOURCES UPDATED ':'PARTIAL REFRESH · '+successCount+'/'+tasks.length+' SOURCES UPDATED · ')+updatedAt);
-   if(successCount<tasks.length)toast('Refresh partially completed. Some panels retain their previous data; check their individual status.');
-  }else{
-   set('last-updated','REFRESH FAILED · CHECK SERVER');
-   toast('Refresh failed. Check that the TradingPartner server is running.');
-  }
+   if(successCount<tasks.length)toast('Refresh partially completed. Some panels retain previous data; open the relevant page for diagnostics.');
+  }else{set('last-updated','REFRESH FAILED · CHECK SERVER');toast('Refresh failed. Check that the TradingPartner server is running.');}
  }catch(error){
-  console.error('Dashboard refresh failed:',error);
-  set('last-updated','REFRESH FAILED · CHECK CONSOLE');
+  console.error('Dashboard refresh failed:',error);set('last-updated','REFRESH FAILED · CHECK CONSOLE');
   toast('Dashboard refresh failed: '+(error?.message||'Unknown error'));
- }finally{
-  state.busy=false;
-
- }
+ }finally{state.busy=false;}
 }
 
 const freshCheckButton=$('datafeed-start-check');
@@ -1060,10 +1062,8 @@ async function initial(){
  }
  setInterval(()=>{if(!document.hidden)refreshAll()},60000);
  
- setInterval(async()=>{if(!document.hidden&&state.page==='premarket'){try{renderPremarket(await api('/api/premarket/status',{},8000))}catch(e){}}},5000);
  setInterval(()=>{if(!document.hidden&&state.page==='datafeed')refreshDataFeedQuality()},5000);
- setInterval(()=>{if(!document.hidden&&state.page==='missedaudit')refreshMissedAudit()},2500);
- setInterval(()=>{if(!document.hidden&&state.page==='historical'&&['QUEUED','RUNNING'].includes(String(state.historical?.status||'')))refreshHistorical()},2500);
+ setInterval(()=>{if(!document.hidden&&['overview','positions'].includes(state.page))refreshPositionSnapshot()},5000);
  setInterval(()=>{if(!document.hidden&&['overview','positions'].includes(state.page))refreshCandleCharts()},5000);
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshAll();if(state.page==='markets')startMarketStream();}else{stopMarketStream();}});
