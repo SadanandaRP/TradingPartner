@@ -1,9 +1,10 @@
 """Explicit, disabled-by-default FYERS historical candle recovery.
 
-No thread, timer, startup hook, or API route invokes this module. Recovery is
-only performed when an operator explicitly calls recover_symbols(), and the
-feature flag must also be enabled. All provider rows retain FYERS_HISTORY
-provenance; no synthetic candles are created.
+No thread, timer, startup hook, or API route invokes this coordinator.
+recover_symbols() runs only on an explicit call and only when the feature flag
+is enabled. The separate legacy scanner-triggered 1m repair path is gated by
+the same flag and remains inactive by default. Provider rows retain
+FYERS_HISTORY provenance; no synthetic candles are created.
 """
 from __future__ import annotations
 
