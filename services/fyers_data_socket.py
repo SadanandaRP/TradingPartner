@@ -1375,6 +1375,18 @@ def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = Tru
     return rows
 
 
+def request_candle_rebuild() -> bool:
+    """Wake the existing single candle builder after an explicit history repair.
+
+    This does not create a worker, make a REST request, or run candle logic in
+    the caller. The normal 1m -> 5m -> 15m builder remains the sole writer.
+    """
+    if _pipeline_stop.is_set():
+        return False
+    _candle_builder_wakeup.set()
+    return True
+
+
 def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None) -> dict:
     """Take one generation-consistent 5m/15m strategy snapshot.
 

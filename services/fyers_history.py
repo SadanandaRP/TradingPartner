@@ -9,6 +9,7 @@ from services.fyers_connection import get_fyers_client
 from services.market_data import (MarketDataUnavailable, canonical_symbol,
     assert_fyers_rest_available, record_fyers_rate_limit, _wait_for_depth_rate_slot)
 from core.time_utils import normalize_epoch_seconds,epoch_ist_date
+from core.config import settings
 
 _CACHE={}
 _CACHE_LOCK=threading.RLock()
@@ -568,11 +569,13 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         if epoch_ist_date(row["timestamp"]) == local_date
         and row["timestamp"] + minutes * 60 <= moment.timestamp()
     ]
-    # If an official completed 5m candle exists but its canonical local
-    # aggregate is absent/incomplete, make one bounded 1m REST repair attempt.
+    # Optional automatic repair is explicitly disabled by default. When enabled,
+    # an official completed 5m candle can confirm a missing local aggregate and
+    # authorize one bounded 1m REST repair attempt.
     # The existing bootstrap callback seeds only missing 1m timestamps and
     # rebuilds 5m/15m through the existing aggregator.
-    if socket_usable and not is_market_index and resolution == "5":
+    if (settings.fyers_candle_recovery_enabled
+            and socket_usable and not is_market_index and resolution == "5"):
         if _recover_confirmed_1m_gaps(
             canonical, provider_session, local_date, moment,
             budget_wait_seconds=budget_wait_seconds,

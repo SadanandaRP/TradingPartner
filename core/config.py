@@ -65,6 +65,8 @@ class Settings:
     # Shared provider and socket resource budgets; used by enforcement and sizing.
     fyers_rest_max_requests_per_minute: int = int(os.getenv("FYERS_REST_MAX_REQUESTS_PER_MINUTE", "12"))
     fyers_rest_max_requests_per_second: int = int(os.getenv("FYERS_REST_MAX_REQUESTS_PER_SECOND", "4"))
+    # Candle-gap recovery is deliberately opt-in; no recovery runs by default.
+    fyers_candle_recovery_enabled: bool = os.getenv("FYERS_CANDLE_RECOVERY_ENABLED", "false").strip().lower() == "true"
 
     def validate_stock_universe_size(self, available_count: int) -> int:
         """Validate the central setting against the maintained instrument roster."""
