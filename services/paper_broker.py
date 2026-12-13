@@ -9,7 +9,8 @@ from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import finalize_excursion_metrics
 from services.paper_risk_config import (MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,
-    DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, get_starting_capital)
+    DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, RISK_PER_TRADE_PCT,
+    CASH_UTILIZATION_CAP, get_starting_capital)
 
 def positions():
     with connect() as db:return [dict(r) for r in db.execute("SELECT * FROM positions ORDER BY opened_at DESC")]
@@ -131,14 +132,36 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             if daily_loss>=account_equity*DAILY_LOSS_LIMIT_PCT/Decimal("100"):
                 raise ValueError("DAILY_LOSS_LIMIT_REACHED")
             active_rows=db.execute(
-                "SELECT entry_price,quantity,COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
+                "SELECT entry_price,quantity,side,COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
                 "FROM positions WHERE status='OPEN'"
             ).fetchall()
-            active_stop_risk=sum((
-                abs(Decimal(str(row["entry_price"]))-Decimal(str(row["risk_stop"])))
-                * Decimal(str(row["quantity"])) for row in active_rows
+            committed_notional=sum((
+                Decimal(str(row["entry_price"]))*Decimal(str(row["quantity"]))
+                for row in active_rows
             ),Decimal("0"))
-            candidate_stop_risk=abs(entry-sl)*Decimal(qty)
+            candidate_notional=entry*Decimal(qty)
+            if committed_notional+candidate_notional>account_equity*CASH_UTILIZATION_CAP:
+                raise ValueError("PAPER_CASH_UTILIZATION_CAP_REACHED")
+            candidate_stop_costs=calculate_equity_intraday_charges(
+                entry_price=entry,exit_price=sl,quantity=qty,side=side
+            )
+            candidate_stop_risk=(abs(entry-sl)*Decimal(qty)
+                                 +Decimal(str(candidate_stop_costs["total_charges"])))
+            if candidate_stop_risk>account_equity*RISK_PER_TRADE_PCT/Decimal("100"):
+                raise ValueError("PER_TRADE_RISK_LIMIT_REACHED")
+            active_stop_risk=Decimal("0")
+            for row in active_rows:
+                active_entry=Decimal(str(row["entry_price"]))
+                active_stop=Decimal(str(row["risk_stop"]))
+                active_qty=int(row["quantity"])
+                active_costs=calculate_equity_intraday_charges(
+                    entry_price=active_entry,exit_price=active_stop,
+                    quantity=active_qty,side=row["side"]
+                )
+                active_stop_risk+=(
+                    abs(active_entry-active_stop)*Decimal(active_qty)
+                    +Decimal(str(active_costs["total_charges"]))
+                )
             if active_stop_risk+candidate_stop_risk>account_equity*GLOBAL_ACTIVE_STOP_RISK_PCT/Decimal("100"):
                 raise ValueError("GLOBAL_ACTIVE_STOP_RISK_CAP_REACHED")
             if db.execute("SELECT COUNT(*) n FROM positions WHERE status='OPEN'").fetchone()["n"]>=max_open_positions:
