@@ -1,10 +1,10 @@
-"""Central fail-closed authority checks for PAPER entries.
+"""Central authority checks for PAPER entries.
 
-Automatic paper mode requires no per-trade owner approval and does not route
-broker orders. It is explicitly an uncalibrated research experiment; all
-objective market, data-quality, session, clock, journal and kill-switch gates
-remain mandatory. Non-automatic entry paths still require verified release
-and calibration evidence.
+Automatic paper mode requires no per-trade owner approval and never routes
+broker orders. It checks this symbol's fresh quote and completed local candles,
+the explicit kill switch and paper-only mode. The paper broker separately
+rechecks the NSE session and account risk limits atomically before commit.
+Non-automatic entry paths retain the verified release and calibration gates.
 """
 from decimal import Decimal
 from datetime import datetime, timezone
