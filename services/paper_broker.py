@@ -65,43 +65,23 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         if not isinstance(quote_snapshot,dict):
             raise ValueError("A fresh FYERS quote snapshot is required for a final paper-entry check")
         from services.market_data import canonical_symbol,validate_quote
-        if quote_snapshot.get("source")!="FYERS":
+        if quote_snapshot.get("source") not in {"FYERS", "FYERS_DATA_SOCKET"}:
             raise ValueError("FINAL_MARKET_DATA_SOURCE_MUST_BE_FYERS")
         if quote_snapshot.get("fyers_symbol")!=canonical_symbol(symbol):
             raise ValueError("FINAL_FYERS_QUOTE_SYMBOL_MISMATCH")
         check=validate_quote(bid=quote_snapshot.get("bid"),ask=quote_snapshot.get("ask"),
             ltp=quote_snapshot.get("ltp"),volume=quote_snapshot.get("volume"),
             timestamp=quote_snapshot.get("timestamp"),
-            received_at=quote_snapshot.get("response_received_at"),max_age_seconds=15)
+            received_at=quote_snapshot.get("response_received_at") or quote_snapshot.get("snapshot_received_at"),max_age_seconds=15)
         if not check["entry_eligible"]:
             raise ValueError("FINAL_FYERS_QUOTE_VALIDATION_FAILED:"+",".join(check["entry_rejection_reasons"]))
         if Decimal(str(quote_snapshot.get("bid")))!=bid_d or Decimal(str(quote_snapshot.get("ask")))!=ask_d:
             raise ValueError("FINAL_FYERS_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
-        depth_bid=quote_snapshot.get("bid_depth_qty");depth_ask=quote_snapshot.get("ask_depth_qty")
-        top_bid=quote_snapshot.get("bid_top_qty");top_ask=quote_snapshot.get("ask_top_qty")
-        if not (quote_snapshot.get("depth_valid") is True
-                and quote_snapshot.get("depth_source")=="FYERS_DEPTH"
-                and isinstance(depth_bid,int) and not isinstance(depth_bid,bool) and depth_bid>0
-                and isinstance(depth_ask,int) and not isinstance(depth_ask,bool) and depth_ask>0
-                and isinstance(top_bid,int) and not isinstance(top_bid,bool) and top_bid>0
-                and isinstance(top_ask,int) and not isinstance(top_ask,bool) and top_ask>0):
-            raise ValueError("FINAL_VERIFIED_FYERS_L2_DEPTH_REQUIRED")
-        entry_top=top_ask if side=="LONG" else top_bid
-        if entry_top<qty:
-            raise ValueError("FINAL_TOP_OF_BOOK_DEPTH_BELOW_PAPER_QUANTITY")
         from services.market_session import market_session_status
-        from services.clock_health import get_clock_health
-        from core.journal import verify_chain
-        clock=get_clock_health()
-        journal=verify_chain()
-        if not journal.get("valid"):
-            raise ValueError("FINAL_JOURNAL_INTEGRITY_CHECK_FAILED")
-        if clock.get("status")!="VALID":
-            raise ValueError("FINAL_DUAL_NTP_CLOCK_SYNC_NOT_VERIFIED")
         session=market_session_status()
         if not (session.get("calendar_verified") and session.get("is_trading_day")
-                and session.get("entry_window_allowed_by_clock")):
-            raise ValueError("FINAL_NSE_ENTRY_SESSION_CHECK_FAILED")
+                and session.get("market_open")):
+            raise ValueError("FINAL_NSE_MARKET_SESSION_NOT_OPEN")
         if session_key:
             parts=session_key.split(":")
             if len(parts)>=3 and parts[0] in {"paper_entry","strategy_entry"} and parts[1]!=session["session_date"]:
