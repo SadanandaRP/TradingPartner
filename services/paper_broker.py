@@ -110,7 +110,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 raise ValueError("PAPER_STARTING_CAPITAL_NOT_CONFIGURED")
             realised_row=db.execute(
                 "SELECT COALESCE(SUM(CAST(net_pnl AS REAL)),0) AS pnl FROM positions "
-                "WHERE status='CLOSED' AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'DEMO-%'"
+                "WHERE status='CLOSED' AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
             ).fetchone()
             account_equity=starting_capital+Decimal(str(realised_row["pnl"] or 0))
             if account_equity<=0:
@@ -134,7 +134,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             if daily_loss>=account_equity*DAILY_LOSS_LIMIT_PCT/Decimal("100"):
                 raise ValueError("DAILY_LOSS_LIMIT_REACHED")
             active_rows=db.execute(
-                "SELECT entry_price,quantity,COALESCE(initial_stop_loss,stop_loss) AS risk_stop "
+                "SELECT entry_price,quantity,COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
                 "FROM positions WHERE status='OPEN'"
             ).fetchall()
             active_stop_risk=sum((
