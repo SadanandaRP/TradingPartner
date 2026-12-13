@@ -1424,6 +1424,17 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 raise ValueError("ENTRY_AUTHORITY_BLOCKED:"+",".join(authority["failed_gates"]))
             if authority.get("mode")!="AUTOMATIC_PAPER_EXPERIMENT":
                 raise ValueError("AUTOMATIC_PAPER_MODE_NOT_CONFIRMED")
+            # Recheck the live transport and queue-integrity latches at the
+            # final execution boundary. A gap can occur after the research scan
+            # and must never turn an earlier SIGNAL into a paper fill.
+            from services.fyers_data_socket import connection_snapshot
+            final_feed = connection_snapshot()
+            if (not final_feed.get("connected")
+                    or final_feed.get("recovery_required")
+                    or final_feed.get("reconnect_gap_detected")
+                    or final_feed.get("local_queue_data_gap")
+                    or final_feed.get("depth_queue_data_gap")):
+                raise ValueError("FINAL_SOCKET_FEED_INTEGRITY_GATE_BLOCKED")
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key,tick_size=str(tick_size),
                 quote_snapshot=q,require_market_session=True,max_open_positions=MAX_OPEN_POSITIONS,
