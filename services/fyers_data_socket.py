@@ -320,8 +320,17 @@ def _finalize_due_candles():
         _CANDLE_BUILD_STATE["timeframe_symbols_checked"] = {
             "1m": 0, "5m": 0, "15m": 0,
         }
-        _CANDLE_BUILD_STATE["timeframe_failures"] = {"1m": 0, "5m": 0, "15m": 0}
-        _CANDLE_BUILD_STATE["last_pass_failed_symbols"] = {"1m": [], "5m": [], "15m": []}
+        # 1m failures are raised by live event workers before this audit starts.
+        # Preserve those observations across the pass reset; 5m/15m failures
+        # are generated synchronously inside their respective builder passes.
+        prior_1m_failures = int(_CANDLE_BUILD_STATE["timeframe_failures"].get("1m", 0))
+        prior_1m_symbols = list(_CANDLE_BUILD_STATE["last_pass_failed_symbols"].get("1m", []))
+        _CANDLE_BUILD_STATE["timeframe_failures"] = {
+            "1m": prior_1m_failures, "5m": 0, "15m": 0,
+        }
+        _CANDLE_BUILD_STATE["last_pass_failed_symbols"] = {
+            "1m": prior_1m_symbols, "5m": [], "15m": [],
+        }
         if initial_pass and _CANDLE_BUILD_STATE.get("initial_pass_started_at") is None:
             _CANDLE_BUILD_STATE["initial_pass_started_at"] = now_epoch
 
