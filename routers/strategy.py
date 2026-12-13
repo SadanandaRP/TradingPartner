@@ -635,35 +635,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "reason":"BREADTH_OR_CURRENT_SESSION_INDEX_CONTEXT_INCOMPLETE"}
         regime["hysteresis_history"]=[]
     regime["hysteresis"]=confirmation
-    # A blocked market regime blocks execution, not research. Continue ranking
-    # individual stocks and retain qualifying setups as WATCHLIST_ONLY.
+    # Market-wide NIFTY/VIX/breadth/depth/queue diagnostics are informational.
+    # A valid symbol setup is evaluated independently; only its own quote,
+    # candles and paper-risk limits can reject its simulated entry.
     execution_blockers=[]
-    # A local queue overflow does not interrupt the WebSocket or research scan,
-    # but dropped price/depth events make the affected feed generation unsafe
-    # for paper execution. Require a fresh generation before entries resume.
-    try:
-        from services.fyers_data_socket import connection_snapshot
-        feed_integrity = connection_snapshot()
-    except Exception:
-        feed_integrity = {"local_queue_data_gap": True, "depth_queue_data_gap": True}
-    if feed_integrity.get("local_queue_data_gap"):
-        execution_blockers.append("LOCAL_SOCKET_PRICE_QUEUE_DATA_GAP")
-    if feed_integrity.get("depth_queue_data_gap"):
-        execution_blockers.append("LOCAL_SOCKET_DEPTH_QUEUE_DATA_GAP")
-    if breadth_execution_limited:
-        execution_blockers.append("INSUFFICIENT_LIVE_BREADTH_COVERAGE")
-    if not index_context_ready:
-        execution_blockers.append(index_context_issue or "NIFTY_INTRADAY_CONTEXT_NOT_FRESH")
-    if not vix_intraday_fresh:
-        execution_blockers.append("FRESH_COMPLETED_VIX_5M_REQUIRED")
-    if not current_session_15m:
-        execution_blockers.append("COMPLETED_CURRENT_SESSION_15M_BAR_REQUIRED")
-    if not policy["new_entries_allowed_by_clock"]:
-        execution_blockers.append("SESSION_ENTRY_WINDOW_CLOSED:" + policy["activity"])
-    if not regime.get("entries_allowed"):
-        execution_blockers.extend(regime.get("classification_reasons") or ["MARKET_REGIME_FILTER"])
-    if not confirmation["confirmed"]:
-        execution_blockers.append("REGIME_REQUIRES_TWO_CONFIRMATIONS")
     # Reuse immutable scan-wide context instead of rebuilding it for every ranked symbol.
     expected_sessions=_expected_trailing_sessions(expected_previous_session,calendar["holidays"])
     index_completed=[x for x in index_daily if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
@@ -953,8 +928,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         continue
                     trigger_close=epoch_datetime(result["trigger_bar_timestamp"])+timedelta(minutes=5)
                     trigger_window_open = session_policy(trigger_close)["new_entries_allowed_by_clock"]
-                    if not trigger_window_open or execution_blockers:
-                        blockers=list(execution_blockers)
+                    if not trigger_window_open:
+                        blockers=[]
                         if not trigger_window_open:
                             blockers.append("TRIGGER_BAR_CLOSE_OUTSIDE_ENTRY_WINDOW")
                         result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
@@ -965,30 +940,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                             "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
                             "target_price":result.get("target_price"),"one_r":result.get("one_r"),
                             "runway_r":result.get("runway_r")}
-                    elif regime["regime"] in {"STRONG_BULLISH","WEAK_BULLISH"} and result["side"]!="LONG":
-                        result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
-                    elif regime["regime"] in {"STRONG_BEARISH","WEAK_BEARISH"} and result["side"]!="SHORT":
-                        result={"symbol":symbol,"status":"REJECTED","reason":"MARKET_REGIME_DIRECTION"}
-                if result.get("status")=="SIGNAL" and not precheck.get("relative_strength_available", False):
-                    result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
-                        "reason":"Research setup passed, but dual-relative-strength history is unavailable.",
-                        "execution_blockers":["DUAL_RELATIVE_STRENGTH_HISTORY_UNAVAILABLE"],
-                        "score":result.get("score"),"module_scores":result.get("module_scores",{}),
-                        "indicators":result.get("indicators",{}),"risk_checks":result.get("risk_checks",{}),
-                        "trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
-                        "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
-                        "target_price":result.get("target_price"),"one_r":result.get("one_r"),
-                        "runway_r":result.get("runway_r"),"setup_diagnostics":result.get("setup_diagnostics",{})}
-                if result.get("status")=="SIGNAL" and not ctx["research_quote"]["execution_quote_ready"]:
-                    result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
-                        "reason":"Research setup passed, but a fresh executable two-sided quote was not validated.",
-                        "execution_blockers":["EXECUTABLE_TWO_SIDED_QUOTE_NOT_VALIDATED"],
-                        "score":result.get("score"),"module_scores":result.get("module_scores",{}),
-                        "indicators":result.get("indicators",{}),"risk_checks":result.get("risk_checks",{}),
-                        "trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
-                        "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
-                        "target_price":result.get("target_price"),"one_r":result.get("one_r"),
-                        "runway_r":result.get("runway_r"),"setup_diagnostics":result.get("setup_diagnostics",{})}
                 # Estimate net economics only when the operator has configured paper capital.
                 if result.get("status") in {"SIGNAL", "WATCHLIST_ONLY"} and all(
                         result.get(k) is not None for k in ("entry_reference", "stop_loss", "target_price")):
@@ -1085,15 +1036,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # are recorded below but do not invalidate other symbols' decisions.
     coverage_complete=ranked_symbols.issubset(final_ranked_symbols)
     validation_status=_scan_validation_status(validation_failed,coverage_complete)
-    if validation_status!="PASS":
-        validation_blocker="SCAN_VALIDATION_"+validation_status
-        if validation_blocker not in execution_blockers:
-            execution_blockers.append(validation_blocker)
-        for decision in results:
-            if decision.get("status")=="SIGNAL":
-                decision["status"]="WATCHLIST_ONLY"
-                decision["reason"]="Setup retained for research; an eligible candidate did not receive a final validation outcome."
-                decision.setdefault("execution_blockers",[]).append(validation_blocker)
     scan_validation={"status":validation_status,
       "counts":validation_counts,"indicator_checks":indicator_quality,"failure_count":len(validation_failures),
       "failure_scope":"PER_SYMBOL_DIAGNOSTICS_ONLY",
@@ -1367,18 +1309,6 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     if not scan_rows and validation_status=="NOT_RUN":
         return {"status":"NO_ENTRIES","reason":"NO_VALID_RESEARCH_SIGNALS",
             "scan":result,"opened":[],"rejected":[]}
-    if validation_status!="PASS":
-        blocked=[{"symbol":row.get("symbol"),"reason":"SCAN_VALIDATION_"+str(validation_status)}
-                 for row in scan_rows if row.get("status")=="SIGNAL"]
-        for row in scan_rows:
-            if row.get("status")!="SIGNAL":
-                append_event("STRATEGY_SCAN_DECISION",{"symbol":row.get("symbol"),
-                    "status":row.get("status","UNKNOWN"),
-                    "reason":row.get("reason","SCAN_VALIDATION_NOT_PASS"),
-                    "source":"FYERS","mode":"PAPER_RESEARCH_ONLY",
-                    "entry_authorized":False,"live_orders_enabled":False})
-        return {"status":"NO_ENTRIES","reason":"SCAN_VALIDATION_NOT_PASS",
-            "scan":result,"opened":[],"rejected":blocked}
     # Scanner output is a research proposal, never an authorization. Always run
     # each proposal through the independent paper-entry authority below.
     if not result.get("signals"):
@@ -1399,11 +1329,13 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             rejected.append({"symbol":symbol,"reason":"ONE_ENTRY_PER_SYMBOL_PER_DAY"});continue
         try:
             q=next((x for x in fetch_live_quotes_with_depth([symbol]) if x["symbol"]==symbol),None)
-            if q and not q.get("depth_valid"):
-                q=attach_market_depth(q,fetch_live_depth(symbol))
-            if not q or not q.get("entry_eligible"):
-                reasons=(q or {}).get("entry_rejection_reasons",[])
-                raise ValueError("FYERS_ENTRY_QUALITY_BLOCKED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
+            if not q or not q.get("quote_valid") or not q.get("quote_fresh"):
+                reasons=(q or {}).get("quality_reasons",[])
+                raise ValueError("FRESH_SYMBOL_QUOTE_REQUIRED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
+            if not q.get("bid") or not q.get("ask") or Decimal(str(q["bid"])) <= 0 or Decimal(str(q["ask"])) < Decimal(str(q["bid"])):
+                raise ValueError("VALID_TWO_SIDED_SYMBOL_QUOTE_REQUIRED")
+            if q.get("spread_pct") is None or Decimal(str(q["spread_pct"])) > Decimal("0.08"):
+                raise ValueError("SYMBOL_SPREAD_ABOVE_PAPER_LIMIT")
             from services.entry_authority import authorize_paper_entry
             from services.portfolio_observations import current_5m_bar_observation
             active_bar=current_5m_bar_observation(symbol)
@@ -1437,17 +1369,6 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 raise ValueError("ENTRY_AUTHORITY_BLOCKED:"+",".join(authority["failed_gates"]))
             if authority.get("mode")!="AUTOMATIC_PAPER_EXPERIMENT":
                 raise ValueError("AUTOMATIC_PAPER_MODE_NOT_CONFIRMED")
-            # Recheck the live transport and queue-integrity latches at the
-            # final execution boundary. A gap can occur after the research scan
-            # and must never turn an earlier SIGNAL into a paper fill.
-            from services.fyers_data_socket import connection_snapshot
-            final_feed = connection_snapshot()
-            if (not final_feed.get("connected")
-                    or final_feed.get("recovery_required")
-                    or final_feed.get("reconnect_gap_detected")
-                    or final_feed.get("local_queue_data_gap")
-                    or final_feed.get("depth_queue_data_gap")):
-                raise ValueError("FINAL_SOCKET_FEED_INTEGRITY_GATE_BLOCKED")
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key,tick_size=str(tick_size),
                 quote_snapshot=q,require_market_session=True,max_open_positions=MAX_OPEN_POSITIONS,
@@ -1476,17 +1397,9 @@ def paper_run_endpoint(symbols: str = Query(default=",".join(WATCHLIST.keys()), 
         _check_market_data_readiness, acquire_scan_slot, release_scan_slot,
         begin_scan_progress,
     )
+    # Readiness is diagnostic only; scan the available symbols and let each
+    # candidate pass or fail its own per-symbol data and risk checks.
     readiness = _check_market_data_readiness()
-    if readiness.get("status") != "READY":
-        return {
-            "status": "WAITING_FOR_MARKET_DATA",
-            "reason": readiness.get("reason", "Required market data is not ready."),
-            "data_readiness": readiness,
-            "opened": [],
-            "rejected": [],
-            "entry_authorized": False,
-            "live_orders_enabled": False,
-        }
     if not acquire_scan_slot():
         return {
             "status": "SCAN_ALREADY_RUNNING",
