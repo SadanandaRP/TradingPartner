@@ -590,7 +590,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             else:
                 breadth_missing_symbols.append(symbol)
                 daily_history_failures.append(f"{symbol}: no fresh positive WebSocket LTP breadth observation")
-        except (MarketDataUnavailable,ValueError,TypeError,ZeroDivisionError) as exc:
+        except Exception as exc:
             symbol_skip_reasons[symbol]=type(exc).__name__+": "+str(exc)[:140]
             daily_history_failures.append(f"{symbol}: {type(exc).__name__}: {str(exc)[:180]}")
             continue
@@ -667,8 +667,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     daily_precheck={}
     daily_items=[]
     for symbol,daily in daily_by_symbol.items():
-        with _measure_symbol_stage(symbol_scan_timings,symbol,"daily_prefilter"):
-            precheck,reason=_daily_candidate_prefilter(symbol,daily,index_completed,vix_value)
+        try:
+            with _measure_symbol_stage(symbol_scan_timings,symbol,"daily_prefilter"):
+                precheck,reason=_daily_candidate_prefilter(symbol,daily,index_completed,vix_value)
+        except Exception as exc:
+            precheck,reason=None,type(exc).__name__ + ": " + str(exc)[:140]
         if reason:
             symbol_skip_reasons[symbol]=reason
             if reason in {"RELATIVE_STRENGTH_HISTORY_UNAVAILABLE","SECTOR_CLASSIFICATION_MISSING"}:
