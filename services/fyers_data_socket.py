@@ -2124,20 +2124,26 @@ def _recover_history_after_connect_locked():
                 local_day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date()
                 if local_day == today and stamp + minutes * 60 > now_epoch:
                     bar["volume_baseline_valid"] = False
-        if _queue_diagnostics.get("overflow_latched"):
-            _state.update(
-                status="DEGRADED", connected=True, recovery_required=True,
-                reconnect_gap_detected=True,
-                last_error="MESSAGE_QUEUE_OVERFLOW_REQUIRES_RESTART",
-            )
-            return
+        queue_gap_latched = bool(
+            _queue_diagnostics.get("overflow_latched")
+            or _state.get("local_queue_data_gap")
+        )
+        if queue_gap_latched:
+            _state["local_queue_data_gap"] = True
         gap_latched = bool(_state.get("reconnect_gap_detected"))
         _state.update(
-            status="DEGRADED" if gap_latched else "CONNECTED",
+            status="DEGRADED" if gap_latched or queue_gap_latched else "CONNECTED",
             connected=True,
+            # A local queue loss is a data-integrity warning, not a transport
+            # reconnect. Research remains available; final paper entry checks
+            # independently reject this feed generation.
             recovery_required=gap_latched,
             reconnect_gap_detected=gap_latched,
-            last_error="RECONNECT_GAP_REQUIRES_NEW_FEED_GENERATION" if gap_latched else None,
+            last_error=(
+                "RECONNECT_GAP_REQUIRES_NEW_FEED_GENERATION" if gap_latched
+                else "MESSAGE_QUEUE_OVERFLOW_DATA_GAP" if queue_gap_latched
+                else None
+            ),
             socket_recovery_completed_at=datetime.now(timezone.utc).isoformat(),
         )
     # Start the fresh observation only after recovery has cleared its
