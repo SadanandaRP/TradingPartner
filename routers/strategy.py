@@ -981,7 +981,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "relative_strength_reason":precheck.get("relative_strength_reason"),
                   "source":"FYERS_HYBRID_CANONICAL_FEED","sector":row["sector"],
                   "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
-                  "tick_size":str(master["tick_sizes"][symbol]),
+                  "tick_size":str(tick_sizes[symbol]),
                   "validation":{"status":"PASS","daily_candles":"PASS","intraday_candles":"PASS",
                     "indicators":indicator_validation,"decision":decision_validation,
                     "decision_replay":replay_validation}})
