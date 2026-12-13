@@ -932,5 +932,5 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "entry_authorized": False,
         "reason": "All requested symbols have fresh, valid two-sided quotes." if complete else
-            "Quotes API tt is not a last-trade timestamp. Freshness requires a matching FYERS Depth API ltt plus valid two-sided prices; unverified or stale data remains blocked.",
+            "Each paper candidate needs its own fresh socket trade timestamp and valid two-sided quote. Missing quotes or depth for unrelated symbols do not block other candidates.",
     }
