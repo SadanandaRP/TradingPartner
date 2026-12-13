@@ -579,51 +579,24 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
 
 
 def _check_market_data_readiness():
-    """Wait for transport and instrument metadata only; candle coverage never gates scanning."""
-    global _last_readiness_master_result, _last_readiness_master_check_epoch
-    from services.fyers_connection import fyers_status
-    from services.fyers_data_socket import connection_snapshot as socket_snapshot
-    from services.market_data import WATCHLIST
-    from services.scanner import load_instrument_tick_sizes
-
-    connection = fyers_status(include_diagnostics=False)
-    if not connection.get("connected"):
-        return {"status": "WAITING_FOR_FYERS",
-                "reason": "Connect FYERS read-only market data.",
-                "entry_authorized": False, "live_orders_enabled": False}
-
-    feed = socket_snapshot()
-    if feed.get("reconnect_gap_detected") or feed.get("recovery_required"):
-        return {"status": "WAITING_FOR_SOCKET",
-                "reason": "FYERS socket is reconnecting; waiting for fresh live candles.",
-                "entry_authorized": False, "live_orders_enabled": False}
-    if not feed.get("connected"):
-        return {"status": "WAITING_FOR_SOCKET",
-                "reason": "Waiting for the FYERS market-data socket.",
-                "entry_authorized": False, "live_orders_enabled": False}
-
-    # Readiness deliberately does not take a full candle-cache snapshot.
-    # The dashboard owns detailed per-symbol candle diagnostics; the scanner
-    # only needs transport state and never gates on candle coverage.
-
-    now = time.time()
-    if _last_readiness_master_result is None or now - _last_readiness_master_check_epoch >= 30:
-        _last_readiness_master_result = load_instrument_tick_sizes()
-        _last_readiness_master_check_epoch = now
-    master = _last_readiness_master_result
-    if not master.get("valid"):
-        return {"status": "WAITING_FOR_INSTRUMENT_MASTER",
-                "reason": master.get("detail") or master.get("reason")
-                          or "Official FYERS instrument master is not valid.",
-                "entry_authorized": False, "live_orders_enabled": False}
-
+    """Return diagnostics without making transport or universe health a scan gate."""
+    try:
+        from services.fyers_data_socket import connection_snapshot
+        feed = connection_snapshot()
+    except Exception as exc:
+        feed = {"connected": False, "diagnostic_error": type(exc).__name__}
     return {
         "status": "READY",
-        "reason": "Scanner started; candle coverage does not block scanning.",
-        "candle_coverage_gate": False,
+        "reason": "Scanner evaluates available symbols independently; missing feed data is handled per symbol.",
+        "socket_connected": bool(feed.get("connected")),
         "local_queue_data_gap": bool(feed.get("local_queue_data_gap")),
-        "entry_authorized": False, "live_orders_enabled": False,
+        "depth_queue_data_gap": bool(feed.get("depth_queue_data_gap")),
+        "candle_coverage_gate": False,
+        "instrument_master_gate": False,
+        "entry_authorized": False,
+        "live_orders_enabled": False,
     }
+
 
 def _run():
     global _startup_scan_pending
