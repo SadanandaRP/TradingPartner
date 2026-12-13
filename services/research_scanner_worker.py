@@ -114,8 +114,7 @@ def _research_decisions(result):
     if requested <= 0:
         return []
     try:
-        from services.market_data import WATCHLIST
-        symbols = list(coverage.get("requested_symbols") or skipped.keys()
+            symbols = list(coverage.get("requested_symbols") or skipped.keys()
                        or list(WATCHLIST.keys())[:requested])
     except Exception:
         symbols = list(skipped.keys())
@@ -580,7 +579,7 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
 
 
 def _check_market_data_readiness():
-    """Wait only for the live socket and sequential local 1m/5m/15m candles."""
+    """Wait for transport and instrument metadata only; candle coverage never gates scanning."""
     global _last_readiness_master_result, _last_readiness_master_check_epoch
     from services.fyers_connection import fyers_status
     from services.fyers_data_socket import connection_snapshot as socket_snapshot
@@ -620,7 +619,7 @@ def _check_market_data_readiness():
 
     return {
         "status": "READY",
-        "reason": "Scanner started; candle coverage is reported for visibility and does not block scanning.",
+        "reason": "Scanner started; candle coverage does not block scanning.",
         "candle_coverage_gate": False,
         "local_queue_data_gap": bool(feed.get("local_queue_data_gap")),
         "entry_authorized": False, "live_orders_enabled": False,
