@@ -36,7 +36,7 @@ def evaluate_entry_policy(
     if len(open_positions) >= max_open_positions:
         raise ValueError("MAX_OPEN_POSITIONS_REACHED")
     active_stop_risk = sum((
-        abs(Decimal(str(p["entry_price"])) - Decimal(str(p.get("initial_stop_loss") or p["stop_loss"])))
+        abs(Decimal(str(p["entry_price"])) - Decimal(str(p.get("stop_loss") or p.get("initial_stop_loss"))))
         * Decimal(str(p["quantity"])) for p in open_positions
     ), Decimal("0"))
     committed = sum(
