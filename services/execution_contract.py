@@ -31,8 +31,8 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
     side = signal.get("side")
     if side not in {"LONG", "SHORT"}:
         raise ValueError("INVALID_ORDER_SIDE")
-    if quote.get("entry_eligible") is not True:
-        raise ValueError("EXECUTABLE_QUOTE_NOT_AUTHORIZED")
+    if quote.get("quote_valid") is not True or quote.get("quote_fresh") is not True:
+        raise ValueError("FRESH_VALID_TWO_SIDED_QUOTE_REQUIRED")
     bid = _positive(quote.get("bid"), "BID")
     ask = _positive(quote.get("ask"), "ASK")
     if bid > ask:
