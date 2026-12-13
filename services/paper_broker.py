@@ -8,7 +8,7 @@ from core.config import settings
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import finalize_excursion_metrics
-from services.paper_risk_config import MAX_OPEN_POSITIONS
+from services.paper_risk_config import (MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,\n    DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_STOP_DISTANCE_PCT, get_starting_capital)
 
 def positions():
     with connect() as db:return [dict(r) for r in db.execute("SELECT * FROM positions ORDER BY opened_at DESC")]
@@ -98,6 +98,51 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             legacy=db.execute("SELECT value FROM app_state WHERE key='kill_switch'").fetchone()
             if legacy and str(legacy["value"]).upper() not in {"OFF","0","FALSE",""}:
                 raise ValueError("ENTRY_BLOCKED_BY_LEGACY_KILL_SWITCH")
+            stop_distance_pct=abs(entry-sl)/entry*Decimal("100")
+            if stop_distance_pct>MAX_STOP_DISTANCE_PCT:
+                raise ValueError("STOP_DISTANCE_EXCEEDS_CONFIGURED_MAXIMUM")
+            capital_row=db.execute(
+                "SELECT value FROM app_state WHERE key='paper_account_starting_capital'"
+            ).fetchone()
+            starting_capital=Decimal(str(capital_row["value"])) if capital_row else get_starting_capital()
+            if starting_capital is None or not starting_capital.is_finite() or starting_capital<=0:
+                raise ValueError("PAPER_STARTING_CAPITAL_NOT_CONFIGURED")
+            realised_row=db.execute(
+                "SELECT COALESCE(SUM(CAST(net_pnl AS REAL)),0) AS pnl FROM positions "
+                "WHERE status='CLOSED' AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'DEMO-%'"
+            ).fetchone()
+            account_equity=starting_capital+Decimal(str(realised_row["pnl"] or 0))
+            if account_equity<=0:
+                raise ValueError("PAPER_ACCOUNT_EQUITY_DEPLETED")
+            from zoneinfo import ZoneInfo
+            ist=ZoneInfo("Asia/Kolkata")
+            session_day=datetime.now(ist).date()
+            day_start=datetime.combine(session_day,datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
+            day_end=datetime.combine(session_day.replace(day=session_day.day)+__import__("datetime").timedelta(days=1),
+                                     datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
+            daily_row=db.execute(
+                "SELECT SUM(CASE WHEN CAST(net_pnl AS REAL)<0 THEN 1 ELSE 0 END) AS losses, "
+                "COALESCE(SUM(CAST(net_pnl AS REAL)),0) AS net_pnl FROM positions "
+                "WHERE status='CLOSED' AND closed_at>=? AND closed_at<? "
+                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'DEMO-%'",
+                (day_start,day_end)
+            ).fetchone()
+            if int(daily_row["losses"] or 0)>=MAX_DAILY_LOSSES:
+                raise ValueError("MAX_DAILY_LOSSES_REACHED")
+            daily_loss=max(Decimal("0"),-Decimal(str(daily_row["net_pnl"] or 0)))
+            if daily_loss>=account_equity*DAILY_LOSS_LIMIT_PCT/Decimal("100"):
+                raise ValueError("DAILY_LOSS_LIMIT_REACHED")
+            active_rows=db.execute(
+                "SELECT entry_price,quantity,COALESCE(initial_stop_loss,stop_loss) AS risk_stop "
+                "FROM positions WHERE status='OPEN'"
+            ).fetchall()
+            active_stop_risk=sum((
+                abs(Decimal(str(row["entry_price"]))-Decimal(str(row["risk_stop"])))
+                * Decimal(str(row["quantity"])) for row in active_rows
+            ),Decimal("0"))
+            candidate_stop_risk=abs(entry-sl)*Decimal(qty)
+            if active_stop_risk+candidate_stop_risk>account_equity*GLOBAL_ACTIVE_STOP_RISK_PCT/Decimal("100"):
+                raise ValueError("GLOBAL_ACTIVE_STOP_RISK_CAP_REACHED")
             if db.execute("SELECT COUNT(*) n FROM positions WHERE status='OPEN'").fetchone()["n"]>=max_open_positions:
                 limit_label={1:"one",2:"two",3:"three",4:"four"}[max_open_positions]
                 raise ValueError(f"max {limit_label} open slots")
