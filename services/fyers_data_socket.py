@@ -102,7 +102,9 @@ _stopping = threading.Event()
 # The SDK callback only enqueues immutable message copies. A bounded queue keeps
 # callback latency predictable; overflow latches a fail-closed data-gap state.
 _MESSAGE_QUEUE_MAXSIZE = 20000
-_MESSAGE_QUEUE_WORKERS = 4
+# One FIFO price worker avoids competing writers contending on the shared
+# quote/candle state lock. SDK callbacks remain enqueue-only; depth stays isolated.
+_MESSAGE_QUEUE_WORKERS = 1
 _MESSAGE_QUEUE_SHARD_SIZE = (_MESSAGE_QUEUE_MAXSIZE + _MESSAGE_QUEUE_WORKERS - 1) // _MESSAGE_QUEUE_WORKERS
 _MESSAGE_QUEUES = tuple(
     queue.Queue(maxsize=_MESSAGE_QUEUE_SHARD_SIZE)
