@@ -739,8 +739,8 @@ def attach_market_depth(quote: dict, depth: dict) -> dict:
 def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, include_depth: bool = True) -> list[dict]:
     """Prefer fresh stream quotes and recover only missing/invalid symbols by REST.
 
-    Streamed observations support research screening, not entry authorization.
-    A final paper entry still requires genuine FYERS L2 depth validation.
+    Paper entries use a fresh, valid two-sided FYERS quote for that symbol.
+    L2 depth is optional and is not part of the paper-entry authorization path.
     """
     requested = list(dict.fromkeys(canonical_symbol(s) for s in (symbols or WATCHLIST.keys())))
     stream_rows = {}
