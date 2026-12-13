@@ -88,8 +88,8 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at):
         return {"status": "READY", "validation": validation, "research_quote": research_quote,
                 "m15": m15, "tod_rvol": tod_rvol,
                 "rvol_diagnostics": rvol_result["diagnostics"]}
-    except (MarketDataUnavailable, ValueError, TypeError, ZeroDivisionError) as exc:
-        return {"status": "ERROR", "reason": str(exc)[:140]}
+    except Exception as exc:
+        return {"status": "ERROR", "reason": type(exc).__name__ + ": " + str(exc)[:140]}
 
 
 
@@ -117,8 +117,8 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
         return {"setup_args": setup_args, "result": result,
                 "replay_validation": replay_validation,
                 "decision_validation": decision_validation}
-    except (MarketDataUnavailable, ValueError, TypeError, KeyError) as exc:
-        return {"error": str(exc)[:160]}
+    except Exception as exc:
+        return {"error": type(exc).__name__ + ": " + str(exc)[:160]}
 
 def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions):
     """Run independent, read-only per-symbol history and indicator checks."""
@@ -143,6 +143,14 @@ def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sess
     return {"today": today, "integrity": integrity, "today_validation": today_validation,
             "indicator_validation": indicator_validation, "day_range": day_range,
             "day_high": day_high, "day_low": day_low}
+
+def _safe_validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions):
+    """Convert an unexpected per-symbol validation exception into an isolated result."""
+    try:
+        return _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions)
+    except Exception as exc:
+        return {"error": type(exc).__name__ + ": " + str(exc)[:180]}
+
 
 def _expected_trailing_sessions(previous_session, holidays, count=20):
     """Build the chronological exchange-session window once per scan."""
@@ -727,7 +735,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 intraday_observed_at.get(symbol, datetime.now(timezone.utc))))
     def _timed_candidate_preparation(item):
         started = time.monotonic()
-        prepared = _prepare_intraday_candidate(item[0], item[1], item[2], now, item[3])
+        try:
+            prepared = _prepare_intraday_candidate(item[0], item[1], item[2], now, item[3])
+        except Exception as exc:
+            prepared = {"status": "ERROR",
+                        "reason": type(exc).__name__ + ": " + str(exc)[:140]}
         return item[0], prepared, round(max(0.0, time.monotonic() - started), 4)
 
     with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(candidate_prep_items)) or 1,
@@ -824,7 +836,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 inputs[symbol]={"daily":daily,"quote":quote,"research_quote":research_quote,"m5":m5,"m15":m15,"tod_rvol":tod_rvol,
                   "adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
                   "relative_strength":rs,"liquidity":liq,"gap_pct":gap}
-            except (MarketDataUnavailable,ValueError,TypeError,ZeroDivisionError) as exc:
+            except Exception as exc:
                 _record_candidate_evaluation_error(
                     symbol, exc, validation_counts, validation_failures, symbol_skip_reasons)
     performance["candidate_evaluation_seconds"]=round(time.monotonic()-candidate_evaluation_started,3)
@@ -836,7 +848,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(ranked_validation_items)) or 1,
                             thread_name_prefix="tp-independent-validation") as pool:
         ranked_validation_results=list(pool.map(
-            lambda item: (item[0], _validate_ranked_candidate_inputs(
+            lambda item: (item[0], _safe_validate_ranked_candidate_inputs(
                 item[0], item[1], item[2], local.date(), expected_sessions)),
             ranked_validation_items))
     ranked_validation_by_symbol=dict(ranked_validation_results)
@@ -844,6 +856,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     for row in ranked:
         symbol=row["symbol"]
         prepared=ranked_validation_by_symbol[symbol]
+        if prepared.get("error"):
+            continue
         if (len(inputs[symbol]["m15"]) >= 30 and prepared["today"] and prepared["integrity"]["valid"]
                 and prepared["today_validation"]["valid"] and prepared["indicator_validation"]
                 and prepared["indicator_validation"]["valid"]):
@@ -865,6 +879,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 m5=ctx["m5"]
                 m15=ctx["m15"]
                 prepared_validation=ranked_validation_by_symbol[symbol]
+                if prepared_validation.get("error"):
+                    validation_counts["candidate_evaluation_failed"] += 1
+                    validation_failures.append({"symbol":symbol,"stage":"INDEPENDENT_VALIDATION",
+                        "details":[{"reason":prepared_validation["error"]}]})
+                    results.append({"symbol":symbol,"status":"REJECTED",
+                        "reason":"INDEPENDENT_VALIDATION_FAILED: " + prepared_validation["error"]})
+                    continue
                 today=prepared_validation["today"]
                 integrity=prepared_validation["integrity"]
                 today_validation=prepared_validation["today_validation"]
@@ -1000,8 +1021,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 results.append(result)
                 progress("CANDIDATE_RANKING",
                     f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: completed ({result.get('status', 'DECIDED')}).")
-            except (MarketDataUnavailable,ValueError) as exc:
-                results.append({"symbol":symbol,"status":"REJECTED","reason":str(exc),"source":"FYERS"})
+            except Exception as exc:
+                results.append({"symbol":symbol,"status":"REJECTED",
+                    "reason":type(exc).__name__ + ": " + str(exc)[:180],"source":"FYERS"})
                 progress("CANDIDATE_RANKING",
                     f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: rejected ({str(exc)[:100]}).")
     ranked_symbols={row["symbol"] for row in ranked}
