@@ -617,6 +617,18 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # A blocked market regime blocks execution, not research. Continue ranking
     # individual stocks and retain qualifying setups as WATCHLIST_ONLY.
     execution_blockers=[]
+    # A local queue overflow does not interrupt the WebSocket or research scan,
+    # but dropped price/depth events make the affected feed generation unsafe
+    # for paper execution. Require a fresh generation before entries resume.
+    try:
+        from services.fyers_data_socket import connection_snapshot
+        feed_integrity = connection_snapshot()
+    except Exception:
+        feed_integrity = {"local_queue_data_gap": True, "depth_queue_data_gap": True}
+    if feed_integrity.get("local_queue_data_gap"):
+        execution_blockers.append("LOCAL_SOCKET_PRICE_QUEUE_DATA_GAP")
+    if feed_integrity.get("depth_queue_data_gap"):
+        execution_blockers.append("LOCAL_SOCKET_DEPTH_QUEUE_DATA_GAP")
     if breadth_execution_limited:
         execution_blockers.append("INSUFFICIENT_LIVE_BREADTH_COVERAGE")
     if not index_context_ready:
