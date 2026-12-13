@@ -763,7 +763,6 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, includ
             if not check["quote_fresh"] or not math.isfinite(ltp_value) or ltp_value <= 0:
                 continue
             reasons = list(check["entry_rejection_reasons"])
-            reasons.append("DEPTH_REQUIRED_FOR_ENTRY")
             stream_rows[symbol] = {
                 "symbol": display_symbol(symbol), "fyers_symbol": symbol,
                 "bid": item.get("bid"), "ask": item.get("ask"), "ltp": item.get("ltp"),
@@ -781,7 +780,7 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, includ
                 # Breadth uses the freshness of the received LTP update, while
                 # trade-time freshness remains separately visible for entries.
                 "breadth_valid": True, "breadth_fresh": True,
-                "entry_eligible": False, "depth_valid": False, "depth_fresh": False,
+                "entry_eligible": bool(check["entry_eligible"]), "depth_valid": False, "depth_fresh": False,
                 "depth_source": None, "source": "FYERS_DATA_SOCKET",
                 "quality_reasons": check["quality_reasons"],
                 "entry_rejection_reasons": list(dict.fromkeys(reasons)),
