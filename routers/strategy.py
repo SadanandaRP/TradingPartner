@@ -522,7 +522,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     )
     # Quotes API tt is not last-trade time. Breadth uses fresh received LTP;
     # each paper entry independently requires its own fresh two-sided quote.
-    progress("LIVE_BREADTH", "Collecting fresh WebSocket LTP breadth observations; executable depth remains a separate entry gate.")
+    progress("LIVE_BREADTH", "Collecting fresh WebSocket LTP breadth observations; per-symbol two-sided quote checks run only for actual paper candidates.")
     try:
         quotes=fetch_live_quotes_with_depth(requested, include_depth=False)
         quote_map={q["symbol"]:q for q in quotes if isinstance(q,dict) and q.get("symbol")}
