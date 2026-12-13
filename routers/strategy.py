@@ -931,7 +931,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         if not trigger_window_open:
                             blockers.append("TRIGGER_BAR_CLOSE_OUTSIDE_ENTRY_WINDOW")
                         result={"symbol":symbol,"side":result.get("side"),"status":"WATCHLIST_ONLY",
-                            "reason":"Setup retained for research; entry timing or market confirmation blocks execution.",
+                            "reason":"Setup retained for research because its trigger bar closed outside the entry window.",
                             "execution_blockers":blockers,"score":result.get("score"),
                             "module_scores":result.get("module_scores",{}),"indicators":result.get("indicators",{}),
                             "risk_checks":result.get("risk_checks",{}),"trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
@@ -1125,7 +1125,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "scan_validation":{**scan_validation,
         "per_symbol_failures_are_isolated":True,
         "unavailable_symbols_block_scan":False},
-      "execution_gate":{"status":"BLOCKED" if execution_blockers else "REGIME_CONFIRMED",
+      "execution_gate":{"status":"BLOCKED" if execution_blockers else "PER_SYMBOL_CHECKS",
         "blockers":execution_blockers,"entry_authorized":False,"live_orders_enabled":False},
       "breadth":{"advancers":breadth_up,"decliners":breadth_down,"live_observations":breadth_observations,"source":"FYERS_LTP_VS_PRIOR_COMPLETED_DAILY_CLOSE"},
       "universe_requested":len(requested_universe),"universe_scanned":len(requested),
