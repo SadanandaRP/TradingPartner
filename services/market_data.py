@@ -787,8 +787,11 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None) -> list[d
                 "entry_rejection_reasons": list(dict.fromkeys(reasons)),
                 "score": None,
             }
-    except (ImportError, RuntimeError, ValueError):
-        stream_rows = {}
+    except Exception:
+        # Preserve stream rows already collected. A single symbol/cache
+        # exception must not erase clean observations for other symbols;
+        # only symbols without a usable stream row enter REST fallback.
+        pass
 
     # Avoid spending REST quota on symbols that already have a fresh,
     # structurally valid stream observation.
