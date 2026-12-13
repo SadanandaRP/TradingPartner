@@ -846,6 +846,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         symbol=row["symbol"]
         with _measure_symbol_stage(symbol_scan_timings, symbol, "independent_validation"):
             ctx=inputs[symbol]
+            precheck=daily_precheck.get(symbol,{})
             progress("CANDIDATE_RANKING",
                 f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: checking completed candles and 20-session integrity.")
             try:
