@@ -207,7 +207,7 @@ def _run_scan():
     execution = run_paper_strategy(",".join(WATCHLIST.keys()))
     result = execution.get("scan") or {}
     try:
-        from services.fyers_data_socket import snapshot as socket_snapshot
+        from services.fyers_data_socket import connection_snapshot as socket_snapshot
         feed_snapshot = socket_snapshot()
     except Exception:
         feed_snapshot = {}
@@ -587,7 +587,7 @@ def _check_market_data_readiness():
     from services.market_data import WATCHLIST
     from services.scanner import load_instrument_tick_sizes
 
-    connection = fyers_status()
+    connection = fyers_status(include_diagnostics=False)
     if not connection.get("connected"):
         return {"status": "WAITING_FOR_FYERS",
                 "reason": "Connect FYERS read-only market data.",
@@ -603,23 +603,9 @@ def _check_market_data_readiness():
                 "reason": "Waiting for the FYERS market-data socket.",
                 "entry_authorized": False, "live_orders_enabled": False}
 
-    health = feed.get("symbol_health") if isinstance(feed.get("symbol_health"), dict) else {}
-    frames_ready = {"1m": [], "5m": [], "15m": []}
-    frames_missing = {"1m": [], "5m": [], "15m": []}
-    for symbol in WATCHLIST.values():
-        row = health.get(symbol) if isinstance(health.get(symbol), dict) else {}
-        candles = row.get("candles") if isinstance(row.get("candles"), dict) else {}
-        for timeframe in ("1m", "5m", "15m"):
-            frame = candles.get(timeframe) if isinstance(candles.get(timeframe), dict) else {}
-            count = frame.get("completed_candles", 0)
-            observed = frame.get("all_constituents_socket_observed") is True
-            ready = (isinstance(count, int) and not isinstance(count, bool)
-                     and count > 0 and observed)
-            (frames_ready if ready else frames_missing)[timeframe].append(symbol)
-
-    # Candle coverage is informational only. Start the scanner when the live
-    # socket is available; never wait for every symbol/timeframe to have a bar.
-    # Missing symbols remain visible in data_readiness for diagnostics.
+    # Readiness deliberately does not take a full candle-cache snapshot.
+    # The dashboard owns detailed per-symbol candle diagnostics; the scanner
+    # only needs transport state and never gates on candle coverage.
 
     now = time.time()
     if _last_readiness_master_result is None or now - _last_readiness_master_check_epoch >= 30:
@@ -635,8 +621,8 @@ def _check_market_data_readiness():
     return {
         "status": "READY",
         "reason": "Scanner started; candle coverage is reported for visibility and does not block scanning.",
-        "candles_ready": {key: len(value) for key, value in frames_ready.items()},
-        "candles_missing": {key: list(value) for key, value in frames_missing.items()},
+        "candle_coverage_gate": False,
+        "local_queue_data_gap": bool(feed.get("local_queue_data_gap")),
         "entry_authorized": False, "live_orders_enabled": False,
     }
 
