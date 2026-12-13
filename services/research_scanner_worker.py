@@ -639,22 +639,20 @@ def _run():
                     exchange_session_verified=bool(calendar.get("available")),
                 )
             policy = session_policy(now)
-            trading_day = bool(
-                calendar.get("available")
-                and is_nse_trading_day(now.date(), calendar.get("holidays", []))
+            calendar_available = bool(calendar.get("available"))
+            # Research scheduling may use weekdays when the holiday feed is
+            # unavailable. The final paper broker still requires a verified
+            # NSE calendar before it can commit any simulated entry.
+            trading_day = (
+                is_nse_trading_day(now.date(), calendar.get("holidays", []))
+                if calendar_available else now.weekday() < 5
             )
             # Research remains active throughout regular NSE hours. The strategy
             # API downgrades all off-window setups to WATCHLIST_ONLY.
             session_live = ((now.hour, now.minute) >= (9, 15)
                             and (now.hour, now.minute) < (15, 30))
             eligible = trading_day and session_live
-            if not calendar.get("available"):
-                _set(
-                    next_scan_at=None,
-                    last_status="WAITING_FOR_MARKET_SESSION",
-                    last_reason="Waiting for the NSE exchange calendar to be available; no scan or paper entry will run until the session is verified.",
-                )
-            elif not trading_day:
+            if not trading_day:
                 _set(
                     next_scan_at=None,
                     last_status="WAITING_FOR_MARKET_SESSION",
@@ -679,8 +677,10 @@ def _run():
                 elif _startup_scan_pending or time.monotonic() - last_scan_monotonic >= _INTERVAL:
                     if _stop.is_set():
                         break
-                    _set(last_status="SCANNING", next_scan_at=None, last_reason="Market data is ready. Starting the automatic strategy scan.")
-                    update_scan_progress("STARTING", "Readiness checks passed; initializing automatic strategy scan.")
+                    _set(last_status="SCANNING", next_scan_at=None,
+                         last_reason=("Starting research scan; NSE calendar unavailable, so paper entries remain fail-closed."
+                                      if not calendar_available else "Starting automatic strategy scan."))
+                    update_scan_progress("STARTING", "Starting research scan; per-symbol data availability determines candidate eligibility.")
                     # Measure the five-minute cadence from scan start, not
                     # completion, so a quota-paced full-universe scan does not
                     # silently add its runtime to the next interval.
