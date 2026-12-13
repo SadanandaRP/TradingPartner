@@ -43,6 +43,14 @@ def test_explicit_recovery_fetches_requested_timeframes_and_wakes_existing_build
 
     monkeypatch.setattr("services.fyers_history.fetch_history", fake_fetch)
     monkeypatch.setattr(
+        "services.fyers_data_socket.candle_snapshot",
+        lambda *args, **kwargs: [],
+    )
+    monkeypatch.setattr(
+        "services.fyers_data_socket.history_bootstrap_snapshot",
+        lambda *args, **kwargs: {"completed_candles": 0},
+    )
+    monkeypatch.setattr(
         "services.fyers_data_socket.request_candle_rebuild",
         lambda: wakeups.append(True) or True,
     )
@@ -57,7 +65,8 @@ def test_explicit_recovery_fetches_requested_timeframes_and_wakes_existing_build
     assert all(call[3]["use_cache"] is False for call in calls)
     assert result["status"] == "COMPLETED"
     assert result["completed_requests"] == 3
-    assert result["recovered_candles"] == 3
+    assert result["provider_candles"] == 3
+    assert result["newly_added_candles"] == 0
     assert wakeups == [True]
 
 
