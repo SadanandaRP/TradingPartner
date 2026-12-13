@@ -30,10 +30,6 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         expected = int(expected_trigger_bar_timestamp)
     except (TypeError, ValueError, OverflowError):
         return {"valid": False, "reason": "TRIGGER_BAR_TIMESTAMP_MISSING"}
-    feed = socket_snapshot()
-    if (feed.get("connected") is not True or feed.get("recovery_required") is True
-            or feed.get("reconnect_gap_detected") is True):
-        return {"valid": False, "reason": "SOCKET_GENERATION_NOT_TRUSTED"}
     symbol = canonical_symbol(symbol)
     today = moment.astimezone(IST).date()
     five_rows = candle_snapshot(symbol, 5, completed_only=True)
@@ -63,19 +59,6 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     if any(row.get("volume_integrity_invalidated") is True
            or row.get("volume_baseline_valid") is not True for row in constituents):
         return {"valid": False, "reason": "LOCAL_1M_VOLUME_INTEGRITY_INVALID"}
-    index_rows = candle_snapshot("NSE:NIFTY50-INDEX", 15, completed_only=True)
-    current_index_rows = [
-        row for row in index_rows
-        if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() == today
-    ]
-    if not any(
-        row.get("source") == "LOCAL_1M_AGGREGATION"
-        and row.get("complete") is True
-        and row.get("constituent_count") == 15
-        and row.get("expected_constituent_count") == 15
-        for row in current_index_rows
-    ):
-        return {"valid": False, "reason": "NO_COMPLETE_CURRENT_SESSION_LOCAL_NIFTY_15M_BAR"}
     return {
         "valid": True, "reason": None, "symbol": symbol,
         "trigger_bar_timestamp": expected, "trigger_bar_source": latest_five.get("source"),
@@ -114,6 +97,45 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         if candles_required else {"valid": True, "reason": None, "status": "NOT_REQUIRED"}
     )
     actual_candles_complete = candle_evidence.get("valid") is True
+    # Automatic paper mode uses only per-trade evidence. Missing market-wide
+    # context, L2 depth, calibration, strategy-health telemetry, NTP and journal
+    # diagnostics must not suppress otherwise valid paper experiments.
+    if automatic_paper_mode:
+        quote_age_ok = False
+        try:
+            quote_age_ok = age is not None and 0 <= float(age) <= 15
+        except (TypeError, ValueError, OverflowError):
+            quote_age_ok = False
+        spread_ok = False
+        try:
+            spread_ok = spread is not None and Decimal("0") <= Decimal(str(spread)) <= Decimal("0.08")
+        except Exception:
+            spread_ok = False
+        quote_ok = bool(source_valid and quote.get("quote_valid") and quote_age_ok
+                        and spread_ok and int(quote.get("volume") or 0) > 0
+                        and quote.get("bid") is not None and quote.get("ask") is not None
+                        and Decimal(str(quote.get("bid"))) > 0
+                        and Decimal(str(quote.get("ask"))) >= Decimal(str(quote.get("bid"))))
+        with connect() as db:
+            frozen = entries_blocked(db)
+        gates = {
+            "paper_mode": {"passed": True, "status": "PAPER_ONLY"},
+            "valid_fyers_quote": {"passed": quote_ok, "status": "VALID" if quote_ok else "INVALID"},
+            "symbol_candles": {"passed": actual_candles_complete,
+                               "status": "VALID" if actual_candles_complete else "INVALID",
+                               "evidence": candle_evidence},
+            "instrument": {"passed": bool(instrument_valid), "status": "VALID" if instrument_valid else "INVALID"},
+            "kill_switch": {"passed": not frozen, "status": "CLEAR" if not frozen else "BLOCKED"},
+        }
+        failures = [name for name, gate in gates.items() if not gate["passed"]]
+        return {"authorized": not failures,
+                "status": "AUTOMATIC_PAPER_EXPERIMENT" if not failures else "BLOCKED",
+                "gates": gates, "failed_gates": failures,
+                "risk_cap_pct": str(RISK_PER_TRADE_PCT) if not failures else "0",
+                "max_positions": MAX_OPEN_POSITIONS if not failures else 0,
+                "mode": "AUTOMATIC_PAPER_EXPERIMENT" if not failures else "BLOCKED",
+                "live_orders_enabled": False, "broker_data_access": "FYERS_READ_ONLY",
+                "entry_kind": entry_kind}
     quality=assess_quality(
         age_seconds=age,max_age_seconds=15,
         timestamp_consistent=age is not None and age>=0,
