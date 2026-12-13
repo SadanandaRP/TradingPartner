@@ -310,7 +310,7 @@ def _run_scan():
         reason = reason or rejected[0].get("reason")
     elif watchlist_only:
         status = "WATCHLIST_ONLY"
-        reason = "Ranked stock setups are shown for research; the market-regime or confirmation gate blocks paper entries."
+        reason = "No setup passed its own final entry conditions in this cycle; each symbol is evaluated independently."
     duration = round(max(0.0, time.monotonic() - started), 3)
     _last_scan_completed_epoch = time.time()
     _set(last_scan_at=now.isoformat(), last_scan_cycle_id=cycle_id,
