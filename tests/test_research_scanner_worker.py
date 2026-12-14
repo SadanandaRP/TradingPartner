@@ -47,39 +47,31 @@ def test_research_decisions_surfaces_missing_symbol_rows_as_explicit_skips(monke
 
 
 
-def test_scanner_data_quality_gate_requires_explicit_fresh_valid_check():
-    from services.research_scanner_worker import _data_quality_readiness
-
-    for fresh_status in ("NOT_STARTED", "RUNNING", "DEGRADED", "DISCONNECTED"):
-        result = _data_quality_readiness({
-            "status": "HEALTHY", "scanner_feed_status": "VALID",
-            "fresh_check_status": fresh_status,
-        })
-        assert result["status"] == "WAITING_FOR_DATA_QUALITY"
-        assert result["entry_authorized"] is False
-
-
-def test_scanner_data_quality_gate_blocks_currently_degraded_feed_after_fresh_check():
-    from services.research_scanner_worker import _data_quality_readiness
-
-    result = _data_quality_readiness({
-        "status": "DEGRADED", "scanner_feed_status": "DEGRADED",
-        "fresh_check_status": "VALID",
-    })
-    assert result["status"] == "WAITING_FOR_DATA_QUALITY"
-    assert result["entry_authorized"] is False
-
-
-def test_scanner_data_quality_gate_allows_only_current_healthy_valid_feed():
+def test_scanner_start_ignores_fresh_check_and_prefix_diagnostics_when_feed_quality_is_valid():
     from services.research_scanner_worker import _data_quality_readiness
 
     result = _data_quality_readiness({
         "status": "HEALTHY", "scanner_feed_status": "VALID",
-        "fresh_check_status": "VALID",
+        "fresh_check_status": "NOT_STARTED",
+        "feed_diagnostics": {"strategy_session_prefix": {"status": "INCOMPLETE"}},
     })
     assert result["status"] == "READY"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
+
+
+def test_scanner_start_waits_when_overall_or_scanner_feed_quality_is_not_valid():
+    from services.research_scanner_worker import _data_quality_readiness
+
+    for quality in (
+        {"status": "DEGRADED", "scanner_feed_status": "VALID"},
+        {"status": "HEALTHY", "scanner_feed_status": "DEGRADED"},
+        {"status": "UNKNOWN", "scanner_feed_status": "VALID"},
+    ):
+        result = _data_quality_readiness(quality)
+        assert result["status"] == "WAITING_FOR_DATA_QUALITY"
+        assert result["entry_authorized"] is False
+        assert result["live_orders_enabled"] is False
 
 
 def test_scanner_slot_rejects_overlapping_cycles_and_can_be_released():
@@ -226,162 +218,55 @@ def test_research_worker_budget_restore_failure_fails_closed(monkeypatch):
     assert state["live_orders_enabled"] is False
 
 
-def test_data_quality_readiness_accepts_valid_status_only_when_all_fields_match():
+def test_data_quality_readiness_uses_only_overall_and_scanner_quality_status():
     from services.research_scanner_worker import _data_quality_readiness
 
     result = _data_quality_readiness({
-        "status": "VALID",
-        "scanner_feed_status": "VALID",
-        "fresh_check_status": "VALID",
+        "status": "HEALTHY", "scanner_feed_status": "VALID",
+        "fresh_check_status": "NOT_STARTED",
     })
     assert result["status"] == "READY"
-    assert result["fresh_check_status"] == "VALID"
-    assert result["scanner_feed_status"] == "VALID"
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
 
 
-def test_data_quality_readiness_rejects_unknown_overall_status():
+def test_data_quality_readiness_rejects_degraded_overall_quality():
     from services.research_scanner_worker import _data_quality_readiness
 
     result = _data_quality_readiness({
-        "status": "DEGRADED",
-        "scanner_feed_status": "VALID",
-        "fresh_check_status": "VALID",
+        "status": "DEGRADED", "scanner_feed_status": "VALID",
     })
     assert result["status"] == "WAITING_FOR_DATA_QUALITY"
-    assert "overall=DEGRADED" in result["reason"]
     assert result["live_orders_enabled"] is False
 
 
-def test_market_data_readiness_blocks_disconnected_socket(monkeypatch):
-    import services.fyers_data_socket as socket
+def test_market_data_readiness_uses_data_feed_quality_as_sole_start_gate(monkeypatch):
+    import routers.api as api
     from services.research_scanner_worker import _check_market_data_readiness
 
-    monkeypatch.setattr(socket, "connection_snapshot", lambda: {
-        "connected": False, "recovery_required": False, "reconnect_gap_detected": False,
+    monkeypatch.setattr(api, "data_feed_quality", lambda: {
+        "status": "HEALTHY", "scanner_feed_status": "VALID",
+        "fresh_check_status": "NOT_STARTED",
+        "feed_diagnostics": {"strategy_session_prefix": {"status": "INCOMPLETE"}},
     })
-    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: (
-        (_ for _ in ()).throw(AssertionError("candles must not be checked before socket is healthy"))
-    ))
-
     result = _check_market_data_readiness()
-
-    assert result["status"] == "WAITING_FOR_SOCKET"
-    assert result["entry_authorized"] is False
-    assert result["live_orders_enabled"] is False
-
-
-def test_market_data_readiness_blocks_socket_recovery_or_reconnect_gap(monkeypatch):
-    import services.fyers_data_socket as socket
-    from services.research_scanner_worker import _check_market_data_readiness
-
-    monkeypatch.setattr(socket, "connection_snapshot", lambda: {
-        "connected": True, "recovery_required": False, "reconnect_gap_detected": True,
-    })
-    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [])
-
-    result = _check_market_data_readiness()
-
-    assert result["status"] == "WAITING_FOR_SOCKET"
-    assert result["entry_authorized"] is False
-    assert result["live_orders_enabled"] is False
-
-
-def test_market_data_readiness_waits_until_at_least_one_valid_completed_5m_bar(monkeypatch):
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    import services.fyers_data_socket as socket
-    import services.market_data as market_data
-    from services.research_scanner_worker import _check_market_data_readiness
-
-    monkeypatch.setattr(socket, "connection_snapshot", lambda: {
-        "connected": True, "recovery_required": False, "reconnect_gap_detected": False,
-        "local_queue_data_gap": False,
-    })
-    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [])
-    monkeypatch.setattr(market_data, "WATCHLIST", {
-        "AAA": "NSE:AAA-EQ", "BBB": "NSE:BBB-EQ",
-    })
-    now = datetime(2026, 12, 14, 9, 51, tzinfo=ZoneInfo("Asia/Kolkata"))
-
-    result = _check_market_data_readiness(now=now)
-
-    assert result["status"] == "WAITING_FOR_VALID_5M_DATA"
-    assert result["eligible_symbol_count"] == 0
-    assert result["universe_wide_candle_gate"] is False
-    assert result["entry_authorized"] is False
-    assert result["live_orders_enabled"] is False
-
-
-def test_market_data_readiness_starts_with_one_valid_symbol_without_waiting_for_universe_or_15m(monkeypatch):
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    import services.fyers_data_socket as socket
-    import services.market_data as market_data
-    from services.research_scanner_worker import _check_market_data_readiness
-
-    now = datetime(2026, 12, 14, 9, 51, tzinfo=ZoneInfo("Asia/Kolkata"))
-    valid_stamp = int(datetime(2026, 12, 14, 9, 45, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
-    monkeypatch.setattr(socket, "connection_snapshot", lambda: {
-        "connected": True, "recovery_required": False, "reconnect_gap_detected": False,
-        "local_queue_data_gap": False,
-    })
-    monkeypatch.setattr(market_data, "WATCHLIST", {
-        "AAA": "NSE:AAA-EQ", "BBB": "NSE:BBB-EQ",
-    })
-
-    def candles(symbol, minutes, *, completed_only=True):
-        assert minutes == 5
-        assert completed_only is True
-        if symbol != "NSE:AAA-EQ":
-            return []
-        return [{
-            "timestamp": valid_stamp, "complete": True,
-            "all_constituents_socket_observed": True,
-            "volume_baseline_valid": True,
-            "volume_integrity_invalidated": False,
-            "ticks": 5,
-        }]
-
-    monkeypatch.setattr(socket, "candle_snapshot", candles)
-
-    result = _check_market_data_readiness(now=now)
-
     assert result["status"] == "READY"
-    assert result["eligible_symbols"] == ["NSE:AAA-EQ"]
-    assert result["eligible_symbol_count"] == 1
-    assert result["universe_symbol_count"] == 2
-    assert result["required_startup_timeframes"] == ["5m"]
-    assert result["universe_wide_candle_gate"] is False
+    assert result["data_feed_quality"]["scanner_feed_status"] == "VALID"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
 
-def test_market_data_readiness_rejects_stale_or_unobserved_5m_bars(monkeypatch):
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    import services.fyers_data_socket as socket
-    import services.market_data as market_data
+def test_market_data_readiness_waits_when_data_feed_quality_is_not_valid(monkeypatch):
+    import routers.api as api
     from services.research_scanner_worker import _check_market_data_readiness
 
-    now = datetime(2026, 12, 14, 9, 51, tzinfo=ZoneInfo("Asia/Kolkata"))
-    old_stamp = int(datetime(2026, 12, 14, 9, 35, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
-    monkeypatch.setattr(socket, "connection_snapshot", lambda: {
-        "connected": True, "recovery_required": False, "reconnect_gap_detected": False,
-        "local_queue_data_gap": False,
+    monkeypatch.setattr(api, "data_feed_quality", lambda: {
+        "status": "HEALTHY", "scanner_feed_status": "DEGRADED",
     })
-    monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ"})
-    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [{
-        "timestamp": old_stamp, "complete": True,
-        "all_constituents_socket_observed": False,
-        "volume_baseline_valid": False,
-        "volume_integrity_invalidated": False,
-        "ticks": 0,
-    }])
-
-    result = _check_market_data_readiness(now=now)
-
-    assert result["status"] == "WAITING_FOR_VALID_5M_DATA"
-    assert result["eligible_symbol_count"] == 0
+    result = _check_market_data_readiness()
+    assert result["status"] == "WAITING_FOR_DATA_QUALITY"
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
 
 
 def test_start_research_scanner_is_idempotent_and_stop_is_safe():
@@ -788,23 +673,14 @@ def test_scanner_slot_cannot_be_released_by_a_non_owner_thread():
 
 
 
-def test_data_quality_readiness_blocks_unvalidated_strategy_session_prefix():
+def test_data_quality_readiness_does_not_add_session_prefix_as_a_second_gate():
     from services.research_scanner_worker import _data_quality_readiness
 
     result = _data_quality_readiness({
-        "status": "HEALTHY",
-        "scanner_feed_status": "VALID",
-        "fresh_check_status": "VALID",
-        "feed_diagnostics": {
-            "strategy_session_prefix": {
-                "status": "INCOMPLETE",
-                "valid_symbols": 48,
-                "expected_symbols": 50,
-            }
-        },
+        "status": "HEALTHY", "scanner_feed_status": "VALID",
+        "feed_diagnostics": {"strategy_session_prefix": {"status": "INCOMPLETE"}},
     })
-    assert result["status"] == "WAITING_FOR_SESSION_PREFIX"
-    assert "48/50" in result["reason"]
+    assert result["status"] == "READY"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
@@ -985,49 +861,23 @@ def test_session_prefix_bootstrap_does_not_fetch_without_fresh_live_quality(monk
 
 
 
-def test_market_data_readiness_bootstraps_prefix_even_when_socket_candles_pass(monkeypatch):
-    _mock_completed_candle_history_bootstrap(monkeypatch)
-    import services.fyers_connection as connection
-    import services.fyers_data_socket as socket
+def test_market_data_readiness_does_not_bootstrap_or_wait_for_session_prefix(monkeypatch):
     import routers.api as api
-    import services.market_data as market_data
-    import services.scanner as scanner
     from services import research_scanner_worker as worker
 
-    monkeypatch.setattr(connection, "fyers_status", lambda: {"connected": True})
-    monkeypatch.setattr(socket, "snapshot", lambda: {
-        "connected": True, "recovery_required": False,
-        "symbol_health": {
-            "NSE:AAA-EQ": {"quote_fresh": True},
-            "NSE:BBB-EQ": {"quote_fresh": True},
-        },
-    })
-    monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ", "BBB": "NSE:BBB-EQ"})
     quality = {
-        "status": "HEALTHY",
-        "live_feed_status": "HEALTHY",
-        "scanner_feed_status": "VALID",
-        "fresh_check_status": "VALID",
-        "feed_diagnostics": {
-            "strategy_session_prefix": {
-                "status": "INCOMPLETE", "valid_symbols": 1, "expected_symbols": 2,
-            }
-        },
+        "status": "HEALTHY", "scanner_feed_status": "VALID",
+        "feed_diagnostics": {"strategy_session_prefix": {"status": "INCOMPLETE"}},
     }
     monkeypatch.setattr(api, "data_feed_quality", lambda: quality)
-    calls = []
-    monkeypatch.setattr(worker, "_bootstrap_one_session_prefix", lambda current: (
-        calls.append(current) or {"status": "INCOMPLETE", "entry_authorized": False}
+    monkeypatch.setattr(worker, "_bootstrap_one_session_prefix", lambda *args, **kwargs: (
+        (_ for _ in ()).throw(AssertionError("prefix bootstrap is not a scanner-start gate"))
     ))
-    monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda: {"valid": True})
-
     result = worker._check_market_data_readiness()
-
-    assert calls == [quality]
-    assert result["status"] == "WAITING_FOR_SESSION_PREFIX"
+    assert result["status"] == "READY"
+    assert result["data_feed_quality"]["status"] == "HEALTHY"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
-
 
 
 def test_stale_5m_tail_is_refreshed_even_when_session_prefix_is_already_valid(monkeypatch):
