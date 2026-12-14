@@ -493,6 +493,7 @@ function renderScanner(s){
   else paperDetail.textContent='No manual approval · risk gates enforced';
  }
  const status=String(s?.last_status||s?.status||'UNKNOWN').toUpperCase();
+ renderScanProgress(s?.scan_progress||null,status,s?.last_reason||s?.last_scan_error_detail||'');
  const explicitDetail=s?.last_scan_error_detail||s?.last_reason;
  const outcomes=Array.isArray(s?.last_signals)?s.last_signals:[];
  const signalCount=outcomes.filter(x=>String(x.status||'').toUpperCase()==='SIGNAL').length;
@@ -521,7 +522,7 @@ function renderScanner(s){
   diagnostic.classList.toggle('is-blocked',status==='BLOCKED');
   diagnostic.classList.toggle('is-scanning',status==='SCANNING');
  }
- renderScanProgress(s?.scan_progress||null);
+
 
  renderScanResult({status:s?.last_status||'AWAITING SCAN',
   signals:Array.isArray(s?.last_signals)?s.last_signals:[],
@@ -595,11 +596,15 @@ function renderScannerDeepDiagnostics(s){
  }).sort((a,b)=>b.total-a.total).slice(0,50);
  setHtml('scanner-timing-table',timingRows.map(row=>'<tr><td><b>'+esc(row.symbol)+'</b></td>'+row.values.map(value=>'<td>'+value.toFixed(3)+' s</td>').join('')+'<td><b>'+row.total.toFixed(3)+' s</b></td></tr>').join('')||'<tr><td colspan="7" class="empty-cell">Per-symbol timings appear after a completed scan.</td></tr>');
 }
-function renderScanProgress(p){
+function renderScanProgress(p,scanStatus="UNKNOWN",scanReason=""){
  const stage=$("scan-progress-stage"),detail=$("scan-progress-detail"),badge=$("scan-progress-state"),elapsed=$("scan-progress-elapsed"),fill=$("scan-progress-fill");
  if(!stage||!detail||!badge||!elapsed||!fill)return;
  p=p||{};
- const k=String(p.stage||"IDLE").toUpperCase();
+ const fallbackStatus=String(scanStatus||"UNKNOWN").toUpperCase();
+ const hasProgress=Boolean(p.stage&&String(p.stage).toUpperCase()!=="IDLE");
+ const k=hasProgress?String(p.stage).toUpperCase():
+  (fallbackStatus==="SCANNING"||fallbackStatus==="RUNNING"?"RUNNING":
+   fallbackStatus==="ERROR"?"ERROR":"IDLE");
  const stages=[
   ["STARTING","Initializing scan"],
   ["INDEX_CONTEXT","NIFTY market context"],
@@ -607,21 +612,25 @@ function renderScanProgress(p){
   ["LIVE_BREADTH","Live market breadth"],
   ["INDEX_DAILY","Previous-session index data"],
   ["DAILY_HISTORY","Stock daily history"],
+  ["DAILY_PREFILTER","Daily history prefilter"],
   ["MARKET_REGIME","Market regime calculation"],
-  ["CANDIDATE_RANKING","Candidate ranking and setup checks"]
+  ["CANDIDATE_RANKING","Candidate ranking and setup checks"],
+  ["INTRADAY_HISTORY","Intraday history checks"],
+  ["CANDIDATE_EVALUATION","Candidate evaluation"],
+  ["INDEPENDENT_VALIDATION","Independent signal validation"]
  ];
  const index=stages.findIndex(item=>item[0]===k);
  const terminal=k==="COMPLETE"||k==="ERROR";
  const active=!terminal&&k!=="IDLE";
- const label=stages[index]?.[1]||({RUNNING:"Initializing strategy pipeline",COMPLETE:"Scan complete",ERROR:"Scan error",IDLE:"Waiting for scan"}[k]||k.replaceAll("_"," "));
+ const label=stages[index]?.[1]||({RUNNING:"Strategy pipeline is running",COMPLETE:"Scan complete",ERROR:"Scan error",IDLE:"Waiting for scan"}[k]||k.replaceAll("_"," "));
  stage.textContent=label;
- detail.textContent=p.detail||"Waiting for the next scanner update.";
+ detail.textContent=p.detail||(k==="RUNNING"?"The scanner is active; waiting for its next stage update.":scanReason||"The tracker updates automatically when the scanner worker publishes progress.");
  badge.textContent=active?(index>=0?"STEP "+(index+1)+"/"+stages.length:"RUNNING"):k;
  const startAt=p.started_at?Date.parse(p.started_at):NaN;
  elapsed.textContent=Number.isFinite(startAt)&&active
   ?"Elapsed "+Math.max(0,Math.floor((Date.now()-startAt)/1000))+"s"
   :k==="COMPLETE"?"Completed":k==="ERROR"?"Stopped":"Elapsed —";
- // This is stage progress, not a fabricated time-based completion estimate.
+ // Progress represents reported pipeline stages, not a time-based estimate.
  const percent=k==="COMPLETE"?100:k==="ERROR"?0:k==="IDLE"?0:
   index>=0?Math.round(((index+1)/stages.length)*90):4;
  fill.style.width=percent+"%";
