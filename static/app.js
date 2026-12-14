@@ -506,6 +506,7 @@ function renderScanner(s){
  }
  if(!detail)detail=status==='SCANNING'?'The automatic scanner is evaluating market data and candidate setups.':'No scan diagnostic has been reported yet.';
  const readiness=s?.data_readiness||{};
+ renderScannerDeepDiagnostics(s);
  const readinessText=readiness.status?('Data availability note: '+readiness.status+' — '+(readiness.reason||'')+' · per-symbol skips only; other clean symbols continue'):'';
  const coverageText=Number(coverage.requested)>0
   ?('Coverage: '+(coverage.daily_validated??0)+'/'+coverage.requested+' daily validated · '+(coverage.intraday_checked??0)+' intraday checked · '+(coverage.candidate_pool??0)+' candidates · '+(coverage.ranked_candidates??0)+' ranked · '+(coverage.final_symbol_outcomes??outcomes.length)+' outcomes · '+(coverage.skipped_symbols??0)+' skipped'+(coverage.diagnostic_rows_synthesized?' · '+coverage.diagnostic_rows_synthesized+' diagnostic rows reconstructed':''))
@@ -528,6 +529,64 @@ function renderScanner(s){
   symbol_scan_timings:s?.last_symbol_scan_timings});
 }
 
+function renderScannerDeepDiagnostics(s){
+ const readiness=s?.data_readiness||{},coverage=s?.last_scan_coverage||{};
+ const validation=s?.last_scan_validation||{},feedAudit=s?.last_market_data_audit||{};
+ const cadence=s?.last_scan_cadence_audit||{},protection=s?.last_missed_trade_protection||{};
+ const outcomes=Array.isArray(s?.last_signals)?s.last_signals:[];
+ const metric=(label,value)=>'<div class="regime-metric"><span>'+esc(label)+'</span><b>'+esc(value===null||value===undefined||value===''?'—':String(value))+'</b></div>';
+ const setHtml=(id,html)=>{const el=$(id);if(el)el.innerHTML=html;};
+ const setText=(id,value)=>{const el=$(id);if(el)el.textContent=value;};
+ setText('scanner-readiness-status',String(readiness.status||'WAITING').replaceAll('_',' '));
+ const eligible=Array.isArray(readiness.eligible_symbols)?readiness.eligible_symbols:[];
+ const readinessMetrics=[
+  ['SOCKET',readiness.socket_connected===true?'CONNECTED':readiness.socket_connected===false?'DISCONNECTED':'—'],
+  ['RECOVERY',readiness.recovery_required===true?'REQUIRED':readiness.recovery_required===false?'CLEAR':'—'],
+  ['RECONNECT GAP',readiness.reconnect_gap_detected===true?'LATCHED':readiness.reconnect_gap_detected===false?'CLEAR':'—'],
+  ['QUEUE GAP',readiness.local_queue_data_gap===true?'DETECTED':readiness.local_queue_data_gap===false?'CLEAR':'—'],
+  ['MINIMUM 5M SYMBOLS',readiness.minimum_valid_5m_symbols_required??'—'],
+  ['VALID 5M SYMBOLS',readiness.eligible_symbol_count??eligible.length],
+  ['CONFIGURED SYMBOLS',readiness.universe_symbol_count??'—'],
+  ['STARTUP TIMEFRAMES',(readiness.required_startup_timeframes||[]).join(', ')||'—']
+ ];
+ setHtml('scanner-readiness-grid',readinessMetrics.map(x=>metric(x[0],x[1])).join(''));
+ setText('scanner-readiness-reason',(readiness.reason||'No readiness reason reported.')
+  +(eligible.length?' · Eligible at startup: '+eligible.slice(0,12).join(', ')+(eligible.length>12?' …':''):''));
+ const coverageMetrics=[
+  ['REQUESTED',coverage.requested??s?.last_universe_requested??'—'],
+  ['DAILY VALIDATED',coverage.daily_validated??'—'],['INTRADAY CHECKED',coverage.intraday_checked??'—'],
+  ['CANDIDATE POOL',coverage.candidate_pool??'—'],['RANKED',coverage.ranked_candidates??s?.last_universe_ranked??'—'],
+  ['FINAL OUTCOMES',coverage.final_symbol_outcomes??outcomes.length],['SKIPPED',coverage.skipped_symbols??'—'],
+  ['RECONSTRUCTED DIAGNOSTICS',coverage.diagnostic_rows_synthesized??0]
+ ];
+ setHtml('scanner-coverage-grid',coverageMetrics.map(x=>metric(x[0],x[1])).join(''));
+ setText('scanner-validation-status',String(validation.status||'NOT RUN').replaceAll('_',' '));
+ const feedParts=['Feed audit: '+String(feedAudit.status||'NOT RUN'),
+  'Scan audit: '+String(s?.last_scan_audit_status||'NOT RUN'),
+  'Audit persisted: '+String(s?.last_audit_persisted??'—'),
+  'Market-data audit: '+String(s?.last_market_data_audit_status||'NOT RUN'),
+  'Validation checks: '+String(validation.checks_performed??'—'),
+  'REST requests: '+String((s?.last_fyers_rest_budget||{}).total_requests??'—')];
+ setText('scanner-audit-summary',feedParts.join(' · '));
+ const groups=new Map();
+ for(const row of outcomes){
+  const status=String(row?.status||'UNKNOWN').toUpperCase();
+  const reason=String(row?.reason||row?.skip_reason||status);
+  const key=['SKIPPED','DIAGNOSTIC_ONLY','ERROR','CANDLE_INVALID','STALE','FEED_SYNC_FAILED','QUOTE_UNAVAILABLE','RVOL_UNAVAILABLE'].includes(status)?reason:status;
+  if(!groups.has(key))groups.set(key,{count:0,symbols:[]});
+  const item=groups.get(key);item.count++;if(row?.symbol)item.symbols.push(row.symbol);
+ }
+ const reasonRows=[...groups.entries()].sort((a,b)=>b[1].count-a[1].count).slice(0,20);
+ setHtml('scanner-reason-table',reasonRows.map(([reason,item])=>'<tr><td>'+esc(reason.replaceAll('_',' '))+'</td><td><b>'+item.count+'</b></td><td>'+esc(item.symbols.join(', ')||'—')+'</td></tr>').join('')||'<tr><td colspan="3" class="empty-cell">No per-symbol outcomes recorded yet.</td></tr>');
+ const cycleMetrics=[
+  ['SCAN DURATION',s?.last_scan_duration_seconds!=null?Number(s.last_scan_duration_seconds).toFixed(3)+' s':'—'],
+  ['SCAN CYCLE',s?.last_scan_cycle_id?String(s.last_scan_cycle_id).slice(0,12):'—'],
+  ['CADENCE',cadence.status||'—'],['MISSED CYCLES',cadence.missed_cycles??s?.last_missed_scan_cycles??'—'],
+  ['SIGNALS',s?.last_scan_signal_count??'—'],['PAPER OPENED',s?.last_paper_entries_opened??'—'],
+  ['PAPER REJECTED',s?.last_paper_entries_rejected??'—'],['ENTRY RECONCILIATION',protection.status||'—']
+ ];
+ setHtml('scanner-cycle-grid',cycleMetrics.map(x=>metric(x[0],x[1])).join(''));
+}
 function renderScanProgress(p){
  const stage=$("scan-progress-stage"),detail=$("scan-progress-detail"),badge=$("scan-progress-state"),elapsed=$("scan-progress-elapsed"),fill=$("scan-progress-fill");
  if(!stage||!detail||!badge||!elapsed||!fill)return;
