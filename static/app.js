@@ -583,7 +583,10 @@ function renderScannerDeepDiagnostics(s){
   ['SCAN CYCLE',s?.last_scan_cycle_id?String(s.last_scan_cycle_id).slice(0,12):'—'],
   ['CADENCE',cadence.status||'—'],['MISSED CYCLES',cadence.missed_cycles??s?.last_missed_scan_cycles??'—'],
   ['SIGNALS',s?.last_scan_signal_count??'—'],['PAPER OPENED',s?.last_paper_entries_opened??'—'],
-  ['PAPER REJECTED',s?.last_paper_entries_rejected??'—'],['ENTRY RECONCILIATION',protection.status||'—']
+  ['PAPER REJECTED',s?.last_paper_entries_rejected??'—'],['ENTRY RECONCILIATION',protection.status||'—'],
+  ['WORKER STARTED',time(s?.worker_started_at)],['LAST HEARTBEAT',time(s?.last_heartbeat_at)],
+  ['NEXT SCAN',time(s?.next_scan_at)],['SCANS TODAY',s?.scans_today??'—'],
+  ['SCAN INTERVAL',s?.interval_seconds!=null?Number(s.interval_seconds)+' s':'—']
  ];
  setHtml('scanner-cycle-grid',cycleMetrics.map(x=>metric(x[0],x[1])).join(''));
  const timings=s?.last_symbol_scan_timings||{};
