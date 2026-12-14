@@ -128,6 +128,8 @@ _CALLBACK_DIAGNOSTICS = {
     "callback_duration_ms_last": None, "callback_duration_ms_max": 0.0,
     "symbol_callbacks": {},
 }
+# Bounded raw callback evidence; diagnostic only, never used to create candles.
+_CALLBACK_MINUTE_OBSERVATIONS = {}
 _QUEUE_OVERFLOW_EVENT = threading.Event()
 _DEPTH_QUEUE_OVERFLOW_EVENT = threading.Event()
 _DEPTH_QUEUE_DIAGNOSTICS = {
@@ -2052,6 +2054,10 @@ def snapshot():
         callback_diagnostics = dict(_CALLBACK_DIAGNOSTICS)
         callback_symbols = {key: dict(value) for key, value in
                             _CALLBACK_DIAGNOSTICS.get("symbol_callbacks", {}).items()}
+        callback_minute_observations = {
+            symbol: {int(stamp): dict(row) for stamp, row in rows.items()}
+            for symbol, rows in _CALLBACK_MINUTE_OBSERVATIONS.items()
+        }
     with _QUEUE_DIAGNOSTICS_LOCK:
         queue_diagnostics = dict(_queue_diagnostics)
         queue_shard_diagnostics = {key: dict(value) for key, value in _queue_shard_diagnostics.items()}
@@ -2209,25 +2215,71 @@ def snapshot():
             latest_closed_minute - 29 * 60 if latest_closed_minute >= session_open else session_open,
         )
         recent_expected = set(range(recent_window_start, latest_closed_minute + 1, 60))
-        recent_missing = sorted(recent_expected - set(minute_stamps))
+        observed_stamps = set(minute_stamps)
+        missing_stamps = sorted(expected_stamps - observed_stamps)
+        recent_missing = sorted(recent_expected - observed_stamps)
+        callback_minutes = callback_minute_observations.get(symbol, {})
+        known_feed_loss = bool(
+            state_snapshot.get("recovery_required")
+            or state_snapshot.get("reconnect_gap_detected")
+            or state_snapshot.get("local_queue_data_gap")
+            or queue_diagnostics.get("overflow_latched")
+        )
+        gap_classifications = {"NO_TRADE": [], "FEED_GAP": [], "UNCONFIRMED": []}
+        for missing_stamp in missing_stamps:
+            evidence = callback_minutes.get(missing_stamp) or {}
+            trade_stamp = evidence.get("latest_trade_timestamp")
+            if (
+                int(evidence.get("symbol_update_count") or 0) > 0
+                and (trade_stamp is None or int(trade_stamp) < missing_stamp)
+            ):
+                gap_classifications["NO_TRADE"].append(missing_stamp)
+            elif known_feed_loss:
+                gap_classifications["FEED_GAP"].append(missing_stamp)
+            else:
+                gap_classifications["UNCONFIRMED"].append(missing_stamp)
+        recent_missing_set = set(recent_missing)
+        recent_classifications = {
+            key: [stamp for stamp in values if stamp in recent_missing_set]
+            for key, values in gap_classifications.items()
+        }
         minute_continuity = {
-            "status": "VALID" if minute_stamps and expected_stamps == set(minute_stamps) else "DEGRADED",
+            "status": (
+                "VALID" if minute_stamps and not missing_stamps
+                else "NO_TRADE_ONLY" if missing_stamps
+                and not gap_classifications["FEED_GAP"]
+                and not gap_classifications["UNCONFIRMED"]
+                else "DEGRADED"
+            ),
             "completed_minutes": len(minute_stamps),
             "expected_minutes_from_open": expected_minutes,
-            "missing_minutes": len(expected_stamps - set(minute_stamps)),
+            "missing_minutes": len(missing_stamps),
+            "no_trade_minutes": len(gap_classifications["NO_TRADE"]),
+            "feed_gap_minutes": len(gap_classifications["FEED_GAP"]),
+            "unconfirmed_minutes": len(gap_classifications["UNCONFIRMED"]),
+            "no_trade_timestamps": gap_classifications["NO_TRADE"][:30],
+            "feed_gap_timestamps": gap_classifications["FEED_GAP"][:30],
+            "unconfirmed_timestamps": gap_classifications["UNCONFIRMED"][:30],
             "recent_window_start": recent_window_start if recent_expected else None,
             "recent_window_end": latest_closed_minute if recent_expected else None,
             "recent_expected_minutes": len(recent_expected),
             "recent_missing_minutes": len(recent_missing),
+            "recent_no_trade_minutes": len(recent_classifications["NO_TRADE"]),
+            "recent_feed_gap_minutes": len(recent_classifications["FEED_GAP"]),
+            "recent_unconfirmed_minutes": len(recent_classifications["UNCONFIRMED"]),
             "recent_missing_timestamps": recent_missing[:30],
             "coverage_status": (
-                "CONTIGUOUS_OBSERVED" if minute_stamps and expected_stamps == set(minute_stamps)
-                else "UNOBSERVED_INTERVALS" if minute_stamps else "NO_OBSERVATIONS"
+                "CONTIGUOUS_OBSERVED" if minute_stamps and not missing_stamps
+                else "NO_TRADE_INTERVALS_PRESENT" if missing_stamps
+                and not gap_classifications["FEED_GAP"]
+                and not gap_classifications["UNCONFIRMED"]
+                else "UNOBSERVED_INTERVALS"
             ),
             "unobserved_intervals_are_not_proof_of_feed_loss": True,
+            "classification_is_diagnostic_only": True,
             "first_timestamp": minute_stamps[0] if minute_stamps else None,
             "latest_timestamp": minute_stamps[-1] if minute_stamps else None,
-            "source": "OBSERVED_1M_ROWS_ONLY",
+            "source": "OBSERVED_1M_ROWS_PLUS_RAW_CALLBACK_MINUTE_EVIDENCE",
         }
         symbol_health[symbol] = {
             "local_1m_session_continuity": minute_continuity,
@@ -2546,6 +2598,7 @@ def _post_connect_setup(socket):
                     callback_duration_ms_last=None, callback_duration_ms_max=0.0,
                     symbol_callbacks={},
                 )
+                _CALLBACK_MINUTE_OBSERVATIONS.clear()
             _state.update(status="BOOTSTRAPPING", connected=True,
                           recovery_required=True, last_error=None)
         _subscribe_feed_symbols(socket, _SYMBOLS, "SymbolUpdate")
@@ -2662,8 +2715,27 @@ def _on_message(message):
                 if isinstance(payload, dict) and isinstance(symbol, str) and symbol in _SYMBOLS:
                     row = _CALLBACK_DIAGNOSTICS["symbol_callbacks"].setdefault(symbol, {"count": 0})
                     row["count"] = int(row.get("count") or 0) + 1
-                    row["last_callback_at"] = time.time()
+                    callback_at = time.time()
+                    row["last_callback_at"] = callback_at
                     row["last_message_type"] = payload.get("type")
+                    minute_start = int(callback_at // 60) * 60
+                    observations = _CALLBACK_MINUTE_OBSERVATIONS.setdefault(symbol, {})
+                    minute_row = observations.setdefault(minute_start, {
+                        "callback_count": 0, "symbol_update_count": 0,
+                        "latest_trade_timestamp": None,
+                    })
+                    minute_row["callback_count"] += 1
+                    if payload.get("type") in {"sf", "if"}:
+                        minute_row["symbol_update_count"] += 1
+                        trade_stamp = _epoch(payload.get("last_traded_time"))
+                        if trade_stamp is not None:
+                            previous_stamp = minute_row.get("latest_trade_timestamp")
+                            minute_row["latest_trade_timestamp"] = (
+                                trade_stamp if previous_stamp is None
+                                else max(int(previous_stamp), int(trade_stamp))
+                            )
+                    for old_minute in sorted(observations)[:-180]:
+                        observations.pop(old_minute, None)
             finally:
                 _CALLBACK_DIAGNOSTICS_LOCK.release()
     except queue.Full:
