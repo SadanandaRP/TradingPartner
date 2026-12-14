@@ -784,15 +784,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         validation_counts["research_quote_unavailable"]+=1
                         validation_failures.append({"symbol":symbol,"stage":"RESEARCH_QUOTE","details":[{"reason":quote_issue}]})
                     continue
-                if prepared["status"]=="RVOL_UNAVAILABLE":
-                    diagnostics=prepared.get("rvol_diagnostics") or {}
-                    diagnostic_reason=str(diagnostics.get("reason") or "UNKNOWN_RVOL_INTEGRITY_FAILURE")
-                    reason="TIME_OF_DAY_RVOL_" + diagnostic_reason
-                    symbol_skip_reasons[symbol]=reason
-                    validation_counts["rvol_unavailable"]+=1
-                    validation_failures.append({"symbol":symbol,"stage":"TIME_OF_DAY_RVOL",
-                        "details":diagnostics or {"reason":diagnostic_reason}})
-                    continue
                 if prepared["status"]!="READY":
                     raise MarketDataUnavailable(prepared.get("reason","CANDIDATE_PREPARATION_FAILED"))
                 research_quote=prepared["research_quote"]
