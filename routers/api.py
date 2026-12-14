@@ -643,7 +643,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     for timeframe in ("5m", "15m")
    },
    "worker_count": 1,
-   "description": "One worker builds all symbols in three universe-wide passes: all 1m, then all 5m from 1m, then all 15m from 5m. Only after every 15m symbol is processed does it validate all completed 1m, 5m and 15m candles. Dashboard snapshots read the last completed validation and never run candle validation. Completed-symbol counts mean at least one completed candle exists; they do not mean recent or continuous coverage. Missing candles are never synthesized.",
+   "description": "One worker processes all symbols in three universe-wide passes: inspect 1m socket sources, aggregate 5m from exact completed 1m sources, then aggregate 15m from exact completed 5m sources. Only after all 15m symbols are processed does it validate all timeframes. Processed/checked counts are audit coverage, not successful candle counts. Output counts separately report symbols with at least one completed candle; recent-valid and continuity counts are separate. Missing candles are never synthesized.",
   },
   "candle_quality_coverage": candle_quality_coverage,
   "candle_missing_symbols": {
