@@ -1925,7 +1925,6 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None) -> dic
                 if (epoch_ist_date(stamp) != session_date
                         or stamp + minutes * 60 > observed_at.timestamp()
                         or row.get("complete") is not True
-                        or row.get("volume_integrity_invalidated") is True
                         or row.get("all_constituents_socket_observed") is not True
                         or int(row.get("ticks") or 0) <= 0):
                     continue
