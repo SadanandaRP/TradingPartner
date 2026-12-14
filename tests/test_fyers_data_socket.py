@@ -2290,3 +2290,6 @@ def test_candle_validation_starts_only_after_all_15m_symbols_finish(monkeypatch)
         "1m": len(symbols), "5m": len(symbols), "15m": len(symbols),
     }
     assert stream._CANDLE_BUILD_STATE["stage"] == "INITIAL_PASS_COMPLETE"
+    events.clear()
+    stream.snapshot()
+    assert not any(event[0] == "VALIDATE" for event in events)
