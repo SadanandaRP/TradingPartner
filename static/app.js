@@ -920,6 +920,31 @@ function renderDataFeedQuality(payload){
  else if(validationStatus==='STALE')validationSummary='STALE · waiting for all 15m aggregation passes before validation';
  else validationSummary='WAITING · validation starts after all 15m symbols have been processed';
  set('candle-validation-status',validationSummary);
+ const phaseTimings=progress.phase_timings||{};
+ const waits=progress.between_passes_ms||{};
+ const cycle=progress.cycle_timing||{};
+ const durationText=ms=>Number.isFinite(Number(ms))?((Number(ms)>=1000)?(Number(ms)/1000).toFixed(2)+' s':Number(ms).toFixed(1)+' ms'):'—';
+ const stampText=value=>{const n=Number(value);return Number.isFinite(n)&&n>0?new Date(n*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'—';};
+ const phaseRow=(label,key)=>{
+  const item=phaseTimings[key]||{};
+  const started=Number(item.started_at)||null,completed=Number(item.completed_at)||null;
+  const isRunning=!!started&&!completed&&(key==='validation'?String(validation.status)==='RUNNING':String(progress.stage||'').endsWith('_'+key.toUpperCase()));
+  const elapsed=completed?item.duration_ms:(isRunning?Math.max(0,(Date.now()/1000-started)*1000):item.duration_ms);
+  return [label,completed?'COMPLETE':isRunning?'RUNNING':started?'INTERRUPTED':'WAITING',durationText(elapsed),stampText(started),stampText(completed)];
+ };
+ const waitRow=(label,key)=>['Wait · '+label,waits[key]===null||waits[key]===undefined?'WAITING':'MEASURED',durationText(waits[key]),'—','—'];
+ const timingRows=[
+  phaseRow('1m construction / source audit','1m'),waitRow('1m → 5m','1m_to_5m'),
+  phaseRow('5m aggregation','5m'),waitRow('5m → 15m','5m_to_15m'),
+  phaseRow('15m aggregation','15m'),waitRow('15m → validation','15m_to_validation'),
+  phaseRow('Validation','validation'),
+  ['TOTAL PIPELINE',cycle.completed_at?'COMPLETE':cycle.started_at?'RUNNING':'WAITING',
+   durationText(cycle.completed_at?cycle.duration_ms:(cycle.started_at?Math.max(0,(Date.now()/1000-Number(cycle.started_at))*1000):null)),
+   stampText(cycle.started_at),stampText(cycle.completed_at)]
+ ];
+ const timingBody=$('candle-timing-rows');
+ if(timingBody)timingBody.innerHTML=timingRows.map(row=>'<tr>'+row.map((cell,index)=>index===0?'<td><b>'+escHtml(cell)+'</b></td>':'<td>'+escHtml(cell)+'</td>').join('')+'</tr>').join('');
+
  set('candle-build-summary',phase
   ?((validating?'VALIDATING ':'PROCESSING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+(total||'—')+' symbols checked · '+fmtCoverage(phase))
   :(passComplete?'ALL 3 PASSES PROCESSED · '+(total||'—')+' symbols each · OUTPUT: '+fmtCoverage('1m')+' · '+fmtCoverage('5m')+' · '+fmtCoverage('15m'):('INITIAL PASS · '+Number(progress.initial_pass_symbols_checked||0)+' / '+(total||'—')+' symbols processed · '+stage.replaceAll('_',' '))));

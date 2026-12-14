@@ -34,6 +34,9 @@ _CANDLE_BUILD_STATE = {
     "initial_pass_started_at": None, "initial_pass_completed_at": None,
     "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
     "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
+    "phase_timings": {key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
+    "between_passes_ms": {"1m_to_5m": None, "5m_to_15m": None, "15m_to_validation": None},
+    "cycle_timing": {"started_at": None, "completed_at": None, "duration_ms": None},
 }
 # Validation is a distinct, universe-wide phase after all 15m construction.
 # Results are published atomically; snapshots only read this completed audit.
@@ -374,6 +377,32 @@ def _finalize_due_candles():
 
     pass_prefix = "BUILDING" if initial_pass else "UPDATING"
 
+    cycle_started_perf = time.perf_counter()
+    cycle_started_at = time.time()
+    with _LOCK:
+        _CANDLE_BUILD_STATE["cycle_timing"] = {
+            "started_at": cycle_started_at, "completed_at": None, "duration_ms": None,
+        }
+
+    def _start_timing_phase(name):
+        started_at = time.time()
+        started_perf = time.perf_counter()
+        with _LOCK:
+            _CANDLE_BUILD_STATE["phase_timings"][name] = {
+                "started_at": started_at, "completed_at": None, "duration_ms": None,
+            }
+        return started_perf
+
+    def _finish_timing_phase(name, started_perf):
+        completed_at = time.time()
+        duration_ms = round(max(0.0, time.perf_counter() - started_perf) * 1000.0, 3)
+        with _LOCK:
+            _CANDLE_BUILD_STATE["phase_timings"][name].update(
+                completed_at=completed_at, duration_ms=duration_ms,
+            )
+        return time.perf_counter()
+
+    phase_started_perf = _start_timing_phase("1m")
     # PASS 1: audit every symbol's canonical completed 1m source.
     # 1m OHLC is created only from observed socket ticks in _update_candles_locked.
     for index, symbol in enumerate(symbols, start=1):
@@ -396,6 +425,11 @@ def _finalize_due_candles():
                     initial_pass_symbols_checked=index,
                 )
 
+    previous_phase_end_perf = _finish_timing_phase("1m", phase_started_perf)
+    phase_started_perf = _start_timing_phase("5m")
+    with _LOCK:
+        _CANDLE_BUILD_STATE["between_passes_ms"]["1m_to_5m"] = round(max(0.0, phase_started_perf - previous_phase_end_perf) * 1000.0, 3)
+
     # PASS 2: only after the complete 1m universe pass, rebuild every 5m symbol.
     for index, symbol in enumerate(symbols, start=1):
         if _pipeline_stop.is_set() or _stopping.is_set():
@@ -415,6 +449,11 @@ def _finalize_due_candles():
             with _LOCK:
                 _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] = index
                 _CANDLE_BUILD_STATE.update(active_symbol=None, last_symbol=symbol)
+
+    previous_phase_end_perf = _finish_timing_phase("5m", phase_started_perf)
+    phase_started_perf = _start_timing_phase("15m")
+    with _LOCK:
+        _CANDLE_BUILD_STATE["between_passes_ms"]["5m_to_15m"] = round(max(0.0, phase_started_perf - previous_phase_end_perf) * 1000.0, 3)
 
     # PASS 3: only after every 5m symbol is processed, build 15m from 5m rows.
     for index, symbol in enumerate(symbols, start=1):
@@ -436,6 +475,11 @@ def _finalize_due_candles():
                 _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["15m"] = index
                 _CANDLE_BUILD_STATE.update(active_symbol=None, last_symbol=symbol)
 
+    previous_phase_end_perf = _finish_timing_phase("15m", phase_started_perf)
+    phase_started_perf = _start_timing_phase("validation")
+    with _LOCK:
+        _CANDLE_BUILD_STATE["between_passes_ms"]["15m_to_validation"] = round(max(0.0, phase_started_perf - previous_phase_end_perf) * 1000.0, 3)
+
     # Validation is deliberately downstream of the complete 15m universe pass.
     # It must never overlap 1m/5m/15m construction or be triggered by snapshots.
     with _LOCK:
@@ -449,11 +493,13 @@ def _finalize_due_candles():
         )
     except Exception:
         _logger.exception("Post-build candle validation did not complete.")
+        _finish_timing_phase("validation", phase_started_perf)
         with _LOCK:
             _CANDLE_BUILD_STATE.update(
                 active_symbol=None, stage="VALIDATION_FAILED",
             )
         return
+    _finish_timing_phase("validation", phase_started_perf)
     if not validation_complete:
         with _LOCK:
             _CANDLE_BUILD_STATE.update(
@@ -463,6 +509,10 @@ def _finalize_due_candles():
 
     with _LOCK:
         completed_at = time.time()
+        _CANDLE_BUILD_STATE["cycle_timing"].update(
+            completed_at=completed_at,
+            duration_ms=round(max(0.0, time.perf_counter() - cycle_started_perf) * 1000.0, 3),
+        )
         _CANDLE_BUILD_STATE.update(
             active_symbol=None,
             stage=(
@@ -2842,6 +2892,9 @@ def _reset_active_candle_state_locked():
             timeframe_symbols_checked={"1m": 0, "5m": 0, "15m": 0},
             timeframe_failures={"1m": 0, "5m": 0, "15m": 0},
             last_pass_failed_symbols={"1m": [], "5m": [], "15m": []},
+            phase_timings={key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
+            between_passes_ms={"1m_to_5m": None, "5m_to_15m": None, "15m_to_validation": None},
+            cycle_timing={"started_at": None, "completed_at": None, "duration_ms": None},
             initial_pass_started_at=None, initial_pass_completed_at=None,
         )
         # Only a fresh feed generation with a cleared candle cache may clear
