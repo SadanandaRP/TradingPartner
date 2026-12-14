@@ -369,12 +369,13 @@ def session_prefix_diagnostics(session_date=None):
 
 
 def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None, require_session_prefix: bool = False, force_history_refresh: bool = False, refresh_incomplete_prefix: bool = True):
-    """Return session history with validated local stream bars preferred for today.
+    """Return session history with price-valid local stream bars preferred for today.
 
-    Historical REST candles provide historical context. Equity socket bars
-    require verified in-interval volume deltas; index bars have no
-    traded-volume field and use explicitly labelled exchange-feed or receive
-    timestamps. No missing candles are synthesized.
+    Historical REST candles provide historical context. Current-session equity
+    bars retain their independent volume-attribution status; the scanner gates
+    each price-qualified candidate before RVOL/VWAP scoring. Index bars have no
+    traded-volume field and use explicitly labelled exchange-feed timestamps.
+    No missing candles are synthesized.
     """
     from datetime import datetime, timezone
     from zoneinfo import ZoneInfo
@@ -452,8 +453,6 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         row for row in local_bars
         if epoch_ist_date(row["timestamp"]) == local_date
         and row.get("complete")
-        and row.get("all_constituents_socket_observed") is True
-        and (row.get("volume_baseline_valid") or index_without_traded_volume)
         and row.get("ticks", 0) > 0
     ]
     max_age = 360 if minutes == 5 else 960
