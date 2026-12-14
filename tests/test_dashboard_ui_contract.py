@@ -68,3 +68,10 @@ def test_dashboard_never_falls_back_to_a_hardcoded_stock_universe_size():
     assert "payload.symbols_expected)||50" not in js
     assert "payload?.symbols_expected??50" not in js
 
+def test_socket_transport_indicators_use_authoritative_websocket_lifecycle_state():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "feed.transport_connected===true" in js
+    assert "p.feed_diagnostics?.transport||{}" in js
+    assert "transportDiag.connected??p.transport_connected" in js
+    assert "transportDiag.status||p.transport_status" in js
+    assert "const fyersConnected=f.connected===true" not in js
