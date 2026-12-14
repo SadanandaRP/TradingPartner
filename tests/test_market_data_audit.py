@@ -174,7 +174,7 @@ def test_audit_exposes_required_15m_universe_and_local_coverage_counts():
     assert result["symbols_with_valid_local_15m"] == ["NSE:RELIANCE-EQ"]
 
 
-def test_equity_local_5m_requires_a_valid_volume_delta_but_index_does_not():
+def test_equity_local_5m_volume_unverified_is_diagnostic_not_global_feed_blocker():
     equity = _symbol_health()
     equity["candles"]["5m"]["latest_volume_baseline_valid"] = False
     index = _symbol_health()
@@ -186,8 +186,10 @@ def test_equity_local_5m_requires_a_valid_volume_delta_but_index_does_not():
         expected_symbols=["NSE:RELIANCE-EQ", "NSE:NIFTY50-INDEX"],
         now_epoch=1000,
     )
-    assert result["status"] == "DEGRADED"
-    assert result["symbols_missing_5m"] == ["NSE:RELIANCE-EQ"]
+    assert result["status"] == "VALID"
+    assert result["symbols_missing_5m"] == []
+    assert result["symbols_with_valid_local_5m"] == ["NSE:RELIANCE-EQ", "NSE:NIFTY50-INDEX"]
+    assert result["volume_integrity_is_candidate_level"] is True
 
 
 def test_stock_15m_is_diagnostic_unless_explicitly_required():
