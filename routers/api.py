@@ -856,15 +856,26 @@ def start_data_feed_quality_check():
 
 
 def _apply_scanner_startup_readiness(payload):
- """Report socket availability; candle gaps and fresh-check status are informational."""
+ """Require the global feed-quality gate before declaring scanner startup ready."""
  connected = payload.get("transport_connected") is True
  recovering = payload.get("recovery_required") is True or payload.get("reconnect_gap_detected") is True
  if not connected or recovering:
   status = "WAITING_FOR_SOCKET"
   reason = "Waiting for a stable FYERS read-only socket connection."
+ elif (
+  payload.get("status") not in {"HEALTHY", "VALID"}
+  or payload.get("live_feed_status") not in {"HEALTHY", "VALID"}
+  or payload.get("scanner_feed_status") != "VALID"
+ ):
+  status = "WAITING_FOR_DATA_QUALITY"
+  reason = (
+   payload.get("scanner_feed_reason")
+   or payload.get("reason")
+   or "Waiting for the global Data Feed Quality checks to become VALID."
+  )
  else:
   status = "READY"
-  reason = "Scanner may run. Missing 1m/5m/15m candles are displayed for information only."
+  reason = "Global Data Feed Quality is VALID. Scanner may run; candidate-level checks still apply."
  payload["scanner_startup_status"] = status
  payload["scanner_startup_reason"] = reason
  payload["scanner_startup_entry_authorized"] = False
