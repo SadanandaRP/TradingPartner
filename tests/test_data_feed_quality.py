@@ -659,3 +659,35 @@ def test_socket_candle_message_pipeline_uses_one_fifo_worker():
     assert len(fyers_data_socket._MESSAGE_QUEUES) == 1
     assert fyers_data_socket._SYMBOL_QUEUE_INDEX
     assert set(fyers_data_socket._SYMBOL_QUEUE_INDEX.values()) == {0}
+
+def test_one_minute_source_validity_does_not_require_every_clock_minute():
+    symbol = "NSE:RELIANCE-EQ"
+    rows = {
+        symbol: {
+            "candles": {
+                "1m": {
+                    "completed_candles": 22,
+                    "latest_completed_age_seconds": 10.0,
+                    "latest_quality": {
+                        "price_quality": "VALID",
+                        "coverage_status": "COMPLETE",
+                        "source_provenance": "OBSERVED",
+                        "freshness": "FRESH",
+                    },
+                }
+            },
+            "local_1m_session_continuity": {
+                "completed_minutes": 22,
+                "recent_expected_minutes": 30,
+                "recent_missing_minutes": 8,
+            },
+        }
+    }
+
+    result = api._candle_quality_coverage(rows, [symbol])
+
+    assert result["1m"]["symbols_with_recent_valid_candle"] == 1
+    assert result["1m"]["symbols_with_continuous_source"] == 1
+    assert result["1m"]["symbols_missing_continuous_source"] == []
+    assert "missing clock minutes remain diagnostics" in result["1m"]["continuity_definition"]
+
