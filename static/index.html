@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=candle-audit-clarity-20261214">
+<link rel="stylesheet" href="/static/styles.css?v=candle-quality-diagnostics-20261214">
 </head>
 <body>
 <div class="app-shell">
@@ -145,7 +145,7 @@
  
  
  <section class="page-view" id="page-datafeed">
-  <div class="page-guide"><div class="page-guide-mark">04</div><div class="page-guide-copy"><b>How the live candle pipeline works</b><p>FYERS WebSocket ticks build 1-minute candles. Completed 1-minute candles are aggregated into 5-minute candles, then completed 5-minute candles into 15-minute candles. Validation runs only after all three build passes. No synthetic bars are created; a forming interval is not a completed candle.</p><div class="page-guide-points"><span><b>COMPLETED</b> A bar has closed and been published</span><span><b>RECENT / SOURCE-VALID</b> Freshness and source integrity checks; gaps remain visible diagnostics</span></div></div></div>
+  <div class="page-guide"><div class="page-guide-mark">04</div><div class="page-guide-copy"><b>How the live candle pipeline works</b><p>FYERS WebSocket ticks build 1-minute candles. Completed 1-minute candles are aggregated into 5-minute candles, then completed 5-minute candles into 15-minute candles. Validation runs only after all three build passes. No synthetic bars are created; a forming interval is not a completed candle.</p><div class="page-guide-points"><span><b>COMPLETED</b> A bar has closed and been published</span><span><b>RECENT / SOURCE-VALID</b> Price freshness and exact observed source chain</span><span><b>VOLUME-VERIFIED</b> Cumulative-volume attribution passed; index volume baseline is not required</span><span><b>FEED-VALID</b> Scanner feed audit passed for that timeframe</div></div></div>
   <div class="section-top candle-page-heading"><div><div class="section-kicker">LIVE MARKET DATA</div><h2>Candle pipeline</h2><p class="scanner-panel-copy">Observed FYERS ticks only · one builder · 1m → 5m → 15m · validation starts only after all three build passes.</p></div><span class="range-pill" id="datafeed-asof">WAITING FOR UPDATE</span></div>
 
   <div class="metric-grid candle-overview-grid candle-feed-quality-grid">
@@ -153,9 +153,9 @@
    <article class="metric-card"><div class="metric-label">SCANNER FEED QUALITY</div><div class="metric-value metric-value-small" id="datafeed-scanner-quality">WAITING</div><small id="datafeed-scanner-quality-reason">Current scanner data validation</small></article>
    <article class="metric-card"><div class="metric-label">SCANNER STARTUP GATE</div><div class="metric-value metric-value-small" id="datafeed-startup-gate">WAITING</div><small id="datafeed-startup-reason">Global scanner readiness</small></article>
    <article class="metric-card"><div class="metric-label">SOCKET TRANSPORT</div><div class="metric-value metric-value-small" id="datafeed-status">WAITING</div><small id="datafeed-socket-detail">Connection and recovery state</small></article>
-   <article class="metric-card"><div class="metric-label">1M · COMPLETED / RECENT / SOURCE-VALID</div><div class="metric-value metric-value-small" id="datafeed-1m-symbols">—</div><small>Latest observed candle quality · gaps are diagnostic</small></article>
-   <article class="metric-card"><div class="metric-label">5M · COMPLETED / RECENT / SOURCE-VALID</div><div class="metric-value metric-value-small" id="datafeed-5m-symbols">—</div><small>Five observed 1m sources required</small></article>
-   <article class="metric-card"><div class="metric-label">15M · COMPLETED / RECENT / SOURCE-VALID</div><div class="metric-value metric-value-small" id="datafeed-15m-symbols">—</div><small>Three completed 5m sources required</small></article>
+   <article class="metric-card"><div class="metric-label">1M · COMPLETED / PRICE-VALID / SOURCE-VALID</div><div class="metric-value metric-value-small" id="datafeed-1m-symbols">—</div><small>Latest observed candle quality · gaps are diagnostic</small></article>
+   <article class="metric-card"><div class="metric-label">5M · COMPLETED / PRICE-VALID / SOURCE-VALID / VOLUME-VERIFIED</div><div class="metric-value metric-value-small" id="datafeed-5m-symbols">—</div><small>Five observed 1m sources required</small></article>
+   <article class="metric-card"><div class="metric-label">15M · COMPLETED / PRICE-VALID / SOURCE-VALID / VOLUME-VERIFIED</div><div class="metric-value metric-value-small" id="datafeed-15m-symbols">—</div><small>Three completed 5m sources required</small></article>
    <article class="metric-card"><div class="metric-label">15M NEXT CLOSE · ESTIMATED</div><div class="metric-value metric-value-small" id="datafeed-15m-eta">—</div><small id="datafeed-15m-eta-detail">Scheduled interval close; publication follows the sequential build queue</small></article>
   </div>
 
@@ -176,8 +176,8 @@
   </article>
 
   <article class="panel candle-quality-panel">
-   <div class="panel-header"><div><div class="section-kicker">COVERAGE & DATA QUALITY</div><h3>Timeframe health</h3><p class="scanner-panel-copy">Completed availability, freshness and source continuity are separate measurements.</p></div><span class="mini-badge">READ ONLY</span></div>
-   <div class="table-scroll"><table class="wide-table candle-quality-table"><thead><tr><th>TIMEFRAME</th><th>COMPLETED BARS</th><th>RECENT VALID</th><th>SOURCE-VALID</th><th>GAPS / REASONS</th></tr></thead><tbody id="datafeed-symbols"><tr><td colspan="5">Waiting for candle quality snapshot.</td></tr></tbody></table></div>
+   <div class="panel-header"><div><div class="section-kicker">COVERAGE & DATA QUALITY</div><h3>Timeframe health</h3><p class="scanner-panel-copy">Completed availability, recent price validity, source-chain validity, volume-baseline verification and scanner feed validity are separate measurements. A completed candle can fail volume verification without being missing.</p></div><span class="mini-badge">READ ONLY</span></div>
+   <div class="table-scroll"><table class="wide-table candle-quality-table"><thead><tr><th>TIMEFRAME</th><th>COMPLETED</th><th>RECENT PRICE-VALID</th><th>SOURCE-VALID</th><th>VOLUME-VERIFIED</th><th>FEED-VALID</th><th>ISSUES / REASONS</th></tr></thead><tbody id="datafeed-symbols"><tr><td colspan="7">Waiting for candle quality snapshot.</td></tr></tbody></table></div>
    <div class="candle-scanner-note"><b id="datafeed-scanner-status">GAPS ARE INFORMATIONAL</b><span id="datafeed-reason">Per-symbol gaps do not pause scanning. Global socket and feed-integrity gates still apply.</span></div>
   </article>
 
@@ -238,6 +238,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=candle-audit-clarity-20261214" defer></script>
+<script src="/static/app.js?v=candle-quality-diagnostics-20261214" defer></script>
 </body>
 </html>
