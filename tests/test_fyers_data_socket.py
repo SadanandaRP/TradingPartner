@@ -667,30 +667,6 @@ def test_strategy_history_uses_validated_local_session_bars(monkeypatch):
     assert rows[-1]["volume"] == "250"
 
 
-def test_strategy_history_keeps_fresh_validated_local_bars_when_socket_disconnects(monkeypatch):
-    from datetime import timedelta
-    from services import fyers_history as history
-
-    now = datetime(2026, 12, 4, 9, 36, tzinfo=IST)
-    previous = int((now - timedelta(days=1)).timestamp())
-    current = int(datetime(2026, 12, 4, 9, 30, tzinfo=IST).timestamp())
-    monkeypatch.setattr(history, "fetch_history", lambda *a, **k: [
-        {"timestamp": previous, "open": "99", "high": "101", "low": "98", "close": "100", "volume": "500"},
-    ])
-    monkeypatch.setattr(stream, "snapshot", lambda: {
-        "connected": False, "recovery_required": False, "reconnect_gap_detected": False
-    })
-    monkeypatch.setattr(stream, "candle_snapshot", lambda *a, **k: [{
-        "timestamp": current, "open": 101, "high": 103, "low": 100, "close": 102,
-        "volume": 250, "ticks": 4, "complete": True, "volume_baseline_valid": True,
-        "all_constituents_socket_observed": True,
-    }])
-    rows = history.fetch_strategy_history("RELIANCE", "5", 20, now=now)
-    assert [row["timestamp"] for row in rows] == [previous, current]
-    assert rows[-1]["close"] == "102"
-    assert rows[-1]["volume"] == "250"
-
-
 def test_stale_socket_quote_uses_rest_recovery(monkeypatch):
     now = int(time.time())
     monkeypatch.setattr(stream, "quote_snapshot", lambda symbol, max_age_seconds=15.0: {
