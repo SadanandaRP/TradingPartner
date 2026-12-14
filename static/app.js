@@ -869,6 +869,15 @@ function renderDataFeedQuality(payload){
   return {tf,completed:Number(m.symbols_with_any_completed_candle??Math.max(0,expected-missingBase.length)),recent:Number(m.symbols_with_recent_valid_candle||0),continuous:Number(m.symbols_with_continuous_source||0),missing,m};
  });
  const transport=String(transportDiag.status||p.transport_status||'UNKNOWN').replaceAll('_',' ');
+ const qualityStatus=String(p.status||p.live_feed_status||'UNKNOWN');
+ const scannerQualityStatus=String(p.scanner_feed_status||'UNKNOWN');
+ const startupStatus=String(p.scanner_startup_status||'UNKNOWN');
+ set('datafeed-overall-quality',qualityStatus.replaceAll('_',' '));
+ set('datafeed-overall-reason',p.reason||'No live feed quality explanation returned.');
+ set('datafeed-scanner-quality',scannerQualityStatus.replaceAll('_',' '));
+ set('datafeed-scanner-quality-reason',p.scanner_feed_reason||'No scanner feed quality explanation returned.');
+ set('datafeed-startup-gate',startupStatus.replaceAll('_',' '));
+ set('datafeed-startup-reason',p.scanner_startup_reason||'No scanner startup readiness explanation returned.');
  set('datafeed-status',transport);
  const flag=(value)=>value===true?'YES':value===false?'NO':'—';
  set('datafeed-socket-detail','Connected '+flag(transportDiag.connected??p.transport_connected)+' · recovery '+flag(transportDiag.recovery_required??p.recovery_required)+' · reconnect gap '+flag(transportDiag.reconnect_gap_detected??p.reconnect_gap_detected));
