@@ -923,7 +923,7 @@ function renderDataFeedQuality(payload){
  const phaseTimings=progress.phase_timings||{};
  const waits=progress.between_passes_ms||{};
  const cycle=progress.cycle_timing||{};
- const durationText=ms=>Number.isFinite(Number(ms))?((Number(ms)>=1000)?(Number(ms)/1000).toFixed(2)+' s':Number(ms).toFixed(1)+' ms'):'—';
+ const durationText=ms=>ms===null||ms===undefined||ms===''?'—':(Number.isFinite(Number(ms))?((Number(ms)>=1000)?(Number(ms)/1000).toFixed(2)+' s':Number(ms).toFixed(1)+' ms'):'—');
  const stampText=value=>{const n=Number(value);return Number.isFinite(n)&&n>0?new Date(n*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'—';};
  const phaseRow=(label,key)=>{
   const item=phaseTimings[key]||{};

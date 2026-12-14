@@ -402,6 +402,14 @@ def _finalize_due_candles():
             )
         return time.perf_counter()
 
+    def _finish_cycle_timing():
+        completed_at = time.time()
+        with _LOCK:
+            _CANDLE_BUILD_STATE["cycle_timing"].update(
+                completed_at=completed_at,
+                duration_ms=round(max(0.0, time.perf_counter() - cycle_started_perf) * 1000.0, 3),
+            )
+
     phase_started_perf = _start_timing_phase("1m")
     # PASS 1: audit every symbol's canonical completed 1m source.
     # 1m OHLC is created only from observed socket ticks in _update_candles_locked.
@@ -494,6 +502,7 @@ def _finalize_due_candles():
     except Exception:
         _logger.exception("Post-build candle validation did not complete.")
         _finish_timing_phase("validation", phase_started_perf)
+        _finish_cycle_timing()
         with _LOCK:
             _CANDLE_BUILD_STATE.update(
                 active_symbol=None, stage="VALIDATION_FAILED",
@@ -501,6 +510,7 @@ def _finalize_due_candles():
         return
     _finish_timing_phase("validation", phase_started_perf)
     if not validation_complete:
+        _finish_cycle_timing()
         with _LOCK:
             _CANDLE_BUILD_STATE.update(
                 active_symbol=None, stage="VALIDATION_WAITING_FOR_NEXT_BUILD",
