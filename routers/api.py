@@ -302,6 +302,7 @@ def _candle_quality_coverage(symbol_rows, expected_symbols, scanner_audit=None):
    "symbols_with_continuous_source": len(continuous),
    "symbols_with_volume_verified_candle": len(volume_verified),
    "symbols_with_volume_verified_candle_list": volume_verified,
+   "volume_verification_required_symbols": sum(1 for symbol in expected_symbols if not symbol.endswith("-INDEX")),
    "symbols_with_feed_valid_candle": len(feed_valid_symbols),
    "feed_valid_required_symbols": feed_required_count,
    "symbols_missing_feed_valid_candle": [
@@ -457,7 +458,21 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   if other_missing:
    scanner_issues.append(f"{other_missing} symbols have no scanner-valid recent 5m candle")
  if scanner_audit.get("symbols_missing_15m"):
-  scanner_issues.append(f"{len(scanner_audit['symbols_missing_15m'])} symbols missing recent completed 15m candles")
+  local_15m_present = set(scanner_audit.get("symbols_with_local_15m_candle_records") or [])
+  missing_15m = list(scanner_audit.get("symbols_missing_15m") or [])
+  reasons_15m = scanner_audit.get("symbols_missing_15m_reasons") or {}
+  volume_unverified_15m = [
+   symbol for symbol in missing_15m
+   if symbol in local_15m_present
+   and "LOCAL_15M_VOLUME_BASELINE_UNVERIFIED" in (reasons_15m.get(symbol) or [])
+  ]
+  if volume_unverified_15m:
+   scanner_issues.append(
+    f"{len(volume_unverified_15m)} symbols have completed 15m candles, but their volume baselines are unverified"
+   )
+  other_missing_15m = len(missing_15m) - len(volume_unverified_15m)
+  if other_missing_15m:
+   scanner_issues.append(f"{other_missing_15m} symbols have no scanner-valid recent 15m candle")
  missing_5m_reason_counts = {}
  for reasons in (scanner_audit.get("symbols_missing_5m_reasons") or {}).values():
   for reason_code in set(reasons or []):
