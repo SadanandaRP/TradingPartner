@@ -1032,6 +1032,7 @@ def test_snapshot_reports_only_complete_same_session_5m_derived_15m_buckets(monk
         for offset in (0, 300, 600)
     ]
     assert stream.record_history_bootstrap(symbol, 5, rows) == 3
+    stream._validate_completed_candles([symbol], now_epoch=now)
     quality = stream.snapshot()["symbol_health"][symbol]["candles"]["15m"]["history_derived_from_5m"]
     assert quality["completed_candles"] == 1
     assert quality["latest_completed_timestamp"] == base
@@ -1041,6 +1042,7 @@ def test_snapshot_reports_only_complete_same_session_5m_derived_15m_buckets(monk
 
     with stream._LOCK:
         stream._history_candles[key].pop(base + 300, None)
+    stream._validate_completed_candles([symbol], now_epoch=now)
     incomplete = stream.snapshot()["symbol_health"][symbol]["candles"]["15m"]["history_derived_from_5m"]
     assert incomplete["completed_candles"] == 0
     assert incomplete["source"] is None
