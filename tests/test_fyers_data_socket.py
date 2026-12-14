@@ -1016,6 +1016,10 @@ def test_scanner_15m_snapshot_does_not_promote_current_5m_history_to_live_15m(mo
 
 
 def test_snapshot_reports_only_complete_same_session_5m_derived_15m_buckets(monkeypatch):
+    import threading
+
+    monkeypatch.setattr(stream, "_pipeline_stop", threading.Event())
+    monkeypatch.setattr(stream, "_stopping", threading.Event())
     now = datetime(2026, 12, 9, 12, 38, tzinfo=IST).timestamp()
     monkeypatch.setattr(stream.time, "time", lambda: now)
     symbol = "NSE:RELIANCE-EQ"
