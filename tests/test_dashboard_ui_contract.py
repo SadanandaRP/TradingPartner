@@ -108,10 +108,13 @@ def test_candle_quality_dashboard_separates_price_source_volume_and_feed_validit
     assert '"symbols_with_volume_verified_candle": len(volume_verified)' in api
     assert '"symbols_with_feed_valid_candle": len(feed_valid_symbols)' in api
     assert '"feed_valid_required_symbols": feed_required_count' in api
+    assert '"volume_verification_required_symbols": sum(1 for symbol in expected_symbols if not symbol.endswith("-INDEX"))' in api
+    assert "symbols have completed 15m candles, but their volume baselines are unverified" in api
     assert "symbols have completed 5m candles, but their volume baselines are unverified" in api
     assert "symbols missing recent completed 5m candles" not in api
     assert "volumeVerified:Number(m.symbols_with_volume_verified_candle||0)" in js
     assert "feedValid:Number(m.symbols_with_feed_valid_candle||0)" in js
+    assert "volumeRequired:Number(m.volume_verification_required_symbols??expected)" in js
     assert "VOLUME-VERIFIED" in html
     assert "FEED-VALID" in html
     assert "<th>VOLUME-VERIFIED</th><th>FEED-VALID</th>" in html
