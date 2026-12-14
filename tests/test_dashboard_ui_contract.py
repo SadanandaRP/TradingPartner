@@ -75,3 +75,16 @@ def test_socket_transport_indicators_use_authoritative_websocket_lifecycle_state
     assert "transportDiag.connected??p.transport_connected" in js
     assert "transportDiag.status||p.transport_status" in js
     assert "const fyersConnected=f.connected===true" not in js
+
+
+def test_candle_dashboard_distinguishes_processed_symbols_from_candle_outputs():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "Audit 1-minute source" in html
+    assert "Aggregate 5-minute" in html
+    assert "Aggregate 15-minute" in html
+    assert "SYMBOLS PROCESSED" in html
+    assert "bars present" in js
+    assert "ALL 3 PASSES PROCESSED" in js
+    assert "checked 1m" in js
+    assert "Processed/checked counts are audit coverage, not successful candle counts." in (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
