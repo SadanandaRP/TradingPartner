@@ -159,6 +159,16 @@
    <article class="metric-card"><div class="metric-label">15M NEXT CLOSE · ESTIMATED</div><div class="metric-value metric-value-small" id="datafeed-15m-eta">—</div><small id="datafeed-15m-eta-detail">Scheduled interval close; publication follows the sequential build queue</small></article>
   </div>
 
+  <article class="panel">
+   <div class="panel-header"><div><div class="section-kicker">GLOBAL TRANSPORT GATE</div><h3>Four feed-health checks</h3><p class="scanner-panel-copy">Only connection, recovery, quote-stream freshness and message-queue health determine global feed validity. Candle gaps, last-trade activity and volume attribution remain per-symbol diagnostics.</p></div><span class="mini-badge">FOUR CHECKS</span></div>
+   <div class="candle-transport-grid" id="datafeed-global-checks">
+    <div><small>FYERS WEBSOCKET</small><b id="datafeed-global-socket">WAITING</b></div>
+    <div><small>RECOVERY STATE</small><b id="datafeed-global-recovery">WAITING</b></div>
+    <div><small>QUOTE STREAM</small><b id="datafeed-global-quotes">WAITING</b></div>
+    <div><small>MESSAGE QUEUE</small><b id="datafeed-global-queue">WAITING</b></div>
+   </div>
+  </article>
+
   <article class="panel candle-pipeline-panel">
    <div class="panel-header"><div><div class="section-kicker">SINGLE WORKER · STRICT ORDER</div><h3>Build and validation sequence</h3><p class="scanner-panel-copy">All 1m source symbols are inspected first, then all 5m aggregates, then all 15m aggregates. Processed counts are not candle-success counts.</p></div><span class="mini-badge" id="candle-build-mode">SEQUENTIAL</span></div>
    <div class="candle-stage-list">
