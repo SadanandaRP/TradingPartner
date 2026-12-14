@@ -788,7 +788,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     raise MarketDataUnavailable(prepared.get("reason","CANDIDATE_PREPARATION_FAILED"))
                 research_quote=prepared["research_quote"]
                 m15=prepared["m15"]
-                tod_rvol=prepared["tod_rvol"]
                 precheck=daily_precheck[symbol]
                 adr_abs,adr_pct,obstacles=precheck["adr_abs"],precheck["adr_pct"],list(precheck["obstacles"])
                 price=research_quote["price"];prev=float(daily[-1]["close"]);opening=research_quote["open"]
