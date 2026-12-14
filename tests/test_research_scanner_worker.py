@@ -114,6 +114,27 @@ def test_manual_research_scan_waits_for_data_quality_before_calling_scanner(monk
     assert result["live_orders_enabled"] is False
 
 
+def test_manual_paper_run_waits_for_valid_live_feed(monkeypatch):
+    from routers import strategy
+    from services import research_scanner_worker as worker
+
+    monkeypatch.setattr(worker, "_check_market_data_readiness", lambda: {
+        "status": "WAITING_FOR_VALID_5M_DATA",
+        "reason": "Waiting for a fresh completed 5m candle.",
+    })
+    monkeypatch.setattr(strategy, "run_paper_strategy", lambda _symbols: (_ for _ in ()).throw(
+        AssertionError("paper strategy must not run before live feed readiness")
+    ))
+
+    result = strategy.paper_run_endpoint("RELIANCE")
+
+    assert result["status"] == "WAITING_FOR_MARKET_DATA"
+    assert result["opened"] == []
+    assert result["rejected"] == []
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
 def test_manual_research_scan_rejects_when_another_scan_owns_slot(monkeypatch):
     from routers import strategy
     from services import research_scanner_worker as worker
