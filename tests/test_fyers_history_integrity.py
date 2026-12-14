@@ -139,6 +139,32 @@ def test_intraday_history_waits_for_shared_rest_slot(monkeypatch):
     assert calls == [{"max_wait_seconds": 1.5}]
 
 
+def test_strategy_history_keeps_price_valid_socket_bar_when_volume_is_unverified(monkeypatch):
+    now = datetime(2026, 12, 8, 10, 1, tzinfo=IST)
+    stamp = int(datetime(2026, 12, 8, 9, 55, tzinfo=IST).timestamp())
+    local_bar = {
+        "timestamp": stamp, "open": 100, "high": 102, "low": 99,
+        "close": 101, "volume": 500, "complete": True, "ticks": 5,
+        "all_constituents_socket_observed": True,
+        "volume_baseline_valid": False,
+        "volume_integrity_invalidated": True,
+        "source": "LOCAL_1M_AGGREGATION",
+    }
+    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: [])
+    import services.fyers_data_socket as socket
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": True, "recovery_required": False,
+        "reconnect_gap_detected": False,
+    })
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [local_bar])
+
+    rows = history.fetch_strategy_history("NSE:RELIANCE-EQ", "5", 1, now=now)
+
+    assert [row["timestamp"] for row in rows] == [stamp]
+    assert rows[0]["close"] == "101"
+    assert rows[0]["volume"] == "500"
+
+
 def test_strategy_history_uses_quota_aware_wait(monkeypatch):
     calls = []
     now = datetime(2026, 12, 8, 10, 0, tzinfo=IST)
