@@ -1172,6 +1172,48 @@ def _update_candles(*args, **kwargs):
     """
     return _update_candles_locked(*args, **kwargs)
 
+def _socket_volume_observation_state(
+    previous_total, previous_stamp, previous_date, volume_total, stamp,
+    session_date, last_qty, index_without_volume,
+):
+    """Calculate per-tick volume attribution without holding the shared cache lock.
+
+    This is deliberately constant-time. Historical volume baselines and RVOL
+    are calculated by the scanner from immutable candle snapshots, never here.
+    """
+    volume_reset = False
+    if previous_date != session_date:
+        previous_total = None
+        previous_stamp = None
+    if previous_total is not None and volume_total < previous_total:
+        previous_total = None
+        previous_stamp = None
+        volume_reset = True
+    cumulative_delta = (
+        volume_total - previous_total if previous_total is not None else None
+    )
+    verified_trade_delta = bool(
+        not index_without_volume and not volume_reset and last_qty > 0
+        and cumulative_delta == last_qty
+    )
+    duplicate_trade_observation = bool(
+        not index_without_volume and not volume_reset
+        and previous_total is not None and previous_stamp is not None
+        and stamp == previous_stamp and cumulative_delta == 0
+        and last_qty > 0
+    )
+    same_interval_volume_verified = bool(
+        not index_without_volume and not volume_reset
+        and last_qty > 0 and cumulative_delta is not None
+        and cumulative_delta >= last_qty
+    )
+    return (
+        previous_total, previous_stamp, volume_reset, cumulative_delta,
+        verified_trade_delta, duplicate_trade_observation,
+        same_interval_volume_verified,
+    )
+
+
 def _update_candles_locked(
     symbol: str, price: float, volume_total: int, stamp: int,
     last_qty: int = 0, *, timestamp_source: str = "EXCHANGE_LAST_TRADE_TIME",
@@ -1189,36 +1231,36 @@ def _update_candles_locked(
         return
     session_date = local.date().isoformat()
     index_without_volume = symbol in _INDEX_SYMBOLS
+    # Snapshot the cumulative-volume anchor briefly, then do its arithmetic
+    # outside the shared lock. The ordered message worker preserves tick order.
     with _LOCK:
-        previous_total = _last_day_volume.get(symbol)
-        previous_stamp = _last_volume_timestamp.get(symbol)
-        previous_date = _last_volume_date.get(symbol)
-        volume_reset = False
-        if previous_date != session_date:
-            previous_total = None
-            previous_stamp = None
-        if previous_total is not None and volume_total < previous_total:
-            previous_total = None
-            previous_stamp = None
-            volume_reset = True
-        cumulative_delta = (
-            volume_total - previous_total if previous_total is not None else None
+        anchor = (
+            _last_day_volume.get(symbol),
+            _last_volume_timestamp.get(symbol),
+            _last_volume_date.get(symbol),
         )
-        verified_trade_delta = bool(
-            not index_without_volume and not volume_reset and last_qty > 0
-            and cumulative_delta == last_qty
+    volume_state = _socket_volume_observation_state(
+        *anchor, volume_total, stamp, session_date, last_qty, index_without_volume,
+    )
+    with _LOCK:
+        # A reconnect/recovery quote may have refreshed the anchor between the
+        # snapshot and commit. Recompute only in that rare race, against the
+        # current anchor, so no volume delta is applied to stale state.
+        current_anchor = (
+            _last_day_volume.get(symbol),
+            _last_volume_timestamp.get(symbol),
+            _last_volume_date.get(symbol),
         )
-        duplicate_trade_observation = bool(
-            not index_without_volume and not volume_reset
-            and previous_total is not None and previous_stamp is not None
-            and stamp == previous_stamp and cumulative_delta == 0
-            and last_qty > 0
-        )
-        same_interval_volume_verified = bool(
-            not index_without_volume and not volume_reset
-            and last_qty > 0 and cumulative_delta is not None
-            and cumulative_delta >= last_qty
-        )
+        if current_anchor != anchor:
+            volume_state = _socket_volume_observation_state(
+                *current_anchor, volume_total, stamp, session_date, last_qty,
+                index_without_volume,
+            )
+        (
+            previous_total, previous_stamp, volume_reset, cumulative_delta,
+            verified_trade_delta, duplicate_trade_observation,
+            same_interval_volume_verified,
+        ) = volume_state
         interval = 60
         start = stamp - (stamp % interval)
         key = (symbol, 1)
