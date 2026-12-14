@@ -624,6 +624,9 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    "validation": dict(candle_build_progress.get("validation") or {}),
    "initial_pass_started_at": candle_build_progress.get("initial_pass_started_at"),
    "initial_pass_completed_at": candle_build_progress.get("initial_pass_completed_at"),
+   "phase_timings": dict(candle_build_progress.get("phase_timings") or {}),
+   "between_passes_ms": dict(candle_build_progress.get("between_passes_ms") or {}),
+   "cycle_timing": dict(candle_build_progress.get("cycle_timing") or {}),
    "total_symbols": len(scanner_symbols),
    "coverage_total_symbols": len(scanner_symbols),
    "completed_symbols": {
