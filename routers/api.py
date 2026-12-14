@@ -232,13 +232,23 @@ def _nse_feed_session(now_epoch):
           "session_date":None,"calendar_verified":False}
 
 
-def _candle_quality_coverage(symbol_rows, expected_symbols):
+def _candle_quality_coverage(symbol_rows, expected_symbols, scanner_audit=None):
  """Separate candle presence, freshness and verified source continuity."""
  thresholds = {"1m": 120.0, "5m": 360.0, "15m": 1200.0}
  result = {}
  for timeframe, max_age in thresholds.items():
-  available, recent, continuous = [], [], []
+  available, recent, continuous, volume_verified = [], [], [], []
   missing_reasons = {}
+  audit = scanner_audit if isinstance(scanner_audit, dict) else {}
+  if timeframe == "1m":
+   feed_valid_symbols = set(audit.get("symbols_with_live_local_1m_candle_records") or [])
+   feed_required_count = len(expected_symbols)
+  elif timeframe == "5m":
+   feed_valid_symbols = set(audit.get("symbols_with_valid_local_5m") or [])
+   feed_required_count = len(expected_symbols)
+  else:
+   feed_valid_symbols = set(audit.get("symbols_with_valid_local_15m") or [])
+   feed_required_count = int(audit.get("required_15m_symbols_count") or len(expected_symbols))
   for symbol in expected_symbols:
    item = symbol_rows.get(symbol) or {}
    frame = (item.get("candles") or {}).get(timeframe) or {}
@@ -246,6 +256,9 @@ def _candle_quality_coverage(symbol_rows, expected_symbols):
     available.append(symbol)
    quality = frame.get("latest_quality") or {}
    age = frame.get("latest_completed_age_seconds")
+   if symbol.endswith("-INDEX") or frame.get("latest_volume_baseline_valid") is True:
+    if int(frame.get("completed_candles") or 0) > 0:
+     volume_verified.append(symbol)
    observed_complete = (
     quality.get("price_quality") == "VALID"
     and quality.get("coverage_status") == "COMPLETE"
@@ -287,6 +300,11 @@ def _candle_quality_coverage(symbol_rows, expected_symbols):
    "symbols_with_any_completed_candle": len(available),
    "symbols_with_recent_valid_candle": len(recent),
    "symbols_with_continuous_source": len(continuous),
+   "symbols_with_volume_verified_candle": len(volume_verified),
+   "symbols_with_volume_verified_candle_list": volume_verified,
+   "symbols_with_feed_valid_candle": len(feed_valid_symbols),
+   "feed_valid_required_symbols": feed_required_count,
+   "symbols_missing_feed_valid_candle": [s for s in expected_symbols if s not in feed_valid_symbols],
    "symbols_missing_recent_valid_candle": [s for s in expected_symbols if s not in recent],
    "symbols_missing_continuous_source": [s for s in expected_symbols if s not in continuous],
    "symbols_missing_continuous_source_reasons": missing_reasons,
@@ -420,7 +438,21 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
  if scanner_audit.get("symbols_missing_1m"):
   scanner_issues.append(str(len(scanner_audit["symbols_missing_1m"])) + " symbols missing completed live 1m candles")
  if scanner_audit.get("symbols_missing_5m"):
-  scanner_issues.append(f"{len(scanner_audit['symbols_missing_5m'])} symbols missing recent completed 5m candles")
+  local_5m_present = set(scanner_audit.get("symbols_with_local_5m_candle_records") or [])
+  missing_5m = list(scanner_audit.get("symbols_missing_5m") or [])
+  reasons_5m = scanner_audit.get("symbols_missing_5m_reasons") or {}
+  volume_unverified = [
+   symbol for symbol in missing_5m
+   if symbol in local_5m_present
+   and "LOCAL_5M_VOLUME_BASELINE_UNVERIFIED" in (reasons_5m.get(symbol) or [])
+  ]
+  if volume_unverified:
+   scanner_issues.append(
+    f"{len(volume_unverified)} symbols have completed 5m candles, but their volume baselines are unverified"
+   )
+  other_missing = len(missing_5m) - len(volume_unverified)
+  if other_missing:
+   scanner_issues.append(f"{other_missing} symbols have no scanner-valid recent 5m candle")
  if scanner_audit.get("symbols_missing_15m"):
   scanner_issues.append(f"{len(scanner_audit['symbols_missing_15m'])} symbols missing recent completed 15m candles")
  missing_5m_reason_counts = {}
@@ -469,7 +501,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     for interval in ("1m", "5m", "15m")
    },
   })
- candle_quality_coverage = _candle_quality_coverage(symbols, scanner_symbols)
+ candle_quality_coverage = _candle_quality_coverage(symbols, scanner_symbols, scanner_audit)
  return {
   "status": status,
   "reason": reason,
