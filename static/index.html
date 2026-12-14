@@ -153,7 +153,7 @@
    <article class="metric-card"><div class="metric-label">SCANNER FEED QUALITY</div><div class="metric-value metric-value-small" id="datafeed-scanner-quality">WAITING</div><small id="datafeed-scanner-quality-reason">Current scanner data validation</small></article>
    <article class="metric-card"><div class="metric-label">SCANNER STARTUP GATE</div><div class="metric-value metric-value-small" id="datafeed-startup-gate">WAITING</div><small id="datafeed-startup-reason">Global scanner readiness</small></article>
    <article class="metric-card"><div class="metric-label">SOCKET TRANSPORT</div><div class="metric-value metric-value-small" id="datafeed-status">WAITING</div><small id="datafeed-socket-detail">Connection and recovery state</small></article>
-   <article class="metric-card"><div class="metric-label">1M · COMPLETED / RECENT / CONTINUOUS</div><div class="metric-value metric-value-small" id="datafeed-1m-symbols">—</div><small>Local completed bars · source continuity</small></article>
+   <article class="metric-card"><div class="metric-label">1M · COMPLETED / RECENT / SOURCE-VALID</div><div class="metric-value metric-value-small" id="datafeed-1m-symbols">—</div><small>Latest observed candle quality · gaps are diagnostic</small></article>
    <article class="metric-card"><div class="metric-label">5M · COMPLETED / RECENT / SOURCE-VALID</div><div class="metric-value metric-value-small" id="datafeed-5m-symbols">—</div><small>Five observed 1m sources required</small></article>
    <article class="metric-card"><div class="metric-label">15M · COMPLETED / RECENT / SOURCE-VALID</div><div class="metric-value metric-value-small" id="datafeed-15m-symbols">—</div><small>Three completed 5m sources required</small></article>
    <article class="metric-card"><div class="metric-label">15M NEXT CLOSE · ESTIMATED</div><div class="metric-value metric-value-small" id="datafeed-15m-eta">—</div><small id="datafeed-15m-eta-detail">Scheduled interval close; publication follows the sequential build queue</small></article>
@@ -173,7 +173,7 @@
 
   <article class="panel candle-quality-panel">
    <div class="panel-header"><div><div class="section-kicker">COVERAGE & DATA QUALITY</div><h3>Timeframe health</h3><p class="scanner-panel-copy">Completed availability, freshness and source continuity are separate measurements.</p></div><span class="mini-badge">READ ONLY</span></div>
-   <div class="table-scroll"><table class="wide-table candle-quality-table"><thead><tr><th>TIMEFRAME</th><th>COMPLETED BARS</th><th>RECENT VALID</th><th>CONTINUOUS / SOURCE-VALID</th><th>GAPS / REASONS</th></tr></thead><tbody id="datafeed-symbols"><tr><td colspan="5">Waiting for candle quality snapshot.</td></tr></tbody></table></div>
+   <div class="table-scroll"><table class="wide-table candle-quality-table"><thead><tr><th>TIMEFRAME</th><th>COMPLETED BARS</th><th>RECENT VALID</th><th>SOURCE-VALID</th><th>GAPS / REASONS</th></tr></thead><tbody id="datafeed-symbols"><tr><td colspan="5">Waiting for candle quality snapshot.</td></tr></tbody></table></div>
    <div class="candle-scanner-note"><b id="datafeed-scanner-status">GAPS ARE INFORMATIONAL</b><span id="datafeed-reason">Per-symbol gaps do not pause scanning. Global socket and feed-integrity gates still apply.</span></div>
   </article>
 
