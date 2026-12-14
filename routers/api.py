@@ -609,6 +609,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    "initial_pass_complete": initial_candle_pass_complete,
    "initial_pass_symbols_checked": int(candle_build_progress.get("initial_pass_symbols_checked") or 0),
    "timeframe_symbols_checked": dict(candle_build_progress.get("timeframe_symbols_checked") or {"1m": 0, "5m": 0, "15m": 0}),
+   "validation": dict(candle_build_progress.get("validation") or {}),
    "initial_pass_started_at": candle_build_progress.get("initial_pass_started_at"),
    "initial_pass_completed_at": candle_build_progress.get("initial_pass_completed_at"),
    "total_symbols": len(scanner_symbols),
@@ -638,7 +639,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     for timeframe in ("5m", "15m")
    },
    "worker_count": 1,
-   "description": "The worker audits all symbols in three universe-wide passes: all 1m, then all 5m from 1m, then all 15m from 5m. Pass completion means audited. Completed-symbol counts mean at least one completed candle exists; they do not mean recent or continuous coverage. See candle_quality_coverage for freshness and source continuity. Missing candles are never synthesized.",
+   "description": "One worker builds all symbols in three universe-wide passes: all 1m, then all 5m from 1m, then all 15m from 5m. Only after every 15m symbol is processed does it validate all completed 1m, 5m and 15m candles. Dashboard snapshots read the last completed validation and never run candle validation. Completed-symbol counts mean at least one completed candle exists; they do not mean recent or continuous coverage. Missing candles are never synthesized.",
   },
   "candle_quality_coverage": candle_quality_coverage,
   "candle_missing_symbols": {
