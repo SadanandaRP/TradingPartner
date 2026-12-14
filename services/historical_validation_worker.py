@@ -290,7 +290,7 @@ def _run():
                 "This is a research approximation, not a reproduction of live eligibility. "
                 "Historical spread/depth, intraday breadth, VIX, production regime hysteresis, "
                 "and historical portfolio observations are not reconstructed. Historical fill slippage "
-                "is set to ₹0/share because historical bid/ask data is unavailable, so fills may be optimistic. "
+                "uses the configured HISTORICAL_SLIPPAGE_PER_SHARE assumption (default ₹0.05/share/side), not observed bid/ask data; actual execution friction may differ. "
                 "No live or paper orders are created by this workflow."
             ),
         }
