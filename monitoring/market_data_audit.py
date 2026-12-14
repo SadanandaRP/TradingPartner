@@ -119,8 +119,9 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         )
         if local_5m_valid:
             valid_local_5m.append(symbol)
-        # Validated provider OHLCV can recover completed-bar history coverage,
-        # but never substitutes for validated live socket/volume-baseline readiness.
+        # Validated provider OHLCV can recover historical coverage, but
+        # never substitutes for a current-session socket-observed price bar.
+        # Volume-baseline attribution is reported separately for candidate gating.
         history_5m_valid = (
             isinstance(history_5m_count, int) and not isinstance(history_5m_count, bool)
             and history_5m_count >= 1
