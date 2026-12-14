@@ -423,12 +423,20 @@ def _finalize_due_candles():
             completed_at=None,
         )
     try:
-        _validate_completed_candles(symbols, now_epoch=time.time())
+        validation_complete = _validate_completed_candles(
+            symbols, now_epoch=time.time(),
+        )
     except Exception:
         _logger.exception("Post-build candle validation did not complete.")
         with _LOCK:
             _CANDLE_BUILD_STATE.update(
                 active_symbol=None, stage="VALIDATION_FAILED",
+            )
+        return
+    if not validation_complete:
+        with _LOCK:
+            _CANDLE_BUILD_STATE.update(
+                active_symbol=None, stage="VALIDATION_WAITING_FOR_NEXT_BUILD",
             )
         return
 
@@ -531,15 +539,37 @@ def _validate_completed_candles(symbols, *, now_epoch):
                     _CANDLE_VALIDATION_STATE["timeframe_symbols_checked"] = dict(checked)
 
         with _LOCK:
+            # Live event workers continue ingesting ticks during validation.
+            # Do not publish a completed audit if the completed 1m source set
+            # changed after the stable validation snapshot was captured.
+            publish_check_at = time.time()
+            for symbol in symbols:
+                validated_source = {
+                    int(row["timestamp"]): row
+                    for row in candle_copy.get((symbol, 1), [])
+                    if int(row.get("timestamp", 0)) + 60 <= now_epoch
+                }
+                current_source = {
+                    int(stamp): row
+                    for stamp, row in _candles.get((symbol, 1), {}).items()
+                    if int(stamp) + 60 <= publish_check_at
+                }
+                if current_source != validated_source:
+                    _CANDLE_VALIDATION_STATE.update(
+                        status="STALE",
+                        last_error="SOURCE_1M_CHANGED_DURING_VALIDATION",
+                    )
+                    return False
             _CANDLE_VALIDATION_STATE.update(
                 status="COMPLETE",
                 generation=int(_CANDLE_VALIDATION_STATE.get("generation") or 0) + 1,
-                completed_at=time.time(),
+                completed_at=publish_check_at,
                 symbols_checked=len(symbols),
                 timeframe_symbols_checked=dict(checked),
                 results=results,
                 last_error=None,
             )
+        return True
     except Exception as exc:
         with _LOCK:
             _CANDLE_VALIDATION_STATE.update(
