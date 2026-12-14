@@ -98,3 +98,29 @@ def test_data_feed_api_exposes_candle_pipeline_timing_diagnostics():
     assert "const phaseTimings=progress.phase_timings||{};" in js
     assert "const waits=progress.between_passes_ms||{};" in js
     assert "const cycle=progress.cycle_timing||{};" in js
+
+
+
+def test_candle_quality_dashboard_separates_price_source_volume_and_feed_validity():
+    api = (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert '"symbols_with_volume_verified_candle": len(volume_verified)' in api
+    assert '"symbols_with_feed_valid_candle": len(feed_valid_symbols)' in api
+    assert '"feed_valid_required_symbols": feed_required_count' in api
+    assert "symbols have completed 5m candles, but their volume baselines are unverified" in api
+    assert "symbols missing recent completed 5m candles" not in api
+    assert "volumeVerified:Number(m.symbols_with_volume_verified_candle||0)" in js
+    assert "feedValid:Number(m.symbols_with_feed_valid_candle||0)" in js
+    assert "VOLUME-VERIFIED" in html
+    assert "FEED-VALID" in html
+    assert "<th>VOLUME-VERIFIED</th><th>FEED-VALID</th>" in html
+
+
+def test_candle_dashboard_exposes_latest_closed_bucket_and_constituent_reasons():
+    socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert '"latest_closed_bucket": _derived_candle_diagnostic(' in socket
+    assert '"constituent_diagnostics": list(built.get("constituent_diagnostics") or [])' in socket
+    assert "diag.latest_closed_bucket||{}" in js
+    assert "constituents.map(c=>" in js
