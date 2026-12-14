@@ -434,9 +434,12 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     if resolution not in {"5", "15"}:
         return cached_history
     state = socket_snapshot()
+    # Existing completed local candles remain usable while the transport is
+    # momentarily disconnected. Their own provenance, completion, integrity,
+    # and age checks below determine usability. A recovery/reconnect gap still
+    # invalidates the local session bars so we never bridge an unknown interval.
     socket_usable = bool(
-        state.get("connected")
-        and not state.get("recovery_required")
+        not state.get("recovery_required")
         and not state.get("reconnect_gap_detected")
     )
     # A reconnect gap is never bridged with locally aggregated bars. However,
