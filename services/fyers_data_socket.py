@@ -2470,6 +2470,10 @@ def _post_connect_setup(socket):
     try:
         if _stopping.is_set() or socket is None:
             return False
+        # Reject stale SDK callbacks before they can reset the active generation.
+        with _LOCK:
+            if _stopping.is_set() or socket is not _socket:
+                return False
         # SDK auto-reconnect may resume messages without invoking on_connect.
         # Discard the previous generation before processing any resumed ticks.
         _begin_reconnect_generation_if_needed()
