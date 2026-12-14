@@ -540,20 +540,16 @@ function renderScannerDeepDiagnostics(s){
  const setHtml=(id,html)=>{const el=$(id);if(el)el.innerHTML=html;};
  const setText=(id,value)=>{const el=$(id);if(el)el.textContent=value;};
  setText('scanner-readiness-status',String(readiness.status||'WAITING').replaceAll('_',' '));
- const eligible=Array.isArray(readiness.eligible_symbols)?readiness.eligible_symbols:[];
+ const quality=readiness.data_feed_quality||{};
  const readinessMetrics=[
-  ['SOCKET',readiness.socket_connected===true?'CONNECTED':readiness.socket_connected===false?'DISCONNECTED':'—'],
-  ['RECOVERY',readiness.recovery_required===true?'REQUIRED':readiness.recovery_required===false?'CLEAR':'—'],
-  ['RECONNECT GAP',readiness.reconnect_gap_detected===true?'LATCHED':readiness.reconnect_gap_detected===false?'CLEAR':'—'],
-  ['QUEUE GAP',readiness.local_queue_data_gap===true?'DETECTED':readiness.local_queue_data_gap===false?'CLEAR':'—'],
-  ['MINIMUM 5M SYMBOLS',readiness.minimum_valid_5m_symbols_required??'—'],
-  ['VALID 5M SYMBOLS',readiness.eligible_symbol_count??eligible.length],
-  ['CONFIGURED SYMBOLS',readiness.universe_symbol_count??'—'],
-  ['STARTUP TIMEFRAMES',(readiness.required_startup_timeframes||[]).join(', ')||'—']
+  ['OVERALL DATA QUALITY',quality.status||readiness.overall_status||'UNKNOWN'],
+  ['SCANNER FEED QUALITY',quality.scanner_feed_status||readiness.scanner_feed_status||'UNKNOWN'],
+  ['STARTUP GATE',readiness.status||'WAITING'],
+  ['ENTRY AUTHORIZATION','SEPARATE · PER CANDIDATE']
  ];
  setHtml('scanner-readiness-grid',readinessMetrics.map(x=>metric(x[0],x[1])).join(''));
- setText('scanner-readiness-reason',(readiness.reason||'No readiness reason reported.')
-  +(eligible.length?' · Eligible at startup: '+eligible.slice(0,12).join(', ')+(eligible.length>12?' …':''):''));
+ setText('scanner-readiness-reason',(readiness.reason||'Waiting for Data Feed Quality.')
+  +(quality.reason?' · Quality detail: '+quality.reason:''));
  const coverageMetrics=[
   ['REQUESTED',coverage.requested??s?.last_universe_requested??'—'],
   ['DAILY VALIDATED',coverage.daily_validated??'—'],['INTRADAY CHECKED',coverage.intraday_checked??'—'],
@@ -880,7 +876,7 @@ function renderDataFeedQuality(payload){
  set('datafeed-5m-symbols',timeframeRows[1].completed+' / '+(expected||'—')+' · '+timeframeRows[1].recent+' · '+timeframeRows[1].continuous);
  set('datafeed-15m-symbols',timeframeRows[2].completed+' / '+(expected||'—')+' · '+timeframeRows[2].recent+' · '+timeframeRows[2].continuous);
  set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
- set('datafeed-reason','Per-symbol gaps do not pause scanning. A healthy socket, cleared recovery gap and minimum valid 5m readiness are still required.');
+ set('datafeed-reason','Per-symbol candle gaps remain visible diagnostics. Scanner startup has one global gate: Data Feed Quality must be VALID. Each symbol is assessed independently for research and paper-entry eligibility.');
  set('candle-build-mode',String(progress.mode||'SEQUENTIAL'));
  set('candle-build-active',active?((validating?'VALIDATING · ':'BUILDING · ')+active):('LAST SYMBOL · '+(progress.last_symbol||'—')));
  const auditStatus=String(p.candle_missing_symbols_status||'WAITING').replaceAll('_',' ');
