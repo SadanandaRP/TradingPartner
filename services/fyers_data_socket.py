@@ -1891,12 +1891,12 @@ def request_candle_rebuild() -> bool:
 
 
 def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None) -> dict:
-    """Take one generation-consistent 5m/15m strategy snapshot.
+    """Take a generation-consistent price snapshot and report volume eligibility separately.
 
-    Validated REST history supplies prior sessions and the contiguous opening
-    prefix. Current-session bars must match the canonical WebSocket-derived
-    5m cache captured in the same lock-held snapshot as the 15m cache.
-    Reconnects, missing bars, and snapshot races fail closed.
+    Price/source validity controls whether completed socket candles can reach
+    candidate screening. Volume attribution remains attached to each candle
+    and is checked only for that symbol before volume-dependent scoring.
+    Reconnects, missing bars, and snapshot races still fail closed.
     """
     from core.time_utils import IST, epoch_ist_date
     from services.strategy_engine import aggregate_15m
@@ -1929,8 +1929,8 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None) -> dic
                         or row.get("all_constituents_socket_observed") is not True
                         or int(row.get("ticks") or 0) <= 0):
                     continue
-                if not is_index and row.get("volume_baseline_valid") is not True:
-                    continue
+                # Volume attribution is deliberately not a candle/feed gate.
+                # Candidate-level scanner checks it before RVOL/VWAP scoring.
                 accepted.append(row)
             except (KeyError, TypeError, ValueError, OverflowError):
                 continue
@@ -1994,6 +1994,20 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None) -> dic
         "canonical_5m_count": len(canonical_5m),
         "canonical_15m_count": len(canonical_15m),
         "historical_15m_count": len(historical_15m),
+        "current_5m_volume_verified": bool(
+            is_index or all(
+                row.get("volume_baseline_valid") is True
+                and row.get("volume_integrity_invalidated") is not True
+                for row in canonical_5m
+            )
+        ),
+        "current_5m_volume_unverified_timestamps": [
+            int(row["timestamp"]) for row in canonical_5m
+            if not is_index and (
+                row.get("volume_baseline_valid") is not True
+                or row.get("volume_integrity_invalidated") is True
+            )
+        ],
         "candles_5m": list(five_minute_history or []),
         "candles_15m": combined_15m,
         "source": "FYERS_REST_HISTORY_PLUS_CANONICAL_WEBSOCKET_CANDLES",
