@@ -21,6 +21,34 @@ def reset_socket_lifecycle_events():
     stream._recovery_cancel.clear()
 
 
+def test_socket_volume_observation_calculation_handles_verified_partial_reset_and_index():
+    verified = stream._socket_volume_observation_state(
+        1000, 100, "2026-12-04", 1200, 161, "2026-12-04", 200, False,
+    )
+    assert verified[2] is False
+    assert verified[3] == 200
+    assert verified[4] is True
+
+    partial = stream._socket_volume_observation_state(
+        1000, 100, "2026-12-04", 1250, 161, "2026-12-04", 200, False,
+    )
+    assert partial[4] is False
+    assert partial[6] is True
+
+    reset = stream._socket_volume_observation_state(
+        1200, 100, "2026-12-04", 50, 161, "2026-12-04", 10, False,
+    )
+    assert reset[2] is True
+    assert reset[3] is None
+
+    index = stream._socket_volume_observation_state(
+        None, None, None, 0, 161, "2026-12-04", 0, True,
+    )
+    assert index[4] is False
+    assert index[5] is False
+    assert index[6] is False
+
+
 def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
     stamp = int(datetime(2026, 12, 4, 9, 15, 10, tzinfo=IST).timestamp())
     fake_now = [stamp + 1]
