@@ -875,7 +875,7 @@ function renderDataFeedQuality(payload){
   const missingRecent=Array.isArray(m.symbols_missing_recent_valid_candle)?m.symbols_missing_recent_valid_candle:[];
   const missingContinuity=Array.isArray(m.symbols_missing_continuous_source)?m.symbols_missing_continuous_source:[];
   const missing=[...new Set([...missingBase,...missingRecent,...missingContinuity])];
-  return {tf,completed:Number(m.symbols_with_any_completed_candle??Math.max(0,expected-missingBase.length)),recent:Number(m.symbols_with_recent_valid_candle||0),continuous:Number(m.symbols_with_continuous_source||0),missing,m};
+  return {tf,completed:Number(m.symbols_with_any_completed_candle??Math.max(0,expected-missingBase.length)),recent:Number(m.symbols_with_recent_valid_candle||0),continuous:Number(m.symbols_with_continuous_source||0),volumeVerified:Number(m.symbols_with_volume_verified_candle||0),feedValid:Number(m.symbols_with_feed_valid_candle||0),feedRequired:Number(m.feed_valid_required_symbols??expected),missing,m};
  });
  const transport=String(transportDiag.status||p.transport_status||'UNKNOWN').replaceAll('_',' ');
  const qualityStatus=String(p.status||p.live_feed_status||'UNKNOWN');
@@ -911,7 +911,7 @@ function renderDataFeedQuality(payload){
  set('candle-build-audit-status',auditStatus);
  const fmtCoverage=tf=>{
   const row=timeframeRows.find(item=>item.tf===tf);
-  return tf+' '+Number(row?.completed||0)+'/'+(total||'—')+' bars present · '+Number(row?.recent||0)+' recent valid';
+  return tf+' '+Number(row?.completed||0)+'/'+(total||'—')+' bars present · '+Number(row?.recent||0)+' recent price-valid · '+Number(row?.continuous||0)+' source-valid · '+Number(row?.volumeVerified||0)+' volume-verified · '+Number(row?.feedValid||0)+'/'+Number(row?.feedRequired||0)+' feed-valid';
  };
  let validationSummary;
  if(validationStatus==='COMPLETE')validationSummary='COMPLETE · checked 1m '+Number(validationCounts['1m']||0)+'/'+(total||'—')+' · 5m '+Number(validationCounts['5m']||0)+'/'+(total||'—')+' · 15m '+Number(validationCounts['15m']||0)+'/'+(total||'—')+' | '+fmtCoverage('1m')+' · '+fmtCoverage('5m')+' · '+fmtCoverage('15m');
@@ -958,19 +958,27 @@ function renderDataFeedQuality(payload){
  const qualityBody=$('datafeed-symbols');
  if(qualityBody)qualityBody.innerHTML=timeframeRows.map(row=>{
   const reasonMap=row.m.symbols_missing_continuous_source_reasons||{};
-  const entries=row.missing.map(symbol=>{
+  const feedMissing=Array.isArray(row.m.symbols_missing_feed_valid_candle)?row.m.symbols_missing_feed_valid_candle:[];
+  const issueSymbols=[...new Set([...row.missing,...feedMissing])];
+  const auditRows=Array.isArray(p.feed_diagnostics?.candles?.per_symbol_candle_diagnostics)?p.feed_diagnostics.candles.per_symbol_candle_diagnostics:[];
+  const entries=issueSymbols.map(symbol=>{
    const item=symbols.find(entry=>entry.symbol===symbol);
    const diag=item?.candles?.[row.tf]?.construction_diagnostic||{};
-   const reason=diag.reason||diag.status||reasonMap[symbol]||'SOURCE_NOT_VERIFIED';
+   const symbolAudit=auditRows.find(entry=>entry.symbol===symbol)?.[row.tf]||{};
+   const reason=(symbolAudit.reasons||[]).join(', ')||diag.reason||diag.status||reasonMap[symbol]||'SOURCE_NOT_VERIFIED';
    const observed=Number.isFinite(Number(diag.observed_source_count))?' · source '+Number(diag.observed_source_count)+'/'+Number(diag.expected_source_count||0):'';
    const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?' · consecutive '+Number(diag.consecutive_completed_source_count):'';
    const missing=Array.isArray(diag.missing_source_timestamps)&&diag.missing_source_timestamps.length?' · missing '+diag.missing_source_timestamps.map(fmtTime).join(', '):'';
    const forming=Array.isArray(diag.forming_source_timestamps)&&diag.forming_source_timestamps.length?' · forming '+diag.forming_source_timestamps.map(fmtTime).join(', '):'';
    const pending=Array.isArray(diag.pending_source_timestamps)&&diag.pending_source_timestamps.length?' · pending close '+diag.pending_source_timestamps.map(fmtTime).join(', '):'';
-   return '<li><b>'+escHtml(symbol)+'</b><span>'+escHtml(reason+observed+consecutive+missing+forming+pending)+'</span></li>';
+   const volume=' · volume '+(symbolAudit.volume_baseline_valid===true?'verified':symbol.endsWith('-INDEX')?'not required':'unverified');
+   const constituents=Array.isArray(symbolAudit.constituents)&&symbolAudit.constituents.length?' · constituents '+symbolAudit.constituents.map(c=>fmtTime(c.timestamp)+':'+String(c.volume_baseline_reason||c.reason|| (c.volume_baseline_valid===true?'valid':'unverified'))).join('; '):'';
+   const closed=diag.latest_closed_bucket||{};
+   const closedText=closed.reason?' · latest closed '+fmtTime(closed.bucket_timestamp)+' '+closed.status+': '+closed.reason:'';
+   return '<li><b>'+escHtml(symbol)+'</b><span>'+escHtml(reason+volume+observed+consecutive+missing+forming+pending+closedText+constituents)+'</span></li>';
   });
   const gapCell=entries.length?'<details class="candle-gap-details"><summary>'+entries.length+' symbols · inspect exact reasons</summary><ul>'+entries.join('')+'</ul></details>':'<span class="candle-no-gaps">No reported gaps</span>';
-  return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.recent+' / '+(expected||'—')+'</td><td>'+row.continuous+' / '+(expected||'—')+'</td><td>'+gapCell+'</td></tr>';
+  return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.recent+' / '+(expected||'—')+'</td><td>'+row.continuous+' / '+(expected||'—')+'</td><td>'+row.volumeVerified+' / '+(expected||'—')+'</td><td>'+row.feedValid+' / '+(row.feedRequired||'—')+'</td><td>'+gapCell+'</td></tr>';
  }).join('')||'<tr><td colspan="5">No candle quality snapshot available.</td></tr>';
 
  const transportGrid=$('datafeed-transport-health');
