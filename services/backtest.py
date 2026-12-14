@@ -5,7 +5,7 @@ from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds
 from services.strategy_engine import dec,target_stop_r
-from services.paper_risk_config import (get_starting_capital, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_STOP_DISTANCE_PCT)
+from services.paper_risk_config import (get_starting_capital, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT)
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
 
@@ -256,12 +256,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 reject(signal,"GAP_ERODED_MINIMUM_REWARD_RISK",execution_timestamp=ts,
                        actual_reward_r=str(abs(target-entry)/abs(entry-stop)))
                 continue
-            stop_distance_pct=abs(entry-stop)/entry*100
-            if stop_distance_pct>MAX_STOP_DISTANCE_PCT:
-                reject(signal,"PHASE_1_STOP_DISTANCE",execution_timestamp=ts,
-                       stop_distance_pct=str(stop_distance_pct),
-                       maximum_stop_distance_pct=str(MAX_STOP_DISTANCE_PCT))
-                continue
+            # Match the live paper policy: there is no fixed stop-distance
+            # percentage cap. Position sizing and aggregate stop-risk limits
+            # remain the governing risk controls.
             risk_budget=equity*risk_fraction
             stop_cost_per_share=_round_trip_cost(entry,stop,1,side,fixed,slippage)[0]
             cost_inclusive_per_share=abs(entry-stop)+stop_cost_per_share
@@ -298,14 +295,72 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        proposed_stop_risk=str(proposed_stop_risk),
                        active_stop_risk_cap=str(active_stop_risk_cap))
                 continue
-            open_trades.append({"symbol":symbol,"side":side,"entry":str(entry),"stop":str(stop),
+            position={"symbol":symbol,"side":side,"entry":str(entry),"stop":str(stop),
                 "initial_stop":str(stop),"target":str(target),"one_r":str(abs(entry-stop)),
                 "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
                 "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
                 "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),"risk_budget":str(risk_budget),
-                "estimated_stop_risk":str(cost_inclusive_per_share*qty+fixed)})
+                "estimated_stop_risk":str(cost_inclusive_per_share*qty+fixed)}
+            open_trades.append(position)
             traded_symbols[day].add(symbol)
             entered_signals+=1
+
+            # The entry is filled at this candle's open, so its remaining
+            # high/low range must be evaluated immediately. Deferring this
+            # check until the next bar silently omitted entry-candle stop-outs.
+            entry_bar_high,entry_bar_low=dec(candle["high"]),dec(candle["low"])
+            one_r=dec(position["one_r"])
+            favorable=entry_bar_high if side=="LONG" else entry_bar_low
+            adverse=entry_bar_low if side=="LONG" else entry_bar_high
+            favorable_move=(favorable-entry) if side=="LONG" else (entry-favorable)
+            adverse_move=(adverse-entry) if side=="LONG" else (entry-adverse)
+            favorable_cost=_round_trip_cost(entry,favorable,qty,side,fixed,slippage)[0]/Decimal(qty)
+            adverse_cost=_round_trip_cost(entry,adverse,qty,side,fixed,slippage)[0]/Decimal(qty)
+            position["mfe_r"]=str(max(Decimal(0),(favorable_move-favorable_cost)/one_r))
+            position["mae_r"]=str(min(Decimal(0),(adverse_move-adverse_cost)/one_r))
+            entry_stop_hit=entry_bar_low<=stop if side=="LONG" else entry_bar_high>=stop
+            if entry_stop_hit:
+                exit_price=stop
+                gross=(exit_price-entry)*qty*(1 if side=="LONG" else -1)
+                costs,charge_breakdown=_round_trip_cost(entry,exit_price,qty,side,fixed,slippage)
+                net=gross-costs
+                equity+=net;daily_net[day]+=net
+                if net<0:daily_losses[day]+=1
+                close_move=(dec(candle["close"])-entry) if side=="LONG" else (entry-dec(candle["close"]))
+                close_cost=_round_trip_cost(entry,dec(candle["close"]),qty,side,fixed,slippage)[0]/Decimal(qty)
+                close_r=(close_move-close_cost)/one_r
+                bucket=bucket_for_r(close_r)
+                position["time_in_r_buckets"][bucket]=300.0
+                closed.append({**position,**exit_excursion_metrics(position,net),
+                    "exit":str(exit_price),"exit_timestamp":ts,"gross_pnl":str(gross),
+                    "costs":str(costs),"charge_breakdown":charge_breakdown,
+                    "net_pnl":str(net),"exit_reason":"ENTRY_BAR_STOP"})
+                open_trades.remove(position)
+                continue
+
+            # Also account for favorable movement on the entry bar when
+            # determining whether the trailing stop activates in that bar.
+            friction=favorable_cost
+            net_peak=max(Decimal(0),(favorable_move-friction)/one_r)
+            position["peak_r"]=net_peak
+            trailing=target_stop_r(net_peak,entry,one_r,side,friction_per_share=friction)
+            if trailing:
+                candidate=dec(trailing["stop_price"])
+                tightens=candidate>stop if side=="LONG" else candidate<stop
+                trailing_hit=(entry_bar_low<=candidate if side=="LONG" else entry_bar_high>=candidate)
+                if tightens:
+                    position["stop"]=str(candidate)
+                    if trailing_hit:
+                        gross=(candidate-entry)*qty*(1 if side=="LONG" else -1)
+                        costs,charge_breakdown=_round_trip_cost(entry,candidate,qty,side,fixed,slippage)
+                        net=gross-costs
+                        equity+=net;daily_net[day]+=net
+                        if net<0:daily_losses[day]+=1
+                        closed.append({**position,**exit_excursion_metrics(position,net),
+                            "exit":str(candidate),"exit_timestamp":ts,"gross_pnl":str(gross),
+                            "costs":str(costs),"charge_breakdown":charge_breakdown,
+                            "net_pnl":str(net),"exit_reason":"TRAILING_STOP_SAME_BAR"})
+                        open_trades.remove(position)
         open_unrealized = unrealized_net_pnl()
         marked_equity = equity + open_unrealized
         equity_curve.append({"timestamp":ts,"bar_end_timestamp":int(bar_end.timestamp()),
