@@ -1388,7 +1388,16 @@ def test_reconnect_invalidates_old_quote_and_depth_even_inside_freshness_ttl(mon
     assert state["reconnect_gap_detected"] is True
 
 
-def test_resumed_socket_messages_restore_transport_status_without_clearing_recovery_gap():
+def test_resumed_socket_messages_restore_transport_status_without_clearing_recovery_gap(monkeypatch):
+    monkeypatch.setattr(stream, "_state", dict(stream._state))
+    monkeypatch.setattr(stream, "_socket_diagnostics", dict(stream._socket_diagnostics))
+    monkeypatch.setattr(stream, "_quotes", {})
+    monkeypatch.setattr(stream, "_depth_quotes", {})
+    monkeypatch.setattr(stream, "_last_day_volume", {})
+    monkeypatch.setattr(stream, "_last_volume_date", {})
+    monkeypatch.setattr(stream, "_last_volume_timestamp", {})
+    monkeypatch.setattr(stream, "_last_trade_timestamp", {})
+    monkeypatch.setattr(stream, "_last_observation_timestamp", {})
     stream._stopping.clear()
     stream._pipeline_stop.clear()
     with stream._LOCK:
@@ -1397,22 +1406,25 @@ def test_resumed_socket_messages_restore_transport_status_without_clearing_recov
             recovery_required=False, reconnect_gap_detected=False,
         )
 
-    stream._on_close(None)
-    closed = stream.connection_snapshot()
-    assert closed["connected"] is False
-    assert closed["recovery_required"] is True
-    assert closed["reconnect_gap_detected"] is True
+    try:
+        stream._on_close(None)
+        closed = stream.connection_snapshot()
+        assert closed["connected"] is False
+        assert closed["recovery_required"] is True
+        assert closed["reconnect_gap_detected"] is True
 
-    # SDK-managed reconnect can resume message callbacks without a dependable
-    # on_connect callback. The callback proves transport liveness, not recovery.
-    stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ"})
+        # SDK-managed reconnect can resume message callbacks without a dependable
+        # on_connect callback. The callback proves transport liveness, not recovery.
+        stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ"})
 
-    resumed = stream.connection_snapshot()
-    assert resumed["connected"] is True
-    assert resumed["status"] == "DEGRADED"
-    assert resumed["recovery_required"] is True
-    assert resumed["reconnect_gap_detected"] is True
-    assert stream._state["last_transport_callback_at"] is not None
+        resumed = stream.connection_snapshot()
+        assert resumed["connected"] is True
+        assert resumed["status"] == "DEGRADED"
+        assert resumed["recovery_required"] is True
+        assert resumed["reconnect_gap_detected"] is True
+        assert stream._state["last_transport_callback_at"] is not None
+    finally:
+        stream._clear_message_queue()
 
 
 def test_strategy_15m_snapshot_does_not_bypass_reconnect_gap(monkeypatch):
