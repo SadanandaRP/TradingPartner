@@ -395,6 +395,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
  # Live-feed health is independent of trade activity and historical bootstrap
  # candles. A quiet instrument is not a failed WebSocket connection.
  stale_live_quotes = list(scanner_audit.get("stale_or_missing_quotes") or [])
+ message_fresh = last_message_age is not None and last_message_age <= 15.0  # diagnostic only
  live_issues = []
  if not scanner_symbols:
   live_issues.append("no expected symbols configured")
@@ -522,6 +523,10 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    "last_message_age_seconds": last_message_age,
    "last_message_fresh": message_fresh,
    "stale_or_missing_quotes": stale_live_quotes,
+   "quote_stream_status": scanner_audit.get("quote_stream_status", "DEGRADED"),
+   "stale_quote_limit": scanner_audit.get("stale_quote_limit", 0),
+   "queue_status": scanner_audit.get("queue_status", "DEGRADED"),
+   "queue_pending": scanner_audit.get("queue_pending"),
    "entry_authorized": False,
   },
   "market_session": market_session,
