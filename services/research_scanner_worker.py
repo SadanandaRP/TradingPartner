@@ -578,23 +578,106 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
     }
 
 
-def _check_market_data_readiness():
-    """Return diagnostics without making transport or universe health a scan gate."""
+def _check_market_data_readiness(*, now=None):
+    """Wait for a healthy socket and at least one usable live 5m candle.
+
+    This is a minimum-start gate, not a universe-wide coverage gate. Once one
+    symbol has valid current-session 5m data, the scanner starts and handles
+    every other symbol independently. Missing 1m/15m bars and missing 5m bars
+    for individual symbols remain per-symbol outcomes.
+    """
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
     try:
-        from services.fyers_data_socket import connection_snapshot
+        from services.fyers_data_socket import connection_snapshot, candle_snapshot
+        from services.market_data import WATCHLIST
         feed = connection_snapshot()
     except Exception as exc:
-        feed = {"connected": False, "diagnostic_error": type(exc).__name__}
-    return {
-        "status": "READY",
-        "reason": "Scanner evaluates available symbols independently; missing feed data is handled per symbol.",
+        return {
+            "status": "WAITING_FOR_SOCKET",
+            "reason": "FYERS live feed state is unavailable; waiting for a healthy socket.",
+            "diagnostic_error": type(exc).__name__,
+            "eligible_symbols": [],
+            "eligible_symbol_count": 0,
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
+
+    common = {
         "socket_connected": bool(feed.get("connected")),
+        "recovery_required": bool(feed.get("recovery_required")),
+        "reconnect_gap_detected": bool(feed.get("reconnect_gap_detected")),
         "local_queue_data_gap": bool(feed.get("local_queue_data_gap")),
         "depth_queue_data_gap": bool(feed.get("depth_queue_data_gap")),
-        "candle_coverage_gate": False,
-        "instrument_master_gate": False,
+        "universe_wide_candle_gate": False,
+        "minimum_valid_5m_symbols_required": 1,
+        "required_startup_timeframes": ["5m"],
         "entry_authorized": False,
         "live_orders_enabled": False,
+    }
+    if not feed.get("connected") or feed.get("recovery_required") or feed.get("reconnect_gap_detected"):
+        return {
+            **common,
+            "status": "WAITING_FOR_SOCKET",
+            "reason": "Waiting for a connected FYERS socket with no unresolved reconnect gap.",
+            "eligible_symbols": [],
+            "eligible_symbol_count": 0,
+        }
+    if feed.get("local_queue_data_gap"):
+        return {
+            **common,
+            "status": "WAITING_FOR_FEED_INTEGRITY",
+            "reason": "The live market-data queue has a loss marker; waiting for a clean feed generation.",
+            "eligible_symbols": [],
+            "eligible_symbol_count": 0,
+        }
+
+    session_date = moment.astimezone(_ist).date()
+    now_epoch = moment.timestamp()
+    eligible_symbols = []
+    symbols = list(dict.fromkeys((WATCHLIST or {}).values()))
+    for symbol in symbols:
+        try:
+            rows = candle_snapshot(symbol, 5, completed_only=True)
+        except Exception:
+            continue
+        for row in reversed(rows or []):
+            try:
+                stamp = int(row["timestamp"])
+                age = now_epoch - (stamp + 300)
+                local_date = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_ist).date()
+                valid = (
+                    local_date == session_date
+                    and 0 <= age <= 360
+                    and row.get("complete") is True
+                    and row.get("all_constituents_socket_observed") is True
+                    and row.get("volume_baseline_valid") is True
+                    and row.get("volume_integrity_invalidated") is not True
+                    and int(row.get("ticks") or 0) > 0
+                )
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                valid = False
+            if valid:
+                eligible_symbols.append(symbol)
+                break
+
+    if not eligible_symbols:
+        return {
+            **common,
+            "status": "WAITING_FOR_VALID_5M_DATA",
+            "reason": "Waiting for at least one fresh, completed, source-valid current-session 5m candle; symbols are not required to be ready together.",
+            "eligible_symbols": [],
+            "eligible_symbol_count": 0,
+            "universe_symbol_count": len(symbols),
+        }
+    return {
+        **common,
+        "status": "READY",
+        "reason": "Live feed is healthy and at least one symbol has a fresh, completed, source-valid 5m candle; remaining symbols are evaluated independently.",
+        "eligible_symbols": eligible_symbols,
+        "eligible_symbol_count": len(eligible_symbols),
+        "universe_symbol_count": len(symbols),
     }
 
 
