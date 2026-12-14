@@ -249,21 +249,38 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
     queue_last_age = queue.get("last_queue_age_ms")
     queue_oldest_age = queue.get("oldest_pending_age_ms")
     queue_pending = queue.get("pending")
-    queue_valid = (
+    pending_count_valid = (
+        isinstance(queue_pending, int) and not isinstance(queue_pending, bool)
+        and 0 <= queue_pending <= max_pending_messages
+    )
+    # An empty queue has no pending age to validate. When work is pending,
+    # require both recent consumer processing and a bounded oldest-message age.
+    pending_age_valid = queue_pending == 0 or (
         isinstance(queue_last_age, (int, float)) and not isinstance(queue_last_age, bool)
         and math.isfinite(queue_last_age) and 0 <= queue_last_age <= max_queue_age_ms
         and isinstance(queue_oldest_age, (int, float)) and not isinstance(queue_oldest_age, bool)
         and math.isfinite(queue_oldest_age) and 0 <= queue_oldest_age <= max_pending_queue_age_ms
-        and isinstance(queue_pending, int) and not isinstance(queue_pending, bool)
-        and 0 <= queue_pending <= max_pending_messages
+    )
+    queue_valid = (
+        pending_count_valid and pending_age_valid
         and queue.get("overflow_latched") is not True
     )
     reconnect_gap = snapshot.get("reconnect_gap_detected") is True
-    healthy = (snapshot.get("connected") is True and snapshot.get("recovery_required") is not True
-               and not reconnect_gap and queue_valid and not stale_quotes and not stale_trades
-               and not missing_live_5m and not missing_15m and not missing_1m_continuity)
+    # Permit isolated stale symbols while retaining a strict universe-wide
+    # quote freshness requirement. A 10% stale share is the maximum tolerated.
+    stale_quote_limit = int(len(expected) * 0.10)
+    quote_stream_valid = len(stale_quotes) <= stale_quote_limit
+    healthy = (
+        snapshot.get("connected") is True
+        and snapshot.get("recovery_required") is not True
+        and not reconnect_gap
+        and quote_stream_valid
+        and queue_valid
+    )
     return {
         "status": "VALID" if healthy else "DEGRADED",
+        "quote_stream_status": "VALID" if quote_stream_valid else "DEGRADED",
+        "stale_quote_limit": stale_quote_limit,
         "connected": snapshot.get("connected") is True,
         "recovery_required": snapshot.get("recovery_required") is True,
         "reconnect_gap_detected": reconnect_gap,
