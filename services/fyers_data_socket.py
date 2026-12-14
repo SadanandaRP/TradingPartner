@@ -74,6 +74,24 @@ _socket_diagnostics = {
     "subscription_requests": {}, "subscription_acknowledgement": "NOT_EXPOSED_BY_SDK_CALLBACK",
     "symbol_subscriptions": {}, "symbol_callbacks": {},
 }
+def _classify_missing_minute(minute_stamp, callback_evidence, disconnect_at=None):
+    """Classify a missing minute only from evidence attributable to that minute."""
+    evidence = callback_evidence if isinstance(callback_evidence, dict) else {}
+    trade_stamp = evidence.get("latest_trade_timestamp")
+    if (
+        int(evidence.get("symbol_update_count") or 0) > 0
+        and (trade_stamp is None or int(trade_stamp) < int(minute_stamp))
+    ):
+        return "NO_TRADE"
+    try:
+        disconnected = float(disconnect_at)
+    except (TypeError, ValueError, OverflowError):
+        disconnected = None
+    if disconnected is not None and int(minute_stamp) <= disconnected < int(minute_stamp) + 60:
+        return "FEED_GAP"
+    return "UNCONFIRMED"
+
+
 def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
     now = time.time()
     with _LOCK:
@@ -2219,25 +2237,14 @@ def snapshot():
         missing_stamps = sorted(expected_stamps - observed_stamps)
         recent_missing = sorted(recent_expected - observed_stamps)
         callback_minutes = callback_minute_observations.get(symbol, {})
-        known_feed_loss = bool(
-            state_snapshot.get("recovery_required")
-            or state_snapshot.get("reconnect_gap_detected")
-            or state_snapshot.get("local_queue_data_gap")
-            or queue_diagnostics.get("overflow_latched")
-        )
+        disconnect_at = socket_diagnostics.get("last_disconnect_at")
         gap_classifications = {"NO_TRADE": [], "FEED_GAP": [], "UNCONFIRMED": []}
         for missing_stamp in missing_stamps:
             evidence = callback_minutes.get(missing_stamp) or {}
-            trade_stamp = evidence.get("latest_trade_timestamp")
-            if (
-                int(evidence.get("symbol_update_count") or 0) > 0
-                and (trade_stamp is None or int(trade_stamp) < missing_stamp)
-            ):
-                gap_classifications["NO_TRADE"].append(missing_stamp)
-            elif known_feed_loss:
-                gap_classifications["FEED_GAP"].append(missing_stamp)
-            else:
-                gap_classifications["UNCONFIRMED"].append(missing_stamp)
+            classification = _classify_missing_minute(
+                missing_stamp, evidence, disconnect_at=disconnect_at,
+            )
+            gap_classifications[classification].append(missing_stamp)
         recent_missing_set = set(recent_missing)
         recent_classifications = {
             key: [stamp for stamp in values if stamp in recent_missing_set]
