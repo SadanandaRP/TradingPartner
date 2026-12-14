@@ -192,6 +192,28 @@ def test_equity_local_5m_volume_unverified_is_diagnostic_not_global_feed_blocker
     assert result["volume_integrity_is_candidate_level"] is True
 
 
+def test_socket_observed_15m_with_unverified_volume_does_not_block_feed():
+    row = _symbol_health()
+    row["candles"]["15m"]["latest_volume_baseline_valid"] = False
+    result = audit_socket_feed(
+        {
+            "connected": True,
+            "message_queue_diagnostics": {
+                "last_queue_age_ms": 1, "oldest_pending_age_ms": 0,
+                "pending": 0, "overflow_latched": False,
+            },
+            "recovery_required": False,
+            "symbol_health": {"NSE:RELIANCE-EQ": row},
+        },
+        expected_symbols=["NSE:RELIANCE-EQ"],
+        required_15m_symbols=["NSE:RELIANCE-EQ"],
+        now_epoch=datetime(2026, 12, 8, 9, 31, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp(),
+    )
+    assert result["status"] == "VALID"
+    assert result["symbols_missing_15m"] == []
+    assert result["symbols_with_valid_local_15m"] == ["NSE:RELIANCE-EQ"]
+
+
 def test_stock_15m_is_diagnostic_unless_explicitly_required():
     row = _symbol_health()
     row["candles"]["15m"] = {"completed_candles": 0, "latest_completed_age_seconds": None}
