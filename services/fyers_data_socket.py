@@ -989,7 +989,7 @@ def _aggregate_five_minute_rows(symbol: str, rows, now_epoch: float) -> dict[int
 
 
 
-def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None) -> dict:
+def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, bucket_timestamp=None) -> dict:
     """Report completed, missing, and still-forming source intervals.
 
     The current source interval is never reported as missing before it closes.
@@ -1043,7 +1043,16 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None) -> 
             "bucket_timestamp": None,
         }
 
-    bucket = max(grouped)
+    bucket = max(grouped) if bucket_timestamp is None else int(bucket_timestamp)
+    if bucket not in grouped:
+        return {
+            "status": "BLOCKED", "reason": "NO_SOURCE_CANDLES_FOR_SELECTED_BUCKET",
+            "source_timeframe": source_name, "expected_source_count": expected_count,
+            "observed_source_count": 0, "completed_source_count": 0,
+            "forming_source_timestamps": [], "pending_source_timestamps": [],
+            "missing_source_timestamps": [], "consecutive_completed_source_count": 0,
+            "bucket_timestamp": bucket,
+        }
     expected = list(range(bucket, bucket + target_interval, source_interval))
     present = grouped[bucket]
     completed = [
@@ -1115,6 +1124,13 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None) -> 
         "missing_source_timestamps": missing,
         "consecutive_completed_source_count": consecutive,
         "bucket_timestamp": bucket,
+        "volume_baseline_valid": built.get("volume_baseline_valid") is True if built else False,
+        "volume_baseline_reason": built.get("volume_baseline_reason") if built else None,
+        "constituent_diagnostics": list(built.get("constituent_diagnostics") or []) if built else [],
+        **({"latest_closed_bucket": _derived_candle_diagnostic(
+            symbol, minutes, now_epoch=now,
+            bucket_timestamp=max((stamp for stamp in grouped if stamp + target_interval <= now), default=None),
+        )} if bucket_timestamp is None and any(stamp + target_interval <= now for stamp in grouped) else {}),
     }
 
 
