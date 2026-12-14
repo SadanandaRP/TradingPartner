@@ -80,7 +80,8 @@ def _classify_missing_minute(minute_stamp, callback_evidence, disconnect_at=None
     trade_stamp = evidence.get("latest_trade_timestamp")
     if (
         int(evidence.get("symbol_update_count") or 0) > 0
-        and (trade_stamp is None or int(trade_stamp) < int(minute_stamp))
+        and trade_stamp is not None
+        and int(trade_stamp) < int(minute_stamp)
     ):
         return "NO_TRADE"
     try:
