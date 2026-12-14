@@ -1034,9 +1034,12 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None) -> 
     }
 
 
-def _store_derived_rows(symbol: str, minutes: int, rows: dict[int, dict]) -> None:
-    """Merge changed derived buckets without replacing the symbol's full history."""
-    if not rows:
+def _store_derived_rows(
+    symbol: str, minutes: int, rows: dict[int, dict], *,
+    replace_buckets: set[int] | None = None,
+) -> None:
+    """Replace only recomputed buckets while retaining untouched candle history."""
+    if not rows and not replace_buckets:
         return
     with _LOCK:
         key = (symbol, minutes)
@@ -1045,6 +1048,11 @@ def _store_derived_rows(symbol: str, minutes: int, rows: dict[int, dict]) -> Non
             1 for stamp in rows if stamp not in previous
         )
         merged = dict(previous)
+        # Remove a candidate bucket before publishing its recomputed result.
+        # If its source set is now invalid/incomplete, an obsolete old candle
+        # must not survive as if it were still valid.
+        for stamp in replace_buckets or ():
+            merged.pop(stamp, None)
         merged.update(rows)
         if len(merged) > 1000:
             keep = sorted(merged)[-1000:]
@@ -1090,7 +1098,7 @@ def _rebuild_5m_candles_unlocked(symbol: str) -> None:
             if int(row["timestamp"]) - (int(row["timestamp"]) % interval) in candidate_buckets
         ]
         rows = _aggregate_minute_rows(symbol, 5, candidate_rows, now)
-        _store_derived_rows(symbol, 5, rows)
+        _store_derived_rows(symbol, 5, rows, replace_buckets=candidate_buckets)
 
 
 def _rebuild_15m_candles_unlocked(symbol: str) -> None:
@@ -1128,7 +1136,7 @@ def _rebuild_15m_candles_unlocked(symbol: str) -> None:
             if stamp - (stamp % interval) in candidate_buckets
         }
         rows = _aggregate_five_minute_rows(symbol, candidate_five_minute_rows, now)
-        _store_derived_rows(symbol, 15, rows)
+        _store_derived_rows(symbol, 15, rows, replace_buckets=candidate_buckets)
 
 
 def _rebuild_derived_candles_unlocked(symbol: str) -> None:
