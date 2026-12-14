@@ -257,14 +257,18 @@ def _candle_quality_coverage(symbol_rows, expected_symbols):
 
    if timeframe == "1m":
     continuity = item.get("local_1m_session_continuity") or {}
-    expected = int(continuity.get("recent_expected_minutes") or 0)
-    missing = int(continuity.get("recent_missing_minutes") or 0)
     completed = int(continuity.get("completed_minutes") or frame.get("completed_candles") or 0)
-    is_continuous = expected > 0 and missing == 0 and completed > 0
+    # A quiet clock minute is not a failed 1m source candle. Judge the latest
+    # completed candle on its own observed source, price quality and freshness;
+    # retain missing-minute counts as diagnostics rather than a continuity gate.
+    is_continuous = (
+     observed_complete and quality.get("freshness") == "FRESH"
+     and isinstance(age, (int, float)) and 0 <= age <= max_age
+    )
     reason = (
      "NO_OBSERVED_1M_CANDLES" if completed == 0 else
-     f"UNOBSERVED_1M_INTERVALS_{missing}" if missing else
-     "NO_RECENT_1M_WINDOW" if expected == 0 else "CONTINUOUS_OBSERVED_1M"
+     "LATEST_1M_CANDLE_NOT_SOURCE_VALID" if not is_continuous else
+     "RECENT_1M_CANDLE_SOURCE_VALID_GAPS_DIAGNOSTIC_ONLY"
     )
    else:
     diagnostic = frame.get("construction_diagnostic") or {}
@@ -289,7 +293,7 @@ def _candle_quality_coverage(symbol_rows, expected_symbols):
    "symbols_with_any_completed_candle_list": available,
    "window_max_age_seconds": max_age,
    "continuity_definition": (
-    "Every expected minute in the latest rolling 30-minute window has an observed completed 1m candle; unobserved intervals are not assumed to be feed loss."
+    "The latest completed 1m candle is fresh, price-valid and observed; missing clock minutes remain diagnostics and do not invalidate that candle."
     if timeframe == "1m" else
     "Latest completed candle has exact, complete, observed source constituents."
    ),
