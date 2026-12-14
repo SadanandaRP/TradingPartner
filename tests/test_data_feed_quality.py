@@ -313,16 +313,33 @@ def test_fresh_check_marks_disconnected_without_attempting_reconnect():
 
 
 
-def test_scanner_startup_is_ready_when_socket_is_connected_even_if_candle_quality_is_degraded():
+def test_scanner_startup_waits_until_global_feed_quality_is_valid():
     result = api._apply_scanner_startup_readiness({
         "transport_connected": True,
-        "live_feed_status": "DEGRADED",
+        "status": "HEALTHY",
+        "live_feed_status": "HEALTHY",
         "scanner_feed_status": "DEGRADED",
+        "scanner_feed_reason": "2 symbols have no scanner-valid recent 5m candle.",
+        "fresh_check_status": "NOT_STARTED",
+        "entry_authorized": False,
+    })
+    assert result["scanner_startup_status"] == "WAITING_FOR_DATA_QUALITY"
+    assert "5m candle" in result["scanner_startup_reason"]
+    assert result["scanner_startup_entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
+def test_scanner_startup_is_ready_only_when_live_and_scanner_feed_quality_pass():
+    result = api._apply_scanner_startup_readiness({
+        "transport_connected": True,
+        "status": "HEALTHY",
+        "live_feed_status": "HEALTHY",
+        "scanner_feed_status": "VALID",
         "fresh_check_status": "NOT_STARTED",
         "entry_authorized": False,
     })
     assert result["scanner_startup_status"] == "READY"
-    assert "informational only" in result["scanner_startup_reason"]
+    assert "Data Feed Quality is VALID" in result["scanner_startup_reason"]
     assert result["scanner_startup_entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
