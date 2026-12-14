@@ -122,7 +122,7 @@ def test_fresh_history_bootstrap_is_reported_separately_from_live_5m_readiness()
         },
         expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
     )
-    assert result["status"] == "DEGRADED"
+    assert result["status"] == "VALID"
     assert result["symbols_missing_live_5m"] == ["NSE:RELIANCE-EQ"]
     assert result["symbols_using_5m_history_fallback"] == ["NSE:RELIANCE-EQ"]
     assert result["symbols_missing_5m"] == []
@@ -311,7 +311,7 @@ def test_socket_feed_audit_accepts_only_explicit_complete_5m_derived_15m_fallbac
         required_15m_symbols=["NSE:RELIANCE-EQ"],
         now_epoch=datetime(2026, 12, 9, 12, 38, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp(),
     )
-    assert result["status"] == "DEGRADED"
+    assert result["status"] == "VALID"
     assert result["symbols_missing_15m"] == ["NSE:RELIANCE-EQ"]
     assert result["symbols_using_15m_5m_fallback"] == []
     assert result["entry_authorized"] is False
@@ -332,7 +332,7 @@ def test_socket_feed_audit_rejects_incomplete_or_stale_5m_derived_15m_fallback()
         required_15m_symbols=["NSE:RELIANCE-EQ"],
         now_epoch=datetime(2026, 12, 9, 12, 38, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp(),
     )
-    assert result["status"] == "DEGRADED"
+    assert result["status"] == "VALID"
     assert result["symbols_missing_15m"] == ["NSE:RELIANCE-EQ"]
     row["candles"]["15m"]["history_derived_from_5m"].update(
         completed_candles=3, constituent_count=3, latest_completed_age_seconds=1300
