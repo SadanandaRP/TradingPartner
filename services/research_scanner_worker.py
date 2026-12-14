@@ -360,51 +360,30 @@ def _run_scan():
     _logger.info("Automatic paper cycle completed cycle=%s status=%s signals=%s opened=%s rejected=%s audit=%s duration_s=%.3f", cycle_id, status, len(signals), len(opened), len(rejected), audit_status, duration)
 
 def _data_quality_readiness(quality: dict) -> dict:
-    """Require an explicitly completed fresh check and currently valid scanner feed."""
-    fresh_status = str(quality.get("fresh_check_status") or "NOT_STARTED").upper()
-    scanner_status = str(quality.get("scanner_feed_status") or "UNKNOWN").upper()
+    """Use only the canonical overall and scanner feed-quality statuses."""
     overall_status = str(quality.get("status") or "UNKNOWN").upper()
-    if fresh_status != "VALID":
+    scanner_status = str(quality.get("scanner_feed_status") or "UNKNOWN").upper()
+    if overall_status not in {"HEALTHY", "VALID"} or scanner_status != "VALID":
         return {
             "status": "WAITING_FOR_DATA_QUALITY",
-            "reason": f"Fresh Data Feed Quality check must be VALID; current status is {fresh_status}.",
-            "fresh_check_status": fresh_status,
-            "scanner_feed_status": scanner_status,
-            "entry_authorized": False,
-            "live_orders_enabled": False,
-        }
-    diagnostics = quality.get("feed_diagnostics") if isinstance(quality.get("feed_diagnostics"), dict) else {}
-    prefix = diagnostics.get("strategy_session_prefix") if isinstance(diagnostics.get("strategy_session_prefix"), dict) else None
-    if prefix is not None and str(prefix.get("status") or "NOT_OBSERVED").upper() != "VALID":
-        return {
-            "status": "WAITING_FOR_SESSION_PREFIX",
             "reason": (
-                "The official 09:15 completed 5m session prefix is not yet validated "
-                f"({prefix.get('valid_symbols', 0)}/{prefix.get('expected_symbols', 0)} equities)."
+                "Data Feed Quality must be valid; "
+                f"current overall={overall_status}, scanner_feed={scanner_status}."
             ),
-            "fresh_check_status": fresh_status,
-            "scanner_feed_status": scanner_status,
-            "strategy_session_prefix_status": str(prefix.get("status") or "NOT_OBSERVED").upper(),
-            "entry_authorized": False,
-            "live_orders_enabled": False,
-        }
-    if scanner_status != "VALID" or overall_status not in {"HEALTHY", "VALID"}:
-        return {
-            "status": "WAITING_FOR_DATA_QUALITY",
-            "reason": f"Current scanner feed quality is not valid (scanner={scanner_status}, overall={overall_status}).",
-            "fresh_check_status": fresh_status,
+            "overall_status": overall_status,
             "scanner_feed_status": scanner_status,
             "entry_authorized": False,
             "live_orders_enabled": False,
         }
     return {
         "status": "READY",
-        "reason": "Fresh Data Feed Quality check and current scanner feed quality are VALID.",
-        "fresh_check_status": fresh_status,
+        "reason": "Data Feed Quality is valid. Scanner startup gate passed.",
+        "overall_status": overall_status,
         "scanner_feed_status": scanner_status,
         "entry_authorized": False,
         "live_orders_enabled": False,
     }
+
 
 
 def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
@@ -579,106 +558,30 @@ def _bootstrap_one_session_prefix(quality: dict, *, now=None) -> dict:
 
 
 def _check_market_data_readiness(*, now=None):
-    """Wait for a healthy socket and at least one usable live 5m candle.
-
-    This is a minimum-start gate, not a universe-wide coverage gate. Once one
-    symbol has valid current-session 5m data, the scanner starts and handles
-    every other symbol independently. Missing 1m/15m bars and missing 5m bars
-    for individual symbols remain per-symbol outcomes.
-    """
-    moment = now or datetime.now(timezone.utc)
-    if moment.tzinfo is None or moment.utcoffset() is None:
-        raise ValueError("now must be timezone-aware")
+    """Use Data Feed Quality as the sole global scanner-start condition."""
     try:
-        from services.fyers_data_socket import connection_snapshot, candle_snapshot
-        from services.market_data import WATCHLIST
-        feed = connection_snapshot()
+        # Runtime import avoids a module-import cycle with the API router.
+        from routers.api import data_feed_quality
+        quality = data_feed_quality()
     except Exception as exc:
         return {
-            "status": "WAITING_FOR_SOCKET",
-            "reason": "FYERS live feed state is unavailable; waiting for a healthy socket.",
+            "status": "WAITING_FOR_DATA_QUALITY",
+            "reason": "Data Feed Quality could not be evaluated; scanner remains paused.",
             "diagnostic_error": type(exc).__name__,
-            "eligible_symbols": [],
-            "eligible_symbol_count": 0,
             "entry_authorized": False,
             "live_orders_enabled": False,
         }
 
-    common = {
-        "socket_connected": bool(feed.get("connected")),
-        "recovery_required": bool(feed.get("recovery_required")),
-        "reconnect_gap_detected": bool(feed.get("reconnect_gap_detected")),
-        "local_queue_data_gap": bool(feed.get("local_queue_data_gap")),
-        "depth_queue_data_gap": bool(feed.get("depth_queue_data_gap")),
-        "universe_wide_candle_gate": False,
-        "minimum_valid_5m_symbols_required": 1,
-        "required_startup_timeframes": ["5m"],
-        "entry_authorized": False,
-        "live_orders_enabled": False,
+    readiness = _data_quality_readiness(quality if isinstance(quality, dict) else {})
+    readiness["data_feed_quality"] = {
+        "status": quality.get("status") if isinstance(quality, dict) else "UNKNOWN",
+        "scanner_feed_status": quality.get("scanner_feed_status") if isinstance(quality, dict) else "UNKNOWN",
+        "reason": quality.get("scanner_feed_reason") if isinstance(quality, dict) else None,
     }
-    if not feed.get("connected") or feed.get("recovery_required") or feed.get("reconnect_gap_detected"):
-        return {
-            **common,
-            "status": "WAITING_FOR_SOCKET",
-            "reason": "Waiting for a connected FYERS socket with no unresolved reconnect gap.",
-            "eligible_symbols": [],
-            "eligible_symbol_count": 0,
-        }
-    if feed.get("local_queue_data_gap"):
-        return {
-            **common,
-            "status": "WAITING_FOR_FEED_INTEGRITY",
-            "reason": "The live market-data queue has a loss marker; waiting for a clean feed generation.",
-            "eligible_symbols": [],
-            "eligible_symbol_count": 0,
-        }
+    readiness["entry_authorized"] = False
+    readiness["live_orders_enabled"] = False
+    return readiness
 
-    session_date = moment.astimezone(_ist).date()
-    now_epoch = moment.timestamp()
-    eligible_symbols = []
-    symbols = list(dict.fromkeys((WATCHLIST or {}).values()))
-    for symbol in symbols:
-        try:
-            rows = candle_snapshot(symbol, 5, completed_only=True)
-        except Exception:
-            continue
-        for row in reversed(rows or []):
-            try:
-                stamp = int(row["timestamp"])
-                age = now_epoch - (stamp + 300)
-                local_date = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_ist).date()
-                valid = (
-                    local_date == session_date
-                    and 0 <= age <= 360
-                    and row.get("complete") is True
-                    and row.get("all_constituents_socket_observed") is True
-                    and row.get("volume_baseline_valid") is True
-                    and row.get("volume_integrity_invalidated") is not True
-                    and int(row.get("ticks") or 0) > 0
-                )
-            except (KeyError, TypeError, ValueError, OverflowError, OSError):
-                valid = False
-            if valid:
-                eligible_symbols.append(symbol)
-                break
-
-    if not eligible_symbols:
-        return {
-            **common,
-            "status": "WAITING_FOR_VALID_5M_DATA",
-            "reason": "Waiting for at least one fresh, completed, source-valid current-session 5m candle; symbols are not required to be ready together.",
-            "eligible_symbols": [],
-            "eligible_symbol_count": 0,
-            "universe_symbol_count": len(symbols),
-        }
-    return {
-        **common,
-        "status": "READY",
-        "reason": "Live feed is healthy and at least one symbol has a fresh, completed, source-valid 5m candle; remaining symbols are evaluated independently.",
-        "eligible_symbols": eligible_symbols,
-        "eligible_symbol_count": len(eligible_symbols),
-        "universe_symbol_count": len(symbols),
-    }
 
 
 def _run():
