@@ -1035,20 +1035,25 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None) -> 
 
 
 def _store_derived_rows(symbol: str, minutes: int, rows: dict[int, dict]) -> None:
+    """Merge changed derived buckets without replacing the symbol's full history."""
+    if not rows:
+        return
     with _LOCK:
         key = (symbol, minutes)
         previous = _candles.get(key, {})
         _candle_trace["bars_created"] += sum(
             1 for stamp in rows if stamp not in previous
         )
-        if len(rows) > 1000:
-            keep = sorted(rows)[-1000:]
-            rows = {stamp: rows[stamp] for stamp in keep}
-        _candles[key] = rows
+        merged = dict(previous)
+        merged.update(rows)
+        if len(merged) > 1000:
+            keep = sorted(merged)[-1000:]
+            merged = {stamp: merged[stamp] for stamp in keep}
+        _candles[key] = merged
 
 
 def _rebuild_5m_candles_unlocked(symbol: str) -> None:
-    """Build 5m candles from this symbol's canonical observed 1m rows."""
+    """Incrementally build 5m buckets from socket-observed 1m candles only."""
     symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
     if symbol_lock is None:
         return
@@ -1056,15 +1061,40 @@ def _rebuild_5m_candles_unlocked(symbol: str) -> None:
         with _LOCK:
             source_rows = [
                 dict(row) for row in _candles.get((symbol, 1), {}).values()
+                if row.get("source") == "FYERS_SOCKET_1M"
             ]
+            existing = dict(_candles.get((symbol, 5), {}))
         if not source_rows:
             return
-        rows = _aggregate_minute_rows(symbol, 5, source_rows, time.time())
+        now = time.time()
+        interval = 300
+        # Build missing buckets, retry incomplete buckets, and recheck only the
+        # two most recent buckets for late socket observations. Older completed
+        # buckets are immutable and are not repeatedly aggregated.
+        candidate_buckets = {
+            int(row["timestamp"]) - (int(row["timestamp"]) % interval)
+            for row in source_rows
+            if (
+                int(row["timestamp"]) - (int(row["timestamp"]) % interval) not in existing
+                or existing[int(row["timestamp"]) - (int(row["timestamp"]) % interval)].get("complete") is not True
+                or (
+                    int(row["timestamp"]) - (int(row["timestamp"]) % interval)
+                    + interval >= now - (2 * interval)
+                )
+            )
+        }
+        if not candidate_buckets:
+            return
+        candidate_rows = [
+            row for row in source_rows
+            if int(row["timestamp"]) - (int(row["timestamp"]) % interval) in candidate_buckets
+        ]
+        rows = _aggregate_minute_rows(symbol, 5, candidate_rows, now)
         _store_derived_rows(symbol, 5, rows)
 
 
 def _rebuild_15m_candles_unlocked(symbol: str) -> None:
-    """Build 15m candles only from this symbol's already-built 5m rows."""
+    """Incrementally build 15m buckets from the completed local 5m cache."""
     symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
     if symbol_lock is None:
         return
@@ -1074,9 +1104,30 @@ def _rebuild_15m_candles_unlocked(symbol: str) -> None:
                 stamp: dict(row)
                 for stamp, row in _candles.get((symbol, 5), {}).items()
             }
+            existing = dict(_candles.get((symbol, 15), {}))
         if not five_minute_rows:
             return
-        rows = _aggregate_five_minute_rows(symbol, five_minute_rows, time.time())
+        now = time.time()
+        interval = 900
+        candidate_buckets = {
+            int(row["timestamp"]) - (int(row["timestamp"]) % interval)
+            for row in five_minute_rows.values()
+            if (
+                int(row["timestamp"]) - (int(row["timestamp"]) % interval) not in existing
+                or existing[int(row["timestamp"]) - (int(row["timestamp"]) % interval)].get("complete") is not True
+                or (
+                    int(row["timestamp"]) - (int(row["timestamp"]) % interval)
+                    + interval >= now - (2 * interval)
+                )
+            )
+        }
+        if not candidate_buckets:
+            return
+        candidate_five_minute_rows = {
+            stamp: row for stamp, row in five_minute_rows.items()
+            if stamp - (stamp % interval) in candidate_buckets
+        }
+        rows = _aggregate_five_minute_rows(symbol, candidate_five_minute_rows, now)
         _store_derived_rows(symbol, 15, rows)
 
 
@@ -1593,34 +1644,9 @@ def _record_history_bootstrap_locked(
             if len(target) > 1200:
                 for old in sorted(target)[:-1000]:
                     target.pop(old, None)
-    # Seed only completed current-session 1m history into the canonical
-    # aggregation input. Provenance and unverified historical volume remain
-    # explicit; this is not represented as live socket activity.
-    if minutes == 1:
-        # Use the same injected/controlled clock as validation above. Calling
-        # datetime.now() here made historical recovery nondeterministic in tests
-        # and could reject valid recovered rows when the caller's clock differs.
-        today = datetime.fromtimestamp(now, timezone.utc).astimezone(_IST).date()
-        with _LOCK:
-            seed_rows = [
-                dict(row) for row in _history_candles.get(key, {}).values()
-                if datetime.fromtimestamp(row["timestamp"], timezone.utc).astimezone(_IST).date() == today
-            ]
-            live_rows = _candles.setdefault((str(symbol), 1), {})
-            for row in seed_rows:
-                stamp = int(row["timestamp"])
-                if stamp not in live_rows:
-                    live_rows[stamp] = {
-                        **row, "ticks": 0, "source": "FYERS_HISTORY_BOOTSTRAP_1M",
-                        "source_timeframe": "1m", "complete": True,
-                        "volume_baseline_valid": False,
-                        "volume_integrity_invalidated": False,
-                    }
-            if len(live_rows) > 1200:
-                for old in sorted(live_rows)[:-1000]:
-                    live_rows.pop(old, None)
-        # The sequential FIFO worker derives 5m/15m bars at the next
-        # completed-minute boundary; bootstrap never starts a second builder.
+    # Provider history remains isolated in _history_candles. It must never
+    # enter the canonical 1m cache: every live 1m constituent used for 5m
+    # construction must have originated from an observed FYERS socket tick.
     return len(accepted)
 
 
