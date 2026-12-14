@@ -1084,6 +1084,7 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, buc
             cursor -= source_interval
 
     bucket_closed = bucket + target_interval <= now
+    built = target_rows.get(bucket)
     if not bucket_closed:
         status, reason = "WAITING", f"WAITING_FOR_{minutes}M_BUCKET_CLOSE"
     elif missing:
@@ -1105,7 +1106,6 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, buc
             except (KeyError, TypeError, ValueError, OverflowError):
                 values_valid = False
                 break
-        built = target_rows.get(bucket)
         if not values_valid:
             status, reason = "BLOCKED", f"INVALID_{source_minutes}M_SOURCE_OHLCV"
         elif built is not None and built.get("complete") is True:
