@@ -779,3 +779,42 @@ td{color:#b8c4ce}
 .system-diagnostics-panel .overview-scanner-stats{margin-top:4px}
 .system-rest-note{margin-top:10px;color:#91a2b1;font-size:9px;line-height:1.5}
 @media(max-width:720px){.diagnostic-details>summary{align-items:flex-start;flex-direction:column}.diagnostic-details>summary small{margin-left:0;text-align:left}.page-view .panel{padding:13px}.page-view .wide-table{min-width:720px}}
+
+
+/* Candle page: dense operational summary with drill-down diagnostics */
+.candle-page-heading{align-items:flex-end}
+.candle-overview-grid .metric-card small{display:block;margin-top:7px;color:#8295a5;font:8px var(--mono);letter-spacing:.025em;line-height:1.5}
+.candle-pipeline-panel,.candle-quality-panel{margin-top:14px}
+.candle-stage-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:14px 0 18px}
+.candle-stage{min-width:0;padding:12px;border:1px solid #354755;border-radius:7px;background:#202d38}
+.candle-stage-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.candle-stage-top b{color:#c8d5df;font:700 9px Manrope,sans-serif;letter-spacing:.045em}
+.candle-stage-top span{color:#9fb2c1;font:9px var(--mono);white-space:nowrap}
+.candle-live-state,.candle-audit-state{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:12px;padding:11px 0;border-top:1px solid #354653}
+.candle-audit-state{grid-template-columns:repeat(2,minmax(0,1fr))}
+.candle-live-state small,.candle-audit-state small{display:block;margin-bottom:5px;color:#8296a5;font:700 8px var(--mono);letter-spacing:.09em}
+.candle-live-state b,.candle-audit-state b{display:block;color:#c5d2dc;font:600 9px var(--mono);line-height:1.55;overflow-wrap:anywhere}
+.candle-footnote,.candle-bottom-note{margin:10px 0 0;color:#8295a5;font-size:9px;line-height:1.6}
+.candle-quality-table td{vertical-align:top}
+.candle-quality-table td:nth-child(2),.candle-quality-table td:nth-child(3),.candle-quality-table td:nth-child(4){font:10px var(--mono);white-space:nowrap}
+.candle-quality-table td:first-child{font-weight:700}
+.candle-gap-details summary{cursor:pointer;color:#b5c6d3;font:9px var(--mono);white-space:nowrap}
+.candle-gap-details ul{list-style:none;margin:9px 0 2px;padding:0;min-width:260px;max-width:680px;max-height:260px;overflow:auto}
+.candle-gap-details li{display:grid;grid-template-columns:125px minmax(0,1fr);gap:10px;padding:7px 0;border-top:1px solid #354653;font:8px var(--mono);line-height:1.55}
+.candle-gap-details li b{color:#d2dce4}
+.candle-gap-details li span{color:#98a9b6;overflow-wrap:anywhere}
+.candle-no-gaps{color:#8dbca6;font:9px var(--mono)}
+.candle-scanner-note{display:flex;align-items:flex-start;gap:12px;margin-top:12px;padding:10px 12px;border:1px solid #344b4b;border-radius:6px;background:#202f35}
+.candle-scanner-note b{flex:0 0 auto;color:#9bc8b4;font:700 8px var(--mono);letter-spacing:.08em}
+.candle-scanner-note span{color:#a8b8c2;font-size:9px;line-height:1.5}
+.candle-advanced{margin-top:14px}
+.candle-advanced>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid #354755;border-radius:7px;background:#202d38;cursor:pointer;color:#c6d3dd;font:700 9px Manrope,sans-serif;letter-spacing:.06em}
+.candle-advanced>summary small{color:#8295a5;font:8px var(--mono);letter-spacing:0}
+.candle-advanced[open]>summary{border-radius:7px 7px 0 0}
+.candle-advanced .panel{margin-top:10px}
+.candle-transport-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.candle-transport-grid>div{padding:10px;border:1px solid #354755;border-radius:6px;background:#202d38;min-width:0}
+.candle-transport-grid small{display:block;margin-bottom:5px;color:#8295a5;font:8px var(--mono);letter-spacing:.06em}
+.candle-transport-grid b{display:block;color:#c8d5df;font:600 9px var(--mono);overflow-wrap:anywhere}
+@media(max-width:900px){.candle-stage-list{grid-template-columns:1fr}.candle-transport-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){.candle-live-state,.candle-audit-state{grid-template-columns:1fr}.candle-scanner-note{display:block}.candle-scanner-note span{display:block;margin-top:5px}.candle-advanced>summary{align-items:flex-start;flex-direction:column}.candle-gap-details ul{min-width:0}.candle-gap-details li{grid-template-columns:1fr;gap:2px}}
