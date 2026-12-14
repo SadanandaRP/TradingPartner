@@ -80,6 +80,15 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at):
                     "feed_generation": bundle.get("feed_generation"),
                     "feed_sync": bundle}
         m15 = _completed(bundle["candles_15m"], 15, observed_at)
+        # Only this symbol is held when its own current-session 5m volume
+        # attribution is unverified. Other symbols continue independently.
+        if bundle.get("current_5m_volume_verified") is not True:
+            return {
+                "status": "VOLUME_UNVERIFIED",
+                "volume_unverified_timestamps": list(
+                    bundle.get("current_5m_volume_unverified_timestamps") or []
+                ),
+            }
         rvol_result = time_of_day_relative_volume_diagnostic(m5, lookback=20)
         tod_rvol = rvol_result["value"]
         if tod_rvol is None:
@@ -546,7 +555,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;symbol_skip_reasons={}
     breadth_missing_symbols=[]
     daily_history_failures=[]
-    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_evaluation_failed":0,"feed_sync_failed":0}
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_evaluation_failed":0,"feed_sync_failed":0,"volume_unverified":0}
     validation_failures=[]
     indicator_quality={}
     # Fetch independent daily series concurrently. The shared FYERS limiter and
@@ -783,6 +792,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                                        "INVALID_RESEARCH_PRICE_OPEN_OR_SPREAD"}:
                         validation_counts["research_quote_unavailable"]+=1
                         validation_failures.append({"symbol":symbol,"stage":"RESEARCH_QUOTE","details":[{"reason":quote_issue}]})
+                    continue
+                if prepared["status"]=="VOLUME_UNVERIFIED":
+                    validation_counts["volume_unverified"] += 1
+                    symbol_skip_reasons[symbol] = "CURRENT_SESSION_5M_VOLUME_UNVERIFIED"
                     continue
                 if prepared["status"]=="RVOL_UNAVAILABLE":
                     diagnostics=prepared.get("rvol_diagnostics") or {}
