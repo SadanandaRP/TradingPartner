@@ -869,14 +869,26 @@ function renderDataFeedQuality(payload){
  const passComplete=progress.initial_pass_complete===true;
  const active=progress.active_symbol||null;
  const stage=String(progress.stage||'IDLE');
+ const validation=progress.validation||{};
+ const validationCounts=validation.timeframe_symbols_checked||{};
+ const validating=stage.startsWith('VALIDATING_');
  const phase=stage.endsWith('_1M')?'1m':stage.endsWith('_5M')?'5m':stage.endsWith('_15M')?'15m':null;
- const phaseChecked=phase?Number(phaseCounts[phase]||0):checked;
+ const phaseChecked=phase?Number((validating?validationCounts:phaseCounts)[phase]||0):checked;
+ const validationStatus=String(validation.status||'PENDING');
+ const validationSummary=validationStatus==='COMPLETE'
+  ?'COMPLETE · '+Number(validation.symbols_checked||0)+' symbols · 1m '+Number(validationCounts['1m']||0)+' / '+total+' · 5m '+Number(validationCounts['5m']||0)+' / '+total+' · 15m '+Number(validationCounts['15m']||0)+' / '+total
+  :validationStatus==='RUNNING'
+   ?'RUNNING · 1m '+Number(validationCounts['1m']||0)+' / '+total+' · 5m '+Number(validationCounts['5m']||0)+' / '+total+' · 15m '+Number(validationCounts['15m']||0)+' / '+total
+   :validationStatus==='ERROR'||validationStatus==='INTERRUPTED'
+    ?validationStatus.replaceAll('_',' ')+(validation.last_error?' · '+validation.last_error:'')
+    :'WAITING FOR COMPLETE 15M PASS';
  set('candle-build-mode',String(progress.mode||'SEQUENTIAL'));
- set('candle-build-active',active?('BUILDING · '+active):('LAST PROCESSED · '+(progress.last_symbol||'Waiting for completed 1m source')));
+ set('candle-build-active',active?((validating?'VALIDATING · ':'BUILDING · ')+active):('LAST PROCESSED · '+(progress.last_symbol||'Waiting for completed 1m source')));
  set('candle-build-audit-status',auditStatus);
+ set('candle-validation-status',validationSummary);
  set('candle-build-summary',phase
-  ?((stage.startsWith('UPDATING_')?'LIVE UPDATE ':'BUILDING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+total+' symbols audited · '+(phase==='1m'?'5m and 15m waiting':phase==='5m'?'15m waiting':'final pass'))
-  :(passComplete?'ALL THREE PASSES AUDITED · '+total+' symbols per timeframe · SYMBOL AVAILABILITY (≥1 completed candle): 1m '+(counts['1m']??0)+' / '+coverageTotal+', 5m '+(counts['5m']??0)+' / '+coverageTotal+', 15m '+(counts['15m']??0)+' / '+coverageTotal:('INITIAL PASS · '+checked+' / '+total+' symbols processed · '+stage.replaceAll('_',' '))));
+  ?((validating?'VALIDATING ':stage.startsWith('UPDATING_')?'LIVE UPDATE ':'BUILDING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+total+' symbols '+(validating?'validated':'audited')+' · '+(validating?(phase==='1m'?'5m and 15m validation waiting':phase==='5m'?'15m validation waiting':'final validation pass'):phase==='1m'?'5m and 15m waiting':phase==='5m'?'15m waiting':'validation follows'))
+  :(passComplete?'ALL THREE BUILD PASSES COMPLETE · '+total+' symbols per timeframe · VALIDATION '+validationStatus+' · SYMBOL AVAILABILITY (≥1 completed candle): 1m '+(counts['1m']??0)+' / '+coverageTotal+', 5m '+(counts['5m']??0)+' / '+coverageTotal+', 15m '+(counts['15m']??0)+' / '+coverageTotal:('INITIAL PASS · '+checked+' / '+total+' symbols processed · '+stage.replaceAll('_',' '))));
  const pct1=Math.max(0,Math.min(100,Number(percentages['1m'])||0));
  const pct5=Math.max(0,Math.min(100,Number(percentages['5m'])||0));
  const pct15=Math.max(0,Math.min(100,Number(percentages['15m'])||0));
