@@ -259,6 +259,51 @@ def test_same_minute_quote_anchor_cannot_validate_a_recreated_bar(monkeypatch):
     assert live["volume_source"] == "FYERS_LAST_TRADE_QTY_PARTIAL"
 
 
+def test_5m_rebuild_aggregates_only_new_bucket_after_initial_history(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
+    now = base + 20 * 60 + 1
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    with stream._LOCK:
+        for minutes in (1, 5):
+            stream._candles.pop((symbol, minutes), None)
+        stream._candles[(symbol, 1)] = {
+            base + offset * 60: {
+                "timestamp": base + offset * 60,
+                "open": 100, "high": 102, "low": 99, "close": 101,
+                "volume": 10, "ticks": 1, "complete": True,
+                "volume_baseline_valid": True,
+                "volume_integrity_invalidated": False,
+                "source": "FYERS_SOCKET_1M",
+            }
+            for offset in range(20)
+        }
+        stream._candles[(symbol, 5)] = {
+            base + bucket_offset * 300: {
+                "timestamp": base + bucket_offset * 300,
+                "open": 100, "high": 102, "low": 99, "close": 101,
+                "volume": 50, "ticks": 5, "complete": True,
+                "source": "LOCAL_1M_AGGREGATION",
+            }
+            for bucket_offset in range(3)
+        }
+
+    original = stream._aggregate_minute_rows
+    processed = []
+
+    def capture(symbol_arg, minutes, rows, now_epoch):
+        rows = list(rows)
+        processed.extend(row["timestamp"] for row in rows)
+        return original(symbol_arg, minutes, rows, now_epoch)
+
+    monkeypatch.setattr(stream, "_aggregate_minute_rows", capture)
+    stream._rebuild_5m_candles_unlocked(symbol)
+
+    assert processed == [base + offset * 60 for offset in range(15, 20)]
+    assert base + 900 in stream._candles[(symbol, 5)]
+    assert len(stream._candles[(symbol, 5)]) == 4
+
+
 def test_derived_candles_require_exact_socket_observed_minute_constituents():
     start = int(datetime(2026, 12, 4, 9, 15, tzinfo=IST).timestamp())
     rows = [
