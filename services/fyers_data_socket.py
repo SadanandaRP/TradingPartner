@@ -35,6 +35,15 @@ _CANDLE_BUILD_STATE = {
     "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
     "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
 }
+# Validation is a distinct, universe-wide phase after all 15m construction.
+# Results are published atomically; snapshots only read this completed audit.
+_CANDLE_VALIDATION_STATE = {
+    "status": "PENDING", "generation": 0, "started_at": None,
+    "completed_at": None, "symbols_checked": 0,
+    "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
+    "results": {},
+    "last_error": None,
+}
 # Serialize start/stop transitions; the data lock remains dedicated to snapshots.
 _lifecycle_lock = threading.RLock()
 _socket = None
@@ -403,6 +412,23 @@ def _finalize_due_candles():
                 _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["15m"] = index
                 _CANDLE_BUILD_STATE.update(active_symbol=None, last_symbol=symbol)
 
+    # Validation is deliberately downstream of the complete 15m universe pass.
+    # It must never overlap 1m/5m/15m construction or be triggered by snapshots.
+    with _LOCK:
+        _CANDLE_BUILD_STATE.update(
+            active_symbol=None, stage="VALIDATING_1M",
+            completed_at=None,
+        )
+    try:
+        _validate_completed_candles(symbols, now_epoch=time.time())
+    except Exception:
+        _logger.exception("Post-build candle validation did not complete.")
+        with _LOCK:
+            _CANDLE_BUILD_STATE.update(
+                active_symbol=None, stage="VALIDATION_FAILED",
+            )
+        return
+
     with _LOCK:
         completed_at = time.time()
         _CANDLE_BUILD_STATE.update(
@@ -417,6 +443,89 @@ def _finalize_due_candles():
             completed_at=completed_at,
             **({"initial_pass_completed_at": completed_at} if initial_pass else {}),
         )
+
+def _validate_completed_candles(symbols, *, now_epoch):
+    """Validate all completed 1m/5m/15m candles after the full 15m build pass.
+
+    Work is performed against a stable copy outside the live-ingestion lock.
+    A complete result is published in one assignment only after every symbol
+    and timeframe has been processed. Dashboard snapshots never run validation.
+    """
+    with _LOCK:
+        _CANDLE_VALIDATION_STATE.update(
+            status="RUNNING", started_at=now_epoch, last_error=None,
+            timeframe_symbols_checked={"1m": 0, "5m": 0, "15m": 0},
+        )
+        candle_copy = {
+            (symbol, minutes): [
+                dict(row) for row in _candles.get((symbol, minutes), {}).values()
+            ]
+            for symbol in symbols for minutes in (1, 5, 15)
+        }
+
+    results = {}
+    checked = {"1m": 0, "5m": 0, "15m": 0}
+    try:
+        for minutes in (1, 5, 15):
+            timeframe = f"{minutes}m"
+            for symbol in symbols:
+                if _pipeline_stop.is_set() or _stopping.is_set():
+                    raise InterruptedError("CANDLE_VALIDATION_INTERRUPTED")
+                rows = sorted(
+                    candle_copy.get((symbol, minutes), []),
+                    key=lambda row: int(row.get("timestamp", 0)),
+                )
+                completed = [
+                    row for row in rows
+                    if int(row.get("timestamp", 0)) + minutes * 60 <= now_epoch
+                    and (minutes == 1 or row.get("complete") is True)
+                ]
+                qualities = [
+                    classify_candle(
+                        row, minutes, now_epoch=now_epoch,
+                        is_index=symbol in _INDEX_SYMBOLS,
+                        max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
+                    )
+                    for row in completed
+                ]
+                latest_quality = qualities[-1] if qualities else classify_candle(
+                    None, minutes, now_epoch=now_epoch,
+                    is_index=symbol in _INDEX_SYMBOLS,
+                    max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
+                )
+                results.setdefault(symbol, {})[timeframe] = {
+                    "latest_quality": latest_quality,
+                    "quality_counts": {
+                        quality: sum(1 for item in qualities if item["price_quality"] == quality)
+                        for quality in ("VALID", "INVALID")
+                    },
+                    "completed_candles": len(completed),
+                    "latest_completed_timestamp": (
+                        completed[-1].get("timestamp") if completed else None
+                    ),
+                }
+                checked[timeframe] += 1
+            with _LOCK:
+                _CANDLE_VALIDATION_STATE["timeframe_symbols_checked"] = dict(checked)
+
+        with _LOCK:
+            _CANDLE_VALIDATION_STATE.update(
+                status="COMPLETE",
+                generation=int(_CANDLE_VALIDATION_STATE.get("generation") or 0) + 1,
+                completed_at=time.time(),
+                symbols_checked=len(symbols),
+                timeframe_symbols_checked=dict(checked),
+                results=results,
+                last_error=None,
+            )
+    except Exception as exc:
+        with _LOCK:
+            _CANDLE_VALIDATION_STATE.update(
+                status="INTERRUPTED" if isinstance(exc, InterruptedError) else "ERROR",
+                last_error=str(exc),
+            )
+        raise
+
 
 def _pipeline_watchdog_worker():
     """Restart failed local pipeline workers without touching the socket."""
@@ -1804,6 +1913,14 @@ def snapshot():
             **_CANDLE_BUILD_STATE,
             "timeframe_symbols_checked": dict(_CANDLE_BUILD_STATE.get("timeframe_symbols_checked") or {}),
         }
+        candle_validation_state = {
+            **_CANDLE_VALIDATION_STATE,
+            "timeframe_symbols_checked": dict(_CANDLE_VALIDATION_STATE.get("timeframe_symbols_checked") or {}),
+            "results": {
+                symbol: {timeframe: dict(values) for timeframe, values in frames.items()}
+                for symbol, frames in (_CANDLE_VALIDATION_STATE.get("results") or {}).items()
+            },
+        }
     with _CALLBACK_DIAGNOSTICS_LOCK:
         callback_diagnostics = dict(_CALLBACK_DIAGNOSTICS)
         callback_symbols = {key: dict(value) for key, value in
@@ -1861,20 +1978,22 @@ def snapshot():
                 "latest_completed_timestamp": latest["timestamp"] if latest else None,
                 "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
                 "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
-                "latest_quality": classify_candle(
-                    latest, minutes, now_epoch=now, is_index=symbol in _INDEX_SYMBOLS,
-                    max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
+                "latest_quality": (
+                    candle_validation_state.get("results", {}).get(symbol, {}).get(f"{minutes}m", {}).get("latest_quality")
+                    if candle_validation_state.get("status") == "COMPLETE"
+                    else {
+                        "price_quality": "UNKNOWN", "volume_quality": "UNKNOWN",
+                        "coverage_status": "UNKNOWN", "freshness": "UNKNOWN",
+                        "source_provenance": "UNKNOWN", "price_only_usable": False,
+                        "strategy_eligible": False,
+                        "reasons": ["POST_BUILD_VALIDATION_PENDING"],
+                    }
                 ),
-                "quality_counts": {
-                    quality: sum(
-                        1 for item in completed
-                        if classify_candle(
-                            item, minutes, now_epoch=now, is_index=symbol in _INDEX_SYMBOLS,
-                            max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
-                        )["price_quality"] == quality
-                    )
-                    for quality in ("VALID", "INVALID")
-                },
+                "quality_counts": (
+                    candle_validation_state.get("results", {}).get(symbol, {}).get(f"{minutes}m", {}).get("quality_counts", {"VALID": 0, "INVALID": 0})
+                    if candle_validation_state.get("status") == "COMPLETE"
+                    else {"VALID": 0, "INVALID": 0}
+                ),
                 "all_constituents_socket_observed": bool(
                     latest and (
                         latest.get("all_constituents_socket_observed") is True
@@ -2022,6 +2141,15 @@ def snapshot():
             "mode": "SEQUENTIAL",
             "worker_count": 1,
             "symbols_total": len(_SYMBOLS),
+        },
+        "candle_validation": {
+            "status": candle_validation_state.get("status", "PENDING"),
+            "generation": candle_validation_state.get("generation", 0),
+            "started_at": candle_validation_state.get("started_at"),
+            "completed_at": candle_validation_state.get("completed_at"),
+            "symbols_checked": candle_validation_state.get("symbols_checked", 0),
+            "timeframe_symbols_checked": dict(candle_validation_state.get("timeframe_symbols_checked") or {}),
+            "last_error": candle_validation_state.get("last_error"),
         },
         "message_queue_diagnostics": {
             **dict(queue_diagnostics),
