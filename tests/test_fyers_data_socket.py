@@ -2171,7 +2171,7 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
     five = {
         "timestamp": five_stamp, "open": 100.0, "high": 102.0,
         "low": 99.0, "close": 101.0, "volume": 500,
-        "complete": True, "volume_baseline_valid": True,
+        "complete": True, "volume_baseline_valid": False,
         "volume_integrity_invalidated": False, "ticks": 5,
         "all_constituents_socket_observed": True,
         "source": "LOCAL_1M_AGGREGATION",
@@ -2179,7 +2179,7 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
     fifteen = {
         "timestamp": fifteen_stamp, "open": 99.0, "high": 103.0,
         "low": 98.0, "close": 102.0, "volume": 1500,
-        "complete": True, "volume_baseline_valid": True,
+        "complete": True, "volume_baseline_valid": False,
         "volume_integrity_invalidated": False, "ticks": 15,
         "all_constituents_socket_observed": True,
         "source": "LOCAL_1M_AGGREGATION",
@@ -2198,7 +2198,12 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
         matched = stream.strategy_candle_bundle(symbol, [dict(five)], now=now)
         assert matched["synchronized"] is True
         assert matched["feed_generation"] == 7
+        assert matched["candles_5m"] == [five]
         assert matched["candles_15m"] == [fifteen]
+        assert matched["current_5m_volume_verified"] is False
+        assert matched["current_5m_volume_unverified_timestamps"] == [five_stamp]
+        # Price-valid canonical bars remain available; the scanner applies
+        # this symbol's volume gate only after price-based candidate filters.
 
         changed = {**five, "close": 100.5}
         mismatch = stream.strategy_candle_bundle(symbol, [changed], now=now)
