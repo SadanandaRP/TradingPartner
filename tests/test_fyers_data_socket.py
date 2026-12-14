@@ -2282,6 +2282,29 @@ def test_live_trade_replaces_history_seeded_minute_before_volume_validation(monk
 
 
 
+def test_missing_minute_classification_requires_minute_specific_evidence():
+    minute = int(datetime(2026, 12, 14, 10, 15, tzinfo=IST).timestamp())
+    assert stream._classify_missing_minute(
+        minute,
+        {"symbol_update_count": 2, "latest_trade_timestamp": minute - 10},
+    ) == "NO_TRADE"
+    assert stream._classify_missing_minute(
+        minute,
+        {"symbol_update_count": 0, "latest_trade_timestamp": None},
+    ) == "UNCONFIRMED"
+    assert stream._classify_missing_minute(
+        minute,
+        {},
+        disconnect_at=minute + 20,
+    ) == "FEED_GAP"
+    # A reconnect elsewhere in the session must not label this minute as loss.
+    assert stream._classify_missing_minute(
+        minute,
+        {},
+        disconnect_at=minute + 60,
+    ) == "UNCONFIRMED"
+
+
 def test_queue_diagnostics_expose_per_shard_backlog_and_health():
     state = stream.snapshot()
     diagnostics = state["message_queue_diagnostics"]
