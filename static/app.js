@@ -99,7 +99,9 @@ function renderDashboard(d){
 function renderOverviewCommandCenter(){
  const d=state.dashboard||{},h=state.health||{},f=state.fyers||{},s=state.scanner||{},p=state.premarket||{},hist=state.historical||{},feed=state.dataFeedQuality||d.data_quality||{};
  const healthStatus=String(first(h,['status'],'UNKNOWN')).toUpperCase();
- const fyersConnected=f.connected===true;
+ // The FYERS status endpoint reports account/session authorization. The
+ // read-only WebSocket transport is the authoritative live-feed connection.
+ const fyersConnected=feed.transport_connected===true;
  const rest=feed.fyers_rest_usage||{};
  set('overview-rest-requests',rest.storage_status==='UNAVAILABLE'?'UNAVAILABLE':String(rest.rest_requests??'—'));
  set('overview-rest-history',String(rest.history_requests??'—'));
@@ -856,6 +858,7 @@ function renderDataFeedQuality(payload){
  const passComplete=progress.initial_pass_complete===true;
  const active=progress.active_symbol||null;
  const validationStatus=String(validation.status||'PENDING');
+ const transportDiag=p.feed_diagnostics?.transport||{};
  const socket=p.feed_diagnostics?.socket||{};
  const socketRows=Array.isArray(socket.per_symbol)?socket.per_symbol:[];
  const symbols=Array.isArray(p.symbols)?p.symbols:[];
@@ -869,10 +872,10 @@ function renderDataFeedQuality(payload){
   const missing=[...new Set([...missingBase,...missingRecent,...missingContinuity])];
   return {tf,completed:Number(m.symbols_with_any_completed_candle??Math.max(0,expected-missingBase.length)),recent:Number(m.symbols_with_recent_valid_candle||0),continuous:Number(m.symbols_with_continuous_source||0),missing,m};
  });
- const transport=String(p.transport_status||p.live_feed_status||socket.status||'UNKNOWN').replaceAll('_',' ');
+ const transport=String(transportDiag.status||p.transport_status||'UNKNOWN').replaceAll('_',' ');
  set('datafeed-status',transport);
  const flag=(value)=>value===true?'YES':value===false?'NO':'—';
- set('datafeed-socket-detail','Connected '+flag(socket.connected)+' · recovery '+flag(socket.recovery_required)+' · reconnect gap '+flag(socket.reconnect_gap_detected));
+ set('datafeed-socket-detail','Connected '+flag(transportDiag.connected??p.transport_connected)+' · recovery '+flag(transportDiag.recovery_required??p.recovery_required)+' · reconnect gap '+flag(transportDiag.reconnect_gap_detected??p.reconnect_gap_detected));
  set('datafeed-1m-symbols',timeframeRows[0].completed+' / '+(expected||'—')+' · '+timeframeRows[0].recent+' · '+timeframeRows[0].continuous);
  set('datafeed-5m-symbols',timeframeRows[1].completed+' / '+(expected||'—')+' · '+timeframeRows[1].recent+' · '+timeframeRows[1].continuous);
  set('datafeed-15m-symbols',timeframeRows[2].completed+' / '+(expected||'—')+' · '+timeframeRows[2].recent+' · '+timeframeRows[2].continuous);
@@ -920,10 +923,10 @@ function renderDataFeedQuality(payload){
  const transportGrid=$('datafeed-transport-health');
  if(transportGrid){
   const fields=[
-   ['Transport',transport],['Connected',flag(socket.connected)],['Recovery required',flag(socket.recovery_required)],
-   ['Reconnect gap',flag(socket.reconnect_gap_detected)],['L1 queue gap',flag(socket.local_queue_data_gap)],
-   ['Depth queue gap',flag(socket.depth_queue_data_gap)],['Feed generation',socket.feed_generation??'—'],
-   ['Last error',socket.last_error||'None reported']
+   ['Transport',transport],['Connected',flag(transportDiag.connected??p.transport_connected)],['Recovery required',flag(transportDiag.recovery_required??p.recovery_required)],
+   ['Reconnect gap',flag(transportDiag.reconnect_gap_detected??p.reconnect_gap_detected)],['L1 queue gap',flag(transportDiag.local_queue_data_gap??socket.local_queue_data_gap)],
+   ['Depth queue gap',flag(transportDiag.depth_queue_data_gap??socket.depth_queue_data_gap)],['Feed generation',transportDiag.feed_generation??socket.feed_generation??'—'],
+   ['Last error',transportDiag.last_error||socket.last_error||'None reported']
   ];
   transportGrid.innerHTML=fields.map(([label,value])=>'<div><small>'+escHtml(label)+'</small><b>'+escHtml(value)+'</b></div>').join('');
  }
