@@ -818,3 +818,16 @@ td{color:#b8c4ce}
 .candle-transport-grid b{display:block;color:#c8d5df;font:600 9px var(--mono);overflow-wrap:anywhere}
 @media(max-width:900px){.candle-stage-list{grid-template-columns:1fr}.candle-transport-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.candle-live-state,.candle-audit-state{grid-template-columns:1fr}.candle-scanner-note{display:block}.candle-scanner-note span{display:block;margin-top:5px}.candle-advanced>summary{align-items:flex-start;flex-direction:column}.candle-gap-details ul{min-width:0}.candle-gap-details li{grid-template-columns:1fr;gap:2px}}
+
+
+/* Page-level interpretation guides: concise explanations beside live data. */
+.page-guide{display:flex;align-items:flex-start;gap:14px;margin:2px 0 15px;padding:15px 17px;border:1px solid #2b4055;border-radius:9px;background:linear-gradient(110deg,#142638,#111d29 72%);box-shadow:0 7px 20px #0002}
+.page-guide-mark{display:grid;place-items:center;flex:none;width:32px;height:32px;border:1px solid #3b5d7c;border-radius:8px;background:#1a344b;color:#a9cdec;font:500 10px var(--mono)}
+.page-guide-copy{min-width:0;flex:1}
+.page-guide-copy>b{display:block;margin:1px 0 4px;color:#e1ebf5;font:700 11px Manrope,sans-serif;letter-spacing:.01em}
+.page-guide-copy>p{max-width:1120px;margin:0;color:#9aadc0;font-size:10px;line-height:1.65}
+.page-guide-points{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:9px}
+.page-guide-points>span{color:#8fa4b9;font-size:9px;line-height:1.5}
+.page-guide-points b{margin-right:5px;color:#bdd0e2;font:500 8px var(--mono);letter-spacing:.06em}
+.section-description{max-width:760px}
+@media(max-width:760px){.page-guide{gap:10px;padding:12px}.page-guide-mark{width:28px;height:28px}.page-guide-points{display:grid;gap:5px}}
