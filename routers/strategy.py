@@ -1397,9 +1397,17 @@ def paper_run_endpoint(symbols: str = Query(default=",".join(WATCHLIST.keys()), 
         _check_market_data_readiness, acquire_scan_slot, release_scan_slot,
         begin_scan_progress,
     )
-    # Readiness is diagnostic only; scan the available symbols and let each
-    # candidate pass or fail its own per-symbol data and risk checks.
     readiness = _check_market_data_readiness()
+    if readiness.get("status") != "READY":
+        return {
+            "status": "WAITING_FOR_MARKET_DATA",
+            "reason": readiness.get("reason", "Required live market data is not ready."),
+            "data_readiness": readiness,
+            "opened": [],
+            "rejected": [],
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
     if not acquire_scan_slot():
         return {
             "status": "SCAN_ALREADY_RUNNING",
