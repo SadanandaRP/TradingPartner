@@ -88,3 +88,13 @@ def test_candle_dashboard_distinguishes_processed_symbols_from_candle_outputs():
     assert "ALL 3 PASSES PROCESSED" in js
     assert "checked 1m" in js
     assert "Processed/checked counts are audit coverage, not successful candle counts." in (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
+
+def test_data_feed_api_exposes_candle_pipeline_timing_diagnostics():
+    api = (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
+    assert '"phase_timings": dict(candle_build_progress.get("phase_timings") or {})' in api
+    assert '"between_passes_ms": dict(candle_build_progress.get("between_passes_ms") or {})' in api
+    assert '"cycle_timing": dict(candle_build_progress.get("cycle_timing") or {})' in api
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "const phaseTimings=progress.phase_timings||{};" in js
+    assert "const waits=progress.between_passes_ms||{};" in js
+    assert "const cycle=progress.cycle_timing||{};" in js
