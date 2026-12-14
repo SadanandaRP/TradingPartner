@@ -1566,11 +1566,10 @@ def _record_history_bootstrap_locked(
     bounded refresh omits older opening-prefix candles. Empty or invalid
     responses never erase the last known validated bootstrap.
 
-    Validated provider bars remain in a provenance-aware history cache.
-    Completed current-session 1m bars are also seeded into the canonical 1m
-    aggregation input so local 5m/15m bars can warm-start. Their history
-    provenance and unverified volume baseline remain explicit; provider 5m/15m
-    bars are never relabelled as socket-built candles.
+    Validated provider bars remain exclusively in a provenance-aware history
+    cache. They never seed the canonical live 1m candle cache; live 5m and 15m
+    construction can therefore consume only the observed WebSocket candle chain.
+    Provider history remains available separately for historical strategy context.
     """
     if minutes not in (1, 5, 15) or not isinstance(rows, (list, tuple)) or symbol not in _SYMBOLS:
         return 0
