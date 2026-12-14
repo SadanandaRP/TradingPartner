@@ -1303,6 +1303,33 @@ def test_socket_builds_candles_in_memory_without_persistence_hooks(monkeypatch):
         assert bar["ticks"] == 1
 
 
+def test_sdk_error_does_not_mark_live_transport_disconnected_or_clear_market_data(monkeypatch):
+    now = 1796618494.0
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    with stream._LOCK:
+        stream._quotes["NSE:RELIANCE-EQ"] = {
+            "symbol": "NSE:RELIANCE-EQ", "ltp": 100, "received_at": now - 1,
+        }
+        stream._depth_quotes["NSE:RELIANCE-EQ"] = {
+            "symbol": "NSE:RELIANCE-EQ", "received_at": now - 1, "valid": True,
+        }
+        stream._state.update(
+            connected=True, recovery_required=False,
+            reconnect_gap_detected=False, status="CONNECTED", feed_generation=7,
+        )
+
+    stream._on_error(RuntimeError("subscription warning"))
+
+    state = stream.connection_snapshot()
+    assert state["connected"] is True
+    assert state["status"] == "CONNECTED"
+    assert state["recovery_required"] is False
+    assert state["reconnect_gap_detected"] is False
+    assert state["feed_generation"] == 7
+    assert stream.quote_snapshot("NSE:RELIANCE-EQ") is not None
+    assert stream.depth_snapshot("NSE:RELIANCE-EQ") is not None
+
+
 def test_reconnect_invalidates_old_quote_and_depth_even_inside_freshness_ttl(monkeypatch):
     now = 1796618494.0
     monkeypatch.setattr(stream.time, "time", lambda: now)
@@ -1314,13 +1341,21 @@ def test_reconnect_invalidates_old_quote_and_depth_even_inside_freshness_ttl(mon
             "symbol": "NSE:RELIANCE-EQ", "received_at": now - 1, "valid": True,
         }
         stream._state.update(connected=True, recovery_required=False, status="CONNECTED")
-    stream._on_error(RuntimeError("disconnect"))
+    # A provider error callback alone is not proof that the websocket closed.
+    stream._on_error(RuntimeError("subscription warning"))
+    assert stream.quote_snapshot("NSE:RELIANCE-EQ") is not None
+    assert stream.depth_snapshot("NSE:RELIANCE-EQ") is not None
+    assert stream.connection_snapshot()["connected"] is True
+
+    # The explicit close callback is the transport boundary: old snapshots
+    # are invalidated and the reconnect integrity latch remains fail-closed.
+    stream._on_close(None)
     assert stream.quote_snapshot("NSE:RELIANCE-EQ") is None
     assert stream.depth_snapshot("NSE:RELIANCE-EQ") is None
-    with stream._LOCK:
-        stream._state.update(connected=True, recovery_required=False, status="CONNECTED")
-    assert stream.quote_snapshot("NSE:RELIANCE-EQ") is None
-    assert stream.depth_snapshot("NSE:RELIANCE-EQ") is None
+    state = stream.connection_snapshot()
+    assert state["connected"] is False
+    assert state["recovery_required"] is True
+    assert state["reconnect_gap_detected"] is True
 
 
 def test_strategy_15m_snapshot_does_not_bypass_reconnect_gap(monkeypatch):
