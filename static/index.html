@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=page-clarity-20261214">
+<link rel="stylesheet" href="/static/styles.css?v=candle-audit-clarity-20261214">
 </head>
 <body>
 <div class="app-shell">
@@ -160,14 +160,14 @@
   </div>
 
   <article class="panel candle-pipeline-panel">
-   <div class="panel-header"><div><div class="section-kicker">SINGLE WORKER · STRICT ORDER</div><h3>Build and validation sequence</h3><p class="scanner-panel-copy">Every symbol completes each timeframe pass before the next pass begins.</p></div><span class="mini-badge" id="candle-build-mode">SEQUENTIAL</span></div>
+   <div class="panel-header"><div><div class="section-kicker">SINGLE WORKER · STRICT ORDER</div><h3>Build and validation sequence</h3><p class="scanner-panel-copy">All 1m source symbols are inspected first, then all 5m aggregates, then all 15m aggregates. Processed counts are not candle-success counts.</p></div><span class="mini-badge" id="candle-build-mode">SEQUENTIAL</span></div>
    <div class="candle-stage-list">
-    <div class="candle-stage"><div class="candle-stage-top"><b>01 · Build 1-minute</b><span id="candle-build-1m">0 / — · 0%</span></div><div class="scan-progress-track"><div id="candle-build-1m-fill" class="scan-progress-fill"></div></div></div>
-    <div class="candle-stage"><div class="candle-stage-top"><b>02 · Build 5-minute</b><span id="candle-build-5m">0 / — · 0%</span></div><div class="scan-progress-track"><div id="candle-build-5m-fill" class="scan-progress-fill"></div></div></div>
-    <div class="candle-stage"><div class="candle-stage-top"><b>03 · Build 15-minute</b><span id="candle-build-15m">0 / — · 0%</span></div><div class="scan-progress-track"><div id="candle-build-15m-fill" class="scan-progress-fill"></div></div></div>
+    <div class="candle-stage"><div class="candle-stage-top"><b>01 · Audit 1-minute source</b><span id="candle-build-1m">0 / — · 0%</span></div><div class="scan-progress-track"><div id="candle-build-1m-fill" class="scan-progress-fill"></div></div></div>
+    <div class="candle-stage"><div class="candle-stage-top"><b>02 · Aggregate 5-minute</b><span id="candle-build-5m">0 / — · 0%</span></div><div class="scan-progress-track"><div id="candle-build-5m-fill" class="scan-progress-fill"></div></div></div>
+    <div class="candle-stage"><div class="candle-stage-top"><b>03 · Aggregate 15-minute</b><span id="candle-build-15m">0 / — · 0%</span></div><div class="scan-progress-track"><div id="candle-build-15m-fill" class="scan-progress-fill"></div></div></div>
    </div>
-   <div class="candle-live-state"><div><small>WORKER ACTIVITY</small><b id="candle-build-active">Waiting for socket ticks</b></div><div><small>PASS PROGRESS</small><b id="candle-build-summary">Waiting for initial pass</b></div></div>
-   <div class="candle-audit-state"><div><small>AVAILABILITY AUDIT</small><b id="candle-build-audit-status">WAITING</b></div><div><small>POST-BUILD VALIDATION</small><b id="candle-validation-status">WAITING FOR COMPLETE 15M PASS</b></div></div>
+   <div class="candle-live-state"><div><small>WORKER ACTIVITY</small><b id="candle-build-active">Waiting for socket ticks</b></div><div><small>SYMBOLS PROCESSED</small><b id="candle-build-summary">Waiting for initial pass</b></div></div>
+   <div class="candle-audit-state"><div><small>BUILD-PASS AUDIT</small><b id="candle-build-audit-status">WAITING</b></div><div><small>VALIDATION COVERAGE</small><b id="candle-validation-status">WAITING FOR COMPLETE 15M PASS</b></div></div>
    <p class="candle-footnote">No synthetic candles or parallel timeframe builders. Forming buckets are not counted as completed. A dashboard refresh only reads the latest published audit.</p>
   </article>
 
@@ -231,6 +231,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=scanner-progress-20261214" defer></script>
+<script src="/static/app.js?v=candle-audit-clarity-20261214" defer></script>
 </body>
 </html>
