@@ -469,8 +469,9 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   scanner_issues.append("5m causes: " + ", ".join(f"{code} ({count})" for code, count in top_reasons))
  scanner_status = "MARKET_CLOSED" if market_closed else scanner_audit.get("status", "DEGRADED")
  scanner_reason = (market_session.get("reason") if market_closed else
-                   ("Scanner data requirements pass." if scanner_audit.get("status") == "VALID"
-                    else "Scanner readiness is not valid: " + (", ".join(scanner_issues) or "transport/recovery validation failed") + "."))
+                   ("Global feed checks pass. Per-symbol candle and trade gaps remain candidate-level diagnostics."
+                    if scanner_audit.get("status") == "VALID"
+                    else "Global feed checks are not valid: " + (", ".join(scanner_issues) or "transport/recovery validation failed") + "."))
  rows = []
  for symbol, item in sorted(symbols.items()):
   frames = item.get("candles") or {}
