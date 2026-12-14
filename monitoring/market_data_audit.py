@@ -114,7 +114,6 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
             isinstance(local_5m_count, int) and not isinstance(local_5m_count, bool)
             and local_5m_count >= 1
             and five.get("all_constituents_socket_observed") is True
-            and (symbol.endswith("-INDEX") or five.get("latest_volume_baseline_valid") is True)
             and isinstance(age5, (int, float)) and not isinstance(age5, bool)
             and math.isfinite(age5) and 0 <= age5 <= max_5m_age_seconds
         )
@@ -141,8 +140,6 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                     reasons.append("NO_COMPLETED_LOCAL_5M_BAR")
                 elif five.get("all_constituents_socket_observed") is not True:
                     reasons.append("LOCAL_5M_CONTAINS_NON_SOCKET_1M_CONSTITUENTS")
-                elif symbol.endswith("-INDEX") is False and five.get("latest_volume_baseline_valid") is not True:
-                    reasons.append("LOCAL_5M_VOLUME_BASELINE_UNVERIFIED")
                 if not isinstance(age5, (int, float)) or isinstance(age5, bool) or not math.isfinite(age5):
                     reasons.append("LOCAL_5M_COMPLETED_AGE_UNAVAILABLE")
                 elif age5 < 0:
@@ -171,7 +168,6 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 and isinstance(local_15m_count, int) and not isinstance(local_15m_count, bool)
                 and local_15m_count >= 1
                 and fifteen.get("all_constituents_socket_observed") is True
-                and (symbol.endswith("-INDEX") or fifteen.get("latest_volume_baseline_valid") is True)
             )
             if local_15m_valid:
                 valid_local_15m.append(symbol)
@@ -181,8 +177,6 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                     fifteen_reasons.append("NO_COMPLETED_LOCAL_15M_BAR")
                 elif fifteen.get("all_constituents_socket_observed") is not True:
                     fifteen_reasons.append("LOCAL_15M_CONTAINS_NON_SOCKET_1M_CONSTITUENTS")
-                elif not symbol.endswith("-INDEX") and fifteen.get("latest_volume_baseline_valid") is not True:
-                    fifteen_reasons.append("LOCAL_15M_VOLUME_BASELINE_UNVERIFIED")
                 if not isinstance(age15, (int, float)) or isinstance(age15, bool) or not math.isfinite(age15):
                     fifteen_reasons.append("LOCAL_15M_COMPLETED_AGE_UNAVAILABLE")
                 elif age15 < 0:
@@ -291,6 +285,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         "symbols_missing_5m_reasons": missing_5m_reasons,
         "symbols_missing_15m_reasons": missing_15m_reasons,
         "per_symbol_candle_diagnostics": per_symbol_candle_diagnostics,
+        "volume_integrity_is_candidate_level": True,
         "symbols_price_valid_volume_unverified_5m": sorted(
             row["symbol"] for row in per_symbol_candle_diagnostics
             if row.get("5m", {}).get("price_quality") == "VALID"
