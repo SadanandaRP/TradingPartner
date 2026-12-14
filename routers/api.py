@@ -256,7 +256,7 @@ def _candle_quality_coverage(symbol_rows, expected_symbols, scanner_audit=None):
     available.append(symbol)
    quality = frame.get("latest_quality") or {}
    age = frame.get("latest_completed_age_seconds")
-   if symbol.endswith("-INDEX") or frame.get("latest_volume_baseline_valid") is True:
+   if not symbol.endswith("-INDEX") and frame.get("latest_volume_baseline_valid") is True:
     if int(frame.get("completed_candles") or 0) > 0:
      volume_verified.append(symbol)
    observed_complete = (
@@ -304,7 +304,10 @@ def _candle_quality_coverage(symbol_rows, expected_symbols, scanner_audit=None):
    "symbols_with_volume_verified_candle_list": volume_verified,
    "symbols_with_feed_valid_candle": len(feed_valid_symbols),
    "feed_valid_required_symbols": feed_required_count,
-   "symbols_missing_feed_valid_candle": [s for s in expected_symbols if s not in feed_valid_symbols],
+   "symbols_missing_feed_valid_candle": [
+    s for s in expected_symbols
+    if (timeframe != "15m" or s != "NSE:INDIAVIX-INDEX") and s not in feed_valid_symbols
+   ],
    "symbols_missing_recent_valid_candle": [s for s in expected_symbols if s not in recent],
    "symbols_missing_continuous_source": [s for s in expected_symbols if s not in continuous],
    "symbols_missing_continuous_source_reasons": missing_reasons,
