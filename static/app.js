@@ -572,7 +572,7 @@ function renderScannerDeepDiagnostics(s){
  for(const row of outcomes){
   const status=String(row?.status||'UNKNOWN').toUpperCase();
   const reason=String(row?.reason||row?.skip_reason||status);
-  const key=['SKIPPED','DIAGNOSTIC_ONLY','ERROR','CANDLE_INVALID','STALE','FEED_SYNC_FAILED','QUOTE_UNAVAILABLE','RVOL_UNAVAILABLE'].includes(status)?reason:status;
+  const key=status==='SIGNAL'?status:(reason!==status?status+': '+reason:status);
   if(!groups.has(key))groups.set(key,{count:0,symbols:[]});
   const item=groups.get(key);item.count++;if(row?.symbol)item.symbols.push(row.symbol);
  }
@@ -660,7 +660,7 @@ function closeModal(){$('confirm-modal').classList.remove('open');$('confirm-mod
 $('confirm-cancel').addEventListener('click',closeModal);$('confirm-modal').addEventListener('click',e=>{if(e.target===$('confirm-modal'))closeModal()});
 $('confirm-accept').addEventListener('click',async()=>{const action=modalResolve;closeModal();if(action){try{await action()}catch(e){toast(e.message||'Action failed.')}}});
 $('freeze-button').addEventListener('click',()=>confirmAction('Freeze all new entries','This activates the account-level kill switch. New paper entries will be blocked. This does not place or close broker orders.',async()=>{await api('/api/kill-switch',{method:'POST'});toast('Entry freeze activated.');await refreshAll()}));
-$('run-scan').addEventListener('click',async()=>{const b=$('run-scan');b.disabled=true;b.textContent='Scanning…';try{const r=await api('/api/strategy/scan/research',{method:'POST'},120000);state.scanResult=r;renderScanResult(r);renderScanValidation(r.scan_validation||null);toast('Research scan completed.')}catch(e){toast(e.message||'Research scan unavailable.')}finally{b.disabled=false;b.innerHTML='Run research scan <span>↗</span>'}});
+$('run-scan').addEventListener('click',async()=>{const b=$('run-scan');b.disabled=true;b.textContent='Scanning…';try{const r=await api('/api/strategy/scan/research',{method:'POST'},120000);state.scanResult=r;renderScanResult(r);renderScannerDeepDiagnostics({...state.scanner,...r});renderScanValidation(r.scan_validation||null);toast('Research scan completed.')}catch(e){toast(e.message||'Research scan unavailable.')}finally{b.disabled=false;b.innerHTML='Run research scan <span>↗</span>'}});
 
 function renderScanResult(r){
  const signals=Array.isArray(r?.signals)?r.signals:[];
