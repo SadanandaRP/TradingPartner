@@ -468,9 +468,17 @@ def _validate_completed_candles(symbols, *, now_epoch):
     try:
         for minutes in (1, 5, 15):
             timeframe = f"{minutes}m"
+            with _LOCK:
+                _CANDLE_BUILD_STATE.update(
+                    active_symbol=None, stage=f"VALIDATING_{minutes}M",
+                )
             for symbol in symbols:
                 if _pipeline_stop.is_set() or _stopping.is_set():
                     raise InterruptedError("CANDLE_VALIDATION_INTERRUPTED")
+                with _LOCK:
+                    _CANDLE_BUILD_STATE.update(
+                        active_symbol=symbol, stage=f"VALIDATING_{minutes}M",
+                    )
                 rows = sorted(
                     candle_copy.get((symbol, minutes), []),
                     key=lambda row: int(row.get("timestamp", 0)),
@@ -505,8 +513,8 @@ def _validate_completed_candles(symbols, *, now_epoch):
                     ),
                 }
                 checked[timeframe] += 1
-            with _LOCK:
-                _CANDLE_VALIDATION_STATE["timeframe_symbols_checked"] = dict(checked)
+                with _LOCK:
+                    _CANDLE_VALIDATION_STATE["timeframe_symbols_checked"] = dict(checked)
 
         with _LOCK:
             _CANDLE_VALIDATION_STATE.update(
