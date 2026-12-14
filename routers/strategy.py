@@ -80,23 +80,14 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at):
                     "feed_generation": bundle.get("feed_generation"),
                     "feed_sync": bundle}
         m15 = _completed(bundle["candles_15m"], 15, observed_at)
-        # Only this symbol is held when its own current-session 5m volume
-        # attribution is unverified. Other symbols continue independently.
-        if bundle.get("current_5m_volume_verified") is not True:
-            return {
-                "status": "VOLUME_UNVERIFIED",
-                "volume_unverified_timestamps": list(
-                    bundle.get("current_5m_volume_unverified_timestamps") or []
-                ),
-            }
-        rvol_result = time_of_day_relative_volume_diagnostic(m5, lookback=20)
-        tod_rvol = rvol_result["value"]
-        if tod_rvol is None:
-            return {"status": "RVOL_UNAVAILABLE",
-                    "rvol_diagnostics": rvol_result["diagnostics"]}
-        return {"status": "READY", "validation": validation, "research_quote": research_quote,
-                "m15": m15, "tod_rvol": tod_rvol,
-                "rvol_diagnostics": rvol_result["diagnostics"]}
+        return {
+            "status": "READY", "validation": validation,
+            "research_quote": research_quote, "m15": m15,
+            "current_5m_volume_verified": bundle.get("current_5m_volume_verified") is True,
+            "volume_unverified_timestamps": list(
+                bundle.get("current_5m_volume_unverified_timestamps") or []
+            ),
+        }
     except Exception as exc:
         return {"status": "ERROR", "reason": type(exc).__name__ + ": " + str(exc)[:140]}
 
@@ -793,10 +784,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         validation_counts["research_quote_unavailable"]+=1
                         validation_failures.append({"symbol":symbol,"stage":"RESEARCH_QUOTE","details":[{"reason":quote_issue}]})
                     continue
-                if prepared["status"]=="VOLUME_UNVERIFIED":
-                    validation_counts["volume_unverified"] += 1
-                    symbol_skip_reasons[symbol] = "CURRENT_SESSION_5M_VOLUME_UNVERIFIED"
-                    continue
                 if prepared["status"]=="RVOL_UNAVAILABLE":
                     diagnostics=prepared.get("rvol_diagnostics") or {}
                     diagnostic_reason=str(diagnostics.get("reason") or "UNKNOWN_RVOL_INTEGRITY_FAILURE")
@@ -832,6 +819,23 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 liq=_research_liquidity_score(precheck["average_turnover"],spread);adr=precheck["adr_score"]
                 if liq is None or adr is None:
                     symbol_skip_reasons[symbol]="LIQUIDITY_OR_ADR_SCORE_UNAVAILABLE"
+                    continue
+                # Lazy volume gate: do this only after the symbol has passed
+                # price, spread, opening-gap, daily liquidity and volatility checks.
+                # A failed symbol does not delay or block other candidates.
+                if prepared.get("current_5m_volume_verified") is not True:
+                    validation_counts["volume_unverified"] += 1
+                    symbol_skip_reasons[symbol] = "CURRENT_SESSION_5M_VOLUME_UNVERIFIED"
+                    continue
+                rvol_result = time_of_day_relative_volume_diagnostic(m5, lookback=20)
+                tod_rvol = rvol_result["value"]
+                if tod_rvol is None:
+                    diagnostics = rvol_result.get("diagnostics") or {}
+                    diagnostic_reason = str(diagnostics.get("reason") or "UNKNOWN_RVOL_INTEGRITY_FAILURE")
+                    symbol_skip_reasons[symbol] = "TIME_OF_DAY_RVOL_" + diagnostic_reason
+                    validation_counts["rvol_unavailable"] += 1
+                    validation_failures.append({"symbol":symbol,"stage":"TIME_OF_DAY_RVOL",
+                        "details":diagnostics or {"reason":diagnostic_reason}})
                     continue
                 sector=precheck["sector"]
                 candidates.append({"symbol":symbol,"sector":sector,"liquidity_score":str(liq),
