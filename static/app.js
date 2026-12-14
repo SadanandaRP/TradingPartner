@@ -909,16 +909,20 @@ function renderDataFeedQuality(payload){
  set('candle-build-active',active?((validating?'VALIDATING · ':'BUILDING · ')+active):('LAST SYMBOL · '+(progress.last_symbol||'—')));
  const auditStatus=String(p.candle_missing_symbols_status||'WAITING').replaceAll('_',' ');
  set('candle-build-audit-status',auditStatus);
+ const fmtCoverage=tf=>{
+  const row=timeframeRows.find(item=>item.tf===tf);
+  return tf+' '+Number(row?.completed||0)+'/'+(total||'—')+' bars present · '+Number(row?.recent||0)+' recent valid';
+ };
  let validationSummary;
- if(validationStatus==='COMPLETE')validationSummary='COMPLETE · 1m '+Number(validationCounts['1m']||0)+' / '+(total||'—')+' · 5m '+Number(validationCounts['5m']||0)+' / '+(total||'—')+' · 15m '+Number(validationCounts['15m']||0)+' / '+(total||'—');
- else if(validationStatus==='RUNNING')validationSummary='RUNNING · 1m '+Number(validationCounts['1m']||0)+' · 5m '+Number(validationCounts['5m']||0)+' · 15m '+Number(validationCounts['15m']||0);
+ if(validationStatus==='COMPLETE')validationSummary='COMPLETE · checked 1m '+Number(validationCounts['1m']||0)+'/'+(total||'—')+' · 5m '+Number(validationCounts['5m']||0)+'/'+(total||'—')+' · 15m '+Number(validationCounts['15m']||0)+'/'+(total||'—')+' | '+fmtCoverage('1m')+' · '+fmtCoverage('5m')+' · '+fmtCoverage('15m');
+ else if(validationStatus==='RUNNING')validationSummary='RUNNING · checked 1m '+Number(validationCounts['1m']||0)+' · 5m '+Number(validationCounts['5m']||0)+' · 15m '+Number(validationCounts['15m']||0)+' | '+fmtCoverage('1m')+' · '+fmtCoverage('5m')+' · '+fmtCoverage('15m');
  else if(validationStatus==='ERROR'||validationStatus==='INTERRUPTED')validationSummary=validationStatus+(validation.last_error?' · '+validation.last_error:'');
- else if(validationStatus==='STALE')validationSummary='STALE · waiting for all 15m builds before validation';
- else validationSummary='WAITING · validation starts after all 15m symbols are built';
+ else if(validationStatus==='STALE')validationSummary='STALE · waiting for all 15m aggregation passes before validation';
+ else validationSummary='WAITING · validation starts after all 15m symbols have been processed';
  set('candle-validation-status',validationSummary);
  set('candle-build-summary',phase
-  ?((validating?'VALIDATING ':'BUILDING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+(total||'—')+' symbols · '+(validating?(phase==='1m'?'then 5m → 15m':phase==='5m'?'then 15m':'final validation pass'):(phase==='1m'?'then 5m → 15m':phase==='5m'?'then 15m':'then validation')))
-  :(passComplete?'ALL 3 BUILD PASSES COMPLETE · '+(total||'—')+' symbols each · validation '+validationStatus:('INITIAL BUILD · '+Number(progress.initial_pass_symbols_checked||0)+' / '+(total||'—')+' symbols · '+stage.replaceAll('_',' '))));
+  ?((validating?'VALIDATING ':'PROCESSING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+(total||'—')+' symbols checked · '+fmtCoverage(phase))
+  :(passComplete?'ALL 3 PASSES PROCESSED · '+(total||'—')+' symbols each · OUTPUT: '+fmtCoverage('1m')+' · '+fmtCoverage('5m')+' · '+fmtCoverage('15m'):('INITIAL PASS · '+Number(progress.initial_pass_symbols_checked||0)+' / '+(total||'—')+' symbols processed · '+stage.replaceAll('_',' '))));
  [['1m','candle-build-1m','candle-build-1m-fill'],['5m','candle-build-5m','candle-build-5m-fill'],['15m','candle-build-15m','candle-build-15m-fill']].forEach(([tf,label,fill])=>{
   const pct=Math.max(0,Math.min(100,Number(percentages[tf])||0));
   set(label,String(counts[tf]??0)+' / '+(coverageTotal||'—')+' · '+pct.toFixed(1)+'%');
