@@ -347,28 +347,13 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   candle_build_progress.get("initial_pass_complete") is True
   and validation_progress.get("status") == "COMPLETE"
  )
- # Missing-symbol audit is deferred until the initial sequential stock pass.
- # Scanner readiness continues to be evaluated independently.
- scanner_audit = (audit_socket_feed(
+ # Global feed health is evaluated immediately from the four transport checks.
+ # Candle coverage continues to populate diagnostics and candidate-level gates.
+ scanner_audit = audit_socket_feed(
   socket_state, expected_symbols=scanner_symbols, now_epoch=now,
   required_15m_symbols=required_15m_symbols,
   required_trade_symbols=required_trade_symbols,
- ) if initial_candle_pass_complete else {
-  "status": "PENDING_INITIAL_CANDLE_PASS",
-  "expected_symbols": len(scanner_symbols), "fresh_quotes": 0,
-  "stale_or_missing_quotes": [], "stale_or_missing_last_trades": [],
-  "symbols_missing_1m": [], "symbols_missing_5m": [], "symbols_missing_live_5m": [],
-  "symbols_missing_15m": [], "symbols_missing_5m_reasons": {},
-  "symbols_missing_15m_reasons": {}, "symbols_with_live_local_1m_candle_records": [],
-  "symbols_1m_not_yet_due": [], "required_1m_symbols_count": len(required_trade_symbols),
-  "required_15m_symbols_count": len(required_15m_symbols),
-  "symbols_price_valid_volume_unverified_5m": [],
-  "symbols_price_valid_volume_unverified_15m": [],
-  "symbols_with_local_5m_candle_records": [], "symbols_with_valid_local_5m": [],
-  "symbols_with_local_15m_candle_records": [], "symbols_with_live_local_15m_candle_records": [],
-  "symbols_with_valid_local_15m": [], "symbols_15m_not_yet_due": [],
-  "symbols_using_15m_5m_fallback": [], "per_symbol_candle_diagnostics": [],
- })
+ )
  try:
   from services.fyers_history import session_prefix_diagnostics
   prefix_rows = session_prefix_diagnostics(market_session.get("session_date"))
@@ -410,7 +395,6 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
  # Live-feed health is independent of trade activity and historical bootstrap
  # candles. A quiet instrument is not a failed WebSocket connection.
  stale_live_quotes = list(scanner_audit.get("stale_or_missing_quotes") or [])
- message_fresh = last_message_age is not None and last_message_age <= 15.0
  live_issues = []
  if not scanner_symbols:
   live_issues.append("no expected symbols configured")
@@ -420,14 +404,16 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
  elif not connected:
   status = "DISCONNECTED"
   live_issues.append("FYERS WebSocket is disconnected")
- elif recovery:
+ elif recovery or scanner_audit.get("reconnect_gap_detected"):
   status = "DEGRADED"
   live_issues.append("WebSocket recovery/reconnect gap is unresolved")
  else:
-  if not message_fresh:
-   live_issues.append("no recent WebSocket message (15-second limit)")
-  if stale_live_quotes:
-   live_issues.append(f"{len(stale_live_quotes)} expected symbols have stale/missing live quotes")
+  if scanner_audit.get("quote_stream_status") != "VALID":
+   live_issues.append(
+    f"quote stream stale beyond tolerance: {len(stale_live_quotes)} of {len(scanner_symbols)} symbols"
+   )
+  if scanner_audit.get("queue_status") != "VALID":
+   live_issues.append("message queue overflow or unhealthy backlog")
   status = "DEGRADED" if live_issues else "HEALTHY"
  reason = (market_session.get("reason") if market_closed else
            ("Live FYERS stream is healthy: transport, recent socket messages and expected-symbol quote freshness pass. "
