@@ -2213,3 +2213,80 @@ def test_event_worker_keeps_processing_while_sequential_candle_pass_is_blocked(m
         wakeup.set()
         event_worker.join(timeout=1)
         builder.join(timeout=1)
+
+
+def test_candle_validation_starts_only_after_all_15m_symbols_finish(monkeypatch):
+    import threading
+
+    symbols = ("NSE:AAA-EQ", "NSE:BBB-EQ")
+    stamp = 1_800_000_000
+    monkeypatch.setattr(stream, "_SYMBOLS", symbols)
+    monkeypatch.setattr(stream, "_pipeline_stop", threading.Event())
+    monkeypatch.setattr(stream, "_stopping", threading.Event())
+    monkeypatch.setattr(stream, "_CANDLE_BUILD_STATE", {
+        "active_symbol": None, "last_symbol": None, "stage": "IDLE",
+        "started_at": None, "completed_at": None,
+        "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
+        "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
+        "initial_pass_started_at": None, "initial_pass_completed_at": None,
+        "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
+        "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
+    })
+    monkeypatch.setattr(stream, "_CANDLE_VALIDATION_STATE", {
+        "status": "PENDING", "generation": 0, "started_at": None,
+        "completed_at": None, "symbols_checked": 0,
+        "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
+        "results": {}, "last_error": None,
+    })
+    monkeypatch.setattr(stream, "_candles", {
+        (symbols[0], 1): {
+            stamp: {
+                "timestamp": stamp, "open": 100, "high": 101,
+                "low": 99, "close": 100, "volume": 10,
+                "ticks": 1, "source": "FYERS_SOCKET_1M",
+            }
+        }
+    })
+    monkeypatch.setattr(stream, "_last_finalized_minute_boundary", {})
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 61)
+
+    events = []
+
+    def build_5m(symbol):
+        events.append(("BUILD_5M", symbol))
+
+    def build_15m(symbol):
+        events.append(("BUILD_15M", symbol))
+
+    def classify(row, minutes, **kwargs):
+        events.append(("VALIDATE", minutes, kwargs.get("is_index", False)))
+        return {
+            "price_quality": "VALID", "volume_quality": "VERIFIED",
+            "coverage_status": "COMPLETE", "freshness": "FRESH",
+            "source_provenance": "OBSERVED", "price_only_usable": True,
+            "strategy_eligible": True, "reasons": [],
+        }
+
+    monkeypatch.setattr(stream, "_rebuild_5m_candles_unlocked", build_5m)
+    monkeypatch.setattr(stream, "_rebuild_15m_candles_unlocked", build_15m)
+    monkeypatch.setattr(stream, "classify_candle", classify)
+
+    stream._finalize_due_candles()
+
+    build_events = [event for event in events if event[0].startswith("BUILD")]
+    validation_events = [event for event in events if event[0] == "VALIDATE"]
+    assert build_events == (
+        [("BUILD_5M", symbol) for symbol in symbols]
+        + [("BUILD_15M", symbol) for symbol in symbols]
+    )
+    assert events.index(validation_events[0]) > max(
+        index for index, event in enumerate(events) if event[0] == "BUILD_15M"
+    )
+    assert [event[1] for event in validation_events] == (
+        [1] * len(symbols) + [5] * len(symbols) + [15] * len(symbols)
+    )
+    assert stream._CANDLE_VALIDATION_STATE["status"] == "COMPLETE"
+    assert stream._CANDLE_VALIDATION_STATE["timeframe_symbols_checked"] == {
+        "1m": len(symbols), "5m": len(symbols), "15m": len(symbols),
+    }
+    assert stream._CANDLE_BUILD_STATE["stage"] == "INITIAL_PASS_COMPLETE"
