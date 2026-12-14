@@ -417,8 +417,8 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    live_issues.append("message queue overflow or unhealthy backlog")
   status = "DEGRADED" if live_issues else "HEALTHY"
  reason = (market_session.get("reason") if market_closed else
-           ("Live FYERS stream is healthy: transport, recent socket messages and expected-symbol quote freshness pass. "
-            "Trade activity and candle/scanner coverage are reported separately."
+           ("Live FYERS stream is healthy: WebSocket, recovery, quote-stream tolerance and message queue pass. "
+            "Trade activity and candle coverage are reported separately."
             if status == "HEALTHY" else "Live feed check failed: " + "; ".join(live_issues) + "."))
 
  scanner_issues = []
