@@ -1435,6 +1435,7 @@ def test_resumed_socket_messages_schedule_fresh_generation_recovery(monkeypatch)
 
 def test_post_connect_setup_clears_reconnect_gap_only_after_fresh_generation(monkeypatch):
     monkeypatch.setattr(stream, "_state", dict(stream._state))
+    monkeypatch.setattr(stream, "_CALLBACK_DIAGNOSTICS", {**stream._CALLBACK_DIAGNOSTICS, "symbol_callbacks": dict(stream._CALLBACK_DIAGNOSTICS.get("symbol_callbacks") or {})})
     monkeypatch.setattr(stream, "_socket_diagnostics", dict(stream._socket_diagnostics))
     monkeypatch.setattr(stream, "_quotes", {})
     monkeypatch.setattr(stream, "_depth_quotes", {})
