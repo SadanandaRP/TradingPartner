@@ -84,9 +84,9 @@ function renderDashboard(d){
  const cap=first(gold.positions,['capacity'],null);
  const pnl=first(p,['realized_net_pnl','net_pnl','total_net_pnl','realized_pnl']);
  set('metric-balance',money(balance));set('metric-capital','Capital '+money(starting));set('metric-pnl',money(pnl));$('metric-pnl').className='metric-value '+cls(pnl);
- set('metric-pnl-note','Closed trades');set('metric-open',open===null?'—':String(open));set('metric-capacity',open===null?'—':open+' / '+(cap===null?'—':cap)+' slots');
+ set('metric-pnl-note','Closed trades · excludes open P&L');set('metric-open',open===null?'—':String(open));set('metric-capacity',open===null?'—':open+' / '+(cap===null?'—':cap)+' slots');
  const winRate=first(p,['win_rate','win_rate_pct']);set('metric-winrate',pct(winRate));
- set('metric-trades',String(first(p,['closed_trades','total_trades','trade_count'],0))+' closed');
+ set('metric-trades',String(first(p,['closed_trades','total_trades','trade_count'],0))+' closed · sample size');
  const regime=first(reg,['regime','name'],'UNKNOWN');set('regime-value',String(regime).replaceAll('_',' '));set('regime-badge',regime);
  set('regime-copy',first(reg,['reason','description'],'Market context is provided by the market-intelligence service.'));
  set('regime-entry',reg.entries_allowed?'Allowed by regime':'Restricted / not authorized');
@@ -509,7 +509,7 @@ function renderScanner(s){
  if(!detail)detail=status==='SCANNING'?'The automatic scanner is evaluating market data and candidate setups.':'No scan diagnostic has been reported yet.';
  const readiness=s?.data_readiness||{};
  renderScannerDeepDiagnostics(s);
- const readinessText=readiness.status?('Data availability note: '+readiness.status+' — '+(readiness.reason||'')+' · per-symbol skips only; other clean symbols continue'):'';
+ const readinessText=readiness.status?('Scanner startup: '+readiness.status+' — '+(readiness.reason||'')+' · entry eligibility is checked separately for each candidate'):'';
  const coverageText=Number(coverage.requested)>0
   ?('Coverage: '+(coverage.daily_validated??0)+'/'+coverage.requested+' daily validated · '+(coverage.intraday_checked??0)+' intraday checked · '+(coverage.candidate_pool??0)+' candidates · '+(coverage.ranked_candidates??0)+' ranked · '+(coverage.final_symbol_outcomes??outcomes.length)+' outcomes · '+(coverage.skipped_symbols??0)+' skipped'+(coverage.diagnostic_rows_synthesized?' · '+coverage.diagnostic_rows_synthesized+' diagnostic rows reconstructed':''))
   :'Coverage: awaiting a completed symbol-level scan';
