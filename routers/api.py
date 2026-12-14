@@ -316,7 +316,11 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
  required_15m_symbols = [s for s in scanner_symbols if s != "NSE:INDIAVIX-INDEX"]
  required_trade_symbols = [s for s in scanner_symbols if not s.endswith("-INDEX")]
  candle_build_progress = socket_state.get("candle_build_progress") or {}
- initial_candle_pass_complete = candle_build_progress.get("initial_pass_complete") is True
+ validation_progress = candle_build_progress.get("validation") or {}
+ initial_candle_pass_complete = (
+  candle_build_progress.get("initial_pass_complete") is True
+  and validation_progress.get("status") == "COMPLETE"
+ )
  # Missing-symbol audit is deferred until the initial sequential stock pass.
  # Scanner readiness continues to be evaluated independently.
  scanner_audit = (audit_socket_feed(
