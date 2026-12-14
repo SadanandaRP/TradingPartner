@@ -105,6 +105,63 @@ def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
     assert stream.quote_snapshot("NSE:RELIANCE-EQ")["ltp"] == 100.2
 
 
+def test_volume_baseline_diagnostics_explain_cross_minute_ambiguity_and_recover_next_minute(monkeypatch):
+    start = int(datetime(2026, 12, 4, 9, 19, 50, tzinfo=IST).timestamp())
+    fake_now = [start + 1]
+    monkeypatch.setattr(stream.time, "time", lambda: fake_now[0])
+    with stream._LOCK:
+        stream._candles.clear()
+        stream._last_day_volume.clear()
+        stream._last_volume_date.clear()
+        stream._last_volume_timestamp.clear()
+        stream._last_trade_timestamp.clear()
+        stream._state["connected"] = True
+        stream._state["recovery_required"] = False
+        stream._last_day_volume["NSE:RELIANCE-EQ"] = 1000
+        stream._last_volume_date["NSE:RELIANCE-EQ"] = "2026-12-04"
+        stream._last_volume_timestamp["NSE:RELIANCE-EQ"] = start + 9
+
+    def send(trade_stamp, total_volume, last_qty):
+        fake_now[0] = trade_stamp + 1
+        return stream.handle_message({
+            "type": "sf", "symbol": "NSE:RELIANCE-EQ", "ltp": 100.0,
+            "last_traded_time": trade_stamp, "vol_traded_today": total_volume,
+            "last_traded_qty": last_qty,
+        })
+
+    first_minute_tick = start + 15
+    assert send(first_minute_tick, 1150, 50) is True
+    first_bar_stamp = first_minute_tick - first_minute_tick % 60
+    first_bar = next(row for row in stream.candle_snapshot(
+        "NSE:RELIANCE-EQ", 1, completed_only=False
+    ) if row["timestamp"] == first_bar_stamp)
+    assert first_bar["volume_baseline_valid"] is False
+    assert first_bar["volume_baseline_reason"] == "CROSS_MINUTE_DELTA_AMBIGUOUS"
+    diagnostic = first_bar["volume_observation_diagnostic"]
+    assert diagnostic["previous_cumulative_volume"] == 1000
+    assert diagnostic["current_cumulative_volume"] == 1150
+    assert diagnostic["cumulative_delta"] == 150
+    assert diagnostic["last_trade_quantity"] == 50
+    assert diagnostic["previous_trade_timestamp"] == start + 9
+    assert diagnostic["current_trade_timestamp"] == first_minute_tick
+
+    assert send(start + 25, 1200, 50) is True
+    first_bar = next(row for row in stream.candle_snapshot(
+        "NSE:RELIANCE-EQ", 1, completed_only=False
+    ) if row["timestamp"] == first_bar_stamp)
+    assert first_bar["volume_baseline_valid"] is False
+    assert first_bar["volume_baseline_reason"] == "CROSS_MINUTE_DELTA_AMBIGUOUS"
+
+    next_minute_tick = first_bar_stamp + 60
+    assert send(next_minute_tick, 1250, 50) is True
+    next_bar = next(row for row in stream.candle_snapshot(
+        "NSE:RELIANCE-EQ", 1, completed_only=False
+    ) if row["timestamp"] == next_minute_tick - next_minute_tick % 60)
+    assert next_bar["volume_baseline_valid"] is True
+    assert next_bar["volume_baseline_reason"] == "VALIDATED"
+    assert next_bar["volume_observation_diagnostic"]["cumulative_delta"] == 50
+
+
 def test_socket_volume_baseline_requires_matching_cumulative_and_last_trade_quantity(monkeypatch):
     start = int(datetime(2026, 12, 4, 9, 19, 50, tzinfo=IST).timestamp())
     fake_now = [start + 1]

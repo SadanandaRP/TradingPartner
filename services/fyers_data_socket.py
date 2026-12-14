@@ -864,10 +864,13 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
                     "volume_baseline_valid": row.get("volume_baseline_valid") is True,
                     "volume_baseline_reason": (
                         "NOT_APPLICABLE_INDEX" if symbol in _INDEX_SYMBOLS
-                        else "VALIDATED" if row.get("volume_baseline_valid") is True
-                        else "INTEGRITY_INVALIDATED" if row.get("volume_integrity_invalidated") is True
-                        else str(row.get("volume_source") or "BASELINE_UNAVAILABLE")
+                        else str(row.get("volume_baseline_reason") or (
+                            "VALIDATED" if row.get("volume_baseline_valid") is True
+                            else "INTEGRITY_INVALIDATED" if row.get("volume_integrity_invalidated") is True
+                            else row.get("volume_source") or "BASELINE_UNAVAILABLE"
+                        ))
                     ),
+                    "volume_observation_diagnostic": dict(row.get("volume_observation_diagnostic") or {}),
                     "volume_integrity_invalidated": row.get("volume_integrity_invalidated") is True,
                     "volume_source": row.get("volume_source"),
                     "timestamp_source": row.get("timestamp_source"),
@@ -1419,6 +1422,16 @@ def _update_candles_locked(
                     initial_volume_anchor_confirmed and not initial_volume_mismatch
                 ),
                 "volume_integrity_invalidated": volume_reset or initial_volume_mismatch,
+                "volume_baseline_reason": (
+                    "NOT_APPLICABLE_INDEX" if index_without_volume
+                    else "CUMULATIVE_VOLUME_RESET" if volume_reset
+                    else "CUMULATIVE_DELTA_BELOW_LAST_TRADE_QTY" if initial_volume_mismatch
+                    else "NO_PRIOR_CUMULATIVE_ANCHOR" if previous_total is None
+                    else "RECOVERY_ANCHOR_WITHIN_CURRENT_MINUTE" if same_interval_observation
+                    else "VALIDATED_EXACT_OPENING_DELTA" if verified_trade_delta
+                    else "CROSS_MINUTE_DELTA_AMBIGUOUS" if cumulative_delta is not None and last_qty > 0 and cumulative_delta > last_qty
+                    else "LAST_TRADE_QTY_UNAVAILABLE"
+                ),
                 "volume_source": volume_source,
                 "timestamp_source": timestamp_source,
                 "source": "FYERS_SOCKET_1M",
@@ -1431,6 +1444,7 @@ def _update_candles_locked(
             bar["volume_integrity_invalidated"] = True
             bar["volume_baseline_valid"] = False
             bar["volume_source"] = "CUMULATIVE_VOLUME_RESET"
+            bar["volume_baseline_reason"] = "CUMULATIVE_VOLUME_RESET"
         elif (same_interval_observation and not bar.get("volume_integrity_invalidated")
               and not duplicate_trade_observation):
             # A later same-minute delta is attributable only after the
@@ -1448,6 +1462,7 @@ def _update_candles_locked(
                     if cumulative_delta == last_qty
                     else "FYERS_CUMULATIVE_VOLUME_DELTA_VERIFIED"
                 )
+                bar["volume_baseline_reason"] = "VALIDATED_SAME_MINUTE_CUMULATIVE_DELTA"
             else:
                 bar["volume_baseline_valid"] = False
                 if last_qty > 0 and cumulative_delta < last_qty:
@@ -1457,8 +1472,28 @@ def _update_candles_locked(
                     bar["volume_integrity_invalidated"] = True
                     bar["volume_anchor_confirmed"] = False
                     bar["volume_source"] = "FYERS_CUMULATIVE_DELTA_MISMATCH"
+                    bar["volume_baseline_reason"] = "CUMULATIVE_DELTA_BELOW_LAST_TRADE_QTY"
                 else:
                     bar["volume_source"] = "FYERS_CUMULATIVE_DELTA_PARTIAL"
+                    if not bar.get("volume_baseline_reason"):
+                        bar["volume_baseline_reason"] = "SAME_MINUTE_DELTA_WITHOUT_OPENING_ANCHOR"
+        if bar.get("volume_baseline_valid") is True:
+            bar["volume_baseline_reason"] = "VALIDATED"
+        bar["volume_observation_diagnostic"] = {
+            "previous_cumulative_volume": previous_total,
+            "current_cumulative_volume": volume_total,
+            "cumulative_delta": cumulative_delta,
+            "last_trade_quantity": last_qty,
+            "previous_trade_timestamp": previous_stamp,
+            "current_trade_timestamp": stamp,
+            "minute_bucket_timestamp": start,
+            "previous_observation_same_minute": same_interval_observation,
+            "exact_last_trade_delta": verified_trade_delta,
+            "same_minute_delta_at_least_last_trade_qty": same_interval_volume_verified,
+            "duplicate_trade_observation": duplicate_trade_observation,
+            "volume_baseline_valid": bar.get("volume_baseline_valid") is True,
+            "volume_baseline_reason": bar.get("volume_baseline_reason") or "BASELINE_UNAVAILABLE",
+        }
         bar["high"] = max(bar["high"], price)
         bar["low"] = min(bar["low"], price)
         bar["close"] = price
@@ -2253,9 +2288,14 @@ def snapshot():
                 "latest_volume_source": latest.get("volume_source") if latest else None,
                 "latest_volume_baseline_reason": (
                     "NOT_APPLICABLE_INDEX" if symbol in _INDEX_SYMBOLS
-                    else "VALIDATED" if latest and latest.get("volume_baseline_valid") is True
-                    else "INTEGRITY_INVALIDATED" if latest and latest.get("volume_integrity_invalidated") is True
-                    else str(latest.get("volume_source") or "BASELINE_UNAVAILABLE") if latest else None
+                    else str(latest.get("volume_baseline_reason") or (
+                        "VALIDATED" if latest.get("volume_baseline_valid") is True
+                        else "INTEGRITY_INVALIDATED" if latest.get("volume_integrity_invalidated") is True
+                        else latest.get("volume_source") or "BASELINE_UNAVAILABLE"
+                    )) if latest else None
+                ),
+                "latest_volume_observation_diagnostic": dict(
+                    (latest or latest_observed or {}).get("volume_observation_diagnostic") or {}
                 ),
                 "latest_timestamp_source": latest.get("timestamp_source") if latest else None,
                 "latest_completed_constituents": list(latest.get("constituent_diagnostics") or []) if latest else [],
