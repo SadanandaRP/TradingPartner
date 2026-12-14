@@ -971,7 +971,8 @@ function renderDataFeedQuality(payload){
    const missing=Array.isArray(diag.missing_source_timestamps)&&diag.missing_source_timestamps.length?' · missing '+diag.missing_source_timestamps.map(fmtTime).join(', '):'';
    const forming=Array.isArray(diag.forming_source_timestamps)&&diag.forming_source_timestamps.length?' · forming '+diag.forming_source_timestamps.map(fmtTime).join(', '):'';
    const pending=Array.isArray(diag.pending_source_timestamps)&&diag.pending_source_timestamps.length?' · pending close '+diag.pending_source_timestamps.map(fmtTime).join(', '):'';
-   const volume=' · volume '+(symbolAudit.volume_baseline_valid===true?'verified':symbol.endsWith('-INDEX')?'not required':'unverified');
+   const volumeValid=row.tf==='1m'?item?.candles?.['1m']?.volume_baseline_valid===true:symbolAudit.volume_baseline_valid===true;
+   const volume=' · volume '+(symbol.endsWith('-INDEX')?'not required':volumeValid?'verified':'unverified');
    const constituents=Array.isArray(symbolAudit.constituents)&&symbolAudit.constituents.length?' · constituents '+symbolAudit.constituents.map(c=>fmtTime(c.timestamp)+':'+String(c.volume_baseline_reason||c.reason|| (c.volume_baseline_valid===true?'valid':'unverified'))).join('; '):'';
    const closed=diag.latest_closed_bucket||{};
    const closedText=closed.reason?' · latest closed '+fmtTime(closed.bucket_timestamp)+' '+closed.status+': '+closed.reason:'';
