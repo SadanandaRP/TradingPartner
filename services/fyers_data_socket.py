@@ -2462,10 +2462,30 @@ def _subscribe_feed_symbols(socket, symbols, data_type):
 
 
 def _on_message(message):
-    """Enqueue SDK events without waiting on application locks or diagnostics."""
+    """Record transport liveness and enqueue SDK events without blocking.
+
+    FYERS may resume delivering messages after an SDK-managed reconnect
+    without a reliable on_connect callback. A message callback is direct
+    evidence that the WebSocket transport is active again. Restore only the
+    transport flag here; reconnect/data-integrity latches remain fail-closed
+    until the normal fresh-generation recovery path completes.
+    """
     try:
         if _stopping.is_set() or _pipeline_stop.is_set():
             return
+
+        callback_at = time.time()
+        # These scalar assignments are intentionally lock-free: the SDK
+        # callback must never wait behind candle construction or validation.
+        # _on_close / terminal worker exit can still supersede this state.
+        _state["last_transport_callback_at"] = callback_at
+        _state["connected"] = True
+        _state["status"] = (
+            "DEGRADED"
+            if _state.get("recovery_required") or _state.get("reconnect_gap_detected")
+            else "CONNECTED"
+        )
+
         if isinstance(message, dict):
             payload = dict(message)
             symbol = payload.get("symbol")
