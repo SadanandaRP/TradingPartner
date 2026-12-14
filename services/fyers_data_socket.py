@@ -2461,14 +2461,99 @@ def _subscribe_feed_symbols(socket, symbols, data_type):
         _socket_diagnostics.setdefault("subscription_requests", {})[data_type] = len(requested)
 
 
+_POST_CONNECT_SETUP_GUARD = threading.Lock()
+_POST_CONNECT_SETUP_PENDING = False
+
+
+def _post_connect_setup(socket):
+    """Reset and resubscribe a new socket generation outside SDK callbacks."""
+    try:
+        if _stopping.is_set() or socket is None:
+            return False
+        # SDK auto-reconnect may resume messages without invoking on_connect.
+        # Discard the previous generation before processing any resumed ticks.
+        _begin_reconnect_generation_if_needed()
+        with _LOCK:
+            if _stopping.is_set() or socket is not _socket:
+                return False
+            connected_at = time.time()
+            disconnected_at = _socket_diagnostics.get("last_disconnect_at")
+            if disconnected_at is not None:
+                _socket_diagnostics["last_reconnect_duration_seconds"] = round(
+                    max(0.0, connected_at - disconnected_at), 3
+                )
+            _socket_diagnostics["last_connect_at"] = connected_at
+            _socket_diagnostics["last_disconnect_at"] = None
+            _quotes.clear()
+            _depth_quotes.clear()
+            _last_day_volume.clear()
+            _last_volume_date.clear()
+            _last_volume_timestamp.clear()
+            _last_trade_timestamp.clear()
+            _last_observation_timestamp.clear()
+            _socket_diagnostics["subscription_requests"] = {}
+            _socket_diagnostics["symbol_subscriptions"] = {}
+            _socket_diagnostics["symbol_callbacks"] = {}
+            with _CALLBACK_DIAGNOSTICS_LOCK:
+                _CALLBACK_DIAGNOSTICS.update(
+                    raw_messages_received=0, callback_errors=0,
+                    callback_duration_ms_last=None, callback_duration_ms_max=0.0,
+                    symbol_callbacks={},
+                )
+            _state.update(status="BOOTSTRAPPING", connected=True,
+                          recovery_required=True, last_error=None)
+        _subscribe_feed_symbols(socket, _SYMBOLS, "SymbolUpdate")
+        _subscribe_feed_symbols(socket, tuple(WATCHLIST.values()), "DepthUpdate")
+        _recover_history_after_connect()
+        return True
+    except Exception as exc:
+        with _LOCK:
+            _state.update(
+                status="DEGRADED", connected=True,
+                recovery_required=True,
+                last_error="POST_CONNECT_SETUP_" + type(exc).__name__,
+            )
+        _logger.exception("FYERS post-connect setup failed.")
+        return False
+
+
+def _schedule_post_connect_setup(socket):
+    """Coalesce SDK connect/message callbacks into one asynchronous recovery."""
+    global _POST_CONNECT_SETUP_PENDING
+    if socket is None or _stopping.is_set():
+        return False
+    with _POST_CONNECT_SETUP_GUARD:
+        if _POST_CONNECT_SETUP_PENDING:
+            return False
+        _POST_CONNECT_SETUP_PENDING = True
+
+    def run():
+        global _POST_CONNECT_SETUP_PENDING
+        try:
+            _post_connect_setup(socket)
+        finally:
+            with _POST_CONNECT_SETUP_GUARD:
+                _POST_CONNECT_SETUP_PENDING = False
+
+    try:
+        threading.Thread(
+            target=run, name="TradingPartnerFyersPostConnectSetup", daemon=True,
+        ).start()
+        return True
+    except Exception:
+        with _POST_CONNECT_SETUP_GUARD:
+            _POST_CONNECT_SETUP_PENDING = False
+        raise
+
+
 def _on_message(message):
     """Record transport liveness and enqueue SDK events without blocking.
 
     FYERS may resume delivering messages after an SDK-managed reconnect
-    without a reliable on_connect callback. A message callback is direct
-    evidence that the WebSocket transport is active again. Restore only the
-    transport flag here; reconnect/data-integrity latches remain fail-closed
-    until the normal fresh-generation recovery path completes.
+    without a reliable on_connect callback. A message callback proves transport
+    liveness and schedules the same asynchronous fresh-generation recovery used
+    by on_connect. The callback itself remains enqueue-only and never clears
+    reconnect/data-integrity latches.
     """
     try:
         if _stopping.is_set() or _pipeline_stop.is_set():
@@ -2485,6 +2570,10 @@ def _on_message(message):
             if _state.get("recovery_required") or _state.get("reconnect_gap_detected")
             else "CONNECTED"
         )
+        if _state.get("recovery_required") or _state.get("reconnect_gap_detected"):
+            # Do not perform reset/subscription work in the SDK callback.
+            # The helper coalesces this with a possibly concurrent on_connect.
+            _schedule_post_connect_setup(_socket)
 
         if isinstance(message, dict):
             payload = dict(message)
@@ -2710,52 +2799,6 @@ def _start_fyers_data_socket():
     try:
         from fyers_apiv3.FyersWebsocket import data_ws
 
-        def _post_connect_setup():
-            """Perform reset, subscription and state reconciliation off the SDK callback."""
-            try:
-                # Discard pre-outage candle state before new subscriptions begin.
-                _begin_reconnect_generation_if_needed()
-                with _LOCK:
-                    if _stopping.is_set():
-                        return
-                    connected_at = time.time()
-                    disconnected_at = _socket_diagnostics.get("last_disconnect_at")
-                    if disconnected_at is not None:
-                        _socket_diagnostics["last_reconnect_duration_seconds"] = round(
-                            max(0.0, connected_at - disconnected_at), 3
-                        )
-                    _socket_diagnostics["last_connect_at"] = connected_at
-                    _socket_diagnostics["last_disconnect_at"] = None
-                    _quotes.clear()
-                    _depth_quotes.clear()
-                    _last_day_volume.clear()
-                    _last_volume_date.clear()
-                    _last_volume_timestamp.clear()
-                    _last_trade_timestamp.clear()
-                    _last_observation_timestamp.clear()
-                    _socket_diagnostics["subscription_requests"] = {}
-                    _socket_diagnostics["symbol_subscriptions"] = {}
-                    _socket_diagnostics["symbol_callbacks"] = {}
-                    with _CALLBACK_DIAGNOSTICS_LOCK:
-                        _CALLBACK_DIAGNOSTICS.update(
-                            raw_messages_received=0, callback_errors=0,
-                            callback_duration_ms_last=None, callback_duration_ms_max=0.0,
-                            symbol_callbacks={},
-                        )
-                    _state.update(status="BOOTSTRAPPING", connected=True,
-                                  recovery_required=True, last_error=None)
-                _subscribe_feed_symbols(socket, _SYMBOLS, "SymbolUpdate")
-                _subscribe_feed_symbols(socket, tuple(WATCHLIST.values()), "DepthUpdate")
-                _recover_history_after_connect()
-            except Exception as exc:
-                with _LOCK:
-                    _state.update(
-                        status="DEGRADED", connected=True,
-                        recovery_required=True,
-                        last_error="POST_CONNECT_SETUP_" + type(exc).__name__,
-                    )
-                _logger.exception("FYERS post-connect setup failed.")
-
         def on_connect():
             if _stopping.is_set():
                 threading.Thread(
@@ -2767,11 +2810,7 @@ def _start_fyers_data_socket():
             # Keep the SDK callback short. Reset, subscribe and reconcile in a
             # separate worker so none of those operations hold up socket reads.
             socket.keep_running()
-            threading.Thread(
-                target=_post_connect_setup,
-                name="TradingPartnerFyersPostConnectSetup",
-                daemon=True,
-            ).start()
+            _schedule_post_connect_setup(socket)
 
         socket = data_ws.FyersDataSocket(
             access_token=token, log_path="", litemode=False,
