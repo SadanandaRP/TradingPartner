@@ -2149,6 +2149,15 @@ def snapshot():
             "mode": "SEQUENTIAL",
             "worker_count": 1,
             "symbols_total": len(_SYMBOLS),
+            "validation": {
+                "status": candle_validation_state.get("status", "PENDING"),
+                "generation": candle_validation_state.get("generation", 0),
+                "started_at": candle_validation_state.get("started_at"),
+                "completed_at": candle_validation_state.get("completed_at"),
+                "symbols_checked": candle_validation_state.get("symbols_checked", 0),
+                "timeframe_symbols_checked": dict(candle_validation_state.get("timeframe_symbols_checked") or {}),
+                "last_error": candle_validation_state.get("last_error"),
+            },
         },
         "candle_validation": {
             "status": candle_validation_state.get("status", "PENDING"),
