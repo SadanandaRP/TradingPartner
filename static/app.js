@@ -967,9 +967,8 @@ function renderDataFeedQuality(payload){
   const tradeMessages=Number(types.sf||0)+Number(types['if']||0);
   const reasons=Object.entries(pipeline.rejections_by_reason||{}).map(([reason,count])=>reason+' '+count).join(', ');
   const continuity=item.local_1m_session_continuity||{};
-  const missing=Array.isArray(continuity.recent_missing_timestamps)?continuity.recent_missing_timestamps:[];
-  const missingText=missing.slice(-5).map(fmtTime).join(', ');
-  return '<tr><td>'+escHtml(item.symbol)+'</td><td>'+escHtml(item.subscription_call_status||'NOT_REQUESTED')+(item.subscription_call_method?' · '+escHtml(item.subscription_call_method):'')+'</td><td>'+Number(item.raw_callback_count||0)+'</td><td>'+tradeMessages+' ('+Number(types.sf||0)+' sf / '+Number(types['if']||0)+' if)</td><td>'+Number(pipeline.accepted_trade_updates||0)+' / '+Number(pipeline.one_minute_bars_created||0)+'</td><td>'+Number(pipeline.rejected_trade_updates||0)+(reasons?' · '+escHtml(reasons):'')+'</td><td>'+Number(continuity.recent_missing_minutes||0)+(missingText?' · '+escHtml(missingText):'')+'</td><td>'+escHtml(item.last_raw_callback_message_type||'—')+' · '+callbackTime+'</td><td>'+escHtml(item.subscription_call_error_type||'—')+'</td></tr>';
+  const gapSummary='NO TRADE '+Number(continuity.recent_no_trade_minutes||0)+' · FEED GAP '+Number(continuity.recent_feed_gap_minutes||0)+' · UNCONFIRMED '+Number(continuity.recent_unconfirmed_minutes||0);
+  return '<tr><td>'+escHtml(item.symbol)+'</td><td>'+escHtml(item.subscription_call_status||'NOT_REQUESTED')+(item.subscription_call_method?' · '+escHtml(item.subscription_call_method):'')+'</td><td>'+Number(item.raw_callback_count||0)+'</td><td>'+tradeMessages+' ('+Number(types.sf||0)+' sf / '+Number(types['if']||0)+' if)</td><td>'+Number(pipeline.accepted_trade_updates||0)+' / '+Number(pipeline.one_minute_bars_created||0)+'</td><td>'+Number(pipeline.rejected_trade_updates||0)+(reasons?' · '+escHtml(reasons):'')+'</td><td>'+escHtml(gapSummary)+' · '+Number(continuity.recent_missing_minutes||0)+' missing</td><td>'+escHtml(item.last_raw_callback_message_type||'—')+' · '+callbackTime+'</td><td>'+escHtml(item.subscription_call_error_type||'—')+'</td></tr>';
  }).join('')||'<tr><td colspan="9">No per-symbol socket diagnostics yet.</td></tr>';
 }
 async function startFreshDataFeedCheck(){
