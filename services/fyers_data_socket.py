@@ -2295,7 +2295,7 @@ def snapshot():
                     )) if latest else None
                 ),
                 "latest_volume_observation_diagnostic": dict(
-                    (latest or latest_observed or {}).get("volume_observation_diagnostic") or {}
+                    (latest_observed or latest or {}).get("volume_observation_diagnostic") or {}
                 ),
                 "latest_timestamp_source": latest.get("timestamp_source") if latest else None,
                 "latest_completed_constituents": list(latest.get("constituent_diagnostics") or []) if latest else [],

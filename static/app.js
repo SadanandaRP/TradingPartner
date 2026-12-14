@@ -988,8 +988,8 @@ function renderDataFeedQuality(payload){
   const d=item.volume_baseline_1m||{};
   const fmtNumber=value=>value===null||value===undefined||value===''?'—':Number.isFinite(Number(value))?Number(value).toLocaleString('en-IN'):'—';
   const fmtTradeTime=value=>Number.isFinite(Number(value))&&Number(value)>0?new Date(Number(value)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
-  const reason=item.volume_baseline_reason_1m||d.volume_baseline_reason||'NO_OBSERVATION';
-  const status=d.volume_baseline_valid===true?'VALID':reason==='NO_OBSERVATION'?'WAITING':'UNVERIFIED';
+  const reason=d.volume_baseline_reason||item.volume_baseline_reason_1m||'NO_OBSERVATION';
+  const status=d.volume_baseline_valid===true?'VALID':reason==='NOT_APPLICABLE_INDEX'?'N/A':reason==='NO_OBSERVATION'?'WAITING':'UNVERIFIED';
   return '<tr><td>'+escHtml(item.symbol)+'</td><td>'+escHtml(status)+'</td><td>'+escHtml(reason)+'</td><td>'+escHtml(fmtNumber(d.previous_cumulative_volume))+'</td><td>'+escHtml(fmtNumber(d.current_cumulative_volume))+'</td><td>'+escHtml(fmtNumber(d.cumulative_delta))+'</td><td>'+escHtml(fmtNumber(d.last_trade_quantity))+'</td><td>'+escHtml(fmtTradeTime(d.previous_trade_timestamp))+'</td><td>'+escHtml(fmtTradeTime(d.current_trade_timestamp))+'</td></tr>';
  }).join('')||'<tr><td colspan="9">No per-symbol volume observations yet.</td></tr>';
  const healthBody=$('datafeed-symbol-health');

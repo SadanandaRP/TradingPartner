@@ -529,7 +529,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
       "candle_pipeline":(symbols.get(symbol) or {}).get("candle_pipeline") or {},
       "local_1m_session_continuity":(symbols.get(symbol) or {}).get("local_1m_session_continuity") or {},
       "volume_baseline_1m":((symbols.get(symbol) or {}).get("candles") or {}).get("1m",{}).get("latest_volume_observation_diagnostic") or {},
-      "volume_baseline_reason_1m":((symbols.get(symbol) or {}).get("candles") or {}).get("1m",{}).get("latest_volume_baseline_reason"),
+      "volume_baseline_reason_1m":(((symbols.get(symbol) or {}).get("candles") or {}).get("1m",{}).get("latest_volume_observation_diagnostic") or {}).get("volume_baseline_reason"),
       "volume_baseline_5m":((symbols.get(symbol) or {}).get("candles") or {}).get("5m",{}).get("latest_volume_baseline_reason"),
       "volume_baseline_5m_constituents":((symbols.get(symbol) or {}).get("candles") or {}).get("5m",{}).get("latest_completed_constituents") or []}
      for symbol in scanner_symbols
