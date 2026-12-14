@@ -448,7 +448,6 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         candle_snapshot(canonical_symbol(symbol), minutes, completed_only=True)
         if socket_usable else []
     )
-    index_without_traded_volume = canonical in {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}
     session_bars = [
         row for row in local_bars
         if epoch_ist_date(row["timestamp"]) == local_date
