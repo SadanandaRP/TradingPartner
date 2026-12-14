@@ -884,6 +884,16 @@ function renderDataFeedQuality(payload){
  set('datafeed-1m-symbols',timeframeRows[0].completed+' / '+(expected||'—')+' · '+timeframeRows[0].recent+' · '+timeframeRows[0].continuous);
  set('datafeed-5m-symbols',timeframeRows[1].completed+' / '+(expected||'—')+' · '+timeframeRows[1].recent+' · '+timeframeRows[1].continuous);
  set('datafeed-15m-symbols',timeframeRows[2].completed+' / '+(expected||'—')+' · '+timeframeRows[2].recent+' · '+timeframeRows[2].continuous);
+ const nowMs=Date.now();
+ const istNow=new Date(nowMs+330*60*1000);
+ const secondsIntoDay=istNow.getUTCHours()*3600+istNow.getUTCMinutes()*60+istNow.getUTCSeconds();
+ const next15mSeconds=Math.ceil((secondsIntoDay+1)/900)*900;
+ const nextCloseMs=Math.floor(nowMs/1000)*1000+(next15mSeconds-secondsIntoDay)*1000;
+ const etaSeconds=Math.max(0,Math.ceil((nextCloseMs-nowMs)/1000));
+ const etaMinutes=Math.floor(etaSeconds/60),etaRemainder=etaSeconds%60;
+ const closeLabel=new Date(nextCloseMs).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:true});
+ set('datafeed-15m-eta',closeLabel+' IST');
+ set('datafeed-15m-eta-detail','Expected interval close in '+etaMinutes+'m '+String(etaRemainder).padStart(2,'0')+'s · actual publication may follow the 1m → 5m → 15m build queue');
  set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  set('datafeed-reason','Per-symbol candle gaps remain visible diagnostics. Scanner startup has one global gate: Data Feed Quality must be VALID. Each symbol is assessed independently for research and paper-entry eligibility.');
  set('candle-build-mode',String(progress.mode||'SEQUENTIAL'));
