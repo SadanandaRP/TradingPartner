@@ -378,7 +378,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     avg_win=gross_profit/Decimal(wins) if wins else Decimal(0)
     avg_loss=gross_loss/Decimal(losses) if losses else Decimal(0)
     expectancy=sum((dec(x["net_pnl"]) for x in closed),Decimal(0))/Decimal(len(closed)) if closed else Decimal(0)
-    stop_exits=sum(1 for x in closed if x.get("exit_reason") in {"STOP","TRAILING_STOP_SAME_BAR"})
+    stop_exits=sum(1 for x in closed if x.get("exit_reason") in {"STOP","TRAILING_STOP_SAME_BAR","ENTRY_BAR_STOP"})
     trailing_stop_exits=sum(1 for x in closed if x.get("exit_reason")=="TRAILING_STOP_SAME_BAR")
     target_exits=sum(1 for x in closed if x.get("exit_reason")=="TARGET")
     eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
@@ -430,5 +430,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "brokerage":"0.03% per executed order capped at ₹20",
         "includes":["brokerage","NSE transaction charges","STT sell side","GST","SEBI turnover fee","stamp duty buy side","NSE IPFT"],
         "fixed_round_trip_adjustment":str(fixed),"slippage_per_share_per_side":str(slippage),
-        "note":"Estimated from FYERS published NSE equity intraday rates. Paise rounding and contract-note clearing adjustments may differ; reconcile actual broker charges against the FYERS contract note."},
-      "warning":"Replay uses supplied timestamped signals. Entries execute on the next 5-minute bar open with adverse entry slippage; 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop/target ambiguity assumes stop first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit. Excursion MFE/MAE use bar extremes; time-in-R buckets use each 5-minute close and are approximate because OHLC does not reveal intrabar sequence."}
+        "slippage_source":"HISTORICAL_SLIPPAGE_PER_SHARE environment setting (default ₹0.05); scenario assumption, not measured historical spread",
+        "note":"Estimated from FYERS published NSE equity intraday rates plus the explicitly configured adverse slippage assumption. Entry and exit fills are penalized; paise rounding and contract-note clearing adjustments may differ. Reconcile actual broker charges against FYERS contract notes."},
+      "warning":"Replay uses supplied timestamped signals. Entries execute on the next 5-minute bar open with adverse slippage; the entry candle high/low is evaluated immediately for initial and newly activated trailing stops. 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop/target ambiguity assumes stop first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit. Excursion MFE/MAE use bar extremes; time-in-R buckets use each 5-minute close and are approximate because OHLC does not reveal intrabar sequence."}
