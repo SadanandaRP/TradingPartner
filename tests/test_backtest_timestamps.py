@@ -72,14 +72,38 @@ def test_historical_replay_explains_signals_rejected_outside_entry_window():
 
 
 
-def test_phase_one_backtest_rejects_stop_distance_over_one_percent():
-    t0=epoch(9,40);t1=epoch(9,45)
+def test_backtest_does_not_apply_legacy_fixed_stop_distance_cap():
+    t0=epoch(9,40);t1=epoch(9,45);t2=epoch(9,50)
     result=simulate_trades(
-        {"ABC":[candle(t0,100,100.5,99.5,100),candle(t1,100,100.5,99.5,100)]},
+        {"ABC":[candle(t0,100,100.2,99.8,100),
+                candle(t1,100,100.2,99.8,100),
+                candle(t2,100,100.2,99.8,100)]},
         [{"status":"SIGNAL","symbol":"ABC","side":"LONG","timestamp":t0,
           "entry":"100","stop":"98.9","target":"102.2"}],
         starting_equity="100000",risk_pct=".5",max_slots=2,
         max_daily_losses=3,daily_loss_limit_pct="1.5",
     )
-    assert result["closed_trades"] == 0
-    assert result["rejected_signals"][0]["reason"] == "PHASE_1_STOP_DISTANCE"
+    assert result["signal_diagnostics"]["entered"] == 1
+    assert not any(row["reason"] == "PHASE_1_STOP_DISTANCE"
+                   for row in result["rejected_signals"])
+
+
+def test_entry_bar_stop_is_counted_as_a_closed_losing_trade():
+    t0=epoch(9,40);t1=epoch(9,45);t2=epoch(9,50)
+    result=simulate_trades(
+        {"ABC":[candle(t0,100,100.2,99.8,100),
+                candle(t1,100,100.2,99.4,99.6),
+                candle(t2,99.6,100,99.5,99.8)]},
+        [{"status":"SIGNAL","symbol":"ABC","side":"LONG","timestamp":t0,
+          "entry":"100","stop":"99.5","target":"103"}],
+        starting_equity="100000",risk_pct=".5",fixed_cost="0",
+        slippage_per_share="0",
+    )
+    assert result["closed_trades"] == 1
+    trade=result["trades"][0]
+    assert trade["entry_timestamp"] == t1
+    assert trade["exit_timestamp"] == t1
+    assert trade["exit_reason"] == "ENTRY_BAR_STOP"
+    assert Decimal(trade["exit"]) == Decimal("99.5")
+    assert Decimal(trade["net_pnl"]) < 0
+    assert result["open_at_end"] == 0
