@@ -839,118 +839,107 @@ function formatAge(value){
 function renderDataFeedQuality(payload){
  state.dataFeedQuality=payload||{};
  const p=payload||{};
- const expected=Number(p.scanner_expected_symbols??p.symbols_expected??52);
- const missing=p.candle_missing_symbols||{};
  const progress=p.candle_construction_progress||{};
  const counts=progress.completed_symbols||{};
  const percentages=progress.percentages||{};
- const qualityCoverage=p.candle_quality_coverage||{};
- const total=Number(progress.total_symbols??expected)||expected;
- const coverageTotal=Number(progress.coverage_total_symbols??expected)||expected;
- const auditStatus=String(p.candle_missing_symbols_status||'WAITING').replaceAll('_',' ');
- const rows=['1m','5m','15m'].map(tf=>{
-  const symbols=Array.isArray(missing[tf])?missing[tf]:[];
-  const metrics=qualityCoverage[tf]||{};
-  const available=Number(metrics.symbols_with_any_completed_candle??Math.max(0,expected-symbols.length));
-  const recent=Number(metrics.symbols_with_recent_valid_candle??0);
-  const continuous=Number(metrics.symbols_with_continuous_source??0);
-  const missingRecent=Array.isArray(metrics.symbols_missing_recent_valid_candle)?metrics.symbols_missing_recent_valid_candle:[];
-  const missingContinuity=Array.isArray(metrics.symbols_missing_continuous_source)?metrics.symbols_missing_continuous_source:[];
-  return {tf,ready:available,recent,continuous,missing:[...new Set([...symbols,...missingRecent,...missingContinuity])],metrics};
- });
- set('datafeed-status',String(p.transport_status||p.live_feed_status||'UNKNOWN').replaceAll('_',' '));
- set('datafeed-1m-symbols',rows[0].ready+' / '+expected+' · recent '+rows[0].recent+' · continuous '+rows[0].continuous);
- set('datafeed-5m-symbols',rows[1].ready+' / '+expected+' · recent '+rows[1].recent+' · source-valid '+rows[1].continuous);
- set('datafeed-15m-symbols',rows[2].ready+' / '+expected+' · recent '+rows[2].recent+' · source-valid '+rows[2].continuous);
- set('datafeed-scanner-status','PER-SYMBOL SCANNING');
- set('datafeed-reason','The scanner evaluates symbols with usable clean data. Missing symbols are skipped individually and do not pause the scan.');
- const checked=Number(progress.initial_pass_symbols_checked||0);
- const phaseCounts=progress.timeframe_symbols_checked||{};
- const passComplete=progress.initial_pass_complete===true;
- const active=progress.active_symbol||null;
- const stage=String(progress.stage||'IDLE');
+ const quality=p.candle_quality_coverage||{};
+ const expected=Number(p.scanner_expected_symbols??p.symbols_expected??progress.total_symbols??0);
+ const total=Number(progress.total_symbols??expected);
+ const coverageTotal=Number(progress.coverage_total_symbols??expected);
  const validation=progress.validation||{};
  const validationCounts=validation.timeframe_symbols_checked||{};
+ const stage=String(progress.stage||'IDLE');
  const validating=stage.startsWith('VALIDATING_');
  const phase=stage.endsWith('_1M')?'1m':stage.endsWith('_5M')?'5m':stage.endsWith('_15M')?'15m':null;
- const phaseChecked=phase?Number((validating?validationCounts:phaseCounts)[phase]||0):checked;
+ const phaseCounts=progress.timeframe_symbols_checked||{};
+ const phaseChecked=phase?Number((validating?validationCounts:phaseCounts)[phase]||0):Number(progress.initial_pass_symbols_checked||0);
+ const passComplete=progress.initial_pass_complete===true;
+ const active=progress.active_symbol||null;
  const validationStatus=String(validation.status||'PENDING');
- const validationSummary=validationStatus==='COMPLETE'
-  ?'COMPLETE · '+Number(validation.symbols_checked||0)+' symbols · 1m '+Number(validationCounts['1m']||0)+' / '+total+' · 5m '+Number(validationCounts['5m']||0)+' / '+total+' · 15m '+Number(validationCounts['15m']||0)+' / '+total
-  :validationStatus==='RUNNING'
-   ?'RUNNING · 1m '+Number(validationCounts['1m']||0)+' / '+total+' · 5m '+Number(validationCounts['5m']||0)+' / '+total+' · 15m '+Number(validationCounts['15m']||0)+' / '+total
-   :validationStatus==='ERROR'||validationStatus==='INTERRUPTED'
-    ?validationStatus.replaceAll('_',' ')+(validation.last_error?' · '+validation.last_error:'')
-    :validationStatus==='STALE'
-     ?'STALE · WAITING FOR ALL 15M SYMBOLS, THEN FULL VALIDATION'
-     :'WAITING FOR COMPLETE 15M PASS';
+ const socket=p.feed_diagnostics?.socket||{};
+ const socketRows=Array.isArray(socket.per_symbol)?socket.per_symbol:[];
+ const symbols=Array.isArray(p.symbols)?p.symbols:[];
+ const escHtml=value=>String(value??'—').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+ const fmtTime=stamp=>{const n=Number(stamp);return Number.isFinite(n)&&n>0?new Date(n*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'—';};
+ const timeframeRows=['1m','5m','15m'].map(tf=>{
+  const m=quality[tf]||{};
+  const missingBase=Array.isArray((p.candle_missing_symbols||{})[tf])?(p.candle_missing_symbols||{})[tf]:[];
+  const missingRecent=Array.isArray(m.symbols_missing_recent_valid_candle)?m.symbols_missing_recent_valid_candle:[];
+  const missingContinuity=Array.isArray(m.symbols_missing_continuous_source)?m.symbols_missing_continuous_source:[];
+  const missing=[...new Set([...missingBase,...missingRecent,...missingContinuity])];
+  return {tf,completed:Number(m.symbols_with_any_completed_candle??Math.max(0,expected-missingBase.length)),recent:Number(m.symbols_with_recent_valid_candle||0),continuous:Number(m.symbols_with_continuous_source||0),missing,m};
+ });
+ const transport=String(p.transport_status||p.live_feed_status||socket.status||'UNKNOWN').replaceAll('_',' ');
+ set('datafeed-status',transport);
+ const flag=(value)=>value===true?'YES':value===false?'NO':'—';
+ set('datafeed-socket-detail','Connected '+flag(socket.connected)+' · recovery '+flag(socket.recovery_required)+' · reconnect gap '+flag(socket.reconnect_gap_detected));
+ set('datafeed-1m-symbols',timeframeRows[0].completed+' / '+(expected||'—')+' · '+timeframeRows[0].recent+' · '+timeframeRows[0].continuous);
+ set('datafeed-5m-symbols',timeframeRows[1].completed+' / '+(expected||'—')+' · '+timeframeRows[1].recent+' · '+timeframeRows[1].continuous);
+ set('datafeed-15m-symbols',timeframeRows[2].completed+' / '+(expected||'—')+' · '+timeframeRows[2].recent+' · '+timeframeRows[2].continuous);
+ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
+ set('datafeed-reason','Per-symbol gaps do not pause scanning. A healthy socket, cleared recovery gap and minimum valid 5m readiness are still required.');
  set('candle-build-mode',String(progress.mode||'SEQUENTIAL'));
- set('candle-build-active',active?((validating?'VALIDATING · ':'BUILDING · ')+active):('LAST PROCESSED · '+(progress.last_symbol||'Waiting for completed 1m source')));
+ set('candle-build-active',active?((validating?'VALIDATING · ':'BUILDING · ')+active):('LAST SYMBOL · '+(progress.last_symbol||'—')));
+ const auditStatus=String(p.candle_missing_symbols_status||'WAITING').replaceAll('_',' ');
  set('candle-build-audit-status',auditStatus);
+ let validationSummary;
+ if(validationStatus==='COMPLETE')validationSummary='COMPLETE · 1m '+Number(validationCounts['1m']||0)+' / '+(total||'—')+' · 5m '+Number(validationCounts['5m']||0)+' / '+(total||'—')+' · 15m '+Number(validationCounts['15m']||0)+' / '+(total||'—');
+ else if(validationStatus==='RUNNING')validationSummary='RUNNING · 1m '+Number(validationCounts['1m']||0)+' · 5m '+Number(validationCounts['5m']||0)+' · 15m '+Number(validationCounts['15m']||0);
+ else if(validationStatus==='ERROR'||validationStatus==='INTERRUPTED')validationSummary=validationStatus+(validation.last_error?' · '+validation.last_error:'');
+ else if(validationStatus==='STALE')validationSummary='STALE · waiting for all 15m builds before validation';
+ else validationSummary='WAITING · validation starts after all 15m symbols are built';
  set('candle-validation-status',validationSummary);
  set('candle-build-summary',phase
-  ?((validating?'VALIDATING ':stage.startsWith('UPDATING_')?'LIVE UPDATE ':'BUILDING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+total+' symbols '+(validating?'validated':'audited')+' · '+(validating?(phase==='1m'?'5m and 15m validation waiting':phase==='5m'?'15m validation waiting':'final validation pass'):phase==='1m'?'5m and 15m waiting':phase==='5m'?'15m waiting':'validation follows'))
-  :(passComplete?'ALL THREE BUILD PASSES COMPLETE · '+total+' symbols per timeframe · VALIDATION '+validationStatus+' · SYMBOL AVAILABILITY (≥1 completed candle): 1m '+(counts['1m']??0)+' / '+coverageTotal+', 5m '+(counts['5m']??0)+' / '+coverageTotal+', 15m '+(counts['15m']??0)+' / '+coverageTotal:('INITIAL PASS · '+checked+' / '+total+' symbols processed · '+stage.replaceAll('_',' '))));
- const pct1=Math.max(0,Math.min(100,Number(percentages['1m'])||0));
- const pct5=Math.max(0,Math.min(100,Number(percentages['5m'])||0));
- const pct15=Math.max(0,Math.min(100,Number(percentages['15m'])||0));
- set('candle-build-1m',String(counts['1m']??0)+' / '+coverageTotal+' · '+pct1.toFixed(1)+'%');
- set('candle-build-5m',String(counts['5m']??0)+' / '+coverageTotal+' · '+pct5.toFixed(1)+'%');
- set('candle-build-15m',String(counts['15m']??0)+' / '+coverageTotal+' · '+pct15.toFixed(1)+'%');
- [['candle-build-1m-fill',pct1],['candle-build-5m-fill',pct5],['candle-build-15m-fill',pct15]].forEach(([id,pct])=>{const bar=$(id);if(bar)bar.style.width=pct+'%';});
+  ?((validating?'VALIDATING ':'BUILDING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+(total||'—')+' symbols · '+(validating?(phase==='1m'?'then 5m → 15m':phase==='5m'?'then 15m':'final validation pass'):(phase==='1m'?'then 5m → 15m':phase==='5m'?'then 15m':'then validation')))
+  :(passComplete?'ALL 3 BUILD PASSES COMPLETE · '+(total||'—')+' symbols each · validation '+validationStatus:('INITIAL BUILD · '+Number(progress.initial_pass_symbols_checked||0)+' / '+(total||'—')+' symbols · '+stage.replaceAll('_',' '))));
+ [['1m','candle-build-1m','candle-build-1m-fill'],['5m','candle-build-5m','candle-build-5m-fill'],['15m','candle-build-15m','candle-build-15m-fill']].forEach(([tf,label,fill])=>{
+  const pct=Math.max(0,Math.min(100,Number(percentages[tf])||0));
+  set(label,String(counts[tf]??0)+' / '+(coverageTotal||'—')+' · '+pct.toFixed(1)+'%');
+  const bar=$(fill);if(bar)bar.style.width=pct+'%';
+ });
  set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
- const symbolRows=Array.isArray(p.symbols)?p.symbols:[];
- const socketRows=Array.isArray(p.feed_diagnostics?.socket?.per_symbol)?p.feed_diagnostics.socket.per_symbol:[];
+
+ const qualityBody=$('datafeed-symbols');
+ if(qualityBody)qualityBody.innerHTML=timeframeRows.map(row=>{
+  const reasonMap=row.m.symbols_missing_continuous_source_reasons||{};
+  const entries=row.missing.map(symbol=>{
+   const item=symbols.find(entry=>entry.symbol===symbol);
+   const diag=item?.candles?.[row.tf]?.construction_diagnostic||{};
+   const reason=diag.reason||diag.status||reasonMap[symbol]||'SOURCE_NOT_VERIFIED';
+   const observed=Number.isFinite(Number(diag.observed_source_count))?' · source '+Number(diag.observed_source_count)+'/'+Number(diag.expected_source_count||0):'';
+   const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?' · consecutive '+Number(diag.consecutive_completed_source_count):'';
+   const missing=Array.isArray(diag.missing_source_timestamps)&&diag.missing_source_timestamps.length?' · missing '+diag.missing_source_timestamps.map(fmtTime).join(', '):'';
+   const forming=Array.isArray(diag.forming_source_timestamps)&&diag.forming_source_timestamps.length?' · forming '+diag.forming_source_timestamps.map(fmtTime).join(', '):'';
+   const pending=Array.isArray(diag.pending_source_timestamps)&&diag.pending_source_timestamps.length?' · pending close '+diag.pending_source_timestamps.map(fmtTime).join(', '):'';
+   return '<li><b>'+escHtml(symbol)+'</b><span>'+escHtml(reason+observed+consecutive+missing+forming+pending)+'</span></li>';
+  });
+  const gapCell=entries.length?'<details class="candle-gap-details"><summary>'+entries.length+' symbols · inspect exact reasons</summary><ul>'+entries.join('')+'</ul></details>':'<span class="candle-no-gaps">No reported gaps</span>';
+  return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.recent+' / '+(expected||'—')+'</td><td>'+row.continuous+' / '+(expected||'—')+'</td><td>'+gapCell+'</td></tr>';
+ }).join('')||'<tr><td colspan="5">No candle quality snapshot available.</td></tr>';
+
+ const transportGrid=$('datafeed-transport-health');
+ if(transportGrid){
+  const fields=[
+   ['Transport',transport],['Connected',flag(socket.connected)],['Recovery required',flag(socket.recovery_required)],
+   ['Reconnect gap',flag(socket.reconnect_gap_detected)],['L1 queue gap',flag(socket.local_queue_data_gap)],
+   ['Depth queue gap',flag(socket.depth_queue_data_gap)],['Feed generation',socket.feed_generation??'—'],
+   ['Last error',socket.last_error||'None reported']
+  ];
+  transportGrid.innerHTML=fields.map(([label,value])=>'<div><small>'+escHtml(label)+'</small><b>'+escHtml(value)+'</b></div>').join('');
+ }
  const healthBody=$('datafeed-symbol-health');
- const safe=value=>String(value??'—').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
  if(healthBody)healthBody.innerHTML=socketRows.map(item=>{
   const callbackAt=Number(item.last_raw_callback_at);
-  const callbackTime=Number.isFinite(callbackAt)&&callbackAt>0
-   ?new Date(callbackAt*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'})
-   :'—';
-  const subscription=String(item.subscription_call_status||'NOT_REQUESTED');
-  const callbackCount=Number(item.raw_callback_count||0);
+  const callbackTime=Number.isFinite(callbackAt)&&callbackAt>0?new Date(callbackAt*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
   const pipeline=item.candle_pipeline||{};
   const types=pipeline.messages_by_type||{};
   const tradeMessages=Number(types.sf||0)+Number(types['if']||0);
-  const accepted=Number(pipeline.accepted_trade_updates||0);
-  const rejected=Number(pipeline.rejected_trade_updates||0);
   const reasons=Object.entries(pipeline.rejections_by_reason||{}).map(([reason,count])=>reason+' '+count).join(', ');
   const continuity=item.local_1m_session_continuity||{};
-  const gaps=Number(continuity.recent_missing_minutes||0);
   const missing=Array.isArray(continuity.recent_missing_timestamps)?continuity.recent_missing_timestamps:[];
-  const missingText=missing.slice(-5).map(stamp=>new Date(Number(stamp)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})).join(', ');
-  const callbackType=String(item.last_raw_callback_message_type||'—');
-  return '<tr><td>'+safe(item.symbol)+'</td><td>'+safe(subscription)+(item.subscription_call_method?' · '+safe(item.subscription_call_method):'')+'</td><td>'+callbackCount+'</td><td>'+tradeMessages+' ('+Number(types.sf||0)+' sf / '+Number(types['if']||0)+' if)</td><td>'+accepted+' · 1m '+Number(pipeline.one_minute_bars_created||0)+'</td><td>'+rejected+(reasons?' · '+safe(reasons):'')+'</td><td>'+gaps+(missingText?' · '+safe(missingText):'')+'</td><td>'+safe(callbackType)+' · '+callbackTime+'</td><td>'+safe(item.subscription_call_error_type)+'</td></tr>';
- }).join('')||'<tr><td colspan="9">No socket symbol diagnostics yet.</td></tr>';
- const body=$('datafeed-symbols');
- if(body)body.innerHTML=rows.map(row=>{
-  const details=row.missing.map(symbol=>{
-   const item=symbolRows.find(entry=>entry.symbol===symbol);
-   const diagnostic=item&&item.candles&&item.candles[row.tf]&&item.candles[row.tf].construction_diagnostic;
-   const reasonMap=row.metrics.symbols_missing_continuous_source_reasons||{};
-   const fallbackReason=reasonMap[symbol]||'SOURCE_NOT_VERIFIED';
-   if(!diagnostic)return symbol+' ('+fallbackReason+')';
-   const clock=stamp=>new Date(stamp*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});
-   const missing=Array.isArray(diagnostic.missing_source_timestamps)&&diagnostic.missing_source_timestamps.length
-    ?' · missing completed '+diagnostic.missing_source_timestamps.map(clock).join(', ')
-    :'';
-   const forming=Array.isArray(diagnostic.forming_source_timestamps)&&diagnostic.forming_source_timestamps.length
-    ?' · forming '+diagnostic.forming_source_timestamps.map(clock).join(', ')
-    :'';
-   const pending=Array.isArray(diagnostic.pending_source_timestamps)&&diagnostic.pending_source_timestamps.length
-    ?' · not closed '+diagnostic.pending_source_timestamps.filter(stamp=>!(diagnostic.forming_source_timestamps||[]).includes(stamp)).map(clock).join(', ')
-    :'';
-   const coverage=Number.isFinite(Number(diagnostic.observed_source_count))
-    ?' · source '+Number(diagnostic.observed_source_count)+'/'+Number(diagnostic.expected_source_count||0)+' completed'
-    :'';
-   const consecutive=Number.isFinite(Number(diagnostic.consecutive_completed_source_count))
-    ?' · consecutive '+Number(diagnostic.consecutive_completed_source_count)
-    :'';
-   return symbol+' ('+String(diagnostic.reason||diagnostic.status||fallbackReason)+coverage+consecutive+missing+forming+pending+')';
-  });
-  return '<tr><td>'+row.tf+'</td><td>Any candle '+row.ready+' / '+expected+' · recent valid '+row.recent+' / '+expected+' · continuous/source-valid '+row.continuous+' / '+expected+'</td><td>'+(details.length?details.join('; '):'None')+'</td></tr>';
- }).join('');
+  const missingText=missing.slice(-5).map(fmtTime).join(', ');
+  return '<tr><td>'+escHtml(item.symbol)+'</td><td>'+escHtml(item.subscription_call_status||'NOT_REQUESTED')+(item.subscription_call_method?' · '+escHtml(item.subscription_call_method):'')+'</td><td>'+Number(item.raw_callback_count||0)+'</td><td>'+tradeMessages+' ('+Number(types.sf||0)+' sf / '+Number(types['if']||0)+' if)</td><td>'+Number(pipeline.accepted_trade_updates||0)+' / '+Number(pipeline.one_minute_bars_created||0)+'</td><td>'+Number(pipeline.rejected_trade_updates||0)+(reasons?' · '+escHtml(reasons):'')+'</td><td>'+Number(continuity.recent_missing_minutes||0)+(missingText?' · '+escHtml(missingText):'')+'</td><td>'+escHtml(item.last_raw_callback_message_type||'—')+' · '+callbackTime+'</td><td>'+escHtml(item.subscription_call_error_type||'—')+'</td></tr>';
+ }).join('')||'<tr><td colspan="9">No per-symbol socket diagnostics yet.</td></tr>';
 }
 async function startFreshDataFeedCheck(){
  const button=$('datafeed-start-check');
