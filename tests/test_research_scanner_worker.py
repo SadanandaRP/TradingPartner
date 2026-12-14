@@ -231,91 +231,136 @@ def test_data_quality_readiness_rejects_unknown_overall_status():
     assert result["live_orders_enabled"] is False
 
 
-def test_market_data_readiness_blocks_disconnected_fyers(monkeypatch):
-    import services.fyers_connection as connection
-    monkeypatch.setattr(connection, "fyers_status", lambda: {"connected": False})
-    from services.research_scanner_worker import _check_market_data_readiness
-
-    result = _check_market_data_readiness()
-    assert result["status"] == "WAITING_FOR_FYERS"
-    assert result["entry_authorized"] is False
-    assert result["live_orders_enabled"] is False
-
-
-def test_market_data_readiness_blocks_socket_recovery(monkeypatch):
-    import services.fyers_connection as connection
+def test_market_data_readiness_blocks_disconnected_socket(monkeypatch):
     import services.fyers_data_socket as socket
-    monkeypatch.setattr(connection, "fyers_status", lambda: {"connected": True})
-    monkeypatch.setattr(socket, "snapshot", lambda: {"connected": True, "recovery_required": True})
     from services.research_scanner_worker import _check_market_data_readiness
 
+    monkeypatch.setattr(socket, "connection_snapshot", lambda: {
+        "connected": False, "recovery_required": False, "reconnect_gap_detected": False,
+    })
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: (
+        (_ for _ in ()).throw(AssertionError("candles must not be checked before socket is healthy"))
+    ))
+
     result = _check_market_data_readiness()
+
     assert result["status"] == "WAITING_FOR_SOCKET"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
 
+def test_market_data_readiness_blocks_socket_recovery_or_reconnect_gap(monkeypatch):
+    import services.fyers_data_socket as socket
+    from services.research_scanner_worker import _check_market_data_readiness
+
+    monkeypatch.setattr(socket, "connection_snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": True,
+    })
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [])
+
+    result = _check_market_data_readiness()
+
+    assert result["status"] == "WAITING_FOR_SOCKET"
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
 
 
-def test_market_data_readiness_does_not_block_on_missing_candles(monkeypatch):
-    import services.fyers_connection as connection
+def test_market_data_readiness_waits_until_at_least_one_valid_completed_5m_bar(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
     import services.fyers_data_socket as socket
     import services.market_data as market_data
-    import services.scanner as scanner
-    import services.research_scanner_worker as worker
+    from services.research_scanner_worker import _check_market_data_readiness
 
-    monkeypatch.setattr(connection, "fyers_status", lambda: {"connected": True})
-    monkeypatch.setattr(socket, "snapshot", lambda: {
-        "connected": True, "recovery_required": False,
-        "symbol_health": {
-            "NSE:AAA-EQ": {"candles": {
-                "1m": {"completed_candles": 0},
-                "5m": {"completed_candles": 0},
-                "15m": {"completed_candles": 0},
-            }},
-            "NSE:BBB-EQ": {"candles": {}},
-        },
+    monkeypatch.setattr(socket, "connection_snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": False,
+        "local_queue_data_gap": False,
+    })
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [])
+    monkeypatch.setattr(market_data, "WATCHLIST", {
+        "AAA": "NSE:AAA-EQ", "BBB": "NSE:BBB-EQ",
+    })
+    now = datetime(2026, 12, 14, 9, 51, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+    result = _check_market_data_readiness(now=now)
+
+    assert result["status"] == "WAITING_FOR_VALID_5M_DATA"
+    assert result["eligible_symbol_count"] == 0
+    assert result["universe_wide_candle_gate"] is False
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
+def test_market_data_readiness_starts_with_one_valid_symbol_without_waiting_for_universe_or_15m(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import services.fyers_data_socket as socket
+    import services.market_data as market_data
+    from services.research_scanner_worker import _check_market_data_readiness
+
+    now = datetime(2026, 12, 14, 9, 51, tzinfo=ZoneInfo("Asia/Kolkata"))
+    valid_stamp = int(datetime(2026, 12, 14, 9, 45, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    monkeypatch.setattr(socket, "connection_snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": False,
+        "local_queue_data_gap": False,
     })
     monkeypatch.setattr(market_data, "WATCHLIST", {
         "AAA": "NSE:AAA-EQ", "BBB": "NSE:BBB-EQ",
     })
-    monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda: {"valid": True})
-    monkeypatch.setattr(worker, "_last_readiness_master_result", None)
 
-    result = worker._check_market_data_readiness()
+    def candles(symbol, minutes, *, completed_only=True):
+        assert minutes == 5
+        assert completed_only is True
+        if symbol != "NSE:AAA-EQ":
+            return []
+        return [{
+            "timestamp": valid_stamp, "complete": True,
+            "all_constituents_socket_observed": True,
+            "volume_baseline_valid": True,
+            "volume_integrity_invalidated": False,
+            "ticks": 5,
+        }]
+
+    monkeypatch.setattr(socket, "candle_snapshot", candles)
+
+    result = _check_market_data_readiness(now=now)
 
     assert result["status"] == "READY"
-    assert result["candles_missing"] == {
-        "1m": ["NSE:AAA-EQ", "NSE:BBB-EQ"],
-        "5m": ["NSE:AAA-EQ", "NSE:BBB-EQ"],
-        "15m": ["NSE:AAA-EQ", "NSE:BBB-EQ"],
-    }
+    assert result["eligible_symbols"] == ["NSE:AAA-EQ"]
+    assert result["eligible_symbol_count"] == 1
+    assert result["universe_symbol_count"] == 2
+    assert result["required_startup_timeframes"] == ["5m"]
+    assert result["universe_wide_candle_gate"] is False
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
 
-def test_market_data_readiness_still_blocks_invalid_instrument_master(monkeypatch):
-    import services.fyers_connection as connection
+def test_market_data_readiness_rejects_stale_or_unobserved_5m_bars(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
     import services.fyers_data_socket as socket
     import services.market_data as market_data
-    import services.scanner as scanner
-    import services.research_scanner_worker as worker
+    from services.research_scanner_worker import _check_market_data_readiness
 
-    monkeypatch.setattr(connection, "fyers_status", lambda: {"connected": True})
-    monkeypatch.setattr(socket, "snapshot", lambda: {
-        "connected": True, "recovery_required": False, "symbol_health": {},
+    now = datetime(2026, 12, 14, 9, 51, tzinfo=ZoneInfo("Asia/Kolkata"))
+    old_stamp = int(datetime(2026, 12, 14, 9, 35, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    monkeypatch.setattr(socket, "connection_snapshot", lambda: {
+        "connected": True, "recovery_required": False, "reconnect_gap_detected": False,
+        "local_queue_data_gap": False,
     })
     monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ"})
-    monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda: {
-        "valid": False, "detail": "master stale",
-    })
-    monkeypatch.setattr(worker, "_last_readiness_master_result", None)
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [{
+        "timestamp": old_stamp, "complete": True,
+        "all_constituents_socket_observed": False,
+        "volume_baseline_valid": False,
+        "volume_integrity_invalidated": False,
+        "ticks": 0,
+    }])
 
-    result = worker._check_market_data_readiness()
-    assert result["status"] == "WAITING_FOR_INSTRUMENT_MASTER"
-    assert result["reason"] == "master stale"
-    assert result["entry_authorized"] is False
-    assert result["live_orders_enabled"] is False
+    result = _check_market_data_readiness(now=now)
+
+    assert result["status"] == "WAITING_FOR_VALID_5M_DATA"
+    assert result["eligible_symbol_count"] == 0
 
 
 def test_start_research_scanner_is_idempotent_and_stop_is_safe():
