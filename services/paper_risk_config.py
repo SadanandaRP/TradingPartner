@@ -17,6 +17,12 @@ GLOBAL_ACTIVE_STOP_RISK_PCT = Decimal("4.00")
 MAX_STOP_DISTANCE_PCT = Decimal("1.00")
 MINIMUM_REWARD_RISK = Decimal("2.00")
 
+# Research fill assumption only; override with HISTORICAL_SLIPPAGE_PER_SHARE in .env.
+# Applied adversely per executed side. This is not a measured FYERS spread.
+HISTORICAL_SLIPPAGE_PER_SHARE = Decimal(os.getenv("HISTORICAL_SLIPPAGE_PER_SHARE", "0.05"))
+if not HISTORICAL_SLIPPAGE_PER_SHARE.is_finite() or HISTORICAL_SLIPPAGE_PER_SHARE < 0:
+    raise RuntimeError("HISTORICAL_SLIPPAGE_PER_SHARE must be a finite non-negative rupee amount.")
+
 # Shared dynamic sizing limits used by scanner estimates and final paper-entry policy.
 CASH_UTILIZATION_CAP = Decimal("0.98")
 MAX_PARTICIPATION_PCT = Decimal("2.00")
@@ -51,4 +57,5 @@ def historical_simulation_kwargs():
         "max_slots": MAX_OPEN_POSITIONS,
         "max_daily_losses": MAX_DAILY_LOSSES,
         "daily_loss_limit_pct": str(DAILY_LOSS_LIMIT_PCT),
+        "slippage_per_share": str(HISTORICAL_SLIPPAGE_PER_SHARE),
     }
