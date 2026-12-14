@@ -2021,17 +2021,30 @@ def snapshot():
             history_latest = history_completed[-1] if history_completed else None
             frames[f"{minutes}m"] = {
                 **({
-                    "construction_diagnostic": candle_validation_state.get("results", {}).get(symbol, {}).get(f"{minutes}m", {}).get("construction_diagnostic", {
-                        "status": "WAITING", "reason": "POST_BUILD_VALIDATION_PENDING",
-                    })
+                    "construction_diagnostic": (
+                        candle_validation_state.get("results", {}).get(symbol, {}).get(f"{minutes}m", {}).get("construction_diagnostic", {
+                            "status": "WAITING", "reason": "POST_BUILD_VALIDATION_PENDING",
+                        })
+                        if candle_validation_state.get("status") == "COMPLETE"
+                        else {"status": "WAITING", "reason": "POST_BUILD_VALIDATION_PENDING"}
+                    )
                 } if minutes in (5, 15) else {}),
                 **({
-                    "history_derived_from_5m": candle_validation_state.get("results", {}).get(symbol, {}).get("15m", {}).get("history_derived_from_5m", {
-                        "completed_candles": 0, "latest_completed_timestamp": None,
-                        "latest_completed_age_seconds": None, "source": None,
-                        "constituent_count": 0, "status": "WAITING",
-                        "reason": "POST_BUILD_VALIDATION_PENDING",
-                    })
+                    "history_derived_from_5m": (
+                        candle_validation_state.get("results", {}).get(symbol, {}).get("15m", {}).get("history_derived_from_5m", {
+                            "completed_candles": 0, "latest_completed_timestamp": None,
+                            "latest_completed_age_seconds": None, "source": None,
+                            "constituent_count": 0, "status": "WAITING",
+                            "reason": "POST_BUILD_VALIDATION_PENDING",
+                        })
+                        if candle_validation_state.get("status") == "COMPLETE"
+                        else {
+                            "completed_candles": 0, "latest_completed_timestamp": None,
+                            "latest_completed_age_seconds": None, "source": None,
+                            "constituent_count": 0, "status": "WAITING",
+                            "reason": "POST_BUILD_VALIDATION_PENDING",
+                        }
+                    )
                 } if minutes == 15 else {}),
                 "candles": len(bars),
                 "completed_candles": len(completed),
