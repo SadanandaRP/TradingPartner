@@ -2492,28 +2492,30 @@ def _on_message(message):
                 _CALLBACK_DIAGNOSTICS_LOCK.release()
 
 def _on_error(message):
-    # Never log provider payloads; they may contain sensitive connection details.
+    """Record an SDK error without inventing a transport disconnect.
+
+    FYERS can report an error while its websocket is still open (for example,
+    a subscription/request-level error). Only on_close or termination of the
+    connect worker changes transport connectivity and latches a reconnect gap.
+    This callback deliberately preserves quotes, feed generation and the
+    scanner's existing transport state; fatal failures are handled by the
+    subsequent close/worker-exit path.
+    """
     if _stopping.is_set():
         return
-    _logger.warning("FYERS Data Socket reported an error (%s).", type(message).__name__)
+    error_type = type(message).__name__
+    _logger.warning("FYERS Data Socket reported an error (%s).", error_type)
     with _LOCK:
-        if not _stopping.is_set():
-            if _state.get("connected") and not _socket_diagnostics.get("last_disconnect_at"):
-                _socket_diagnostics["reconnect_count"] += 1
-            _socket_diagnostics["last_disconnect_at"] = time.time()
-            _state["feed_generation"] = int(_state.get("feed_generation") or 0) + 1
-            # L1/L2 snapshots from before the outage must never be paired with
-            # post-reconnect data, even if they remain inside their TTL.
-            _quotes.clear()
-            _depth_quotes.clear()
-            _last_day_volume.clear()
-            _last_volume_date.clear()
-            _last_volume_timestamp.clear()
-            _last_trade_timestamp.clear()
-            _last_observation_timestamp.clear()
-            _state.update(status="DEGRADED", connected=False, recovery_required=True,
-                          reconnect_gap_detected=True, last_error=type(message).__name__,
-                          symbols_seen=0)
+        if _stopping.is_set():
+            return
+        _socket_diagnostics["last_sdk_error_at"] = time.time()
+        _socket_diagnostics["last_sdk_error_type"] = error_type
+        _socket_diagnostics["sdk_error_count"] = int(
+            _socket_diagnostics.get("sdk_error_count") or 0
+        ) + 1
+        # Keep last_error diagnostic-only. Do not set connected=False, clear
+        # market data, advance the feed generation, or latch a reconnect gap.
+        _state["last_error"] = "FYERS_SDK_ERROR_" + error_type
 
 
 def _on_close(message):
