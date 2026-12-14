@@ -586,6 +586,13 @@ function renderScannerDeepDiagnostics(s){
   ['PAPER REJECTED',s?.last_paper_entries_rejected??'—'],['ENTRY RECONCILIATION',protection.status||'—']
  ];
  setHtml('scanner-cycle-grid',cycleMetrics.map(x=>metric(x[0],x[1])).join(''));
+ const timings=s?.last_symbol_scan_timings||{};
+ const timingKeys=['daily_history_fetch','daily_prefilter','intraday_history_fetch','candidate_evaluation','independent_validation'];
+ const timingRows=Object.entries(timings).map(([symbol,t])=>{
+  const values=timingKeys.map(key=>Number(t?.[key]||0));
+  return {symbol,values,total:values.reduce((sum,value)=>sum+value,0)};
+ }).sort((a,b)=>b.total-a.total).slice(0,50);
+ setHtml('scanner-timing-table',timingRows.map(row=>'<tr><td><b>'+esc(row.symbol)+'</b></td>'+row.values.map(value=>'<td>'+value.toFixed(3)+' s</td>').join('')+'<td><b>'+row.total.toFixed(3)+' s</b></td></tr>').join('')||'<tr><td colspan="7" class="empty-cell">Per-symbol timings appear after a completed scan.</td></tr>');
 }
 function renderScanProgress(p){
  const stage=$("scan-progress-stage"),detail=$("scan-progress-detail"),badge=$("scan-progress-state"),elapsed=$("scan-progress-elapsed"),fill=$("scan-progress-fill");
