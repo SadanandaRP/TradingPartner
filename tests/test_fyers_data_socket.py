@@ -2563,3 +2563,35 @@ def test_candle_validation_starts_only_after_all_15m_symbols_finish(monkeypatch)
     events.clear()
     stream.snapshot()
     assert not any(event[0] == "VALIDATE" for event in events)
+
+
+
+def test_derived_candle_diagnostic_keeps_latest_closed_bucket_visible_while_new_bucket_forms(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
+    now = base + 541  # Prior 5m bucket is closed; the next 5m bucket is still forming.
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    with stream._LOCK:
+        stream._candles.pop((symbol, 1), None)
+        stream._candles.pop((symbol, 5), None)
+        stream._candles[(symbol, 1)] = {
+            base + offset * 60: {
+                "timestamp": base + offset * 60,
+                "open": 100 + offset, "high": 101 + offset,
+                "low": 99 + offset, "close": 100 + offset,
+                "volume": 10, "ticks": 1, "complete": True,
+                "volume_baseline_valid": True,
+                "volume_integrity_invalidated": False,
+                "source": "FYERS_SOCKET_1M",
+            }
+            for offset in range(9)
+        }
+    stream._rebuild_5m_candles_unlocked(symbol)
+    diagnostic = stream._derived_candle_diagnostic(symbol, 5, now_epoch=now)
+
+    assert diagnostic["status"] == "WAITING"
+    assert diagnostic["reason"] == "WAITING_FOR_5M_BUCKET_CLOSE"
+    assert diagnostic["bucket_timestamp"] == base + 300
+    assert diagnostic["latest_closed_bucket"]["bucket_timestamp"] == base
+    assert diagnostic["latest_closed_bucket"]["status"] == "READY"
+    assert diagnostic["latest_closed_bucket"]["reason"] == "COMPLETED_LOCAL_CANDLE_BUILT"
