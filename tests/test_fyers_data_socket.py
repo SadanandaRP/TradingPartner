@@ -2292,6 +2292,11 @@ def test_missing_minute_classification_requires_minute_specific_evidence():
         minute,
         {"symbol_update_count": 0, "latest_trade_timestamp": None},
     ) == "UNCONFIRMED"
+    # A callback without an exchange trade timestamp cannot prove no trade.
+    assert stream._classify_missing_minute(
+        minute,
+        {"symbol_update_count": 2, "latest_trade_timestamp": None},
+    ) == "UNCONFIRMED"
     assert stream._classify_missing_minute(
         minute,
         {},
