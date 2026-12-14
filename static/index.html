@@ -111,6 +111,21 @@
    <article class="scanner-stat scanner-stat-guard"><span>PAPER EXECUTION</span><b id="scanner-paper-execution">AUTOMATIC</b><small id="scanner-paper-execution-detail">No manual approval · risk gates enforced</small></article>
   </div></div>
   <div class="scanner-diagnostic" id="scanner-diagnostic" role="status">Waiting for scan.</div>
+  <details class="diagnostic-details scanner-deep-diagnostics">
+   <summary><span>Scanner diagnostics</span><small>Readiness · data coverage · skip reasons · validation · execution audit</small></summary>
+   <article class="panel">
+    <div class="panel-header"><div><div class="section-kicker">STARTUP READINESS</div><h3>Live feed gate</h3><p class="scanner-panel-copy">Shows why the scanner is waiting or which live symbols qualify to start. This is not paper-entry authorization.</p></div><span class="mini-badge" id="scanner-readiness-status">WAITING</span></div>
+    <div class="regime-diagnostic-grid" id="scanner-readiness-grid"><div class="empty-cell">Waiting for feed readiness diagnostics.</div></div>
+    <div class="regime-diagnostic-foot" id="scanner-readiness-reason">No readiness reason reported.</div>
+    <div class="panel-header"><div><div class="section-kicker">SCAN COVERAGE</div><h3>Universe and validation</h3></div><span class="mini-badge" id="scanner-validation-status">NOT RUN</span></div>
+    <div class="regime-diagnostic-grid" id="scanner-coverage-grid"><div class="empty-cell">Waiting for a completed scan.</div></div>
+    <div class="regime-diagnostic-foot" id="scanner-audit-summary">Audit details will appear after the first scan.</div>
+    <div class="panel-header"><div><div class="section-kicker">PER-SYMBOL OUTCOMES</div><h3>Skip and rejection reasons</h3><p class="scanner-panel-copy">Symbols skipped for missing or invalid inputs are separated from strategy-quality rejections.</p></div></div>
+    <div class="table-scroll"><table class="wide-table"><thead><tr><th>REASON / DECISION</th><th>COUNT</th><th>SYMBOLS</th></tr></thead><tbody id="scanner-reason-table"><tr><td colspan="3" class="empty-cell">No symbol outcomes yet.</td></tr></tbody></table></div>
+    <div class="panel-header"><div><div class="section-kicker">CYCLE INTEGRITY</div><h3>Timing and paper-entry reconciliation</h3></div></div>
+    <div class="regime-diagnostic-grid" id="scanner-cycle-grid"><div class="empty-cell">Waiting for cycle diagnostics.</div></div>
+   </article>
+  </details>
   <article class="panel scan-progress-panel" aria-live="polite"><div class="panel-header"><div><div class="section-kicker">LIVE EXECUTION TRACE</div><h3>Scan progress</h3></div><span class="mini-badge" id="scan-progress-state">IDLE</span></div><div class="scan-progress-meta"><b id="scan-progress-stage">Waiting for scan</b><span id="scan-progress-elapsed">Elapsed —</span></div><div class="scan-progress-track"><div id="scan-progress-fill" class="scan-progress-fill"></div></div><div class="scan-progress-detail" id="scan-progress-detail">The tracker updates from the automatic scanner worker.</div></article>
   
   
