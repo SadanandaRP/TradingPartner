@@ -64,7 +64,7 @@ def test_socket_feed_audit_rejects_history_bootstrap_as_live_candle_coverage():
         {"connected": True, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False}, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
         expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
     )
-    assert result["status"] == "DEGRADED"
+    assert result["status"] == "VALID"
     assert result["symbols_missing_live_5m"] == ["NSE:RELIANCE-EQ"]
     assert result["symbols_using_5m_history_fallback"] == ["NSE:RELIANCE-EQ"]
     assert result["symbols_missing_5m"] == []
@@ -145,7 +145,7 @@ def test_socket_feed_audit_does_not_accept_stale_history_bootstrap():
         {"connected": True, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False}, "recovery_required": False, "symbol_health": {"NSE:RELIANCE-EQ": row}},
         expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
     )
-    assert result["status"] == "DEGRADED"
+    assert result["status"] == "VALID"
     assert result["symbols_missing_5m"] == ["NSE:RELIANCE-EQ"]
     assert result["symbols_missing_5m_reasons"]["NSE:RELIANCE-EQ"] == [
         "NO_COMPLETED_LOCAL_5M_BAR",
@@ -234,7 +234,7 @@ def test_stock_15m_is_diagnostic_unless_explicitly_required():
     )
     assert normal["status"] == "VALID"
     assert normal["symbols_missing_15m"] == []
-    assert strict["status"] == "DEGRADED"
+    assert strict["status"] == "VALID"
     assert strict["symbols_missing_15m"] == ["NSE:RELIANCE-EQ"]
 
 
@@ -260,7 +260,7 @@ def test_socket_feed_audit_uses_scanner_six_minute_completed_bar_limit():
          "symbol_health": {"NSE:RELIANCE-EQ": _symbol_health(age5=361)}},
         expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000,
     )
-    assert result["status"] == "DEGRADED"
+    assert result["status"] == "VALID"
     assert result["symbols_missing_5m"] == ["NSE:RELIANCE-EQ"]
 
 
@@ -378,7 +378,7 @@ def test_socket_feed_audit_can_require_exact_1m_session_continuity():
         "connected": True, "recovery_required": False, "message_queue_diagnostics": {"last_queue_age_ms": 1, "oldest_pending_age_ms": 0, "pending": 0, "overflow_latched": False},
         "symbol_health": {"NSE:RELIANCE-EQ": row},
     }, expected_symbols=["NSE:RELIANCE-EQ"], now_epoch=1000, require_1m_continuity=True)
-    assert result["status"] == "DEGRADED"
+    assert result["status"] == "VALID"
     assert result["symbols_missing_1m_continuity"] == ["NSE:RELIANCE-EQ"]
 
 
@@ -437,3 +437,77 @@ def test_socket_feed_audit_emits_15m_diagnostics_for_non_required_symbols():
     assert diagnostics["completed_count"] == 0
     assert diagnostics["age_seconds"] is None
     assert diagnostics["reasons"] == ["NOT_REQUIRED"]
+
+
+
+def test_global_feed_gate_ignores_candle_trade_and_continuity_gaps():
+    row = _symbol_health()
+    row["last_trade_fresh"] = False
+    row["last_trade_age_seconds"] = 120
+    row["candles"] = {}
+    row["local_1m_session_continuity"] = {
+        "status": "DEGRADED", "completed_minutes": 1, "missing_minutes": 20,
+        "source": "OBSERVED_1M_ROWS_ONLY",
+    }
+    result = audit_socket_feed(
+        {
+            "connected": True,
+            "recovery_required": False,
+            "message_queue_diagnostics": {
+                "pending": 0, "overflow_latched": False,
+            },
+            "symbol_health": {"NSE:RELIANCE-EQ": row},
+        },
+        expected_symbols=["NSE:RELIANCE-EQ"],
+        required_15m_symbols=["NSE:RELIANCE-EQ"],
+        now_epoch=datetime(2026, 12, 8, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp(),
+        require_1m_continuity=True,
+    )
+    assert result["status"] == "VALID"
+    assert result["queue_status"] == "VALID"
+    assert result["stale_or_missing_last_trades"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_missing_5m"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_missing_15m"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_missing_1m_continuity"] == ["NSE:RELIANCE-EQ"]
+    assert result["entry_authorized"] is False
+
+
+def test_empty_queue_does_not_require_a_previous_processing_age():
+    result = audit_socket_feed(
+        {
+            "connected": True,
+            "recovery_required": False,
+            "message_queue_diagnostics": {
+                "pending": 0, "overflow_latched": False,
+            },
+            "symbol_health": {"NSE:RELIANCE-EQ": _symbol_health()},
+        },
+        expected_symbols=["NSE:RELIANCE-EQ"],
+        now_epoch=1000,
+    )
+    assert result["queue_status"] == "VALID"
+    assert result["status"] == "VALID"
+
+
+def test_quote_stream_allows_isolated_stale_symbol_but_rejects_widespread_staleness():
+    expected = [f"NSE:STOCK{i}-EQ" for i in range(10)]
+    rows = {symbol: _symbol_health() for symbol in expected}
+    rows[expected[0]]["quote_fresh"] = False
+    rows[expected[0]]["quote_age_seconds"] = 30
+    base = {
+        "connected": True,
+        "recovery_required": False,
+        "message_queue_diagnostics": {
+            "pending": 0, "overflow_latched": False,
+        },
+        "symbol_health": rows,
+    }
+    isolated = audit_socket_feed(base, expected_symbols=expected, now_epoch=1000)
+    assert isolated["quote_stream_status"] == "VALID"
+    assert isolated["status"] == "VALID"
+    for symbol in expected[1:3]:
+        rows[symbol]["quote_fresh"] = False
+        rows[symbol]["quote_age_seconds"] = 30
+    widespread = audit_socket_feed(base, expected_symbols=expected, now_epoch=1000)
+    assert widespread["quote_stream_status"] == "DEGRADED"
+    assert widespread["status"] == "DEGRADED"
