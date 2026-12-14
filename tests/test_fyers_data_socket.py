@@ -1388,7 +1388,7 @@ def test_reconnect_invalidates_old_quote_and_depth_even_inside_freshness_ttl(mon
     assert state["reconnect_gap_detected"] is True
 
 
-def test_resumed_socket_messages_restore_transport_status_without_clearing_recovery_gap(monkeypatch):
+def test_resumed_socket_messages_schedule_fresh_generation_recovery(monkeypatch):
     monkeypatch.setattr(stream, "_state", dict(stream._state))
     monkeypatch.setattr(stream, "_socket_diagnostics", dict(stream._socket_diagnostics))
     monkeypatch.setattr(stream, "_quotes", {})
@@ -1398,6 +1398,10 @@ def test_resumed_socket_messages_restore_transport_status_without_clearing_recov
     monkeypatch.setattr(stream, "_last_volume_timestamp", {})
     monkeypatch.setattr(stream, "_last_trade_timestamp", {})
     monkeypatch.setattr(stream, "_last_observation_timestamp", {})
+    fake_socket = object()
+    monkeypatch.setattr(stream, "_socket", fake_socket)
+    scheduled = []
+    monkeypatch.setattr(stream, "_schedule_post_connect_setup", lambda socket: scheduled.append(socket))
     stream._stopping.clear()
     stream._pipeline_stop.clear()
     with stream._LOCK:
@@ -1413,8 +1417,9 @@ def test_resumed_socket_messages_restore_transport_status_without_clearing_recov
         assert closed["recovery_required"] is True
         assert closed["reconnect_gap_detected"] is True
 
-        # SDK-managed reconnect can resume message callbacks without a dependable
-        # on_connect callback. The callback proves transport liveness, not recovery.
+        # SDK-managed reconnect can resume messages without on_connect. The
+        # callback records liveness and schedules recovery; it does not clear
+        # the gap or perform reset/subscription work itself.
         stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ"})
 
         resumed = stream.connection_snapshot()
@@ -1422,9 +1427,50 @@ def test_resumed_socket_messages_restore_transport_status_without_clearing_recov
         assert resumed["status"] == "DEGRADED"
         assert resumed["recovery_required"] is True
         assert resumed["reconnect_gap_detected"] is True
+        assert scheduled == [fake_socket]
         assert stream._state["last_transport_callback_at"] is not None
     finally:
         stream._clear_message_queue()
+
+
+def test_post_connect_setup_clears_reconnect_gap_only_after_fresh_generation(monkeypatch):
+    monkeypatch.setattr(stream, "_state", dict(stream._state))
+    monkeypatch.setattr(stream, "_socket_diagnostics", dict(stream._socket_diagnostics))
+    monkeypatch.setattr(stream, "_quotes", {})
+    monkeypatch.setattr(stream, "_depth_quotes", {})
+    monkeypatch.setattr(stream, "_last_day_volume", {})
+    monkeypatch.setattr(stream, "_last_volume_date", {})
+    monkeypatch.setattr(stream, "_last_volume_timestamp", {})
+    monkeypatch.setattr(stream, "_last_trade_timestamp", {})
+    monkeypatch.setattr(stream, "_last_observation_timestamp", {})
+    fake_socket = object()
+    monkeypatch.setattr(stream, "_socket", fake_socket)
+    calls = []
+    def begin_generation():
+        calls.append("generation")
+        with stream._LOCK:
+            stream._state.update(reconnect_gap_detected=False, recovery_required=True)
+        return True
+    def subscribe(socket, symbols, data_type):
+        assert socket is fake_socket
+        calls.append(data_type)
+    def recover():
+        calls.append("recovery")
+        with stream._LOCK:
+            stream._state.update(status="CONNECTED", connected=True,
+                                 reconnect_gap_detected=False, recovery_required=False)
+    monkeypatch.setattr(stream, "_begin_reconnect_generation_if_needed", begin_generation)
+    monkeypatch.setattr(stream, "_subscribe_feed_symbols", subscribe)
+    monkeypatch.setattr(stream, "_recover_history_after_connect", recover)
+    stream._stopping.clear()
+    with stream._LOCK:
+        stream._state.update(connected=True, reconnect_gap_detected=True, recovery_required=True)
+    assert stream._post_connect_setup(fake_socket) is True
+    state = stream.connection_snapshot()
+    assert calls == ["generation", "SymbolUpdate", "DepthUpdate", "recovery"]
+    assert state["connected"] is True
+    assert state["reconnect_gap_detected"] is False
+    assert state["recovery_required"] is False
 
 
 def test_strategy_15m_snapshot_does_not_bypass_reconnect_gap(monkeypatch):
