@@ -881,7 +881,9 @@ function renderDataFeedQuality(payload){
    ?'RUNNING · 1m '+Number(validationCounts['1m']||0)+' / '+total+' · 5m '+Number(validationCounts['5m']||0)+' / '+total+' · 15m '+Number(validationCounts['15m']||0)+' / '+total
    :validationStatus==='ERROR'||validationStatus==='INTERRUPTED'
     ?validationStatus.replaceAll('_',' ')+(validation.last_error?' · '+validation.last_error:'')
-    :'WAITING FOR COMPLETE 15M PASS';
+    :validationStatus==='STALE'
+     ?'STALE · WAITING FOR ALL 15M SYMBOLS, THEN FULL VALIDATION'
+     :'WAITING FOR COMPLETE 15M PASS';
  set('candle-build-mode',String(progress.mode||'SEQUENTIAL'));
  set('candle-build-active',active?((validating?'VALIDATING · ':'BUILDING · ')+active):('LAST PROCESSED · '+(progress.last_symbol||'Waiting for completed 1m source')));
  set('candle-build-audit-status',auditStatus);
