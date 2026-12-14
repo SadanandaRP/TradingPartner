@@ -334,6 +334,9 @@ def _finalize_due_candles():
         _CANDLE_BUILD_STATE["timeframe_symbols_checked"] = {
             "1m": 0, "5m": 0, "15m": 0,
         }
+        # Any new construction cycle invalidates the prior audit until all
+        # three build passes and the following validation phase finish.
+        _CANDLE_VALIDATION_STATE.update(status="STALE")
         # 1m failures are raised by live event workers before this audit starts.
         # Preserve those observations across the pass reset; 5m/15m failures
         # are generated synchronously inside their respective builder passes.
@@ -501,7 +504,7 @@ def _validate_completed_candles(symbols, *, now_epoch):
                     is_index=symbol in _INDEX_SYMBOLS,
                     max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
                 )
-                results.setdefault(symbol, {})[timeframe] = {
+                frame_result = {
                     "latest_quality": latest_quality,
                     "quality_counts": {
                         quality: sum(1 for item in qualities if item["price_quality"] == quality)
@@ -512,6 +515,17 @@ def _validate_completed_candles(symbols, *, now_epoch):
                         completed[-1].get("timestamp") if completed else None
                     ),
                 }
+                # Structural source-chain diagnostics are part of the same
+                # post-15m validation phase, never recomputed by dashboard reads.
+                if minutes in (5, 15):
+                    frame_result["construction_diagnostic"] = _derived_candle_diagnostic(
+                        symbol, minutes, now_epoch=now_epoch,
+                    )
+                if minutes == 15:
+                    frame_result["history_derived_from_5m"] = _history_derived_15m_quality(
+                        symbol, now_epoch=now_epoch,
+                    )
+                results.setdefault(symbol, {})[timeframe] = frame_result
                 checked[timeframe] += 1
                 with _LOCK:
                     _CANDLE_VALIDATION_STATE["timeframe_symbols_checked"] = dict(checked)
@@ -1976,8 +1990,19 @@ def snapshot():
             ]
             history_latest = history_completed[-1] if history_completed else None
             frames[f"{minutes}m"] = {
-                **({"construction_diagnostic": _derived_candle_diagnostic(symbol, minutes, now_epoch=now)} if minutes in (5, 15) else {}),
-                **({"history_derived_from_5m": _history_derived_15m_quality(symbol, now_epoch=now)} if minutes == 15 else {}),
+                **({
+                    "construction_diagnostic": candle_validation_state.get("results", {}).get(symbol, {}).get(f"{minutes}m", {}).get("construction_diagnostic", {
+                        "status": "WAITING", "reason": "POST_BUILD_VALIDATION_PENDING",
+                    })
+                } if minutes in (5, 15) else {}),
+                **({
+                    "history_derived_from_5m": candle_validation_state.get("results", {}).get(symbol, {}).get("15m", {}).get("history_derived_from_5m", {
+                        "completed_candles": 0, "latest_completed_timestamp": None,
+                        "latest_completed_age_seconds": None, "source": None,
+                        "constituent_count": 0, "status": "WAITING",
+                        "reason": "POST_BUILD_VALIDATION_PENDING",
+                    })
+                } if minutes == 15 else {}),
                 "candles": len(bars),
                 "completed_candles": len(completed),
                 "in_progress_candles": len(in_progress),
