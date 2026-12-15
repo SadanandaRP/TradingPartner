@@ -92,7 +92,7 @@ def test_time_of_day_rvol_uses_verified_socket_cumulative_volume_without_current
         start = int(datetime(
             session.year, session.month, session.day, 9, 15, tzinfo=IST
         ).timestamp())
-        for index in range(30):
+        for index in range(75):
             rows.append({
                 "timestamp": start + index * 300,
                 "volume": "10000",
