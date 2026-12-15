@@ -837,8 +837,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     preliminary_watchlist=rank_candidates(candidates,sector_cap=5,limit=len(requested))
     volume_check_started=time.monotonic()
     volume_verified_candidates=[]
-    for watch_row in preliminary_watchlist:
+    progress("WATCHLIST_VOLUME", 
+        f"Verifying current-session volume only for {len(preliminary_watchlist)} preliminary watchlist candidates; other symbols have no volume gate.")
+    for watch_index, watch_row in enumerate(preliminary_watchlist, start=1):
         symbol=watch_row["symbol"]
+        progress("WATCHLIST_VOLUME",
+            f"Volume verification {watch_index}/{len(preliminary_watchlist)} · {symbol}.")
         ctx=inputs[symbol]
         observed_at=intraday_observed_at.get(symbol, datetime.now(timezone.utc))
         try:
@@ -875,7 +879,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "details":[{"reason":type(exc).__name__,"message":str(exc)[:160]}]})
     performance["watchlist_volume_verification_seconds"]=round(time.monotonic()-volume_check_started,3)
     performance["preliminary_watchlist_size"]=len(preliminary_watchlist)
+    performance["watchlist_volume_checks"]=len(preliminary_watchlist)
     performance["watchlist_volume_verified"]=len(volume_verified_candidates)
+    progress("CANDIDATE_RANKING",
+        f"Watchlist volume checks complete: {len(volume_verified_candidates)}/{len(preliminary_watchlist)} verified; continuing with verified candidates only.")
     ranked=rank_candidates(volume_verified_candidates,sector_cap=5,limit=len(requested)) if volume_verified_candidates else []
     results=[]
     ranked_validation_items=[(row["symbol"], inputs[row["symbol"]]["m5"], inputs[row["symbol"]]["m15"])
@@ -1187,6 +1194,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "intraday_eligible":len(daily_items),
         "intraday_prefiltered":performance.get("daily_prefiltered_symbols",0),
         "candidate_pool":len(candidates),
+        "preliminary_watchlist":len(preliminary_watchlist),
+        "watchlist_volume_checks":len(preliminary_watchlist),
+        "watchlist_volume_verified":len(volume_verified_candidates),
         "ranked_candidates":len(ranked),"final_symbol_outcomes":len(results),
         "skipped_symbols":sum(1 for row in results if row.get("status")=="SKIPPED"),
         "research_only_quote_assumptions":sum(1 for ctx in inputs.values() if not ctx["research_quote"]["execution_quote_ready"]),
