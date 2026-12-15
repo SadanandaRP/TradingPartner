@@ -477,10 +477,14 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
  # 15m construction pass has processed every configured symbol.
  # Transport health remains separately visible to distinguish the two states.
  candle_construction_ready = candle_build_progress.get("initial_15m_construction_complete") is True
+ fifteen_minute_symbols_missing = list(candle_build_progress.get("initial_15m_symbols_missing") or [])
  candle_construction_reason = (
-  "Initial universe-wide 15m candle construction pass is complete."
+  "Every required instrument has a complete socket-derived 15m candle."
   if candle_construction_ready else
-  "Waiting for the initial universe-wide 15m candle construction pass to complete."
+  ("Waiting for usable socket-derived 15m candles: " + ", ".join(fifteen_minute_symbols_missing[:8])
+   + (f" and {len(fifteen_minute_symbols_missing) - 8} more" if len(fifteen_minute_symbols_missing) > 8 else "")
+   if fifteen_minute_symbols_missing else
+   "Waiting for the initial universe-wide 15m candle construction pass to complete.")
  )
  if not market_closed and scanner_audit.get("status") == "VALID" and not candle_construction_ready:
   scanner_status = "DEGRADED"
@@ -558,6 +562,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
    "initial_pass_completed_at": candle_build_progress.get("initial_pass_completed_at"),
    "symbols_total": int(candle_build_progress.get("symbols_total") or len(scanner_symbols)),
    "symbols_checked_15m": int((candle_build_progress.get("timeframe_symbols_checked") or {}).get("15m") or 0),
+   "symbols_missing_usable_15m": fifteen_minute_symbols_missing,
    "validation_status": validation_progress.get("status") or "PENDING",
    "reason": candle_construction_reason,
   },
