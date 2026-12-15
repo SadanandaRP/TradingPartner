@@ -554,7 +554,7 @@ function renderScannerDeepDiagnostics(s){
  const coverageMetrics=[
   ['REQUESTED',coverage.requested??s?.last_universe_requested??'—'],
   ['DAILY VALIDATED',coverage.daily_validated??'—'],['INTRADAY CHECKED',coverage.intraday_checked??'—'],
-  ['CANDIDATE POOL',coverage.candidate_pool??'—'],['RANKED',coverage.ranked_candidates??s?.last_universe_ranked??'—'],
+  ['CANDIDATE POOL',coverage.candidate_pool??'—'],['PRELIMINARY WATCHLIST',coverage.preliminary_watchlist??'—'],['VOLUME CHECKED',coverage.watchlist_volume_checks??'—'],['VOLUME NOT CHECKED',coverage.watchlist_volume_not_checked??'—'],['VOLUME VERIFIED',coverage.watchlist_volume_verified??'—'],['RVOL PASSED',coverage.watchlist_rvol_passed??'—'],['RANKED',coverage.ranked_candidates??s?.last_universe_ranked??'—'],
   ['FINAL OUTCOMES',coverage.final_symbol_outcomes??outcomes.length],['SKIPPED',coverage.skipped_symbols??'—'],
   ['RECONSTRUCTED DIAGNOSTICS',coverage.diagnostic_rows_synthesized??0]
  ];
@@ -575,9 +575,24 @@ function renderScannerDeepDiagnostics(s){
   if(!groups.has(key))groups.set(key,{count:0,symbols:[]});
   const item=groups.get(key);item.count++;if(row?.symbol)item.symbols.push(row.symbol);
  }
- const reasonRows=[...groups.entries()].sort((a,b)=>b[1].count-a[1].count).slice(0,20);
- setHtml('scanner-reason-table',reasonRows.map(([reason,item])=>'<tr><td>'+esc(reason.replaceAll('_',' '))+'</td><td><b>'+item.count+'</b></td><td>'+esc(item.symbols.join(', ')||'—')+'</td></tr>').join('')||'<tr><td colspan="3" class="empty-cell">No per-symbol outcomes recorded yet.</td></tr>');
+ const diagnosticRows=Object.values(s?.last_scan_diagnostics||s?.symbol_diagnostics||{});
+ const displayRows=diagnosticRows.length?diagnosticRows.map(d=>{
+  const stages=d?.stages||{};
+  const stageText=['daily_history','daily_prefilter','intraday_history','preliminary_watchlist','volume_verification','rvol','final_ranking','final_outcome']
+   .map(key=>key.replaceAll('_',' ').toUpperCase()+': '+String(stages[key]?.status||'NOT_REPORTED')+(stages[key]?.reason?' ('+stages[key].reason+')':''))
+   .join(' · ');
+  const outcome=d?.outcome||{};
+  return '<tr><td>'+esc(d.symbol||'—')+' · '+esc(String(outcome.status||'DIAGNOSTIC_ONLY').replaceAll('_',' '))+'</td><td><b>1</b></td><td>'+esc((outcome.reason||'—')+' · '+stageText)+'</td></tr>';
+ }) : [...groups.entries()].sort((a,b)=>b[1].count-a[1].count).slice(0,20).map(([reason,item])=>'<tr><td>'+esc(reason.replaceAll('_',' '))+'</td><td><b>'+item.count+'</b></td><td>'+esc(item.symbols.join(', ')||'—')+'</td></tr>');
+ setHtml('scanner-reason-table',displayRows.join('')||'<tr><td colspan="3" class="empty-cell">No per-symbol outcomes recorded yet.</td></tr>');
+ const performance=s?.last_scan_performance||s?.scan_performance||{};
  const cycleMetrics=[
+  ['DAILY HISTORY',performance.daily_history_and_validation_seconds!=null?Number(performance.daily_history_and_validation_seconds).toFixed(3)+' s':'—'],
+  ['DAILY PREFILTER',performance.daily_prefilter_seconds!=null?Number(performance.daily_prefilter_seconds).toFixed(3)+' s':'—'],
+  ['INTRADAY HISTORY',performance.intraday_history_fetch_seconds!=null?Number(performance.intraday_history_fetch_seconds).toFixed(3)+' s':'—'],
+  ['CANDIDATE EVALUATION',performance.candidate_evaluation_seconds!=null?Number(performance.candidate_evaluation_seconds).toFixed(3)+' s':'—'],
+  ['WATCHLIST VOLUME',performance.watchlist_volume_verification_seconds!=null?Number(performance.watchlist_volume_verification_seconds).toFixed(3)+' s':'—'],
+  ['RANKING + VALIDATION',performance.ranking_and_validation_seconds!=null?Number(performance.ranking_and_validation_seconds).toFixed(3)+' s':'—'],
   ['SCAN DURATION',s?.last_scan_duration_seconds!=null?Number(s.last_scan_duration_seconds).toFixed(3)+' s':'—'],
   ['SCAN CYCLE',s?.last_scan_cycle_id?String(s.last_scan_cycle_id).slice(0,12):'—'],
   ['CADENCE',cadence.status||'—'],['MISSED CYCLES',cadence.missed_cycles??s?.last_missed_scan_cycles??'—'],
@@ -589,7 +604,7 @@ function renderScannerDeepDiagnostics(s){
  ];
  setHtml('scanner-cycle-grid',cycleMetrics.map(x=>metric(x[0],x[1])).join(''));
  const timings=s?.last_symbol_scan_timings||{};
- const timingKeys=['daily_history_fetch','daily_prefilter','intraday_history_fetch','candidate_evaluation','independent_validation'];
+ const timingKeys=['daily_history_fetch','daily_prefilter','intraday_history_fetch','candidate_evaluation','watchlist_volume_verification','independent_validation'];
  const timingRows=Object.entries(timings).map(([symbol,t])=>{
   const values=timingKeys.map(key=>Number(t?.[key]||0));
   return {symbol,values,total:values.reduce((sum,value)=>sum+value,0)};
@@ -617,6 +632,7 @@ function renderScanProgress(p,scanStatus="UNKNOWN",scanReason=""){
   ["CANDIDATE_RANKING","Candidate ranking and setup checks"],
   ["INTRADAY_HISTORY","Intraday history checks"],
   ["CANDIDATE_EVALUATION","Candidate evaluation"],
+  ["WATCHLIST_VOLUME","Selected-watchlist volume verification"],
   ["INDEPENDENT_VALIDATION","Independent signal validation"]
  ];
  const index=stages.findIndex(item=>item[0]===k);
