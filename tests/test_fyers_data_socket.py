@@ -19,8 +19,12 @@ def reset_socket_lifecycle_events():
     with stream._LOCK:
         prior_volume_states = dict(stream._five_minute_volume_buckets)
         prior_session_volume_integrity = dict(stream._session_volume_counter_integrity)
+        prior_connect_at = stream._socket_diagnostics.get("last_connect_at")
         stream._five_minute_volume_buckets.clear()
         stream._session_volume_counter_integrity.clear()
+        # Direct unit tests model an already-established feed unless a test
+        # explicitly overrides this value to exercise uncertain coverage.
+        stream._socket_diagnostics["last_connect_at"] = 0.0
     yield
     stream._stopping.clear()
     stream._recovery_cancel.clear()
@@ -29,6 +33,7 @@ def reset_socket_lifecycle_events():
         stream._five_minute_volume_buckets.update(prior_volume_states)
         stream._session_volume_counter_integrity.clear()
         stream._session_volume_counter_integrity.update(prior_session_volume_integrity)
+        stream._socket_diagnostics["last_connect_at"] = prior_connect_at
 
 
 def test_socket_volume_observation_calculation_handles_verified_partial_reset_and_index():
@@ -1460,7 +1465,11 @@ def test_index_feed_timestamp_validation_rejects_malformed_value(monkeypatch, fe
     accepted = stream.handle_message(message)
     if reason is None:
         assert accepted is True
-        assert stream.quote_snapshot("NSE:NIFTY50-INDEX")["timestamp_source"] == "SOCKET_RECEIVE_TIME"
+        quote = stream.quote_snapshot("NSE:NIFTY50-INDEX")
+        assert quote["timestamp_source"] == "SOCKET_RECEIVE_TIME"
+        assert stream.candle_snapshot(
+            "NSE:NIFTY50-INDEX", 1, completed_only=False,
+        ) == []
     else:
         assert accepted is False
         assert stream.quote_snapshot("NSE:NIFTY50-INDEX") is None
@@ -1471,6 +1480,43 @@ def test_index_feed_timestamp_validation_rejects_malformed_value(monkeypatch, fe
     (10, "FUTURE_INDEX_EXCHANGE_FEED_TIME"),
     (-61, "STALE_INDEX_EXCHANGE_FEED_TIME"),
 ])
+def test_first_observed_partial_minute_is_not_used_in_5m_aggregation(monkeypatch):
+    start = int(datetime(2026, 12, 9, 9, 15, tzinfo=IST).timestamp())
+    # The socket connected after this minute had already begun.
+    monkeypatch.setattr(stream.time, "time", lambda: start + 75)
+    with stream._LOCK:
+        stream._socket_diagnostics["last_connect_at"] = start + 20
+        stream._candles.pop(("NSE:RELIANCE-EQ", 1), None)
+        stream._candles.pop(("NSE:RELIANCE-EQ", 5), None)
+        stream._five_minute_volume_buckets.pop(("NSE:RELIANCE-EQ", start - (start % 300)), None)
+
+    stream._update_candles(
+        "NSE:RELIANCE-EQ", 100.0, 1000, start + 30, 10,
+        timestamp_source="EXCHANGE_LAST_TRADE_TIME",
+    )
+    with stream._LOCK:
+        minute = dict(stream._candles[("NSE:RELIANCE-EQ", 1)][start])
+    assert minute["complete"] is False
+    assert minute["minute_coverage_valid"] is False
+    assert minute["minute_coverage_reason"] == "SOCKET_CONNECTED_AFTER_MINUTE_START_OR_UNKNOWN"
+
+    bucket = start - (start % 300)
+    rows = [
+        {
+            "timestamp": stamp, "open": 100.0, "high": 100.0,
+            "low": 100.0, "close": 100.0, "volume": 1, "ticks": 1,
+            "complete": True, "minute_coverage_valid": True,
+            "source": "FYERS_SOCKET_1M",
+        }
+        for stamp in range(bucket, bucket + 300, 60)
+    ]
+    rows[0] = minute
+    aggregated = stream._aggregate_minute_rows(
+        "NSE:RELIANCE-EQ", 5, rows, start + 600,
+    )
+    assert aggregated[bucket]["complete"] is False
+
+
 def test_index_feed_rejects_future_and_stale_exchange_timestamps(monkeypatch, offset, reason):
     now = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
     monkeypatch.setattr(stream.time, "time", lambda: now)
