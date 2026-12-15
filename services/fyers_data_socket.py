@@ -829,7 +829,10 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float, *,
         )
         if minutes == 5 and volume_states is not None and not is_index:
             baseline_valid = bool(
-                five_minute_volume_state
+                complete
+                and all_socket_observed
+                and five_minute_volume_state
+                and int(five_minute_volume_state.get("bucket_timestamp") or 0) == bucket
                 and five_minute_volume_state.get("baseline_valid") is True
                 and five_minute_volume_state.get("integrity_invalidated") is not True
             )
