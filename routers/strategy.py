@@ -880,6 +880,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             validation_counts["watchlist_volume_verified"]+=1
             validation_counts["watchlist_rvol_checked"]+=1
             rvol_result=time_of_day_relative_volume_diagnostic(ctx["m5"],lookback=20)
+            ctx["rvol_diagnostics"]=rvol_result.get("diagnostics") or {}
             tod_rvol=rvol_result["value"]
             if tod_rvol is None:
                 validation_counts["watchlist_rvol_failed"]+=1
@@ -1242,6 +1243,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "rvol":{
                 "status":"PASSED" if rvol_passed else ("FAILED" if volume_verified else "NOT_REACHED"),
                 "value":ctx.get("tod_rvol") if ctx else None,
+                "diagnostics":ctx.get("rvol_diagnostics") if ctx else None,
                 "reason":None if rvol_passed else reason},
             "final_ranking":{
                 "status":"RANKED" if is_ranked else ("NOT_RANKED" if rvol_passed else "NOT_REACHED"),
@@ -1253,7 +1255,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "score":(outcome or {}).get("score"),
                 "side":(outcome or {}).get("side"),
                 "trigger_bar_timestamp":(outcome or {}).get("trigger_bar_timestamp"),
-                "entry_blockers":(outcome or {}).get("execution_blockers") or []},
+                "entry_blockers":(outcome or {}).get("execution_blockers") or [],
+                "module_scores":(outcome or {}).get("module_scores"),
+                "indicators":(outcome or {}).get("indicators"),
+                "setup_diagnostics":(outcome or {}).get("setup_diagnostics"),
+                "risk_checks":(outcome or {}).get("risk_checks"),
+                "validation":(outcome or {}).get("validation"),
+                "entry_reference":(outcome or {}).get("entry_reference"),
+                "stop_loss":(outcome or {}).get("stop_loss"),
+                "target_price":(outcome or {}).get("target_price")},
         }
         symbol_diagnostics[diagnostic_symbol]={
             "symbol":diagnostic_symbol,"stages":stage_records,
