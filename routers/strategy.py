@@ -881,7 +881,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             volume_verified_symbols.add(symbol)
             validation_counts["watchlist_volume_verified"]+=1
             validation_counts["watchlist_rvol_checked"]+=1
-            rvol_result=time_of_day_relative_volume_diagnostic(ctx["m5"],lookback=20)
+            rvol_result=time_of_day_relative_volume_diagnostic(
+                ctx["m5"], lookback=20,
+                current_cumulative_volume=bundle.get("current_session_cumulative_volume"),
+                current_timestamp=bundle.get("current_session_cumulative_volume_timestamp"),
+            )
             ctx["rvol_diagnostics"]=rvol_result.get("diagnostics") or {}
             tod_rvol=rvol_result["value"]
             if tod_rvol is None:
