@@ -20,11 +20,13 @@ def reset_socket_lifecycle_events():
         prior_volume_states = dict(stream._five_minute_volume_buckets)
         prior_session_volume_integrity = dict(stream._session_volume_counter_integrity)
         prior_connect_at = stream._socket_diagnostics.get("last_connect_at")
+        prior_feed_gap_at = stream._socket_diagnostics.get("last_feed_gap_at")
         stream._five_minute_volume_buckets.clear()
         stream._session_volume_counter_integrity.clear()
         # Direct unit tests model an already-established feed unless a test
         # explicitly overrides this value to exercise uncertain coverage.
         stream._socket_diagnostics["last_connect_at"] = 0.0
+        stream._socket_diagnostics["last_feed_gap_at"] = None
     yield
     stream._stopping.clear()
     stream._recovery_cancel.clear()
@@ -34,6 +36,7 @@ def reset_socket_lifecycle_events():
         stream._session_volume_counter_integrity.clear()
         stream._session_volume_counter_integrity.update(prior_session_volume_integrity)
         stream._socket_diagnostics["last_connect_at"] = prior_connect_at
+        stream._socket_diagnostics["last_feed_gap_at"] = prior_feed_gap_at
 
 
 def test_socket_volume_observation_calculation_handles_verified_partial_reset_and_index():
