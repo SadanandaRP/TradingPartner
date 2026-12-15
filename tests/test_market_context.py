@@ -128,7 +128,7 @@ def test_time_of_day_rvol_rejects_missing_or_invalid_socket_cumulative_volume():
 
 
 
-def test_time_of_day_rvol_does_not_replace_invalid_recent_session_with_older_session():
+def test_time_of_day_rvol_excludes_two_known_post_close_rows_from_regular_session_count():
     from datetime import date, timedelta
 
     current_stamp = int(datetime(2026, 12, 15, 11, 40, tzinfo=IST).timestamp())
@@ -190,3 +190,8 @@ def test_time_of_day_rvol_excludes_only_recognized_post_close_bars():
     assert result["diagnostics"]["reference_sessions_valid"] == 20
     detail = result["diagnostics"]["reference_sessions_rejected"]
     assert detail == []
+    accepted = result["diagnostics"]["reference_sessions_accepted"]
+    last_session = next(item for item in accepted if item["session_date"] == sessions[-1].isoformat())
+    assert last_session["regular_session_bars"] == 75
+    assert last_session["excluded_extended_session_bars"] == 2
+    assert len(last_session["excluded_extended_session_timestamps"]) == 2
