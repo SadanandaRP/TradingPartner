@@ -802,6 +802,8 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float, *,
         complete = bool(
             len(ordered) == minutes
             and actual_stamps == expected_stamps
+            and all(row.get("complete") is True for row in ordered)
+            and all(row.get("minute_coverage_valid", True) is True for row in ordered)
             and bucket + interval <= now_epoch
         )
         socket_observed = [
@@ -889,6 +891,8 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float, *,
             "close": close,
             "volume": aggregate_volume if aggregate_volume is not None else sum(volumes),
             "ticks": sum(int(row.get("ticks") or 0) for row in ordered),
+            "update_count": sum(int(row.get("update_count", row.get("ticks")) or 0) for row in ordered),
+            "count_semantics": "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES",
             "complete": complete,
             "contiguous_from_previous": True,
             "volume_baseline_valid": baseline_valid,
@@ -926,7 +930,8 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float, *,
                 {
                     "timestamp": int(row.get("timestamp", 0)),
                     "source": row.get("source"),
-                    "ticks": int(row.get("ticks") or 0),
+                    "update_count": int(row.get("update_count", row.get("ticks")) or 0),
+                    "count_semantics": "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES",
                     "volume_baseline_valid": row.get("volume_baseline_valid") is True,
                     "volume_baseline_reason": (
                         "NOT_APPLICABLE_INDEX" if symbol in _INDEX_SYMBOLS
@@ -1016,8 +1021,11 @@ def _aggregate_five_minute_rows(symbol: str, rows, now_epoch: float) -> dict[int
             "close": float(ordered[-1]["close"]),
             "volume": sum(volumes),
             "ticks": sum(int(row.get("ticks") or 0) for row in ordered),
+            "update_count": sum(int(row.get("update_count", row.get("ticks")) or 0) for row in ordered),
+            "count_semantics": "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES",
             "complete": bool(
                 all(row.get("complete") is True for row in ordered)
+                and all(row.get("minute_coverage_valid", True) is True for row in ordered)
                 and bucket + interval <= now_epoch
             ),
             "contiguous_from_previous": True,
@@ -1794,9 +1802,22 @@ def _update_candles_locked(
             if len(observed_timestamp_sources) == 1
             else "MIXED_1M_TIMESTAMP_SOURCES"
         )
-        bar["ticks"] += 1
+        bar["ticks"] = int(bar.get("ticks") or 0) + 1
+        bar["update_count"] = int(bar.get("update_count", bar.get("ticks", 0) - 1) or 0) + 1
+        bar["count_semantics"] = "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES"
+        connection_at = _socket_diagnostics.get("last_connect_at")
+        bar["minute_coverage_valid"] = bool(
+            connection_at is not None and float(connection_at) <= float(start)
+        )
+        bar["minute_coverage_reason"] = (
+            "SOCKET_CONNECTED_BEFORE_MINUTE_START"
+            if bar["minute_coverage_valid"]
+            else "SOCKET_CONNECTED_AFTER_MINUTE_START_OR_UNKNOWN"
+        )
         bar["volume"] += bar_delta
-        bar["complete"] = time.time() >= start + 60
+        bar["complete"] = bool(
+            time.time() >= start + 60 and bar["minute_coverage_valid"]
+        )
         if len(current) > 1200:
             for old in sorted(current)[:-1000]:
                 current.pop(old, None)
@@ -1901,10 +1922,11 @@ def _handle_message_ordered(message):
             observation_at = exchange_feed_time
             timestamp_source = "EXCHANGE_FEED_TIME"
         else:
-            # Some FYERS index updates omit exch_feed_time. Receipt time is an
-            # explicit fallback, not a fabricated exchange timestamp.
-            observation_at = int(received_at)
-            timestamp_source = "SOCKET_RECEIVE_TIME"
+            _trace_candle(
+                symbol, "rejected", "MISSING_OR_INVALID_INDEX_EXCHANGE_FEED_TIME",
+                stamp=None,
+            )
+            return False
         volume = last_qty = 0
     else:
         traded_at = _epoch(message.get("last_traded_time"))
