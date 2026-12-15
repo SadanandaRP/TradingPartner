@@ -2202,8 +2202,15 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
         assert matched["candles_15m"] == [fifteen]
         assert matched["current_5m_volume_verified"] is False
         assert matched["current_5m_volume_unverified_timestamps"] == [five_stamp]
+        # Initial price screening can request a synchronized snapshot without
+        # calculating volume eligibility for symbols not yet on the watchlist.
+        price_only = stream.strategy_candle_bundle(
+            symbol, [dict(five)], now=now, include_volume_diagnostics=False)
+        assert price_only["synchronized"] is True
+        assert "current_5m_volume_verified" not in price_only
+        assert "current_5m_volume_unverified_timestamps" not in price_only
         # Price-valid canonical bars remain available; the scanner applies
-        # this symbol's volume gate only after price-based candidate filters.
+        # this symbol's volume gate only after preliminary watchlist selection.
 
         changed = {**five, "close": 100.5}
         mismatch = stream.strategy_candle_bundle(symbol, [changed], now=now)
