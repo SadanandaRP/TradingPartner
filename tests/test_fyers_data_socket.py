@@ -223,7 +223,7 @@ def test_intraday_cumulative_volume_reset_blocks_session_rvol_until_next_session
     reset_state = stream._five_minute_volume_buckets[(symbol, bucket)]
     assert reset_state["baseline_valid"] is False
     assert reset_state["session_cumulative_volume_valid"] is False
-    assert reset_state["session_cumulative_volume_reason"] == "CUMULATIVE_VOLUME_RESET"
+    assert reset_state["session_cumulative_volume_reason"] == "SESSION_VOLUME_COUNTER_RESET"
 
     # A later 5m bucket may have a clean local delta, but the session total
     # remains untrustworthy because the counter lost its earlier-session base.
