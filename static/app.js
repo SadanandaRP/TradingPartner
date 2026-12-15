@@ -592,8 +592,8 @@ function renderScannerDeepDiagnostics(s){
    +String(intraday.price_range_status??'—')+'/'+String(intraday.spread_status??'—')+'/'+String(intraday.opening_gap_status??'—')
    +' · preliminary score '+String(watch.composite_score??'—')
    +' · volume '+String(volume.status??'—')+' timestamps '+JSON.stringify(volume.unverified_timestamps??null)
-   +' · RVOL '+String(rvol.value??'—')+' · final rank '+String(ranking.rank??'—')
-   +' · final score '+String(outcome.score??'—')+' · trigger '+String(outcome.trigger_bar_timestamp??'—')
+   +' · RVOL '+String(rvol.value??'—')+' evidence '+JSON.stringify(rvol.diagnostics??null)+' · final rank '+String(ranking.rank??'—')
+   +' · final score '+String(outcome.score??'—')+' · trigger '+String(outcome.trigger_bar_timestamp??'—')+' · indicators '+JSON.stringify(outcome.indicators??null)+' · module scores '+JSON.stringify(outcome.module_scores??null)+' · setup diagnostics '+JSON.stringify(outcome.setup_diagnostics??null)+' · risk checks '+JSON.stringify(outcome.risk_checks??null)
    +' · timings '+JSON.stringify(d.timings_seconds||{})+' · validation failures '+JSON.stringify(d.validation_failures||[]);
   return '<tr><td>'+esc(d.symbol||'—')+' · '+esc(String(outcome.status||'DIAGNOSTIC_ONLY').replaceAll('_',' '))+'</td><td><b>1</b></td><td>'+esc((outcome.reason||'—')+' · '+stageText+' · '+values)+'</td></tr>';
  }) : [...groups.entries()].sort((a,b)=>b[1].count-a[1].count).slice(0,20).map(([reason,item])=>'<tr><td>'+esc(reason.replaceAll('_',' '))+'</td><td><b>'+item.count+'</b></td><td>'+esc(item.symbols.join(', ')||'—')+'</td></tr>');
