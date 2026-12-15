@@ -871,10 +871,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             if bundle.get("current_5m_volume_verified") is not True:
                 validation_counts["volume_unverified"]+=1
                 stamps=list(bundle.get("current_5m_volume_unverified_timestamps") or [])
+                volume_diagnostics=list(bundle.get("current_5m_volume_diagnostics") or [])
                 symbol_skip_reasons[symbol]="CURRENT_SESSION_5M_VOLUME_UNVERIFIED"
                 validation_failures.append({"symbol":symbol,"stage":"WATCHLIST_VOLUME_VERIFICATION",
                     "details":[{"reason":"CURRENT_SESSION_5M_VOLUME_UNVERIFIED",
-                                "unverified_timestamps":stamps}]})
+                                "unverified_timestamps":stamps,
+                                "five_minute_volume_diagnostics":volume_diagnostics}]})
                 continue
             volume_verified_symbols.add(symbol)
             validation_counts["watchlist_volume_verified"]+=1
