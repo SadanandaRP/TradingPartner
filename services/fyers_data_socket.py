@@ -778,7 +778,7 @@ def _epoch(value):
 
 
 def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float, *, volume_states=None) -> dict[int, dict]:
-    """Build one timeframe exclusively from exact, ordered 1m source candles."""
+    """Build OHLC from exact 1m rows; use bucket-scoped cumulative evidence for 5m volume."""
     interval = minutes * 60
     grouped = {}
     for row in rows:
@@ -1374,10 +1374,10 @@ def _socket_volume_observation_state(
     previous_total, previous_stamp, previous_date, volume_total, stamp,
     session_date, last_qty, index_without_volume,
 ):
-    """Calculate per-tick volume attribution without holding the shared cache lock.
+    """Calculate per-tick 1m volume attribution without holding the shared cache lock.
 
-    This is deliberately constant-time. Historical volume baselines and RVOL
-    are calculated by the scanner from immutable candle snapshots, never here.
+    The separate 5m accumulator can safely combine deltas across 1m boundaries.
+    Historical reference baselines and RVOL remain scanner-side calculations.
     """
     volume_reset = False
     if previous_date != session_date:
