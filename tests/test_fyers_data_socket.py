@@ -1865,7 +1865,7 @@ def test_repeated_same_trade_update_does_not_invalidate_verified_volume_baseline
     assert derived["constituent_count"] == 1
 
 
-def test_5m_then_15m_aggregate_exact_validated_1m_constituents(monkeypatch):
+def test_5m_then_15m_aggregate_1m_ohlc_and_verified_5m_volume(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
     base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
     now = base + 901
