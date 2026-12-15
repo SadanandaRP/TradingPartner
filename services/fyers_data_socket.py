@@ -2230,29 +2230,45 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
         "live_orders_enabled": False, "entry_authorized": False,
     }
     if include_volume_diagnostics:
-        result["current_5m_volume_verified"] = bool(
-            is_index or all(
-                row.get("volume_baseline_valid") is True
-                and row.get("volume_integrity_invalidated") is not True
-                for row in canonical_5m
-            )
+        latest_5m = canonical_5m[-1] if canonical_5m else None
+        latest_volume_evidence = (
+            dict(latest_5m.get("volume_observation_diagnostic") or {})
+            if latest_5m else {}
         )
-        result["current_5m_volume_unverified_timestamps"] = [
-            int(row["timestamp"]) for row in canonical_5m
-            if not is_index and (
-                row.get("volume_baseline_valid") is not True
-                or row.get("volume_integrity_invalidated") is True
-            )
-        ]
-        # Preserve the exact 1m evidence behind each failed 5m volume bucket.
-        # These are read-only diagnostics; they do not change the eligibility gate.
-        unverified_rows = [
-            row for row in canonical_5m
-            if not is_index and (
-                row.get("volume_baseline_valid") is not True
-                or row.get("volume_integrity_invalidated") is True
-            )
-        ]
+        cumulative_session_volume = latest_volume_evidence.get("last_cumulative_volume")
+        try:
+            cumulative_session_volume = int(cumulative_session_volume)
+        except (TypeError, ValueError, OverflowError):
+            cumulative_session_volume = None
+        latest_volume_verified = bool(
+            latest_5m
+            and latest_5m.get("volume_baseline_valid") is True
+            and latest_5m.get("volume_integrity_invalidated") is not True
+            and int(latest_volume_evidence.get("bucket_timestamp") or 0)
+                == int(latest_5m.get("timestamp") or 0)
+            and cumulative_session_volume is not None
+            and cumulative_session_volume > 0
+        )
+        result["current_5m_volume_verified"] = bool(is_index or latest_volume_verified)
+        result["current_5m_volume_timestamp"] = (
+            int(latest_5m["timestamp"]) if latest_5m else None
+        )
+        result["current_5m_volume_unverified_timestamps"] = (
+            [] if is_index or latest_volume_verified
+            else [int(latest_5m["timestamp"])] if latest_5m else []
+        )
+        result["current_session_cumulative_volume"] = (
+            cumulative_session_volume if not is_index and latest_volume_verified else None
+        )
+        result["current_session_cumulative_volume_timestamp"] = (
+            int(latest_5m["timestamp"])
+            if not is_index and latest_volume_verified and latest_5m else None
+        )
+        # Candidate eligibility depends on the latest completed 5m volume.
+        # Earlier 1m attribution can be ambiguous at minute boundaries while
+        # the 5m cumulative delta remains exact; preserve those details without
+        # making earlier 1m flags a false blocker for the current 5m signal.
+        diagnostic_rows = [latest_5m] if latest_5m and not is_index else []
         result["current_5m_volume_diagnostics"] = [
             {
                 "timestamp": int(row["timestamp"]),
@@ -2278,7 +2294,7 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
                     for item in (row.get("constituent_diagnostics") or [])
                 ],
             }
-            for row in unverified_rows
+            for row in diagnostic_rows
         ]
     return result
 
