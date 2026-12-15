@@ -368,14 +368,14 @@ def session_prefix_diagnostics(session_date=None):
     return sorted(rows, key=lambda row: (row["resolution"], row["symbol"]))
 
 
-def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None, require_session_prefix: bool = False, force_history_refresh: bool = False, refresh_incomplete_prefix: bool = True):
+def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None, require_session_prefix: bool = False, force_history_refresh: bool = False, refresh_incomplete_prefix: bool = True, socket_only_current_session: bool = False):
     """Return session history with price-valid local stream bars preferred for today.
 
-    Historical REST candles provide historical context. Current-session equity
-    bars retain their independent volume-attribution status; the scanner gates
-    each price-qualified candidate before RVOL/VWAP scoring. Index bars have no
-    traded-volume field and use explicitly labelled exchange-feed timestamps.
-    No missing candles are synthesized.
+    Historical REST candles provide prior-session context. When
+    socket_only_current_session=True, the request ends on the previous calendar
+    day and current-session bars must come exclusively from the canonical local
+    WebSocket candle cache. Missing/stale socket bars fail closed; no REST
+    current-session prefix or fallback is permitted. No candles are synthesized.
     """
     from datetime import datetime, timezone
     from zoneinfo import ZoneInfo
@@ -385,6 +385,12 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     if moment.tzinfo is None or moment.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     local_date = moment.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    if socket_only_current_session and resolution not in {"5", "15"}:
+        raise ValueError("Socket-only current-session mode supports 5m and 15m candles only.")
+    history_end_date = (
+        local_date - timedelta(days=1)
+        if socket_only_current_session else local_date
+    )
     canonical = str(symbol).upper()
     # Index context must not reuse an intraday REST snapshot for hours. The
     # index websocket is not consistently delivering ticks on every account;
@@ -397,7 +403,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     # complete sessions; never assume a broad response is complete.
     history_windows=[]
     if resolution == "5" and not is_market_index and days >= 16:
-        window_end=local_date
+        window_end=history_end_date
         remaining_calendar_days=days*2
         while remaining_calendar_days>0:
             window_days=min(8,(remaining_calendar_days+1)//2)
@@ -423,7 +429,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             if remaining_wait<=0:
                 raise MarketDataUnavailable("Scanner-wide history wait deadline exhausted.")
         cached_history = fetch_history(
-            symbol, resolution, days, end_date=local_date,
+            symbol, resolution, days, end_date=history_end_date,
             use_cache=not force_history_refresh,
             budget_wait_seconds=remaining_wait,
             cache_ttl_seconds=45.0 if is_market_index and resolution in {"5", "15"} else None,
@@ -434,6 +440,65 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     # because the WebSocket happens to be connected.
     if resolution not in {"5", "15"}:
         return cached_history
+    if socket_only_current_session:
+        state = socket_snapshot()
+        if not (
+            state.get("connected")
+            and not state.get("recovery_required")
+            and not state.get("reconnect_gap_detected")
+        ):
+            raise MarketDataUnavailable(
+                "CANONICAL_SOCKET_UNAVAILABLE_FOR_CURRENT_SESSION_CANDLES"
+            )
+        minutes = int(resolution)
+        local_bars = candle_snapshot(
+            canonical_symbol(symbol), minutes, completed_only=True
+        )
+        expected_source = (
+            "LOCAL_1M_AGGREGATION" if minutes == 5
+            else "LOCAL_5M_AGGREGATION"
+        )
+        session_bars = [
+            dict(row) for row in local_bars
+            if epoch_ist_date(row.get("timestamp")) == local_date
+            and row.get("complete") is True
+            and row.get("all_constituents_socket_observed") is True
+            and int(row.get("ticks") or 0) > 0
+            and row.get("source") == expected_source
+        ]
+        session_bars.sort(key=lambda row: int(row["timestamp"]))
+        if not session_bars:
+            raise MarketDataUnavailable(
+                "CANONICAL_SOCKET_CURRENT_SESSION_CANDLES_UNAVAILABLE"
+            )
+        max_age = 360 if minutes == 5 else 960
+        latest = session_bars[-1]
+        latest_age = moment.timestamp() - (
+            int(latest["timestamp"]) + minutes * 60
+        )
+        if latest_age < 0 or latest_age > max_age:
+            raise MarketDataUnavailable(
+                "CANONICAL_SOCKET_CURRENT_SESSION_CANDLES_STALE"
+            )
+        historical_rows = [
+            {
+                **dict(row),
+                "source": "FYERS_REST_HISTORICAL",
+                "strategy_source": "PREVIOUS_SESSION_REST",
+            }
+            for row in historical
+        ]
+        live_rows = [
+            {
+                **row,
+                "strategy_source": "CANONICAL_FYERS_WEBSOCKET",
+            }
+            for row in session_bars
+        ]
+        merged = historical_rows + live_rows
+        merged.sort(key=lambda row: int(row["timestamp"]))
+        return merged
+
     state = socket_snapshot()
     socket_usable = bool(
         state.get("connected")
