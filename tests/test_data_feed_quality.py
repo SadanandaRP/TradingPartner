@@ -53,6 +53,8 @@ def _socket_state(**overrides):
             "stage": "INITIAL_PASS_COMPLETE",
             "initial_pass_complete": True,
             "initial_pass_completed_at": 999.0,
+            "initial_15m_construction_complete": True,
+            "initial_15m_construction_completed_at": 998.0,
             "symbols_total": 2,
             "timeframe_symbols_checked": {"1m": 2, "5m": 2, "15m": 2},
             "validation": {"status": "COMPLETE", "completed_at": 999.0},
@@ -163,6 +165,8 @@ def test_data_feed_quality_waits_for_initial_15m_construction_before_becoming_va
         "stage": "BUILDING_15M",
         "initial_pass_complete": False,
         "initial_pass_completed_at": None,
+        "initial_15m_construction_complete": False,
+        "initial_15m_construction_completed_at": None,
         "symbols_total": 2,
         "timeframe_symbols_checked": {"1m": 2, "5m": 2, "15m": 1},
         "validation": {"status": "PENDING"},
@@ -182,10 +186,12 @@ def test_data_feed_quality_waits_for_initial_15m_construction_before_becoming_va
 
     state["candle_build_progress"].update({
         "stage": "INITIAL_PASS_COMPLETE",
-        "initial_pass_complete": True,
-        "initial_pass_completed_at": 1001.0,
+        "initial_pass_complete": False,
+        "initial_pass_completed_at": None,
+        "initial_15m_construction_complete": True,
+        "initial_15m_construction_completed_at": 1001.0,
         "timeframe_symbols_checked": {"1m": 2, "5m": 2, "15m": 2},
-        "validation": {"status": "COMPLETE", "completed_at": 1001.0},
+        "validation": {"status": "RUNNING", "completed_at": None},
     })
     ready = api._build_data_feed_quality(
         state, now_epoch=1002,
