@@ -2458,6 +2458,90 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
 
 
 
+
+def test_strategy_candle_bundle_uses_latest_verified_5m_volume_and_keeps_session_total():
+    symbol = "NSE:RELIANCE-EQ"
+    now = datetime(2026, 12, 10, 10, 5, tzinfo=IST)
+    prior_stamp = int(datetime(2026, 12, 10, 9, 55, tzinfo=IST).timestamp())
+    latest_stamp = int(datetime(2026, 12, 10, 10, 0, tzinfo=IST).timestamp())
+    prior = {
+        "timestamp": prior_stamp, "open": 100.0, "high": 102.0,
+        "low": 99.0, "close": 101.0, "volume": 0,
+        "complete": True, "volume_baseline_valid": False,
+        "volume_integrity_invalidated": False, "ticks": 5,
+        "all_constituents_socket_observed": True,
+        "source": "LOCAL_1M_AGGREGATION",
+        "constituent_diagnostics": [],
+    }
+    latest_evidence = {
+        "bucket_timestamp": latest_stamp,
+        "anchor_cumulative_volume": 123000,
+        "last_cumulative_volume": 123456,
+        "volume": 456,
+        "baseline_valid": True,
+        "integrity_invalidated": False,
+        "reason": "VALIDATED_EXACT_5M_OPENING_DELTA",
+        "observation_count": 9,
+    }
+    latest = {
+        "timestamp": latest_stamp, "open": 101.0, "high": 103.0,
+        "low": 100.0, "close": 102.0, "volume": 456,
+        "complete": True, "volume_baseline_valid": True,
+        "volume_integrity_invalidated": False, "ticks": 8,
+        "all_constituents_socket_observed": True,
+        "source": "LOCAL_1M_AGGREGATION",
+        "volume_source": "FYERS_CUMULATIVE_5M_VOLUME_VERIFIED",
+        "volume_baseline_reason": "VALIDATED_EXACT_5M_OPENING_DELTA",
+        "volume_observation_diagnostic": latest_evidence,
+        "constituent_diagnostics": [],
+    }
+    fifteen_stamp = int(datetime(2026, 12, 10, 9, 45, tzinfo=IST).timestamp())
+    fifteen = {
+        "timestamp": fifteen_stamp, "open": 99.0, "high": 103.0,
+        "low": 98.0, "close": 102.0, "volume": 1500,
+        "complete": True, "volume_baseline_valid": False,
+        "volume_integrity_invalidated": False, "ticks": 15,
+        "all_constituents_socket_observed": True,
+        "source": "LOCAL_5M_AGGREGATION",
+    }
+    with stream._LOCK:
+        old_5 = stream._candles.get((symbol, 5))
+        old_15 = stream._candles.get((symbol, 15))
+        old_state = {key: stream._state.get(key) for key in (
+            "connected", "recovery_required", "reconnect_gap_detected", "feed_generation"
+        )}
+        stream._candles[(symbol, 5)] = {
+            prior_stamp: dict(prior), latest_stamp: dict(latest)
+        }
+        stream._candles[(symbol, 15)] = {fifteen_stamp: dict(fifteen)}
+        stream._state.update(
+            connected=True, recovery_required=False,
+            reconnect_gap_detected=False, feed_generation=8,
+        )
+    try:
+        result = stream.strategy_candle_bundle(
+            symbol, [dict(prior), dict(latest)], now=now,
+        )
+        assert result["synchronized"] is True
+        assert result["current_5m_volume_verified"] is True
+        assert result["current_5m_volume_unverified_timestamps"] == []
+        assert result["current_5m_volume_timestamp"] == latest_stamp
+        assert result["current_session_cumulative_volume"] == 123456
+        assert result["current_session_cumulative_volume_timestamp"] == latest_stamp
+        assert len(result["current_5m_volume_diagnostics"]) == 1
+        assert result["current_5m_volume_diagnostics"][0]["timestamp"] == latest_stamp
+    finally:
+        with stream._LOCK:
+            if old_5 is None:
+                stream._candles.pop((symbol, 5), None)
+            else:
+                stream._candles[(symbol, 5)] = old_5
+            if old_15 is None:
+                stream._candles.pop((symbol, 15), None)
+            else:
+                stream._candles[(symbol, 15)] = old_15
+            stream._state.update(old_state)
+
 def test_first_socket_observation_without_in_minute_anchor_never_promotes_volume_baseline(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
     first = int(datetime(2026, 12, 11, 9, 15, 10, tzinfo=IST).timestamp())
