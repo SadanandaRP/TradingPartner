@@ -1237,10 +1237,14 @@ def _rebuild_5m_candles_unlocked(symbol: str) -> None:
                 dict(row) for row in _candles.get((symbol, 1), {}).values()
                 if row.get("source") == "FYERS_SOCKET_1M"
             ]
+            source_buckets = {
+                int(row["timestamp"]) - (int(row["timestamp"]) % 300)
+                for row in source_rows
+            }
             volume_states = {
-                int(bucket): dict(state)
-                for (state_symbol, bucket), state in _five_minute_volume_buckets.items()
-                if state_symbol == symbol
+                bucket: dict(_five_minute_volume_buckets[(symbol, bucket)])
+                for bucket in source_buckets
+                if (symbol, bucket) in _five_minute_volume_buckets
             }
             existing = dict(_candles.get((symbol, 5), {}))
         if not source_rows:
