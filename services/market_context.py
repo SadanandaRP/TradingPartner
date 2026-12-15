@@ -125,38 +125,55 @@ def time_of_day_relative_volume_diagnostic(
             if not rows:
                 return None, {"reason": "SESSION_MISSING", "observed_bars": 0}
             try:
-                parsed = sorted((normalize_epoch_seconds(stamp), str(volume)) for stamp, volume in rows)
-                day_stamps = [stamp for stamp, _ in parsed]
-                if len(day_stamps) != len(set(day_stamps)):
+                parsed_all = sorted((normalize_epoch_seconds(stamp), str(volume)) for stamp, volume in rows)
+                all_stamps = [stamp for stamp, _ in parsed_all]
+                if len(all_stamps) != len(set(all_stamps)):
                     return None, {"reason": "DUPLICATE_SESSION_TIMESTAMPS"}
-                first_local = epoch_datetime(day_stamps[0]).astimezone(IST)
-                if first_local.time().replace(tzinfo=None) != time(9, 15):
-                    return None, {"reason": "MISSING_0915_OPENING_BAR", "first_timestamp": day_stamps[0]}
-                # RVOL must use the same whole-session history integrity standard
-                # as the later independent scanner validator. Otherwise a session
-                # with extra, duplicate, or out-of-session bars can count as a valid
-                # reference here and be rejected after ranking.
-                if not 72 <= len(parsed) <= 75:
-                    return None, {
-                        "reason": "REFERENCE_SESSION_BAR_COUNT_OUTSIDE_72_TO_75",
-                        "observed_bars": len(parsed), "minimum_bars": 72,
-                        "maximum_bars": 75,
-                    }
-                for stamp, _raw_volume in parsed:
+                regular = []
+                excluded_extended = []
+                for stamp, raw_volume in parsed_all:
                     local_stamp = epoch_datetime(stamp).astimezone(IST)
                     clock = local_stamp.time().replace(tzinfo=None)
                     if (
                         local_stamp.date() != day or clock.second or clock.microsecond
-                        or not (time(9, 15) <= clock <= time(15, 25))
                         or clock.minute % 5
                     ):
                         return None, {
                             "reason": "INVALID_REFERENCE_SESSION_BAR_TIMESTAMP",
                             "timestamp": stamp,
                         }
-                # Keep the immutable per-session prefix cache used by the original
-                # RVOL path. The full raw sequence is still inspected for precise
-                # missing-versus-gap diagnostics.
+                    if time(9, 15) <= clock <= time(15, 25):
+                        regular.append((stamp, raw_volume))
+                    elif clock in (time(15, 30), time(15, 35)):
+                        # FYERS history can include the two 5-minute bars after
+                        # the regular NSE session. They are not part of the
+                        # 09:15–15:30 regular-session RVOL baseline.
+                        excluded_extended.append(stamp)
+                    else:
+                        return None, {
+                            "reason": "BAR_OUTSIDE_REGULAR_SESSION_NOT_RECOGNIZED_AS_EXTENDED",
+                            "timestamp": stamp,
+                        }
+                if len(excluded_extended) > 2:
+                    return None, {
+                        "reason": "TOO_MANY_EXTENDED_SESSION_BARS",
+                        "excluded_extended_session_timestamps": excluded_extended,
+                    }
+                parsed = regular
+                day_stamps = [stamp for stamp, _ in parsed]
+                if not day_stamps:
+                    return None, {"reason": "SESSION_MISSING", "observed_bars": 0}
+                first_local = epoch_datetime(day_stamps[0]).astimezone(IST)
+                if first_local.time().replace(tzinfo=None) != time(9, 15):
+                    return None, {"reason": "MISSING_0915_OPENING_BAR", "first_timestamp": day_stamps[0]}
+                if not 72 <= len(parsed) <= 75:
+                    return None, {
+                        "reason": "REFERENCE_SESSION_REGULAR_BAR_COUNT_OUTSIDE_72_TO_75",
+                        "observed_bars": len(parsed), "minimum_bars": 72,
+                        "maximum_bars": 75,
+                        "excluded_extended_session_timestamps": excluded_extended,
+                    }
+                # Only regular-session candles feed the immutable prefix cache.
                 prefix_stamps, cumulative_prefix = _session_volume_prefixes(tuple(parsed))
                 cumulative = Decimal(0)
                 for index in range(expected):
@@ -179,7 +196,10 @@ def time_of_day_relative_volume_diagnostic(
                 cumulative = cumulative_prefix[expected - 1]
                 if cumulative <= 0:
                     return None, {"reason": "NON_POSITIVE_CUMULATIVE_VOLUME", "observed_bars": expected}
-                return cumulative, {"reason": None, "observed_bars": expected, "expected_bars": expected,
+                return cumulative, {"reason": None, "observed_bars": len(parsed),
+                                    "regular_session_bars": len(parsed), "expected_bars": expected,
+                                    "excluded_extended_session_bars": len(excluded_extended),
+                                    "excluded_extended_session_timestamps": excluded_extended,
                                     "first_timestamp": day_stamps[0], "last_timestamp": day_stamps[expected-1],
                                     "cumulative_volume": str(cumulative)}
             except (TypeError, ValueError, ArithmeticError):
