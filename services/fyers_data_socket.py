@@ -3259,10 +3259,10 @@ def _on_message(message):
         recovering = bool(
             _state.get("recovery_required") or _state.get("reconnect_gap_detected")
         )
-        if recovering:
-            # SDKs may resume callbacks without a reliable on_connect event.
-            # Timestamp the first resumed transport observation for coverage
-            # accounting; recovery latches remain owned by post-connect setup.
+        if recovering or _socket_diagnostics.get("last_connect_at") is None:
+            # SDKs may omit an initial or resumed on_connect callback.
+            # Timestamp the first observed transport callback conservatively;
+            # recovery latches remain owned by post-connect setup.
             _socket_diagnostics["last_connect_at"] = callback_at
         _state["connected"] = True
         _state["status"] = "DEGRADED" if recovering else "CONNECTED"
