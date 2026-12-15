@@ -125,3 +125,36 @@ def test_time_of_day_rvol_rejects_missing_or_invalid_socket_cumulative_volume():
     )
     assert result["value"] is None
     assert result["diagnostics"]["reason"] == "INVALID_SOCKET_CUMULATIVE_SESSION_VOLUME"
+
+
+
+def test_time_of_day_rvol_does_not_replace_invalid_recent_session_with_older_session():
+    from datetime import date, timedelta
+
+    current_stamp = int(datetime(2026, 12, 15, 11, 40, tzinfo=IST).timestamp())
+    sessions = []
+    day = date(2026, 12, 14)
+    while len(sessions) < 20:
+        if day.weekday() < 5:
+            sessions.append(day)
+        day -= timedelta(days=1)
+    sessions.reverse()
+    rows = []
+    for session in sessions:
+        start = int(datetime(
+            session.year, session.month, session.day, 9, 15, tzinfo=IST
+        ).timestamp())
+        count = 76 if session == sessions[-1] else 75
+        for index in range(count):
+            rows.append({"timestamp": start + index * 300, "volume": "10000"})
+    rows.append({"timestamp": current_stamp, "volume": "0"})
+
+    result = time_of_day_relative_volume_diagnostic(
+        rows, lookback=20, current_cumulative_volume=600000,
+        current_timestamp=current_stamp,
+        expected_sessions=[session.isoformat() for session in sessions],
+    )
+    assert result["value"] is None
+    assert result["diagnostics"]["reference_sessions_valid"] == 19
+    assert result["diagnostics"]["reference_sessions_rejected"][0]["session_date"] == sessions[-1].isoformat()
+    assert result["diagnostics"]["reference_sessions_rejected"][0]["reason"] == "REFERENCE_SESSION_BAR_COUNT_OUTSIDE_72_TO_75"
