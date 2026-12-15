@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from services.research_scanner_worker import _research_decisions
 
 
@@ -74,3 +76,16 @@ def test_research_decisions_do_not_fabricate_missing_stage_values():
     row = _research_decisions(result)[0]
     assert row["diagnostics"]["stages"]["intraday_history"]["five_minute_candles"] is None
     assert row["status"] == "DIAGNOSTIC_ONLY"
+
+
+def test_scanner_dashboard_renders_volume_stage_and_full_per_symbol_diagnostics():
+    root = Path(__file__).resolve().parents[1]
+    app_js = (root / "static" / "app.js").read_text(encoding="utf-8")
+
+    assert "last_scan_diagnostics" in app_js
+    assert "symbol_diagnostics" in app_js
+    assert "watchlist_volume_not_checked" in app_js
+    assert "watchlist_volume_verified" in app_js
+    assert "watchlist_rvol_passed" in app_js
+    assert '["WATCHLIST_VOLUME","Selected-watchlist volume verification"]' in app_js
+    assert "watchlist_volume_verification" in app_js
