@@ -2066,6 +2066,40 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
                 or row.get("volume_integrity_invalidated") is True
             )
         ]
+        # Preserve the exact 1m evidence behind each failed 5m volume bucket.
+        # These are read-only diagnostics; they do not change the eligibility gate.
+        unverified_rows = [
+            row for row in canonical_5m
+            if not is_index and (
+                row.get("volume_baseline_valid") is not True
+                or row.get("volume_integrity_invalidated") is True
+            )
+        ]
+        result["current_5m_volume_diagnostics"] = [
+            {
+                "timestamp": int(row["timestamp"]),
+                "volume": row.get("volume"),
+                "volume_baseline_valid": row.get("volume_baseline_valid") is True,
+                "volume_integrity_invalidated": row.get("volume_integrity_invalidated") is True,
+                "volume_source": row.get("volume_source"),
+                "constituent_count": row.get("constituent_count"),
+                "expected_constituent_count": row.get("expected_constituent_count"),
+                "constituents": [
+                    {
+                        "timestamp": item.get("timestamp"),
+                        "source": item.get("source"),
+                        "ticks": item.get("ticks"),
+                        "volume_baseline_valid": item.get("volume_baseline_valid") is True,
+                        "volume_baseline_reason": item.get("volume_baseline_reason"),
+                        "volume_integrity_invalidated": item.get("volume_integrity_invalidated") is True,
+                        "volume_source": item.get("volume_source"),
+                        "volume_observation": dict(item.get("volume_observation_diagnostic") or {}),
+                    }
+                    for item in (row.get("constituent_diagnostics") or [])
+                ],
+            }
+            for row in unverified_rows
+        ]
     return result
 
 
