@@ -868,14 +868,22 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 validation_counts["feed_sync_failed"]+=1
                 symbol_skip_reasons[symbol]="CANONICAL_FEED_SYNC_FAILED:"+str(bundle.get("reason") or "UNKNOWN")
                 continue
-            if bundle.get("current_5m_volume_verified") is not True:
+            if bundle.get("current_session_cumulative_volume_valid") is not True:
                 validation_counts["volume_unverified"]+=1
                 stamps=list(bundle.get("current_5m_volume_unverified_timestamps") or [])
                 volume_diagnostics=list(bundle.get("current_5m_volume_diagnostics") or [])
-                symbol_skip_reasons[symbol]="CURRENT_SESSION_5M_VOLUME_UNVERIFIED"
+                volume_reason=str(
+                    bundle.get("current_session_cumulative_volume_reason")
+                    or "SESSION_VOLUME_UNAVAILABLE"
+                )
+                symbol_skip_reasons[symbol]=volume_reason
                 validation_failures.append({"symbol":symbol,"stage":"WATCHLIST_VOLUME_VERIFICATION",
-                    "details":[{"reason":"CURRENT_SESSION_5M_VOLUME_UNVERIFIED",
-                                "unverified_timestamps":stamps,
+                    "details":[{"reason":volume_reason,
+                                "five_minute_volume_verified":bundle.get("current_5m_volume_verified") is True,
+                                "five_minute_volume_unverified_timestamps":stamps,
+                                "session_cumulative_volume":bundle.get("current_session_cumulative_volume"),
+                                "session_cumulative_volume_timestamp":bundle.get("current_session_cumulative_volume_observation_timestamp"),
+                                "session_cumulative_volume_quote_age_seconds":bundle.get("current_session_cumulative_volume_quote_age_seconds"),
                                 "five_minute_volume_diagnostics":volume_diagnostics}]})
                 continue
             volume_verified_symbols.add(symbol)
