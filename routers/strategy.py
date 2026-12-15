@@ -1241,6 +1241,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "unverified_timestamps":next((item.get("details", [{}])[0].get("unverified_timestamps")
                     for item in failures_by_symbol.get(diagnostic_symbol,[])
                     if item.get("stage")=="WATCHLIST_VOLUME_VERIFICATION" and item.get("details")),None),
+                "five_minute_volume_diagnostics":next((item.get("details", [{}])[0].get("five_minute_volume_diagnostics")
+                    for item in failures_by_symbol.get(diagnostic_symbol,[])
+                    if item.get("stage")=="WATCHLIST_VOLUME_VERIFICATION" and item.get("details")),None),
                 "reason":None if volume_verified else (reason if checked else "NOT_SELECTED_FOR_WATCHLIST_VOLUME_CHECK")},
             "rvol":{
                 "status":"PASSED" if rvol_passed else ("FAILED" if volume_verified else "NOT_REACHED"),
