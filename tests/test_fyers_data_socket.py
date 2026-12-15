@@ -16,9 +16,15 @@ def reset_socket_lifecycle_events():
     # independent socket lifecycle, so start from a running-capable state.
     stream._stopping.clear()
     stream._recovery_cancel.clear()
+    with stream._LOCK:
+        prior_volume_states = dict(stream._five_minute_volume_buckets)
+        stream._five_minute_volume_buckets.clear()
     yield
     stream._stopping.clear()
     stream._recovery_cancel.clear()
+    with stream._LOCK:
+        stream._five_minute_volume_buckets.clear()
+        stream._five_minute_volume_buckets.update(prior_volume_states)
 
 
 def test_socket_volume_observation_calculation_handles_verified_partial_reset_and_index():
@@ -104,6 +110,129 @@ def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
     assert stream.handle_message(stale) is False
     assert stream.quote_snapshot("NSE:RELIANCE-EQ")["ltp"] == 100.2
 
+
+
+def test_five_minute_volume_accepts_cumulative_deltas_across_one_minute_boundaries():
+    bucket = int(datetime(2026, 12, 4, 9, 20, tzinfo=IST).timestamp())
+    session = "2026-12-04"
+
+    # The first observed trade in the new 5m bucket exactly matches its
+    # cumulative delta from the preceding bucket, establishing the baseline.
+    state = stream._socket_five_minute_volume_observation_state(
+        None, 1000, bucket - 5, session,
+        1050, bucket + 5, session, 50, False, False,
+    )
+    assert state["baseline_valid"] is True
+    assert state["volume"] == 50
+
+    # This next observation crosses a 1m boundary, but both observations are
+    # inside the same 5m bucket. The full delta is attributable to this 5m bar.
+    state = stream._socket_five_minute_volume_observation_state(
+        state, 1050, bucket + 5, session,
+        1150, bucket + 65, session, 50, False, False,
+    )
+    assert state["baseline_valid"] is True
+    assert state["volume"] == 150
+    assert state["reason"] == "VALIDATED_EXACT_5M_OPENING_DELTA"
+
+    # A repeated quote for the same trade must not add volume or invalidate it.
+    duplicate = stream._socket_five_minute_volume_observation_state(
+        state, 1150, bucket + 65, session,
+        1150, bucket + 65, session, 50, False, True,
+    )
+    assert duplicate["baseline_valid"] is True
+    assert duplicate["volume"] == 150
+    assert duplicate["duplicate_observation_count"] == 1
+
+
+def test_five_minute_volume_rejects_ambiguous_opening_delta_and_quantity_mismatch():
+    bucket = int(datetime(2026, 12, 4, 9, 20, tzinfo=IST).timestamp())
+    session = "2026-12-04"
+
+    ambiguous = stream._socket_five_minute_volume_observation_state(
+        None, 1000, bucket - 5, session,
+        1150, bucket + 5, session, 50, False, False,
+    )
+    assert ambiguous["baseline_valid"] is False
+    assert ambiguous["integrity_invalidated"] is False
+    assert ambiguous["reason"] == "FIVE_MINUTE_CROSS_BUCKET_DELTA_AMBIGUOUS"
+
+    valid = stream._socket_five_minute_volume_observation_state(
+        None, 1000, bucket - 5, session,
+        1050, bucket + 5, session, 50, False, False,
+    )
+    mismatch = stream._socket_five_minute_volume_observation_state(
+        valid, 1050, bucket + 5, session,
+        1055, bucket + 65, session, 10, False, False,
+    )
+    assert mismatch["baseline_valid"] is False
+    assert mismatch["integrity_invalidated"] is True
+    assert mismatch["reason"] == "CUMULATIVE_DELTA_BELOW_LAST_TRADE_QTY"
+
+
+def test_five_minute_aggregation_uses_verified_bucket_volume_not_each_minute_baseline():
+    symbol = "NSE:RELIANCE-EQ"
+    bucket = int(datetime(2026, 12, 4, 9, 20, tzinfo=IST).timestamp())
+    rows = [
+        {
+            "timestamp": bucket + offset * 60,
+            "open": 100 + offset, "high": 101 + offset,
+            "low": 99 + offset, "close": 100.5 + offset,
+            "volume": 20, "ticks": 1, "complete": True,
+            "volume_baseline_valid": False,
+            "volume_integrity_invalidated": False,
+            "source": "FYERS_SOCKET_1M",
+            "timestamp_source": "EXCHANGE_LAST_TRADE_TIME",
+        }
+        for offset in range(5)
+    ]
+    volume_state = {
+        "bucket_timestamp": bucket,
+        "volume": 375,
+        "baseline_valid": True,
+        "integrity_invalidated": False,
+        "reason": "VALIDATED_EXACT_5M_OPENING_DELTA",
+        "observation_count": 12,
+    }
+
+    result = stream._aggregate_minute_rows(
+        symbol, 5, rows, bucket + 301,
+        volume_states={bucket: volume_state},
+    )
+    candle = result[bucket]
+    assert candle["complete"] is True
+    assert candle["volume"] == 375
+    assert candle["volume_baseline_valid"] is True
+    assert candle["volume_source"] == "FYERS_CUMULATIVE_5M_VOLUME_VERIFIED"
+    assert candle["volume_baseline_reason"] == "VALIDATED_EXACT_5M_OPENING_DELTA"
+    assert all(
+        item["volume_baseline_valid"] is False
+        for item in candle["constituent_diagnostics"]
+    )
+
+
+def test_five_minute_aggregation_fails_closed_when_bucket_volume_evidence_is_missing():
+    symbol = "NSE:RELIANCE-EQ"
+    bucket = int(datetime(2026, 12, 4, 9, 20, tzinfo=IST).timestamp())
+    rows = [
+        {
+            "timestamp": bucket + offset * 60,
+            "open": 100 + offset, "high": 101 + offset,
+            "low": 99 + offset, "close": 100.5 + offset,
+            "volume": 20, "ticks": 1, "complete": True,
+            "volume_baseline_valid": True,
+            "volume_integrity_invalidated": False,
+            "source": "FYERS_SOCKET_1M",
+        }
+        for offset in range(5)
+    ]
+    result = stream._aggregate_minute_rows(
+        symbol, 5, rows, bucket + 301, volume_states={},
+    )
+    candle = result[bucket]
+    assert candle["volume_baseline_valid"] is False
+    assert candle["volume_source"] == "FYERS_CUMULATIVE_5M_VOLUME_PARTIAL"
+    assert candle["volume_baseline_reason"] is None
 
 def test_volume_baseline_diagnostics_explain_cross_minute_ambiguity_and_recover_next_minute(monkeypatch):
     start = int(datetime(2026, 12, 4, 9, 19, 50, tzinfo=IST).timestamp())
