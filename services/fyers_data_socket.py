@@ -31,6 +31,7 @@ _CANDLE_BUILD_STATE = {
     "started_at": None, "completed_at": None,
     "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
     "initial_15m_construction_complete": False, "initial_15m_construction_completed_at": None,
+    "initial_15m_symbols_missing": [],
     "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
     "initial_pass_started_at": None, "initial_pass_completed_at": None,
     "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
@@ -485,13 +486,23 @@ def _finalize_due_candles():
                 _CANDLE_BUILD_STATE.update(active_symbol=None, last_symbol=symbol)
 
     previous_phase_end_perf = _finish_timing_phase("15m", phase_started_perf)
+    fifteen_minute_symbols_missing = _symbols_missing_usable_15m_candles(
+        symbols, now_epoch=time.time(),
+    )
     with _LOCK:
-        if (initial_pass and symbols
-                and int(_CANDLE_BUILD_STATE["timeframe_symbols_checked"].get("15m") or 0) == len(symbols)
-                and int(_CANDLE_BUILD_STATE["timeframe_failures"].get("15m") or 0) == 0):
+        pass_covered = (
+            bool(symbols)
+            and int(_CANDLE_BUILD_STATE["timeframe_symbols_checked"].get("15m") or 0) == len(symbols)
+            and int(_CANDLE_BUILD_STATE["timeframe_failures"].get("15m") or 0) == 0
+        )
+        _CANDLE_BUILD_STATE["initial_15m_symbols_missing"] = list(fifteen_minute_symbols_missing)
+        if pass_covered and not fifteen_minute_symbols_missing:
             _CANDLE_BUILD_STATE.update(
                 initial_15m_construction_complete=True,
-                initial_15m_construction_completed_at=time.time(),
+                initial_15m_construction_completed_at=(
+                    _CANDLE_BUILD_STATE.get("initial_15m_construction_completed_at")
+                    or time.time()
+                ),
             )
     phase_started_perf = _start_timing_phase("validation")
     with _LOCK:
@@ -1208,6 +1219,36 @@ def _rebuild_5m_candles_unlocked(symbol: str) -> None:
         ]
         rows = _aggregate_minute_rows(symbol, 5, candidate_rows, now)
         _store_derived_rows(symbol, 5, rows, replace_buckets=candidate_buckets)
+
+
+def _symbols_missing_usable_15m_candles(symbols, *, now_epoch=None) -> list[str]:
+    """Return required instruments without a complete, socket-derived 15m candle.
+
+    INDIAVIX is intentionally excluded: scanner configuration requires it on
+    5m only. A usable 15m row must be complete, derived from exactly three
+    completed local 5m constituents, and fully socket-observed. Volume-baseline
+    validity remains a separate candidate-level gate.
+    """
+    now = time.time() if now_epoch is None else float(now_epoch)
+    required = [symbol for symbol in symbols if symbol != "NSE:INDIAVIX-INDEX"]
+    missing = []
+    with _LOCK:
+        for symbol in required:
+            rows = _candles.get((symbol, 15), {}).values()
+            usable = any(
+                isinstance(row, dict)
+                and row.get("complete") is True
+                and int(row.get("timestamp") or 0) + 900 <= now
+                and row.get("source") == "LOCAL_5M_AGGREGATION"
+                and row.get("source_timeframe") == "5m"
+                and row.get("constituent_count") == 3
+                and row.get("expected_constituent_count") == 3
+                and row.get("all_constituents_socket_observed") is True
+                for row in rows
+            )
+            if not usable:
+                missing.append(symbol)
+    return missing
 
 
 def _rebuild_15m_candles_unlocked(symbol: str) -> None:
@@ -2982,6 +3023,7 @@ def _reset_active_candle_state_locked():
             started_at=None, completed_at=None,
             initial_pass_complete=False, initial_pass_symbols_checked=0,
             initial_15m_construction_complete=False, initial_15m_construction_completed_at=None,
+            initial_15m_symbols_missing=[],
             timeframe_symbols_checked={"1m": 0, "5m": 0, "15m": 0},
             timeframe_failures={"1m": 0, "5m": 0, "15m": 0},
             last_pass_failed_symbols={"1m": [], "5m": [], "15m": []},
