@@ -165,6 +165,106 @@ def test_strategy_history_keeps_price_valid_socket_bar_when_volume_is_unverified
     assert rows[0]["volume"] == "500"
 
 
+def test_socket_only_strategy_history_uses_rest_only_before_current_session(monkeypatch):
+    from datetime import timedelta
+    from services import fyers_data_socket as socket
+
+    now = datetime(2026, 12, 8, 10, 1, tzinfo=IST)
+    prior_stamp = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
+    live_stamp = int(datetime(2026, 12, 8, 9, 55, tzinfo=IST).timestamp())
+    rest_calls = []
+
+    def fake_fetch(symbol, resolution, days, **kwargs):
+        rest_calls.append((resolution, kwargs["end_date"]))
+        return [{
+            "timestamp": prior_stamp, "open": "99", "high": "102",
+            "low": "98", "close": "101", "volume": "1000",
+        }]
+
+    live_bar = {
+        "timestamp": live_stamp, "open": 101, "high": 103, "low": 100,
+        "close": 102, "volume": 500, "complete": True, "ticks": 3,
+        "all_constituents_socket_observed": True,
+        "source": "LOCAL_1M_AGGREGATION",
+    }
+    monkeypatch.setattr(history, "fetch_history", fake_fetch)
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": True, "recovery_required": False,
+        "reconnect_gap_detected": False,
+    })
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [live_bar])
+
+    rows = history.fetch_strategy_history(
+        "NSE:RELIANCE-EQ", "5", 23, now=now,
+        socket_only_current_session=True,
+    )
+
+    assert rest_calls
+    assert all(end_date < now.date() for _resolution, end_date in rest_calls)
+    assert [row["timestamp"] for row in rows] == [prior_stamp, live_stamp]
+    assert rows[-1]["source"] == "LOCAL_1M_AGGREGATION"
+    assert rows[-1]["strategy_source"] == "CANONICAL_FYERS_WEBSOCKET"
+
+
+def test_socket_only_strategy_history_fails_closed_without_live_socket_candles(monkeypatch):
+    from services import fyers_data_socket as socket
+
+    now = datetime(2026, 12, 8, 10, 1, tzinfo=IST)
+    prior_stamp = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
+    calls = []
+
+    def fake_fetch(symbol, resolution, days, **kwargs):
+        calls.append(kwargs["end_date"])
+        return [{
+            "timestamp": prior_stamp, "open": "99", "high": "102",
+            "low": "98", "close": "101", "volume": "1000",
+        }]
+
+    monkeypatch.setattr(history, "fetch_history", fake_fetch)
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": False, "recovery_required": False,
+        "reconnect_gap_detected": False,
+    })
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [])
+
+    with pytest.raises(MarketDataUnavailable, match="CANONICAL_SOCKET_UNAVAILABLE"):
+        history.fetch_strategy_history(
+            "NSE:RELIANCE-EQ", "5", 23, now=now,
+            socket_only_current_session=True,
+        )
+
+    assert calls
+    assert all(end_date < now.date() for end_date in calls)
+
+
+def test_socket_only_strategy_history_rejects_stale_local_session_candles(monkeypatch):
+    from services import fyers_data_socket as socket
+
+    now = datetime(2026, 12, 8, 10, 10, tzinfo=IST)
+    prior_stamp = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
+    stale_stamp = int(datetime(2026, 12, 8, 9, 0, tzinfo=IST).timestamp())
+    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: [{
+        "timestamp": prior_stamp, "open": "99", "high": "102",
+        "low": "98", "close": "101", "volume": "1000",
+    }])
+    monkeypatch.setattr(socket, "snapshot", lambda: {
+        "connected": True, "recovery_required": False,
+        "reconnect_gap_detected": False,
+    })
+    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: [{
+        "timestamp": stale_stamp, "open": 100, "high": 102, "low": 99,
+        "close": 101, "volume": 100, "complete": True, "ticks": 1,
+        "all_constituents_socket_observed": True,
+        "source": "LOCAL_1M_AGGREGATION",
+    }])
+
+    with pytest.raises(MarketDataUnavailable, match="CURRENT_SESSION_CANDLES_STALE"):
+        history.fetch_strategy_history(
+            "NSE:RELIANCE-EQ", "5", 23, now=now,
+            socket_only_current_session=True,
+        )
+
+
 def test_strategy_history_uses_quota_aware_wait(monkeypatch):
     calls = []
     now = datetime(2026, 12, 8, 10, 0, tzinfo=IST)
