@@ -1467,6 +1467,8 @@ def test_index_feed_timestamp_validation_rejects_malformed_value(monkeypatch, fe
         assert accepted is True
         quote = stream.quote_snapshot("NSE:NIFTY50-INDEX")
         assert quote["timestamp_source"] == "SOCKET_RECEIVE_TIME"
+        assert quote["candle_eligible"] is False
+        assert quote["candle_skip_reason"] == "MISSING_INDEX_EXCHANGE_FEED_TIME"
         assert stream.candle_snapshot(
             "NSE:NIFTY50-INDEX", 1, completed_only=False,
         ) == []
