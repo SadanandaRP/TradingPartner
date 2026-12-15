@@ -175,7 +175,7 @@ def test_five_minute_volume_rejects_ambiguous_opening_delta_and_quantity_mismatc
 
 
 
-def test_intraday_cumulative_volume_reset_blocks_session_rvol_until_next_session(monkeypatch):
+def test_intraday_cumulative_volume_reset_blocks_session_rvol_until_next_session():
     symbol = "NSE:RELIANCE-EQ"
     session = "2026-12-04"
     bucket = int(datetime(2026, 12, 4, 9, 20, tzinfo=IST).timestamp())
