@@ -2348,7 +2348,7 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
             is_index or session_volume_valid
         )
         result["current_session_cumulative_volume_reason"] = (
-            None if is_index or session_volume_valid
+            "SESSION_VOLUME_VALID" if is_index or session_volume_valid
             else session_counter_integrity.get("reason")
             or ("SESSION_VOLUME_STALE" if quote_age_seconds is None or quote_age_seconds > 15.0
                 else "SESSION_VOLUME_OBSERVATION_NOT_IN_LATEST_COMPLETED_5M_BUCKET"
