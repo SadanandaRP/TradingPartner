@@ -2229,6 +2229,28 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
         "volume_integrity_invalidated": True, "ticks": 5,
         "all_constituents_socket_observed": True,
         "source": "LOCAL_1M_AGGREGATION",
+        "constituent_diagnostics": [
+            {
+                "timestamp": five_stamp + offset * 60,
+                "source": "FYERS_SOCKET_1M",
+                "ticks": 1,
+                "volume_baseline_valid": False,
+                "volume_baseline_reason": "NO_PRIOR_CUMULATIVE_ANCHOR",
+                "volume_integrity_invalidated": False,
+                "volume_source": "FYERS_LAST_TRADE_QTY_PARTIAL",
+                "volume_observation_diagnostic": {
+                    "previous_cumulative_volume": None,
+                    "current_cumulative_volume": 1000 + offset * 10,
+                    "cumulative_delta": None,
+                    "last_trade_quantity": 10,
+                    "previous_trade_timestamp": None,
+                    "current_trade_timestamp": five_stamp + offset * 60 + 10,
+                    "minute_bucket_timestamp": five_stamp + offset * 60,
+                    "volume_baseline_reason": "NO_PRIOR_CUMULATIVE_ANCHOR",
+                },
+            }
+            for offset in range(5)
+        ],
     }
     fifteen = {
         "timestamp": fifteen_stamp, "open": 99.0, "high": 103.0,
@@ -2256,6 +2278,15 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
         assert matched["candles_15m"] == [fifteen]
         assert matched["current_5m_volume_verified"] is False
         assert matched["current_5m_volume_unverified_timestamps"] == [five_stamp]
+        volume_diagnostic = matched["current_5m_volume_diagnostics"][0]
+        assert volume_diagnostic["timestamp"] == five_stamp
+        assert volume_diagnostic["volume_baseline_valid"] is False
+        assert len(volume_diagnostic["constituents"]) == 5
+        first_minute = volume_diagnostic["constituents"][0]
+        assert first_minute["timestamp"] == five_stamp
+        assert first_minute["volume_baseline_reason"] == "NO_PRIOR_CUMULATIVE_ANCHOR"
+        assert first_minute["volume_observation"]["current_cumulative_volume"] == 1000
+        assert first_minute["volume_observation"]["last_trade_quantity"] == 10
         # Initial price screening can request a synchronized snapshot without
         # calculating volume eligibility for symbols not yet on the watchlist.
         price_only = stream.strategy_candle_bundle(
@@ -2263,6 +2294,7 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
         assert price_only["synchronized"] is True
         assert "current_5m_volume_verified" not in price_only
         assert "current_5m_volume_unverified_timestamps" not in price_only
+        assert "current_5m_volume_diagnostics" not in price_only
         # Price-valid canonical bars remain available; the scanner applies
         # this symbol's volume gate only after preliminary watchlist selection.
 
