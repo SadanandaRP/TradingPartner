@@ -1018,7 +1018,7 @@ def test_index_symbols_are_aggregated_too(monkeypatch):
         stream._last_trade_timestamp.clear()
     message = {
         "type": "if", "symbol": "NSE:NIFTY50-INDEX", "ltp": 26000,
-        "last_traded_time": stamp, "vol_traded_today": 100,
+        "exch_feed_time": stamp,
     }
     assert stream.handle_message(message) is True
     assert len(stream.candle_snapshot("NSE:NIFTY50-INDEX", 5, completed_only=False)) == 1
