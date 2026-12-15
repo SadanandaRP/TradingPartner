@@ -836,11 +836,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # symbols proceed to volume attribution and same-time RVOL verification.
     preliminary_watchlist=rank_candidates(candidates,sector_cap=5,limit=len(requested))
     volume_check_started=time.monotonic()
+    volume_checked_symbols=set()
+    volume_verified_symbols=set()
     volume_verified_candidates=[]
     progress("WATCHLIST_VOLUME", 
         f"Verifying current-session volume only for {len(preliminary_watchlist)} preliminary watchlist candidates; other symbols have no volume gate.")
     for watch_index, watch_row in enumerate(preliminary_watchlist, start=1):
         symbol=watch_row["symbol"]
+        volume_checked_symbols.add(symbol)
+        volume_symbol_started=time.monotonic()
         progress("WATCHLIST_VOLUME",
             f"Volume verification {watch_index}/{len(preliminary_watchlist)} · {symbol}.")
         ctx=inputs[symbol]
@@ -861,6 +865,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     "details":[{"reason":"CURRENT_SESSION_5M_VOLUME_UNVERIFIED",
                                 "unverified_timestamps":stamps}]})
                 continue
+            volume_verified_symbols.add(symbol)
             rvol_result=time_of_day_relative_volume_diagnostic(ctx["m5"],lookback=20)
             tod_rvol=rvol_result["value"]
             if tod_rvol is None:
@@ -879,8 +884,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "details":[{"reason":type(exc).__name__,"message":str(exc)[:160]}]})
     performance["watchlist_volume_verification_seconds"]=round(time.monotonic()-volume_check_started,3)
     performance["preliminary_watchlist_size"]=len(preliminary_watchlist)
-    performance["watchlist_volume_checks"]=len(preliminary_watchlist)
-    performance["watchlist_volume_verified"]=len(volume_verified_candidates)
+    performance["watchlist_volume_checks"]=len(volume_checked_symbols)
+    performance["watchlist_volume_verified"]=len(volume_verified_symbols)
+    performance["watchlist_rvol_passed"]=len(volume_verified_candidates)
     progress("CANDIDATE_RANKING",
         f"Watchlist volume checks complete: {len(volume_verified_candidates)}/{len(preliminary_watchlist)} verified; continuing with verified candidates only.")
     ranked=rank_candidates(volume_verified_candidates,sector_cap=5,limit=len(requested)) if volume_verified_candidates else []
@@ -1079,7 +1085,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     if validation_counts["decision_replay_not_checked"]:
         validation_failures.append({"stage":"DECISION_REPLAY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_REPLAYED","ranked":len(ranked),"checked":validation_counts["decision_replay_checked"]}]})
     validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_integrity_checked"]+validation_counts["decision_replay_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["decision_replay_not_checked"]+validation_counts["decision_replay_failed"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_evaluation_failed"]+validation_counts["feed_sync_failed"]
+    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["decision_replay_not_checked"]+validation_counts["decision_replay_failed"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["volume_unverified"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_evaluation_failed"]+validation_counts["feed_sync_failed"]
     ranked_symbols={row["symbol"] for row in ranked}
     final_ranked_symbols={row.get("symbol") for row in results if row.get("symbol")}
     # Completeness applies only to candidates that actually had enough clean
@@ -1160,6 +1166,87 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         # Evidence capture is intentionally fail-open for research availability;
         # it cannot authorize, block, or alter a paper decision.
         pass
+    # Publish one explicit stage record for every requested symbol. Values are
+    # sourced only from evidence observed during this scan; unreached stages
+    # remain NOT_REACHED rather than being represented as zero or passed.
+    preliminary_by_symbol={row["symbol"]:row for row in preliminary_watchlist}
+    verified_by_symbol={row["symbol"]:row for row in volume_verified_candidates}
+    ranked_by_symbol={row["symbol"]:row for row in ranked}
+    outcome_by_symbol={row.get("symbol"):row for row in results if row.get("symbol")}
+    failures_by_symbol={}
+    for failure in validation_failures:
+        failed_symbol=failure.get("symbol")
+        if failed_symbol:
+            failures_by_symbol.setdefault(failed_symbol,[]).append({
+                "stage":failure.get("stage"),"details":failure.get("details")})
+    daily_item_symbols={symbol for symbol,_ in daily_items}
+    symbol_diagnostics={}
+    for diagnostic_symbol in requested_universe:
+        daily_rows=daily_by_symbol.get(diagnostic_symbol)
+        ctx=inputs.get(diagnostic_symbol)
+        outcome=outcome_by_symbol.get(diagnostic_symbol)
+        reason=symbol_skip_reasons.get(diagnostic_symbol) or (outcome or {}).get("reason")
+        selected=diagnostic_symbol in preliminary_by_symbol
+        checked=diagnostic_symbol in volume_checked_symbols
+        volume_verified=diagnostic_symbol in volume_verified_symbols
+        rvol_passed=diagnostic_symbol in verified_by_symbol
+        is_ranked=diagnostic_symbol in ranked_by_symbol
+        stage_records={
+            "daily_history":{
+                "status":"PASSED" if daily_rows else ("FAILED" if reason else "NOT_REACHED"),
+                "candle_count":len(daily_rows) if daily_rows is not None else None,
+                "latest_timestamp":daily_rows[-1].get("timestamp") if daily_rows else None,
+                "reason":None if daily_rows else reason},
+            "daily_prefilter":{
+                "status":"PASSED" if diagnostic_symbol in daily_item_symbols else
+                    ("FAILED" if daily_rows else "NOT_REACHED"),
+                "reason":None if diagnostic_symbol in daily_item_symbols else reason},
+            "intraday_history":{
+                "status":"PASSED" if ctx else
+                    ("FAILED" if diagnostic_symbol in daily_item_symbols else "NOT_REACHED"),
+                "five_minute_candles":len(ctx["m5"]) if ctx else None,
+                "fifteen_minute_candles":len(ctx["m15"]) if ctx else None,
+                "latest_five_minute_timestamp":ctx["m5"][-1].get("timestamp") if ctx and ctx["m5"] else None,
+                "latest_fifteen_minute_timestamp":ctx["m15"][-1].get("timestamp") if ctx and ctx["m15"] else None,
+                "research_price":ctx["research_quote"].get("price") if ctx else None,
+                "spread_pct":ctx["research_quote"].get("spread_pct") if ctx else None,
+                "spread_basis":ctx["research_quote"].get("spread_basis") if ctx else None,
+                "opening_gap_pct":ctx.get("gap_pct") if ctx else None,
+                "reason":None if ctx else reason},
+            "preliminary_watchlist":{
+                "status":"SELECTED" if selected else ("NOT_SELECTED" if ctx else "NOT_REACHED"),
+                "composite_score":preliminary_by_symbol.get(diagnostic_symbol,{}).get("composite_score"),
+                "sector":preliminary_by_symbol.get(diagnostic_symbol,{}).get("sector"),
+                "reason":None if selected else (reason or ("NOT_SELECTED_BY_PRELIMINARY_RANKING" if ctx else None))},
+            "volume_verification":{
+                "status":"VERIFIED" if volume_verified else ("FAILED" if checked else "NOT_REACHED"),
+                "checked":checked,
+                "unverified_timestamps":next((item.get("details", [{}])[0].get("unverified_timestamps")
+                    for item in failures_by_symbol.get(diagnostic_symbol,[])
+                    if item.get("stage")=="WATCHLIST_VOLUME_VERIFICATION" and item.get("details")),None),
+                "reason":None if volume_verified else (reason if checked else "NOT_SELECTED_FOR_WATCHLIST_VOLUME_CHECK")},
+            "rvol":{
+                "status":"PASSED" if rvol_passed else ("FAILED" if volume_verified else "NOT_REACHED"),
+                "value":ctx.get("tod_rvol") if ctx else None,
+                "reason":None if rvol_passed else reason},
+            "final_ranking":{
+                "status":"RANKED" if is_ranked else ("NOT_RANKED" if rvol_passed else "NOT_REACHED"),
+                "rank":next((i for i,row in enumerate(ranked,1) if row["symbol"]==diagnostic_symbol),None),
+                "composite_score":ranked_by_symbol.get(diagnostic_symbol,{}).get("composite_score")},
+            "final_outcome":{
+                "status":(outcome or {}).get("status","DIAGNOSTIC_ONLY"),
+                "reason":(outcome or {}).get("reason") or reason,
+                "score":(outcome or {}).get("score"),
+                "side":(outcome or {}).get("side"),
+                "trigger_bar_timestamp":(outcome or {}).get("trigger_bar_timestamp"),
+                "entry_blockers":(outcome or {}).get("execution_blockers") or []},
+        }
+        symbol_diagnostics[diagnostic_symbol]={
+            "symbol":diagnostic_symbol,"stages":stage_records,
+            "outcome":outcome or {"status":"DIAGNOSTIC_ONLY","reason":reason or "NO_FINAL_OUTCOME"},
+            "validation_failures":failures_by_symbol.get(diagnostic_symbol,[]),
+            "timings_seconds":symbol_scan_timings.get(diagnostic_symbol,{})}
+    volume_not_checked=max(0,len(candidates)-len(volume_checked_symbols))
     feed_sync_failures=validation_counts["feed_sync_failed"]
     feed_sync_checks=sum(1 for item in candidate_preparations.values()
                          if item[0].get("status") in {"READY","FEED_SYNC_FAILED"})
@@ -1175,6 +1262,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "market_regime":regime,
       "scan_performance":performance,
       "symbol_scan_timings":symbol_scan_timings,
+      "symbol_diagnostics":symbol_diagnostics,
       "scan_validation":{**scan_validation,
         "per_symbol_failures_are_isolated":True,
         "unavailable_symbols_block_scan":False},
@@ -1195,8 +1283,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "intraday_prefiltered":performance.get("daily_prefiltered_symbols",0),
         "candidate_pool":len(candidates),
         "preliminary_watchlist":len(preliminary_watchlist),
-        "watchlist_volume_checks":len(preliminary_watchlist),
-        "watchlist_volume_verified":len(volume_verified_candidates),
+        "preliminary_watchlist_symbols":[row["symbol"] for row in preliminary_watchlist],
+        "watchlist_volume_checks":len(volume_checked_symbols),
+        "watchlist_volume_not_checked":volume_not_checked,
+        "watchlist_volume_verified":len(volume_verified_symbols),
+        "watchlist_volume_failed":max(0,len(volume_checked_symbols)-len(volume_verified_symbols)),
+        "watchlist_rvol_passed":len(volume_verified_candidates),
+        "symbol_diagnostics_count":len(symbol_diagnostics),
         "ranked_candidates":len(ranked),"final_symbol_outcomes":len(results),
         "skipped_symbols":sum(1 for row in results if row.get("status")=="SKIPPED"),
         "research_only_quote_assumptions":sum(1 for ctx in inputs.values() if not ctx["research_quote"]["execution_quote_ready"]),
