@@ -512,10 +512,12 @@ def test_5m_rebuild_aggregates_only_new_bucket_after_initial_history(monkeypatch
     original = stream._aggregate_minute_rows
     processed = []
 
-    def capture(symbol_arg, minutes, rows, now_epoch):
+    def capture(symbol_arg, minutes, rows, now_epoch, *, volume_states=None):
         rows = list(rows)
         processed.extend(row["timestamp"] for row in rows)
-        return original(symbol_arg, minutes, rows, now_epoch)
+        return original(
+            symbol_arg, minutes, rows, now_epoch, volume_states=volume_states,
+        )
 
     monkeypatch.setattr(stream, "_aggregate_minute_rows", capture)
     stream._rebuild_5m_candles_unlocked(symbol)
@@ -1886,14 +1888,26 @@ def test_5m_then_15m_aggregate_exact_validated_1m_constituents(monkeypatch):
             }
             for offset in range(15)
         }
+        for bucket_offset in range(3):
+            bucket = base + bucket_offset * 300
+            stream._five_minute_volume_buckets[(symbol, bucket)] = {
+                "bucket_timestamp": bucket, "volume": 50,
+                "baseline_valid": True, "integrity_invalidated": False,
+                "reason": "VALIDATED_EXACT_5M_OPENING_DELTA",
+                "anchor_cumulative_volume": 1000 + bucket_offset * 50,
+                "last_cumulative_volume": 1050 + bucket_offset * 50,
+                "observation_count": 5,
+            }
 
     build_order = []
     original_5m = stream._aggregate_minute_rows
     original_15m = stream._aggregate_five_minute_rows
 
-    def build_5m(symbol_arg, minutes, rows, now_epoch):
+    def build_5m(symbol_arg, minutes, rows, now_epoch, *, volume_states=None):
         build_order.append(("5m", symbol_arg))
-        return original_5m(symbol_arg, minutes, rows, now_epoch)
+        return original_5m(
+            symbol_arg, minutes, rows, now_epoch, volume_states=volume_states,
+        )
 
     def build_15m(symbol_arg, rows, now_epoch):
         build_order.append(("15m", symbol_arg))
