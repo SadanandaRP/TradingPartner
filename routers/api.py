@@ -491,7 +491,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   scanner_reason = candle_construction_reason
  if not market_closed and status == "HEALTHY" and not candle_construction_ready:
   status = "DEGRADED"
-  reason = "FYERS transport is healthy, but Data Feed Quality is waiting for 15m candle construction to complete."
+  reason = "FYERS transport is healthy, but Data Feed Quality is waiting for usable 15m candles. " + candle_construction_reason
  rows = []
  for symbol, item in sorted(symbols.items()):
   frames = item.get("candles") or {}
