@@ -1,0 +1,76 @@
+from services.research_scanner_worker import _research_decisions
+
+
+def test_research_decisions_merge_stage_diagnostics_for_every_symbol():
+    result = {
+        "universe_requested": 3,
+        "signals": [
+            {"symbol": "AAA", "status": "SIGNAL", "score": 82},
+            {"symbol": "BBB", "status": "SKIPPED", "reason": "PRICE_FILTER"},
+        ],
+        "scan_coverage": {
+            "requested_symbols": ["AAA", "BBB", "CCC"],
+            "symbol_skip_reasons": {"CCC": "DAILY_HISTORY_UNAVAILABLE"},
+        },
+        "symbol_diagnostics": {
+            "AAA": {
+                "symbol": "AAA",
+                "stages": {
+                    "volume_verification": {"status": "VERIFIED"},
+                    "rvol": {"status": "PASSED", "value": 1.42},
+                },
+                "outcome": {"status": "SIGNAL", "score": 82},
+                "validation_failures": [],
+                "timings_seconds": {"watchlist_volume_verification": 0.012},
+            },
+            "BBB": {
+                "symbol": "BBB",
+                "stages": {
+                    "volume_verification": {"status": "NOT_REACHED"},
+                    "rvol": {"status": "NOT_REACHED", "value": None},
+                },
+                "outcome": {"status": "SKIPPED", "reason": "PRICE_FILTER"},
+                "validation_failures": [],
+                "timings_seconds": {},
+            },
+            "CCC": {
+                "symbol": "CCC",
+                "stages": {
+                    "daily_history": {"status": "FAILED", "candle_count": None},
+                    "volume_verification": {"status": "NOT_REACHED"},
+                },
+                "outcome": {"status": "SKIPPED", "reason": "DAILY_HISTORY_UNAVAILABLE"},
+                "validation_failures": [],
+                "timings_seconds": {},
+            },
+        },
+    }
+
+    decisions = _research_decisions(result)
+    by_symbol = {row["symbol"]: row for row in decisions}
+
+    assert set(by_symbol) == {"AAA", "BBB", "CCC"}
+    assert by_symbol["AAA"]["status"] == "SIGNAL"
+    assert by_symbol["AAA"]["score"] == 82
+    assert by_symbol["AAA"]["diagnostics"]["stages"]["rvol"]["value"] == 1.42
+    assert by_symbol["BBB"]["diagnostics"]["stages"]["volume_verification"]["status"] == "NOT_REACHED"
+    assert by_symbol["CCC"]["diagnostics"]["stages"]["daily_history"]["candle_count"] is None
+    assert by_symbol["CCC"]["reason"] == "DAILY_HISTORY_UNAVAILABLE"
+
+
+def test_research_decisions_do_not_fabricate_missing_stage_values():
+    result = {
+        "signals": [],
+        "scan_coverage": {"requested_symbols": ["AAA"]},
+        "symbol_diagnostics": {
+            "AAA": {
+                "symbol": "AAA",
+                "stages": {"intraday_history": {"status": "NOT_REACHED", "five_minute_candles": None}},
+                "outcome": {"status": "DIAGNOSTIC_ONLY"},
+            }
+        },
+    }
+
+    row = _research_decisions(result)[0]
+    assert row["diagnostics"]["stages"]["intraday_history"]["five_minute_candles"] is None
+    assert row["status"] == "DIAGNOSTIC_ONLY"
