@@ -62,6 +62,10 @@ _history_candles: dict[tuple[str, int], dict[int, dict]] = {}
 _last_day_volume: dict[str, int] = {}
 _last_volume_date: dict[str, str] = {}
 _last_volume_timestamp: dict[str, int] = {}
+# Independent cumulative-volume evidence for each live 5m bucket. 1m volume
+# attribution can be ambiguous across minute boundaries even when the complete
+# 5m bucket is provable from observations contained within that 5m interval.
+_five_minute_volume_buckets: dict[tuple[str, int], dict] = {}
 _last_trade_timestamp: dict[str, int] = {}
 _last_observation_timestamp: dict[str, int] = {}
 # Bounded, payload-free diagnostics for the tick -> candle pipeline.
@@ -772,7 +776,7 @@ def _epoch(value):
         return None
 
 
-def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) -> dict[int, dict]:
+def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float, *, volume_states=None) -> dict[int, dict]:
     """Build one timeframe exclusively from exact, ordered 1m source candles."""
     interval = minutes * 60
     grouped = {}
@@ -809,7 +813,7 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
             if row.get("source") == "FYERS_HISTORY_BOOTSTRAP_1M"
         ]
         all_socket_observed = len(socket_observed) == minutes
-        baseline_valid = bool(
+        minute_baseline_valid = bool(
             not is_index
             and all_socket_observed
             and len(ordered) == minutes
@@ -817,7 +821,28 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
                     and row.get("volume_integrity_invalidated") is not True
                     for row in ordered)
         )
-        invalidated = any(row.get("volume_integrity_invalidated") is True for row in ordered)
+        five_minute_volume_state = (
+            (volume_states or {}).get(bucket)
+            if minutes == 5 and volume_states is not None and not is_index
+            else None
+        )
+        if minutes == 5 and volume_states is not None and not is_index:
+            baseline_valid = bool(
+                five_minute_volume_state
+                and five_minute_volume_state.get("baseline_valid") is True
+                and five_minute_volume_state.get("integrity_invalidated") is not True
+            )
+            invalidated = bool(
+                five_minute_volume_state
+                and five_minute_volume_state.get("integrity_invalidated") is True
+            )
+            aggregate_volume = int(
+                (five_minute_volume_state or {}).get("volume") or 0
+            )
+        else:
+            baseline_valid = minute_baseline_valid
+            invalidated = any(row.get("volume_integrity_invalidated") is True for row in ordered)
+            aggregate_volume = None
         timestamp_sources = sorted({
             str(source)
             for row in ordered
@@ -856,14 +881,28 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float) ->
             "high": high,
             "low": low,
             "close": close,
-            "volume": sum(volumes),
+            "volume": aggregate_volume if aggregate_volume is not None else sum(volumes),
             "ticks": sum(int(row.get("ticks") or 0) for row in ordered),
             "complete": complete,
             "contiguous_from_previous": True,
             "volume_baseline_valid": baseline_valid,
             "volume_integrity_invalidated": invalidated,
+            "volume_baseline_reason": (
+                (five_minute_volume_state or {}).get("reason")
+                if minutes == 5 and volume_states is not None and not is_index
+                else "NOT_APPLICABLE_INDEX" if is_index
+                else "VALIDATED" if baseline_valid
+                else "ONE_OR_MORE_1M_CONSTITUENTS_UNVERIFIED"
+            ),
+            "volume_observation_diagnostic": (
+                dict(five_minute_volume_state or {})
+                if minutes == 5 and volume_states is not None and not is_index else {}
+            ),
             "volume_source": (
                 "NOT_APPLICABLE_INDEX_NO_VOLUME" if is_index
+                else "FYERS_CUMULATIVE_5M_VOLUME_VERIFIED" if minutes == 5 and volume_states is not None and baseline_valid
+                else "FYERS_CUMULATIVE_5M_VOLUME_INVALIDATED" if minutes == 5 and volume_states is not None and invalidated
+                else "FYERS_CUMULATIVE_5M_VOLUME_PARTIAL" if minutes == 5 and volume_states is not None
                 else "DERIVED_FROM_VALIDATED_1M" if baseline_valid
                 else "DERIVED_FROM_1M_BASELINE_UNVERIFIED"
             ),
@@ -1191,6 +1230,11 @@ def _rebuild_5m_candles_unlocked(symbol: str) -> None:
                 dict(row) for row in _candles.get((symbol, 1), {}).values()
                 if row.get("source") == "FYERS_SOCKET_1M"
             ]
+            volume_states = {
+                int(bucket): dict(state)
+                for (state_symbol, bucket), state in _five_minute_volume_buckets.items()
+                if state_symbol == symbol
+            }
             existing = dict(_candles.get((symbol, 5), {}))
         if not source_rows:
             return
@@ -1217,7 +1261,9 @@ def _rebuild_5m_candles_unlocked(symbol: str) -> None:
             row for row in source_rows
             if int(row["timestamp"]) - (int(row["timestamp"]) % interval) in candidate_buckets
         ]
-        rows = _aggregate_minute_rows(symbol, 5, candidate_rows, now)
+        rows = _aggregate_minute_rows(
+            symbol, 5, candidate_rows, now, volume_states=volume_states,
+        )
         _store_derived_rows(symbol, 5, rows, replace_buckets=candidate_buckets)
 
 
@@ -1364,6 +1410,122 @@ def _socket_volume_observation_state(
     )
 
 
+
+def _socket_five_minute_volume_observation_state(
+    previous_state, previous_total, previous_stamp, previous_date,
+    volume_total, stamp, session_date, last_qty, volume_reset,
+    duplicate_trade_observation,
+):
+    """Track exact 5m volume independently of 1m boundary attribution.
+
+    A cumulative delta spanning a 1m boundary is still attributable to the
+    5m candle when both observations are inside that same 5m bucket. The first
+    delta entering a new 5m bucket must exactly match last_traded_qty; otherwise
+    trades on opposite sides of the 5m boundary cannot be separated safely.
+    """
+    bucket = int(stamp) - (int(stamp) % 300)
+    delta = (
+        int(volume_total) - int(previous_total)
+        if previous_total is not None and previous_date == session_date
+        and not volume_reset else None
+    )
+    previous_bucket = (
+        int(previous_stamp) - (int(previous_stamp) % 300)
+        if previous_stamp is not None and previous_date == session_date
+        else None
+    )
+    state = dict(previous_state or {})
+    same_bucket_state = state.get("bucket_timestamp") == bucket
+
+    if not same_bucket_state:
+        if volume_reset:
+            valid, invalidated, reason = False, True, "CUMULATIVE_VOLUME_RESET"
+        elif previous_total is None or previous_stamp is None or previous_date != session_date:
+            valid, invalidated, reason = False, False, "NO_PRIOR_CUMULATIVE_ANCHOR"
+        elif previous_bucket == bucket:
+            valid, invalidated, reason = False, False, "FIVE_MINUTE_ANCHOR_WITHIN_BUCKET"
+        elif previous_bucket != bucket - 300:
+            valid, invalidated, reason = False, False, "FIVE_MINUTE_PREVIOUS_BUCKET_GAP"
+        elif int(last_qty or 0) <= 0:
+            valid, invalidated, reason = False, False, "LAST_TRADE_QTY_UNAVAILABLE_AT_5M_OPEN"
+        elif delta is None:
+            valid, invalidated, reason = False, False, "NO_PRIOR_CUMULATIVE_ANCHOR"
+        elif delta < int(last_qty):
+            valid, invalidated, reason = False, True, "CUMULATIVE_DELTA_BELOW_LAST_TRADE_QTY"
+        elif delta > int(last_qty):
+            valid, invalidated, reason = False, False, "FIVE_MINUTE_CROSS_BUCKET_DELTA_AMBIGUOUS"
+        else:
+            valid, invalidated, reason = True, False, "VALIDATED_EXACT_5M_OPENING_DELTA"
+        return {
+            "bucket_timestamp": bucket,
+            "volume": max(0, int(delta or 0)),
+            "baseline_valid": valid,
+            "integrity_invalidated": invalidated,
+            "reason": reason,
+            "anchor_cumulative_volume": previous_total,
+            "opening_cumulative_volume": int(volume_total),
+            "opening_delta": delta,
+            "opening_last_trade_quantity": int(last_qty or 0),
+            "first_trade_timestamp": int(stamp),
+            "last_trade_timestamp": int(stamp),
+            "last_cumulative_volume": int(volume_total),
+            "last_cumulative_delta": delta,
+            "last_trade_quantity": int(last_qty or 0),
+            "last_observation_duplicate": bool(duplicate_trade_observation),
+            "observation_count": 1,
+            "duplicate_observation_count": int(bool(duplicate_trade_observation)),
+        }
+
+    # Existing bucket: every positive cumulative delta is wholly inside this
+    # 5m interval, even if it spans one or more 1m boundaries.
+    if volume_reset:
+        state["baseline_valid"] = False
+        state["integrity_invalidated"] = True
+        state["reason"] = "CUMULATIVE_VOLUME_RESET"
+    elif duplicate_trade_observation:
+        state["duplicate_observation_count"] = int(
+            state.get("duplicate_observation_count") or 0
+        ) + 1
+    elif delta is None:
+        state["baseline_valid"] = False
+        state["reason"] = state.get("reason") or "NO_PRIOR_CUMULATIVE_ANCHOR"
+    elif delta < 0:
+        state["baseline_valid"] = False
+        state["integrity_invalidated"] = True
+        state["reason"] = "CUMULATIVE_VOLUME_RESET"
+    elif delta == 0:
+        if int(stamp) != int(previous_stamp):
+            state["baseline_valid"] = False
+            state["integrity_invalidated"] = True
+            state["reason"] = "ZERO_CUMULATIVE_DELTA_WITH_ADVANCED_TRADE_TIMESTAMP"
+    else:
+        if int(last_qty or 0) > 0 and delta < int(last_qty):
+            state["baseline_valid"] = False
+            state["integrity_invalidated"] = True
+            state["reason"] = "CUMULATIVE_DELTA_BELOW_LAST_TRADE_QTY"
+        else:
+            state["volume"] = int(state.get("volume") or 0) + int(delta)
+
+    state["last_trade_timestamp"] = int(stamp)
+    state["last_cumulative_volume"] = int(volume_total)
+    state["last_cumulative_delta"] = delta
+    state["last_trade_quantity"] = int(last_qty or 0)
+    state["last_observation_duplicate"] = bool(duplicate_trade_observation)
+    state["observation_count"] = int(state.get("observation_count") or 0) + 1
+    return state
+
+
+def _invalidate_active_five_minute_volume_buckets(reason, *, now_epoch=None):
+    """Fail closed for any in-progress 5m volume bucket across a feed gap."""
+    now = time.time() if now_epoch is None else float(now_epoch)
+    with _LOCK:
+        for (_symbol, bucket), state in _five_minute_volume_buckets.items():
+            if int(bucket) + 300 > now:
+                state["baseline_valid"] = False
+                state["integrity_invalidated"] = True
+                state["reason"] = str(reason)
+
+
 def _update_candles_locked(
     symbol: str, price: float, volume_total: int, stamp: int,
     last_qty: int = 0, *, timestamp_source: str = "EXCHANGE_LAST_TRADE_TIME",
@@ -1411,6 +1573,20 @@ def _update_candles_locked(
             verified_trade_delta, duplicate_trade_observation,
             same_interval_volume_verified,
         ) = volume_state
+        previous_date = current_anchor[2]
+        if not index_without_volume:
+            bucket = int(stamp) - (int(stamp) % 300)
+            state_key = (symbol, bucket)
+            _five_minute_volume_buckets[state_key] = _socket_five_minute_volume_observation_state(
+                _five_minute_volume_buckets.get(state_key), previous_total,
+                previous_stamp, previous_date, volume_total, stamp, session_date,
+                last_qty, volume_reset, duplicate_trade_observation,
+            )
+            symbol_buckets = sorted(
+                key[1] for key in _five_minute_volume_buckets if key[0] == symbol
+            )
+            for old_bucket in symbol_buckets[:-1000]:
+                _five_minute_volume_buckets.pop((symbol, old_bucket), None)
         interval = 60
         start = stamp - (stamp % interval)
         key = (symbol, 1)
@@ -2082,6 +2258,8 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
                 "volume_baseline_valid": row.get("volume_baseline_valid") is True,
                 "volume_integrity_invalidated": row.get("volume_integrity_invalidated") is True,
                 "volume_source": row.get("volume_source"),
+                "volume_baseline_reason": row.get("volume_baseline_reason"),
+                "volume_observation": dict(row.get("volume_observation_diagnostic") or {}),
                 "constituent_count": row.get("constituent_count"),
                 "expected_constituent_count": row.get("expected_constituent_count"),
                 "constituents": [
@@ -2675,6 +2853,11 @@ def _recover_history_after_connect_locked():
     with _LOCK:
         if not _state.get("connected") or _recovery_cancel.is_set():
             return
+        for (_symbol, bucket), volume_state in _five_minute_volume_buckets.items():
+            if int(bucket) + 300 > now_epoch:
+                volume_state["baseline_valid"] = False
+                volume_state["integrity_invalidated"] = True
+                volume_state["reason"] = "FEED_RECOVERY_GAP"
         for symbol, quote in _quotes.items():
             received = quote.get("received_at", 0)
             traded_at = quote.get("last_trade_timestamp")
