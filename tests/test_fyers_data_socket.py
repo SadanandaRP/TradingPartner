@@ -175,6 +175,35 @@ def test_five_minute_volume_rejects_ambiguous_opening_delta_and_quantity_mismatc
 
 
 
+def test_session_cumulative_volume_integrity_rejects_delta_below_last_trade_quantity():
+    symbol = "NSE:RELIANCE-EQ"
+    session = "2026-12-04"
+    bucket = int(datetime(2026, 12, 4, 9, 20, tzinfo=IST).timestamp())
+    with stream._LOCK:
+        stream._last_day_volume[symbol] = 1000
+        stream._last_volume_date[symbol] = session
+        stream._last_volume_timestamp[symbol] = bucket - 5
+        stream._session_volume_counter_integrity[symbol] = {
+            "session_date": session, "valid": True, "reason": None,
+        }
+
+    # A nonduplicate delta smaller than the provider's last trade quantity
+    # poisons cumulative-session RVOL, not just the 5m bucket attribution.
+    stream._update_candles_locked(symbol, 100.0, 1005, bucket + 5, 10)
+    integrity = stream._session_volume_counter_integrity[symbol]
+    assert integrity["valid"] is False
+    assert integrity["reason"] == "SESSION_VOLUME_DELTA_BELOW_LAST_TRADE_QTY"
+
+    # Subsequent apparently clean observations cannot repair a poisoned
+    # session counter. The next session is the only reset boundary.
+    stream._update_candles_locked(symbol, 100.1, 1015, bucket + 10, 10)
+    assert stream._session_volume_counter_integrity[symbol]["valid"] is False
+    next_session_stamp = int(datetime(2026, 12, 7, 9, 15, 5, tzinfo=IST).timestamp())
+    stream._update_candles_locked(symbol, 100.2, 50, next_session_stamp, 50)
+    assert stream._session_volume_counter_integrity[symbol]["valid"] is True
+    assert stream._session_volume_counter_integrity[symbol]["session_date"] == "2026-12-07"
+
+
 def test_intraday_cumulative_volume_reset_blocks_session_rvol_until_next_session():
     symbol = "NSE:RELIANCE-EQ"
     session = "2026-12-04"
@@ -2537,10 +2566,11 @@ def test_strategy_candle_bundle_uses_latest_verified_5m_volume_and_keeps_session
         "bucket_timestamp": latest_stamp,
         "anchor_cumulative_volume": 123000,
         "last_cumulative_volume": 123456,
+        "last_trade_timestamp": latest_stamp + 290,
         "volume": 456,
-        "baseline_valid": True,
+        "baseline_valid": False,
         "integrity_invalidated": False,
-        "reason": "VALIDATED_EXACT_5M_OPENING_DELTA",
+        "reason": "FIVE_MINUTE_CROSS_BUCKET_DELTA_AMBIGUOUS",
         "session_cumulative_volume_valid": True,
         "observation_count": 9,
     }
@@ -2579,14 +2609,22 @@ def test_strategy_candle_bundle_uses_latest_verified_5m_volume_and_keeps_session
             connected=True, recovery_required=False,
             reconnect_gap_detected=False, feed_generation=8,
         )
+        stream._session_volume_counter_integrity[symbol] = {
+            "session_date": "2026-12-10", "valid": True, "reason": None,
+            "last_observed_at": now.timestamp(),
+        }
+        stream._quotes[symbol] = {
+            "received_at": now.timestamp(), "volume": 123456,
+        }
     try:
         result = stream.strategy_candle_bundle(
             symbol, [dict(prior), dict(latest)], now=now,
         )
         assert result["synchronized"] is True
-        assert result["current_5m_volume_verified"] is True
-        assert result["current_5m_volume_unverified_timestamps"] == []
+        assert result["current_5m_volume_verified"] is False
+        assert result["current_5m_volume_unverified_timestamps"] == [latest_stamp]
         assert result["current_5m_volume_timestamp"] == latest_stamp
+        assert result["current_session_cumulative_volume_valid"] is True
         assert result["current_session_cumulative_volume"] == 123456
         assert result["current_session_cumulative_volume_timestamp"] == latest_stamp
         assert len(result["current_5m_volume_diagnostics"]) == 1
