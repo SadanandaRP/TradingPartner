@@ -445,6 +445,60 @@ def test_derived_candles_require_exact_socket_observed_minute_constituents():
     assert next(iter(gap_15m.values()))["complete"] is False
 
 
+def test_15m_readiness_requires_usable_socket_derived_candle_for_each_required_symbol():
+    now = 1_800_000_000.0
+    symbols = (
+        "NSE:AAA-EQ",
+        "NSE:BBB-EQ",
+        "NSE:INDIAVIX-INDEX",
+    )
+    def row(*, observed=True, complete=True, constituents=3):
+        return {
+            "timestamp": int(now) - 1800,
+            "complete": complete,
+            "source": "LOCAL_5M_AGGREGATION",
+            "source_timeframe": "5m",
+            "constituent_count": constituents,
+            "expected_constituent_count": 3,
+            "all_constituents_socket_observed": observed,
+            # Volume baseline is intentionally not part of this global gate.
+            "volume_baseline_valid": False,
+        }
+
+    with stream._LOCK:
+        previous = {
+            (symbol, 15): stream._candles.get((symbol, 15))
+            for symbol in symbols
+        }
+        stream._candles[(symbols[0], 15)] = {int(now) - 1800: row()}
+        stream._candles[(symbols[1], 15)] = {int(now) - 1800: row(observed=False)}
+        stream._candles[(symbols[2], 15)] = {int(now) - 1800: row(complete=False)}
+
+    try:
+        assert stream._symbols_missing_usable_15m_candles(
+            symbols, now_epoch=now,
+        ) == [symbols[1]]
+        with stream._LOCK:
+            stream._candles[(symbols[1], 15)] = {
+                int(now) - 1800: row(constituents=2),
+            }
+        assert stream._symbols_missing_usable_15m_candles(
+            symbols, now_epoch=now,
+        ) == [symbols[1]]
+        with stream._LOCK:
+            stream._candles[(symbols[1], 15)] = {int(now) - 1800: row()}
+        assert stream._symbols_missing_usable_15m_candles(
+            symbols, now_epoch=now,
+        ) == []
+    finally:
+        with stream._LOCK:
+            for key, value in previous.items():
+                if value is None:
+                    stream._candles.pop(key, None)
+                else:
+                    stream._candles[key] = value
+
+
 def test_one_minute_and_derived_candles_report_mixed_timestamp_sources(monkeypatch):
     symbol = "NSE:NIFTY50-INDEX"
     start = int(datetime(2026, 12, 11, 9, 15, 10, tzinfo=IST).timestamp())
