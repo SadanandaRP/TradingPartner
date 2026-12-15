@@ -49,6 +49,14 @@ def _socket_state(**overrides):
         "local_1m_candle_symbols": 1,
         "local_5m_candle_symbols": 1,
         "local_15m_candle_symbols": 1,
+        "candle_build_progress": {
+            "stage": "INITIAL_PASS_COMPLETE",
+            "initial_pass_complete": True,
+            "initial_pass_completed_at": 999.0,
+            "symbols_total": 2,
+            "timeframe_symbols_checked": {"1m": 2, "5m": 2, "15m": 2},
+            "validation": {"status": "COMPLETE", "completed_at": 999.0},
+        },
     }
     state.update(overrides)
     return state
@@ -137,6 +145,56 @@ def test_data_feed_quality_marks_healthy_only_when_transport_and_coverage_are_he
     assert result["scanner_missing_5m_symbols"] == []
     assert result["scanner_missing_15m_symbols"] == []
     assert result["quote_coverage_pct"] == 100.0
+
+
+def test_data_feed_quality_waits_for_initial_15m_construction_before_becoming_valid():
+    state = _socket_state()
+    for row in state["symbol_health"].values():
+        row["quote_fresh"] = True
+        row["quote_age_seconds"] = 1.0
+        row["last_trade_fresh"] = True
+        row["last_trade_age_seconds"] = 1.0
+        row["candles"] = {
+            "1m": {"candles": 12, "completed_candles": 10, "latest_completed_age_seconds": 4, "latest_volume_baseline_valid": True},
+            "5m": {"candles": 8, "completed_candles": 7, "latest_completed_age_seconds": 20, "latest_volume_baseline_valid": True, "all_constituents_socket_observed": True},
+            "15m": {"candles": 3, "completed_candles": 2, "latest_completed_age_seconds": 80, "latest_volume_baseline_valid": True, "all_constituents_socket_observed": True},
+        }
+    state["candle_build_progress"] = {
+        "stage": "BUILDING_15M",
+        "initial_pass_complete": False,
+        "initial_pass_completed_at": None,
+        "symbols_total": 2,
+        "timeframe_symbols_checked": {"1m": 2, "5m": 2, "15m": 1},
+        "validation": {"status": "PENDING"},
+    }
+
+    waiting = api._build_data_feed_quality(
+        state, now_epoch=1000,
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
+    )
+
+    assert waiting["live_feed_status"] == "HEALTHY"
+    assert waiting["status"] == "DEGRADED"
+    assert waiting["scanner_feed_status"] == "DEGRADED"
+    assert waiting["candle_construction_gate"]["status"] == "WAITING_FOR_15M_CONSTRUCTION"
+    assert waiting["candle_construction_gate"]["symbols_checked_15m"] == 1
+    assert "15m candle construction" in waiting["reason"]
+
+    state["candle_build_progress"].update({
+        "stage": "INITIAL_PASS_COMPLETE",
+        "initial_pass_complete": True,
+        "initial_pass_completed_at": 1001.0,
+        "timeframe_symbols_checked": {"1m": 2, "5m": 2, "15m": 2},
+        "validation": {"status": "COMPLETE", "completed_at": 1001.0},
+    })
+    ready = api._build_data_feed_quality(
+        state, now_epoch=1002,
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
+    )
+    assert ready["status"] == "HEALTHY"
+    assert ready["live_feed_status"] == "HEALTHY"
+    assert ready["scanner_feed_status"] == "VALID"
+    assert ready["candle_construction_gate"]["status"] == "VALID"
 
 
 def test_data_feed_quality_distinguishes_disconnected_and_recovery_states():
