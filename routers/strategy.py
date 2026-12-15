@@ -54,7 +54,7 @@ def _scanner_history_wait_seconds(deadline):
 SCANNER_SYMBOL_WORKERS = 6
 
 def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
-                               include_volume_diagnostics=False):
+                               include_volume_diagnostics=True):
     """Prepare immutable per-symbol candle features without mutating scan state."""
     try:
         validation = validate_candles(m5)
