@@ -696,7 +696,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 started_count=intraday_progress["started"]
             history_wait=_scanner_history_wait_seconds(intraday_history_deadline)
             progress("CANDIDATE_RANKING",
-                f"Fetching completed 5m history {started_count}/{len(daily_items)} · {symbol}; bounded FYERS REST slot wait.")
+                f"Preparing {symbol} 5m history: prior sessions from REST, current session from the local WebSocket candle cache.")
             if history_wait<=0:
                 with intraday_progress_lock:
                     intraday_progress["completed"]+=1
