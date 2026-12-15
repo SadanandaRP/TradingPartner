@@ -1594,8 +1594,27 @@ def _update_candles_locked(
             if volume_reset:
                 counter_integrity = {
                     "session_date": session_date, "valid": False,
-                    "reason": "CUMULATIVE_VOLUME_RESET",
+                    "reason": "SESSION_VOLUME_COUNTER_RESET",
                 }
+            elif (
+                not duplicate_trade_observation
+                and cumulative_delta is not None
+                and int(last_qty or 0) > 0
+                and int(cumulative_delta) >= 0
+                and int(cumulative_delta) < int(last_qty)
+                and counter_integrity.get("valid") is True
+            ):
+                counter_integrity = {
+                    "session_date": session_date, "valid": False,
+                    "reason": "SESSION_VOLUME_DELTA_BELOW_LAST_TRADE_QTY",
+                }
+            counter_integrity.update({
+                "last_cumulative_volume": int(volume_total),
+                "last_observation_timestamp": int(stamp),
+                "last_trade_quantity": int(last_qty or 0),
+                "last_observation_duplicate": bool(duplicate_trade_observation),
+                "last_observed_at": time.time(),
+            })
             _session_volume_counter_integrity[symbol] = counter_integrity
             bucket = int(stamp) - (int(stamp) % 300)
             state_key = (symbol, bucket)
@@ -2269,30 +2288,88 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
             cumulative_session_volume = int(cumulative_session_volume)
         except (TypeError, ValueError, OverflowError):
             cumulative_session_volume = None
-        latest_volume_verified = bool(
+        latest_bucket_matches = bool(
             latest_5m
-            and latest_5m.get("volume_baseline_valid") is True
-            and latest_5m.get("volume_integrity_invalidated") is not True
             and int(latest_volume_evidence.get("bucket_timestamp") or 0)
                 == int(latest_5m.get("timestamp") or 0)
-            and latest_volume_evidence.get("session_cumulative_volume_valid") is True
+        )
+        latest_bucket_volume_verified = bool(
+            latest_bucket_matches
+            and latest_5m.get("volume_baseline_valid") is True
+            and latest_5m.get("volume_integrity_invalidated") is not True
+        )
+        with _LOCK:
+            session_counter_integrity = dict(
+                _session_volume_counter_integrity.get(symbol) or {}
+            )
+            latest_quote = dict(_quotes.get(symbol) or {})
+        quote_received_at = latest_quote.get("received_at")
+        try:
+            quote_age_seconds = max(
+                0.0, observed_at.timestamp() - float(quote_received_at)
+            )
+        except (TypeError, ValueError, OverflowError):
+            quote_age_seconds = None
+        observation_stamp = latest_volume_evidence.get("last_trade_timestamp")
+        try:
+            observation_stamp = int(observation_stamp)
+        except (TypeError, ValueError, OverflowError):
+            observation_stamp = None
+        bucket_stamp = int(latest_5m.get("timestamp") or 0) if latest_5m else 0
+        observation_in_bucket = bool(
+            observation_stamp is not None
+            and bucket_stamp <= observation_stamp < bucket_stamp + 300
+        )
+        session_counter_valid = bool(
+            session_counter_integrity.get("session_date") == session_date.isoformat()
+            and session_counter_integrity.get("valid") is True
+        )
+        session_volume_valid = bool(
+            not is_index
+            and latest_bucket_matches
+            and observation_in_bucket
+            and session_counter_valid
             and cumulative_session_volume is not None
             and cumulative_session_volume > 0
+            and quote_age_seconds is not None
+            and quote_age_seconds <= 15.0
+            and latest_quote.get("volume") is not None
+            and int(latest_quote.get("volume") or 0) >= cumulative_session_volume
         )
-        result["current_5m_volume_verified"] = bool(is_index or latest_volume_verified)
-        result["current_5m_volume_timestamp"] = (
-            int(latest_5m["timestamp"]) if latest_5m else None
+        result["current_5m_volume_verified"] = bool(
+            is_index or latest_bucket_volume_verified
         )
+        result["current_5m_volume_timestamp"] = bucket_stamp or None
         result["current_5m_volume_unverified_timestamps"] = (
-            [] if is_index or latest_volume_verified
-            else [int(latest_5m["timestamp"])] if latest_5m else []
+            [] if is_index or latest_bucket_volume_verified
+            else [bucket_stamp] if bucket_stamp else []
+        )
+        result["current_session_cumulative_volume_valid"] = bool(
+            is_index or session_volume_valid
+        )
+        result["current_session_cumulative_volume_reason"] = (
+            None if is_index or session_volume_valid
+            else session_counter_integrity.get("reason")
+            or ("SESSION_VOLUME_STALE" if quote_age_seconds is None or quote_age_seconds > 15.0
+                else "SESSION_VOLUME_OBSERVATION_NOT_IN_LATEST_COMPLETED_5M_BUCKET"
+                if not observation_in_bucket
+                else "SESSION_VOLUME_UNAVAILABLE")
         )
         result["current_session_cumulative_volume"] = (
-            cumulative_session_volume if not is_index and latest_volume_verified else None
+            cumulative_session_volume if session_volume_valid else None
         )
         result["current_session_cumulative_volume_timestamp"] = (
-            int(latest_5m["timestamp"])
-            if not is_index and latest_volume_verified and latest_5m else None
+            bucket_stamp if session_volume_valid else None
+        )
+        result["current_session_cumulative_volume_observation_timestamp"] = (
+            observation_stamp if session_volume_valid else None
+        )
+        result["current_session_cumulative_volume_observed_at"] = (
+            session_counter_integrity.get("last_observed_at")
+            if session_volume_valid else None
+        )
+        result["current_session_cumulative_volume_quote_age_seconds"] = (
+            round(quote_age_seconds, 3) if quote_age_seconds is not None else None
         )
         # Candidate eligibility depends on the latest completed 5m volume.
         # Earlier 1m attribution can be ambiguous at minute boundaries while
@@ -2308,6 +2385,11 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
                 "volume_source": row.get("volume_source"),
                 "volume_baseline_reason": row.get("volume_baseline_reason"),
                 "volume_observation": dict(row.get("volume_observation_diagnostic") or {}),
+                "session_cumulative_volume_valid": session_volume_valid,
+                "session_cumulative_volume_reason": result["current_session_cumulative_volume_reason"],
+                "session_cumulative_volume": cumulative_session_volume,
+                "session_cumulative_volume_observation_timestamp": observation_stamp,
+                "session_cumulative_volume_quote_age_seconds": result["current_session_cumulative_volume_quote_age_seconds"],
                 "constituent_count": row.get("constituent_count"),
                 "expected_constituent_count": row.get("expected_constituent_count"),
                 "constituents": [
