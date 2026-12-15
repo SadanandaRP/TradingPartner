@@ -30,6 +30,8 @@ _state = {
     "last_scan_cycle_id": None,
     "last_scan_duration_seconds": None,
     "last_symbol_scan_timings": {},
+    "last_scan_performance": {},
+    "last_scan_diagnostics": {},
     "last_scan_signal_count": 0,
     "last_slot_opportunity_metrics": {"signal_opportunities": 0, "paper_entries_opened": 0, "signal_bucket": "ZERO", "entry_bucket": "ZERO", "interpretation": "STRATEGY_SIGNALS_BEFORE_FINAL_ENTRY_GATES"},
     "last_watchlist_only_count": 0,
@@ -103,28 +105,35 @@ def _save_budget(day, count, last_epoch, quota_paused=False):
 
 
 def _research_decisions(result):
-    """Keep every symbol outcome visible; surface missing rows as explicit diagnostics."""
+    """Merge final decisions with complete per-symbol stage diagnostics."""
     rows = result.get("signals") or []
-    decisions = [dict(row) for row in rows if isinstance(row, dict)]
-    if decisions:
-        return decisions
+    decisions_by_symbol = {
+        str(row.get("symbol")): dict(row)
+        for row in rows if isinstance(row, dict) and row.get("symbol")
+    }
+    diagnostics = result.get("symbol_diagnostics") or {}
+    for symbol, diagnostic in diagnostics.items():
+        if not isinstance(diagnostic, dict):
+            continue
+        existing = decisions_by_symbol.get(str(symbol), {})
+        outcome = diagnostic.get("outcome") or {}
+        merged = {**outcome, **existing}
+        merged["symbol"] = str(symbol)
+        merged["diagnostics"] = diagnostic
+        decisions_by_symbol[str(symbol)] = merged
     coverage = result.get("scan_coverage") or {}
-    skipped = coverage.get("symbol_skip_reasons") or {}
-    requested = int(result.get("universe_requested") or coverage.get("requested") or 0)
-    if requested <= 0:
-        return []
-    try:
-            symbols = list(coverage.get("requested_symbols") or skipped.keys()
-                       or list(WATCHLIST.keys())[:requested])
-    except Exception:
-        symbols = list(skipped.keys())
-    # Never display an empty result as a successful zero-signal scan. These
-    # rows are diagnostics only; they are not setup evaluations or trade signals.
-    return [{"symbol": symbol, "status": "SKIPPED" if symbol in skipped else "DIAGNOSTIC_ONLY",
-             "reason": skipped.get(symbol, "NO_PER_SYMBOL_OUTCOME_RETURNED_BY_SCAN"),
-             "source": "SCANNER_COVERAGE_DIAGNOSTIC",
-             "entry_authorized": False, "live_orders_enabled": False}
-            for symbol in symbols]
+    requested_symbols = list(coverage.get("requested_symbols") or [])
+    for symbol in requested_symbols:
+        if str(symbol) not in decisions_by_symbol:
+            reason = (coverage.get("symbol_skip_reasons") or {}).get(symbol)
+            decisions_by_symbol[str(symbol)] = {
+                "symbol": str(symbol), "status": "DIAGNOSTIC_ONLY",
+                "reason": reason or "NO_PER_SYMBOL_OUTCOME_RETURNED_BY_SCAN",
+                "source": "SCANNER_COVERAGE_DIAGNOSTIC",
+                "diagnostics": diagnostics.get(symbol),
+                "entry_authorized": False, "live_orders_enabled": False,
+            }
+    return list(decisions_by_symbol.values())
 
 
 def acquire_scan_slot() -> bool:
@@ -280,7 +289,8 @@ def _run_scan():
             "scan_completed_at": datetime.now(timezone.utc).isoformat(),
             "scanner_decision_count": len(all_decisions),
             "scanner_outcomes": [{"symbol": row.get("symbol"), "status": row.get("status"),
-                "reason": row.get("reason"), "trigger_bar_timestamp": row.get("trigger_bar_timestamp")}
+                "reason": row.get("reason"), "trigger_bar_timestamp": row.get("trigger_bar_timestamp"),
+                "diagnostics": row.get("diagnostics")}
                 for row in all_decisions],
             "market_data_audit": feed_audit,
             "scan_cadence_audit": cadence_audit,
@@ -321,6 +331,8 @@ def _run_scan():
         last_market_data_audit=feed_audit,
         last_scan_validation=result.get("scan_validation") or {"status": "NOT_AVAILABLE", "checks_performed": 0},
         last_scan_coverage=scan_coverage,
+        last_scan_performance=result.get("scan_performance") or {},
+        last_scan_diagnostics=result.get("symbol_diagnostics") or {},
         last_scan_cadence_audit=cadence_audit,
         last_fyers_rest_budget=rest_budget,
         last_missed_scan_cycles=cadence_audit.get("missed_cycles", 0),
