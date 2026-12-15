@@ -889,7 +889,7 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float, *,
             "volume_baseline_valid": baseline_valid,
             "volume_integrity_invalidated": invalidated,
             "volume_baseline_reason": (
-                (five_minute_volume_state or {}).get("reason")
+                (five_minute_volume_state or {}).get("reason") or "FIVE_MINUTE_VOLUME_EVIDENCE_MISSING"
                 if minutes == 5 and volume_states is not None and not is_index
                 else "NOT_APPLICABLE_INDEX" if is_index
                 else "VALIDATED" if baseline_valid
