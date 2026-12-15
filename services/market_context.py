@@ -70,8 +70,16 @@ def _session_volume_prefixes(rows):
         return (), ()
 
 
-def time_of_day_relative_volume_diagnostic(candles, *, lookback=20):
-    """Return strict same-time RVOL and explain incomplete session prefixes."""
+def time_of_day_relative_volume_diagnostic(
+    candles, *, lookback=20, current_cumulative_volume=None, current_timestamp=None,
+):
+    """Return strict same-time RVOL using a verified live cumulative-volume anchor.
+
+    When supplied, current_cumulative_volume is the FYERS cumulative session
+    volume captured at the end of the latest verified 5m bucket. Historical
+    reference sessions still require a complete 09:15 prefix; the current
+    session no longer depends on reconstructing every earlier live 5m volume.
+    """
     diagnostics = {
         "status": "UNAVAILABLE", "reason": None, "current_session": {},
         "reference_sessions_required": int(lookback), "reference_sessions_valid": 0,
@@ -90,7 +98,17 @@ def time_of_day_relative_volume_diagnostic(candles, *, lookback=20):
         if len(stamps) != len(set(stamps)):
             diagnostics["reason"] = "DUPLICATE_CANDLE_TIMESTAMPS"
             return {"value": None, "diagnostics": diagnostics}
-        current_local = epoch_datetime(stamps[-1]).astimezone(IST)
+        if current_cumulative_volume is None and current_timestamp is None:
+            current_stamp = stamps[-1]
+        elif current_cumulative_volume is None or current_timestamp is None:
+            diagnostics["reason"] = "CURRENT_CUMULATIVE_VOLUME_AND_TIMESTAMP_REQUIRED_TOGETHER"
+            return {"value": None, "diagnostics": diagnostics}
+        else:
+            current_stamp = normalize_epoch_seconds(current_timestamp)
+            if current_stamp not in stamps:
+                diagnostics["reason"] = "CURRENT_5M_TIMESTAMP_MISSING_FROM_CANDLE_SNAPSHOT"
+                return {"value": None, "diagnostics": diagnostics}
+        current_local = epoch_datetime(current_stamp).astimezone(IST)
         current_clock = current_local.time().replace(tzinfo=None)
         current_minutes = current_clock.hour * 60 + current_clock.minute
         start_minutes = 9 * 60 + 15
@@ -146,11 +164,26 @@ def time_of_day_relative_volume_diagnostic(candles, *, lookback=20):
 
 
         current_day = current_local.date()
-        current_volume, current_detail = inspect_prefix(current_day, grouped.get(current_day, ()))
-        diagnostics["current_session"] = current_detail
-        if current_volume is None:
-            diagnostics["reason"] = "CURRENT_SESSION_" + str(current_detail.get("reason"))
-            return {"value": None, "diagnostics": diagnostics}
+        if current_cumulative_volume is None:
+            current_volume, current_detail = inspect_prefix(
+                current_day, grouped.get(current_day, ())
+            )
+            diagnostics["current_session"] = current_detail
+            if current_volume is None:
+                diagnostics["reason"] = "CURRENT_SESSION_" + str(current_detail.get("reason"))
+                return {"value": None, "diagnostics": diagnostics}
+        else:
+            current_volume = Decimal(str(current_cumulative_volume))
+            if not current_volume.is_finite() or current_volume <= 0:
+                diagnostics["reason"] = "INVALID_SOCKET_CUMULATIVE_SESSION_VOLUME"
+                return {"value": None, "diagnostics": diagnostics}
+            diagnostics["current_session"] = {
+                "reason": None,
+                "source": "FYERS_SOCKET_CUMULATIVE_VOLUME",
+                "timestamp": current_stamp,
+                "expected_bars": expected,
+                "cumulative_volume": str(current_volume),
+            }
         valid = []
         rejected = []
         for day in sorted((day for day in grouped if day < current_day), reverse=True):
