@@ -84,7 +84,7 @@ def time_of_day_relative_volume_diagnostic(
     diagnostics = {
         "status": "UNAVAILABLE", "reason": None, "current_session": {},
         "reference_sessions_required": int(lookback), "reference_sessions_valid": 0,
-        "reference_sessions_rejected": [],
+        "reference_sessions_rejected": [], "reference_sessions_accepted": [],
     }
     if lookback < 20:
         diagnostics["reason"] = "LOOKBACK_BELOW_MINIMUM_20_SESSIONS"
@@ -248,6 +248,12 @@ def time_of_day_relative_volume_diagnostic(
             volume, detail = inspect_prefix(day, grouped[day])
             if volume is not None:
                 valid.append(volume)
+                diagnostics["reference_sessions_accepted"].append({
+                    "session_date": day.isoformat(),
+                    "regular_session_bars": detail.get("regular_session_bars"),
+                    "excluded_extended_session_bars": detail.get("excluded_extended_session_bars", 0),
+                    "excluded_extended_session_timestamps": detail.get("excluded_extended_session_timestamps", []),
+                })
             else:
                 rejected.append({"session_date": day.isoformat(), **detail})
         diagnostics["reference_sessions_valid"] = len(valid)
