@@ -3249,13 +3249,17 @@ def _on_message(message):
         # callback must never wait behind candle construction or validation.
         # _on_close / terminal worker exit can still supersede this state.
         _state["last_transport_callback_at"] = callback_at
-        _state["connected"] = True
-        _state["status"] = (
-            "DEGRADED"
-            if _state.get("recovery_required") or _state.get("reconnect_gap_detected")
-            else "CONNECTED"
+        recovering = bool(
+            _state.get("recovery_required") or _state.get("reconnect_gap_detected")
         )
-        if _state.get("recovery_required") or _state.get("reconnect_gap_detected"):
+        if recovering:
+            # SDKs may resume callbacks without a reliable on_connect event.
+            # Timestamp the first resumed transport observation for coverage
+            # accounting; recovery latches remain owned by post-connect setup.
+            _socket_diagnostics["last_connect_at"] = callback_at
+        _state["connected"] = True
+        _state["status"] = "DEGRADED" if recovering else "CONNECTED"
+        if recovering:
             # Do not perform reset/subscription work in the SDK callback.
             # The helper coalesces this with a possibly concurrent on_connect.
             _schedule_post_connect_setup(_socket)
