@@ -467,11 +467,27 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
  if missing_5m_reason_counts:
   top_reasons = sorted(missing_5m_reason_counts.items(), key=lambda item: (-item[1], item[0]))[:4]
   scanner_issues.append("5m causes: " + ", ".join(f"{code} ({count})" for code, count in top_reasons))
+ live_status = status
  scanner_status = "MARKET_CLOSED" if market_closed else scanner_audit.get("status", "DEGRADED")
  scanner_reason = (market_session.get("reason") if market_closed else
                    ("Global feed checks pass. Per-symbol candle and trade gaps remain candidate-level diagnostics."
                     if scanner_audit.get("status") == "VALID"
                     else "Global feed checks are not valid: " + (", ".join(scanner_issues) or "transport/recovery validation failed") + "."))
+ # Global quality stays degraded until the initial sequential 1m -> 5m ->
+ # 15m construction pass and its post-build validation have completed.
+ # Transport health remains separately visible to distinguish the two states.
+ candle_construction_ready = initial_candle_pass_complete
+ candle_construction_reason = (
+  "Initial 15m candle construction pass and post-build validation are complete."
+  if candle_construction_ready else
+  "Waiting for the initial universe-wide 15m candle construction pass and post-build validation to complete."
+ )
+ if not market_closed and scanner_audit.get("status") == "VALID" and not candle_construction_ready:
+  scanner_status = "DEGRADED"
+  scanner_reason = candle_construction_reason
+ if not market_closed and status == "HEALTHY" and not candle_construction_ready:
+  status = "DEGRADED"
+  reason = "FYERS transport is healthy, but Data Feed Quality is waiting for 15m candle construction to complete."
  rows = []
  for symbol, item in sorted(symbols.items()):
   frames = item.get("candles") or {}
@@ -516,9 +532,9 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   "connected": connected,
   "recovery_required": bool(socket_state.get("recovery_required")),
   "reconnect_gap_detected": bool(socket_state.get("reconnect_gap_detected")),
-  "live_feed_status": status,
+  "live_feed_status": live_status,
   "live_feed_audit": {
-   "status": status,
+   "status": live_status,
    "connected": connected,
    "recovery_required": recovery,
    "last_message_age_seconds": last_message_age,
@@ -533,6 +549,16 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   "market_session": market_session,
   "scanner_feed_status": scanner_status,
   "scanner_feed_reason": scanner_reason,
+  "candle_construction_gate": {
+   "status": "VALID" if candle_construction_ready else "WAITING_FOR_15M_CONSTRUCTION",
+   "required_timeframe": "15m",
+   "initial_pass_complete": candle_build_progress.get("initial_pass_complete") is True,
+   "initial_pass_completed_at": candle_build_progress.get("initial_pass_completed_at"),
+   "symbols_total": int(candle_build_progress.get("symbols_total") or len(scanner_symbols)),
+   "symbols_checked_15m": int((candle_build_progress.get("timeframe_symbols_checked") or {}).get("15m") or 0),
+   "validation_status": validation_progress.get("status") or "PENDING",
+   "reason": candle_construction_reason,
+  },
   "scanner_feed_audit": scanner_audit,
   "feed_diagnostics": {
    "market_session": market_session,
