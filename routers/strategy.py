@@ -892,13 +892,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             symbol_skip_reasons[symbol]="WATCHLIST_VOLUME_CHECK_FAILED:"+type(exc).__name__
             validation_failures.append({"symbol":symbol,"stage":"WATCHLIST_VOLUME_VERIFICATION",
                 "details":[{"reason":type(exc).__name__,"message":str(exc)[:160]}]})
+        finally:
+            symbol_scan_timings.setdefault(symbol, {})["watchlist_volume_verification"] = round(max(0.0,time.monotonic()-volume_symbol_started),4)
     performance["watchlist_volume_verification_seconds"]=round(time.monotonic()-volume_check_started,3)
     performance["preliminary_watchlist_size"]=len(preliminary_watchlist)
     performance["watchlist_volume_checks"]=len(volume_checked_symbols)
     performance["watchlist_volume_verified"]=len(volume_verified_symbols)
     performance["watchlist_rvol_passed"]=len(volume_verified_candidates)
     progress("CANDIDATE_RANKING",
-        f"Watchlist volume checks complete: {len(volume_verified_candidates)}/{len(preliminary_watchlist)} verified; continuing with verified candidates only.")
+        f"Watchlist volume checks complete: {len(volume_verified_symbols)}/{len(preliminary_watchlist)} volume verified; {len(volume_verified_candidates)} also passed RVOL.")
     ranked=rank_candidates(volume_verified_candidates,sector_cap=5,limit=len(requested)) if volume_verified_candidates else []
     results=[]
     ranked_validation_items=[(row["symbol"], inputs[row["symbol"]]["m5"], inputs[row["symbol"]]["m15"])
