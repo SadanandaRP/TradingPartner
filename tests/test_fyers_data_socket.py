@@ -1517,6 +1517,44 @@ def test_first_observed_partial_minute_is_not_used_in_5m_aggregation(monkeypatch
     assert aggregated[bucket]["complete"] is False
 
 
+def test_repeated_socket_updates_are_not_labelled_as_unique_trades(monkeypatch):
+    stamp = int(datetime(2026, 12, 9, 12, 0, 10, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: stamp + 1)
+    with stream._LOCK:
+        stream._candles.pop(("NSE:RELIANCE-EQ", 1), None)
+        stream._last_trade_timestamp.pop("NSE:RELIANCE-EQ", None)
+    message = {
+        "type": "sf", "symbol": "NSE:RELIANCE-EQ", "ltp": 100.0,
+        "last_traded_time": stamp, "vol_traded_today": 1000,
+        "last_traded_qty": 10,
+    }
+    assert stream.handle_message(message) is True
+    assert stream.handle_message(message) is True
+    with stream._LOCK:
+        bar = dict(stream._candles[("NSE:RELIANCE-EQ", 1)][stamp - stamp % 60])
+    assert bar["ticks"] == 2
+    assert bar["update_count"] == 2
+    assert bar["count_semantics"] == "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES"
+
+
+def test_feed_gap_inside_minute_invalidates_minute_coverage(monkeypatch):
+    start = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
+    monkeypatch.setattr(stream.time, "time", lambda: start + 75)
+    with stream._LOCK:
+        stream._socket_diagnostics["last_connect_at"] = start - 10
+        stream._socket_diagnostics["last_feed_gap_at"] = start + 30
+        stream._candles.pop(("NSE:RELIANCE-EQ", 1), None)
+    stream._update_candles(
+        "NSE:RELIANCE-EQ", 100.0, 1000, start + 45, 10,
+        timestamp_source="EXCHANGE_LAST_TRADE_TIME",
+    )
+    with stream._LOCK:
+        bar = dict(stream._candles[("NSE:RELIANCE-EQ", 1)][start])
+    assert bar["minute_coverage_valid"] is False
+    assert bar["minute_coverage_reason"] == "FEED_GAP_DURING_MINUTE"
+    assert bar["complete"] is False
+
+
 def test_index_feed_rejects_future_and_stale_exchange_timestamps(monkeypatch, offset, reason):
     now = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
     monkeypatch.setattr(stream.time, "time", lambda: now)
