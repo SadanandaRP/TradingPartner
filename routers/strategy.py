@@ -484,7 +484,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     vix5=[];vix_intraday_fresh=False
     try:
         progress("INDEX_CONTEXT", "Loading completed NIFTY 5m/15m candles; unavailable regime data will not stop stock research.")
-        index5=_completed(fetch_strategy_history("NSE:NIFTY50-INDEX","5",20,now=now),5,now)
+        index5=_completed(fetch_strategy_history(
+            "NSE:NIFTY50-INDEX", "5", 20, now=now,
+            socket_only_current_session=True,
+        ),5,now)
         index_bundle=strategy_candle_bundle("NSE:NIFTY50-INDEX",index5,now=now)
         if not index_bundle.get("synchronized"):
             index_context_issue="NIFTY_CANONICAL_FEED_SYNC_FAILED:"+str(index_bundle.get("reason") or "UNKNOWN")
@@ -500,7 +503,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         index_context_issue="NIFTY_INTRADAY_CONTEXT_UNAVAILABLE: "+type(exc).__name__+": "+str(exc)[:140]
     try:
         progress("VIX_CONTEXT", "Checking completed India VIX candles; previous completed daily close is research-only fallback.")
-        vix5=_completed(fetch_strategy_history("NSE:INDIAVIX-INDEX","5",20,now=now),5,now)
+        vix5=_completed(fetch_strategy_history(
+            "NSE:INDIAVIX-INDEX", "5", 20, now=now,
+            socket_only_current_session=True,
+        ),5,now)
         vix_intraday_fresh=_bar_feed_fresh(vix5,5,now,360)
     except Exception:
         vix5=[]
@@ -704,7 +710,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 # FYERS REST limiter; using the scan-start timestamp here would
                 # make late-arriving completed candles appear future-dated or stale.
                 request_started_at=datetime.now(timezone.utc)
-                rows=fetch_strategy_history(symbol,"5",23,now=request_started_at,budget_wait_seconds=history_wait,wait_deadline_monotonic=intraday_history_deadline,require_session_prefix=True)
+                rows=fetch_strategy_history(
+                    symbol, "5", 23, now=request_started_at,
+                    budget_wait_seconds=history_wait,
+                    wait_deadline_monotonic=intraday_history_deadline,
+                    socket_only_current_session=True,
+                )
                 # Validate against retrieval time, not request-start time: a paced
                 # provider call can wait long enough for the latest candle to age.
                 observed_at=datetime.now(timezone.utc)
