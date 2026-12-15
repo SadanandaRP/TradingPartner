@@ -302,3 +302,62 @@ def test_default_candidate_ranking_scales_down_to_smaller_configured_universe(mo
         {"symbol": "BBB", "sector": "IT", "liquidity_score": "80", "adr_score": "70", "tod_rvol": "2", "spread_pct": ".01"},
     ]
     assert [row["symbol"] for row in rank_candidates(rows)] == ["AAA"]
+
+
+def test_trailing_session_integrity_excludes_two_recognized_post_close_bars():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    ist = ZoneInfo("Asia/Kolkata")
+    days = [(datetime(2026, 1, 1, tzinfo=ist).date() + timedelta(days=i)).isoformat()
+            for i in range(20)]
+    stamps = {}
+    counts = {}
+    for day in days:
+        start = datetime.fromisoformat(day).replace(hour=9, minute=15, tzinfo=ist)
+        regular = [int((start + timedelta(minutes=5 * i)).timestamp()) for i in range(75)]
+        stamps[day] = regular
+        counts[day] = 75
+    last_day = days[-1]
+    close_day = datetime.fromisoformat(last_day)
+    stamps[last_day].extend([
+        int(close_day.replace(hour=15, minute=30, tzinfo=ist).timestamp()),
+        int(close_day.replace(hour=15, minute=35, tzinfo=ist).timestamp()),
+    ])
+    counts[last_day] = 77
+
+    result = validate_trailing_20_sessions(
+        sessions=days, bars_by_symbol={"ABC": counts},
+        timestamps_by_symbol={"ABC": stamps}, expected_sessions=days,
+    )
+
+    assert result["valid"] is True
+    assert result["session_bar_counts"]["ABC"][last_day] == 75
+    assert len(result["excluded_extended_session_timestamps"]["ABC"][last_day]) == 2
+
+
+def test_trailing_session_integrity_rejects_unrecognized_extra_bar_after_close():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    ist = ZoneInfo("Asia/Kolkata")
+    days = [(datetime(2026, 1, 1, tzinfo=ist).date() + timedelta(days=i)).isoformat()
+            for i in range(20)]
+    stamps = {}
+    counts = {}
+    for day in days:
+        start = datetime.fromisoformat(day).replace(hour=9, minute=15, tzinfo=ist)
+        stamps[day] = [int((start + timedelta(minutes=5 * i)).timestamp()) for i in range(75)]
+        counts[day] = 75
+    last_day = days[-1]
+    stamps[last_day].append(int(datetime.fromisoformat(last_day).replace(
+        hour=15, minute=40, tzinfo=ist).timestamp()))
+    counts[last_day] += 1
+
+    result = validate_trailing_20_sessions(
+        sessions=days, bars_by_symbol={"ABC": counts},
+        timestamps_by_symbol={"ABC": stamps}, expected_sessions=days,
+    )
+
+    assert result["valid"] is False
+    assert result["timestamp_errors"]["ABC"][last_day] == "BAR_OUTSIDE_REGULAR_SESSION_NOT_RECOGNIZED_AS_EXTENDED"
