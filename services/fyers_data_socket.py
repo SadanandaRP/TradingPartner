@@ -1579,16 +1579,19 @@ def _update_candles_locked(
         if not index_without_volume:
             bucket = int(stamp) - (int(stamp) % 300)
             state_key = (symbol, bucket)
+            if state_key not in _five_minute_volume_buckets:
+                # Prune only when a new 5m bucket is created, never on every
+                # socket tick. Keep the hot ingestion path constant-time.
+                symbol_buckets = [
+                    key[1] for key in _five_minute_volume_buckets if key[0] == symbol
+                ]
+                if len(symbol_buckets) >= 1000:
+                    _five_minute_volume_buckets.pop((symbol, min(symbol_buckets)), None)
             _five_minute_volume_buckets[state_key] = _socket_five_minute_volume_observation_state(
                 _five_minute_volume_buckets.get(state_key), previous_total,
                 previous_stamp, previous_date, volume_total, stamp, session_date,
                 last_qty, volume_reset, duplicate_trade_observation,
             )
-            symbol_buckets = sorted(
-                key[1] for key in _five_minute_volume_buckets if key[0] == symbol
-            )
-            for old_bucket in symbol_buckets[:-1000]:
-                _five_minute_volume_buckets.pop((symbol, old_bucket), None)
         interval = 60
         start = stamp - (stamp % interval)
         key = (symbol, 1)
