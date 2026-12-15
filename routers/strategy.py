@@ -893,6 +893,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 ctx["m5"], lookback=20,
                 current_cumulative_volume=bundle.get("current_session_cumulative_volume"),
                 current_timestamp=bundle.get("current_session_cumulative_volume_timestamp"),
+                expected_sessions=expected_sessions,
             )
             ctx["rvol_diagnostics"]=rvol_result.get("diagnostics") or {}
             tod_rvol=rvol_result["value"]
