@@ -486,7 +486,8 @@ def _finalize_due_candles():
 
     previous_phase_end_perf = _finish_timing_phase("15m", phase_started_perf)
     with _LOCK:
-        if initial_pass:
+        if (initial_pass and symbols
+                and int(_CANDLE_BUILD_STATE["timeframe_symbols_checked"].get("15m") or 0) == len(symbols)):
             _CANDLE_BUILD_STATE.update(
                 initial_15m_construction_complete=True,
                 initial_15m_construction_completed_at=time.time(),
