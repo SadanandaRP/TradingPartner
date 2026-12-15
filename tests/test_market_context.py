@@ -1,6 +1,6 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from services.market_context import market_regime
+from services.market_context import market_regime, time_of_day_relative_volume_diagnostic
 
 IST=ZoneInfo("Asia/Kolkata")
 
@@ -74,3 +74,54 @@ def test_atr_high_volatility_reason_is_explicit_when_vix_is_below_limit(monkeypa
     assert result["regime"] == "HIGH_VOLATILITY"
     assert result["classification_reasons"] == ["ATR_PERCENTILE_AT_OR_ABOVE_92"]
     assert result["block_reasons"] == result["classification_reasons"]
+
+
+def test_time_of_day_rvol_uses_verified_socket_cumulative_volume_without_current_session_prefix():
+    from datetime import date, timedelta
+
+    current_stamp = int(datetime(2026, 12, 15, 11, 40, tzinfo=IST).timestamp())
+    rows = []
+    day = date(2026, 12, 14)
+    prior_sessions = []
+    while len(prior_sessions) < 20:
+        if day.weekday() < 5:
+            prior_sessions.append(day)
+        day -= timedelta(days=1)
+
+    for session in prior_sessions:
+        start = int(datetime(
+            session.year, session.month, session.day, 9, 15, tzinfo=IST
+        ).timestamp())
+        for index in range(30):
+            rows.append({
+                "timestamp": start + index * 300,
+                "volume": "10000",
+            })
+
+    # Only the latest current-session 5m candle is present. Earlier live bars
+    # may have incomplete 1m attribution; the exact FYERS cumulative session
+    # volume from the verified latest 5m bucket is the current-side RVOL input.
+    rows.append({"timestamp": current_stamp, "volume": "0"})
+    result = time_of_day_relative_volume_diagnostic(
+        rows,
+        lookback=20,
+        current_cumulative_volume=600000,
+        current_timestamp=current_stamp,
+    )
+    assert result["diagnostics"]["status"] == "VALID"
+    assert result["diagnostics"]["reference_sessions_valid"] == 20
+    assert result["diagnostics"]["current_session"]["source"] == "FYERS_SOCKET_CUMULATIVE_VOLUME"
+    assert result["diagnostics"]["current_session"]["timestamp"] == current_stamp
+    assert float(result["value"]) == 2.0
+
+
+def test_time_of_day_rvol_rejects_missing_or_invalid_socket_cumulative_volume():
+    current_stamp = int(datetime(2026, 12, 15, 11, 40, tzinfo=IST).timestamp())
+    rows = _candles(count=30, interval=300)
+    rows.append({"timestamp": current_stamp, "volume": "0"})
+    result = time_of_day_relative_volume_diagnostic(
+        rows, lookback=20, current_cumulative_volume=0,
+        current_timestamp=current_stamp,
+    )
+    assert result["value"] is None
+    assert result["diagnostics"]["reason"] == "INVALID_SOCKET_CUMULATIVE_SESSION_VOLUME"
