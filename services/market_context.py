@@ -72,6 +72,7 @@ def _session_volume_prefixes(rows):
 
 def time_of_day_relative_volume_diagnostic(
     candles, *, lookback=20, current_cumulative_volume=None, current_timestamp=None,
+    expected_sessions=None,
 ):
     """Return strict same-time RVOL using a verified live cumulative-volume anchor.
 
@@ -206,19 +207,32 @@ def time_of_day_relative_volume_diagnostic(
                 "expected_bars": expected,
                 "cumulative_volume": str(current_volume),
             }
+        if expected_sessions is not None:
+            required_days = [date.fromisoformat(str(day)) for day in expected_sessions[-lookback:]]
+            if len(required_days) != lookback or required_days != sorted(set(required_days)):
+                diagnostics["reason"] = "INVALID_EXPECTED_REFERENCE_SESSION_LIST"
+                return {"value": None, "diagnostics": diagnostics}
+        else:
+            # Without an exchange calendar, use the latest observed prior
+            # session dates; never silently skip a malformed recent session
+            # and substitute an older session.
+            required_days = sorted((day for day in grouped if day < current_day), reverse=True)[:lookback]
+            required_days.reverse()
         valid = []
         rejected = []
-        for day in sorted((day for day in grouped if day < current_day), reverse=True):
+        for day in required_days:
+            if day not in grouped:
+                detail = {"reason": "EXPECTED_REFERENCE_SESSION_MISSING"}
+                rejected.append({"session_date": day.isoformat(), **detail})
+                continue
             volume, detail = inspect_prefix(day, grouped[day])
             if volume is not None:
                 valid.append(volume)
-            elif len(rejected) < 10:
+            else:
                 rejected.append({"session_date": day.isoformat(), **detail})
-            if len(valid) == lookback:
-                break
         diagnostics["reference_sessions_valid"] = len(valid)
-        diagnostics["reference_sessions_rejected"] = rejected
-        if len(valid) < lookback:
+        diagnostics["reference_sessions_rejected"] = rejected[:10]
+        if rejected or len(valid) < lookback:
             diagnostics["reason"] = "INSUFFICIENT_VALID_REFERENCE_SESSIONS"
             return {"value": None, "diagnostics": diagnostics}
         average = sum(valid, Decimal(0)) / Decimal(lookback)
