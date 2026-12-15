@@ -81,7 +81,8 @@ _socket_diagnostics = {
     "raw_messages_received": 0, "callback_errors": 0,
     "callback_duration_ms_last": None, "callback_duration_ms_max": 0.0,
     "reconnect_count": 0, "last_disconnect_at": None,
-    "last_connect_at": None, "last_reconnect_duration_seconds": None,
+    "last_connect_at": None, "last_feed_gap_at": None,
+    "last_reconnect_duration_seconds": None,
     "subscription_requests": {}, "subscription_acknowledgement": "NOT_EXPOSED_BY_SDK_CALLBACK",
     "symbol_subscriptions": {}, "symbol_callbacks": {},
 }
@@ -208,6 +209,7 @@ def _apply_price_queue_overflow():
     if first_overflow:
         _invalidate_active_five_minute_volume_buckets("LOCAL_QUEUE_DATA_GAP")
         with _LOCK:
+            _socket_diagnostics["last_feed_gap_at"] = time.time()
             # A local dropped-event gap is not a transport reconnect.
             # Keep the socket connected and let clean symbols continue scanning.
             _state.update(status="DEGRADED", local_queue_data_gap=True,
@@ -1806,12 +1808,22 @@ def _update_candles_locked(
         bar["update_count"] = int(bar.get("update_count", bar.get("ticks", 0) - 1) or 0) + 1
         bar["count_semantics"] = "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES"
         connection_at = _socket_diagnostics.get("last_connect_at")
-        bar["minute_coverage_valid"] = bool(
+        feed_gap_at = _socket_diagnostics.get("last_feed_gap_at")
+        connected_before_minute = bool(
             connection_at is not None and float(connection_at) <= float(start)
+        )
+        gap_inside_minute = bool(
+            feed_gap_at is not None
+            and float(start) <= float(feed_gap_at) < float(start + 60)
+        )
+        bar["minute_coverage_valid"] = bool(
+            connected_before_minute and not gap_inside_minute
         )
         bar["minute_coverage_reason"] = (
             "SOCKET_CONNECTED_BEFORE_MINUTE_START"
             if bar["minute_coverage_valid"]
+            else "FEED_GAP_DURING_MINUTE"
+            if gap_inside_minute
             else "SOCKET_CONNECTED_AFTER_MINUTE_START_OR_UNKNOWN"
         )
         bar["volume"] += bar_delta
@@ -3360,6 +3372,7 @@ def _on_close(message):
             if _state.get("connected") and not _socket_diagnostics.get("last_disconnect_at"):
                 _socket_diagnostics["reconnect_count"] += 1
             _socket_diagnostics["last_disconnect_at"] = time.time()
+            _socket_diagnostics["last_feed_gap_at"] = _socket_diagnostics["last_disconnect_at"]
             _state["feed_generation"] = int(_state.get("feed_generation") or 0) + 1
             _quotes.clear()
             _depth_quotes.clear()
