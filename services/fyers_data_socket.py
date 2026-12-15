@@ -30,6 +30,7 @@ _CANDLE_BUILD_STATE = {
     "active_symbol": None, "last_symbol": None, "stage": "IDLE",
     "started_at": None, "completed_at": None,
     "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
+    "initial_15m_construction_complete": False, "initial_15m_construction_completed_at": None,
     "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
     "initial_pass_started_at": None, "initial_pass_completed_at": None,
     "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
@@ -484,6 +485,12 @@ def _finalize_due_candles():
                 _CANDLE_BUILD_STATE.update(active_symbol=None, last_symbol=symbol)
 
     previous_phase_end_perf = _finish_timing_phase("15m", phase_started_perf)
+    with _LOCK:
+        if initial_pass:
+            _CANDLE_BUILD_STATE.update(
+                initial_15m_construction_complete=True,
+                initial_15m_construction_completed_at=time.time(),
+            )
     phase_started_perf = _start_timing_phase("validation")
     with _LOCK:
         _CANDLE_BUILD_STATE["between_passes_ms"]["15m_to_validation"] = round(max(0.0, phase_started_perf - previous_phase_end_perf) * 1000.0, 3)
@@ -2972,6 +2979,7 @@ def _reset_active_candle_state_locked():
             active_symbol=None, last_symbol=None, stage="WAITING_FOR_1M_SOURCE",
             started_at=None, completed_at=None,
             initial_pass_complete=False, initial_pass_symbols_checked=0,
+            initial_15m_construction_complete=False, initial_15m_construction_completed_at=None,
             timeframe_symbols_checked={"1m": 0, "5m": 0, "15m": 0},
             timeframe_failures={"1m": 0, "5m": 0, "15m": 0},
             last_pass_failed_symbols={"1m": [], "5m": [], "15m": []},
