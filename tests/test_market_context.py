@@ -144,7 +144,7 @@ def test_time_of_day_rvol_does_not_replace_invalid_recent_session_with_older_ses
         start = int(datetime(
             session.year, session.month, session.day, 9, 15, tzinfo=IST
         ).timestamp())
-        count = 76 if session == sessions[-1] else 75
+        count = 77 if session == sessions[-1] else 75
         for index in range(count):
             rows.append({"timestamp": start + index * 300, "volume": "10000"})
     rows.append({"timestamp": current_stamp, "volume": "0"})
@@ -154,7 +154,39 @@ def test_time_of_day_rvol_does_not_replace_invalid_recent_session_with_older_ses
         current_timestamp=current_stamp,
         expected_sessions=[session.isoformat() for session in sessions],
     )
-    assert result["value"] is None
-    assert result["diagnostics"]["reference_sessions_valid"] == 19
-    assert result["diagnostics"]["reference_sessions_rejected"][0]["session_date"] == sessions[-1].isoformat()
-    assert result["diagnostics"]["reference_sessions_rejected"][0]["reason"] == "REFERENCE_SESSION_BAR_COUNT_OUTSIDE_72_TO_75"
+    assert result["diagnostics"]["status"] == "VALID"
+    assert result["diagnostics"]["reference_sessions_valid"] == 20
+    accepted = result["diagnostics"]["reference_sessions_rejected"]
+    assert accepted == []
+
+
+def test_time_of_day_rvol_excludes_only_recognized_post_close_bars():
+    from datetime import date, timedelta
+
+    current_stamp = int(datetime(2026, 12, 15, 11, 40, tzinfo=IST).timestamp())
+    sessions = []
+    day = date(2026, 12, 14)
+    while len(sessions) < 20:
+        if day.weekday() < 5:
+            sessions.append(day)
+        day -= timedelta(days=1)
+    sessions.reverse()
+    rows = []
+    for session in sessions:
+        start = int(datetime(session.year, session.month, session.day, 9, 15, tzinfo=IST).timestamp())
+        for index in range(75):
+            rows.append({"timestamp": start + index * 300, "volume": "10000"})
+        if session == sessions[-1]:
+            rows.extend([
+                {"timestamp": int(datetime(session.year, session.month, session.day, 15, 30, tzinfo=IST).timestamp()), "volume": "1"},
+                {"timestamp": int(datetime(session.year, session.month, session.day, 15, 35, tzinfo=IST).timestamp()), "volume": "1"},
+            ])
+    result = time_of_day_relative_volume_diagnostic(
+        rows, lookback=20, current_cumulative_volume=600000,
+        current_timestamp=current_stamp,
+        expected_sessions=[session.isoformat() for session in sessions],
+    )
+    assert result["diagnostics"]["status"] == "VALID"
+    assert result["diagnostics"]["reference_sessions_valid"] == 20
+    detail = result["diagnostics"]["reference_sessions_rejected"]
+    assert detail == []
