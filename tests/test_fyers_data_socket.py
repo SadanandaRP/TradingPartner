@@ -232,7 +232,7 @@ def test_five_minute_aggregation_fails_closed_when_bucket_volume_evidence_is_mis
     candle = result[bucket]
     assert candle["volume_baseline_valid"] is False
     assert candle["volume_source"] == "FYERS_CUMULATIVE_5M_VOLUME_PARTIAL"
-    assert candle["volume_baseline_reason"] is None
+    assert candle["volume_baseline_reason"] == "FIVE_MINUTE_VOLUME_EVIDENCE_MISSING"
 
 def test_volume_baseline_diagnostics_explain_cross_minute_ambiguity_and_recover_next_minute(monkeypatch):
     start = int(datetime(2026, 12, 4, 9, 19, 50, tzinfo=IST).timestamp())
@@ -340,6 +340,9 @@ def test_socket_volume_baseline_requires_matching_cumulative_and_last_trade_quan
     assert current["volume"] == 50
     assert current["volume_baseline_valid"] is True
     assert current["volume_source"] == "FYERS_CUMULATIVE_VOLUME_DELTA_VERIFIED"
+    five_state = stream._five_minute_volume_buckets[("NSE:RELIANCE-EQ", start - (start % 300) + 300)]
+    assert five_state["baseline_valid"] is True
+    assert five_state["volume"] == 50
 
     # A last-trade quantity larger than the cumulative delta is inconsistent.
     assert send(30, 5055, 10) is True
@@ -348,6 +351,9 @@ def test_socket_volume_baseline_requires_matching_cumulative_and_last_trade_quan
     ) if row["timestamp"] == start - (start % 60) + 60)
     assert current["volume_baseline_valid"] is False
     assert current["volume_source"] == "FYERS_CUMULATIVE_DELTA_MISMATCH"
+    assert five_state["baseline_valid"] is False
+    assert five_state["integrity_invalidated"] is True
+    assert five_state["reason"] == "CUMULATIVE_DELTA_BELOW_LAST_TRADE_QTY"
 
 
 
