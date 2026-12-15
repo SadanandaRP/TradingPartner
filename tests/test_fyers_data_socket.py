@@ -175,7 +175,7 @@ def test_five_minute_volume_rejects_ambiguous_opening_delta_and_quantity_mismatc
 
 
 
-def test_session_cumulative_volume_integrity_rejects_delta_below_last_trade_quantity():
+def test_session_cumulative_volume_integrity_does_not_confuse_last_trade_qty_with_counter_reset():
     symbol = "NSE:RELIANCE-EQ"
     session = "2026-12-04"
     bucket = int(datetime(2026, 12, 4, 9, 20, tzinfo=IST).timestamp())
@@ -187,21 +187,25 @@ def test_session_cumulative_volume_integrity_rejects_delta_below_last_trade_quan
             "session_date": session, "valid": True, "reason": None,
         }
 
-    # A nonduplicate delta smaller than the provider's last trade quantity
-    # poisons cumulative-session RVOL, not just the 5m bucket attribution.
+    # Quote sampling can observe a cumulative delta smaller than last_traded_qty.
+    # That makes this 5m bucket's opening attribution ambiguous, but does not
+    # establish that the monotonically increasing session counter reset.
     stream._update_candles_locked(symbol, 100.0, 1005, bucket + 5, 10)
     integrity = stream._session_volume_counter_integrity[symbol]
-    assert integrity["valid"] is False
-    assert integrity["reason"] == "SESSION_VOLUME_DELTA_BELOW_LAST_TRADE_QTY"
+    assert integrity["valid"] is True
+    assert integrity["reason"] is None
+    bucket_state = stream._five_minute_volume_buckets[(symbol, bucket)]
+    assert bucket_state["baseline_valid"] is False
+    assert bucket_state["reason"] == "CUMULATIVE_DELTA_BELOW_LAST_TRADE_QTY"
 
-    # Subsequent apparently clean observations cannot repair a poisoned
-    # session counter. The next session is the only reset boundary.
+    # A subsequent monotonic cumulative observation remains eligible for the
+    # session total. A real decrease still invalidates it until next session.
     stream._update_candles_locked(symbol, 100.1, 1015, bucket + 10, 10)
-    assert stream._session_volume_counter_integrity[symbol]["valid"] is False
-    next_session_stamp = int(datetime(2026, 12, 7, 9, 15, 5, tzinfo=IST).timestamp())
-    stream._update_candles_locked(symbol, 100.2, 50, next_session_stamp, 50)
     assert stream._session_volume_counter_integrity[symbol]["valid"] is True
-    assert stream._session_volume_counter_integrity[symbol]["session_date"] == "2026-12-07"
+    reset_stamp = bucket + 15
+    stream._update_candles_locked(symbol, 100.2, 900, reset_stamp, 10)
+    assert stream._session_volume_counter_integrity[symbol]["valid"] is False
+    assert stream._session_volume_counter_integrity[symbol]["reason"] == "SESSION_VOLUME_COUNTER_RESET"
 
 
 def test_intraday_cumulative_volume_reset_blocks_session_rvol_until_next_session():
