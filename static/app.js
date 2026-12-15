@@ -592,7 +592,7 @@ function renderScannerDeepDiagnostics(s){
    +String(intraday.price_range_status??'—')+'/'+String(intraday.spread_status??'—')+'/'+String(intraday.opening_gap_status??'—')
    +' · preliminary score '+String(watch.composite_score??'—')
    +' · volume '+String(volume.status??'—')+' timestamps '+JSON.stringify(volume.unverified_timestamps??null)
-   +' · 1m volume evidence '+JSON.stringify(volume.five_minute_volume_diagnostics??null)
+   +' · 5m volume evidence '+JSON.stringify(volume.five_minute_volume_diagnostics??null)
    +' · RVOL '+String(rvol.value??'—')+' evidence '+JSON.stringify(rvol.diagnostics??null)+' · final rank '+String(ranking.rank??'—')
    +' · final score '+String(outcome.score??'—')+' · trigger '+String(outcome.trigger_bar_timestamp??'—')+' · indicators '+JSON.stringify(outcome.indicators??null)+' · module scores '+JSON.stringify(outcome.module_scores??null)+' · setup diagnostics '+JSON.stringify(outcome.setup_diagnostics??null)+' · risk checks '+JSON.stringify(outcome.risk_checks??null)
    +' · timings '+JSON.stringify(d.timings_seconds||{})+' · validation failures '+JSON.stringify(d.validation_failures||[]);
