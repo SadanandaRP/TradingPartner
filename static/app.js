@@ -622,7 +622,7 @@ function renderScannerDeepDiagnostics(s){
   const values=timingKeys.map(key=>Number(t?.[key]||0));
   return {symbol,values,total:values.reduce((sum,value)=>sum+value,0)};
  }).sort((a,b)=>b.total-a.total).slice(0,50);
- setHtml('scanner-timing-table',timingRows.map(row=>'<tr><td><b>'+esc(row.symbol)+'</b></td>'+row.values.map(value=>'<td>'+value.toFixed(3)+' s</td>').join('')+'<td><b>'+row.total.toFixed(3)+' s</b></td></tr>').join('')||'<tr><td colspan="7" class="empty-cell">Per-symbol timings appear after a completed scan.</td></tr>');
+ setHtml('scanner-timing-table',timingRows.map(row=>'<tr><td><b>'+esc(row.symbol)+'</b></td>'+row.values.map(value=>'<td>'+value.toFixed(3)+' s</td>').join('')+'<td><b>'+row.total.toFixed(3)+' s</b></td></tr>').join('')||'<tr><td colspan="8" class="empty-cell">Per-symbol timings appear after a completed scan.</td></tr>');
 }
 function renderScanProgress(p,scanStatus="UNKNOWN",scanReason=""){
  const stage=$("scan-progress-stage"),detail=$("scan-progress-detail"),badge=$("scan-progress-state"),elapsed=$("scan-progress-elapsed"),fill=$("scan-progress-fill");
