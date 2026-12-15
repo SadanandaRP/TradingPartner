@@ -1984,8 +1984,15 @@ def _handle_message_ordered(message):
             (is_index and timestamp_source == "EXCHANGE_FEED_TIME")
             or (not is_index and 0 <= received_at - traded_at <= 15)
         )
-        if not should_update_candles:
+        quote["candle_eligible"] = should_update_candles
+        quote["candle_skip_reason"] = (
+            None if should_update_candles
+            else "MISSING_INDEX_EXCHANGE_FEED_TIME" if is_index
+            else "STALE_OR_FUTURE_EXCHANGE_TRADE"
+        )
+        if not should_update_candles and not is_index:
             _trace_candle(symbol, "rejected", "STALE_OR_FUTURE_EXCHANGE_TRADE", stamp=traded_at)
+        _quotes[symbol] = quote
         _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()
         _state["messages_received"] += 1
         _state["symbols_seen"] = len(_quotes)
