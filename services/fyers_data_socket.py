@@ -66,6 +66,8 @@ _last_volume_timestamp: dict[str, int] = {}
 # attribution can be ambiguous across minute boundaries even when the complete
 # 5m bucket is provable from observations contained within that 5m interval.
 _five_minute_volume_buckets: dict[tuple[str, int], dict] = {}
+# A mid-session counter reset invalidates cumulative-session RVOL until next day.
+_session_volume_counter_integrity: dict[str, dict] = {}
 _last_trade_timestamp: dict[str, int] = {}
 _last_observation_timestamp: dict[str, int] = {}
 # Bounded, payload-free diagnostics for the tick -> candle pipeline.
@@ -1580,6 +1582,17 @@ def _update_candles_locked(
         ) = volume_state
         previous_date = current_anchor[2]
         if not index_without_volume:
+            counter_integrity = _session_volume_counter_integrity.get(symbol)
+            if not counter_integrity or counter_integrity.get("session_date") != session_date:
+                counter_integrity = {
+                    "session_date": session_date, "valid": True, "reason": None,
+                }
+            if volume_reset:
+                counter_integrity = {
+                    "session_date": session_date, "valid": False,
+                    "reason": "CUMULATIVE_VOLUME_RESET",
+                }
+            _session_volume_counter_integrity[symbol] = counter_integrity
             bucket = int(stamp) - (int(stamp) % 300)
             state_key = (symbol, bucket)
             if state_key not in _five_minute_volume_buckets:
@@ -1594,6 +1607,12 @@ def _update_candles_locked(
                 _five_minute_volume_buckets.get(state_key), previous_total,
                 previous_stamp, previous_date, volume_total, stamp, session_date,
                 last_qty, volume_reset, duplicate_trade_observation,
+            )
+            _five_minute_volume_buckets[state_key]["session_cumulative_volume_valid"] = (
+                counter_integrity.get("valid") is True
+            )
+            _five_minute_volume_buckets[state_key]["session_cumulative_volume_reason"] = (
+                counter_integrity.get("reason")
             )
         interval = 60
         start = stamp - (stamp % interval)
@@ -2252,6 +2271,7 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
             and latest_5m.get("volume_integrity_invalidated") is not True
             and int(latest_volume_evidence.get("bucket_timestamp") or 0)
                 == int(latest_5m.get("timestamp") or 0)
+            and latest_volume_evidence.get("session_cumulative_volume_valid") is True
             and cumulative_session_volume is not None
             and cumulative_session_volume > 0
         )
