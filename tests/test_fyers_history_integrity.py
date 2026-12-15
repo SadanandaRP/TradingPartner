@@ -165,6 +165,28 @@ def test_strategy_history_keeps_price_valid_socket_bar_when_volume_is_unverified
     assert rows[0]["volume"] == "500"
 
 
+def test_historical_only_rest_sample_does_not_enter_socket_builder_lock(monkeypatch):
+    from services import fyers_data_socket as socket
+    import services.market_sample_store as samples
+
+    called = []
+    monkeypatch.setattr(socket, "record_history_bootstrap",
+                        lambda *args, **kwargs: called.append("socket-bootstrap"))
+    monkeypatch.setattr(samples, "capture_history_sample",
+                        lambda *args, **kwargs: {"sample_id": None, "stored": False})
+    historical = [{
+        "timestamp": TS, "open": "100", "high": "102",
+        "low": "99", "close": "101", "volume": "1000",
+    }]
+
+    history._capture_history_sample(
+        "NSE:RELIANCE-EQ", "5", historical,
+        source="FYERS_REST_HISTORICAL", requested_days=23,
+    )
+
+    assert called == []
+
+
 def test_socket_only_strategy_history_uses_rest_only_before_current_session(monkeypatch):
     from datetime import timedelta
     from services import fyers_data_socket as socket
