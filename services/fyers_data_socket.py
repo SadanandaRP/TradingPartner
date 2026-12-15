@@ -1922,11 +1922,10 @@ def _handle_message_ordered(message):
             observation_at = exchange_feed_time
             timestamp_source = "EXCHANGE_FEED_TIME"
         else:
-            _trace_candle(
-                symbol, "rejected", "MISSING_OR_INVALID_INDEX_EXCHANGE_FEED_TIME",
-                stamp=None,
-            )
-            return False
+            # Keep the live quote for diagnostics, but never use local receipt
+            # time as an exchange-time candle timestamp.
+            observation_at = int(received_at)
+            timestamp_source = "SOCKET_RECEIVE_TIME"
         volume = last_qty = 0
     else:
         traded_at = _epoch(message.get("last_traded_time"))
@@ -1969,7 +1968,10 @@ def _handle_message_ordered(message):
         if traded_at is not None:
             _last_trade_timestamp[symbol] = traded_at
         _quotes[symbol] = quote
-        should_update_candles = bool(is_index or 0 <= received_at - traded_at <= 15)
+        should_update_candles = bool(
+            (is_index and timestamp_source == "EXCHANGE_FEED_TIME")
+            or (not is_index and 0 <= received_at - traded_at <= 15)
+        )
         if not should_update_candles:
             _trace_candle(symbol, "rejected", "STALE_OR_FUTURE_EXCHANGE_TRADE", stamp=traded_at)
         _state["last_message_at"] = datetime.fromtimestamp(received_at, timezone.utc).isoformat()
