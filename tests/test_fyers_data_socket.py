@@ -346,6 +346,7 @@ def test_socket_volume_baseline_requires_matching_cumulative_and_last_trade_quan
 
     # A last-trade quantity larger than the cumulative delta is inconsistent.
     assert send(30, 5055, 10) is True
+    five_state = stream._five_minute_volume_buckets[("NSE:RELIANCE-EQ", start - (start % 300) + 300)]
     current = next(row for row in stream.candle_snapshot(
         "NSE:RELIANCE-EQ", 1, completed_only=False
     ) if row["timestamp"] == start - (start % 60) + 60)
