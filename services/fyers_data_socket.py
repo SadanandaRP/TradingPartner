@@ -1596,18 +1596,12 @@ def _update_candles_locked(
                     "session_date": session_date, "valid": False,
                     "reason": "SESSION_VOLUME_COUNTER_RESET",
                 }
-            elif (
-                not duplicate_trade_observation
-                and cumulative_delta is not None
-                and int(last_qty or 0) > 0
-                and int(cumulative_delta) >= 0
-                and int(cumulative_delta) < int(last_qty)
-                and counter_integrity.get("valid") is True
-            ):
-                counter_integrity = {
-                    "session_date": session_date, "valid": False,
-                    "reason": "SESSION_VOLUME_DELTA_BELOW_LAST_TRADE_QTY",
-                }
+            # last_traded_qty describes the latest trade, while the cumulative
+            # counter may be sampled on a separate quote update cadence. A
+            # smaller inter-observation delta therefore cannot prove that the
+            # session counter is corrupt. Keep this comparison at 5m bucket
+            # attribution scope; cumulative-session RVOL is invalidated only
+            # by an actual counter reset (or stale/mismatched quote checks).
             counter_integrity.update({
                 "last_cumulative_volume": int(volume_total),
                 "last_observation_timestamp": int(stamp),
