@@ -676,7 +676,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     performance["daily_prefilter_seconds"]=round(time.monotonic()-daily_prefilter_started,3)
     performance["daily_prefiltered_symbols"]=len(daily_by_symbol)-len(daily_items)
     performance["intraday_eligible_symbols"]=len(daily_items)
-    candidates=[];inputs={}
+    candidates=[];inputs={};candidate_observations={}
     intraday_history_started=time.monotonic()
     intraday_history_deadline=time.monotonic()+SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS
     intraday_observed_at={}
@@ -803,6 +803,16 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     continue
                 gap=abs(opening-prev)/prev*100
                 spread=research_quote["spread_pct"]
+                candidate_observations[symbol]={
+                  "five_minute_candles":len(m5),"fifteen_minute_candles":len(m15),
+                  "latest_five_minute_timestamp":m5[-1].get("timestamp") if m5 else None,
+                  "latest_fifteen_minute_timestamp":m15[-1].get("timestamp") if m15 else None,
+                  "research_price":price,"spread_pct":spread,
+                  "spread_basis":research_quote["spread_basis"],"opening_gap_pct":gap,
+                  "price_range_passed":150<=price<=3500,"spread_passed":spread<=.08,
+                  "opening_gap_passed":gap<=max(3.5,2*adr_pct),
+                  "average_turnover":str(precheck["average_turnover"]),
+                  "adr_pct":str(adr_pct)}
                 if not 150<=price<=3500:
                     symbol_skip_reasons[symbol]="PRICE_OUTSIDE_CONFIGURED_UNIVERSE_RANGE"
                     continue
@@ -1184,6 +1194,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     for diagnostic_symbol in requested_universe:
         daily_rows=daily_by_symbol.get(diagnostic_symbol)
         ctx=inputs.get(diagnostic_symbol)
+        observation=candidate_observations.get(diagnostic_symbol) or {}
         outcome=outcome_by_symbol.get(diagnostic_symbol)
         reason=symbol_skip_reasons.get(diagnostic_symbol) or (outcome or {}).get("reason")
         selected=diagnostic_symbol in preliminary_by_symbol
@@ -1202,16 +1213,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     ("FAILED" if daily_rows else "NOT_REACHED"),
                 "reason":None if diagnostic_symbol in daily_item_symbols else reason},
             "intraday_history":{
-                "status":"PASSED" if ctx else
-                    ("FAILED" if diagnostic_symbol in daily_item_symbols else "NOT_REACHED"),
-                "five_minute_candles":len(ctx["m5"]) if ctx else None,
-                "fifteen_minute_candles":len(ctx["m15"]) if ctx else None,
-                "latest_five_minute_timestamp":ctx["m5"][-1].get("timestamp") if ctx and ctx["m5"] else None,
-                "latest_fifteen_minute_timestamp":ctx["m15"][-1].get("timestamp") if ctx and ctx["m15"] else None,
-                "research_price":ctx["research_quote"].get("price") if ctx else None,
-                "spread_pct":ctx["research_quote"].get("spread_pct") if ctx else None,
-                "spread_basis":ctx["research_quote"].get("spread_basis") if ctx else None,
-                "opening_gap_pct":ctx.get("gap_pct") if ctx else None,
+                "status":"PASSED" if ctx else ("FAILED" if observation else ("FAILED" if diagnostic_symbol in daily_item_symbols else "NOT_REACHED")),
+                **observation,
+                "price_range_status":"PASSED" if observation.get("price_range_passed") is True else ("FAILED" if "price_range_passed" in observation else "NOT_REACHED"),
+                "spread_status":"PASSED" if observation.get("spread_passed") is True else ("FAILED" if "spread_passed" in observation else "NOT_REACHED"),
+                "opening_gap_status":"PASSED" if observation.get("opening_gap_passed") is True else ("FAILED" if "opening_gap_passed" in observation else "NOT_REACHED"),
                 "reason":None if ctx else reason},
             "preliminary_watchlist":{
                 "status":"SELECTED" if selected else ("NOT_SELECTED" if ctx else "NOT_REACHED"),
