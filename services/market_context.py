@@ -131,6 +131,28 @@ def time_of_day_relative_volume_diagnostic(
                 first_local = epoch_datetime(day_stamps[0]).astimezone(IST)
                 if first_local.time().replace(tzinfo=None) != time(9, 15):
                     return None, {"reason": "MISSING_0915_OPENING_BAR", "first_timestamp": day_stamps[0]}
+                # RVOL must use the same whole-session history integrity standard
+                # as the later independent scanner validator. Otherwise a session
+                # with extra, duplicate, or out-of-session bars can count as a valid
+                # reference here and be rejected after ranking.
+                if not 72 <= len(parsed) <= 75:
+                    return None, {
+                        "reason": "REFERENCE_SESSION_BAR_COUNT_OUTSIDE_72_TO_75",
+                        "observed_bars": len(parsed), "minimum_bars": 72,
+                        "maximum_bars": 75,
+                    }
+                for stamp, _raw_volume in parsed:
+                    local_stamp = epoch_datetime(stamp).astimezone(IST)
+                    clock = local_stamp.time().replace(tzinfo=None)
+                    if (
+                        local_stamp.date() != day or clock.second or clock.microsecond
+                        or not (time(9, 15) <= clock <= time(15, 25))
+                        or clock.minute % 5
+                    ):
+                        return None, {
+                            "reason": "INVALID_REFERENCE_SESSION_BAR_TIMESTAMP",
+                            "timestamp": stamp,
+                        }
                 # Keep the immutable per-session prefix cache used by the original
                 # RVOL path. The full raw sequence is still inspected for precise
                 # missing-versus-gap diagnostics.
