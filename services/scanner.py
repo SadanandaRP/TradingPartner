@@ -106,6 +106,7 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
     timestamp_errors = {}
     session_bar_counts = {}
     rejected_session_reasons = {}
+    excluded_extended_session_timestamps = {}
     for symbol, per_session in bars_by_symbol.items():
         symbol_counts = {day: int(per_session.get(day, 0)) for day in selected}
         session_bar_counts[symbol] = symbol_counts
@@ -114,28 +115,48 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
                    for day, count in symbol_counts.items() if count < 72}
         if timestamps_by_symbol is not None:
             symbol_times = timestamps_by_symbol.get(symbol, {})
+            regular_counts = {}
+            excluded_extended_by_day = {}
             for day in selected:
                 raw = symbol_times.get(day, [])
                 try:
                     stamps = [int(x) for x in raw]
-                    count = int(per_session.get(day, 0))
-                    if len(stamps) < 72 or len(stamps) > 75 or len(stamps) != count:
-                        raise ValueError("BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH")
                     if stamps != sorted(stamps) or len(stamps) != len(set(stamps)):
                         raise ValueError("OUT_OF_ORDER_OR_DUPLICATE_BAR")
+                    regular = []
+                    excluded_extended = []
                     for stamp in stamps:
                         local = datetime.fromtimestamp(stamp, IST)
                         if local.date().isoformat() != day:
                             raise ValueError("BAR_SESSION_DATE_MISMATCH")
                         clock = local.time().replace(tzinfo=None)
-                        if not (time(9, 15) <= clock <= time(15, 25)):
-                            raise ValueError("BAR_OUTSIDE_REGULAR_SESSION")
                         if clock.second or clock.microsecond or clock.minute % 5:
                             raise ValueError("BAR_NOT_ALIGNED_TO_5M_SESSION")
+                        if time(9, 15) <= clock <= time(15, 25):
+                            regular.append(stamp)
+                        elif clock in (time(15, 30), time(15, 35)):
+                            excluded_extended.append(stamp)
+                        else:
+                            raise ValueError("BAR_OUTSIDE_REGULAR_SESSION_NOT_RECOGNIZED_AS_EXTENDED")
+                    if len(excluded_extended) > 2:
+                        raise ValueError("TOO_MANY_EXTENDED_SESSION_BARS")
+                    raw_count = int(per_session.get(day, 0))
+                    if len(stamps) != raw_count:
+                        raise ValueError("RAW_BAR_COUNT_MISMATCH")
+                    if len(regular) < 72 or len(regular) > 75:
+                        raise ValueError("REGULAR_SESSION_BAR_COUNT_OUTSIDE_72_TO_75")
+                    regular_counts[day] = len(regular)
+                    excluded_extended_by_day[day] = excluded_extended
                 except (TypeError, ValueError, OverflowError, OSError) as exc:
                     reason = str(exc) or "INVALID_TIMESTAMP"
                     timestamp_errors.setdefault(symbol, {})[day] = reason
                     reasons[day] = reason
+            session_bar_counts[symbol] = regular_counts | {
+                day: 0 for day in selected if day not in regular_counts
+            }
+            excluded_extended_session_timestamps[symbol] = {
+                day: stamps for day, stamps in excluded_extended_by_day.items() if stamps
+            }
             missing = sorted(set(missing) | set(timestamp_errors.get(symbol, {})))
         if reasons:
             rejected_session_reasons[symbol] = reasons
