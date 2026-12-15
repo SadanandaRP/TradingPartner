@@ -2908,8 +2908,26 @@ def _recover_history_after_connect_locked():
             traded_day = (datetime.fromtimestamp(traded_at, timezone.utc).astimezone(_IST).date()
                           if traded_at else None)
             if 0 <= now_epoch - received <= 15 and traded_day == today:
-                _last_day_volume[symbol] = int(quote.get("volume") or 0)
-                _last_volume_date[symbol] = today.isoformat()
+                today_key = today.isoformat()
+                current_total = int(quote.get("volume") or 0)
+                previous_total = _last_day_volume.get(symbol)
+                previous_date = _last_volume_date.get(symbol)
+                counter_integrity = _session_volume_counter_integrity.get(symbol)
+                if not counter_integrity or counter_integrity.get("session_date") != today_key:
+                    counter_integrity = {
+                        "session_date": today_key, "valid": True, "reason": None,
+                    }
+                if (
+                    previous_date == today_key and previous_total is not None
+                    and current_total < int(previous_total)
+                ):
+                    counter_integrity = {
+                        "session_date": today_key, "valid": False,
+                        "reason": "CUMULATIVE_VOLUME_RESET_DURING_RECOVERY",
+                    }
+                _session_volume_counter_integrity[symbol] = counter_integrity
+                _last_day_volume[symbol] = current_total
+                _last_volume_date[symbol] = today_key
                 if traded_at:
                     _last_volume_timestamp[symbol] = int(traded_at)
         # Do not trust an in-progress bar across a reconnect. Subsequent bars
