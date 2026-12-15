@@ -18,13 +18,17 @@ def reset_socket_lifecycle_events():
     stream._recovery_cancel.clear()
     with stream._LOCK:
         prior_volume_states = dict(stream._five_minute_volume_buckets)
+        prior_session_volume_integrity = dict(stream._session_volume_counter_integrity)
         stream._five_minute_volume_buckets.clear()
+        stream._session_volume_counter_integrity.clear()
     yield
     stream._stopping.clear()
     stream._recovery_cancel.clear()
     with stream._LOCK:
         stream._five_minute_volume_buckets.clear()
         stream._five_minute_volume_buckets.update(prior_volume_states)
+        stream._session_volume_counter_integrity.clear()
+        stream._session_volume_counter_integrity.update(prior_session_volume_integrity)
 
 
 def test_socket_volume_observation_calculation_handles_verified_partial_reset_and_index():
@@ -169,6 +173,48 @@ def test_five_minute_volume_rejects_ambiguous_opening_delta_and_quantity_mismatc
     assert mismatch["integrity_invalidated"] is True
     assert mismatch["reason"] == "CUMULATIVE_DELTA_BELOW_LAST_TRADE_QTY"
 
+
+
+def test_intraday_cumulative_volume_reset_blocks_session_rvol_until_next_session(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    session = "2026-12-04"
+    bucket = int(datetime(2026, 12, 4, 9, 20, tzinfo=IST).timestamp())
+    with stream._LOCK:
+        stream._last_day_volume[symbol] = 1000
+        stream._last_volume_date[symbol] = session
+        stream._last_volume_timestamp[symbol] = bucket - 5
+        stream._session_volume_counter_integrity[symbol] = {
+            "session_date": session, "valid": True, "reason": None,
+        }
+
+    # The counter falls mid-session. The current bucket is invalidated.
+    stream._update_candles_locked(
+        symbol, 100.0, 900, bucket + 5, 10,
+    )
+    reset_state = stream._five_minute_volume_buckets[(symbol, bucket)]
+    assert reset_state["baseline_valid"] is False
+    assert reset_state["session_cumulative_volume_valid"] is False
+    assert reset_state["session_cumulative_volume_reason"] == "CUMULATIVE_VOLUME_RESET"
+
+    # A later 5m bucket may have a clean local delta, but the session total
+    # remains untrustworthy because the counter lost its earlier-session base.
+    next_bucket = bucket + 300
+    stream._update_candles_locked(
+        symbol, 100.1, 910, next_bucket + 5, 10,
+    )
+    recovered_state = stream._five_minute_volume_buckets[(symbol, next_bucket)]
+    assert recovered_state["baseline_valid"] is True
+    assert recovered_state["session_cumulative_volume_valid"] is False
+
+    # A new trading session starts a fresh cumulative counter.
+    next_session_stamp = int(datetime(2026, 12, 7, 9, 15, 5, tzinfo=IST).timestamp())
+    stream._update_candles_locked(
+        symbol, 100.2, 50, next_session_stamp, 50,
+    )
+    new_session_state = stream._five_minute_volume_buckets[
+        (symbol, next_session_stamp - (next_session_stamp % 300))
+    ]
+    assert new_session_state["session_cumulative_volume_valid"] is True
 
 def test_five_minute_aggregation_uses_verified_bucket_volume_not_each_minute_baseline():
     symbol = "NSE:RELIANCE-EQ"
@@ -2495,6 +2541,7 @@ def test_strategy_candle_bundle_uses_latest_verified_5m_volume_and_keeps_session
         "baseline_valid": True,
         "integrity_invalidated": False,
         "reason": "VALIDATED_EXACT_5M_OPENING_DELTA",
+        "session_cumulative_volume_valid": True,
         "observation_count": 9,
     }
     latest = {
