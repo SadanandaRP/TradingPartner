@@ -474,7 +474,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
                     if scanner_audit.get("status") == "VALID"
                     else "Global feed checks are not valid: " + (", ".join(scanner_issues) or "transport/recovery validation failed") + "."))
  # Global quality stays degraded until the initial sequential 1m -> 5m ->
- # 15m construction pass and its post-build validation have completed.
+ # 15m construction pass has processed every configured symbol.
  # Transport health remains separately visible to distinguish the two states.
  candle_construction_ready = candle_build_progress.get("initial_15m_construction_complete") is True
  candle_construction_reason = (
