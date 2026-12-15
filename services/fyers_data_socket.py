@@ -204,6 +204,7 @@ def _apply_price_queue_overflow():
             _queue_diagnostics["overflow_count"] += 1
             _queue_diagnostics["overflow_latched"] = True
     if first_overflow:
+        _invalidate_active_five_minute_volume_buckets("LOCAL_QUEUE_DATA_GAP")
         with _LOCK:
             # A local dropped-event gap is not a transport reconnect.
             # Keep the socket connected and let clean symbols continue scanning.
@@ -892,6 +893,7 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float, *,
                 if minutes == 5 and volume_states is not None and not is_index
                 else "NOT_APPLICABLE_INDEX" if is_index
                 else "VALIDATED" if baseline_valid
+                else "FIVE_MINUTE_VOLUME_EVIDENCE_MISSING" if minutes == 5 and volume_states is not None
                 else "ONE_OR_MORE_1M_CONSTITUENTS_UNVERIFIED"
             ),
             "volume_observation_diagnostic": (
@@ -1444,8 +1446,8 @@ def _socket_five_minute_volume_observation_state(
             valid, invalidated, reason = False, False, "NO_PRIOR_CUMULATIVE_ANCHOR"
         elif previous_bucket == bucket:
             valid, invalidated, reason = False, False, "FIVE_MINUTE_ANCHOR_WITHIN_BUCKET"
-        elif previous_bucket != bucket - 300:
-            valid, invalidated, reason = False, False, "FIVE_MINUTE_PREVIOUS_BUCKET_GAP"
+        elif previous_bucket is None or previous_bucket > bucket:
+            valid, invalidated, reason = False, False, "FIVE_MINUTE_ANCHOR_NOT_BEFORE_BUCKET"
         elif int(last_qty or 0) <= 0:
             valid, invalidated, reason = False, False, "LAST_TRADE_QTY_UNAVAILABLE_AT_5M_OPEN"
         elif delta is None:
