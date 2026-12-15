@@ -1192,6 +1192,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             failures_by_symbol.setdefault(failed_symbol,[]).append({
                 "stage":failure.get("stage"),"details":failure.get("details")})
     daily_item_symbols={symbol for symbol,_ in daily_items}
+    candidate_symbols={row["symbol"] for row in candidates}
     symbol_diagnostics={}
     for diagnostic_symbol in requested_universe:
         daily_rows=daily_by_symbol.get(diagnostic_symbol)
@@ -1215,17 +1216,17 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     ("FAILED" if daily_rows else "NOT_REACHED"),
                 "reason":None if diagnostic_symbol in daily_item_symbols else reason},
             "intraday_history":{
-                "status":"PASSED" if ctx else ("FAILED" if observation else ("FAILED" if diagnostic_symbol in daily_item_symbols else "NOT_REACHED")),
+                "status":"PASSED" if observation else ("FAILED" if diagnostic_symbol in daily_item_symbols else "NOT_REACHED"),
                 **observation,
                 "price_range_status":"PASSED" if observation.get("price_range_passed") is True else ("FAILED" if "price_range_passed" in observation else "NOT_REACHED"),
                 "spread_status":"PASSED" if observation.get("spread_passed") is True else ("FAILED" if "spread_passed" in observation else "NOT_REACHED"),
                 "opening_gap_status":"PASSED" if observation.get("opening_gap_passed") is True else ("FAILED" if "opening_gap_passed" in observation else "NOT_REACHED"),
                 "reason":None if ctx else reason},
             "preliminary_watchlist":{
-                "status":"SELECTED" if selected else ("NOT_SELECTED" if ctx else "NOT_REACHED"),
+                "status":"SELECTED" if selected else ("NOT_SELECTED" if diagnostic_symbol in candidate_symbols else "NOT_REACHED"),
                 "composite_score":preliminary_by_symbol.get(diagnostic_symbol,{}).get("composite_score"),
                 "sector":preliminary_by_symbol.get(diagnostic_symbol,{}).get("sector"),
-                "reason":None if selected else (reason or ("NOT_SELECTED_BY_PRELIMINARY_RANKING" if ctx else None))},
+                "reason":None if selected else (reason or ("NOT_SELECTED_BY_SECTOR_CAP_OR_PRELIMINARY_RANKING" if diagnostic_symbol in candidate_symbols else None))},
             "volume_verification":{
                 "status":"VERIFIED" if volume_verified else ("FAILED" if checked else "NOT_REACHED"),
                 "checked":checked,
