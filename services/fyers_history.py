@@ -251,11 +251,22 @@ def _capture_history_sample(symbol, resolution, candles, *, source, requested_da
     """Capture validated history for research and feed diagnostics, best effort."""
     if resolution in {"1", "5", "15"}:
         try:
-            from services.fyers_data_socket import record_history_bootstrap
-            record_history_bootstrap(
-                canonical_symbol(symbol), int(resolution), candles,
-                replace_existing=(resolution == "1"),
+            # Historical-only REST fetches must not acquire the socket candle
+            # builder lock. The bootstrap cache accepts current-session rows
+            # only, so calling it with prior-session-only data would add lock
+            # contention without adding any usable candle.
+            current_session = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+            has_current_session_rows = any(
+                epoch_ist_date(row.get("timestamp")) == current_session
+                for row in (candles or [])
+                if isinstance(row, dict) and row.get("timestamp") is not None
             )
+            if has_current_session_rows:
+                from services.fyers_data_socket import record_history_bootstrap
+                record_history_bootstrap(
+                    canonical_symbol(symbol), int(resolution), candles,
+                    replace_existing=(resolution == "1"),
+                )
         except Exception:
             # Diagnostics must never interrupt validated broker data delivery.
             pass
