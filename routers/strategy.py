@@ -1299,7 +1299,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "entry_authorized":False,"live_orders_enabled":False},
       "market_regime":regime,
       "market_context_diagnostics":performance.get("market_context_cache_errors",{}),
-      "history_preload":history_preload_snapshot(),
+      "history_preload":preload_state,
       "scan_performance":performance,
       "symbol_scan_timings":symbol_scan_timings,
       "symbol_diagnostics":symbol_diagnostics,
