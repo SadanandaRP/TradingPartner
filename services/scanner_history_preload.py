@@ -240,7 +240,7 @@ def _preload_intraday(symbol: str, days: int, end_date):
 
 def _preload_daily(symbol: str, local_date):
     from services.fyers_history import (
-        fetch_history, persist_history_cache, read_history_candles,
+        fetch_history, history_candle_saved_at, persist_history_cache, read_history_candles,
     )
 
     expected_sessions = _expected_sessions(local_date)
@@ -252,11 +252,20 @@ def _preload_daily(symbol: str, local_date):
     )
     source = "SQLITE_REUSED" if ready else None
     tail_error = None
+    previous_session_saved_at = history_candle_saved_at(
+        symbol, "D", date.fromisoformat(expected_previous),
+    ) if ready else None
+    previous_session_close_epoch = datetime.fromisoformat(
+        expected_previous + "T16:00:00+05:30"
+    ).timestamp()
+    refresh_daily_tail = (
+        not ready or previous_session_saved_at is None
+        or previous_session_saved_at < previous_session_close_epoch
+    )
 
-    # Refresh the recent daily tail on every app start. A daily candle fetched
-    # during yesterday's session may have been partial; it is not trusted as a
-    # completed previous-session candle on today's scanner run.
-    if cached:
+    # A daily candle fetched during the previous session may have been partial.
+    # Reuse it only when the database confirms it was persisted after session close.
+    if cached and refresh_daily_tail:
         try:
             tail = fetch_history(
                 symbol, "D", 5, end_date=local_date,
