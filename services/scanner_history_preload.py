@@ -258,6 +258,8 @@ def start_history_preload_worker():
         if _thread and _thread.is_alive():
             return snapshot()
         _stop.clear()
+        _set(status="RUNNING", started_at=datetime.now(timezone.utc).isoformat(),
+             completed_at=None, duration_seconds=None)
         _thread = threading.Thread(
             target=_run_guarded, name="TradingPartnerStartupHistoryPreload", daemon=True,
         )
