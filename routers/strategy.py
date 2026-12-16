@@ -415,6 +415,7 @@ def scan_endpoint(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_lengt
 
 
 def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
+    from services.scanner_history_preload import snapshot as history_preload_snapshot
     def progress(stage, detail):
         try:
             from services.research_scanner_worker import update_scan_progress
@@ -559,9 +560,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_evaluation_failed":0,"feed_sync_failed":0,"volume_unverified":0,"watchlist_volume_checked":0,"watchlist_volume_verified":0,"watchlist_volume_check_failed":0,"watchlist_rvol_checked":0,"watchlist_rvol_failed":0}
     validation_failures=[]
     indicator_quality={}
-    # Fetch independent daily series concurrently. The shared FYERS limiter and
-    # history adapter single-flight cache still govern provider traffic; only
-    # local cache/validation work is allowed to fan out, with a small bound.
+    # Read independent daily series concurrently from the startup SQLite cache.
+    # This stage is cache-only and never dispatches a provider request.
     def _daily_history_result(symbol):
         with _measure_symbol_stage(symbol_scan_timings, symbol, "daily_history_fetch"):
             try:
@@ -571,7 +571,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     with ThreadPoolExecutor(max_workers=min(4,len(requested)),thread_name_prefix="tp-daily-history") as pool:
         daily_history_results=list(pool.map(_daily_history_result,requested))
     for symbol_index, (symbol, history_result) in enumerate(zip(requested,daily_history_results), start=1):
-        progress("DAILY_HISTORY", f"Validating daily history {symbol_index}/{len(requested)} · {symbol}. Bounded history prefetch is complete.")
+        progress("DAILY_HISTORY", f"Reading preloaded daily history {symbol_index}/{len(requested)} · {symbol}; missing cache entries are reported per symbol.")
         try:
             daily_raw,history_error=history_result
             if history_error is not None:
@@ -658,9 +658,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         len(index_completed) >= 21
         and epoch_ist_date(index_completed[-1]["timestamp"]) == expected_previous_session
     )
-    # Cheap daily-only gates run before any per-symbol 5m history request. This
-    # preserves every strategy gate while avoiding expensive history work for
-    # symbols that cannot enter the candidate pool.
+    # Cheap daily-only gates run before per-symbol 5m cache reads. This preserves
+    # every strategy gate while avoiding unnecessary local processing.
     daily_prefilter_started=time.monotonic()
     daily_precheck={}
     daily_items=[]
@@ -736,10 +735,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 quote=quote_map.get(symbol)
                 m5,history_error=history_result
                 if history_error is not None:
-                    if history_error=="SCANNER_INTRADAY_HISTORY_BUDGET_EXHAUSTED":
-                        symbol_skip_reasons[symbol]=history_error
-                        continue
-                    raise MarketDataUnavailable("Intraday history unavailable: "+str(history_error)[:160]) from history_error
+                    raise MarketDataUnavailable("Intraday preloaded history unavailable: "+str(history_error)[:200]) from history_error
                 validation_counts["intraday_checked"]+=1
                 prepared, preparation_seconds = candidate_preparations.get(
                     symbol, ({"status":"ERROR","reason":"CANDIDATE_PREPARATION_MISSING"}, None))
@@ -1286,7 +1282,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "entry_authorized":False,"live_orders_enabled":False},
       "market_regime":regime,
       "market_context_diagnostics":performance.get("market_context_cache_errors",{}),
-      "history_preload":__import__("services.scanner_history_preload",fromlist=["snapshot"]).snapshot(),
+      "history_preload":history_preload_snapshot(),
       "scan_performance":performance,
       "symbol_scan_timings":symbol_scan_timings,
       "symbol_diagnostics":symbol_diagnostics,
