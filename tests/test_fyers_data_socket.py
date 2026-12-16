@@ -2316,6 +2316,8 @@ def test_derived_candle_diagnostic_reports_exact_missing_minute_intervals(monkey
     assert diagnostic["expected_source_count"] == 5
     assert diagnostic["observed_source_count"] == 4
     assert diagnostic["missing_source_timestamps"] == [base + 120]
+    assert diagnostic["observed_source_timestamps"] == [base, base + 60, base + 180, base + 240]
+    assert diagnostic["completed_source_timestamps"] == [base, base + 60, base + 180, base + 240]
 
 
 
