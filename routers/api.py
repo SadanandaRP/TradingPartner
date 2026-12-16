@@ -20,6 +20,7 @@ from services.health import system_health
 from services.market_intelligence import market_intelligence_snapshot
 from services.release import gates
 router=APIRouter()
+_QUOTE_STREAM_MAX_SECONDS = 4.0
 
 # A fresh check observes post-start WebSocket quotes without restarting the socket.
 _DATA_FEED_CHECK_LOCK=threading.Lock()
@@ -1436,7 +1437,7 @@ def socket_quote_stream():
         # EventSource reconnects automatically after each bounded session. Keeping
         # each response shorter than Uvicorn's 5s graceful timeout guarantees that
         # no idle browser stream can hold process shutdown open.
-        while time.monotonic() - stream_started < 4.0:
+        while time.monotonic() - stream_started < _QUOTE_STREAM_MAX_SECONDS:
             stream_state = socket_snapshot()
             signature = (
                 stream_state.get("messages_received", 0),
