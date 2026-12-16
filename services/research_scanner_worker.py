@@ -395,7 +395,7 @@ def _data_quality_readiness(quality: dict) -> dict:
 
 
 def _check_market_data_readiness(*, now=None):
-    """Use Data Feed Quality as the sole global scanner-start condition."""
+    """Require valid Data Feed Quality and startup-owned instrument/index prerequisites."""
     try:
         # Runtime import avoids a module-import cycle with the API router.
         from routers.api import data_feed_quality
