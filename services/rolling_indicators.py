@@ -6,19 +6,22 @@ Indicator calculations run on this worker, never in the tick/message path.
 """
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import queue
 import threading
 import time
 
-from services.strategy_engine import adx, atr, ema, relative_volume, vwap
+from services.strategy_engine import adx, atr, ema, relative_volume, true_ranges, vwap
+from core.time_utils import epoch_ist_date
 
 _QUEUE = queue.Queue(maxsize=256)
 _LOCK = threading.RLock()
 _STOP = threading.Event()
 _THREAD = None
 _HISTORY_SEEDS = {}
+_ROLLING_STATES = {}
 _STATE = {
     "status": "STOPPED",
     "worker_alive": False,
@@ -120,44 +123,187 @@ def _history_seed(symbol):
     return seed, None
 
 
+class _RollingState:
+    """Stateful EMA/ATR/VWAP/RVOL/ADX updates seeded from completed history."""
+
+    def __init__(self, five_history, fifteen_history):
+        self.five_count = len(five_history)
+        self.fifteen_count = len(fifteen_history)
+        closes = [Decimal(str(row["close"])) for row in five_history]
+        ema_values = ema(closes, 20)
+        atr_values = atr(five_history, 14)
+        self.ema20 = ema_values[-1] if ema_values else None
+        self.atr14 = atr_values[-1] if atr_values else None
+        self.alpha = Decimal(2) / Decimal(21)
+        self.previous_volumes = deque(
+            [Decimal(str(row["volume"])) for row in five_history[-20:]], maxlen=20,
+        )
+        self.session_day = epoch_ist_date(five_history[-1]["timestamp"]) if five_history else None
+        self.session_pv = Decimal(0)
+        self.session_volume = Decimal(0)
+        for row in five_history:
+            if epoch_ist_date(row["timestamp"]) == self.session_day:
+                volume = Decimal(str(row["volume"]))
+                typical = (
+                    Decimal(str(row["high"])) + Decimal(str(row["low"]))
+                    + Decimal(str(row["close"]))
+                ) / Decimal(3)
+                self.session_pv += typical * volume
+                self.session_volume += volume
+        self.vwap = (
+            self.session_pv / self.session_volume if self.session_volume else None
+        )
+        self.relative_volume20 = None
+        if len(five_history) > 20:
+            self.relative_volume20 = relative_volume(five_history, 20)[-1]
+        self.last_five = dict(five_history[-1]) if five_history else None
+
+        self.plus_dm = deque(maxlen=14)
+        self.minus_dm = deque(maxlen=14)
+        self.true_range = deque(maxlen=14)
+        self.adx14 = adx(fifteen_history, 14)[-1] if fifteen_history else None
+        self.dx_seed = []
+        if len(fifteen_history) > 1:
+            tr_values = true_ranges(fifteen_history)
+            plus_values = []
+            minus_values = []
+            for index in range(1, len(fifteen_history)):
+                up = Decimal(str(fifteen_history[index]["high"])) - Decimal(str(fifteen_history[index-1]["high"]))
+                down = Decimal(str(fifteen_history[index-1]["low"])) - Decimal(str(fifteen_history[index]["low"]))
+                plus_values.append(max(up, Decimal(0)) if up > down and up > 0 else Decimal(0))
+                minus_values.append(max(down, Decimal(0)) if down > up and down > 0 else Decimal(0))
+            self.plus_dm.extend(plus_values[-14:])
+            self.minus_dm.extend(minus_values[-14:])
+            self.true_range.extend(tr_values[1:][-14:])
+            if self.adx14 is None:
+                for index in range(13, len(plus_values)):
+                    start = index - 13
+                    tr_sum = sum(tr_values[start+1:index+2], Decimal(0))
+                    plus_sum = sum(plus_values[start:index+1], Decimal(0))
+                    minus_sum = sum(minus_values[start:index+1], Decimal(0))
+                    dx = (
+                        Decimal(0) if tr_sum == 0 or plus_sum + minus_sum == 0
+                        else abs(plus_sum-minus_sum)/(plus_sum+minus_sum)*Decimal(100)
+                    )
+                    self.dx_seed.append(dx)
+                self.dx_seed = self.dx_seed[-13:]
+        self.last_fifteen = dict(fifteen_history[-1]) if fifteen_history else None
+
+    def append_five(self, row):
+        stamp = int(row["timestamp"])
+        if self.last_five and stamp <= int(self.last_five["timestamp"]):
+            return
+        close = Decimal(str(row["close"]))
+        high = Decimal(str(row["high"]))
+        low = Decimal(str(row["low"]))
+        volume = Decimal(str(row["volume"]))
+        previous_close = Decimal(str(self.last_five["close"])) if self.last_five else close
+        tr = max(high-low, abs(high-previous_close), abs(low-previous_close))
+        if self.ema20 is not None:
+            self.ema20 = close*self.alpha + self.ema20*(Decimal(1)-self.alpha)
+        if self.atr14 is not None:
+            self.atr14 = (self.atr14*Decimal(13)+tr)/Decimal(14)
+        day = epoch_ist_date(stamp)
+        if self.session_day is not None and day != self.session_day:
+            self.session_pv = Decimal(0)
+            self.session_volume = Decimal(0)
+        self.session_day = day
+        typical = (high+low+close)/Decimal(3)
+        self.session_pv += typical*volume
+        self.session_volume += volume
+        self.vwap = self.session_pv/self.session_volume if self.session_volume else None
+        average_volume = (
+            sum(self.previous_volumes, Decimal(0))/Decimal(20)
+            if len(self.previous_volumes) == 20 else Decimal(0)
+        )
+        self.relative_volume20 = volume/average_volume if average_volume else None
+        self.previous_volumes.append(volume)
+        self.last_five = dict(row)
+        self.five_count += 1
+
+    def append_fifteen(self, row):
+        stamp = int(row["timestamp"])
+        if self.last_fifteen and stamp <= int(self.last_fifteen["timestamp"]):
+            return
+        high = Decimal(str(row["high"]))
+        low = Decimal(str(row["low"]))
+        close = Decimal(str(row["close"]))
+        previous_high = Decimal(str(self.last_fifteen["high"])) if self.last_fifteen else high
+        previous_low = Decimal(str(self.last_fifteen["low"])) if self.last_fifteen else low
+        previous_close = Decimal(str(self.last_fifteen["close"])) if self.last_fifteen else close
+        up = high-previous_high
+        down = previous_low-low
+        plus = max(up, Decimal(0)) if up > down and up > 0 else Decimal(0)
+        minus = max(down, Decimal(0)) if down > up and down > 0 else Decimal(0)
+        tr = max(high-low, abs(high-previous_close), abs(low-previous_close))
+        self.plus_dm.append(plus)
+        self.minus_dm.append(minus)
+        self.true_range.append(tr)
+        if len(self.plus_dm) == 14:
+            tr_sum = sum(self.true_range, Decimal(0))
+            plus_sum = sum(self.plus_dm, Decimal(0))
+            minus_sum = sum(self.minus_dm, Decimal(0))
+            dx = (
+                Decimal(0) if tr_sum == 0 or plus_sum+minus_sum == 0
+                else abs(plus_sum-minus_sum)/(plus_sum+minus_sum)*Decimal(100)
+            )
+            if self.adx14 is None:
+                self.dx_seed.append(dx)
+                if len(self.dx_seed) >= 14:
+                    self.adx14 = sum(self.dx_seed[-14:], Decimal(0))/Decimal(14)
+                    self.dx_seed.clear()
+            else:
+                self.adx14 = (self.adx14*Decimal(13)+dx)/Decimal(14)
+        self.last_fifteen = dict(row)
+        self.fifteen_count += 1
+
+
 def _calculate(payload):
     symbol = payload["symbol"]
     (historical_five, historical_fifteen), seed_error = _history_seed(symbol)
+    if not historical_five or len(historical_fifteen) < 29:
+        return {
+            "symbol": symbol, "status": "WARMING",
+            "generation": payload["generation"],
+            "history_seed_status": "WAITING" if not historical_five else "INSUFFICIENT",
+            "history_seed_error": seed_error or "INSUFFICIENT_PRELOADED_15M_HISTORY",
+            "five_minute_count": len(historical_five) + len(payload["five"]),
+            "fifteen_minute_count": len(historical_fifteen) + len(payload["fifteen"]),
+            "latest_5m_timestamp": None, "latest_15m_timestamp": None,
+            "ema20": None, "atr14": None, "vwap": None,
+            "relative_volume20": None, "adx14": None,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "entry_authorized": False, "live_orders_enabled": False,
+        }
+    state = _ROLLING_STATES.get(symbol)
+    if state is None:
+        state = _RollingState(historical_five, historical_fifteen)
+        _ROLLING_STATES[symbol] = state
     live_five = sorted(payload["five"], key=lambda row: int(row["timestamp"]))
     live_fifteen = sorted(payload["fifteen"], key=lambda row: int(row["timestamp"]))
-    five = historical_five + live_five
-    fifteen = historical_fifteen + live_fifteen
-    closes = [Decimal(str(row["close"])) for row in five]
-    ema_values = ema(closes, 20)
-    atr_values = atr(five, 14)
-    vwap_values = vwap(five)
-    rvol_values = relative_volume(five, 20)
-    adx_values = adx(fifteen, 14)
+    for row in live_five:
+        state.append_five(row)
+    for row in live_fifteen:
+        state.append_fifteen(row)
+    ready = all(value is not None for value in (
+        state.ema20, state.atr14, state.vwap,
+        state.relative_volume20, state.adx14,
+    ))
     return {
-        "symbol": symbol,
-        "status": "READY" if (
-            historical_five
-            and ema_values and ema_values[-1] is not None
-            and atr_values and atr_values[-1] is not None
-            and vwap_values and vwap_values[-1] is not None
-            and rvol_values and rvol_values[-1] is not None
-            and adx_values and adx_values[-1] is not None
-        ) else "WARMING",
-        "generation": payload["generation"],
-        "history_seed_status": "READY" if historical_five else "WAITING",
-        "history_seed_error": seed_error,
-        "five_minute_count": len(five),
-        "fifteen_minute_count": len(fifteen),
-        "latest_5m_timestamp": int(five[-1]["timestamp"]) if five else None,
-        "latest_15m_timestamp": int(fifteen[-1]["timestamp"]) if fifteen else None,
-        "ema20": _decimal_text(ema_values[-1] if ema_values else None),
-        "atr14": _decimal_text(atr_values[-1] if atr_values else None),
-        "vwap": _decimal_text(vwap_values[-1] if vwap_values else None),
-        "relative_volume20": _decimal_text(rvol_values[-1] if rvol_values else None),
-        "adx14": _decimal_text(adx_values[-1] if adx_values else None),
+        "symbol": symbol, "status": "READY" if ready else "WARMING",
+        "generation": payload["generation"], "history_seed_status": "READY",
+        "history_seed_error": None,
+        "five_minute_count": state.five_count,
+        "fifteen_minute_count": state.fifteen_count,
+        "latest_5m_timestamp": int(state.last_five["timestamp"]) if state.last_five else None,
+        "latest_15m_timestamp": int(state.last_fifteen["timestamp"]) if state.last_fifteen else None,
+        "ema20": _decimal_text(state.ema20),
+        "atr14": _decimal_text(state.atr14),
+        "vwap": _decimal_text(state.vwap),
+        "relative_volume20": _decimal_text(state.relative_volume20),
+        "adx14": _decimal_text(state.adx14),
         "updated_at": datetime.now(timezone.utc).isoformat(),
-        "entry_authorized": False,
-        "live_orders_enabled": False,
+        "entry_authorized": False, "live_orders_enabled": False,
     }
 
 
@@ -199,6 +345,7 @@ def start_rolling_indicator_worker():
             return snapshot()
         _STOP.clear()
         _HISTORY_SEEDS.clear()
+        _ROLLING_STATES.clear()
         _STATE.update(
             status="STARTING", published=0, processed=0, dropped=0,
             failed_symbols=0, last_error=None, last_processed_at=None, symbols={},
