@@ -940,3 +940,43 @@ def test_prefix_bootstrap_retry_backoff_starts_at_60_seconds_and_caps_at_15_minu
     assert _prefix_bootstrap_retry_delay(0) == 60.0
     assert [_prefix_bootstrap_retry_delay(n) for n in range(1,5)] == [120.0,240.0,480.0,900.0]
     assert _prefix_bootstrap_retry_delay(8) == 900.0
+
+
+def test_scanner_readiness_waits_for_startup_instrument_master_preload(monkeypatch):
+    from routers import api
+    from services import scanner_history_preload
+    from services.research_scanner_worker import _check_market_data_readiness
+
+    monkeypatch.setattr(api, "data_feed_quality", lambda: {
+        "status": "HEALTHY", "scanner_feed_status": "VALID",
+    })
+    monkeypatch.setattr(scanner_history_preload, "snapshot", lambda: {
+        "status": "RUNNING", "instrument_master_status": "WAITING",
+        "instrument_master_error": None, "index_context_status": "WAITING",
+    })
+
+    result = _check_market_data_readiness()
+
+    assert result["status"] == "WAITING_FOR_HISTORY_PRELOAD"
+    assert "instrument master" in result["reason"].lower()
+    assert result["entry_authorized"] is False
+
+
+def test_scanner_readiness_waits_for_index_context_preload(monkeypatch):
+    from routers import api
+    from services import scanner_history_preload
+    from services.research_scanner_worker import _check_market_data_readiness
+
+    monkeypatch.setattr(api, "data_feed_quality", lambda: {
+        "status": "HEALTHY", "scanner_feed_status": "VALID",
+    })
+    monkeypatch.setattr(scanner_history_preload, "snapshot", lambda: {
+        "status": "RUNNING", "instrument_master_status": "READY",
+        "index_context_status": "RUNNING",
+    })
+
+    result = _check_market_data_readiness()
+
+    assert result["status"] == "WAITING_FOR_HISTORY_PRELOAD"
+    assert "index" in result["reason"].lower()
+    assert result["entry_authorized"] is False
