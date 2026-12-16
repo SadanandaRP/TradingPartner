@@ -908,6 +908,7 @@ def _finalize_due_candles_locked():
 
         with _LOCK:
             indicator_generation = int(_CANDLE_VALIDATION_STATE.get("generation") or 0)
+            indicator_feed_generation = int(_state.get("feed_generation") or 0)
             indicator_payloads = {
                 symbol: (
                     [
@@ -926,6 +927,7 @@ def _finalize_due_candles_locked():
         for symbol, (five_rows, fifteen_rows) in indicator_payloads.items():
             publish_completed_candles(
                 symbol, five_rows, fifteen_rows, indicator_generation,
+                feed_generation=indicator_feed_generation,
             )
     except Exception:
         _logger.exception("Completed-candle indicator snapshot publication failed.")

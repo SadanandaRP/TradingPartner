@@ -56,7 +56,7 @@ def _set_symbol(symbol, **values):
         _STATE["symbols"][symbol] = row
 
 
-def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, generation):
+def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, generation, feed_generation=0):
     """Queue detached, completed canonical candle rows without waiting for the worker."""
     if _STOP.is_set():
         return False
@@ -67,6 +67,7 @@ def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, gen
         "fifteen": tuple(dict(row) for row in fifteen_minute_rows
                          if row.get("complete") is True),
         "generation": int(generation),
+        "feed_generation": int(feed_generation),
         "published_at": time.time(),
     }
     try:
@@ -280,8 +281,9 @@ def _calculate(payload):
     state = _ROLLING_STATES.get(symbol)
     live_five = sorted(payload["five"], key=lambda row: int(row["timestamp"]))
     live_fifteen = sorted(payload["fifteen"], key=lambda row: int(row["timestamp"]))
-    rebuild = state is None
-    if state is not None:
+    incoming_feed_generation = int(payload.get("feed_generation") or 0)
+    rebuild = state is None or int(getattr(state, "feed_generation", -1)) != incoming_feed_generation
+    if state is not None and not rebuild:
         if live_five and state.last_five:
             latest_live = int(live_five[-1]["timestamp"])
             same_stamp = next((row for row in live_five
@@ -298,6 +300,7 @@ def _calculate(payload):
             )
     if rebuild:
         state = _RollingState(historical_five, historical_fifteen)
+        state.feed_generation = incoming_feed_generation
         _ROLLING_STATES[symbol] = state
     for row in live_five:
         state.append_five(row)
@@ -309,7 +312,8 @@ def _calculate(payload):
     ))
     return {
         "symbol": symbol, "status": "READY" if ready else "WARMING",
-        "generation": payload["generation"], "history_seed_status": "READY",
+        "generation": payload["generation"], "feed_generation": incoming_feed_generation,
+        "history_seed_status": "READY",
         "history_seed_error": None,
         "five_minute_count": state.five_count,
         "fifteen_minute_count": state.fifteen_count,
