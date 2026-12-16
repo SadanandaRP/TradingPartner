@@ -119,14 +119,29 @@ def _research_decisions(result):
         decisions_by_symbol[str(symbol)] = merged
     coverage = result.get("scan_coverage") or {}
     requested_symbols = list(coverage.get("requested_symbols") or [])
+    skip_reasons = coverage.get("symbol_skip_reasons") or {}
+
+    # Coverage payloads from older/partial scan paths may omit requested_symbols.
+    # Preserve every explicit skip key rather than silently dropping those symbols.
+    if not requested_symbols:
+        requested_symbols = list(skip_reasons)
+    if not requested_symbols and result.get("universe_requested"):
+        try:
+            from services.market_data import WATCHLIST
+            requested_symbols = list(WATCHLIST)
+        except Exception:
+            requested_symbols = []
+
     for symbol in requested_symbols:
-        if str(symbol) not in decisions_by_symbol:
-            reason = (coverage.get("symbol_skip_reasons") or {}).get(symbol)
-            decisions_by_symbol[str(symbol)] = {
-                "symbol": str(symbol), "status": "DIAGNOSTIC_ONLY",
+        key = str(symbol)
+        if key not in decisions_by_symbol:
+            reason = skip_reasons.get(symbol) or skip_reasons.get(key)
+            decisions_by_symbol[key] = {
+                "symbol": key,
+                "status": "SKIPPED" if reason else "DIAGNOSTIC_ONLY",
                 "reason": reason or "NO_PER_SYMBOL_OUTCOME_RETURNED_BY_SCAN",
                 "source": "SCANNER_COVERAGE_DIAGNOSTIC",
-                "diagnostics": diagnostics.get(symbol),
+                "diagnostics": diagnostics.get(symbol) or diagnostics.get(key),
                 "entry_authorized": False, "live_orders_enabled": False,
             }
     return list(decisions_by_symbol.values())
