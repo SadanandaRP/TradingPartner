@@ -26,6 +26,8 @@ _LOCK = threading.RLock()
 # One global candle-build lock guarantees that only one symbol is aggregated at a time.
 _SYMBOL_EVENT_LOCKS = {symbol: threading.RLock() for symbol in _SYMBOLS}
 _CANDLE_BUILD_LOCK = threading.RLock()
+# Own the complete universe cycle: no second caller may interleave timeframe passes.
+_CANDLE_PASS_LOCK = threading.Lock()
 _CANDLE_BUILD_STATE = {
     "active_symbol": None, "last_symbol": None, "stage": "IDLE",
     "started_at": None, "completed_at": None,
@@ -328,6 +330,12 @@ def _initial_1m_history_pass_ready() -> bool:
 
 
 def _finalize_due_candles():
+    """Run one non-overlapping, universe-wide sequential candle cycle."""
+    with _CANDLE_PASS_LOCK:
+        return _finalize_due_candles_locked()
+
+
+def _finalize_due_candles_locked():
     """Run universe-wide candle passes in strict 1m -> 5m -> 15m order.
 
     The first audit is deferred until at least one completed 1m bar exists.
@@ -1367,7 +1375,8 @@ def _rebuild_derived_candles_unlocked(symbol: str) -> None:
 
 def _rebuild_derived_candles(symbol: str) -> None:
     """Build one symbol's derived frames under the single worker's global lock."""
-    with _CANDLE_BUILD_LOCK:
+    with _CANDLE_PASS_LOCK:
+      with _CANDLE_BUILD_LOCK:
         with _LOCK:
             _CANDLE_BUILD_STATE.update(
                 active_symbol=symbol, stage="BUILDING_5M",
