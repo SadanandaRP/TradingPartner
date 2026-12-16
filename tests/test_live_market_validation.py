@@ -202,7 +202,7 @@ def test_socket_start_subscribes_once_to_all_symbols_using_symbol_updates(monkey
     assert result["entry_authorized"] is False
 
 
-def test_socket_close_and_error_mark_feed_untrusted():
+def test_socket_close_marks_transport_untrusted_but_sdk_error_is_diagnostic():
     stream._state.update(connected=True, status="CONNECTED", recovery_required=False)
     stream._on_close({"message": "closed"})
     state = stream.snapshot()
@@ -211,16 +211,21 @@ def test_socket_close_and_error_mark_feed_untrusted():
     assert state["reconnect_gap_detected"] is True
     assert state["recovery_required"] is True
 
-    stream._state.update(connected=True, status="CONNECTED", recovery_required=False)
+    # A provider SDK error can be subscription-level while the transport stays
+    # open. Only the close/worker-exit path marks the feed disconnected.
+    stream._socket_diagnostics["last_disconnect_at"] = None
+    stream._socket_diagnostics["last_feed_gap_at"] = None
+    stream._state.update(
+        connected=True, status="CONNECTED", recovery_required=False,
+        reconnect_gap_detected=False,
+    )
     stream._on_error(RuntimeError("provider error"))
     state = stream.snapshot()
-    assert state["status"] == "DEGRADED"
-    assert state["connected"] is False
-    assert state["reconnect_gap_detected"] is True
-    assert state["recovery_required"] is True
-    assert state["last_error"] == "RuntimeError"
-
-
+    assert state["status"] == "CONNECTED"
+    assert state["connected"] is True
+    assert state["reconnect_gap_detected"] is False
+    assert state["recovery_required"] is False
+    assert state["last_error"] == "FYERS_SDK_ERROR_RuntimeError"
 def test_socket_recovery_does_not_fan_out_historical_rest_requests(monkeypatch):
     now = datetime.now(IST).replace(hour=10, minute=0, second=0, microsecond=0)
     monkeypatch.setattr(stream.time, "time", lambda: now.timestamp())
