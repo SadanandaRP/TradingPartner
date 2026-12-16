@@ -7,7 +7,7 @@ IST=ZoneInfo("Asia/Kolkata")
 def _session(day,volume,missing_index=None):
     start=datetime(day.year,day.month,day.day,9,15,tzinfo=IST)
     rows=[]
-    for i in range(6):
+    for i in range(75):
         if i==missing_index:continue
         ts=int((start+timedelta(minutes=5*i)).timestamp())
         rows.append({"timestamp":ts,"open":"100","high":"101","low":"99","close":"100","volume":str(volume)})
