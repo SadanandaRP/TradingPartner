@@ -107,6 +107,8 @@ def history_diagnostics(symbol: str, resolution: str, days: int, end_date: date 
 def _read_database_history_cache(key, start, end):
     """Read a previously validated history window from the local SQLite cache."""
     global _DATABASE_CACHE_LAST_ERROR
+    with _CACHE_LOCK:
+        _DATABASE_CACHE_LAST_ERROR = None
     try:
         from core.database import connect
         with connect() as db:
