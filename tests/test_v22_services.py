@@ -38,12 +38,13 @@ def test_release_gate_fail_closed():
     assert r["status"]=="NOT_APPROVED" and all(x["status"]=="NOT_EVIDENCED" for x in r["gates"])
 
 
-def test_midday_is_confirmation_only():
-    dt=datetime(2026,12,7,6,45,tzinfo=timezone.utc)  # 12:15 IST
-    policy=session_policy(dt)
-    assert not policy["new_entries_allowed_by_clock"]
-    assert policy["activity"]=="MIDDAY_CONFIRMATION_NO_NEW_ENTRIES"
-
+def test_midday_remains_inside_continuous_entry_window():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    midday = datetime(2026, 12, 7, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    result = session_policy(midday)
+    assert result["activity"] == "CONTINUOUS_ENTRY_WINDOW"
+    assert result["new_entries_allowed_by_clock"] is True
 def test_manual_quality_path_can_omit_strategy_candles_but_not_quote_integrity():
     from monitoring.data_quality import assess_quality
     valid=assess_quality(age_seconds=1,candles_complete=False,candles_required=False)
