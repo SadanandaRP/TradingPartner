@@ -67,7 +67,7 @@ def test_socket_volume_observation_calculation_handles_verified_partial_reset_an
     assert index[6] is False
 
 
-def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
+def test_symbol_update_builds_only_observed_one_minute_source_until_five_sources_complete(monkeypatch):
     stamp = int(datetime(2026, 12, 4, 9, 15, 10, tzinfo=IST).timestamp())
     fake_now = [stamp + 1]
     monkeypatch.setattr(stream.time, "time", lambda: fake_now[0])
@@ -77,6 +77,7 @@ def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
         stream._last_day_volume.clear()
         stream._last_volume_date.clear()
         stream._last_trade_timestamp.clear()
+        stream._last_volume_timestamp.clear()
         stream._state["messages_received"] = 0
         stream._state["connected"] = True
         stream._state["recovery_required"] = False
@@ -98,32 +99,22 @@ def test_symbol_update_is_normalized_and_local_candles_are_built(monkeypatch):
     assert quote["ltp"] == 100.2
     assert quote["source"] == "FYERS_DATA_SOCKET"
 
-    bars = stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=False)
-    assert len(bars) == 1
-    assert bars[0]["open"] == 100.0
-    assert bars[0]["high"] == 100.2
-    assert bars[0]["close"] == 100.2
-    assert bars[0]["volume"] == 200
-    # The delta is only the observed sub-interval, not the entire 5m/15m
-    # candle. Never promote it to a complete-bar RVOL baseline.
-    assert bars[0]["volume_baseline_valid"] is False
-    assert bars[0]["volume_source"] == "DERIVED_FROM_1M_BASELINE_UNVERIFIED"
+    one_minute = stream.candle_snapshot("NSE:RELIANCE-EQ", 1, completed_only=False)
+    assert len(one_minute) == 2
+    assert one_minute[0]["timestamp"] == stamp - stamp % 60
+    assert one_minute[1]["timestamp"] == stamp + 60 - (stamp + 60) % 60
+    assert one_minute[0]["source"] == "FYERS_SOCKET_1M"
+    assert one_minute[1]["source"] == "FYERS_SOCKET_1M"
+    assert one_minute[1]["volume"] == 200
+    assert one_minute[1]["volume_baseline_valid"] is False
 
-    fifteen = stream.candle_snapshot("NSE:RELIANCE-EQ", 15, completed_only=False)
-    assert len(fifteen) == 1
-    assert fifteen[0]["open"] == 100.0
-    assert fifteen[0]["close"] == 100.2
-    assert fifteen[0]["volume"] == 200
-    assert fifteen[0]["volume_baseline_valid"] is False
-    assert fifteen[0]["volume_source"] == "DERIVED_FROM_1M_BASELINE_UNVERIFIED"
+    # A partial minute cannot be promoted into a 5m/15m candle.
+    assert stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=False) == []
+    assert stream.candle_snapshot("NSE:RELIANCE-EQ", 15, completed_only=False) == []
 
-    # Delayed exchange updates must not roll the latest quote or candles back.
     stale = {**second, "ltp": 99.0, "last_traded_time": stamp + 30, "vol_traded_today": 1100}
     assert stream.handle_message(stale) is False
     assert stream.quote_snapshot("NSE:RELIANCE-EQ")["ltp"] == 100.2
-
-
-
 def test_five_minute_volume_accepts_cumulative_deltas_across_one_minute_boundaries():
     bucket = int(datetime(2026, 12, 4, 9, 20, tzinfo=IST).timestamp())
     session = "2026-12-04"
@@ -609,7 +600,7 @@ def test_5m_rebuild_aggregates_only_new_bucket_after_initial_history(monkeypatch
     monkeypatch.setattr(stream, "_aggregate_minute_rows", capture)
     stream._rebuild_5m_candles_unlocked(symbol)
 
-    assert processed == [base + offset * 60 for offset in range(15, 20)]
+    assert processed == [base + offset * 60 for offset in range(10, 20)]
     assert base + 900 in stream._candles[(symbol, 5)]
     assert len(stream._candles[(symbol, 5)]) == 4
 
@@ -724,7 +715,7 @@ def test_15m_readiness_requires_usable_socket_derived_candle_for_each_required_s
                     stream._candles[key] = value
 
 
-def test_one_minute_and_derived_candles_report_mixed_timestamp_sources(monkeypatch):
+def test_one_minute_mixed_timestamp_sources_do_not_create_partial_derived_candles(monkeypatch):
     symbol = "NSE:NIFTY50-INDEX"
     start = int(datetime(2026, 12, 11, 9, 15, 10, tzinfo=IST).timestamp())
     monkeypatch.setattr(stream.time, "time", lambda: start + 30)
@@ -745,18 +736,13 @@ def test_one_minute_and_derived_candles_report_mixed_timestamp_sources(monkeypat
         )
         stream._update_candles(
             symbol, 100.1, 0, start + 10, 0,
-            timestamp_source="SOCKET_RECEIVE_TIME",
+            timestamp_source="EXCHANGE_FEED_TIME",
         )
         one = stream.candle_snapshot(symbol, 1, completed_only=False)[0]
-        assert one["timestamp_source"] == "MIXED_1M_TIMESTAMP_SOURCES"
-        assert one["timestamp_sources"] == [
-            "EXCHANGE_FEED_TIME", "SOCKET_RECEIVE_TIME"
-        ]
-        derived = stream.candle_snapshot(symbol, 5, completed_only=False)[0]
-        assert derived["timestamp_source"] == "MIXED_1M_TIMESTAMP_SOURCES"
-        assert derived["timestamp_sources"] == [
-            "EXCHANGE_FEED_TIME", "SOCKET_RECEIVE_TIME"
-        ]
+        assert one["timestamp_source"] == "EXCHANGE_FEED_TIME"
+        assert one["timestamp_sources"] == ["EXCHANGE_FEED_TIME"]
+        assert stream.candle_snapshot(symbol, 5, completed_only=False) == []
+        assert stream.candle_snapshot(symbol, 15, completed_only=False) == []
     finally:
         with stream._LOCK:
             for minutes, rows in old_rows.items():
@@ -768,8 +754,6 @@ def test_one_minute_and_derived_candles_report_mixed_timestamp_sources(monkeypat
                 stream._last_observation_timestamp.pop(symbol, None)
             else:
                 stream._last_observation_timestamp[symbol] = old_observation
-
-
 def test_partial_derived_buckets_are_not_counted_as_completed_symbols(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
     stamp = int(datetime(2026, 12, 11, 9, 15, tzinfo=IST).timestamp())
@@ -841,7 +825,7 @@ def test_current_session_one_minute_history_never_seeds_live_candle_cache(monkey
     history = stream.history_bootstrap_snapshot(symbol, 1)
     assert history["completed_candles"] == 5
     assert all(row["source"] == "FYERS_HISTORY_BOOTSTRAP"
-               for row in stream._history_candles[(symbol, 1)])
+               for row in stream._history_candles[(symbol, 1)].values())
     assert stream.candle_snapshot(symbol, 1, completed_only=False) == []
     assert stream.candle_snapshot(symbol, 5, completed_only=False) == []
     assert stream.candle_snapshot(symbol, 15, completed_only=False) == []
@@ -934,7 +918,7 @@ def test_history_bootstrap_rejects_out_of_session_and_unknown_symbols(monkeypatc
     }]) == 0
 
 
-def test_single_last_trade_quantity_does_not_claim_volume_baseline(monkeypatch):
+def test_single_last_trade_quantity_does_not_claim_one_minute_volume_baseline(monkeypatch):
     stamp = int(datetime(2026, 12, 4, 9, 15, 10, tzinfo=IST).timestamp())
     monkeypatch.setattr(stream.time, "time", lambda: stamp + 1)
     with stream._LOCK:
@@ -942,6 +926,7 @@ def test_single_last_trade_quantity_does_not_claim_volume_baseline(monkeypatch):
         stream._last_day_volume.clear()
         stream._last_volume_date.clear()
         stream._last_trade_timestamp.clear()
+        stream._last_volume_timestamp.clear()
         stream._state["connected"] = True
         stream._state["recovery_required"] = False
 
@@ -951,13 +936,11 @@ def test_single_last_trade_quantity_does_not_claim_volume_baseline(monkeypatch):
         "last_traded_qty": 25,
     }) is True
     bar = stream.candle_snapshot(
-        "NSE:RELIANCE-EQ", 5, completed_only=False
+        "NSE:RELIANCE-EQ", 1, completed_only=False
     )[0]
     assert bar["volume"] == 25
     assert bar["volume_baseline_valid"] is False
-    assert bar["volume_source"] == "DERIVED_FROM_1M_BASELINE_UNVERIFIED"
-
-
+    assert bar["volume_source"] == "FYERS_LAST_TRADE_QTY_PARTIAL"
 def test_unknown_or_malformed_socket_messages_are_ignored():
     assert stream.handle_message({"type": "cn", "symbol": "NSE:RELIANCE-EQ"}) is False
     assert stream.handle_message({
@@ -1010,7 +993,7 @@ def test_rest_rate_limit_applies_retry_after_backoff(monkeypatch):
         md._REST_COOLDOWN_UNTIL = 0.0
 
 
-def test_index_symbols_are_aggregated_too(monkeypatch):
+def test_index_symbol_creates_observed_one_minute_source_without_volume_or_partial_aggregates(monkeypatch):
     stamp = int(datetime(2026, 12, 4, 9, 15, 10, tzinfo=IST).timestamp())
     monkeypatch.setattr(stream.time, "time", lambda: stamp + 1)
     with stream._LOCK:
@@ -1019,23 +1002,19 @@ def test_index_symbols_are_aggregated_too(monkeypatch):
         stream._last_day_volume.clear()
         stream._last_volume_date.clear()
         stream._last_trade_timestamp.clear()
+        stream._last_observation_timestamp.clear()
     message = {
         "type": "if", "symbol": "NSE:NIFTY50-INDEX", "ltp": 26000,
         "exch_feed_time": stamp,
     }
     assert stream.handle_message(message) is True
-    assert len(stream.candle_snapshot("NSE:NIFTY50-INDEX", 5, completed_only=False)) == 1
-    assert len(stream.candle_snapshot("NSE:NIFTY50-INDEX", 15, completed_only=False)) == 1
-    health = stream.snapshot()["symbol_health"]["NSE:NIFTY50-INDEX"]
-    assert health["quote_seen"] is True
-    assert "5m" in health["candles"]
-    assert "15m" in health["candles"]
-    # Index OHLC is valid market context even though index volume is absent.
-    bars = stream.candle_snapshot("NSE:NIFTY50-INDEX", 5, completed_only=False)
-    assert bars[0]["volume_baseline_valid"] is False
-    assert bars[0]["volume_source"] == "NOT_APPLICABLE_INDEX_NO_VOLUME"
-
-
+    one = stream.candle_snapshot("NSE:NIFTY50-INDEX", 1, completed_only=False)
+    assert len(one) == 1
+    assert one[0]["source"] == "FYERS_SOCKET_1M"
+    assert one[0]["volume"] == 0
+    assert one[0]["volume_source"] == "NOT_APPLICABLE_INDEX_NO_VOLUME"
+    assert stream.candle_snapshot("NSE:NIFTY50-INDEX", 5, completed_only=False) == []
+    assert stream.candle_snapshot("NSE:NIFTY50-INDEX", 15, completed_only=False) == []
 def test_strategy_history_uses_validated_local_session_bars(monkeypatch):
     from datetime import timedelta
     from services import fyers_history as history
