@@ -236,15 +236,24 @@ def _one_minute_session_continuity_diagnostic(
         status = "DEGRADED"
         coverage_status = "INCOMPLETE_OR_UNCONFIRMED_INTERVALS"
 
-    unconfirmed_details = [
-        {
+    elapsed_row_by_stamp = {stamp: row for stamp, row in elapsed_rows}
+    unconfirmed_details = []
+    for stamp in full_unconfirmed:
+        row = elapsed_row_by_stamp.get(stamp)
+        evidence = callback_evidence.get(stamp) or {}
+        callback_count = int(evidence.get("symbol_update_count") or 0)
+        reason = (
+            row.get("minute_coverage_reason") or row.get("completion_reason") or "ELAPSED_ROW_NOT_MARKED_COMPLETE"
+            if row else
+            "CALLBACK_OBSERVED_BUT_NO_VALID_1M_ROW" if callback_count else
+            "NO_CALLBACK_EVIDENCE_TO_CONFIRM_NO_TRADE_OR_FEED_GAP"
+        )
+        unconfirmed_details.append({
             "timestamp": stamp,
-            "reason": row.get("minute_coverage_reason") or row.get("completion_reason") or "ELAPSED_ROW_NOT_MARKED_COMPLETE",
-            "minute_coverage_valid": row.get("minute_coverage_valid"),
-        }
-        for stamp, row in sorted(elapsed_rows, key=lambda item: item[0])
-        if stamp in unconfirmed_stamps
-    ]
+            "reason": reason,
+            "minute_coverage_valid": row.get("minute_coverage_valid") if row else None,
+            "callback_updates": callback_count,
+        })
     recent_unconfirmed_details = [
         detail for detail in unconfirmed_details
         if detail["timestamp"] in recent_expected_set
