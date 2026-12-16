@@ -37,7 +37,8 @@ class FakeFyers:
 def test_history_supports_one_minute_resolution_and_validates_minute_alignment(monkeypatch):
     stamp = int(datetime(2026, 12, 4, 9, 16, tzinfo=IST).timestamp())
     client = FakeFyers([[stamp, "100", "102", "99", "101", "125"]])
-    monkeypatch.setattr(history, "get_fyers_client", lambda: client)
+    fake_client = client
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     rows = history.fetch_history(
         "NSE:ONE-MINUTE-EQ", "1", 2, end_date=date(2026, 12, 4)
     )
@@ -58,22 +59,26 @@ def test_one_minute_history_rejects_non_minute_aligned_timestamp(monkeypatch):
 
 
 def test_history_normalizes_milliseconds_and_validates_ohlcv(monkeypatch):
-    monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([[TS*1000,"100","102","99","101","1000"]]))
+    fake_client = FakeFyers([[TS*1000,"100","102","99","101","1000"]])
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     rows=history.fetch_history("NSE:TIMEFIX-EQ","5",1,end_date=date(2026,12,4))
     assert rows[0]["timestamp"]==TS
     assert rows[0]["volume"]=="1000"
 
 def test_history_rejects_invalid_ohlc_and_unaligned_intraday_timestamp(monkeypatch):
-    monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([[TS,"100","99","98","101","1000"]]))
+    fake_client = FakeFyers([[TS,"100","99","98","101","1000"]])
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     with pytest.raises(MarketDataUnavailable,match="OHLCV"):
         history.fetch_history("NSE:BADOHLC-EQ","5",1,end_date=date(2026,12,4))
-    monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([[TS+1,"100","102","99","101","1000"]]))
+    fake_client = FakeFyers([[TS+1,"100","102","99","101","1000"]])
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     with pytest.raises(MarketDataUnavailable,match="aligned"):
         history.fetch_history("NSE:BADALIGN-EQ","5",1,end_date=date(2026,12,4))
 
 def test_history_collapses_identical_duplicate_bars_but_rejects_conflicts(monkeypatch):
     row=[TS,"100","102","99","101","1000"]
-    monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([row,row]))
+    fake_client = FakeFyers([row,row])
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     rows=history.fetch_history("NSE:DUPBAR-EQ","5",1,end_date=date(2026,12,4))
     assert len(rows)==1
     assert rows[0]["timestamp"]==TS
@@ -84,13 +89,15 @@ def test_history_collapses_identical_duplicate_bars_but_rejects_conflicts(monkey
     assert diagnostics["duplicate_rows_collapsed"]==1
 
     conflicting=[TS,"100","103","99","102","1000"]
-    monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([row,conflicting]))
+    fake_client = FakeFyers([row,conflicting])
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     with pytest.raises(MarketDataUnavailable,match="Conflicting FYERS candle rows"):
         history.fetch_history("NSE:CONFLICTBAR-EQ","5",1,end_date=date(2026,12,4))
 
     class NoCandles:
         def history(self,payload):return {"s":"ok","candles":None}
-    monkeypatch.setattr(history,"get_fyers_client",lambda:NoCandles())
+    fake_client = NoCandles()
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     with pytest.raises(MarketDataUnavailable,match="candle list"):
         history.fetch_history("NSE:NOCANDLE-EQ","5",1,end_date=date(2026,12,4))
 
@@ -99,7 +106,8 @@ def test_history_rejects_future_candles(monkeypatch):
     today=datetime.now(IST).date()
     future=datetime(today.year,today.month,today.day,9,15,tzinfo=IST)+timedelta(days=1)
     ts=int(future.timestamp())
-    monkeypatch.setattr(history,"get_fyers_client",lambda:FakeFyers([[ts,"100","102","99","101","1000"]]))
+    fake_client = FakeFyers([[ts,"100","102","99","101","1000"]])
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     with pytest.raises(MarketDataUnavailable,match="invalid timestamp"):
         history.fetch_history("NSE:FUTUREBAR-EQ","5",1,end_date=today)
 
@@ -114,7 +122,8 @@ def test_intraday_history_cache_is_reused_for_the_session(monkeypatch):
 
     client = CountingFyers()
     clock = {"now": 100.0}
-    monkeypatch.setattr(history, "get_fyers_client", lambda: client)
+    fake_client = client
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     monkeypatch.setattr(history, "assert_fyers_rest_available", lambda: None)
     monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: None)
     monkeypatch.setattr(history.time, "monotonic", lambda: clock["now"])
@@ -131,7 +140,8 @@ def test_intraday_history_cache_is_reused_for_the_session(monkeypatch):
 
 def test_intraday_history_waits_for_shared_rest_slot(monkeypatch):
     calls = []
-    monkeypatch.setattr(history, "get_fyers_client", lambda: FakeFyers([[TS, "100", "102", "99", "101", "1000"]]))
+    fake_client = FakeFyers([[TS, "100", "102", "99", "101", "1000"]])
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     monkeypatch.setattr(history, "assert_fyers_rest_available", lambda: None)
     monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: calls.append(kwargs))
     history._CACHE.clear()
@@ -314,7 +324,8 @@ def test_index_intraday_history_cache_expires_quickly_but_equity_cache_is_sessio
             return {"s": "ok", "candles": [[TS, "100", "102", "99", "101", "1000"]]}
     client = CountingFyers()
     clock = {"now": 100.0}
-    monkeypatch.setattr(history, "get_fyers_client", lambda: client)
+    fake_client = client
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     monkeypatch.setattr(history, "assert_fyers_rest_available", lambda: None)
     monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: None)
     monkeypatch.setattr(history.time, "monotonic", lambda: clock["now"])
@@ -341,7 +352,8 @@ def test_daily_history_cache_persists_across_process_memory_reset(monkeypatch, t
             self.calls += 1
             return {"s": "ok", "candles": [[ts, "100", "102", "99", "101", "1000"]]}
     client = CountingFyers()
-    monkeypatch.setattr(history, "get_fyers_client", lambda: client)
+    fake_client = client
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     monkeypatch.setattr(history, "assert_fyers_rest_available", lambda: None)
     monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: None)
     monkeypatch.setattr(history, "_DAILY_DISK_CACHE_DIR", tmp_path)
