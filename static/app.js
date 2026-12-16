@@ -1034,17 +1034,56 @@ function renderDataFeedQuality(payload){
   transportGrid.innerHTML=fields.map(([label,value])=>'<div><small>'+escHtml(label)+'</small><b>'+escHtml(value)+'</b></div>').join('');
  }
  const healthBody=$('datafeed-symbol-health');
+ const summaryBody=$('datafeed-socket-summary');
+ const socketStats=socketRows.reduce((acc,item)=>{
+  const pipe=item.candle_pipeline||{},continuity=item.local_1m_session_continuity||{};
+  acc.callbacks+=Number(item.raw_callback_count||0);
+  acc.accepted+=Number(pipe.accepted_trade_updates||0);
+  acc.built+=Number(pipe.one_minute_bars_created||0);
+  acc.rejected+=Number(pipe.rejected_trade_updates||0);
+  acc.feedGaps+=Number(continuity.recent_feed_gap_minutes||0);
+  acc.unconfirmed+=Number(continuity.recent_unconfirmed_minutes||0);
+  acc.noTrade+=Number(continuity.recent_no_trade_minutes||0);
+  return acc;
+ },{callbacks:0,accepted:0,built:0,rejected:0,feedGaps:0,unconfirmed:0,noTrade:0});
+ if(summaryBody)summaryBody.innerHTML=[
+  ['Symbols receiving callbacks',socketRows.filter(item=>Number(item.raw_callback_count||0)>0).length+' / '+(expected||socketRows.length)],
+  ['Raw callbacks',socketStats.callbacks.toLocaleString('en-IN')],
+  ['Accepted updates',socketStats.accepted.toLocaleString('en-IN')],
+  ['1m bars built',socketStats.built.toLocaleString('en-IN')],
+  ['Rejected updates',socketStats.rejected.toLocaleString('en-IN')],
+  ['Recent missing minutes','Feed gap '+socketStats.feedGaps+' · No trade '+socketStats.noTrade+' · Unconfirmed '+socketStats.unconfirmed]
+ ].map(([label,value])=>'<div class="socket-summary-card"><small>'+escHtml(label)+'</small><b>'+escHtml(value)+'</b></div>').join('');
  if(healthBody)healthBody.innerHTML=socketRows.map(item=>{
   const callbackAt=Number(item.last_raw_callback_at);
   const callbackTime=Number.isFinite(callbackAt)&&callbackAt>0?new Date(callbackAt*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
   const pipeline=item.candle_pipeline||{};
   const types=pipeline.messages_by_type||{};
   const tradeMessages=Number(types.sf||0)+Number(types['if']||0);
-  const reasons=Object.entries(pipeline.rejections_by_reason||{}).map(([reason,count])=>reason+' '+count).join(', ');
+  const reasons=Object.entries(pipeline.rejections_by_reason||{}).map(([reason,count])=>reason+' × '+count).join(', ');
   const continuity=item.local_1m_session_continuity||{};
-  const gapSummary='NO TRADE '+Number(continuity.recent_no_trade_minutes||0)+' · FEED GAP '+Number(continuity.recent_feed_gap_minutes||0)+' · UNCONFIRMED '+Number(continuity.recent_unconfirmed_minutes||0);
-  return '<tr><td>'+escHtml(item.symbol)+'</td><td>'+escHtml(item.subscription_call_status||'NOT_REQUESTED')+(item.subscription_call_method?' · '+escHtml(item.subscription_call_method):'')+'</td><td>'+Number(item.raw_callback_count||0)+'</td><td>'+tradeMessages+' ('+Number(types.sf||0)+' sf / '+Number(types['if']||0)+' if)</td><td>'+Number(pipeline.accepted_trade_updates||0)+' / '+Number(pipeline.one_minute_bars_created||0)+'</td><td>'+Number(pipeline.rejected_trade_updates||0)+(reasons?' · '+escHtml(reasons):'')+'</td><td>'+escHtml(gapSummary)+' · '+Number(continuity.recent_missing_minutes||0)+' missing</td><td>'+escHtml(item.last_raw_callback_message_type||'—')+' · '+callbackTime+'</td><td>'+escHtml(item.subscription_call_error_type||'—')+'</td></tr>';
- }).join('')||'<tr><td colspan="9">No per-symbol socket diagnostics yet.</td></tr>';
+  const noTrade=Number(continuity.recent_no_trade_minutes||0);
+  const feedGap=Number(continuity.recent_feed_gap_minutes||0);
+  const unconfirmed=Number(continuity.recent_unconfirmed_minutes||0);
+  const missing=Number(continuity.recent_missing_minutes||0);
+  const sub=String(item.subscription_call_status||'NOT_REQUESTED').replaceAll('_',' ');
+  const rejected=Number(pipeline.rejected_trade_updates||0);
+  const state=feedGap>0?'FEED GAP OBSERVED':rejected>0?'TICK REJECTIONS':unconfirmed>0?'UNCONFIRMED INTERVALS':'NO CONFIRMED GAP';
+  const tone=feedGap>0||rejected>0?'warn':unconfirmed>0?'muted':'good';
+  const detail=[
+   ['Subscription call',sub+(item.subscription_call_method?' · '+item.subscription_call_method:'')],
+   ['Callbacks',Number(item.raw_callback_count||0)],
+   ['sf / if updates',Number(types.sf||0)+' / '+Number(types['if']||0)],
+   ['Accepted updates',Number(pipeline.accepted_trade_updates||0)],
+   ['1m bars built',Number(pipeline.one_minute_bars_created||0)],
+   ['Rejected updates',rejected+(reasons?' · '+reasons:'')],
+   ['Recent missing minutes',missing+' total · '+noTrade+' no trade · '+feedGap+' feed gap · '+unconfirmed+' unconfirmed'],
+   ['Last callback',(item.last_raw_callback_message_type||'—')+' · '+callbackTime],
+   ['Last exchange timestamp',fmtTime(pipeline.last_exchange_timestamp)],
+   ['Subscription error',item.subscription_call_error_type||'None']
+  ];
+  return '<details class="socket-symbol-card"><summary><span class="socket-symbol-name">'+escHtml(item.symbol)+'</span><span class="socket-symbol-status '+tone+'">'+escHtml(state)+'</span><span class="socket-symbol-metrics">'+Number(item.raw_callback_count||0)+' callbacks · '+Number(pipeline.accepted_trade_updates||0)+' accepted · '+Number(pipeline.one_minute_bars_created||0)+' 1m bars</span><span class="socket-symbol-gap">Missing '+missing+' <i>(unconfirmed '+unconfirmed+')</i></span></summary><div class="socket-symbol-detail-grid">'+detail.map(([label,value])=>'<div><small>'+escHtml(label)+'</small><b>'+escHtml(value)+'</b></div>').join('')+'</div><p class="socket-diagnostic-note">Unconfirmed means the available diagnostics cannot establish whether this interval had no trade or a feed interruption. It is not proof of socket data loss.</p></details>';
+ }).join('')||'<div class="empty-cell">No per-symbol socket diagnostics yet.</div>';
 }
 async function startFreshDataFeedCheck(){
  const button=$('datafeed-start-check');
