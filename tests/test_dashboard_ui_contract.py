@@ -101,29 +101,31 @@ def test_data_feed_api_exposes_candle_pipeline_timing_diagnostics():
 
 
 
-def test_candle_quality_dashboard_separates_price_source_volume_and_feed_validity():
+def test_candle_quality_dashboard_excludes_volume_verification():
     api = (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
+    audit = (ROOT / "monitoring" / "market_data_audit.py").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert '"symbols_with_volume_verified_candle": len(volume_verified)' in api
     assert '"symbols_with_feed_valid_candle": len(feed_valid_symbols)' in api
     assert '"feed_valid_required_symbols": feed_required_count' in api
-    assert '"volume_verification_required_symbols": sum(1 for symbol in expected_symbols if not symbol.endswith("-INDEX"))' in api
-    assert "symbols have completed 15m candles, but their volume baselines are unverified" in api
-    assert "symbols have completed 5m candles, but their volume baselines are unverified" in api
-    assert "symbols missing recent completed 5m candles" not in api
-    assert "volumeVerified:Number(m.symbols_with_volume_verified_candle||0)" in js
-    assert "feedValid:Number(m.symbols_with_feed_valid_candle||0)" in js
-    assert "volumeRequired:Number(m.volume_verification_required_symbols??expected)" in js
-    assert "VOLUME-VERIFIED" in html
+    assert "volume_verified" not in api
+    assert "LOCAL_5M_VOLUME_BASELINE_UNVERIFIED" not in api
+    assert "LOCAL_15M_VOLUME_BASELINE_UNVERIFIED" not in api
+    assert "volume_quality" not in audit
+    assert "volume_baseline_valid" not in audit
+    assert "volumeVerified" not in js
+    assert "datafeed-volume-diagnostics" not in js
+    assert "VOLUME-VERIFIED" not in html
+    assert "VOLUME BASELINE TRACE" not in html
     assert "FEED-VALID" in html
-    assert "<th>VOLUME-VERIFIED</th><th>FEED-VALID</th>" in html
+    assert "<th>SOURCE-VALID</th><th>FEED-VALID</th>" in html
 
 
-def test_candle_dashboard_exposes_latest_closed_bucket_and_constituent_reasons():
+def test_candle_dashboard_exposes_latest_closed_bucket_and_source_timestamps():
     socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert '"latest_closed_bucket": _derived_candle_diagnostic(' in socket
     assert '"constituent_diagnostics": list(built.get("constituent_diagnostics") or [])' in socket
     assert "diag.latest_closed_bucket||{}" in js
-    assert "constituents.map(c=>" in js
+    assert "source timestamps" in js
+    assert "volume_baseline_reason" not in js
