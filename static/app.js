@@ -1041,9 +1041,17 @@ function renderDataFeedQuality(payload){
    const missing=chainTimeList(diag.missing_source_timestamps);
    const forming=chainTimeList(diag.forming_source_timestamps);
    const pending=chainTimeList(diag.pending_source_timestamps);
-   const reason=(audit.reasons||[]).join(', ')||diag.reason||diag.status||candle.status||'No rejection reason reported';
+   const auditReason=(audit.reasons||[]).join(', ');
    const bucket=diag.latest_closed_bucket||{};
-   const buildState=bucket.status?(bucket.status+(bucket.reason?' · '+bucket.reason:'')):reason;
+   // An active bucket is incomplete until its close; ignore stale audit reasons.
+   const isBuilding=diag.status==='WAITING' && !bucket.status;
+   const buildState=isBuilding
+    ? 'BUILDING · '+(diag.reason||'WAITING_FOR_BUCKET_CLOSE')
+    : bucket.status
+     ? bucket.status+(bucket.reason?' · '+bucket.reason:'')
+     : diag.status==='BLOCKED' || diag.status==='READY'
+      ? diag.status+(diag.reason?' · '+diag.reason:'')
+      : auditReason||diag.reason||diag.status||candle.status||'No rejection reason reported';
    if(tf==='1m'){
     const socket=socketRows.find(entry=>entry.symbol===symbol)||{};
     const pipe=socket.candle_pipeline||{};
@@ -1056,7 +1064,8 @@ function renderDataFeedQuality(payload){
    const missingText=['Missing: '+missing,'Forming: '+forming,'Pending close: '+pending].filter(value=>!value.endsWith('—')).join(' · ')||'None reported';
    const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?Number(diag.consecutive_completed_source_count):'—';
    const completion=diag.latest_closed_bucket?.status||diag.status||candle.status||'NOT VERIFIED';
-   return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+escHtml(count)+'</td><td>'+escHtml(consecutive)+'</td><td>'+chainCell(sourceTimes)+'</td><td>'+chainCell(missingText)+'</td><td>'+chainCell(completion+' · '+buildState)+'</td></tr>';
+   const resultText=isBuilding?buildState:(completion+' · '+buildState);
+   return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+escHtml(count)+'</td><td>'+escHtml(consecutive)+'</td><td>'+chainCell(sourceTimes)+'</td><td>'+chainCell(missingText)+'</td><td>'+chainCell(resultText)+'</td></tr>';
   }).join('');
   body.innerHTML=rows||'<tr><td colspan="'+(tf==='1m'?5:6)+'" class="empty-cell">No symbol diagnostics returned.</td></tr>';
  };
