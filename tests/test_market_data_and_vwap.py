@@ -105,7 +105,8 @@ def test_fetch_live_quotes_preserves_response_snapshot_age(monkeypatch):
                 "bid": 100, "ask": 100.02, "lp": 100.01, "volume": 1000, "tt": now
             }}]}
 
-    monkeypatch.setattr(market_data, "get_fyers_client", lambda: FakeFyers())
+    fake_client = FakeFyers()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     rows = market_data.fetch_live_quotes(["RELIANCE"])
     assert rows[0]["snapshot_age_seconds"] is not None
     report = market_data.quality_report(rows, expected_symbols=["RELIANCE"])
@@ -206,7 +207,8 @@ def test_stale_depth_is_displayable_but_never_entry_eligible(monkeypatch):
     with market_data._DEPTH_CACHE_LOCK:
         market_data._DEPTH_CACHE.pop(market_data.canonical_symbol("RELIANCE"), None)
 
-    monkeypatch.setattr(market_data, "get_fyers_client", lambda: FakeFyers())
+    fake_client = FakeFyers()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     depth = market_data.fetch_live_depth("RELIANCE")
     assert depth["depth_valid"] is True
     assert depth["depth_fresh"] is False
@@ -246,7 +248,8 @@ def test_fyers_depth_ignores_empty_zero_quantity_book_slots(monkeypatch):
                     {"price":0,"volume":0,"ord":0},
                 ],
                 "ltt":now,"ltp":100.02,"v":1000}}}
-    monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    fake_client = FakeFyers()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     monkeypatch.setattr(market_data,"_wait_for_depth_rate_slot",lambda:None)
     depth=market_data.fetch_live_depth("RELIANCE")
     assert depth["depth_valid"] is True
