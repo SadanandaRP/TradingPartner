@@ -164,6 +164,17 @@ def persist_history_cache(symbol, resolution, days, end_date, candles):
         )
 
 
+def prune_history_cache(keep_from_date):
+    """Bound SQLite history-cache growth; retain only recently used window keys."""
+    from core.database import connect
+    with connect() as db:
+        cursor = db.execute(
+            "DELETE FROM scanner_history_cache WHERE end_date < ?",
+            (keep_from_date.isoformat(),),
+        )
+        return max(0, int(cursor.rowcount or 0))
+
+
 def _cached_history(key, start, end, ttl):
     now = time.monotonic()
     with _CACHE_LOCK:
