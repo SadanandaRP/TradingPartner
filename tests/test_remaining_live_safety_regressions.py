@@ -74,7 +74,9 @@ def test_socket_rejects_unknown_malformed_and_out_of_order_ticks(monkeypatch):
     assert stream.snapshot()["messages_received"] == 1
 
 
-def test_socket_quote_is_unavailable_when_disconnected_or_recovering(monkeypatch):
+def test_socket_quote_visibility_is_separate_from_recovery_readiness(monkeypatch):
+    from services.research_scanner_worker import _data_quality_readiness
+
     moment = datetime(2026, 12, 7, 10, 0, tzinfo=IST).timestamp()
     monkeypatch.setattr(stream.time, "time", lambda: moment)
     symbol = "NSE:RELIANCE-EQ"
@@ -83,10 +85,17 @@ def test_socket_quote_is_unavailable_when_disconnected_or_recovering(monkeypatch
 
     stream._state.update(connected=False, status="DISCONNECTED")
     assert stream.quote_snapshot(symbol) is None
-    stream._state.update(connected=True, recovery_required=True)
-    assert stream.quote_snapshot(symbol) is None
-
-
+    stream._state.update(connected=True, status="CONNECTED", recovery_required=True)
+    # A fresh quote remains observable for diagnostics while the transport is
+    # recovering; the global readiness gate must still pause scanner activity.
+    assert stream.quote_snapshot(symbol) is not None
+    assert stream.snapshot()["recovery_required"] is True
+    readiness = _data_quality_readiness({
+        "status": "DEGRADED", "scanner_feed_status": "DEGRADED",
+    })
+    assert readiness["status"] == "WAITING_FOR_DATA_QUALITY"
+    assert readiness["entry_authorized"] is False
+    assert readiness["live_orders_enabled"] is False
 def test_socket_rejects_stale_quote_snapshot(monkeypatch):
     moment = datetime(2026, 12, 7, 10, 0, tzinfo=IST).timestamp()
     clock = {"now": moment}
