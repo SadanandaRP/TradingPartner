@@ -449,7 +449,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         return {"status":"OBSERVE_ONLY","reason":"NOT_A_TRADING_DAY",
             "calendar_available":calendar_available,"source":"FYERS","signals":[]}
     requested_universe=list(requested)
-    master=load_instrument_tick_sizes()
+    master=load_instrument_tick_sizes(allow_network=False)
     tick_sizes=master.get("tick_sizes") or {}
     missing_ticks=[s for s in requested_universe if s not in tick_sizes]
     # Missing instrument metadata is a per-symbol skip, not a scan-wide
@@ -460,7 +460,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "reason":"SYMBOL_MISSING_FROM_ACTIVE_FYERS_INSTRUMENT_MASTER",
                   "source":"FYERS_INSTRUMENT_MASTER","entry_authorized":False}
                  for symbol in requested_universe]
-        return {"status":"RESEARCH_ONLY","source":"FYERS_HYBRID_CANONICAL_FEED_AND_QUOTES",
+        return {"status":"RESEARCH_ONLY","source":"FYERS_STARTUP_HISTORY_CACHE_AND_WEBSOCKET_QUOTES",
             "reason":"NO_SYMBOLS_HAVE_VALID_ACTIVE_INSTRUMENT_METADATA",
             "universe_requested":len(requested_universe),"universe_ranked":0,
             "scan_validation":{"status":"PASS","counts":{},"failure_count":0,
@@ -483,10 +483,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     index5=[];index15=[];index_context_ready=False;index_context_issue=None
     vix5=[];vix_intraday_fresh=False
     try:
-        progress("INDEX_CONTEXT", "Loading completed NIFTY 5m/15m candles; unavailable regime data will not stop stock research.")
+        progress("INDEX_CONTEXT", "Reading preloaded NIFTY 5m history and current-session local WebSocket candles.")
         index5=_completed(fetch_strategy_history(
             "NSE:NIFTY50-INDEX", "5", 20, now=now,
-            socket_only_current_session=True,
+            socket_only_current_session=True, require_cached=True,
         ),5,now)
         index_bundle=strategy_candle_bundle("NSE:NIFTY50-INDEX",index5,now=now)
         if not index_bundle.get("synchronized"):
@@ -502,7 +502,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     except Exception as exc:
         index_context_issue="NIFTY_INTRADAY_CONTEXT_UNAVAILABLE: "+type(exc).__name__+": "+str(exc)[:140]
     try:
-        progress("VIX_CONTEXT", "Checking completed India VIX candles; previous completed daily close is research-only fallback.")
+        progress("VIX_CONTEXT", "Reading preloaded India VIX history; current-session context remains WebSocket-only.")
         vix5=_completed(fetch_strategy_history(
             "NSE:INDIAVIX-INDEX", "5", 20, now=now,
             socket_only_current_session=True,
@@ -515,7 +515,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     vix_daily=[]
     if not vix_intraday_fresh:
         try:
-            vix_daily_raw=fetch_history("NSE:INDIAVIX-INDEX","D",35,budget_wait_seconds=1.5)
+            vix_daily_raw=fetch_history("NSE:INDIAVIX-INDEX","D",35,budget_wait_seconds=1.5,require_cached=True)
             vix_daily=[x for x in vix_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
         except Exception:
             # Shared VIX unavailability restricts regime/entry authorization,
@@ -535,16 +535,16 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # each paper entry independently requires its own fresh two-sided quote.
     progress("LIVE_BREADTH", "Collecting fresh WebSocket LTP breadth observations; per-symbol two-sided quote checks run only for actual paper candidates.")
     try:
-        quotes=fetch_live_quotes_with_depth(requested, include_depth=False)
+        quotes=fetch_live_quotes_with_depth(requested, include_depth=False, allow_rest_fallback=False)
         quote_map={q["symbol"]:q for q in quotes if isinstance(q,dict) and q.get("symbol")}
     except Exception as exc:
         # Quote failure removes breadth/executable-quote evidence, but does
         # not stop research from clean completed candle history.
         quote_map={}
         performance["quote_collection_error"]=type(exc).__name__
-    progress("INDEX_DAILY", "Loading previous-session NIFTY daily context.")
+    progress("INDEX_DAILY", "Reading previous-session NIFTY daily context from the startup cache.")
     try:
-        index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35,budget_wait_seconds=1.5)
+        index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35,budget_wait_seconds=1.5,require_cached=True)
         index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
     except Exception:
         index_daily=[]
@@ -566,7 +566,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     def _daily_history_result(symbol):
         with _measure_symbol_stage(symbol_scan_timings, symbol, "daily_history_fetch"):
             try:
-                return fetch_history(symbol,"D",35,budget_wait_seconds=1.5),None
+                return fetch_history(symbol,"D",35,budget_wait_seconds=1.5,require_cached=True),None
             except Exception as exc:
                 return None,exc
     with ThreadPoolExecutor(max_workers=min(4,len(requested)),thread_name_prefix="tp-daily-history") as pool:
@@ -696,7 +696,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 started_count=intraday_progress["started"]
             history_wait=_scanner_history_wait_seconds(intraday_history_deadline)
             progress("CANDIDATE_RANKING",
-                f"Preparing {symbol} 5m history: prior sessions from REST, current session from the local WebSocket candle cache.")
+                f"Preparing {symbol} 5m history from the startup SQLite cache and current-session local WebSocket candles.")
             if history_wait<=0:
                 with intraday_progress_lock:
                     intraday_progress["completed"]+=1
@@ -714,7 +714,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     symbol, "5", 23, now=request_started_at,
                     budget_wait_seconds=history_wait,
                     wait_deadline_monotonic=intraday_history_deadline,
-                    socket_only_current_session=True,
+                    socket_only_current_session=True, require_cached=True,
                 )
                 # Validate against retrieval time, not request-start time: a paced
                 # provider call can wait long enough for the latest candle to age.
@@ -1080,7 +1080,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "execution_quote_ready":ctx["research_quote"]["execution_quote_ready"],
                   "relative_strength_available":precheck.get("relative_strength_available", False),
                   "relative_strength_reason":precheck.get("relative_strength_reason"),
-                  "source":"FYERS_HYBRID_CANONICAL_FEED","sector":row["sector"],
+                  "source":"FYERS_STARTUP_HISTORY_CACHE_AND_WEBSOCKET","sector":row["sector"],
                   "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
                   "tick_size":str(tick_sizes[symbol]),
                   "validation":{"status":"PASS","daily_candles":"PASS","intraday_candles":"PASS",
@@ -1145,7 +1145,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "entry_authorized":False}
     performance["ranking_and_validation_seconds"]=round(time.monotonic()-ranking_validation_started,3)
     performance["total_scan_seconds"]=round(time.monotonic()-scan_started_monotonic,3)
-    performance["history_fetch_concurrency"]={"daily_max_workers":min(4,len(requested)),"intraday_max_workers":min(2,len(daily_items)) or 1}
+    performance["history_fetch_mode"]="CACHE_ONLY_NO_SCANNER_REST"
     performance["symbol_processing_concurrency"]={"max_workers":min(SCANNER_SYMBOL_WORKERS,max(len(candidate_prep_items),len(ranked_validation_items),len(decision_items))) or 1,
         "candidate_preparation_workers":min(SCANNER_SYMBOL_WORKERS,len(candidate_prep_items)) or 1,
         "independent_validation_workers":min(SCANNER_SYMBOL_WORKERS,len(ranked_validation_items)) or 1,
@@ -1304,10 +1304,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     feed_sync_checks=sum(1 for item in candidate_preparations.values()
                          if item[0].get("status") in {"READY","FEED_SYNC_FAILED"})
     return {"status":"RESEARCH_ONLY","source":"FYERS_HYBRID_CANONICAL_FEED_AND_QUOTES",
-      "data_feed":{"model":"FYERS_REST_BOOTSTRAP_AND_RECOVERY_PLUS_WEBSOCKET_CANONICAL_1M_DERIVED_5M_15M",
-        "scanner_candle_source":"CANONICAL_LOCAL_5M_15M_WITH_VALIDATED_REST_HISTORY",
+      "data_feed":{"model":"STARTUP_FYERS_REST_HISTORY_PRELOAD_PLUS_WEBSOCKET_CANONICAL_1M_DERIVED_5M_15M",
+        "scanner_candle_source":"PRELOADED_SQLITE_PRIOR_SESSION_HISTORY_PLUS_CANONICAL_LOCAL_CURRENT_SESSION_CANDLES",
         "live_5m_15m_volume_source":"SAME_LOCAL_1M_AGGREGATION",
-        "rest_role":"HISTORICAL_BOOTSTRAP_AND_CONTIGUOUS_OPENING_PREFIX_ONLY",
+        "rest_role":"STARTUP_PRELOAD_ONLY; ZERO_SCANNER_REST_REQUESTS",
         "feed_sync_status":("NOT_CHECKED" if feed_sync_checks == 0 else
                             "DEGRADED" if feed_sync_failures else "VALIDATED"),
         "feed_sync_checks":feed_sync_checks,"feed_sync_failures":feed_sync_failures,
@@ -1528,7 +1528,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
         if prior:
             rejected.append({"symbol":symbol,"reason":"ONE_ENTRY_PER_SYMBOL_PER_DAY"});continue
         try:
-            q=next((x for x in fetch_live_quotes_with_depth([symbol], include_depth=False) if x["symbol"]==symbol),None)
+            q=next((x for x in fetch_live_quotes_with_depth([symbol], include_depth=False, allow_rest_fallback=False) if x["symbol"]==symbol),None)
             if not q or not q.get("quote_valid") or not q.get("quote_fresh"):
                 reasons=(q or {}).get("quality_reasons",[])
                 raise ValueError("FRESH_SYMBOL_QUOTE_REQUIRED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
