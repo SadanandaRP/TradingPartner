@@ -243,8 +243,8 @@ def test_final_paper_commit_rechecks_fresh_quote_depth_and_exchange_session(tmp_
     monkeypatch.setattr(clock_health,"get_clock_health",lambda:{"status":"VALID"})
     monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"final-entry.db")})())
     initialize_database()
-    monkeypatch.setattr(market_session,"market_session_status",lambda: {
-        "calendar_verified":True,"is_trading_day":True,
+    monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
+        "calendar_verified":True,"is_trading_day":True,"market_open":True,
         "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
     from services.paper_broker import open_position
     now=time.time()
@@ -266,7 +266,7 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
     now=time.time()
     quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS","bid":"99.95","ask":"100.00","ltp":"99.50","volume":1000,
         "timestamp":now-30,"response_received_at":now,"bid_depth_qty":100,"ask_depth_qty":100,"bid_top_qty":10,"ask_top_qty":10,"depth_valid":True,"depth_source":"FYERS_DEPTH"}
-    monkeypatch.setattr(market_session,"market_session_status",lambda: {
+    monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
         "calendar_verified":True,"is_trading_day":True,
         "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
     with pytest.raises(ValueError,match="FINAL_FYERS_QUOTE_VALIDATION_FAILED"):
@@ -275,9 +275,9 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
             quote_snapshot=quote,require_market_session=True)
     quote["timestamp"]=now
     monkeypatch.setattr(market_session,"market_session_status",lambda: {
-        "calendar_verified":True,"is_trading_day":False,
+        "calendar_verified":True,"is_trading_day":False,"market_open":False,
         "entry_window_allowed_by_clock":False,"session_date":"2026-12-05"})
-    with pytest.raises(ValueError,match="FINAL_NSE_ENTRY_SESSION_CHECK_FAILED"):
+    with pytest.raises(ValueError,match="FINAL_NSE_MARKET_SESSION_NOT_OPEN"):
         open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","95.00","110.00",
             session_key="paper_entry:2026-12-05:ABC",tick_size=".05",
             quote_snapshot=quote,require_market_session=True)
@@ -315,19 +315,22 @@ def test_journal_rejects_backwards_utc_timestamps(tmp_path,monkeypatch):
     assert verify_chain()["valid"] is True
 
 
-def test_final_paper_commit_rejects_quantity_above_best_ask_depth(tmp_path,monkeypatch):
+def test_final_paper_commit_enforces_cash_utilization_not_l2_depth(tmp_path,monkeypatch):
     import pytest
+    import services.market_session as market_session
     from services.paper_broker import open_position
+
     now=datetime.now(timezone.utc).timestamp()
     quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS",
         "bid":"99.95","ask":"100.00","ltp":"99.98","volume":1000,
-        "timestamp":now,"response_received_at":now,
-        "bid_depth_qty":100,"ask_depth_qty":100,"bid_top_qty":10,"ask_top_qty":10,
-        "depth_valid":True,"depth_source":"FYERS_DEPTH"}
-    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"top-depth.db")})())
+        "timestamp":now,"response_received_at":now}
+    monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"cash-cap.db")})())
     initialize_database()
-    with pytest.raises(ValueError,match="TOP_OF_BOOK_DEPTH_BELOW"):
-        open_position("NSE:ABC-EQ","LONG",20,"99.95","100.00","99.00","102.00",
+    monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
+        "calendar_verified":True,"is_trading_day":True,"market_open":True,
+        "session_date=datetime.now(ZoneInfo('Asia/Kolkata')).date().isoformat()})
+    with pytest.raises(ValueError,match="PAPER_CASH_UTILIZATION_CAP_REACHED"):
+        open_position("NSE:ABC-EQ","LONG",2000,"99.95","100.00","99.00","102.00",
             strategy_managed=True,tick_size=".05",quote_snapshot=quote,require_market_session=True)
 
 
