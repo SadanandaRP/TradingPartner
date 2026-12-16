@@ -72,6 +72,12 @@ The paper guardian checks strategy-managed open positions every 5 seconds. It pr
 
 `FYERS_CANDLE_RECOVERY_ENABLED=false` by default. The separate bounded recovery coordinator is opt-in and is not part of the normal socket candle-construction path. No automatic gap repair should be inferred from a socket reconnect. Gaps remain visible; no synthetic candles are created.
 
+## Portfolio risk-control status
+
+Current entry protections include 2% per-trade risk, 4% combined active stop risk, 6% daily loss, three daily losing trades, three consecutive losing trades, a 5% weekly warning and an 8% weekly new-entry halt. The consecutive-loss count spans sessions; it is separate from the weekly reset. Weekly halts do not liquidate existing positions.
+
+A peak-to-trough equity drawdown/high-water-mark halt is **not currently verified as implemented**. Do not treat daily or weekly loss limits as a substitute. See [Strategy engine](docs/STRATEGY_ENGINE.md), [Architecture](docs/ARCHITECTURE.md) and [Paper validation](docs/PAPER_TRADING_VALIDATION.md) for the complete control inventory and verification checklist.
+
 ## Evidence and release status
 
 The app includes local paper journaling, market-sample capture, session evidence, research utilities and release-gate tracking. These are not equivalent to independently validated performance, broker reconciliation or production readiness. All 22 release gates remain NOT_EVIDENCED until the required real evidence and independent reviews exist. Live orders remain disabled.

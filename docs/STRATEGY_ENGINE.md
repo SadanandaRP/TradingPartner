@@ -103,6 +103,27 @@ Weekly loss is measured against a persisted weekly starting-equity baseline usin
 
 The legacy maximum-stop-distance constant is retained for compatibility and is not an active fixed stop-distance cap in the current paper sizing policy. Cash-funded sizing is 1×. Broker MIS leverage and 3×/4× buying power are not simulated.
 
+## Portfolio loss-control inventory and review status
+
+These controls address different failure patterns and must be reviewed together. A daily or consecutive-loss halt is not a substitute for a weekly loss limit or a peak-to-trough equity drawdown circuit breaker.
+
+| Control | Current policy / status | What it protects |
+|---|---|---|
+| Per-trade risk | 2.00% of configured paper equity | Planned loss at the initial protective stop |
+| Combined active stop risk | 4.00% | Aggregate planned stop exposure across open positions |
+| Daily loss | 6.00% | Realised plus executable-side marked open-position loss for the IST session |
+| Daily losing trades | 3 | Stops new entries after three losing closed trades in the IST session |
+| Consecutive losing trades | 3 | Stops new entries after three consecutive losing closed trades; currently account-wide across sessions |
+| Weekly warning | 5.00% | Journal warning; no automatic size reduction |
+| Weekly hard halt | 8.00% | Blocks new entries for the remainder of the ISO week |
+| Peak-to-trough equity drawdown halt | NOT IMPLEMENTED / NOT VERIFIED | No verified high-water-mark circuit breaker currently blocks entries |
+
+**Important review gap:** Earlier risk reviews concentrated on per-trade, daily and consecutive-loss controls and did not reconcile the full portfolio-level control plan against the live entry path. Weekly protection was consequently missed in the earlier implementation review and added only after it was raised again. Treat that as a review-process defect, not as evidence that weekly protection had been implemented earlier.
+
+**Required review discipline:** For every risk control, trace (1) the configured threshold, (2) the source data and calculation window, (3) the normal risk-assessment gate, (4) the independent final paper-broker transaction gate where applicable, (5) persistence and reset behaviour, (6) interaction with open-position guardian exits, and (7) operator-visible reason/journal event. Documentation or a helper function alone is not proof of enforcement.
+
+The weekly circuit breaker does not liquidate open positions. The guardian continues protective-stop and time-based management. The consecutive-loss control currently spans sessions; do not assume it resets at the start of a new day or week. Peak-equity drawdown protection remains an explicit outstanding item and must not be described as active.
+
 ## Research and validation boundaries
 
 Backtest/replay, outcome analysis, walk-forward and portfolio-stress utilities are research tools with input/data limitations. A passing software test suite, a signal count, a paper result or a release checklist does not establish profitability or production readiness. Preserve the current strategy/risk baseline while collecting evidence; parameter changes require a separately versioned and reviewed experiment.

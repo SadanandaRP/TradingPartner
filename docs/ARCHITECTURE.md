@@ -67,6 +67,16 @@ The paper risk gate calculates ISO-week net P&L from closed trade net results an
 - Existing positions are not force-liquidated; the guardian continues protective-stop and time-based management.
 - Warning and halt transitions are written to the journal. Missing or corrupt weekly risk state fails closed for new entries.
 
+## Portfolio risk-control ownership and known gap
+
+Risk controls are layered, not interchangeable: the paper-entry assessment checks per-trade/active exposure, daily loss and daily losing-trade limits, consecutive losing trades and the persisted weekly loss state; the paper broker repeats critical hard limits inside its serialized final entry transaction. Weekly warning/halt state is persisted in SQLite and journaled. The 5% weekly warning does not reduce size; the 8% weekly halt blocks new entries until the next ISO week. Existing positions remain under guardian management.
+
+The consecutive-loss count currently scans closed strategy paper positions across sessions and halts at three consecutive losses. It is not a session-only counter. The weekly reset does not clear this separate consecutive-loss condition.
+
+**Known gap:** No verified peak-equity/high-water-mark drawdown circuit breaker is present in the current entry gate. Daily and weekly loss limits do not provide equivalent peak-to-trough protection. This must remain marked NOT IMPLEMENTED until a persistent high-water-mark calculation and final broker enforcement are implemented and verified.
+
+A complete review must trace each configured limit through both risk assessment and final broker transaction, confirm the data window and reset semantics, and confirm that a halt blocks only new entries while the guardian continues to manage open positions. A helper or documentation entry without a call from the executable entry path is not enforcement.
+
 ## Guardian stop, target and exit contract
 
 The guardian monitors strategy-managed positions approximately every five seconds using fresh executable-side prices (bid for long exits, ask for short exits), with FYERS socket data preferred and read-only REST fallback where needed.

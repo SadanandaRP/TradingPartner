@@ -41,3 +41,22 @@ The current implementation differs materially from the 2026-12-11 snapshot:
 - Shutdown now checks worker lifecycles and retains the process lock if workers remain active.
 
 This addendum is a source inspection, not a runtime validation. No tests were run as part of the documentation update. The 2026-12-16 commit above was inspected; the five failures listed in the historical section have not been reclassified here as fixed or current without a fresh CI run.
+
+
+## Risk-control review addendum — 2026-12-17
+
+The earlier review sequence focused on per-trade risk, daily loss, active stop exposure and losing-trade counts. It failed to reconcile the complete portfolio-level loss-control plan against the executable paper-entry path, so weekly loss protection was missed until it was raised explicitly. This was a review gap.
+
+The weekly controls have since been added to the current paper risk path:
+- 5.00% weekly loss warning (journaled; no automatic size reduction).
+- 8.00% weekly hard halt on new paper entries through the end of the ISO week.
+- Weekly baseline/state persisted in SQLite, with restart continuity and a new baseline at the next ISO week.
+- Existing positions remain managed by the guardian; the weekly halt is not a force-liquidation command.
+
+The separate three-consecutive-loss halt currently counts across sessions. It does not automatically reset with the weekly baseline.
+
+**Outstanding:** A peak-to-trough equity drawdown/high-water-mark halt is not verified in the current entry path and must be treated as NOT IMPLEMENTED. A daily loss limit and weekly loss limit do not replace a peak-equity drawdown control.
+
+For future reviews, use the portfolio loss-control checklist in `docs/PAPER_TRADING_VALIDATION.md`. Trace every control from config through risk assessment and the final serialized broker transaction, then verify persistence, reset rules, journal events and guardian interaction. Do not equate a helper, config constant or document statement with executable enforcement.
+
+This addendum records the review gap and current source-level status. It is not runtime validation. No tests were run for this documentation update.

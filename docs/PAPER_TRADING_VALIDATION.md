@@ -36,6 +36,23 @@ This plan validates the local paper workflow. It does not enable broker orders, 
 | Persistence and shutdown | Verify journal integrity and durable paper state; stop every worker; confirm the process lock remains held if any worker is still alive. |
 | Evidence and reporting | Reconcile closed strategy-managed paper trades, costs, drawdown, R, MAE/MFE and session evidence from persisted records. Preserve zero-trade and insufficient-evidence sessions. |
 
+## Portfolio loss-control verification checklist
+
+Do not mark portfolio risk protection complete by checking individual constants in isolation. Verify every control end-to-end:
+
+- [ ] Per-trade 2% risk is reflected in final paper quantity and stop-based exposure.
+- [ ] Combined active stop risk is capped at 4% across open positions.
+- [ ] Daily 6% loss includes realised results and executable-side marked open-position P&L with costs; verify the final broker gate cannot bypass the daily halt.
+- [ ] Three losing trades in the IST session block further entries for that session.
+- [ ] Three consecutive losing trades block entries across sessions; verify its persistence and documented recovery/reset procedure.
+- [ ] Weekly 5% warning is journaled without changing sizing.
+- [ ] Weekly 8% halt is persisted, survives restart, blocks the final broker transaction, and expires only at the next ISO-week baseline.
+- [ ] Weekly and daily calculations include open-position marks, costs, stale/missing quote fail-closed behaviour, and do not force-liquidate positions.
+- [ ] Peak-to-trough drawdown protection is currently **NOT IMPLEMENTED / NOT VERIFIED**. Do not mark this checklist item complete until a high-water mark, drawdown threshold, persistent halt/reset policy, risk-assessment check and independent final broker check are implemented and verified.
+- [ ] Every halt has a clear operator-visible reason and journal event; confirm how and when it can be reset.
+
+The previous review missed weekly loss protection because it focused on per-trade/daily/consecutive controls without reconciling the complete portfolio-risk plan against executable entry gates. Future reviews must use this checklist and distinguish verified enforcement from helpers, planned controls and documentation.
+
 ## Automatic paper-entry policy
 
 Automatic paper mode is an unattended local research experiment, not a calibrated production release. The scanner may create a local simulated position only after all final operational, data-quality, session, journal, kill-switch and risk gates pass. It does not require per-trade owner confirmation, but it must not bypass objective gates. It does not authorize broker orders.
