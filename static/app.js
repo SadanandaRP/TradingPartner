@@ -477,6 +477,26 @@ if(missedAuditButton)missedAuditButton.addEventListener('click',async()=>{
  finally{missedAuditButton.disabled=false;missedAuditButton.classList.remove('spinning');}
 });
 function renderScanner(s){
+ const serverScanAt=Date.parse(s?.last_scan_at||'')||0;
+ const manualResult=state.scanResult;
+ const manualAt=Number(state.scanResultAt||0);
+ if(manualResult&&manualAt>serverScanAt){
+  s={...s,
+   last_status:manualResult.status||s?.last_status,
+   last_signals:Array.isArray(manualResult.signals)?manualResult.signals:s?.last_signals,
+   last_universe_ranked:manualResult.universe_ranked??s?.last_universe_ranked,
+   last_scan_coverage:manualResult.scan_coverage||s?.last_scan_coverage,
+   last_scan_validation:manualResult.scan_validation||s?.last_scan_validation,
+   last_scan_performance:manualResult.scan_performance||s?.last_scan_performance,
+   last_symbol_scan_timings:manualResult.symbol_scan_timings||s?.last_symbol_scan_timings,
+   last_scan_diagnostics:manualResult.symbol_diagnostics||s?.last_scan_diagnostics,
+   last_scan_cycle_id:manualResult.cycle_id||'MANUAL',
+   last_scan_diagnostic_source:'MANUAL RESEARCH RESULT',
+   last_scan_diagnostic_received_at:new Date(manualAt).toISOString()
+  };
+ }else if(manualResult&&serverScanAt>=manualAt){
+  state.scanResult=null;state.scanResultAt=0;
+ }
  state.scanner=s||{};
  set('scanner-status',first(s,['last_status','status'],'UNKNOWN'));
  set('scanner-last',time(first(s,['last_scan_at','last_heartbeat_at'])));
@@ -495,7 +515,7 @@ function renderScanner(s){
  const status=String(s?.last_status||s?.status||'UNKNOWN').toUpperCase();
  renderScanProgress(s?.scan_progress||null,status,s?.last_reason||s?.last_scan_error_detail||'');
  const explicitDetail=s?.last_scan_error_detail||s?.last_reason;
- const outcomes=Array.isArray(s?.last_signals)?s.last_signals:[];
+ const outcomes=Array.isArray(s?.signals)?s.signals:(Array.isArray(s?.last_signals)?s.last_signals:[]);
  const signalCount=outcomes.filter(x=>String(x.status||'').toUpperCase()==='SIGNAL').length;
  const watchCount=outcomes.filter(x=>String(x.status||'').toUpperCase()==='WATCHLIST_ONLY').length;
  const coverage=s?.last_scan_coverage||{};
@@ -533,8 +553,8 @@ function renderScanner(s){
 }
 
 function renderScannerDeepDiagnostics(s){
- const readiness=s?.data_readiness||{},coverage=s?.last_scan_coverage||{};
- const validation=s?.last_scan_validation||{},feedAudit=s?.last_market_data_audit||{};
+ const readiness=s?.data_readiness||{},coverage=s?.scan_coverage||s?.last_scan_coverage||{};
+ const validation=s?.scan_validation||s?.last_scan_validation||{},feedAudit=s?.last_market_data_audit||{};
  const cadence=s?.last_scan_cadence_audit||{},protection=s?.last_missed_trade_protection||{};
  const outcomes=Array.isArray(s?.last_signals)?s.last_signals:[];
  const metric=(label,value)=>'<div class="regime-metric"><span>'+esc(label)+'</span><b>'+esc(value===null||value===undefined||value===''?'—':String(value))+'</b></div>';
@@ -575,7 +595,7 @@ function renderScannerDeepDiagnostics(s){
   if(!groups.has(key))groups.set(key,{count:0,symbols:[]});
   const item=groups.get(key);item.count++;if(row?.symbol)item.symbols.push(row.symbol);
  }
- const savedDiagnostics=s?.last_scan_diagnostics||{};
+ const savedDiagnostics=s?.symbol_diagnostics||s?.last_scan_diagnostics||{};
  const diagnosticRows=Object.values(Object.keys(savedDiagnostics).length?savedDiagnostics:(s?.symbol_diagnostics||{}));
  const displayRows=diagnosticRows.length?diagnosticRows.map(d=>{
   const stages=d?.stages||{};
@@ -599,7 +619,7 @@ function renderScannerDeepDiagnostics(s){
   return '<tr><td>'+esc(d.symbol||'—')+' · '+esc(String(outcome.status||'DIAGNOSTIC_ONLY').replaceAll('_',' '))+'</td><td><b>1</b></td><td>'+esc((outcome.reason||'—')+' · '+stageText+' · '+values)+'</td></tr>';
  }) : [...groups.entries()].sort((a,b)=>b[1].count-a[1].count).slice(0,20).map(([reason,item])=>'<tr><td>'+esc(reason.replaceAll('_',' '))+'</td><td><b>'+item.count+'</b></td><td>'+esc(item.symbols.join(', ')||'—')+'</td></tr>');
  setHtml('scanner-reason-table',displayRows.join('')||'<tr><td colspan="3" class="empty-cell">No per-symbol outcomes recorded yet.</td></tr>');
- const performance=s?.last_scan_performance||s?.scan_performance||{};
+ const performance=s?.scan_performance||s?.last_scan_performance||{};
  const cycleMetrics=[
   ['DAILY HISTORY',performance.daily_history_and_validation_seconds!=null?Number(performance.daily_history_and_validation_seconds).toFixed(3)+' s':'—'],
   ['DAILY PREFILTER',performance.daily_prefilter_seconds!=null?Number(performance.daily_prefilter_seconds).toFixed(3)+' s':'—'],
@@ -608,7 +628,7 @@ function renderScannerDeepDiagnostics(s){
   ['WATCHLIST VOLUME',performance.watchlist_volume_verification_seconds!=null?Number(performance.watchlist_volume_verification_seconds).toFixed(3)+' s':'—'],
   ['RANKING + VALIDATION',performance.ranking_and_validation_seconds!=null?Number(performance.ranking_and_validation_seconds).toFixed(3)+' s':'—'],
   ['SCAN DURATION',s?.last_scan_duration_seconds!=null?Number(s.last_scan_duration_seconds).toFixed(3)+' s':'—'],
-  ['SCAN CYCLE',s?.last_scan_cycle_id?String(s.last_scan_cycle_id).slice(0,12):'—'],
+  ['SCAN CYCLE',s?.last_scan_cycle_id?String(s.last_scan_cycle_id).slice(0,12):'—'],['DIAGNOSTIC SOURCE',s?.last_scan_diagnostic_source||'LAST COMPLETED AUTOMATIC CYCLE'],['DIAGNOSTICS UPDATED',s?.last_scan_diagnostic_received_at?time(s.last_scan_diagnostic_received_at):'—'],
   ['CADENCE',cadence.status||'—'],['MISSED CYCLES',cadence.missed_cycles??s?.last_missed_scan_cycles??'—'],
   ['SIGNALS',s?.last_scan_signal_count??'—'],['PAPER OPENED',s?.last_paper_entries_opened??'—'],
   ['PAPER REJECTED',s?.last_paper_entries_rejected??'—'],['ENTRY RECONCILIATION',protection.status||'—'],
@@ -617,7 +637,7 @@ function renderScannerDeepDiagnostics(s){
   ['SCAN INTERVAL',s?.interval_seconds!=null?Number(s.interval_seconds)+' s':'—']
  ];
  setHtml('scanner-cycle-grid',cycleMetrics.map(x=>metric(x[0],x[1])).join(''));
- const timings=s?.last_symbol_scan_timings||{};
+ const timings=s?.symbol_scan_timings||s?.last_symbol_scan_timings||{};
  const timingKeys=['daily_history_fetch','daily_prefilter','intraday_history_fetch','candidate_evaluation','watchlist_volume_verification','independent_validation'];
  const timingRows=Object.entries(timings).map(([symbol,t])=>{
   const values=timingKeys.map(key=>Number(t?.[key]||0));
@@ -700,7 +720,7 @@ function closeModal(){$('confirm-modal').classList.remove('open');$('confirm-mod
 $('confirm-cancel').addEventListener('click',closeModal);$('confirm-modal').addEventListener('click',e=>{if(e.target===$('confirm-modal'))closeModal()});
 $('confirm-accept').addEventListener('click',async()=>{const action=modalResolve;closeModal();if(action){try{await action()}catch(e){toast(e.message||'Action failed.')}}});
 $('freeze-button').addEventListener('click',()=>confirmAction('Freeze all new entries','This activates the account-level kill switch. New paper entries will be blocked. This does not place or close broker orders.',async()=>{await api('/api/kill-switch',{method:'POST'});toast('Entry freeze activated.');await refreshAll()}));
-$('run-scan').addEventListener('click',async()=>{const b=$('run-scan');b.disabled=true;b.textContent='Scanning…';try{const r=await api('/api/strategy/scan/research',{method:'POST'},120000);state.scanResult=r;renderScanResult(r);renderScannerDeepDiagnostics({...state.scanner,...r});renderScanValidation(r.scan_validation||null);toast('Research scan completed.')}catch(e){toast(e.message||'Research scan unavailable.')}finally{b.disabled=false;b.innerHTML='Run research scan <span>↗</span>'}});
+$('run-scan').addEventListener('click',async()=>{const b=$('run-scan');b.disabled=true;b.textContent='Scanning…';try{const r=await api('/api/strategy/scan/research',{method:'POST'},120000);state.scanResult=r;state.scanResultAt=Date.now();renderScanResult(r);renderScanner({...state.scanner,...r});renderScanValidation(r.scan_validation||null);toast('Research scan completed.')}catch(e){toast(e.message||'Research scan unavailable.')}finally{b.disabled=false;b.innerHTML='Run research scan <span>↗</span>'}});
 
 function renderScanResult(r){
  const signals=Array.isArray(r?.signals)?r.signals:[];
