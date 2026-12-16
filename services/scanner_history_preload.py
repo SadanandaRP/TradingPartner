@@ -382,7 +382,7 @@ def _run():
     try:
         pruned = prune_history_cache(
             local_date - timedelta(days=2),
-            candles_keep_from_date=local_date - timedelta(days=60),
+            candles_keep_from_date=local_date - timedelta(days=90),
         )
         _set(cache_entries_pruned=pruned["window_entries"] + pruned["candle_rows"],
              cache_prune_summary=pruned)
