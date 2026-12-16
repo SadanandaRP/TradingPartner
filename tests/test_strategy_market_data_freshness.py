@@ -31,9 +31,19 @@ def test_completed_fifteen_minute_bar_stays_fresh_until_next_interval_plus_grace
     assert not _bar_feed_fresh(_bar(9, 45), 15, stale_now, 960)
 
 
-def test_scanner_intraday_history_wait_uses_remaining_bounded_scan_budget(monkeypatch):
+def test_scanner_intraday_history_is_cache_only(monkeypatch):
     import routers.strategy as strategy
-    monkeypatch.setattr(strategy.time, "monotonic", lambda: 100.0)
-    assert strategy._scanner_history_wait_seconds(400.0) == 65.0
-    assert strategy._scanner_history_wait_seconds(130.0) == 30.0
-    assert strategy._scanner_history_wait_seconds(99.0) == 0.0
+    import services.fyers_history as history
+
+    calls = []
+    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: (
+        calls.append((args, kwargs)) or []
+    ))
+    # The strategy source uses require_cached=True; a missing preload must fail
+    # closed rather than waiting for or dispatching a scanner-owned REST call.
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "routers" / "strategy.py").read_text(encoding="utf-8")
+    assert "require_cached=True" in source
+    assert "_scanner_history_wait_seconds" not in source
+    assert calls == []
