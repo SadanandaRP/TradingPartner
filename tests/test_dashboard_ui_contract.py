@@ -183,3 +183,17 @@ def test_candle_chain_uses_active_bucket_source_timestamps_not_previous_audit_co
     assert "Array.isArray(diag.observed_source_timestamps)" in js
     assert "Unconfirmed: '+unconfirmed" in js
     assert "constituentTimes.length?constituentTimes.join" not in js
+
+
+def test_manual_scanner_results_override_stale_worker_diagnostics_until_newer_cycle():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "const manualResult=state.scanResult" in js
+    assert "manualAt>serverScanAt" in js
+    assert "last_scan_coverage:manualResult.scan_coverage" in js
+    assert "last_scan_validation:manualResult.scan_validation" in js
+    assert "last_scan_performance:manualResult.scan_performance" in js
+    assert "last_symbol_scan_timings:manualResult.symbol_scan_timings" in js
+    assert "last_scan_diagnostics:manualResult.symbol_diagnostics" in js
+    assert "state.scanResultAt=Date.now()" in js
+    assert "s?.symbol_diagnostics||s?.last_scan_diagnostics" in js
+    assert "s?.scan_coverage||s?.last_scan_coverage" in js
