@@ -905,7 +905,7 @@ function renderDataFeedQuality(payload){
   const missingRecent=Array.isArray(m.symbols_missing_recent_valid_candle)?m.symbols_missing_recent_valid_candle:[];
   const missingContinuity=Array.isArray(m.symbols_missing_continuous_source)?m.symbols_missing_continuous_source:[];
   const missing=[...new Set([...missingBase,...missingRecent,...missingContinuity])];
-  return {tf,completed:Number(m.symbols_with_any_completed_candle??Math.max(0,expected-missingBase.length)),recent:Number(m.symbols_with_recent_valid_candle||0),continuous:Number(m.symbols_with_continuous_source||0),volumeVerified:Number(m.symbols_with_volume_verified_candle||0),volumeRequired:Number(m.volume_verification_required_symbols??expected),feedValid:Number(m.symbols_with_feed_valid_candle||0),feedRequired:Number(m.feed_valid_required_symbols??expected),missing,m};
+  return {tf,completed:Number(m.symbols_with_any_completed_candle??Math.max(0,expected-missingBase.length)),recent:Number(m.symbols_with_recent_valid_candle||0),continuous:Number(m.symbols_with_continuous_source||0),feedValid:Number(m.symbols_with_feed_valid_candle||0),feedRequired:Number(m.feed_valid_required_symbols??expected),missing,m};
  });
  const transport=String(transportDiag.status||p.transport_status||'UNKNOWN').replaceAll('_',' ');
  const qualityStatus=String(p.status||p.live_feed_status||'UNKNOWN');
@@ -950,7 +950,7 @@ function renderDataFeedQuality(payload){
  set('candle-build-audit-status',auditStatus);
  const fmtCoverage=tf=>{
   const row=timeframeRows.find(item=>item.tf===tf);
-  return tf+' '+Number(row?.completed||0)+'/'+(total||'—')+' bars present · '+Number(row?.recent||0)+' recent price-valid · '+Number(row?.continuous||0)+' source-valid · '+Number(row?.volumeVerified||0)+' volume-verified · '+Number(row?.feedValid||0)+'/'+Number(row?.feedRequired||0)+' feed-valid';
+  return tf+' '+Number(row?.completed||0)+'/'+(total||'—')+' bars present · '+Number(row?.recent||0)+' recent price-valid · '+Number(row?.continuous||0)+' source-valid · '+Number(row?.feedValid||0)+'/'+Number(row?.feedRequired||0)+' feed-valid';
  };
  let validationSummary;
  if(validationStatus==='COMPLETE')validationSummary='COMPLETE · checked 1m '+Number(validationCounts['1m']||0)+'/'+(total||'—')+' · 5m '+Number(validationCounts['5m']||0)+'/'+(total||'—')+' · 15m '+Number(validationCounts['15m']||0)+'/'+(total||'—')+' | '+fmtCoverage('1m')+' · '+fmtCoverage('5m')+' · '+fmtCoverage('15m');
@@ -1010,15 +1010,13 @@ function renderDataFeedQuality(payload){
    const missing=Array.isArray(diag.missing_source_timestamps)&&diag.missing_source_timestamps.length?' · missing '+diag.missing_source_timestamps.map(fmtTime).join(', '):'';
    const forming=Array.isArray(diag.forming_source_timestamps)&&diag.forming_source_timestamps.length?' · forming '+diag.forming_source_timestamps.map(fmtTime).join(', '):'';
    const pending=Array.isArray(diag.pending_source_timestamps)&&diag.pending_source_timestamps.length?' · pending close '+diag.pending_source_timestamps.map(fmtTime).join(', '):'';
-   const volumeValid=row.tf==='1m'?item?.candles?.['1m']?.volume_baseline_valid===true:symbolAudit.volume_baseline_valid===true;
-   const volume=' · volume '+(symbol.endsWith('-INDEX')?'not required':volumeValid?'verified':'unverified');
    const constituents=Array.isArray(symbolAudit.constituents)&&symbolAudit.constituents.length?' · constituents '+symbolAudit.constituents.map(c=>fmtTime(c.timestamp)+':'+String(c.volume_baseline_reason||c.reason|| (c.volume_baseline_valid===true?'valid':'unverified'))).join('; '):'';
    const closed=diag.latest_closed_bucket||{};
    const closedText=closed.reason?' · latest closed '+fmtTime(closed.bucket_timestamp)+' '+closed.status+': '+closed.reason:'';
    return '<li><b>'+escHtml(symbol)+'</b><span>'+escHtml(reason+volume+observed+consecutive+missing+forming+pending+closedText+constituents)+'</span></li>';
   });
   const gapCell=entries.length?'<details class="candle-gap-details"><summary>'+entries.length+' symbols · inspect exact reasons</summary><ul>'+entries.join('')+'</ul></details>':'<span class="candle-no-gaps">No reported gaps</span>';
-  return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.recent+' / '+(expected||'—')+'</td><td>'+row.continuous+' / '+(expected||'—')+'</td><td>'+row.volumeVerified+' / '+(row.volumeRequired||'—')+'</td><td>'+row.feedValid+' / '+(row.feedRequired||'—')+'</td><td>'+gapCell+'</td></tr>';
+  return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.recent+' / '+(expected||'—')+'</td><td>'+row.continuous+' / '+(expected||'—')+'</td><td>'+row.feedValid+' / '+(row.feedRequired||'—')+'</td><td>'+gapCell+'</td></tr>';
  }).join('')||'<tr><td colspan="7">No candle quality snapshot available.</td></tr>';
 
  const transportGrid=$('datafeed-transport-health');
@@ -1031,15 +1029,6 @@ function renderDataFeedQuality(payload){
   ];
   transportGrid.innerHTML=fields.map(([label,value])=>'<div><small>'+escHtml(label)+'</small><b>'+escHtml(value)+'</b></div>').join('');
  }
- const volumeBody=$('datafeed-volume-diagnostics');
- if(volumeBody)volumeBody.innerHTML=socketRows.map(item=>{
-  const d=item.volume_baseline_1m||{};
-  const fmtNumber=value=>value===null||value===undefined||value===''?'—':Number.isFinite(Number(value))?Number(value).toLocaleString('en-IN'):'—';
-  const fmtTradeTime=value=>Number.isFinite(Number(value))&&Number(value)>0?new Date(Number(value)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
-  const reason=d.volume_baseline_reason||item.volume_baseline_reason_1m||'NO_OBSERVATION';
-  const status=d.volume_baseline_valid===true?'VALID':reason==='NOT_APPLICABLE_INDEX'?'N/A':reason==='NO_OBSERVATION'?'WAITING':'UNVERIFIED';
-  return '<tr><td>'+escHtml(item.symbol)+'</td><td>'+escHtml(status)+'</td><td>'+escHtml(reason)+'</td><td>'+escHtml(fmtNumber(d.previous_cumulative_volume))+'</td><td>'+escHtml(fmtNumber(d.current_cumulative_volume))+'</td><td>'+escHtml(fmtNumber(d.cumulative_delta))+'</td><td>'+escHtml(fmtNumber(d.last_trade_quantity))+'</td><td>'+escHtml(fmtTradeTime(d.previous_trade_timestamp))+'</td><td>'+escHtml(fmtTradeTime(d.current_trade_timestamp))+'</td></tr>';
- }).join('')||'<tr><td colspan="9">No per-symbol volume observations yet.</td></tr>';
  const healthBody=$('datafeed-symbol-health');
  if(healthBody)healthBody.innerHTML=socketRows.map(item=>{
   const callbackAt=Number(item.last_raw_callback_at);
