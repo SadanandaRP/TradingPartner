@@ -256,7 +256,8 @@ def start_premarket_worker():
 def stop_premarket_worker():
     _stop.set()
     _trigger.set()
-    thread = _thread
+    with _lock:
+        thread = _thread
     if thread and thread.is_alive():
         thread.join(timeout=3.0)
     return snapshot()

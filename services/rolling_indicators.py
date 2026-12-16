@@ -404,7 +404,8 @@ def start_rolling_indicator_worker():
 
 def stop_rolling_indicator_worker():
     _STOP.set()
-    thread = _THREAD
+    with _LOCK:
+        thread = _THREAD
     if thread and thread.is_alive():
         thread.join(timeout=2.0)
     alive = bool(thread and thread.is_alive())
