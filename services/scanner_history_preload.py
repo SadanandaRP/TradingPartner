@@ -252,7 +252,11 @@ def _preload_daily(symbol: str, local_date):
     )
     source = "SQLITE_REUSED" if ready else None
     tail_error = None
-    if not ready and cached:
+
+    # Refresh the recent daily tail on every app start. A daily candle fetched
+    # during yesterday's session may have been partial; it is not trusted as a
+    # completed previous-session candle on today's scanner run.
+    if cached:
         try:
             tail = fetch_history(
                 symbol, "D", 5, end_date=local_date,
@@ -264,9 +268,10 @@ def _preload_daily(symbol: str, local_date):
                 cached, local_date, expected_previous,
             )
             if ready:
-                source = "SQLITE_INCREMENTAL_TAIL_REFRESH"
+                source = "FYERS_INCREMENTAL_TAIL_REFRESH"
         except Exception as exc:
             tail_error = _error_text(exc)
+
     if not ready:
         try:
             full = fetch_history(
@@ -284,6 +289,7 @@ def _preload_daily(symbol: str, local_date):
             if tail_error:
                 detail = "DAILY_TAIL_REFRESH_FAILED: " + tail_error + "; FULL_DAILY_PRELOAD_FAILED: " + detail
             raise RuntimeError(detail) from exc
+
     if not ready:
         detail = (
             f"completed_sessions={len(sessions)} latest={sessions[-1] if sessions else None} "
