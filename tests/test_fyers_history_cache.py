@@ -104,7 +104,7 @@ def test_fetch_history_reuses_persisted_intraday_cache_without_rest(monkeypatch,
     def unexpected_rest_call():
         raise AssertionError("Persisted intraday cache should prevent a FYERS REST call.")
 
-    monkeypatch.setattr(history, "get_fyers_client", unexpected_rest_call)
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda *args, **kwargs: unexpected_rest_call())
 
     assert history.fetch_history("RELIANCE", "5", 20) == cached
 def test_intraday_disk_cache_reuses_prior_date_history_window(monkeypatch, tmp_path):
