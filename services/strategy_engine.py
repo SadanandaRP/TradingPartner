@@ -115,13 +115,30 @@ def aggregate_15m(candles):
           "close":group[-1]["close"],"volume":sum(dec(x["volume"]) for x in group)})
     return result
 
-def trigger_ok(side,c,previous,atr14,vwap_value):
+def trigger_diagnostic(side,c,previous,atr14,vwap_value):
+    """Expose the exact existing trigger comparisons for audit without changing thresholds."""
     o,h,l,cl=[dec(c[k]) for k in ("open","high","low","close")]
-    if h<=l or atr14 is None or atr14<=0 or vwap_value is None:return False
-    body=abs(cl-o)/(h-l);location=(cl-l)/(h-l)
-    if abs(cl-vwap_value)>D("2.20")*atr14:return False
-    if side=="LONG":return cl>dec(previous["high"]) and body>=D(".50") and location>=D(".70")
-    return cl<dec(previous["low"]) and body>=D(".50") and location<=D(".30")
+    valid=h>l; body=abs(cl-o)/(h-l) if valid else None
+    location=(cl-l)/(h-l) if valid else None
+    distance=abs(cl-dec(vwap_value)) if vwap_value is not None else None
+    limit=D("2.20")*dec(atr14) if atr14 is not None and dec(atr14)>0 else None
+    checks={"candle_range_valid":valid,"atr_available":atr14 is not None and dec(atr14)>0,
+        "vwap_available":vwap_value is not None,
+        "previous_bar_break":cl>dec(previous["high"]) if side=="LONG" else cl<dec(previous["low"]),
+        "body_at_least_50pct":body is not None and body>=D(".50"),
+        "close_location":location is not None and (location>=D(".70") if side=="LONG" else location<=D(".30")),
+        "vwap_distance_within_2_2_atr":distance is not None and limit is not None and distance<=limit}
+    return {"side":side,"latest_candle":{k:str(c[k]) for k in ("open","high","low","close")},
+        "previous_candle":{k:str(previous[k]) for k in ("open","high","low","close")},
+        "latest_candle_direction":"BULLISH" if cl>o else ("BEARISH" if cl<o else "DOJI"),
+        "body_fraction":str(body) if body is not None else None,
+        "close_location_fraction":str(location) if location is not None else None,
+        "vwap":str(vwap_value) if vwap_value is not None else None,"atr14":str(atr14) if atr14 is not None else None,
+        "vwap_distance":str(distance) if distance is not None else None,"vwap_distance_limit":str(limit) if limit is not None else None,
+        "checks":checks,"passed":all(checks.values()),"failed_checks":[k for k,v in checks.items() if not v]}
+
+def trigger_ok(side,c,previous,atr14,vwap_value):
+    return trigger_diagnostic(side,c,previous,atr14,vwap_value)["passed"]
 
 def round_target_to_tick(price, tick_size, side):
     """Round a target conservatively to the instrument tick."""
@@ -330,7 +347,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         "stop_distance_failures": 0, "runway_failures": 0,
         "level_validation_failures": 0,
         "latest_5m_timestamp": c.get("timestamp"),
-        "session_bars": len(session_rows),
+        "latest_5m_candle": {k:c.get(k) for k in ("timestamp","open","high","low","close","volume")},
+        "previous_5m_candle": {k:prev.get(k) for k in ("timestamp","open","high","low","close","volume")},
+        "session_bars": len(session_rows), "window_records": [],
     }
     results=[]
     for impulse_len,pull_len,impulse,pull in disjoint_impulse_pullback_windows(session_rows):
@@ -342,24 +361,46 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         bullish=imp_close>imp_open
         bearish=imp_close<imp_open
         sides=[]
+        window_record={"impulse_bars":impulse_len,"pullback_bars":pull_len,
+            "impulse_direction":"LONG" if bullish else ("SHORT" if bearish else "NON_DIRECTIONAL"),
+            "impulse_open":str(imp_open),"impulse_close":str(imp_close),
+            "impulse_high":str(imp_high),"impulse_low":str(imp_low),
+            "impulse_candles":[{k:x.get(k) for k in ("timestamp","open","high","low","close","volume")} for x in impulse],
+            "pullback_candles":[{k:x.get(k) for k in ("timestamp","open","high","low","close","volume")} for x in pull],
+            "trigger_candle_timestamp":c.get("timestamp"),
+            "trigger_candle":{k:c.get(k) for k in ("timestamp","open","high","low","close","volume")},"attempts":[]}
         if bullish or bearish:
             diagnostics["directional_impulses"] += 1
         if bullish:
             retrace=pullback_retracement("LONG",imp_high,imp_low,pull)
-            if retrace is not None and D(".25")<=retrace<=D(".60"):
+            in_band=retrace is not None and D(".25")<=retrace<=D(".60")
+            long_attempt={"side":"LONG","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
+            window_record["attempts"].append(long_attempt)
+            if in_band:
                 diagnostics["pullbacks_in_range"] += 1
-                if dec(c["close"])>dec(c["open"]):
+                long_attempt["trigger_candle_direction_match"]=dec(c["close"])>dec(c["open"])
+                if long_attempt["trigger_candle_direction_match"]:
                     diagnostics["directional_trigger_bars"] += 1
-                    sides.append(("LONG",retrace))
+                    sides.append(("LONG",retrace,long_attempt))
         if bearish:
             retrace=pullback_retracement("SHORT",imp_high,imp_low,pull)
-            if retrace is not None and D(".25")<=retrace<=D(".60"):
+            in_band=retrace is not None and D(".25")<=retrace<=D(".60")
+            short_attempt={"side":"SHORT","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
+            window_record["attempts"].append(short_attempt)
+            if in_band:
                 diagnostics["pullbacks_in_range"] += 1
-                if dec(c["close"])<dec(c["open"]):
+                short_attempt["trigger_candle_direction_match"]=dec(c["close"])<dec(c["open"])
+                if short_attempt["trigger_candle_direction_match"]:
                     diagnostics["directional_trigger_bars"] += 1
-                    sides.append(("SHORT",retrace))
-        for side,retrace in sides:
-            if not trigger_ok(side,c,prev,a14[i],vw[i]):continue
+                    sides.append(("SHORT",retrace,short_attempt))
+        for side,retrace,attempt in sides:
+            trigger_eval=trigger_diagnostic(side,c,prev,a14[i],vw[i])
+            attempt["trigger_evaluation"]=trigger_eval
+            if not trigger_eval["passed"]:
+                attempt["rejection_stage"]="TRIGGER_CONFIRMATION"
+                attempt["rejection_reason"]=",".join(trigger_eval["failed_checks"])
+                continue
+            attempt["trigger_valid"]=True
             diagnostics["valid_triggers"] += 1
             adx_score=adx_momentum_score(adx15[-1])
             dual_rs_score=dec(relative_strength)
@@ -369,7 +410,10 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             score=score_signal({"adx_momentum":adx_score,
                 "dual_relative_strength":dual_rs_score,"time_of_day_rvol":rvol_score,
                 "golden_retracement":pull_score,"candle_conviction_spread":candle_score})
-            if score<D(minimum_score):continue
+            attempt["score"]=str(score); attempt["minimum_score"]=str(dec(minimum_score))
+            attempt["module_scores"]={"adx_momentum":str(adx_score),"dual_relative_strength":str(dual_rs_score),"time_of_day_rvol":str(rvol_score),"golden_retracement":str(pull_score),"candle_conviction_spread":str(candle_score)}
+            if score<D(minimum_score):
+                attempt["rejection_stage"]="SCORE"; attempt["rejection_reason"]="TRIGGER_SCORE_BELOW_MINIMUM"; continue
             diagnostics["score_passes"] += 1
             pb={"low":min(dec(x["low"]) for x in pull),
                 "high":max(dec(x["high"]) for x in pull)}
@@ -377,7 +421,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             travelled=directional_session_travel(side,entry,day_open) if day_open is not None else dec(day_range)
             levels,level_failure=stop_and_runway_diagnostic(
                 side,entry,pb,a14[i],tick_size,obstacles,adr_abs,travelled)
+            attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14[i]),"day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,"directional_travel":str(travelled),"adr_abs":str(adr_abs),"obstacles":[str(x) for x in obstacles]}
             if not levels:
+                attempt["rejection_stage"]="STOP_RUNWAY"; attempt["rejection_reason"]=level_failure
                 if level_failure and level_failure.startswith("STOP_DISTANCE_"):
                     diagnostics["stop_distance_failures"] += 1
                 elif level_failure in {"MINIMUM_2R_RUNWAY_NOT_AVAILABLE","RUNWAY_OBSTACLE_UNAVAILABLE"}:
@@ -386,6 +432,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     diagnostics["level_validation_failures"] += 1
                 continue
             diagnostics["runway_passes"] += 1
+            attempt["risk_result"]={"stop":str(levels["stop"]),"one_r":str(levels["one_r"]),"runway":str(levels["runway"]),"available_r":str(levels["r_available"]),"target":str(levels["target"])}
+            attempt["decision"]="SIGNAL"
             module_scores={"adx_momentum":str(adx_score),
                 "dual_relative_strength":str(dual_rs_score),"time_of_day_rvol":str(rvol_score),
                 "golden_retracement":str(pull_score),"candle_conviction_spread":str(candle_score)}
@@ -405,6 +453,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     "adx15":str(adx15[-1])},
                 "risk_checks":{"minimum_score":str(dec(minimum_score)),
                     "minimum_runway_r":2.0,"trigger_valid":True}})
+        diagnostics["window_records"].append(window_record)
     results.sort(key=lambda x:(-D(x["score"]),-D(x["runway_r"]),
         x["setup_window"]["pullback_bars"],x["setup_window"]["impulse_bars"]))
 
