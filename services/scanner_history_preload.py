@@ -30,6 +30,7 @@ _state = {
     "completed_equities": 0,
     "ready_equities": 0,
     "failed_equities": 0,
+    "cache_entries_pruned": 0,
     "symbols": {},
     "errors": [],
     "rest_owner": "STARTUP_HISTORY_PRELOAD_WORKER",
@@ -151,9 +152,16 @@ def _run():
         return
     from services.market_data import WATCHLIST
     from services.scanner import load_instrument_tick_sizes
+    from services.fyers_history import prune_history_cache
 
     started = time.monotonic()
     local_date = datetime.now(IST).date()
+    try:
+        pruned = prune_history_cache(local_date - timedelta(days=2))
+        _set(cache_entries_pruned=pruned)
+    except Exception as exc:
+        with _lock:
+            _state["errors"].append("HISTORY_CACHE_RETENTION_FAILED: " + _error_text(exc))
     _set(
         status="RUNNING", started_at=datetime.now(timezone.utc).isoformat(),
         completed_at=None, duration_seconds=None,
