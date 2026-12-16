@@ -242,12 +242,16 @@ def _one_minute_session_continuity_diagnostic(
         row = elapsed_row_by_stamp.get(stamp)
         evidence = callback_evidence.get(stamp) or {}
         callback_count = int(evidence.get("symbol_update_count") or 0)
-        reason = (
-            row.get("minute_coverage_reason") or row.get("completion_reason") or "ELAPSED_ROW_NOT_MARKED_COMPLETE"
-            if row else
-            "CALLBACK_OBSERVED_BUT_NO_VALID_1M_ROW" if callback_count else
-            "NO_CALLBACK_EVIDENCE_TO_CONFIRM_NO_TRADE_OR_FEED_GAP"
-        )
+        if row:
+            reason = (
+                row.get("minute_coverage_reason")
+                or row.get("completion_reason")
+                or "ELAPSED_ROW_NOT_MARKED_COMPLETE"
+            )
+        elif callback_count:
+            reason = "CALLBACK_OBSERVED_BUT_NO_VALID_1M_ROW"
+        else:
+            reason = "NO_CALLBACK_EVIDENCE_TO_CONFIRM_NO_TRADE_OR_FEED_GAP"
         unconfirmed_details.append({
             "timestamp": stamp,
             "reason": reason,
