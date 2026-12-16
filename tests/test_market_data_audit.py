@@ -189,7 +189,8 @@ def test_equity_local_5m_volume_unverified_is_diagnostic_not_global_feed_blocker
     assert result["status"] == "VALID"
     assert result["symbols_missing_5m"] == []
     assert result["symbols_with_valid_local_5m"] == ["NSE:RELIANCE-EQ", "NSE:NIFTY50-INDEX"]
-    assert result["volume_integrity_is_candidate_level"] is True
+    assert "volume_integrity_is_candidate_level" not in result
+    assert "volume_quality" not in result["per_symbol_candle_diagnostics"][0]["5m"]
 
 
 def test_socket_observed_15m_with_unverified_volume_does_not_block_feed():
