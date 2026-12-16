@@ -274,7 +274,7 @@ def _parse_fyers_json_master(raw: bytes, *, session_date: str) -> dict:
     }
 
 
-def load_instrument_tick_sizes():
+def load_instrument_tick_sizes(*, allow_network: bool = True):
     """Refresh and validate FYERS' official daily NSE-CM JSON master.
 
     A manually maintained 20-session count environment variable is not needed:
@@ -303,6 +303,15 @@ def load_instrument_tick_sizes():
                 needs_refresh = cached_date != session_date
             except (OSError, ValueError, TypeError):
                 needs_refresh = True
+
+        if needs_refresh and not allow_network:
+            return {
+                "valid": False,
+                "reason": "INSTRUMENT_MASTER_PRELOAD_NOT_READY",
+                "detail": "A current-session validated local instrument master is not available; scanner network access is disabled.",
+                "path": str(path),
+                "source_url": url,
+            }
 
         if needs_refresh:
             raw = fetch_instrument_master(url)
