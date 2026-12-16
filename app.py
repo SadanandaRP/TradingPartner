@@ -25,8 +25,6 @@ initialize_database()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Start background services once and stop them with a bounded shutdown."""
-    # Long-lived HTTP streams must exit before Uvicorn waits for connections.
-    app.state.shutdown_event.clear()
     from services.paper_guardian_worker import start_guardian_worker
     from services.fyers_data_socket import start_fyers_data_socket
     from services.research_scanner_worker import start_research_scanner
@@ -43,9 +41,6 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        # Wake streaming response generators immediately; do this before stopping
-        # workers so their final state can still be observed during shutdown.
-        app.state.shutdown_event.set()
         await _stop_background_services()
 
 
@@ -97,8 +92,6 @@ def _run_shutdown_task(callback, name, logger):
         logger.exception("Background service shutdown failed: %s", name)
 
 
-import threading
-
 app = FastAPI(
     title="TradingPartner v21.9",
     version="21.9.0",
@@ -108,7 +101,6 @@ app = FastAPI(
     ),
     lifespan=lifespan,
 )
-app.state.shutdown_event = threading.Event()
 
 
 app.include_router(router, prefix="/api")
