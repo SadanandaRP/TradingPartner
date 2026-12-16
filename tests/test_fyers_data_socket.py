@@ -3255,6 +3255,10 @@ def test_one_minute_diagnostics_separate_completed_unconfirmed_missing_and_formi
     ]
     assert result["recent_completed_minutes"] + result["recent_unconfirmed_minutes"] + result["recent_missing_minutes"] + result["recent_feed_gap_minutes"] == 30
     assert start + 60 in result["recent_unconfirmed_timestamps"]
+    assert any(
+        item["timestamp"] == start + 60 and item["reason"] == "FEED_GAP_DURING_MINUTE"
+        for item in result["recent_unconfirmed_details"]
+    )
     assert start + 180 in result["recent_missing_timestamps"]
     assert start + 240 in result["recent_feed_gap_timestamps"]
 
