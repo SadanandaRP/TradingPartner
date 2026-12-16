@@ -1058,11 +1058,12 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     const range=continuity.recent_window_start&&continuity.recent_window_end
       ? fmtTime(continuity.recent_window_start)+' – '+fmtTime(continuity.recent_window_end)
       : (continuity.recent_window_status||'No closed session minutes');
+    const unconfirmedReasons=Object.fromEntries((continuity.recent_unconfirmed_details||[]).map(item=>[item.timestamp,item.reason||'UNCONFIRMED']));
     const detailTimes=[
       ['Completed',continuity.recent_completed_timestamps],
-      ['Unconfirmed',Array.isArray(continuity.recent_unconfirmed_details)&&continuity.recent_unconfirmed_details.length
-        ?continuity.recent_unconfirmed_details.map(item=>fmtTime(item.timestamp)+' '+(item.reason||'UNCONFIRMED'))
-        :continuity.recent_unconfirmed_timestamps],
+      ['Unconfirmed',Array.isArray(continuity.recent_unconfirmed_timestamps)&&continuity.recent_unconfirmed_timestamps.length
+        ?continuity.recent_unconfirmed_timestamps.map(stamp=>fmtTime(stamp)+' '+(unconfirmedReasons[stamp]||'NO_COMPLETED_SOURCE_ROW_OR_INSUFFICIENT_CALLBACK_EVIDENCE'))
+        :[]],
       ['Missing / no trade',continuity.recent_missing_timestamps],
       ['Feed gap',continuity.recent_feed_gap_timestamps],
       ['Forming',continuity.recent_forming_timestamps]
