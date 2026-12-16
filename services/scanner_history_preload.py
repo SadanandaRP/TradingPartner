@@ -280,6 +280,7 @@ def _preload_daily(symbol: str, local_date):
                 source = "FYERS_INCREMENTAL_TAIL_REFRESH"
         except Exception as exc:
             tail_error = _error_text(exc)
+            ready = False
 
     if not ready:
         try:
