@@ -3222,3 +3222,67 @@ def test_derived_retry_trigger_detects_closed_fifteen_minute_bucket_without_outp
         stream._candles[(symbol, 5)][base + 600]["complete"] = False
     assert stream._has_ready_derived_candle_work(symbol, now) is False
 
+
+
+def test_one_minute_diagnostics_separate_completed_unconfirmed_missing_and_forming():
+    now = datetime(2026, 12, 9, 12, 38, 30, tzinfo=IST).timestamp()
+    start = int(datetime(2026, 12, 9, 12, 8, tzinfo=IST).timestamp())
+    rows = [
+        {"timestamp": start, "ticks": 1, "source": "FYERS_SOCKET_1M", "complete": True},
+        {"timestamp": start + 60, "ticks": 1, "source": "FYERS_SOCKET_1M", "complete": False,
+         "minute_coverage_valid": False, "minute_coverage_reason": "FEED_GAP_DURING_MINUTE"},
+        {"timestamp": start + 120, "ticks": 1, "source": "FYERS_SOCKET_1M", "complete": True},
+        {"timestamp": int(datetime(2026, 12, 9, 12, 38, tzinfo=IST).timestamp()),
+         "ticks": 1, "source": "FYERS_SOCKET_1M", "complete": False},
+    ]
+    callback_evidence = {
+        start + 180: {"symbol_update_count": 1, "latest_trade_timestamp": start + 170},
+        start + 240: {"symbol_update_count": 1, "latest_trade_timestamp": start + 245},
+    }
+    result = stream._one_minute_session_continuity_diagnostic(
+        rows, callback_evidence, start + 240 + 10, now,
+        calendar_available=True, holidays=set(),
+    )
+
+    assert result["recent_expected_minutes"] == 30
+    assert result["recent_completed_minutes"] == 2
+    assert result["recent_unconfirmed_minutes"] >= 2
+    assert result["recent_missing_minutes"] == 1
+    assert result["recent_feed_gap_minutes"] == 1
+    assert result["recent_forming_minutes"] == 1
+    assert result["recent_forming_timestamps"] == [
+        int(datetime(2026, 12, 9, 12, 38, tzinfo=IST).timestamp())
+    ]
+    assert result["recent_completed_minutes"] + result["recent_unconfirmed_minutes"] + result["recent_missing_minutes"] + result["recent_feed_gap_minutes"] == 30
+    assert start + 60 in result["recent_unconfirmed_timestamps"]
+    assert start + 180 in result["recent_missing_timestamps"]
+    assert start + 240 in result["recent_feed_gap_timestamps"]
+
+
+def test_one_minute_diagnostics_cap_window_at_nse_close_and_exclude_after_hours_forming():
+    now = datetime(2026, 12, 9, 15, 31, 10, tzinfo=IST).timestamp()
+    close_minute = int(datetime(2026, 12, 9, 15, 30, tzinfo=IST).timestamp())
+    rows = [
+        {"timestamp": close_minute, "ticks": 1, "source": "FYERS_SOCKET_1M", "complete": False},
+    ]
+    result = stream._one_minute_session_continuity_diagnostic(
+        rows, {}, None, now, calendar_available=True, holidays=set(),
+    )
+    assert result["recent_expected_minutes"] == 30
+    assert result["recent_window_start"] == int(datetime(2026, 12, 9, 15, 0, tzinfo=IST).timestamp())
+    assert result["recent_window_end"] == int(datetime(2026, 12, 9, 15, 29, tzinfo=IST).timestamp())
+    assert result["recent_forming_minutes"] == 0
+    assert result["recent_expected_minutes"] == (
+        result["recent_completed_minutes"] + result["recent_unconfirmed_minutes"]
+        + result["recent_missing_minutes"] + result["recent_feed_gap_minutes"]
+    )
+
+
+def test_one_minute_diagnostics_do_not_infer_session_coverage_without_verified_calendar():
+    now = datetime(2026, 12, 9, 12, 38, 30, tzinfo=IST).timestamp()
+    result = stream._one_minute_session_continuity_diagnostic(
+        [], {}, None, now, calendar_available=False, holidays=set(),
+    )
+    assert result["status"] == "CALENDAR_UNVERIFIED"
+    assert result["recent_expected_minutes"] == 0
+    assert result["recent_window_status"] == "CALENDAR_UNVERIFIED"
