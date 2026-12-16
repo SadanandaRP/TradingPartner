@@ -1154,8 +1154,8 @@ td{color:#b8c4ce}
 .scanner-master-table th{position:sticky;top:0;z-index:2;background:var(--panel,#111820);white-space:nowrap}
 .scanner-master-table td{vertical-align:top;min-width:210px;max-width:420px;white-space:normal}
 .scanner-master-table td:first-child{min-width:155px;max-width:180px;position:sticky;left:0;z-index:1;background:var(--panel,#111820)}
-.scanner-master-table pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font:inherit;font-size:11px;line-height:1.45;color:var(--text-secondary,#b7c0ca);max-height:420px;overflow:auto}
-.scanner-master-table td:nth-child(4) pre{max-height:620px;min-width:300px}
+.scanner-master-table pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font:inherit;font-size:11px;line-height:1.45;color:var(--text-secondary,#b7c0ca);overflow:visible}
+.scanner-master-table td:nth-child(4) pre{min-width:300px}
 .scanner-master-table td:nth-child(5) pre{min-width:280px}
 
 /* The master decision ledger is the single visible per-symbol diagnostic surface. */
