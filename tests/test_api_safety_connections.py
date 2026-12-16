@@ -86,7 +86,7 @@ def test_quote_sse_stream_is_bounded_for_graceful_shutdown(monkeypatch):
     async def exercise_stream():
         iterator = response.body_iterator
         first = await anext(iterator)
-        assert first == "retry: 1000\\n\\n"
+        assert first == "retry: 1000\n\n"
         with pytest.raises(StopAsyncIteration):
             await anext(iterator)
 
