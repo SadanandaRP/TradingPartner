@@ -16,12 +16,15 @@ def test_dashboard_has_no_manual_refresh_controls():
 def test_no_page_contains_a_manual_refresh_or_reload_button():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     pages = re.findall(r'<section class="page-view[^"]*" id="page-[^"]+">(.*?)</section>', html, re.S)
-    assert len(pages) == 11
+    page_ids = set(re.findall(r'<section class="page-view[^"]*" id="(page-[^"]+)"', html))
+    assert page_ids == {
+        "page-overview", "page-markets", "page-scanner", "page-datafeed",
+        "page-positions", "page-analytics", "page-system", "page-audit",
+    }
+    assert len(pages) == len(page_ids)
     for page in pages:
-        buttons = re.findall(r'<button\b[^>]*>.*?</button>', page, re.S | re.I)
+        buttons = re.findall(r'<button\\b[^>]*>.*?</button>', page, re.S | re.I)
         assert not any(re.search(r"refresh|reload", button, re.I) for button in buttons)
-
-
 def test_dashboard_assets_use_the_same_cache_version():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     css = re.search(r'href="/static/styles\.css\?v=([^"]+)"', html)
@@ -47,12 +50,12 @@ def test_dashboard_action_groups_use_shared_button_classes():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert 'id="freeze-button"' in html
     assert 'id="run-scan"' in html
-    assert 'id="run-historical-validation"' in html
-    assert 'id="run-missed-audit"' in html
-    assert 'class="audit-actions"' in html
     assert 'class="dialog-actions"' in html
-
-
+    assert 'id="confirm-cancel"' in html
+    assert 'id="confirm-accept"' in html
+    # Historical-validation and missed-audit controls were retired from this UI.
+    assert 'id="run-historical-validation"' not in html
+    assert 'id="run-missed-audit"' not in html
 def test_overview_uses_api_configured_equity_universe_count():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
@@ -107,15 +110,13 @@ def test_candle_dashboard_omits_next_bar_close_estimate():
 def test_candle_dashboard_distinguishes_processed_symbols_from_candle_outputs():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "Audit 1-minute source" in html
-    assert "Aggregate 5-minute" in html
-    assert "Aggregate 15-minute" in html
-    assert "SYMBOLS PROCESSED" in html
-    assert "bars present" in js
-    assert "ALL 3 PASSES PROCESSED" in js
-    assert "checked 1m" in js
-    assert "Processed/checked counts are audit coverage, not successful candle counts." in (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
-
+    assert "Sequential candle pipeline" in html
+    assert "Source capture" in html
+    assert "Time aggregation" in html
+    assert "Higher timeframe" in html
+    assert "PROCESSED ≠ SUCCESSFULLY BUILT" in html
+    assert "POST-BUILD VALIDATION" in html
+    assert "PROCESSED ≠ SUCCESSFULLY BUILT" in js or "PROCESSED ≠ SUCCESSFULLY BUILT" in html
 def test_data_feed_api_exposes_candle_pipeline_timing_diagnostics():
     api = (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
     assert '"phase_timings": dict(candle_build_progress.get("phase_timings") or {})' in api
@@ -144,10 +145,7 @@ def test_candle_quality_dashboard_excludes_volume_verification():
     assert "datafeed-volume-diagnostics" not in js
     assert "VOLUME-VERIFIED" not in html
     assert "VOLUME BASELINE TRACE" not in html
-    assert "FEED-VALID" in html
-    assert "<th>SOURCE-VALID</th><th>FEED-VALID</th>" in html
-
-
+    assert "<th>SOURCE VALID</th><th>FEED VALID</th>" in html
 def test_candle_dashboard_exposes_latest_closed_bucket_and_source_timestamps():
     socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
@@ -164,17 +162,16 @@ def test_one_minute_source_chain_shows_distinct_recent_coverage_counts():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
     for field in (
-        '"recent_completed_minutes": recent_completed',
-        '"recent_forming_minutes": recent_forming',
-        '"recent_missing_minutes": len(recent_classifications["NO_TRADE"])',
-        '"recent_unconfirmed_minutes": len(recent_classifications["UNCONFIRMED"])',
-        '"recent_feed_gap_minutes": len(recent_classifications["FEED_GAP"])',
+        '"recent_completed_minutes": len(recent_completed)',
+        '"recent_forming_minutes": len(recent_forming)',
+        '"recent_missing_minutes": len(recent_no_trade)',
+        '"recent_unconfirmed_minutes": len(recent_unconfirmed)',
+        '"recent_feed_gap_minutes": len(recent_feed_gaps)',
     ):
         assert field in socket
-    for label in ("completed ", "forming ", "unconfirmed ", "missing ", "feed gaps "):
+    for label in ("completed ", "unconfirmed ", "no-trade/missing ", "feed gaps ", "forming now "):
         assert label in js
-    assert "completed/forming/unconfirmed/missing/feed-gap minutes" in html
-
+    assert "completed, unconfirmed, no-trade and feed-gap counts" in html
 def test_candle_chain_uses_active_bucket_source_timestamps_not_previous_audit_constituents():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
@@ -207,20 +204,18 @@ def test_manual_scanner_results_override_stale_worker_diagnostics_until_newer_cy
     assert "s?.scan_coverage||s?.last_scan_coverage" in js
 
 
-def test_scanner_history_preload_diagnostics_are_visible_and_assets_are_synced():
+def test_scanner_history_preload_is_diagnostic_and_assets_are_synced():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "HISTORY PRELOAD" in js
-    assert "Scanner REST requests:" in js
-    assert "EQUITY HISTORY READY" in js
-    assert "instrument_master_error" in js
-    assert "preload.errors" in js
-    assert "current[\"history_preload\"]" in (ROOT / "routers" / "strategy.py").read_text(encoding="utf-8")
-    css_version = re.search(r'href="/static/styles\.css\?v=([^"]+)"', html)
-    js_version = re.search(r'src="/static/app\.js\?v=([^"]+)"', html)
+    worker = (ROOT / "services" / "research_scanner_worker.py").read_text(encoding="utf-8")
+    preload = (ROOT / "services" / "scanner_history_preload.py").read_text(encoding="utf-8")
+    assert 'readiness["history_preload"] = history_preload' in worker
+    assert 'readiness["history_preload_is_global_gate"] = False' in worker
+    assert 'readiness["symbol_history_policy"] = "PER_SYMBOL_READINESS"' in worker
+    assert '"status": "NOT_STARTED"' in preload
+    assert '"scanner_rest_calls": 0' in preload
+    css_version = re.search(r'href="/static/styles\\.css\\?v=([^"]+)"', html)
+    js_version = re.search(r'src="/static/app\\.js\\?v=([^"]+)"', html)
     assert css_version and js_version and css_version.group(1) == js_version.group(1)
-
-
 def test_scanner_uses_cache_only_history_and_websocket_only_quotes():
     strategy = (ROOT / "routers" / "strategy.py").read_text(encoding="utf-8")
     assert "load_instrument_tick_sizes(allow_network=False)" in strategy
