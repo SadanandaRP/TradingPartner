@@ -185,6 +185,14 @@ def test_candle_chain_uses_active_bucket_source_timestamps_not_previous_audit_co
     assert "constituentTimes.length?constituentTimes.join" not in js
 
 
+def test_scanner_replaces_internal_reason_code_with_setup_explanation_and_preserves_other_details():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "const rawReason=String(s.reason||s.message||'—');" in js
+    assert "const primaryReason=explanation||rawReason.replaceAll('_',' ');" in js
+    assert "esc(primaryReason+blockers+validation+quoteBasis+costText+setup)" in js
+    assert "valid triggers';" in js
+
+
 def test_manual_scanner_results_override_stale_worker_diagnostics_until_newer_cycle():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "const manualResult=state.scanResult" in js
