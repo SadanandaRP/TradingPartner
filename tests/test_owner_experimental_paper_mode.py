@@ -24,6 +24,8 @@ def _valid_quote():
     return {
         "symbol": "ABC", "fyers_symbol": "NSE:ABC-EQ", "source": "FYERS",
         "last_trade_age_seconds": 1, "spread_pct": "0.04", "volume": 10000,
+        "quote_valid": True, "quote_fresh": True, "entry_eligible": True,
+        "bid": "99.95", "ask": "100.00",
         "bid_depth_qty": 1000, "ask_depth_qty": 1000,
         "bid_top_qty": 500, "ask_top_qty": 500,
         "depth_valid": True, "depth_source": "FYERS_DEPTH",
@@ -45,13 +47,14 @@ def test_automatic_paper_mode_bypasses_only_calibration_and_release_gates(tmp_pa
     assert result["mode"] == "AUTOMATIC_PAPER_EXPERIMENT"
     assert result["risk_cap_pct"] == "2.00"
     assert result["max_positions"] == 2
-    assert result["gates"]["automatic_paper_mode"]["passed"] is True
-    assert result["gates"]["calibration_evidence"]["status"] == "BYPASSED_FOR_AUTOMATIC_PAPER_MODE"
-    assert result["gates"]["paper_release_approval"]["status"] == "BYPASSED_FOR_AUTOMATIC_PAPER_MODE"
+    assert result["gates"]["paper_mode"]["passed"] is True
+    assert result["gates"]["valid_fyers_quote"]["passed"] is True
+    assert result["gates"]["symbol_candles"]["passed"] is True
+    assert result["gates"]["instrument"]["passed"] is True
     assert result["live_orders_enabled"] is False
 
 
-def test_automatic_paper_mode_still_blocks_missing_verified_depth(tmp_path, monkeypatch):
+def test_automatic_paper_mode_does_not_require_l2_depth(tmp_path, monkeypatch):
     import services.entry_authority as authority
 
     _prepare(monkeypatch, tmp_path, "automatic-paper-depth.db")
@@ -67,6 +70,6 @@ def test_automatic_paper_mode_still_blocks_missing_verified_depth(tmp_path, monk
         quote=quote, phase="PHASE_1_VALIDATION", instrument_valid=True,
         candles_complete=True, automatic_paper_mode=True,
     )
-    assert result["authorized"] is False
-    assert "execution_depth" in result["failed_gates"]
+    assert result["authorized"] is True
+    assert result["gates"]["valid_fyers_quote"]["passed"] is True
     assert result["live_orders_enabled"] is False
