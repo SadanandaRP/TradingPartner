@@ -7,7 +7,8 @@ class EmptyQuoteClient:
 
 
 def test_missing_fyers_symbol_has_measured_response_age(monkeypatch):
-    monkeypatch.setattr(market_data, "get_fyers_client", lambda: EmptyQuoteClient())
+    fake_client = EmptyQuoteClient()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
 
     rows = market_data.fetch_live_quotes(["RELIANCE"])
 
@@ -49,7 +50,8 @@ def test_fyers_depth_adapter_reads_real_five_level_book_and_matches_quote(monkey
         def quotes(self,payload):
             return {"s":"ok","d":[{"s":"ok","n":"NSE:RELIANCE-EQ","v":{
                 "bid":100.00,"ask":100.05,"lp":100.02,"volume":1000,"tt":"1796428800"}}]}
-    monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    fake_client = FakeFyers()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     quote=market_data.fetch_live_quotes(["RELIANCE"])[0]
     depth=market_data.fetch_live_depth("RELIANCE")
     merged=market_data.attach_market_depth(quote,depth)
@@ -68,7 +70,8 @@ def test_fyers_depth_price_mismatch_is_diagnostic_and_depth_remains_authoritativ
             return {"s":"ok","d":{"NSE:RELIANCE-EQ":{
                 "bids":[{"price":100.00,"volume":50}],
                 "ask":[{"price":100.05,"volume":40}],"ltt":now}}}
-    monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    fake_client = FakeFyers()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     # Keep this provider-response test independent of the preceding same-symbol
     # test; successful production depth snapshots are intentionally cached.
     with market_data._DEPTH_CACHE_LOCK:
@@ -95,7 +98,8 @@ def test_fyers_depth_rejects_fractional_or_stale_book_data(monkeypatch):
             return {"s":"ok","d":{"NSE:RELIANCE-EQ":{
                 "bids":[{"price":100,"volume":10.5}],
                 "ask":[{"price":100.05,"volume":20}],"ltt":now}}}
-    monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    fake_client = FakeFyers()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     # Do not let a prior valid same-symbol snapshot mask this malformed provider response.
     with market_data._DEPTH_CACHE_LOCK:
         market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ",None)
@@ -151,7 +155,8 @@ def test_quotes_api_tt_is_not_misclassified_as_last_trade_time(monkeypatch):
                 "bid":100.0,"ask":100.05,"lp":100.02,"volume":1000,
                 # FYERS documents tt as today's time; it is not an LTT field.
                 "tt":"1796428800"}}]}
-    monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    fake_client = FakeFyers()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     row=market_data.fetch_live_quotes(["RELIANCE"])[0]
     assert row["provider_time"]=="1796428800"
     assert row["timestamp"] is None
@@ -173,7 +178,8 @@ def test_depth_ltt_is_authoritative_for_quote_freshness(monkeypatch):
                 "bids":[{"price":100.0,"volume":50}],
                 "ask":[{"price":100.05,"volume":40}],
                 "ltt":now-60}}}
-    monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    fake_client = FakeFyers()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     with market_data._DEPTH_CACHE_LOCK:
         market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ",None)
     quote=market_data.fetch_live_quotes(["RELIANCE"])[0]
@@ -202,7 +208,8 @@ def test_quote_batch_depth_enrichment_verifies_freshness_without_using_tt(monkey
             return {"s":"ok","d":{"NSE:RELIANCE-EQ":{
                 "bids":[{"price":100.0,"volume":50}],
                 "ask":[{"price":100.05,"volume":40}],"ltt":now}}}
-    monkeypatch.setattr(market_data,"get_fyers_client",lambda:FakeFyers())
+    fake_client = FakeFyers()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     with market_data._DEPTH_CACHE_LOCK:
         market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ",None)
     rows=market_data.fetch_live_quotes_with_depth(["RELIANCE"])
