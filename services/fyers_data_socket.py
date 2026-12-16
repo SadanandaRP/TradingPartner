@@ -182,6 +182,7 @@ _message_worker_threads = {}
 _candle_builder_thread = None
 _pipeline_watchdog_thread = None
 _last_finalized_minute_boundary: dict[str, int] = {}
+_DERIVED_CANDLE_RETRY_LAST_AT: dict[str, float] = {}
 _queue_diagnostics = {
     "capacity": _MESSAGE_QUEUE_MAXSIZE, "enqueued": 0, "processed": 0,
     "overflow_count": 0, "dropped_after_overflow": 0,
@@ -467,12 +468,18 @@ def _finalize_due_candles_locked():
                 )
             )
             derived_work_ready = _has_ready_derived_candle_work(symbol, now_epoch)
-            if new_minute_boundary or derived_work_ready:
+            last_derived_retry = _DERIVED_CANDLE_RETRY_LAST_AT.get(symbol, 0.0)
+            derived_retry_due = bool(
+                derived_work_ready and now_epoch - last_derived_retry >= 5.0
+            )
+            if new_minute_boundary or derived_retry_due:
                 due_by_symbol[symbol] = (
                     latest_completed
                     if latest_completed is not None
                     else _last_finalized_minute_boundary.get(symbol, 0)
                 )
+                if derived_work_ready:
+                    _DERIVED_CANDLE_RETRY_LAST_AT[symbol] = now_epoch
 
         # Do not mark empty passes complete before the socket has produced
         # any completed 1m source data. The scanner remains independent.
