@@ -2225,12 +2225,10 @@ def test_initial_candle_build_finishes_timeframes_in_separate_universe_passes(mo
     monkeypatch.setattr(stream, "_rebuild_15m_candles_unlocked", build_15m)
     stream._finalize_due_candles()
 
-    assert calls == (
-        [("5m", symbol) for symbol in symbols]
-        + [("15m", symbol) for symbol in symbols]
-    )
+    # Only the symbol with a completed 1m source is rebuilt at higher frames.
+    assert calls == [("5m", symbols[0]), ("15m", symbols[0])]
     assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"] == {
-        "1m": 3, "5m": 3, "15m": 3,
+        "1m": 3, "5m": 1, "15m": 1,
     }
     assert stream._CANDLE_BUILD_STATE["initial_pass_complete"] is True
     assert stream._CANDLE_BUILD_STATE["stage"] == "INITIAL_PASS_COMPLETE"
@@ -2276,10 +2274,11 @@ def test_every_live_update_uses_universe_wide_timeframe_passes(monkeypatch):
     monkeypatch.setattr(stream, "_rebuild_15m_candles_unlocked", build_15m)
     stream._finalize_due_candles()
 
-    assert calls == (
-        [("5m", symbol) for symbol in symbols]
-        + [("15m", symbol) for symbol in symbols]
-    )
+    # No unchanged symbols are sent through the derived builders.
+    assert calls == [("5m", symbols[0]), ("15m", symbols[0])]
+    assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"] == {
+        "1m": 3, "5m": 1, "15m": 1,
+    }
     assert stream._CANDLE_BUILD_STATE["initial_pass_complete"] is True
     assert stream._CANDLE_BUILD_STATE["stage"] == "IDLE"
 
