@@ -2172,10 +2172,10 @@ def test_initial_candle_pass_does_not_wait_for_full_universe_history_bootstrap(m
 
     stream._finalize_due_candles()
 
-    assert calls == [
-        ("5m", symbols[0]), ("5m", symbols[1]),
-        ("15m", symbols[0]), ("15m", symbols[1]),
-    ]
+    assert calls == [("5m", symbols[0]), ("15m", symbols[0])]
+    assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"] == {
+        "1m": 2, "5m": 1, "15m": 1,
+    }
     assert stream._CANDLE_BUILD_STATE["initial_pass_complete"] is True
     assert stream._CANDLE_BUILD_STATE["stage"] == "INITIAL_PASS_COMPLETE"
     assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"] == {
