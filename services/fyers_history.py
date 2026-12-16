@@ -14,6 +14,7 @@ _CACHE={}
 _CACHE_LOCK=threading.RLock()
 _CACHE_KEY_LOCKS={}
 _HISTORY_DIAGNOSTICS={}
+_DATABASE_CACHE_LAST_ERROR=None
 _SESSION_PREFIX_DIAGNOSTICS={}
 _DAILY_DISK_CACHE_DIR=Path("data")/"fyers_history_cache"
 
@@ -105,6 +106,7 @@ def history_diagnostics(symbol: str, resolution: str, days: int, end_date: date 
 
 def _read_database_history_cache(key, start, end):
     """Read a previously validated history window from the local SQLite cache."""
+    global _DATABASE_CACHE_LAST_ERROR
     try:
         from core.database import connect
         with connect() as db:
@@ -115,6 +117,8 @@ def _read_database_history_cache(key, start, end):
             ).fetchone()
         if not row:
             return None
+        with _CACHE_LOCK:
+            _DATABASE_CACHE_LAST_ERROR = None
         rows = json.loads(row["candles_json"])
         if not isinstance(rows, list) or not rows:
             return None
@@ -141,7 +145,9 @@ def _read_database_history_cache(key, start, end):
             clean.append({"timestamp": epoch, "open": str(op), "high": str(hi),
                           "low": str(lo), "close": str(close), "volume": str(volume)})
         return sorted(clean, key=lambda item: item["timestamp"])
-    except Exception:
+    except Exception as exc:
+        with _CACHE_LOCK:
+            _DATABASE_CACHE_LAST_ERROR = f"{type(exc).__name__}: {str(exc)[:180]}"
         return None
 
 
@@ -208,10 +214,13 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
             _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE", requested_days=days)
             return cached
     if require_cached:
+        with _CACHE_LOCK:
+            database_error = _DATABASE_CACHE_LAST_ERROR
+        detail = (" Local SQLite cache read error: " + database_error) if database_error else ""
         raise MarketDataUnavailable(
             "PRELOADED_HISTORY_UNAVAILABLE: "
             f"symbol={key[0]} resolution={resolution} days={days} end_date={end.isoformat()}; "
-            "startup preload did not produce a valid local cache entry."
+            "startup preload did not produce a valid local cache entry." + detail
         )
 
     # Single-flight per symbol/resolution/range. Scanner, dashboard and audit
