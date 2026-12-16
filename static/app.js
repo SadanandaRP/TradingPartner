@@ -1029,6 +1029,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const expectedSources=Number(diag.expected_source_count)||(tf==='5m'?5:tf==='15m'?3:0);
    const count=expectedSources?observed+'/'+expectedSources:String(observed);
    const missing=chainTimeList(diag.missing_source_timestamps);
+   const unconfirmed=chainTimeList(diag.unconfirmed_source_timestamps);
    const forming=chainTimeList(diag.forming_source_timestamps);
    const pending=chainTimeList(diag.pending_source_timestamps);
    const auditReason=(audit.reasons||[]).join(', ');
@@ -1052,7 +1053,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    }
    const activeSourceTimes=Array.isArray(diag.observed_source_timestamps)?diag.observed_source_timestamps:diag.source_timestamps;
    const sourceTimes=chainTimeList(activeSourceTimes);
-   const missingText=['Missing: '+missing,'Forming: '+forming,'Pending close: '+pending].filter(value=>!value.endsWith('—')).join(' · ')||'None reported';
+   const missingText=['Missing: '+missing,'Unconfirmed: '+unconfirmed,'Forming: '+forming,'Pending close: '+pending].filter(value=>!value.endsWith('—')).join(' · ')||'None reported';
    const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?Number(diag.consecutive_completed_source_count):'—';
    const completion=diag.latest_closed_bucket?.status||diag.status||candle.status||'NOT VERIFIED';
    const resultText=isBuilding?buildState:(completion+' · '+buildState);
