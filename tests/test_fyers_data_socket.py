@@ -3139,3 +3139,51 @@ def test_derived_candle_diagnostic_keeps_latest_closed_bucket_visible_while_new_
     assert diagnostic["latest_closed_bucket"]["bucket_timestamp"] == base
     assert diagnostic["latest_closed_bucket"]["status"] == "READY"
     assert diagnostic["latest_closed_bucket"]["reason"] == "COMPLETED_LOCAL_CANDLE_BUILT"
+
+def test_derived_retry_trigger_detects_closed_five_minute_bucket_without_output():
+    symbol = "NSE:RELIANCE-EQ"
+    base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
+    now = base + 300
+    with stream._LOCK:
+        stream._candles[(symbol, 1)] = {
+            base + offset * 60: {
+                "timestamp": base + offset * 60,
+                "source": "FYERS_SOCKET_1M",
+                "complete": True,
+                "minute_coverage_valid": True,
+            }
+            for offset in range(5)
+        }
+        stream._candles[(symbol, 5)] = {}
+        stream._candles[(symbol, 15)] = {}
+
+    assert stream._has_ready_derived_candle_work(symbol, now) is True
+    # An open bucket or an incomplete source minute must not be treated ready.
+    assert stream._has_ready_derived_candle_work(symbol, now - 1) is False
+    with stream._LOCK:
+        stream._candles[(symbol, 1)][base + 240]["complete"] = False
+    assert stream._has_ready_derived_candle_work(symbol, now) is False
+
+
+def test_derived_retry_trigger_detects_closed_fifteen_minute_bucket_without_output():
+    symbol = "NSE:RELIANCE-EQ"
+    base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
+    now = base + 900
+    with stream._LOCK:
+        stream._candles[(symbol, 1)] = {}
+        stream._candles[(symbol, 5)] = {
+            base + offset * 300: {
+                "timestamp": base + offset * 300,
+                "source": "LOCAL_5M_AGGREGATION",
+                "complete": True,
+            }
+            for offset in range(3)
+        }
+        stream._candles[(symbol, 15)] = {}
+
+    assert stream._has_ready_derived_candle_work(symbol, now) is True
+    assert stream._has_ready_derived_candle_work(symbol, now - 1) is False
+    with stream._LOCK:
+        stream._candles[(symbol, 5)][base + 600]["complete"] = False
+    assert stream._has_ready_derived_candle_work(symbol, now) is False
+
