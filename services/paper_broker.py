@@ -148,6 +148,15 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             daily_loss=max(Decimal("0"),-Decimal(str(daily_row["net_pnl"] or 0)))
             if daily_loss>=account_equity*DAILY_LOSS_LIMIT_PCT/Decimal("100"):
                 raise ValueError("DAILY_LOSS_LIMIT_REACHED")
+            # Independent final transaction check: the strategy-level risk
+            # assessment can be bypassed, so enforce the consecutive-loss halt
+            # again while the account write lock is held.
+            from services.risk import consecutive_paper_loss_count
+            consecutive_losses=consecutive_paper_loss_count(db)
+            from services.portfolio_risk_engine import consecutive_loss_multiplier
+            streak_policy=consecutive_loss_multiplier(consecutive_losses,"0")
+            if streak_policy["halt"]:
+                raise ValueError("THREE_CONSECUTIVE_LOSSES")
             active_rows=db.execute(
                 "SELECT entry_price,quantity,side,COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
                 "FROM positions WHERE status='OPEN'"

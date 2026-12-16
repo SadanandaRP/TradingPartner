@@ -19,15 +19,40 @@ def _decimal(value,name):
     if not result.is_finite():raise ValueError(f"{name} must be finite")
     return result
 
+def consecutive_paper_loss_count(db):
+    """Count the current account-wide losing streak, newest closed trade first.
+
+    Test/demo instruments are audit-only and do not change the live paper streak.
+    A breakeven or winning close ends the streak.
+    """
+    rows=db.execute(
+        "SELECT net_pnl FROM positions WHERE status='CLOSED' AND closed_at IS NOT NULL "
+        "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
+        "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%' "
+        "ORDER BY closed_at DESC, rowid DESC"
+    ).fetchall()
+    streak=0
+    for row in rows:
+        try:
+            pnl=_decimal(row["net_pnl"] or "0","net_pnl")
+        except (TypeError,ValueError):
+            raise ValueError("CONSECUTIVE_LOSS_HISTORY_INVALID")
+        if pnl>=0:
+            break
+        streak+=1
+    return streak
+
+
 def daily_paper_stats(now=None):
     current=(datetime.now(timezone.utc) if now is None else require_aware(now,field="now")).astimezone(IST)
     try:
         with connect() as db:
             closed_rows=db.execute("SELECT net_pnl,closed_at FROM positions WHERE status='CLOSED' AND closed_at IS NOT NULL ORDER BY closed_at").fetchall()
             open_rows=db.execute("SELECT symbol,side,quantity,entry_price,opened_at FROM positions WHERE status='OPEN'").fetchall()
+            consecutive_losses=consecutive_paper_loss_count(db)
     except sqlite3.OperationalError:
         return {"closed_trades":0,"losing_trades":0,"realized_net_pnl":Decimal("0"),
-                "unrealized_net_pnl":Decimal("0"),"journal_available":False}
+                "unrealized_net_pnl":Decimal("0"),"journal_available":False,"consecutive_losses":None}
     selected=[]
     for row in closed_rows:
         try:
@@ -71,7 +96,7 @@ def daily_paper_stats(now=None):
     return {"closed_trades":len(selected),"losing_trades":sum(1 for x in selected if x<0),
       "realized_net_pnl":sum(selected,Decimal("0")),"unrealized_net_pnl":unrealized,
       "session_net_pnl":sum(selected,Decimal("0"))+unrealized,
-      "mark_available":True,"journal_available":True,
+      "consecutive_losses":consecutive_losses,"mark_available":True,"journal_available":True,
       "session_date":current.date().isoformat()}
 
 def active_position_stop_risk(positions):
@@ -188,14 +213,21 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
             rr=Decimal("0")
         if rr<MINIMUM_REWARD_RISK:reasons.append("MINIMUM_2R_NET_REWARD_AFTER_CHARGES")
     daily=daily_stats_override if daily_stats_override is not None else daily_paper_stats(now)
-    required_daily_fields={"journal_available","realized_net_pnl","unrealized_net_pnl","losing_trades"}
+    required_daily_fields={"journal_available","realized_net_pnl","unrealized_net_pnl","losing_trades","consecutive_losses"}
     if not isinstance(daily,dict) or not required_daily_fields.issubset(daily):
         daily={"journal_available":False,"realized_net_pnl":Decimal("0"),
-               "unrealized_net_pnl":Decimal("0"),"losing_trades":0}
+               "unrealized_net_pnl":Decimal("0"),"losing_trades":0,"consecutive_losses":None}
     if not daily.get("journal_available",False):reasons.append("DATABASE_UNAVAILABLE")
     day_start_equity=max(Decimal("0"),eq-daily["realized_net_pnl"])
     daily_cap=day_start_equity*DAILY_LOSS_LIMIT_PCT/100
     if daily['losing_trades']>=MAX_DAILY_LOSSES:reasons.append("THREE_LOSSES_DAILY_HALT")
+    if daily["consecutive_losses"] is None:
+        reasons.append("CONSECUTIVE_LOSS_HISTORY_UNAVAILABLE")
+    else:
+        from services.portfolio_risk_engine import consecutive_loss_multiplier
+        streak_policy=consecutive_loss_multiplier(daily["consecutive_losses"],"0")
+        if streak_policy["halt"]:
+            reasons.append("THREE_CONSECUTIVE_LOSSES")
     if (daily["realized_net_pnl"]+daily["unrealized_net_pnl"])<=-daily_cap:
         reasons.append("DAILY_LOSS_LIMIT")
     try:
