@@ -196,7 +196,6 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 "symbol": symbol,
                 "1m": {
                     "price_quality": one_quality.get("price_quality", "UNKNOWN"),
-                    "volume_quality": one_quality.get("volume_quality", "UNKNOWN"),
                     "coverage_status": one_quality.get("coverage_status", "UNKNOWN"),
                     "freshness": one_quality.get("freshness", "UNKNOWN"),
                     "source_provenance": one_quality.get("source_provenance", "UNKNOWN"),
@@ -207,7 +206,6 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 "5m": {
                     "valid": symbol in valid_local_5m,
                     "price_quality": (five.get("latest_quality") or {}).get("price_quality", "UNKNOWN"),
-                    "volume_quality": (five.get("latest_quality") or {}).get("volume_quality", "UNKNOWN"),
                     "coverage_status": (five.get("latest_quality") or {}).get("coverage_status", "UNKNOWN"),
                     "freshness": (five.get("latest_quality") or {}).get("freshness", "UNKNOWN"),
                     "source_provenance": (five.get("latest_quality") or {}).get("source_provenance", "UNKNOWN"),
@@ -219,15 +217,12 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                     "socket_observed": five.get("all_constituents_socket_observed") is True,
                     "socket_constituents": five.get("socket_observed_constituent_count", 0),
                     "expected_constituents": 5,
-                    "volume_baseline_valid": five.get("latest_volume_baseline_valid") is True,
-                    "volume_source": five.get("latest_volume_source"),
                     "constituents": five.get("latest_completed_constituents") or five.get("latest_observed_constituents") or [],
                 },
                 "15m": {
                     "required": symbol in required_15m,
                     "valid": symbol in valid_local_15m,
                     "price_quality": (fifteen.get("latest_quality") or {}).get("price_quality", "UNKNOWN"),
-                    "volume_quality": (fifteen.get("latest_quality") or {}).get("volume_quality", "UNKNOWN"),
                     "coverage_status": (fifteen.get("latest_quality") or {}).get("coverage_status", "UNKNOWN"),
                     "freshness": (fifteen.get("latest_quality") or {}).get("freshness", "UNKNOWN"),
                     "source_provenance": (fifteen.get("latest_quality") or {}).get("source_provenance", "UNKNOWN"),
@@ -239,8 +234,6 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                     "socket_observed": fifteen.get("all_constituents_socket_observed") is True if symbol in required_15m else False,
                     "socket_constituents": fifteen.get("socket_observed_constituent_count", 0) if symbol in required_15m else 0,
                     "expected_constituents": 15,
-                    "volume_baseline_valid": fifteen.get("latest_volume_baseline_valid") is True if symbol in required_15m else False,
-                    "volume_source": fifteen.get("latest_volume_source") if symbol in required_15m else None,
                     "constituents": (fifteen.get("latest_completed_constituents") or fifteen.get("latest_observed_constituents") or []) if symbol in required_15m else [],
                 },
             })
@@ -303,17 +296,6 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         "symbols_missing_5m_reasons": missing_5m_reasons,
         "symbols_missing_15m_reasons": missing_15m_reasons,
         "per_symbol_candle_diagnostics": per_symbol_candle_diagnostics,
-        "volume_integrity_is_candidate_level": True,
-        "symbols_price_valid_volume_unverified_5m": sorted(
-            row["symbol"] for row in per_symbol_candle_diagnostics
-            if row.get("5m", {}).get("price_quality") == "VALID"
-            and row.get("5m", {}).get("volume_quality") in ("PARTIAL", "UNKNOWN")
-        ),
-        "symbols_price_valid_volume_unverified_15m": sorted(
-            row["symbol"] for row in per_symbol_candle_diagnostics
-            if row.get("15m", {}).get("price_quality") == "VALID"
-            and row.get("15m", {}).get("volume_quality") in ("PARTIAL", "UNKNOWN")
-        ),
         "symbols_with_local_5m_candle_records": local_5m_present,
         "symbols_with_valid_local_5m": valid_local_5m,
         "local_5m_candle_records_count": len(local_5m_present),
