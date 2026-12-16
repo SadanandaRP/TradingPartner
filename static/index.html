@@ -193,7 +193,7 @@
    <span class="candles-readonly-tag">PER SYMBOL · LIVE</span>
   </div>
   <div class="candles-chain-stack">
-   <details class="candles-chain-details"><summary><b>1-minute · FYERS tick source</b><span>Exchange time · accepted/rejected socket updates · completed, unconfirmed, no-trade and feed-gap counts across the last 30 elapsed session minutes; current forming minute shown separately</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>1M BARS CREATED</th><th>LAST EXCHANGE TIME</th><th>ACCEPTED / REJECTED</th><th>STATUS / REASON</th></tr></thead><tbody id="candle-chain-1m"><tr><td colspan="5" class="empty-cell">Waiting for 1m source diagnostics.</td></tr></tbody></table></div></details>
+   <details class="candles-chain-details"><summary><b>1-minute · FYERS tick source</b><span>Exchange time · accepted/rejected socket updates · completed, unconfirmed, no-trade and feed-gap counts across the last 30 elapsed session minutes; current forming minute shown separately; hover the status for exact minute timestamps and unconfirmed-source reasons</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>1M BARS CREATED</th><th>LAST EXCHANGE TIME</th><th>ACCEPTED / REJECTED</th><th>STATUS / REASON</th></tr></thead><tbody id="candle-chain-1m"><tr><td colspan="5" class="empty-cell">Waiting for 1m source diagnostics.</td></tr></tbody></table></div></details>
    <details class="candles-chain-details" open><summary><b>5-minute · 5 × completed 1m</b><span>Expected timestamps · observed sources · missing / pending sources</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>SOURCES</th><th>CONSECUTIVE</th><th>OBSERVED SOURCE TIMES</th><th>MISSING / PENDING</th><th>BUILD RESULT</th></tr></thead><tbody id="candle-chain-5m"><tr><td colspan="6" class="empty-cell">Waiting for 5m source-chain diagnostics.</td></tr></tbody></table></div></details>
    <details class="candles-chain-details"><summary><b>15-minute · 3 × completed 5m</b><span>Expected timestamps · observed sources · missing / pending sources</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>SOURCES</th><th>CONSECUTIVE</th><th>OBSERVED SOURCE TIMES</th><th>MISSING / PENDING</th><th>BUILD RESULT</th></tr></thead><tbody id="candle-chain-15m"><tr><td colspan="6" class="empty-cell">Waiting for 15m source-chain diagnostics.</td></tr></tbody></table></div></details>
   </div>
@@ -272,6 +272,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=one-minute-diagnostics-3" defer></script>
+<script src="/static/app.js?v=one-minute-diagnostics-4" defer></script>
 </body>
 </html>
