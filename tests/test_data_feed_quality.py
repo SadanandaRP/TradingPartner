@@ -93,7 +93,7 @@ def test_data_feed_quality_reports_quote_trade_and_candle_coverage_without_entry
     assert candle_diag["symbols_with_valid_local_15m"] == ["NSE:RELIANCE-EQ"]
     reliance = next(row for row in result["symbols"] if row["symbol"] == "NSE:RELIANCE-EQ")
     hdfcbank = next(row for row in result["symbols"] if row["symbol"] == "NSE:HDFCBANK-EQ")
-    assert reliance["candles"]["5m"]["volume_baseline_valid"] is True
+    assert "volume_baseline_valid" not in reliance["candles"]["5m"]
     assert hdfcbank["candles"]["1m"]["candles"] == 0
     assert result["rest_requests_made"] == 0
     assert result["entry_authorized"] is False
@@ -123,7 +123,7 @@ def test_data_feed_quality_parses_iso_socket_message_timestamp_and_exposes_histo
     reliance = next(row for row in result["symbols"] if row["symbol"] == "NSE:RELIANCE-EQ")
     assert reliance["candles"]["5m"]["history_bootstrap"]["source"] == "FYERS_HISTORY_BOOTSTRAP"
     assert reliance["candles"]["5m"]["timestamp_source"] == "EXCHANGE_LAST_TRADE_TIME"
-    assert reliance["candles"]["5m"]["volume_source"] == "FYERS_CUMULATIVE_DELTA"
+    assert "volume_source" not in reliance["candles"]["5m"]
 
 def test_data_feed_quality_marks_healthy_only_when_transport_and_coverage_are_healthy():
     state = _socket_state()
