@@ -971,18 +971,22 @@ function renderDataFeedQuality(payload){
   const elapsed=completed?item.duration_ms:(isRunning?Math.max(0,(Date.now()/1000-started)*1000):item.duration_ms);
   return [label,completed?'COMPLETE':isRunning?'RUNNING':started?'INTERRUPTED':'WAITING',durationText(elapsed),stampText(started),stampText(completed)];
  };
- const waitRow=(label,key)=>['Wait · '+label,waits[key]===null||waits[key]===undefined?'WAITING':'MEASURED',durationText(waits[key]),'—','—'];
  const timingRows=[
-  phaseRow('1m construction / source audit','1m'),waitRow('1m → 5m','1m_to_5m'),
-  phaseRow('5m aggregation','5m'),waitRow('5m → 15m','5m_to_15m'),
-  phaseRow('15m aggregation','15m'),waitRow('15m → validation','15m_to_validation'),
-  phaseRow('Validation','validation'),
-  ['TOTAL PIPELINE',cycle.completed_at?'COMPLETE':cycle.started_at?'RUNNING':'WAITING',
-   durationText(cycle.completed_at?cycle.duration_ms:(cycle.started_at?Math.max(0,(Date.now()/1000-Number(cycle.started_at))*1000):null)),
-   stampText(cycle.started_at),stampText(cycle.completed_at)]
+  phaseRow('1-minute source audit','1m'),
+  phaseRow('5-minute candle build','5m'),
+  phaseRow('15-minute candle build','15m'),
+  phaseRow('Post-build validation','validation')
  ];
+ const cycleStatus=cycle.completed_at?'COMPLETE':cycle.started_at?'RUNNING':'NOT STARTED';
+ const cycleDuration=cycle.completed_at?durationText(cycle.duration_ms):(cycle.started_at?durationText(Math.max(0,(Date.now()/1000-Number(cycle.started_at))*1000)):'—');
  const timingBody=$('candle-timing-rows');
- if(timingBody)timingBody.innerHTML=timingRows.map(row=>'<tr>'+row.map((cell,index)=>index===0?'<td><b>'+escHtml(cell)+'</b></td>':'<td>'+escHtml(cell)+'</td>').join('')+'</tr>').join('');
+ if(timingBody){
+  const cards=timingRows.map(([label,status,duration,started,completed])=>{
+   const tone=status==='COMPLETE'?'good':status==='RUNNING'?'active':status==='INTERRUPTED'?'warn':'muted';
+   return '<div class="candle-timing-card"><div class="candle-timing-card-top"><b>'+escHtml(label)+'</b><span class="candle-phase-status '+tone+'">'+escHtml(status)+'</span></div><strong>'+escHtml(duration)+'</strong><small>Started '+escHtml(started)+' · Finished '+escHtml(completed)+'</small></div>';
+  }).join('');
+  timingBody.innerHTML=cards+'<div class="candle-cycle-total"><span>Latest worker cycle</span><b>'+escHtml(cycleStatus)+' · '+escHtml(cycleDuration)+'</b><small>'+escHtml(stampText(cycle.started_at))+' → '+escHtml(stampText(cycle.completed_at))+'</small></div>';
+ }
 
  set('candle-build-summary',phase
   ?((validating?'VALIDATING ':'PROCESSING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+(total||'—')+' symbols checked · '+fmtCoverage(phase))
@@ -1013,11 +1017,11 @@ function renderDataFeedQuality(payload){
    const constituents=Array.isArray(symbolAudit.constituents)&&symbolAudit.constituents.length?' · source timestamps '+symbolAudit.constituents.map(c=>fmtTime(c.timestamp)).join(', '):'';
    const closed=diag.latest_closed_bucket||{};
    const closedText=closed.reason?' · latest closed '+fmtTime(closed.bucket_timestamp)+' '+closed.status+': '+closed.reason:'';
-   return '<li><b>'+escHtml(symbol)+'</b><span>'+escHtml(reason+volume+observed+consecutive+missing+forming+pending+closedText+constituents)+'</span></li>';
+   return '<li><b>'+escHtml(symbol)+'</b><span>'+escHtml(reason+observed+consecutive+missing+forming+pending+closedText+constituents)+'</span></li>';
   });
   const gapCell=entries.length?'<details class="candle-gap-details"><summary>'+entries.length+' symbols · inspect exact reasons</summary><ul>'+entries.join('')+'</ul></details>':'<span class="candle-no-gaps">No reported gaps</span>';
   return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.recent+' / '+(expected||'—')+'</td><td>'+row.continuous+' / '+(expected||'—')+'</td><td>'+row.feedValid+' / '+(row.feedRequired||'—')+'</td><td>'+gapCell+'</td></tr>';
- }).join('')||'<tr><td colspan="7">No candle quality snapshot available.</td></tr>';
+ }).join('')||'<tr><td colspan="6">No candle quality snapshot has been published yet. Waiting for the next completed build and validation cycle.</td></tr>';
 
  const transportGrid=$('datafeed-transport-health');
  if(transportGrid){
