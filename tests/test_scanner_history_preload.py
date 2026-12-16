@@ -119,6 +119,7 @@ def test_daily_preload_refreshes_recent_tail_to_confirm_previous_session(monkeyp
         "services.fyers_history.persist_history_cache",
         lambda *args, **kwargs: None,
     )
+    monkeypatch.setattr("services.fyers_history.history_candle_saved_at", lambda *args: 0)
     calls = []
     monkeypatch.setattr(
         "services.fyers_history.fetch_history",
@@ -130,5 +131,42 @@ def test_daily_preload_refreshes_recent_tail_to_confirm_previous_session(monkeyp
 
     assert calls == [("NSE:RELIANCE-EQ", "D", 5, False)]
     assert result["source"] == "FYERS_INCREMENTAL_TAIL_REFRESH"
+    assert result["candles"] == 21
+    assert result["latest_session"] == "2026-12-15"
+
+
+def test_daily_cache_fetched_after_previous_close_is_reused_without_rest(monkeypatch):
+    from datetime import datetime
+
+    local_date = date(2026, 12, 16)
+    sessions = [f"2026-11-{day:02d}" for day in range(25, 31)]
+    sessions += [f"2026-12-{day:02d}" for day in range(1, 16)]
+    monkeypatch.setattr(preload, "_expected_sessions", lambda day: sessions[-20:])
+    cached_rows = [{
+        "timestamp": int(datetime.fromisoformat(day + "T12:00:00+05:30").timestamp()),
+        "open": "100", "high": "101", "low": "99", "close": "100", "volume": "1000",
+    } for day in sessions]
+    monkeypatch.setattr(
+        "services.fyers_history.read_history_candles",
+        lambda *args, **kwargs: cached_rows,
+    )
+    monkeypatch.setattr(
+        "services.fyers_history.persist_history_cache",
+        lambda *args, **kwargs: None,
+    )
+    after_close = datetime.fromisoformat("2026-12-15T16:30:00+05:30").timestamp()
+    monkeypatch.setattr(
+        "services.fyers_history.history_candle_saved_at",
+        lambda *args: after_close,
+    )
+
+    def forbidden_rest(*args, **kwargs):
+        raise AssertionError("A complete after-close daily cache must be reused without REST.")
+
+    monkeypatch.setattr("services.fyers_history.fetch_history", forbidden_rest)
+
+    result = preload._preload_daily("NSE:RELIANCE-EQ", local_date)
+
+    assert result["source"] == "SQLITE_REUSED"
     assert result["candles"] == 21
     assert result["latest_session"] == "2026-12-15"
