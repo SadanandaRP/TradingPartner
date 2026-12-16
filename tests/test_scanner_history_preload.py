@@ -98,3 +98,36 @@ def test_preload_symbol_preserves_database_or_history_failure_detail(monkeypatch
     row = preload.snapshot()["symbols"][symbol]
     assert row["intraday_status"] == "FAILED"
     assert "HISTORY_CACHE_DATABASE_WRITE_FAILED" in row["intraday_error"]
+
+
+def test_complete_daily_database_cache_is_reused_without_rest(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    local_date = date(2026, 12, 16)
+    sessions = [f"2026-11-{day:02d}" for day in range(25, 31)]
+    sessions += [f"2026-12-{day:02d}" for day in range(1, 16)]
+    monkeypatch.setattr(preload, "_expected_sessions", lambda day: sessions[-20:])
+    cached_rows = [{
+        "timestamp": int(datetime.fromisoformat(day + "T12:00:00+05:30").timestamp()),
+        "open": "100", "high": "101", "low": "99", "close": "100", "volume": "1000",
+    } for day in sessions]
+    monkeypatch.setattr(
+        "services.fyers_history.read_history_candles",
+        lambda *args, **kwargs: cached_rows,
+    )
+    monkeypatch.setattr(
+        "services.fyers_history.persist_history_cache",
+        lambda *args, **kwargs: None,
+    )
+
+    def forbidden_rest(*args, **kwargs):
+        raise AssertionError("A complete daily database cache must be reused without REST.")
+
+    monkeypatch.setattr("services.fyers_history.fetch_history", forbidden_rest)
+
+    result = preload._preload_daily("NSE:RELIANCE-EQ", local_date)
+
+    assert result["source"] == "SQLITE_REUSED"
+    assert result["candles"] == 21
+    assert result["latest_session"] == "2026-12-15"
