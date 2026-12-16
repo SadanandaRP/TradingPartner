@@ -341,6 +341,8 @@ def _run_scan():
         last_universe_requested=result.get("universe_requested", 0),
         last_paper_entries_opened=len(execution.get("opened") or []),
         last_paper_entries_rejected=len(rejected),
+        last_paper_opened_symbols=[row.get("symbol") for row in opened if row.get("symbol")],
+        last_paper_rejected_symbols=[row.get("symbol") for row in rejected if row.get("symbol")],
         last_paper_rejection_reasons=[{"symbol": row.get("symbol"), "reason": row.get("reason")} for row in rejected[:10]],
         entry_authorized=False, live_orders_enabled=False)
     detail = str(reason or result.get("detail") or execution.get("reason") or "")
