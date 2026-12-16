@@ -71,20 +71,17 @@ def test_candidate_ranking_throughput_for_full_universe():
     assert elapsed < 2.0, f"{UNIVERSE_SIZE * 100:,} candidate ranking took {elapsed:.3f}s"
 
 
-def test_history_wait_budget_helper_never_exceeds_configured_slot_cap():
-    from routers.strategy import (
-        SCANNER_HISTORY_SLOT_WAIT_SECONDS,
-        _scanner_history_wait_seconds,
-    )
+def test_scanner_history_path_is_cache_only_and_has_no_rest_wait_budget():
+    from pathlib import Path
 
-    # The helper is monotonic-deadline based; it must not create an unbounded
-    # wait when the REST queue is congested.
-    assert _scanner_history_wait_seconds(perf_counter() + 10_000) <= (
-        SCANNER_HISTORY_SLOT_WAIT_SECONDS
-    )
-    assert _scanner_history_wait_seconds(perf_counter() - 1) == 0
+    root = Path(__file__).resolve().parents[1]
+    strategy_source = (root / "routers" / "strategy.py").read_text(encoding="utf-8")
+    history_source = (root / "services" / "fyers_history.py").read_text(encoding="utf-8")
 
-
+    assert "require_cached=True" in strategy_source
+    assert "SCANNER_HISTORY_SLOT_WAIT_SECONDS" not in strategy_source
+    assert "_scanner_history_wait_seconds" not in strategy_source
+    assert "PRELOADED_HISTORY_UNAVAILABLE" in history_source
 def test_scanner_symbol_parallelism_is_bounded_and_explicit():
     from routers.strategy import SCANNER_SYMBOL_WORKERS
 
