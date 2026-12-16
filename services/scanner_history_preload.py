@@ -245,11 +245,16 @@ def _run_guarded():
         current = snapshot()
         errors = list(current.get("errors") or [])
         errors.append(detail)
-        _set(
-            status="FAILED", completed_at=datetime.now(timezone.utc).isoformat(),
-            duration_seconds=round(time.monotonic() - started, 3),
-            errors=errors,
-        )
+        current_updates = {
+            "status": "FAILED", "completed_at": datetime.now(timezone.utc).isoformat(),
+            "duration_seconds": round(time.monotonic() - started, 3), "errors": errors,
+        }
+        if current.get("instrument_master_status") != "READY":
+            current_updates.update(instrument_master_status="FAILED", instrument_master_error=detail)
+        if current.get("index_context_status") in {"WAITING", "RUNNING"}:
+            current_updates.update(index_context_status="DEGRADED",
+                                   index_context_errors=list(current.get("index_context_errors") or []) + [detail])
+        _set(**current_updates)
 
 
 def start_history_preload_worker():
@@ -259,7 +264,9 @@ def start_history_preload_worker():
             return snapshot()
         _stop.clear()
         _set(status="RUNNING", started_at=datetime.now(timezone.utc).isoformat(),
-             completed_at=None, duration_seconds=None)
+             completed_at=None, duration_seconds=None,
+             instrument_master_status="WAITING", instrument_master_error=None,
+             index_context_status="WAITING", index_context_errors=[], errors=[])
         _thread = threading.Thread(
             target=_run_guarded, name="TradingPartnerStartupHistoryPreload", daemon=True,
         )
