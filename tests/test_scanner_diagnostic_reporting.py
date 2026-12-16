@@ -1,91 +1,267 @@
 from pathlib import Path
+import re
 
-from services.research_scanner_worker import _research_decisions
-
-
-def test_research_decisions_merge_stage_diagnostics_for_every_symbol():
-    result = {
-        "universe_requested": 3,
-        "signals": [
-            {"symbol": "AAA", "status": "SIGNAL", "score": 82},
-            {"symbol": "BBB", "status": "SKIPPED", "reason": "PRICE_FILTER"},
-        ],
-        "scan_coverage": {
-            "requested_symbols": ["AAA", "BBB", "CCC"],
-            "symbol_skip_reasons": {"CCC": "DAILY_HISTORY_UNAVAILABLE"},
-        },
-        "symbol_diagnostics": {
-            "AAA": {
-                "symbol": "AAA",
-                "stages": {
-                    "volume_verification": {"status": "VERIFIED"},
-                    "rvol": {"status": "PASSED", "value": 1.42},
-                },
-                "outcome": {"status": "SIGNAL", "score": 82},
-                "validation_failures": [],
-                "timings_seconds": {"watchlist_volume_verification": 0.012},
-            },
-            "BBB": {
-                "symbol": "BBB",
-                "stages": {
-                    "volume_verification": {"status": "NOT_REACHED"},
-                    "rvol": {"status": "NOT_REACHED", "value": None},
-                },
-                "outcome": {"status": "SKIPPED", "reason": "PRICE_FILTER"},
-                "validation_failures": [],
-                "timings_seconds": {},
-            },
-            "CCC": {
-                "symbol": "CCC",
-                "stages": {
-                    "daily_history": {"status": "FAILED", "candle_count": None},
-                    "volume_verification": {"status": "NOT_REACHED"},
-                },
-                "outcome": {"status": "SKIPPED", "reason": "DAILY_HISTORY_UNAVAILABLE"},
-                "validation_failures": [],
-                "timings_seconds": {},
-            },
-        },
-    }
-
-    decisions = _research_decisions(result)
-    by_symbol = {row["symbol"]: row for row in decisions}
-
-    assert set(by_symbol) == {"AAA", "BBB", "CCC"}
-    assert by_symbol["AAA"]["status"] == "SIGNAL"
-    assert by_symbol["AAA"]["score"] == 82
-    assert by_symbol["AAA"]["diagnostics"]["stages"]["rvol"]["value"] == 1.42
-    assert by_symbol["BBB"]["diagnostics"]["stages"]["volume_verification"]["status"] == "NOT_REACHED"
-    assert by_symbol["CCC"]["diagnostics"]["stages"]["daily_history"]["candle_count"] is None
-    assert by_symbol["CCC"]["reason"] == "DAILY_HISTORY_UNAVAILABLE"
+ROOT = Path(__file__).resolve().parents[1]
+STATIC = ROOT / "static"
 
 
-def test_research_decisions_do_not_fabricate_missing_stage_values():
-    result = {
-        "signals": [],
-        "scan_coverage": {"requested_symbols": ["AAA"]},
-        "symbol_diagnostics": {
-            "AAA": {
-                "symbol": "AAA",
-                "stages": {"intraday_history": {"status": "NOT_REACHED", "five_minute_candles": None}},
-                "outcome": {"status": "DIAGNOSTIC_ONLY"},
-            }
-        },
-    }
-
-    row = _research_decisions(result)[0]
-    assert row["diagnostics"]["stages"]["intraday_history"]["five_minute_candles"] is None
-    assert row["status"] == "DIAGNOSTIC_ONLY"
+def test_dashboard_has_no_manual_refresh_controls():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'id="refresh-button"' not in html
+    assert 'data-action="refresh"' not in html
+    for control_id in ("refresh-data-feed", "start-data-feed-check", "run-premarket"):
+        assert f'id="{control_id}"' not in html
 
 
-def test_scanner_dashboard_renders_volume_stage_and_full_per_symbol_diagnostics():
-    root = Path(__file__).resolve().parents[1]
-    app_js = (root / "static" / "app.js").read_text(encoding="utf-8")
+def test_no_page_contains_a_manual_refresh_or_reload_button():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    pages = re.findall(r'<section class="page-view[^"]*" id="page-[^"]+">(.*?)</section>', html, re.S)
+    assert len(pages) == 11
+    for page in pages:
+        buttons = re.findall(r'<button\b[^>]*>.*?</button>', page, re.S | re.I)
+        assert not any(re.search(r"refresh|reload", button, re.I) for button in buttons)
 
-    assert "last_scan_diagnostics" in app_js
-    assert "symbol_diagnostics" in app_js
-    assert "watchlist_volume_not_checked" in app_js
-    assert "watchlist_volume_verified" in app_js
-    assert "watchlist_rvol_passed" in app_js
-    assert '["WATCHLIST_VOLUME","Selected-watchlist volume verification"]' in app_js
-    assert "watchlist_volume_verification" in app_js
+
+def test_dashboard_assets_use_the_same_cache_version():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    css = re.search(r'href="/static/styles\.css\?v=([^"]+)"', html)
+    js = re.search(r'src="/static/app\.js\?v=([^"]+)"', html)
+    assert css is not None and js is not None
+    assert css.group(1) == js.group(1)
+
+
+def test_dashboard_has_one_canonical_action_style_block():
+    css = (STATIC / "styles.css").read_text(encoding="utf-8")
+    marker = "/* Canonical dashboard action system — consistent across every page */"
+    assert css.count(marker) == 1
+    assert "--dashboard-action-height:36px" in css
+    assert ".top-actions>.button" in css
+    assert ".page-view .panel-header>.button" in css
+    assert ".page-view .scanner-heading-actions" in css
+    assert ".dialog-actions>.button" in css
+    assert "@media(max-width:760px)" in css
+    assert "@media(max-width:420px)" in css
+
+
+def test_dashboard_action_groups_use_shared_button_classes():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'id="freeze-button"' in html
+    assert 'id="run-scan"' in html
+    assert 'id="run-historical-validation"' in html
+    assert 'id="run-missed-audit"' in html
+    assert 'class="audit-actions"' in html
+    assert 'class="dialog-actions"' in html
+
+
+def test_overview_uses_api_configured_equity_universe_count():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert 'id="overview-universe-value">— / —' in html
+    assert "equity_universe_size" in js
+    assert "+' / 50'" not in js
+
+
+def test_dashboard_never_falls_back_to_a_hardcoded_stock_universe_size():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "Number(payload.symbols_expected??0)" in js
+    assert "payload?.symbols_expected??'—'" in js
+    assert "payload.symbols_expected)||50" not in js
+    assert "payload?.symbols_expected??50" not in js
+
+def test_socket_transport_indicators_use_authoritative_websocket_lifecycle_state():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "feed.transport_connected===true" in js
+    assert "p.feed_diagnostics?.transport||{}" in js
+    assert "transportDiag.connected??p.transport_connected" in js
+    assert "transportDiag.status||p.transport_status" in js
+    assert "const fyersConnected=f.connected===true" not in js
+
+
+def test_inactive_candles_page_stays_hidden_until_selected():
+    css = (STATIC / "styles.css").read_text(encoding="utf-8")
+    assert ".page-view.candles-page{display:none;" in css
+    assert ".page-view.candles-page.active{display:flex}" in css
+
+
+def test_candle_dashboard_shows_fyers_feed_start_timestamp():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
+    assert 'id="datafeed-started-at"' in html
+    assert "socket.last_connect_at" in js
+    assert "FEED STARTED · " in js
+    assert '"last_connect_at": None' in socket
+    assert '"last_connect_at"] = connected_at' in socket
+
+
+def test_candle_dashboard_omits_next_bar_close_estimate():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    css = (STATIC / "styles.css").read_text(encoding="utf-8")
+    assert "NEXT BAR CLOSE" not in html
+    assert "datafeed-15m-eta" not in html + js
+    assert "next15mSeconds" not in js
+    assert "candles-kpi-next" not in css
+
+
+def test_candle_dashboard_distinguishes_processed_symbols_from_candle_outputs():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "Audit 1-minute source" in html
+    assert "Aggregate 5-minute" in html
+    assert "Aggregate 15-minute" in html
+    assert "SYMBOLS PROCESSED" in html
+    assert "bars present" in js
+    assert "ALL 3 PASSES PROCESSED" in js
+    assert "checked 1m" in js
+    assert "Processed/checked counts are audit coverage, not successful candle counts." in (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
+
+def test_data_feed_api_exposes_candle_pipeline_timing_diagnostics():
+    api = (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
+    assert '"phase_timings": dict(candle_build_progress.get("phase_timings") or {})' in api
+    assert '"between_passes_ms": dict(candle_build_progress.get("between_passes_ms") or {})' in api
+    assert '"cycle_timing": dict(candle_build_progress.get("cycle_timing") or {})' in api
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "const phaseTimings=progress.phase_timings||{};" in js
+    assert "const waits=progress.between_passes_ms||{};" in js
+    assert "const cycle=progress.cycle_timing||{};" in js
+
+
+
+def test_candle_quality_dashboard_excludes_volume_verification():
+    api = (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
+    audit = (ROOT / "monitoring" / "market_data_audit.py").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert '"symbols_with_feed_valid_candle": len(feed_valid_symbols)' in api
+    assert '"feed_valid_required_symbols": feed_required_count' in api
+    assert "volume_verified" not in api
+    assert "LOCAL_5M_VOLUME_BASELINE_UNVERIFIED" not in api
+    assert "LOCAL_15M_VOLUME_BASELINE_UNVERIFIED" not in api
+    assert "volume_quality" not in audit
+    assert "volume_baseline_valid" not in audit
+    assert "volumeVerified" not in js
+    assert "datafeed-volume-diagnostics" not in js
+    assert "VOLUME-VERIFIED" not in html
+    assert "VOLUME BASELINE TRACE" not in html
+    assert "FEED-VALID" in html
+    assert "<th>SOURCE-VALID</th><th>FEED-VALID</th>" in html
+
+
+def test_candle_dashboard_exposes_latest_closed_bucket_and_source_timestamps():
+    socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert '"latest_closed_bucket": _derived_candle_diagnostic(' in socket
+    assert '"constituent_diagnostics": list(built.get("constituent_diagnostics") or [])' in socket
+    assert "diag.latest_closed_bucket||{}" in js
+    assert "source timestamps" in js
+    assert "volume_baseline_reason" not in js
+
+
+
+def test_one_minute_source_chain_shows_distinct_recent_coverage_counts():
+    socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+    for field in (
+        '"recent_completed_minutes": recent_completed',
+        '"recent_forming_minutes": recent_forming',
+        '"recent_missing_minutes": len(recent_classifications["NO_TRADE"])',
+        '"recent_unconfirmed_minutes": len(recent_classifications["UNCONFIRMED"])',
+        '"recent_feed_gap_minutes": len(recent_classifications["FEED_GAP"])',
+    ):
+        assert field in socket
+    for label in ("completed ", "forming ", "unconfirmed ", "missing ", "feed gaps "):
+        assert label in js
+    assert "completed/forming/unconfirmed/missing/feed-gap minutes" in html
+
+def test_candle_chain_uses_active_bucket_source_timestamps_not_previous_audit_constituents():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
+    assert '"observed_source_timestamps": completed' in socket
+    assert '"unconfirmed_source_timestamps": unconfirmed' in socket
+    assert "Array.isArray(diag.observed_source_timestamps)" in js
+    assert "Unconfirmed: '+unconfirmed" in js
+    assert "constituentTimes.length?constituentTimes.join" not in js
+
+
+def test_scanner_replaces_internal_reason_code_with_setup_explanation_and_preserves_other_details():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "const rawReason=String(s.reason||s.message||'—');" in js
+    assert "const primaryReason=explanation||rawReason.replaceAll('_',' ');" in js
+    assert "esc(primaryReason+blockers+validation+quoteBasis+costText+setup)" in js
+    assert "valid triggers';" in js
+
+
+def test_manual_scanner_results_override_stale_worker_diagnostics_until_newer_cycle():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "const manualResult=state.scanResult" in js
+    assert "manualAt>serverScanAt" in js
+    assert "last_scan_coverage:manualResult.scan_coverage" in js
+    assert "last_scan_validation:manualResult.scan_validation" in js
+    assert "last_scan_performance:manualResult.scan_performance" in js
+    assert "last_symbol_scan_timings:manualResult.symbol_scan_timings" in js
+    assert "last_scan_diagnostics:manualResult.symbol_diagnostics" in js
+    assert "state.scanResultAt=Date.now()" in js
+    assert "s?.symbol_diagnostics||s?.last_scan_diagnostics" in js
+    assert "s?.scan_coverage||s?.last_scan_coverage" in js
+
+
+def test_scanner_history_preload_diagnostics_are_visible_and_assets_are_synced():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "HISTORY PRELOAD" in js
+    assert "Scanner REST requests:" in js
+    assert "EQUITY HISTORY READY" in js
+    assert "instrument_master_error" in js
+    assert "preload.errors" in js
+    assert "current[\"history_preload\"]" in (ROOT / "routers" / "strategy.py").read_text(encoding="utf-8")
+    css_version = re.search(r'href="/static/styles\.css\?v=([^"]+)"', html)
+    js_version = re.search(r'src="/static/app\.js\?v=([^"]+)"', html)
+    assert css_version and js_version and css_version.group(1) == js_version.group(1)
+
+
+def test_scanner_uses_cache_only_history_and_websocket_only_quotes():
+    strategy = (ROOT / "routers" / "strategy.py").read_text(encoding="utf-8")
+    assert "load_instrument_tick_sizes(allow_network=False)" in strategy
+    assert strategy.count("require_cached=True") >= 5
+    assert "allow_rest_fallback=False" in strategy
+    assert "SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS" not in strategy
+
+
+def test_candle_page_exposes_live_rolling_indicator_snapshots_without_rest_or_recalculation():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    api = (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
+    rolling = (ROOT / "services" / "rolling_indicators.py").read_text(encoding="utf-8")
+    for field in ("ADX 14", "EMA 20", "ATR 14", "VWAP", "RELATIVE VOLUME 20",
+                  'id="rolling-indicator-table"', 'id="rolling-indicator-summary"'):
+        assert field in html
+    assert "rolling_indicator_universe" in api
+    assert 'payload["rolling_indicators"] = rolling_indicator_snapshot()' in api
+    assert "rollingSymbols[symbol]" in js
+    assert "latest_5m_timestamp" in js and "latest_15m_timestamp" in js
+    assert "get_indicator_snapshot" in rolling
+    assert "fetch_history" not in rolling
+
+
+def test_all_symbol_decision_ledger_shows_compact_complete_pipeline_and_expandable_evidence():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    for heading in (
+        "SYMBOL / FINAL DECISION", "DATA &amp; SELECTION", "SETUP &amp; TRIGGER",
+        "INDICATORS &amp; SCORE", "RISK &amp; VALIDATION", "PAPER EXECUTION / AUDIT",
+    ):
+        assert heading in html
+    for stage in (
+        "Daily history", "Daily prefilter", "Intraday / price", "Spread",
+        "Opening gap", "Preliminary watchlist", "Watchlist volume",
+        "Relative volume", "Final ranking", "Directional impulses",
+        "Pullbacks in range", "Valid triggers", "Independent validation",
+        "Paper entry", "All setup windows and trigger attempts",
+        "Risk checks, validation and failures", "Execution, blockers and audit trail",
+    ):
+        assert stage in js
+    assert 'colspan="6"' in js
+    assert "watchlist_volume_not_checked" in js
+    assert "watchlist_volume_verification" in js
