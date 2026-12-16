@@ -305,7 +305,8 @@ def test_daily_quota_error_pauses_rest_until_next_ist_day(monkeypatch):
 
 def test_rest_quote_api_rejects_more_than_50_symbols_before_network_call(monkeypatch):
     calls = []
-    monkeypatch.setattr(market_data, "get_fyers_client", lambda: object())
+    fake_client = object()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     monkeypatch.setattr(market_data, "_wait_for_depth_rate_slot", lambda: calls.append("rate-slot"))
     symbols = [f"TEST{i}" for i in range(51)]
 
