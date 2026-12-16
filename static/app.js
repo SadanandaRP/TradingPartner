@@ -1208,13 +1208,14 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const status=String(item.status||(rolling.worker_alive?'WARMING':'WAITING')).toUpperCase();
   const stateClass=status==='READY'?'ready':status==='ERROR'?'error':'warming';
   const detail=item.history_seed_error||item.last_error||'Waiting for completed candle history and rolling updates.';
+  const current=status==='READY';
   return '<tr><td><b>'+escHtml(symbol.replace(/^NSE:/,''))+'</b></td>'+
    '<td><span class="rolling-indicator-state '+stateClass+'" title="'+escHtml(detail)+'">'+escHtml(status)+'</span></td>'+
-   '<td class="indicator-number">'+indicatorValue(item.adx14)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(item.ema20)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(item.atr14,3)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(item.vwap)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(item.relative_volume20,2)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(current?item.adx14:null)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(current?item.ema20:null)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(current?item.atr14:null,3)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(current?item.vwap:null)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(current?item.relative_volume20:null,2)+'</td>'+
    '<td>'+indicatorTime(item.latest_5m_timestamp)+'</td>'+
    '<td>'+indicatorTime(item.latest_15m_timestamp)+'</td>'+
    '<td>'+indicatorUpdated(item.updated_at)+'</td></tr>';
