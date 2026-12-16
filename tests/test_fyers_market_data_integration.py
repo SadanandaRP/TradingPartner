@@ -44,7 +44,8 @@ class FakeFyers:
 
 
 def test_quotes_and_matching_fresh_depth_produce_entry_eligible_snapshot(monkeypatch):
-    monkeypatch.setattr(market_data, "get_fyers_client", lambda: FakeFyers())
+    fake_client = FakeFyers()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     monkeypatch.setattr(market_data, "_wait_for_depth_rate_slot", lambda: None)
     with market_data._DEPTH_CACHE_LOCK:
         market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ", None)
@@ -77,7 +78,8 @@ def test_depth_failure_keeps_quote_blocked_for_new_entry(monkeypatch):
         def depth(self, data):
             return {"s": "error", "message": "simulated depth outage"}
 
-    monkeypatch.setattr(market_data, "get_fyers_client", lambda: QuotesOnly())
+    fake_client = QuotesOnly()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     monkeypatch.setattr(market_data, "_wait_for_depth_rate_slot", lambda: None)
     with market_data._DEPTH_CACHE_LOCK:
         market_data._DEPTH_CACHE.pop("NSE:RELIANCE-EQ", None)
@@ -99,7 +101,8 @@ def test_quotes_api_rejection_reports_safe_provider_diagnostics(monkeypatch):
                 "message": "Market data permission denied",
             }
 
-    monkeypatch.setattr(market_data, "get_fyers_client", lambda: RejectedQuotes())
+    fake_client = RejectedQuotes()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
 
     try:
         market_data.fetch_live_quotes(["RELIANCE"])
@@ -117,7 +120,8 @@ def test_quotes_api_rejection_reports_safe_provider_diagnostics(monkeypatch):
 def test_depth_rest_request_records_success_outcome(monkeypatch):
     from services import fyers_rest_telemetry as telemetry
     events = []
-    monkeypatch.setattr(market_data, "get_fyers_client", lambda: FakeFyers())
+    fake_client = FakeFyers()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     monkeypatch.setattr(market_data, "_wait_for_depth_rate_slot", lambda: None)
     monkeypatch.setattr(telemetry, "record_request", lambda category: events.append(("request", category)) or 41)
     monkeypatch.setattr(telemetry, "record_outcome", lambda request_id, outcome: events.append((request_id, outcome)))
@@ -132,7 +136,8 @@ def test_depth_rest_request_records_provider_error_outcome(monkeypatch):
     class RejectedDepth:
         def depth(self, data):
             return {"s": "error", "code": -360, "message": "daily API quota exceeded"}
-    monkeypatch.setattr(market_data, "get_fyers_client", lambda: RejectedDepth())
+    fake_client = RejectedDepth()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     monkeypatch.setattr(market_data, "_wait_for_depth_rate_slot", lambda: None)
     monkeypatch.setattr(market_data, "record_fyers_rate_limit", lambda response: None)
     monkeypatch.setattr(telemetry, "record_request", lambda category: events.append(("request", category)) or 42)
