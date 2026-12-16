@@ -56,7 +56,7 @@ def test_candle_coverage_separates_presence_recentness_and_continuity():
     assert result["15m"]["symbols_with_continuous_source"] == 1
 
 
-def test_candle_coverage_explains_unobserved_1m_intervals_instead_of_unknown():
+def test_unobserved_1m_clock_intervals_remain_diagnostic_not_a_continuity_gate():
     symbols = {
         "A": {
             "candles": {"1m": _frame()},
@@ -78,9 +78,9 @@ def test_candle_coverage_explains_unobserved_1m_intervals_instead_of_unknown():
         },
     }
     result = _candle_quality_coverage(symbols, ["A", "B"])
-    assert result["1m"]["symbols_with_continuous_source"] == 0
+    assert result["1m"]["symbols_with_continuous_source"] == 1
+    assert result["1m"]["symbols_missing_continuous_source"] == ["B"]
     assert result["1m"]["symbols_missing_continuous_source_reasons"] == {
-        "A": "UNOBSERVED_1M_INTERVALS_21",
         "B": "NO_OBSERVED_1M_CANDLES",
     }
     assert "not assumed to be feed loss" in result["1m"]["continuity_definition"]
