@@ -1049,7 +1049,14 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     const continuity=socket.local_1m_session_continuity||{};
     const last=pipe.last_exchange_timestamp||diag.latest_source_timestamp||null;
     const status=diag.reason||diag.status||candle.status||'Source capture active';
-    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+Number(pipe.one_minute_bars_created||0)+'</td><td>'+escHtml(fmtTime(last))+'</td><td>'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</td><td>'+chainCell(status+' · feed gaps '+Number(continuity.recent_feed_gap_minutes||0)+' · unconfirmed '+Number(continuity.recent_unconfirmed_minutes||0))+'</td></tr>';
+    const recentCompleted=Number(continuity.recent_completed_minutes||0);
+    const recentForming=Number(continuity.recent_forming_minutes||0);
+    const recentUnconfirmed=Number(continuity.recent_unconfirmed_minutes||0);
+    const recentMissing=Number(continuity.recent_missing_minutes||0);
+    const recentFeedGaps=Number(continuity.recent_feed_gap_minutes||0);
+    const coverage='Last 30 closed min · completed '+recentCompleted+' · forming '+recentForming+' · unconfirmed '+recentUnconfirmed+' · missing '+recentMissing+' · feed gaps '+recentFeedGaps;
+    const bars=Number(pipe.one_minute_bars_created||0)+' total';
+    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+escHtml(bars)+'</td><td>'+escHtml(fmtTime(last))+'</td><td>'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</td><td>'+chainCell(status+' · '+coverage)+'</td></tr>';
    }
    const activeSourceTimes=Array.isArray(diag.observed_source_timestamps)?diag.observed_source_timestamps:diag.source_timestamps;
    const sourceTimes=chainTimeList(activeSourceTimes);
