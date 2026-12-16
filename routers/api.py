@@ -20,7 +20,7 @@ from services.health import system_health
 from services.market_intelligence import market_intelligence_snapshot
 from services.release import gates
 router=APIRouter()
-_QUOTE_STREAM_MAX_SECONDS = 4.0
+_QUOTE_STREAM_MAX_SECONDS = 3.0
 
 # A fresh check observes post-start WebSocket quotes without restarting the socket.
 _DATA_FEED_CHECK_LOCK=threading.Lock()
