@@ -99,17 +99,17 @@ def get_indicator_snapshot(symbol):
 
 def _history_seed(symbol):
     """Read fully preloaded prior-session 5m candles; never dispatch REST."""
+    from core.time_utils import IST
+    today = datetime.now(IST).date()
     cached = _HISTORY_SEEDS.get(symbol)
-    if cached is not None:
-        return cached, None
+    if cached is not None and cached[0] == today:
+        return cached[1], None
     from services.scanner_history_preload import snapshot as preload_snapshot
     preload_row = (preload_snapshot().get("symbols") or {}).get(symbol) or {}
     if preload_row.get("intraday_status") != "READY":
         return ([], []), "STARTUP_5M_HISTORY_NOT_READY"
-    from core.time_utils import IST
     from services.fyers_history import read_history_candles
     from services.strategy_engine import aggregate_15m
-    today = datetime.now(IST).date()
     rows = read_history_candles(
         symbol, "5", today - timedelta(days=70), today - timedelta(days=1),
     )
@@ -119,7 +119,7 @@ def _history_seed(symbol):
     if len(rows) < 40:
         return ([], []), "INSUFFICIENT_PRELOADED_5M_HISTORY"
     seed = (rows, aggregate_15m(rows))
-    _HISTORY_SEEDS[symbol] = seed
+    _HISTORY_SEEDS[symbol] = (today, seed)
     return seed, None
 
 
@@ -186,7 +186,9 @@ class _RollingState:
                         else abs(plus_sum-minus_sum)/(plus_sum+minus_sum)*Decimal(100)
                     )
                     self.dx_seed.append(dx)
-                self.dx_seed = self.dx_seed[-13:]
+                if len(self.dx_seed) >= 14:
+                    self.adx14 = sum(self.dx_seed[:14], Decimal(0))/Decimal(14)
+                    self.dx_seed.clear()
         self.last_fifteen = dict(fifteen_history[-1]) if fifteen_history else None
 
     def append_five(self, row):
@@ -276,11 +278,27 @@ def _calculate(payload):
             "entry_authorized": False, "live_orders_enabled": False,
         }
     state = _ROLLING_STATES.get(symbol)
-    if state is None:
-        state = _RollingState(historical_five, historical_fifteen)
-        _ROLLING_STATES[symbol] = state
     live_five = sorted(payload["five"], key=lambda row: int(row["timestamp"]))
     live_fifteen = sorted(payload["fifteen"], key=lambda row: int(row["timestamp"]))
+    rebuild = state is None
+    if state is not None:
+        if live_five and state.last_five:
+            latest_live = int(live_five[-1]["timestamp"])
+            same_stamp = next((row for row in live_five
+                               if int(row["timestamp"]) == int(state.last_five["timestamp"])), None)
+            rebuild = latest_live < int(state.last_five["timestamp"]) or (
+                same_stamp is not None and same_stamp != state.last_five
+            )
+        if live_fifteen and state.last_fifteen:
+            latest_live = int(live_fifteen[-1]["timestamp"])
+            same_stamp = next((row for row in live_fifteen
+                               if int(row["timestamp"]) == int(state.last_fifteen["timestamp"])), None)
+            rebuild = rebuild or latest_live < int(state.last_fifteen["timestamp"]) or (
+                same_stamp is not None and same_stamp != state.last_fifteen
+            )
+    if rebuild:
+        state = _RollingState(historical_five, historical_fifteen)
+        _ROLLING_STATES[symbol] = state
     for row in live_five:
         state.append_five(row)
     for row in live_fifteen:
@@ -316,8 +334,12 @@ def _worker():
         except queue.Empty:
             continue
         try:
-            result = _calculate(payload)
             symbol = payload["symbol"]
+            with _LOCK:
+                previous = _STATE["symbols"].get(symbol) or {}
+            if int(payload.get("generation") or 0) < int(previous.get("generation") or 0):
+                continue
+            result = _calculate(payload)
             with _LOCK:
                 previous = _STATE["symbols"].get(symbol) or {}
                 # Never let an older queued generation overwrite a newer one.
