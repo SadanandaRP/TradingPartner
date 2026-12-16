@@ -757,9 +757,8 @@ function renderScanResult(r){
     +' · SLIPPAGE '+money(economics.slippage_allowance_rupees)+' · QTY '+esc(economics.estimated_quantity??economics.quantity??'—')
    :'';
   const d=s.setup_diagnostics||{};
-  let setup='';
+  let setup='',explanation='';
   if(d.windows_tested!==undefined){
-   let explanation='';
    if(Number(d.windows_tested)>0&&Number(d.directional_impulses)===0)explanation='No directional impulse formed in the tested windows.';
    else if(Number(d.directional_impulses)>0&&Number(d.pullbacks_in_range)===0)explanation='No pullback reached the required 25–60% retracement band.';
    else if(Number(d.pullbacks_in_range)>0&&Number(d.directional_trigger_bars)===0)explanation='Pullbacks formed, but the latest 5-minute candle did not confirm the same direction.';
