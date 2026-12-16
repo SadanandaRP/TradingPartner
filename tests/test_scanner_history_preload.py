@@ -100,9 +100,8 @@ def test_preload_symbol_preserves_database_or_history_failure_detail(monkeypatch
     assert "HISTORY_CACHE_DATABASE_WRITE_FAILED" in row["intraday_error"]
 
 
-def test_complete_daily_database_cache_is_reused_without_rest(monkeypatch):
+def test_daily_preload_refreshes_recent_tail_to_confirm_previous_session(monkeypatch):
     from datetime import datetime
-    from zoneinfo import ZoneInfo
 
     local_date = date(2026, 12, 16)
     sessions = [f"2026-11-{day:02d}" for day in range(25, 31)]
@@ -120,14 +119,16 @@ def test_complete_daily_database_cache_is_reused_without_rest(monkeypatch):
         "services.fyers_history.persist_history_cache",
         lambda *args, **kwargs: None,
     )
-
-    def forbidden_rest(*args, **kwargs):
-        raise AssertionError("A complete daily database cache must be reused without REST.")
-
-    monkeypatch.setattr("services.fyers_history.fetch_history", forbidden_rest)
+    calls = []
+    monkeypatch.setattr(
+        "services.fyers_history.fetch_history",
+        lambda symbol, resolution, days, **kwargs:
+            calls.append((symbol, resolution, days, kwargs.get("use_cache"))) or cached_rows,
+    )
 
     result = preload._preload_daily("NSE:RELIANCE-EQ", local_date)
 
-    assert result["source"] == "SQLITE_REUSED"
+    assert calls == [("NSE:RELIANCE-EQ", "D", 5, False)]
+    assert result["source"] == "FYERS_INCREMENTAL_TAIL_REFRESH"
     assert result["candles"] == 21
     assert result["latest_session"] == "2026-12-15"
