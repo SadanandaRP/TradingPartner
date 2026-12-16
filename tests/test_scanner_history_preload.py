@@ -74,15 +74,12 @@ def test_complete_intraday_database_cache_is_reused_without_rest(monkeypatch):
 
 
 def test_preload_symbol_preserves_database_or_history_failure_detail(monkeypatch):
-    from services import fyers_history
-
-    daily_rows = [
-        {"timestamp": 1, "open": "100", "high": "101", "low": "99",
-         "close": "100", "volume": "1000"}
-        for _ in range(21)
-    ]
-    monkeypatch.setattr(fyers_history, "fetch_history", lambda *args, **kwargs: daily_rows)
-    monkeypatch.setattr(fyers_history, "persist_history_cache", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        preload, "_preload_daily",
+        lambda *args, **kwargs: {
+            "candles": 21, "latest_session": "2026-12-15", "source": "SQLITE_REUSED",
+        },
+    )
     monkeypatch.setattr(
         preload, "_preload_intraday",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("HISTORY_CACHE_DATABASE_WRITE_FAILED")),
