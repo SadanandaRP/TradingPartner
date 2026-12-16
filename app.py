@@ -89,23 +89,54 @@ async def _stop_background_services():
         ("premarket_intelligence", stop_premarket_worker),
         ("deferred_research_scheduler", stop_scheduler),
     )
+    results = {}
+    result_lock = threading.Lock()
+
+    def run_task(name, callback):
+        try:
+            result = callback()
+            if not isinstance(result, dict):
+                result = {}
+        except Exception as exc:
+            logger.exception("Background service shutdown failed: %s", name)
+            result = {"shutdown_error": type(exc).__name__}
+        with result_lock:
+            results[name] = result
+
     threads = []
     for name, callback in tasks:
         thread = threading.Thread(
-            target=lambda cb=callback, label=name: _run_shutdown_task(cb, label, logger),
-            name=f"TradingPartnerStop-{name}",
-            daemon=True,
+            target=run_task, args=(name, callback),
+            name=f"TradingPartnerStop-{name}", daemon=True,
         )
         threads.append(thread)
         thread.start()
 
-    deadline = time.monotonic() + 4.5
+    deadline = time.monotonic() + 6.0
     for thread in threads:
         thread.join(timeout=max(0.0, deadline - time.monotonic()))
+
     still_running = [thread.name for thread in threads if thread.is_alive()]
+    for name, result in results.items():
+        active = []
+        for key in ("worker_alive", "thread_alive", "worker_detached",
+                    "socket_closer_alive", "post_connect_setup_pending"):
+            if result.get(key):
+                active.append(key)
+        active.extend(result.get("pipeline_workers_alive") or [])
+        if result.get("shutdown_error"):
+            active.append("shutdown_error")
+        if active:
+            still_running.append(name + ":" + ";".join(active))
+
+    active_fyers = [
+        thread.name for thread in threading.enumerate()
+        if thread.is_alive() and thread.name.startswith("TradingPartnerFyers")
+    ]
+    still_running.extend(name for name in active_fyers if name not in still_running)
     if still_running:
         logger.error(
-            "Shutdown deadline reached; process lock will remain held because stop tasks still run: %s",
+            "Shutdown left active workers; process lock remains held until process exit: %s",
             ", ".join(still_running),
         )
     return still_running
@@ -113,9 +144,10 @@ async def _stop_background_services():
 
 def _run_shutdown_task(callback, name, logger):
     try:
-        callback()
+        return callback() or {}
     except Exception:
         logger.exception("Background service shutdown failed: %s", name)
+        return {"shutdown_error": "CALLBACK_FAILED"}
 
 
 app = FastAPI(

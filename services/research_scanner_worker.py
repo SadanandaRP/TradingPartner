@@ -578,8 +578,7 @@ def start_research_scanner():
 
 def stop_research_scanner():
     _stop.set()
-    with _lifecycle_lock:
-        thread = _thread
+    thread = _thread
     if thread and thread.is_alive():
-        thread.join(timeout=3)
-    return snapshot()
+        thread.join(timeout=3.0)
+    return {"worker_alive": bool(thread and thread.is_alive())}

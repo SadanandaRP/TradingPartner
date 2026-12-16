@@ -207,4 +207,5 @@ def stop_scheduler():
     _STOP.set()
     thread = _THREAD
     if thread and thread.is_alive():
-        thread.join(timeout=1.0)
+        thread.join(timeout=2.0)
+    return {"worker_alive": bool(thread and thread.is_alive())}

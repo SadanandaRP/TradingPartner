@@ -3952,8 +3952,18 @@ def _stop_fyers_data_socket():
         ).start()
 
     if worker and worker.is_alive():
-        _logger.info("FYERS Data Socket worker detached for bounded shutdown.")
-    return {"status": "STOPPED", "worker_detached": bool(worker and worker.is_alive())}
+        worker.join(timeout=0.25)
+    active = [
+        thread.name for thread in threading.enumerate()
+        if thread.is_alive() and thread.name.startswith("TradingPartnerFyers")
+    ]
+    if worker and worker.is_alive():
+        _logger.info("FYERS Data Socket worker remains active after bounded shutdown.")
+    return {
+        "status": "STOPPING" if active else "STOPPED",
+        "worker_detached": bool(worker and worker.is_alive()),
+        "pipeline_workers_alive": active,
+    }
 
 
 
