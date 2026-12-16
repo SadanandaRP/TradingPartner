@@ -296,11 +296,6 @@ def _cached_history(key, start, end, ttl):
                 "duplicate_rows_collapsed": None,
             })
             _CACHE[key] = (now, disk_cached)
-        if cache_source == "DISK_CACHE":
-            try:
-                persist_history_cache(key[0], key[1], key[2], date.fromisoformat(key[3]), disk_cached)
-            except Exception:
-                pass
         return [dict(row) for row in disk_cached]
     return None
 
