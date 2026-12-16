@@ -2158,7 +2158,8 @@ def test_initial_candle_pass_does_not_wait_for_full_universe_history_bootstrap(m
         (symbols[0], 1): {stamp: {
             "timestamp": stamp, "open": 100, "high": 101,
             "low": 99, "close": 100, "volume": 10,
-            "ticks": 1, "source": "FYERS_SOCKET_1M",
+            "ticks": 1, "source": "FYERS_SOCKET_1M", "complete": True,
+            "minute_coverage_valid": True,
         }}
     })
     monkeypatch.setattr(stream, "_last_finalized_minute_boundary", {})
@@ -2204,7 +2205,8 @@ def test_initial_candle_build_finishes_timeframes_in_separate_universe_passes(mo
             stamp: {
                 "timestamp": stamp, "open": 100, "high": 101,
                 "low": 99, "close": 100, "volume": 10,
-                "ticks": 1, "source": "FYERS_SOCKET_1M",
+                "ticks": 1, "source": "FYERS_SOCKET_1M", "complete": True,
+                "minute_coverage_valid": True,
             }
         }
     })
@@ -2253,8 +2255,14 @@ def test_every_live_update_uses_universe_wide_timeframe_passes(monkeypatch):
     })
     monkeypatch.setattr(stream, "_candles", {
         (symbols[0], 1): {
-            first: {"timestamp": first},
-            latest: {"timestamp": latest},
+            first: {
+                "timestamp": first, "source": "FYERS_SOCKET_1M",
+                "complete": True, "minute_coverage_valid": True,
+            },
+            latest: {
+                "timestamp": latest, "source": "FYERS_SOCKET_1M",
+                "complete": True, "minute_coverage_valid": True,
+            },
         }
     })
     monkeypatch.setattr(stream, "_last_finalized_minute_boundary", {symbols[0]: first})
@@ -2463,12 +2471,37 @@ def test_completed_one_minute_snapshot_does_not_need_a_later_trade(monkeypatch):
             start: {
                 "timestamp": start, "open": 100, "high": 101, "low": 99,
                 "close": 100, "volume": 0, "ticks": 1, "complete": False,
+                "minute_coverage_valid": True, "source": "FYERS_SOCKET_1M",
                 "volume_baseline_valid": False,
             }
         }
+    assert stream.candle_snapshot(symbol, 1, completed_only=True) == []
+    assert stream._finalize_completed_one_minute_bars() == 1
     rows = stream.candle_snapshot(symbol, 1, completed_only=True)
     assert len(rows) == 1
     assert rows[0]["complete"] is True
+
+
+def test_one_minute_finalizer_never_promotes_invalid_or_forming_source(monkeypatch):
+    start = int(datetime(2026, 12, 8, 12, 0, tzinfo=IST).timestamp())
+    now = start + 61
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    symbol = "NSE:RELIANCE-EQ"
+    with stream._LOCK:
+        stream._candles[(symbol, 1)] = {
+            start: {
+                "timestamp": start, "source": "FYERS_SOCKET_1M",
+                "complete": False, "minute_coverage_valid": False,
+            },
+            start + 60: {
+                "timestamp": start + 60, "source": "FYERS_SOCKET_1M",
+                "complete": False, "minute_coverage_valid": True,
+            },
+        }
+    assert stream._finalize_completed_one_minute_bars(now) == 0
+    with stream._LOCK:
+        assert stream._candles[(symbol, 1)][start]["complete"] is False
+        assert stream._candles[(symbol, 1)][start + 60]["complete"] is False
 
 
 
