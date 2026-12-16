@@ -1048,14 +1048,28 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     const continuity=socket.local_1m_session_continuity||{};
     const last=pipe.last_exchange_timestamp||diag.latest_source_timestamp||null;
     const status=diag.reason||diag.status||candle.status||'Source capture active';
+    const recentExpected=Number(continuity.recent_expected_minutes||0);
     const recentCompleted=Number(continuity.recent_completed_minutes||0);
     const recentForming=Number(continuity.recent_forming_minutes||0);
     const recentUnconfirmed=Number(continuity.recent_unconfirmed_minutes||0);
     const recentMissing=Number(continuity.recent_missing_minutes||0);
     const recentFeedGaps=Number(continuity.recent_feed_gap_minutes||0);
-    const coverage='Last 30 closed min · completed '+recentCompleted+' · forming '+recentForming+' · unconfirmed '+recentUnconfirmed+' · missing '+recentMissing+' · feed gaps '+recentFeedGaps;
-    const bars=Number(pipe.one_minute_bars_created||0)+' total';
-    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+escHtml(bars)+'</td><td>'+escHtml(fmtTime(last))+'</td><td>'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</td><td>'+chainCell(status+' · '+coverage)+'</td></tr>';
+    const recentObserved=Number(continuity.recent_observed_minutes||0);
+    const range=continuity.recent_window_start&&continuity.recent_window_end
+      ? fmtTime(continuity.recent_window_start)+' – '+fmtTime(continuity.recent_window_end)
+      : (continuity.recent_window_status||'No closed session minutes');
+    const detailTimes=[
+      ['Completed',continuity.recent_completed_timestamps],
+      ['Unconfirmed',continuity.recent_unconfirmed_timestamps],
+      ['Missing / no trade',continuity.recent_missing_timestamps],
+      ['Feed gap',continuity.recent_feed_gap_timestamps],
+      ['Forming',continuity.recent_forming_timestamps]
+    ].map(([label,stamps])=>label+': '+(Array.isArray(stamps)&&stamps.length?stamps.map(fmtTime).join(', '):'—')).join('\\n');
+    const coverage='Last closed minutes '+recentObserved+'/'+recentExpected+' observed · completed '+recentCompleted+' · unconfirmed '+recentUnconfirmed+' · missing '+recentMissing+' · feed gaps '+recentFeedGaps+' · forming now '+recentForming+' · '+range;
+    const bars=Number(pipe.one_minute_bars_created||0)+' created';
+    const barTitle='Completed session minutes: '+Number(continuity.completed_minutes||0)+' / '+Number(continuity.expected_minutes_from_open||0)+'\\nUnconfirmed elapsed rows: '+Number(continuity.unconfirmed_minutes||0)+'\\n'+detailTimes;
+    const reason=status+(continuity.session_reason?' · '+continuity.session_reason:'');
+    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td title="'+escHtml(barTitle)+'">'+escHtml(bars)+'</td><td>'+escHtml(fmtTime(last))+'</td><td title="Accepted socket updates / rejected socket updates">'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</td><td title="'+escHtml(detailTimes)+'">'+chainCell(reason+' · '+coverage)+'</td></tr>';
    }
    const activeSourceTimes=Array.isArray(diag.observed_source_timestamps)?diag.observed_source_timestamps:diag.source_timestamps;
    const sourceTimes=chainTimeList(activeSourceTimes);
