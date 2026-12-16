@@ -1,7 +1,7 @@
 import csv,io,json
 from decimal import Decimal
 from datetime import datetime,timezone
-from fastapi import APIRouter,HTTPException
+from fastapi import APIRouter,HTTPException,Request
 from fastapi.responses import PlainTextResponse,Response,StreamingResponse
 from pydantic import BaseModel,Field
 from core.database import connect
@@ -1422,17 +1422,19 @@ def socket_quotes():
     }
 
 @router.get('/quotes/stream')
-def socket_quote_stream():
-    """Push coalesced full-watchlist WebSocket snapshots to the browser using SSE."""
+def socket_quote_stream(request: Request):
+    """Push quote snapshots until the client disconnects or app shutdown begins."""
     import json
     import time
     from services.fyers_data_socket import snapshot as socket_snapshot
+
+    shutdown_event = request.app.state.shutdown_event
 
     def events():
         last_signature = None
         last_emit = 0.0
         yield "retry: 1000\n\n"
-        while True:
+        while not shutdown_event.is_set():
             stream_state = socket_snapshot()
             signature = (
                 stream_state.get("messages_received", 0),
@@ -1449,7 +1451,9 @@ def socket_quote_stream():
             elif now - last_emit >= 10.0:
                 yield ": keep-alive\n\n"
                 last_emit = now
-            time.sleep(0.05)
+            # Event.wait wakes immediately on shutdown instead of sleeping out
+            # the polling interval and delaying graceful connection closure.
+            shutdown_event.wait(0.05)
 
     return StreamingResponse(
         events(),
