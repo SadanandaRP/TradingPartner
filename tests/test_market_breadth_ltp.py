@@ -1,8 +1,11 @@
+import time
+
 from services import fyers_data_socket, market_data
 
 
 def test_fresh_socket_ltp_counts_for_breadth_without_bid_ask(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
+    now = time.time()
     monkeypatch.setattr(
         fyers_data_socket,
         "quote_snapshot",
@@ -12,8 +15,8 @@ def test_fresh_socket_ltp_counts_for_breadth_without_bid_ask(monkeypatch):
             "bid": None,
             "ask": None,
             "volume": 1000,
-            "last_trade_timestamp": 1_800_000_000,
-            "received_at": 1_800_000_000,
+            "last_trade_timestamp": now,
+            "received_at": now,
             "open": 1320.0,
             "high": 1330.0,
             "low": 1310.0,
