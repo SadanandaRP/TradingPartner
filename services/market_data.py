@@ -736,8 +736,8 @@ def attach_market_depth(quote: dict, depth: dict) -> dict:
         "entry_rejection_reasons": list(dict.fromkeys(rejection_reasons)),
     }
 
-def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, include_depth: bool = True) -> list[dict]:
-    """Prefer fresh stream quotes and recover only missing/invalid symbols by REST.
+def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, include_depth: bool = True, allow_rest_fallback: bool = True) -> list[dict]:
+    """Prefer fresh stream quotes; optionally recover missing symbols through REST.
 
     Paper entries use a fresh, valid two-sided FYERS quote for that symbol.
     L2 depth is optional and is not part of the paper-entry authorization path.
@@ -798,6 +798,23 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, includ
     # missing order book is not a reason to consume REST quota for breadth.
     fallback_symbols = [symbol for symbol in requested if symbol not in stream_rows]
     recovered_rows = {}
+    if fallback_symbols and not allow_rest_fallback:
+        for symbol in fallback_symbols:
+            recovered_rows[symbol] = {
+                "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+                "bid": None, "ask": None, "ltp": None, "spread_pct": None,
+                "volume": 0, "timestamp": None, "last_trade_timestamp": None,
+                "quote_age_seconds": None, "last_trade_age_seconds": None,
+                "snapshot_received_at": None, "snapshot_age_seconds": None,
+                "quote_fresh": False, "quote_valid": False,
+                "breadth_valid": False, "breadth_fresh": False,
+                "entry_eligible": False, "depth_valid": False, "depth_fresh": False,
+                "depth_source": None, "source": "FYERS_SOCKET_QUOTE_UNAVAILABLE",
+                "quality_reasons": ["NO_FRESH_WEBSOCKET_QUOTE"],
+                "entry_rejection_reasons": ["NO_FRESH_WEBSOCKET_QUOTE"],
+                "score": None,
+            }
+        fallback_symbols = []
     if fallback_symbols:
         try:
             rows = fetch_live_quotes(fallback_symbols)
