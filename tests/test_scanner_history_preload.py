@@ -167,3 +167,38 @@ def test_daily_cache_fetched_after_previous_close_is_reused_without_rest(monkeyp
     assert result["source"] == "SQLITE_REUSED"
     assert result["candles"] == 21
     assert result["latest_session"] == "2026-12-15"
+
+
+def test_incomplete_intraday_cache_refreshes_only_recent_tail(monkeypatch):
+    end = date(2026, 12, 15)
+    cached_rows = [{"timestamp": 1, "open": "100", "high": "101",
+                    "low": "99", "close": "100", "volume": "1000"}]
+    reads = iter([cached_rows, cached_rows])
+    monkeypatch.setattr(
+        "services.fyers_history.read_history_candles",
+        lambda *args, **kwargs: next(reads),
+    )
+    validations = iter([
+        {"valid": False, "sessions": [], "missing_expected_sessions": ["2026-12-15"]},
+        {"valid": True, "sessions": [f"S{i}" for i in range(20)]},
+    ])
+    monkeypatch.setattr(
+        preload, "_intraday_history_validation",
+        lambda *args, **kwargs: next(validations),
+    )
+    monkeypatch.setattr(
+        "services.fyers_history.persist_history_cache",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(preload, "_cache_equity_intraday_windows", lambda *args, **kwargs: None)
+    calls = []
+    monkeypatch.setattr(
+        "services.fyers_history.fetch_history",
+        lambda symbol, resolution, days, **kwargs:
+            calls.append((symbol, resolution, days, kwargs.get("use_cache"))) or cached_rows,
+    )
+
+    result = preload._preload_intraday("NSE:RELIANCE-EQ", 23, end)
+
+    assert calls == [("NSE:RELIANCE-EQ", "5", 5, False)]
+    assert result["source"] == "SQLITE_INCREMENTAL_TAIL_REFRESH"
