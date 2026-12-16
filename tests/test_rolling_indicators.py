@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 import services.rolling_indicators as rolling
@@ -136,3 +137,28 @@ def test_feed_generation_change_rebuilds_rolling_state(monkeypatch):
     assert rolling._ROLLING_STATES[symbol] is not old_state
     assert second["feed_generation"] == 11
     assert second["ema20"] == first["ema20"]
+
+
+
+def test_new_trading_day_reseeds_indicator_state(monkeypatch):
+    historical_five = _candles(40, 300)
+    historical_fifteen = _candles(30, 900)
+    live_five = _candles(2, 300, offset=40)
+    live_fifteen = _candles(2, 900, offset=30)
+    symbol = "NSE:NEW-DAY-EQ"
+    seed = (historical_five, historical_fifteen)
+    monkeypatch.setattr(rolling, "_history_seed", lambda requested: (seed, None))
+    rolling._ROLLING_STATES.pop(symbol, None)
+    rolling._HISTORY_SEEDS[symbol] = (date(2026, 12, 15), seed)
+    rolling._calculate({
+        "symbol": symbol, "five": live_five, "fifteen": live_fifteen,
+        "generation": 1, "feed_generation": 20,
+    })
+    old_state = rolling._ROLLING_STATES[symbol]
+    rolling._HISTORY_SEEDS[symbol] = (date(2026, 12, 16), seed)
+    rolling._calculate({
+        "symbol": symbol, "five": live_five, "fifteen": live_fifteen,
+        "generation": 2, "feed_generation": 20,
+    })
+    assert rolling._ROLLING_STATES[symbol] is not old_state
+    assert rolling._ROLLING_STATES[symbol].history_seed_date == date(2026, 12, 16)

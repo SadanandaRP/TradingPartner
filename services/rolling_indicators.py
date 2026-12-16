@@ -282,7 +282,13 @@ def _calculate(payload):
     live_five = sorted(payload["five"], key=lambda row: int(row["timestamp"]))
     live_fifteen = sorted(payload["fifteen"], key=lambda row: int(row["timestamp"]))
     incoming_feed_generation = int(payload.get("feed_generation") or 0)
-    rebuild = state is None or int(getattr(state, "feed_generation", -1)) != incoming_feed_generation
+    cached_seed = _HISTORY_SEEDS.get(symbol)
+    history_seed_date = cached_seed[0] if cached_seed is not None else None
+    rebuild = (
+        state is None
+        or int(getattr(state, "feed_generation", -1)) != incoming_feed_generation
+        or getattr(state, "history_seed_date", None) != history_seed_date
+    )
     if state is not None and not rebuild:
         if live_five and state.last_five:
             latest_live = int(live_five[-1]["timestamp"])
@@ -301,6 +307,7 @@ def _calculate(payload):
     if rebuild:
         state = _RollingState(historical_five, historical_fifteen)
         state.feed_generation = incoming_feed_generation
+        state.history_seed_date = history_seed_date
         _ROLLING_STATES[symbol] = state
     for row in live_five:
         state.append_five(row)
