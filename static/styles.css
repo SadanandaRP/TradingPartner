@@ -938,3 +938,168 @@ td{color:#b8c4ce}
  .candle-timing-details>summary,.candle-advanced>summary{align-items:flex-start;flex-direction:column;justify-content:center;padding:10px 0;gap:4px}
  .candle-timing-details>summary small,.candle-advanced>summary small{text-align:left}
 }
+
+
+/* Institutional Candles terminal */
+.institution-candles{
+ --candle-bg:#0a111a;--candle-panel:#0e1722;--candle-panel-raised:#111d2a;
+ --candle-line:rgba(151,174,198,.13);--candle-line-strong:rgba(151,174,198,.22);
+ --candle-muted:#8192a5;--candle-text:#e5edf5;--candle-blue:#6da9dc;--candle-green:#58c7a0;
+ display:flex;flex-direction:column;gap:17px;max-width:100%;padding-bottom:28px
+}
+.institution-candles .candles-command-header{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding:2px 1px 3px}
+.institution-candles .candles-eyebrow,.institution-candles .candles-section-index{font:500 9px 'DM Mono',monospace;letter-spacing:.14em;color:#8da4bb}
+.institution-candles .candles-eyebrow{display:flex;align-items:center;gap:9px}
+.institution-candles .candles-live-dot{width:6px;height:6px;border-radius:50%;background:#59c69d;box-shadow:0 0 0 3px rgba(89,198,157,.12),0 0 10px rgba(89,198,157,.45)}
+.institution-candles .candles-eyebrow-divider{color:#42566a}
+.institution-candles .candles-title-block h2{font:700 29px 'Manrope',sans-serif;letter-spacing:-.045em;color:#edf3f9;margin:9px 0 5px}
+.institution-candles .candles-title-block p{margin:0;color:#8293a5;font-size:11px;letter-spacing:.01em}
+.institution-candles .candles-title-block p span{color:#526579;padding:0 4px}
+.institution-candles .candles-update-block{min-width:165px;text-align:right;padding:0 0 3px}
+.institution-candles .candles-update-block small,.institution-candles .candles-update-block span{display:block;font:9px 'DM Mono',monospace;letter-spacing:.1em;color:#72869a}
+.institution-candles .candles-update-block b{display:block;margin:5px 0 3px;font:500 12px 'DM Mono',monospace;color:#dce7f1}
+.institution-candles .candles-update-block span{font:10px Inter,sans-serif;letter-spacing:0;color:#65798e}
+.institution-candles .candles-kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.institution-candles .candles-kpi-card{position:relative;overflow:hidden;min-width:0;min-height:94px;padding:13px 15px 12px;border:1px solid var(--candle-line);border-radius:9px;background:linear-gradient(145deg,rgba(19,32,46,.96),rgba(13,22,33,.98));box-shadow:0 5px 16px rgba(0,0,0,.11)}
+.institution-candles .candles-kpi-card:after{content:'';position:absolute;top:0;left:14px;right:14px;height:1px;background:linear-gradient(90deg,transparent,rgba(121,165,202,.2),transparent)}
+.institution-candles .candles-kpi-top{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#8194a8;font:500 9px 'DM Mono',monospace;letter-spacing:.09em}
+.institution-candles .candles-kpi-top em{font:500 9px 'DM Mono',monospace;color:#7394b4;font-style:normal}
+.institution-candles .candles-kpi-indicator{width:5px;height:5px;border-radius:50%;background:#64778a}
+.institution-candles .candles-kpi-card>b{display:block;margin:9px 0 4px;color:#e2ebf4;font:600 18px 'Manrope',sans-serif;letter-spacing:-.025em;overflow-wrap:anywhere}
+.institution-candles .candles-kpi-card small{display:block;color:#7f91a4;font-size:9px;line-height:1.4;overflow-wrap:anywhere}
+.institution-candles .candles-kpi-timeframe>b{font:500 17px 'DM Mono',monospace;letter-spacing:-.04em}
+.institution-candles .candles-kpi-primary{background:linear-gradient(145deg,#13283a,#101d2b);border-color:rgba(104,157,202,.25)}
+.institution-candles .candles-kpi-primary .candles-kpi-indicator{background:#6ba8d9;box-shadow:0 0 8px rgba(107,168,217,.6)}
+.institution-candles .candles-kpi-next>b{font-size:17px}
+.institution-candles .candles-workspace-panel,.institution-candles .candles-coverage-panel{border:1px solid var(--candle-line);border-radius:11px;background:linear-gradient(160deg,rgba(16,27,40,.98),rgba(11,19,29,.99));box-shadow:0 9px 26px rgba(0,0,0,.13);padding:20px}
+.institution-candles .candles-section-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:17px}
+.institution-candles .candles-section-heading h3{margin:6px 0 5px;color:#e5edf5;font:650 17px 'Manrope',sans-serif;letter-spacing:-.025em}
+.institution-candles .candles-section-heading p{margin:0;color:#8292a4;font-size:10px;line-height:1.5}
+.institution-candles .candles-engine-state{display:flex;align-items:center;gap:7px;padding:7px 10px;border:1px solid rgba(88,199,160,.2);border-radius:5px;background:rgba(88,199,160,.055);white-space:nowrap}
+.institution-candles .candles-engine-state b{font:500 9px 'DM Mono',monospace;letter-spacing:.1em;color:#8bd9bc}
+.institution-candles .candles-engine-led{width:5px;height:5px;border-radius:50%;background:#58c7a0;box-shadow:0 0 8px rgba(88,199,160,.5)}
+.institution-candles .candles-pipeline-rail{display:grid;grid-template-columns:minmax(0,1fr) 65px minmax(0,1fr) 65px minmax(0,1fr);align-items:center;gap:4px}
+.institution-candles .candles-pipeline-stage{min-width:0;padding:15px 14px 12px;border:1px solid var(--candle-line);border-radius:8px;background:linear-gradient(155deg,rgba(22,36,51,.72),rgba(14,24,36,.7))}
+.institution-candles .candles-stage-heading{display:flex;align-items:center;gap:9px;min-width:0}
+.institution-candles .candles-stage-number{display:grid;place-items:center;width:27px;height:27px;flex:0 0 27px;border-radius:6px;background:rgba(105,158,202,.1);border:1px solid rgba(105,158,202,.18);color:#8ab7df;font:500 10px 'DM Mono',monospace}
+.institution-candles .candles-stage-heading>div{min-width:0;flex:1}
+.institution-candles .candles-stage-heading b{display:block;color:#dce6f0;font-size:11px;font-weight:600}
+.institution-candles .candles-stage-heading small{display:block;margin-top:3px;color:#788da2;font-size:9px;white-space:nowrap}
+.institution-candles .candles-stage-state{font:8px 'DM Mono',monospace;letter-spacing:.08em;color:#7893ac}
+.institution-candles .candles-stage-value{margin:17px 0 8px;color:#edf4fa;font:500 17px 'DM Mono',monospace;letter-spacing:-.04em}
+.institution-candles .candles-stage-track{height:4px;border-radius:5px;background:#202e3d;overflow:hidden}
+.institution-candles .candles-stage-track>div{height:100%;width:0;background:linear-gradient(90deg,#477eae,#7ab6e5);border-radius:5px;transition:width .25s ease}
+.institution-candles .candles-stage-foot{display:flex;justify-content:space-between;gap:8px;margin-top:9px;color:#73869a;font-size:9px}
+.institution-candles .candles-stage-foot span:last-child{font:9px 'DM Mono',monospace;color:#607b94}
+.institution-candles .candles-pipeline-connector{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;color:#60758a}
+.institution-candles .candles-pipeline-connector span{font:7px 'DM Mono',monospace;letter-spacing:.07em;text-align:center}
+.institution-candles .candles-pipeline-connector i{font:normal 24px Inter,sans-serif;color:#7198b8}
+.institution-candles .candles-execution-strip{display:grid;grid-template-columns:1.3fr .7fr 1.3fr;gap:0;margin-top:15px;border:1px solid var(--candle-line);border-radius:7px;background:rgba(5,12,20,.25)}
+.institution-candles .candles-execution-cell{min-width:0;padding:11px 13px;border-left:1px solid var(--candle-line)}
+.institution-candles .candles-execution-cell:first-child{border-left:0}
+.institution-candles .candles-execution-cell small{display:block;margin-bottom:5px;color:#72869a;font:8px 'DM Mono',monospace;letter-spacing:.1em}
+.institution-candles .candles-execution-cell b{display:block;color:#d5e0eb;font-size:10px;line-height:1.45;overflow-wrap:anywhere}
+.institution-candles .candles-cycle-foot{display:flex;justify-content:space-between;gap:12px;margin-top:11px;color:#70849a;font:8px 'DM Mono',monospace;letter-spacing:.08em}
+.institution-candles .candles-cycle-foot b{max-width:76%;text-align:right;color:#8296aa;font:9px Inter,sans-serif;letter-spacing:0;line-height:1.5;font-weight:500}
+.institution-candles .candles-coverage-panel{padding:18px 20px 14px}
+.institution-candles .candles-coverage-heading{align-items:center;margin-bottom:12px}
+.institution-candles .candles-readonly-tag{padding:6px 8px;border:1px solid var(--candle-line);border-radius:4px;color:#8195a9;font:8px 'DM Mono',monospace;letter-spacing:.1em;white-space:nowrap}
+.institution-candles .candles-institution-table{min-width:760px;border-collapse:separate;border-spacing:0}
+.institution-candles .candles-institution-table thead th{padding:11px 12px;border-top:1px solid var(--candle-line);border-bottom:1px solid var(--candle-line);background:rgba(7,15,23,.55);color:#7d91a6;font:500 8px 'DM Mono',monospace;letter-spacing:.11em;white-space:nowrap}
+.institution-candles .candles-institution-table thead th:first-child{border-radius:5px 0 0 0}
+.institution-candles .candles-institution-table thead th:last-child{border-radius:0 5px 0 0}
+.institution-candles .candles-institution-table tbody td{padding:12px;border-bottom:1px solid rgba(151,174,198,.09);color:#b9c8d7;font-size:10px;vertical-align:middle}
+.institution-candles .candles-institution-table tbody tr:last-child td{border-bottom:0}
+.institution-candles .candles-institution-table tbody td:first-child{color:#8fb5d6;font:500 10px 'DM Mono',monospace}
+.institution-candles .candles-coverage-foot{display:flex;gap:10px;align-items:flex-start;margin-top:10px;padding:10px 12px;border:1px solid rgba(105,158,202,.12);border-radius:6px;background:rgba(68,112,151,.055)}
+.institution-candles .candles-coverage-foot b{flex:0 0 auto;color:#83acd0;font:500 8px 'DM Mono',monospace;letter-spacing:.08em}
+.institution-candles .candles-coverage-foot span{color:#8496a9;font-size:9px;line-height:1.5}
+.institution-candles .candles-secondary-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.institution-candles .candles-disclosure{min-width:0;border:1px solid var(--candle-line);border-radius:8px;background:linear-gradient(145deg,rgba(16,27,40,.9),rgba(11,19,29,.95));overflow:hidden}
+.institution-candles .candles-disclosure>summary{display:flex;align-items:center;gap:11px;min-height:68px;padding:12px 14px;cursor:pointer;list-style:none}
+.institution-candles .candles-disclosure>summary::-webkit-details-marker{display:none}
+.institution-candles .candles-disclosure-icon{display:grid;place-items:center;width:28px;height:28px;flex:0 0 28px;border:1px solid var(--candle-line-strong);border-radius:6px;color:#8ba9c5;font:500 11px 'DM Mono',monospace}
+.institution-candles .candles-disclosure-title{flex:1;min-width:0}
+.institution-candles .candles-disclosure-title b{display:block;color:#d7e2ed;font-size:10px;font-weight:600}
+.institution-candles .candles-disclosure-title small{display:block;margin-top:4px;color:#7c8fa3;font-size:9px;line-height:1.4}
+.institution-candles .candles-disclosure-chevron{color:#7790a7;font-size:15px;transition:transform .2s}
+.institution-candles .candles-disclosure[open] .candles-disclosure-chevron{transform:rotate(180deg)}
+.institution-candles .candles-disclosure-body{padding:0 14px 14px;border-top:1px solid var(--candle-line)}
+.institution-candles .candles-disclosure-body .candle-timing-grid{padding-top:12px}
+.institution-candles .candles-global-checks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;padding-top:12px}
+.institution-candles .candles-global-checks>div{min-width:0;padding:9px;border:1px solid var(--candle-line);border-radius:5px;background:rgba(255,255,255,.015)}
+.institution-candles .candles-global-checks small{display:block;color:#74899e;font:8px 'DM Mono',monospace;letter-spacing:.06em}
+.institution-candles .candles-global-checks b{display:block;margin-top:6px;color:#d2deea;font-size:10px;overflow-wrap:anywhere}
+.institution-candles #datafeed-transport-health{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-top:9px}
+.institution-candles #datafeed-transport-health>div{min-width:0;padding:9px;border:1px solid var(--candle-line);border-radius:5px;background:rgba(255,255,255,.015)}
+.institution-candles #datafeed-transport-health small{display:block;color:#74899e;font:8px 'DM Mono',monospace;letter-spacing:.06em}
+.institution-candles #datafeed-transport-health b{display:block;margin-top:6px;color:#d2deea;font-size:10px;overflow-wrap:anywhere}
+.institution-candles .candles-diagnostic-heading{padding:14px 0 10px}
+.institution-candles .candles-diagnostic-heading h3{margin:5px 0;color:#dce6ef;font:600 14px Manrope,sans-serif}
+.institution-candles .candles-diagnostic-heading p{margin:0;color:#7e91a5;font-size:9px}
+.institution-candles .socket-summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:10px}
+.institution-candles .socket-summary-card{padding:10px;border:1px solid var(--candle-line);border-radius:5px;background:rgba(255,255,255,.015)}
+.institution-candles .socket-summary-card small{display:block;color:#7b8fa3;font-size:8px}
+.institution-candles .socket-summary-card b{display:block;margin-top:5px;color:#d5e1ec;font:500 11px 'DM Mono',monospace;overflow-wrap:anywhere}
+.institution-candles .socket-symbol-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.institution-candles .socket-symbol-card{min-width:0;border:1px solid var(--candle-line);border-radius:5px;background:rgba(255,255,255,.012)}
+.institution-candles .socket-symbol-card>summary{display:grid;grid-template-columns:minmax(120px,1fr) auto;gap:5px 10px;padding:10px;cursor:pointer;list-style:none}
+.institution-candles .socket-symbol-card>summary::-webkit-details-marker{display:none}
+.institution-candles .socket-symbol-name{color:#c8d8e7;font:500 9px 'DM Mono',monospace}
+.institution-candles .socket-symbol-status{justify-self:end;color:#88a4bd;font:8px 'DM Mono',monospace}
+.institution-candles .socket-symbol-metrics,.institution-candles .socket-symbol-gap{color:#7a8da0;font-size:8px;line-height:1.4}
+.institution-candles .socket-symbol-gap{text-align:right}
+.institution-candles .socket-symbol-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:10px;border-top:1px solid var(--candle-line)}
+.institution-candles .socket-symbol-detail-grid>div{min-width:0;padding:7px;background:rgba(255,255,255,.018);border-radius:4px}
+.institution-candles .socket-symbol-detail-grid small{display:block;color:#74899e;font-size:8px}
+.institution-candles .socket-symbol-detail-grid b{display:block;margin-top:4px;color:#c7d5e2;font-size:9px;overflow-wrap:anywhere}
+.institution-candles .socket-diagnostic-note{margin:0;padding:0 10px 10px;color:#8496a8;font-size:9px;line-height:1.5}
+.institution-candles .candles-footer{display:flex;justify-content:space-between;gap:12px;padding:9px 2px 0;border-top:1px solid var(--candle-line);color:#667b90;font:8px 'DM Mono',monospace;letter-spacing:.1em}
+.institution-candles .candles-footer i{display:inline-block;width:3px;height:3px;margin:0 6px 2px;border-radius:50%;background:#5c8baf}
+.institution-candles .candle-gap-details summary{color:#87afd2;font-size:9px}
+.institution-candles .candle-gap-details ul{margin:8px 0 0;padding-left:16px}
+.institution-candles .candle-gap-details li{margin:5px 0;color:#b8c8d7;font-size:9px}
+.institution-candles .candle-gap-details li span{display:block;color:#8193a6}
+.institution-candles .candle-phase-status{font:8px 'DM Mono',monospace}
+.institution-candles .candle-timing-card{background:rgba(255,255,255,.018);border:1px solid var(--candle-line);border-radius:5px}
+.institution-candles .candle-cycle-total{background:rgba(255,255,255,.025);border:1px solid var(--candle-line);border-radius:5px}
+@media(max-width:1120px){
+ .institution-candles .candles-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .institution-candles .candles-pipeline-rail{grid-template-columns:1fr}
+ .institution-candles .candles-pipeline-connector{flex-direction:row;min-height:20px}
+ .institution-candles .candles-pipeline-connector i{transform:rotate(90deg);font-size:19px}
+ .institution-candles .candles-pipeline-connector span{font-size:7px}
+}
+@media(max-width:760px){
+ .institution-candles{gap:12px}
+ .institution-candles .candles-command-header{align-items:flex-start}
+ .institution-candles .candles-title-block h2{font-size:24px}
+ .institution-candles .candles-update-block{min-width:120px}
+ .institution-candles .candles-update-block b{font-size:10px}
+ .institution-candles .candles-workspace-panel,.institution-candles .candles-coverage-panel{padding:14px}
+ .institution-candles .candles-execution-strip{grid-template-columns:1fr 1fr}
+ .institution-candles .candles-execution-validation{grid-column:1/-1;border-top:1px solid var(--candle-line);border-left:0}
+ .institution-candles .candles-execution-wide{border-left:0}
+ .institution-candles .candles-secondary-grid{grid-template-columns:1fr}
+ .institution-candles .candles-global-checks,.institution-candles #datafeed-transport-health{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .institution-candles .socket-symbol-grid{grid-template-columns:1fr}
+ .institution-candles .candles-coverage-foot{flex-direction:column;gap:5px}
+ .institution-candles .candles-footer{flex-direction:column;gap:5px}
+}
+@media(max-width:480px){
+ .institution-candles .candles-command-header{display:block}
+ .institution-candles .candles-update-block{display:flex;align-items:center;justify-content:flex-start;gap:8px;margin-top:10px;text-align:left}
+ .institution-candles .candles-update-block b{margin:0}
+ .institution-candles .candles-update-block span{display:none}
+ .institution-candles .candles-kpi-grid{gap:6px}
+ .institution-candles .candles-kpi-card{min-height:88px;padding:10px}
+ .institution-candles .candles-kpi-card>b{font-size:15px}
+ .institution-candles .candles-kpi-card small{font-size:8px}
+ .institution-candles .candles-section-heading{gap:8px}
+ .institution-candles .candles-readonly-tag{font-size:7px}
+ .institution-candles .candles-cycle-foot{display:block}
+ .institution-candles .candles-cycle-foot b{display:block;max-width:100%;margin-top:5px;text-align:left}
+ .institution-candles .candles-global-checks,.institution-candles #datafeed-transport-health,.institution-candles .socket-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .institution-candles .socket-symbol-card>summary{grid-template-columns:1fr}
+ .institution-candles .socket-symbol-status,.institution-candles .socket-symbol-gap{text-align:left;justify-self:start}
+}
