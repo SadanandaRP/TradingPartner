@@ -15,7 +15,7 @@ def isolated_db(tmp_path,monkeypatch):
 def valid_quote():
     return {"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS",
             "last_trade_age_seconds":1,"spread_pct":"0.04","volume":10000,
-            "entry_eligible":True,"bid":"99.95","ask":"100.00",
+            "entry_eligible":True,"quote_valid":True,"quote_fresh":True,"bid":"99.95","ask":"100.00",
             "bid_depth_qty":1000,"ask_depth_qty":1000,"bid_top_qty":500,"ask_top_qty":500,
             "depth_valid":True,"depth_source":"FYERS_DEPTH"}
 
@@ -29,7 +29,7 @@ def test_authority_blocks_stale_or_degraded_data(isolated_db):
     q=valid_quote();q["last_trade_age_seconds"]=30
     result=authorize_paper_entry(quote=q)
     assert result["authorized"] is False
-    assert "data_quality" in result["failed_gates"]
+    assert "valid_fyers_quote" in result["failed_gates"]
 
 def test_authority_blocks_kill_switch_and_health_failure(isolated_db):
     from core.database import connect
@@ -144,9 +144,10 @@ def test_automatic_paper_mode_needs_no_per_trade_owner_or_release_approval(isola
         automatic_paper_mode=True)
     assert result["authorized"] is True
     assert result["mode"]=="AUTOMATIC_PAPER_EXPERIMENT"
-    assert result["gates"]["automatic_paper_mode"]["passed"] is True
-    assert result["gates"]["calibration_evidence"]["passed"] is True
-    assert result["gates"]["paper_release_approval"]["passed"] is True
+    assert result["gates"]["paper_mode"]["passed"] is True
+    assert result["gates"]["valid_fyers_quote"]["passed"] is True
+    assert result["gates"]["symbol_candles"]["passed"] is True
+    assert result["gates"]["instrument"]["passed"] is True
     assert result["live_orders_enabled"] is False
     assert result["risk_cap_pct"] == "2.00"
     assert result["max_positions"] == 2
