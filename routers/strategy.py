@@ -11,7 +11,7 @@ from pydantic import BaseModel,Field
 from services.fyers_history import fetch_history, fetch_strategy_history
 from services.strategy_engine import evaluate_setup
 from services.fyers_data_socket import strategy_candle_bundle
-from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth
+from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth
 from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import relative_strength_score,market_regime,time_of_day_relative_volume_diagnostic
 from services.scanner import rank_candidates
@@ -508,7 +508,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     vix_daily=[];vix_daily_issue=None
     if not vix_intraday_fresh:
         try:
-            vix_daily_raw=fetch_history("NSE:INDIAVIX-INDEX","D",35,budget_wait_seconds=1.5,require_cached=True)
+            vix_daily_raw=fetch_history("NSE:INDIAVIX-INDEX","D",35,require_cached=True)
             vix_daily=[x for x in vix_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
         except Exception as exc:
             vix_daily_issue="VIX_DAILY_CACHE_UNAVAILABLE: "+type(exc).__name__+": "+str(exc)[:180]
@@ -539,7 +539,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     progress("INDEX_DAILY", "Reading previous-session NIFTY daily context from the startup cache.")
     index_daily_issue=None
     try:
-        index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35,budget_wait_seconds=1.5,require_cached=True)
+        index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35,require_cached=True)
         index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
     except Exception as exc:
         index_daily=[]
@@ -565,7 +565,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     def _daily_history_result(symbol):
         with _measure_symbol_stage(symbol_scan_timings, symbol, "daily_history_fetch"):
             try:
-                return fetch_history(symbol,"D",35,budget_wait_seconds=1.5,require_cached=True),None
+                return fetch_history(symbol,"D",35,require_cached=True),None
             except Exception as exc:
                 return None,exc
     with ThreadPoolExecutor(max_workers=min(4,len(requested)),thread_name_prefix="tp-daily-history") as pool:
