@@ -1065,8 +1065,11 @@ async function startFreshDataFeedCheck(){
  }
 }
 async function refreshDataFeedQuality(){
- try{renderDataFeedQuality(await api('/api/data-feed/quality',{},10000));}
- catch(error){set('datafeed-reason','Feed quality endpoint unavailable: '+error.message);}
+ let payload;
+ try{payload=await api('/api/data-feed/quality',{},10000);}
+ catch(error){set('datafeed-reason','Feed quality request failed: '+error.message);return;}
+ try{renderDataFeedQuality(payload);}
+ catch(error){set('datafeed-reason','Candle diagnostics display error: '+error.message);}
 }
 
 function formatReportTimestamp(value){
