@@ -846,3 +846,27 @@ td{color:#b8c4ce}
 .candle-cycle-total>b{color:#c8d5df;font-weight:700}
 @media(max-width:900px){.candle-timing-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.candle-timing-grid{grid-template-columns:1fr}}
+
+
+/* Advanced socket diagnostics: compact summary and expandable symbol traces. */
+.socket-summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 14px}
+.socket-summary-card{min-width:0;padding:11px 12px;border:1px solid #354755;border-radius:7px;background:#202d38}
+.socket-summary-card small,.socket-symbol-detail-grid small{display:block;color:#8295a5;font:8px var(--mono);letter-spacing:.035em;text-transform:uppercase}
+.socket-summary-card b{display:block;margin-top:6px;color:#d8e3ec;font:600 14px var(--mono);overflow-wrap:anywhere}
+.socket-symbol-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.socket-symbol-card{min-width:0;border:1px solid #344654;border-radius:7px;background:#1c2933}
+.socket-symbol-card>summary{display:grid;grid-template-columns:minmax(105px,1fr) auto;gap:5px 10px;align-items:center;padding:10px 12px;cursor:pointer;list-style:none}
+.socket-symbol-card>summary::-webkit-details-marker{display:none}
+.socket-symbol-card>summary:after{content:'＋';grid-column:2;grid-row:1;color:#8295a5;font:12px var(--mono);justify-self:end}
+.socket-symbol-card[open]>summary:after{content:'−'}
+.socket-symbol-name{color:#d8e3ec;font:700 10px var(--mono)}
+.socket-symbol-status{font:700 7px var(--mono);letter-spacing:.05em;text-align:right}
+.socket-symbol-status.good{color:#8fc6a8}.socket-symbol-status.warn{color:#e0a27d}.socket-symbol-status.muted{color:#a7b5c2}
+.socket-symbol-metrics,.socket-symbol-gap{grid-column:1/-1;color:#9aabb9;font:8px var(--mono);line-height:1.5}
+.socket-symbol-gap i{color:#c0a77c;font-style:normal}
+.socket-symbol-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:11px 12px;border-top:1px solid #344654}
+.socket-symbol-detail-grid>div{min-width:0}
+.socket-symbol-detail-grid b{display:block;margin-top:4px;color:#cbd7e0;font:8px var(--mono);line-height:1.5;overflow-wrap:anywhere}
+.socket-diagnostic-note{margin:0;padding:0 12px 11px;color:#8d9eac;font:8px/1.6 var(--mono)}
+@media(max-width:760px){.socket-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.socket-symbol-grid{grid-template-columns:1fr}}
+@media(max-width:420px){.socket-summary-grid{grid-template-columns:1fr}.socket-symbol-detail-grid{grid-template-columns:1fr}}
