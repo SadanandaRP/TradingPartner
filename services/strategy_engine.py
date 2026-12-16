@@ -444,8 +444,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             entry=dec(c["close"])
             travelled=directional_session_travel(side,entry,day_open) if day_open is not None else dec(day_range)
             levels,level_failure=stop_and_runway_diagnostic(
-                side,entry,pb,a14[i],tick_size,obstacles,adr_abs,travelled)
-            attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14[i]),"minimum_stop_distance":str(max(a14[i],entry*D("0.0045"))),
+                side,entry,pb,a14_value,tick_size,obstacles,adr_abs,travelled)
+            attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14_value),"minimum_stop_distance":str(max(a14[i],entry*D("0.0045"))),
                 "maximum_stop_distance":str(min(a14[i]*D("2.5"),entry*D("0.015"))),
                 "day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,"directional_travel":str(travelled),"adr_abs":str(adr_abs),"obstacles":[str(x) for x in obstacles]}
             if not levels:
@@ -474,9 +474,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     if side=="LONG" else -levels["one_r"]*levels["r_available"]),
                     tick_size,side)),
                 "one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),
-                "indicators":{"ema20":str(e20[i]),"atr14":str(a14[i]),"vwap":str(vw[i]),
-                    "rvol":str(tod_rvol),"rvol_per_bar":str(rv[i]),
-                    "adx15":str(adx15[-1])},
+                "indicators":{"ema20":str(e20_value),"atr14":str(a14[i]),"vwap":str(vw[i]),
+                    "rvol":str(tod_rvol),"rvol_per_bar":str(rv_value),
+                    "adx15":str(adx_value)},
                 "risk_checks":{"minimum_score":str(dec(minimum_score)),
                     "minimum_runway_r":2.0,"trigger_valid":True}})
         diagnostics["window_records"].append(window_record)
