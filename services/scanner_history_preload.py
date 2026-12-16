@@ -183,6 +183,7 @@ def _preload_intraday(symbol: str, days: int, end_date):
             "sessions": validation["sessions"],
         }
 
+    tail_error = None
     # A warm database that is missing only the latest session is repaired with
     # one short tail request. A cold or still-incomplete cache falls back to the
     # full historical windows, never to scanner-time REST.
@@ -204,24 +205,29 @@ def _preload_intraday(symbol: str, days: int, end_date):
                     "source": "SQLITE_INCREMENTAL_TAIL_REFRESH",
                     "candles": len(cached), "sessions": validation["sessions"],
                 }
-        except Exception:
-            # Preserve the detailed failure if the full bounded preload also fails.
-            pass
+        except Exception as exc:
+            tail_error = _error_text(exc)
 
-    _fetch_full_intraday(symbol, days, end_date)
+    try:
+        _fetch_full_intraday(symbol, days, end_date)
+    except Exception as exc:
+        detail = _error_text(exc)
+        if tail_error:
+            detail = "INCREMENTAL_TAIL_REFRESH_FAILED: " + tail_error + "; FULL_HISTORY_PRELOAD_FAILED: " + detail
+        raise RuntimeError(detail) from exc
     cached = read_history_candles(symbol, "5", start_date, end_date)
     validation = _intraday_history_validation(symbol, cached, local_date)
     if not validation["valid"]:
-        raise ValueError(
-            "INSUFFICIENT_20_SESSION_5M_HISTORY: "
-            + str({
-                "symbol": symbol,
-                "observed_sessions": validation.get("observed_session_count"),
-                "missing_sessions": validation.get("missing_expected_sessions"),
-                "rejected_sessions": validation.get("rejected_session_reasons", {}).get(symbol),
-                "timestamp_errors": validation.get("timestamp_errors", {}).get(symbol),
-            })[:420]
-        )
+        detail = {
+            "symbol": symbol,
+            "observed_sessions": validation.get("observed_session_count"),
+            "missing_sessions": validation.get("missing_expected_sessions"),
+            "rejected_sessions": validation.get("rejected_session_reasons", {}).get(symbol),
+            "timestamp_errors": validation.get("timestamp_errors", {}).get(symbol),
+        }
+        if tail_error:
+            detail["incremental_tail_refresh_error"] = tail_error
+        raise ValueError("INSUFFICIENT_20_SESSION_5M_HISTORY: " + str(detail)[:420])
     if symbol in {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}:
         persist_history_cache(symbol, "5", days, end_date, cached)
     else:
@@ -244,35 +250,51 @@ def _preload_daily(symbol: str, local_date):
     ready, completed, sessions = _daily_history_is_ready(
         cached, local_date, expected_previous,
     )
+    source = "SQLITE_REUSED" if ready else None
+    tail_error = None
     if not ready and cached:
-        tail = fetch_history(
-            symbol, "D", 5, end_date=local_date,
-            use_cache=False, budget_wait_seconds=65.0,
-        )
-        persist_history_cache(symbol, "D", 5, local_date, tail)
-        cached = read_history_candles(symbol, "D", start_date, local_date)
-        ready, completed, sessions = _daily_history_is_ready(
-            cached, local_date, expected_previous,
-        )
+        try:
+            tail = fetch_history(
+                symbol, "D", 5, end_date=local_date,
+                use_cache=False, budget_wait_seconds=65.0,
+            )
+            persist_history_cache(symbol, "D", 5, local_date, tail)
+            cached = read_history_candles(symbol, "D", start_date, local_date)
+            ready, completed, sessions = _daily_history_is_ready(
+                cached, local_date, expected_previous,
+            )
+            if ready:
+                source = "SQLITE_INCREMENTAL_TAIL_REFRESH"
+        except Exception as exc:
+            tail_error = _error_text(exc)
     if not ready:
-        full = fetch_history(
-            symbol, "D", 35, end_date=local_date,
-            use_cache=False, budget_wait_seconds=65.0,
-        )
-        persist_history_cache(symbol, "D", 35, local_date, full)
-        cached = read_history_candles(symbol, "D", start_date, local_date)
-        ready, completed, sessions = _daily_history_is_ready(
-            cached, local_date, expected_previous,
-        )
+        try:
+            full = fetch_history(
+                symbol, "D", 35, end_date=local_date,
+                use_cache=False, budget_wait_seconds=65.0,
+            )
+            persist_history_cache(symbol, "D", 35, local_date, full)
+            cached = read_history_candles(symbol, "D", start_date, local_date)
+            ready, completed, sessions = _daily_history_is_ready(
+                cached, local_date, expected_previous,
+            )
+            source = "FYERS_FULL_DAILY_PRELOAD"
+        except Exception as exc:
+            detail = _error_text(exc)
+            if tail_error:
+                detail = "DAILY_TAIL_REFRESH_FAILED: " + tail_error + "; FULL_DAILY_PRELOAD_FAILED: " + detail
+            raise RuntimeError(detail) from exc
     if not ready:
-        raise ValueError(
-            "INSUFFICIENT_OR_STALE_DAILY_HISTORY: "
+        detail = (
             f"completed_sessions={len(sessions)} latest={sessions[-1] if sessions else None} "
             f"expected_previous_session={expected_previous}"
         )
+        if tail_error:
+            detail += " tail_refresh_error=" + tail_error
+        raise ValueError("INSUFFICIENT_OR_STALE_DAILY_HISTORY: " + detail)
     persist_history_cache(symbol, "D", 35, local_date, cached)
     return {
-        "source": "SQLITE_REUSED" if cached and len(cached) > len(completed) else "SQLITE_OR_FYERS_REFRESH",
+        "source": source or "FYERS_FULL_DAILY_PRELOAD",
         "candles": len(completed), "latest_session": sessions[-1],
     }
 
