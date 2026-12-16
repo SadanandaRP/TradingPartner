@@ -9,7 +9,8 @@ def _candles(count, interval, offset=0):
     base = 1_800_000_000 - (1_800_000_000 % 900)
     rows = []
     for index in range(count):
-        close = Decimal("100") + Decimal(index) / Decimal("10")
+        close = (Decimal("100") + Decimal(index) / Decimal("100")
+                 + Decimal((index * 7) % 11) / Decimal("10"))
         rows.append({
             "timestamp": base + (index + offset) * interval,
             "open": str(close - Decimal("0.05")),
