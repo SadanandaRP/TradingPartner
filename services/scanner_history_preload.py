@@ -156,19 +156,20 @@ def _run():
 
     started = time.monotonic()
     local_date = datetime.now(IST).date()
+    _set(
+        status="RUNNING", started_at=datetime.now(timezone.utc).isoformat(),
+        completed_at=None, duration_seconds=None,
+        expected_equities=len(WATCHLIST), completed_equities=0,
+        ready_equities=0, failed_equities=0, symbols={}, errors=[],
+        cache_entries_pruned=0,
+        index_context_status="RUNNING", index_context_errors=[],
+    )
     try:
         pruned = prune_history_cache(local_date - timedelta(days=2))
         _set(cache_entries_pruned=pruned)
     except Exception as exc:
         with _lock:
             _state["errors"].append("HISTORY_CACHE_RETENTION_FAILED: " + _error_text(exc))
-    _set(
-        status="RUNNING", started_at=datetime.now(timezone.utc).isoformat(),
-        completed_at=None, duration_seconds=None,
-        expected_equities=len(WATCHLIST), completed_equities=0,
-        ready_equities=0, failed_equities=0, symbols={}, errors=[],
-        index_context_status="RUNNING", index_context_errors=[],
-    )
 
     try:
         master = load_instrument_tick_sizes()
