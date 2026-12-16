@@ -361,3 +361,23 @@ def test_trailing_session_integrity_rejects_unrecognized_extra_bar_after_close()
 
     assert result["valid"] is False
     assert result["timestamp_errors"]["ABC"][last_day] == "BAR_OUTSIDE_REGULAR_SESSION_NOT_RECOGNIZED_AS_EXTENDED"
+
+
+def test_instrument_master_cache_only_mode_fails_with_explicit_preload_reason(tmp_path, monkeypatch):
+    import services.scanner as scanner
+
+    monkeypatch.setenv(
+        "FYERS_INSTRUMENT_MASTER_JSON_FILE",
+        str(tmp_path / "missing-current-session-master.json"),
+    )
+
+    def forbidden_network(url):
+        raise AssertionError("Scanner cache-only instrument lookup must not fetch the master.")
+
+    monkeypatch.setattr(scanner, "fetch_instrument_master", forbidden_network)
+
+    result = scanner.load_instrument_tick_sizes(allow_network=False)
+
+    assert result["valid"] is False
+    assert result["reason"] == "INSTRUMENT_MASTER_PRELOAD_NOT_READY"
+    assert "scanner network access is disabled" in result["detail"].lower()
