@@ -179,8 +179,8 @@
    <div class="candle-live-state"><div><small>WORKER ACTIVITY</small><b id="candle-build-active">Waiting for socket ticks</b></div><div><small>SYMBOLS PROCESSED</small><b id="candle-build-summary">Waiting for initial pass</b></div></div>
    <div class="candle-audit-state"><div><small>BUILD-PASS AUDIT</small><b id="candle-build-audit-status">WAITING</b></div><div><small>VALIDATION COVERAGE</small><b id="candle-validation-status">WAITING FOR COMPLETE 15M PASS</b></div></div>
    <div class="candle-timing-panel">
-    <div class="panel-header"><div><div class="section-kicker">MEASURED WORKER TIMINGS</div><h3>Candle construction timing</h3><p class="scanner-panel-copy">Backend elapsed time for the latest cycle. Active phases show live elapsed time; completed phases show measured duration.</p></div><span class="mini-badge">READ ONLY</span></div>
-    <div class="table-scroll"><table class="wide-table"><thead><tr><th>PHASE</th><th>STATUS</th><th>DURATION</th><th>STARTED</th><th>COMPLETED</th></tr></thead><tbody id="candle-timing-rows"><tr><td colspan="5">Waiting for the first measured build cycle.</td></tr></tbody></table></div>
+    <div class="panel-header"><div><div class="section-kicker">WORKER PERFORMANCE</div><h3>Build time by stage</h3><p class="scanner-panel-copy">Actual worker processing time. Waiting between candle intervals is shown separately from processing duration.</p></div><span class="mini-badge">MEASURED · READ ONLY</span></div>
+    <div class="candle-timing-grid" id="candle-timing-rows"><div class="candle-timing-card"><b>Waiting for first completed worker cycle</b></div></div>
    </div>
    <p class="candle-footnote">No synthetic candles or parallel timeframe builders. Forming buckets are not counted as completed. A dashboard refresh only reads the latest published audit.</p>
   </article>
