@@ -397,7 +397,13 @@ def _data_quality_readiness(quality: dict) -> dict:
 
 
 def _check_market_data_readiness(*, now=None):
-    """Require valid Data Feed Quality and startup-owned instrument/index prerequisites."""
+    """Use Data Feed Quality as the sole global scanner start gate.
+
+    Startup history and instrument metadata remain independently observable.
+    Each symbol is admitted only when its own required cached history and
+    candidate-level checks are ready; one slow preload row must not pause the
+    entire scanner or prevent other clean symbols from being evaluated.
+    """
     try:
         # Runtime import avoids a module-import cycle with the API router.
         from routers.api import data_feed_quality
@@ -411,35 +417,26 @@ def _check_market_data_readiness(*, now=None):
             "live_orders_enabled": False,
         }
 
-    from services.scanner_history_preload import snapshot as history_preload_snapshot
-    history_preload = history_preload_snapshot()
-    preload_started = history_preload.get("status") != "NOT_STARTED"
-    index_status = history_preload.get("index_context_status")
-    if preload_started and (history_preload.get("instrument_master_status") != "READY" or index_status in {"WAITING", "RUNNING"}):
-        detail = history_preload.get("instrument_master_error") or (
-            "Waiting for startup preload to validate the current-session FYERS instrument master."
-            if history_preload.get("instrument_master_status") != "READY"
-            else "Waiting for NIFTY and India VIX historical context to finish preloading."
-        )
-        return {
-            "status": "WAITING_FOR_HISTORY_PRELOAD",
-            "reason": "Scanner network access is disabled until startup history preload validates instrument metadata. " + str(detail),
-            "history_preload": history_preload,
-            "entry_authorized": False,
-            "live_orders_enabled": False,
-        }
-
     readiness = _data_quality_readiness(quality if isinstance(quality, dict) else {})
+    try:
+        from services.scanner_history_preload import snapshot as history_preload_snapshot
+        history_preload = history_preload_snapshot()
+    except Exception as exc:
+        history_preload = {
+            "status": "UNAVAILABLE",
+            "diagnostic_error": type(exc).__name__,
+        }
     readiness["data_feed_quality"] = {
         "status": quality.get("status") if isinstance(quality, dict) else "UNKNOWN",
         "scanner_feed_status": quality.get("scanner_feed_status") if isinstance(quality, dict) else "UNKNOWN",
         "reason": quality.get("scanner_feed_reason") if isinstance(quality, dict) else None,
     }
     readiness["history_preload"] = history_preload
+    readiness["history_preload_is_global_gate"] = False
+    readiness["symbol_history_policy"] = "PER_SYMBOL_READINESS"
     readiness["entry_authorized"] = False
     readiness["live_orders_enabled"] = False
     return readiness
-
 
 
 def _run():
