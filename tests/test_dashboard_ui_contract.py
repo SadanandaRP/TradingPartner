@@ -77,6 +77,16 @@ def test_socket_transport_indicators_use_authoritative_websocket_lifecycle_state
     assert "const fyersConnected=f.connected===true" not in js
 
 
+def test_candle_dashboard_omits_next_bar_close_estimate():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    css = (STATIC / "styles.css").read_text(encoding="utf-8")
+    assert "NEXT BAR CLOSE" not in html
+    assert "datafeed-15m-eta" not in html + js
+    assert "next15mSeconds" not in js
+    assert "candles-kpi-next" not in css
+
+
 def test_candle_dashboard_distinguishes_processed_symbols_from_candle_outputs():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
