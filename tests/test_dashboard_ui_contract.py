@@ -77,6 +77,17 @@ def test_socket_transport_indicators_use_authoritative_websocket_lifecycle_state
     assert "const fyersConnected=f.connected===true" not in js
 
 
+def test_candle_dashboard_shows_fyers_feed_start_timestamp():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
+    assert 'id="datafeed-started-at"' in html
+    assert "socket.last_connect_at" in js
+    assert "FEED STARTED · " in js
+    assert '"last_connect_at": None' in socket
+    assert '"last_connect_at"] = connected_at' in socket
+
+
 def test_candle_dashboard_omits_next_bar_close_estimate():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
