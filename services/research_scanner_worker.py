@@ -584,12 +584,27 @@ def _check_market_data_readiness(*, now=None):
             "live_orders_enabled": False,
         }
 
+    from services.scanner_history_preload import snapshot as history_preload_snapshot
+    history_preload = history_preload_snapshot()
+    if history_preload.get("status") != "NOT_STARTED" and history_preload.get("instrument_master_status") != "READY":
+        detail = history_preload.get("instrument_master_error") or (
+            "Waiting for startup preload to validate the current-session FYERS instrument master."
+        )
+        return {
+            "status": "WAITING_FOR_HISTORY_PRELOAD",
+            "reason": "Scanner network access is disabled until startup history preload validates instrument metadata. " + str(detail),
+            "history_preload": history_preload,
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
+
     readiness = _data_quality_readiness(quality if isinstance(quality, dict) else {})
     readiness["data_feed_quality"] = {
         "status": quality.get("status") if isinstance(quality, dict) else "UNKNOWN",
         "scanner_feed_status": quality.get("scanner_feed_status") if isinstance(quality, dict) else "UNKNOWN",
         "reason": quality.get("scanner_feed_reason") if isinstance(quality, dict) else None,
     }
+    readiness["history_preload"] = history_preload
     readiness["entry_authorized"] = False
     readiness["live_orders_enabled"] = False
     return readiness
