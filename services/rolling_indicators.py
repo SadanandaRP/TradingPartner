@@ -13,7 +13,7 @@ import queue
 import threading
 import time
 
-from services.strategy_engine import adx, atr, ema, relative_volume, true_ranges, vwap
+from services.strategy_engine import adx_wilder_state, atr, ema, relative_volume, true_ranges, vwap
 from core.time_utils import epoch_ist_date
 
 _QUEUE = queue.Queue(maxsize=256)
@@ -159,37 +159,17 @@ class _RollingState:
             self.relative_volume20 = relative_volume(five_history, 20)[-1]
         self.last_five = dict(five_history[-1]) if five_history else None
 
-        self.plus_dm = deque(maxlen=14)
-        self.minus_dm = deque(maxlen=14)
-        self.true_range = deque(maxlen=14)
-        self.adx14 = adx(fifteen_history, 14)[-1] if fifteen_history else None
-        self.dx_seed = []
-        if len(fifteen_history) > 1:
-            tr_values = true_ranges(fifteen_history)
-            plus_values = []
-            minus_values = []
-            for index in range(1, len(fifteen_history)):
-                up = Decimal(str(fifteen_history[index]["high"])) - Decimal(str(fifteen_history[index-1]["high"]))
-                down = Decimal(str(fifteen_history[index-1]["low"])) - Decimal(str(fifteen_history[index]["low"]))
-                plus_values.append(max(up, Decimal(0)) if up > down and up > 0 else Decimal(0))
-                minus_values.append(max(down, Decimal(0)) if down > up and down > 0 else Decimal(0))
-            self.plus_dm.extend(plus_values[-14:])
-            self.minus_dm.extend(minus_values[-14:])
-            self.true_range.extend(tr_values[1:][-14:])
-            if self.adx14 is None:
-                for index in range(13, len(plus_values)):
-                    start = index - 13
-                    tr_sum = sum(tr_values[start+1:index+2], Decimal(0))
-                    plus_sum = sum(plus_values[start:index+1], Decimal(0))
-                    minus_sum = sum(minus_values[start:index+1], Decimal(0))
-                    dx = (
-                        Decimal(0) if tr_sum == 0 or plus_sum + minus_sum == 0
-                        else abs(plus_sum-minus_sum)/(plus_sum+minus_sum)*Decimal(100)
-                    )
-                    self.dx_seed.append(dx)
-                if len(self.dx_seed) >= 14:
-                    self.adx14 = sum(self.dx_seed[:14], Decimal(0))/Decimal(14)
-                    self.dx_seed.clear()
+        adx_values, adx_state = adx_wilder_state(fifteen_history, 14)
+        self.adx14 = adx_values[-1] if adx_values else None
+        self.smoothed_plus_dm = adx_state["smoothed_plus_dm"]
+        self.smoothed_minus_dm = adx_state["smoothed_minus_dm"]
+        self.smoothed_true_range = adx_state["smoothed_true_range"]
+        self.dx_seed = list(adx_state["dx_seed"])
+        self.plus_seed = list(adx_state["plus_seed"])
+        self.minus_seed = list(adx_state["minus_seed"])
+        self.tr_seed = list(adx_state["tr_seed"])
+        self.five_rows_by_timestamp = {int(row["timestamp"]): dict(row) for row in five_history}
+        self.fifteen_rows_by_timestamp = {int(row["timestamp"]): dict(row) for row in fifteen_history}
         self.last_fifteen = dict(fifteen_history[-1]) if fifteen_history else None
 
     def append_five(self, row):
@@ -222,6 +202,7 @@ class _RollingState:
         self.relative_volume20 = volume/average_volume if average_volume else None
         self.previous_volumes.append(volume)
         self.last_five = dict(row)
+        self.five_rows_by_timestamp[stamp] = dict(row)
         self.five_count += 1
 
     def append_fifteen(self, row):
@@ -239,25 +220,38 @@ class _RollingState:
         plus = max(up, Decimal(0)) if up > down and up > 0 else Decimal(0)
         minus = max(down, Decimal(0)) if down > up and down > 0 else Decimal(0)
         tr = max(high-low, abs(high-previous_close), abs(low-previous_close))
-        self.plus_dm.append(plus)
-        self.minus_dm.append(minus)
-        self.true_range.append(tr)
-        if len(self.plus_dm) == 14:
-            tr_sum = sum(self.true_range, Decimal(0))
-            plus_sum = sum(self.plus_dm, Decimal(0))
-            minus_sum = sum(self.minus_dm, Decimal(0))
-            dx = (
-                Decimal(0) if tr_sum == 0 or plus_sum+minus_sum == 0
-                else abs(plus_sum-minus_sum)/(plus_sum+minus_sum)*Decimal(100)
-            )
-            if self.adx14 is None:
-                self.dx_seed.append(dx)
-                if len(self.dx_seed) >= 14:
-                    self.adx14 = sum(self.dx_seed[-14:], Decimal(0))/Decimal(14)
-                    self.dx_seed.clear()
-            else:
-                self.adx14 = (self.adx14*Decimal(13)+dx)/Decimal(14)
+        if self.smoothed_plus_dm is None:
+            self.plus_seed.append(plus)
+            self.minus_seed.append(minus)
+            self.tr_seed.append(tr)
+            if len(self.plus_seed) < 14:
+                self.last_fifteen = dict(row)
+                self.fifteen_rows_by_timestamp[stamp] = dict(row)
+                self.fifteen_count += 1
+                return
+            self.smoothed_plus_dm = sum(self.plus_seed, Decimal(0))
+            self.smoothed_minus_dm = sum(self.minus_seed, Decimal(0))
+            self.smoothed_true_range = sum(self.tr_seed, Decimal(0))
+            self.plus_seed.clear()
+            self.minus_seed.clear()
+            self.tr_seed.clear()
+        else:
+            self.smoothed_plus_dm = self.smoothed_plus_dm - self.smoothed_plus_dm/Decimal(14) + plus
+            self.smoothed_minus_dm = self.smoothed_minus_dm - self.smoothed_minus_dm/Decimal(14) + minus
+            self.smoothed_true_range = self.smoothed_true_range - self.smoothed_true_range/Decimal(14) + tr
+        denominator = self.smoothed_plus_dm + self.smoothed_minus_dm
+        dx = Decimal(0) if self.smoothed_true_range == 0 or denominator == 0 else (
+            abs(self.smoothed_plus_dm-self.smoothed_minus_dm)/denominator*Decimal(100)
+        )
+        if self.adx14 is None:
+            self.dx_seed.append(dx)
+            if len(self.dx_seed) == 14:
+                self.adx14 = sum(self.dx_seed, Decimal(0))/Decimal(14)
+                self.dx_seed.clear()
+        else:
+            self.adx14 = (self.adx14*Decimal(13)+dx)/Decimal(14)
         self.last_fifteen = dict(row)
+        self.fifteen_rows_by_timestamp[stamp] = dict(row)
         self.fifteen_count += 1
 
 
@@ -290,29 +284,37 @@ def _calculate(payload):
         or getattr(state, "history_seed_date", None) != history_seed_date
     )
     if state is not None and not rebuild:
-        if live_five and state.last_five:
-            latest_live = int(live_five[-1]["timestamp"])
-            same_stamp = next((row for row in live_five
-                               if int(row["timestamp"]) == int(state.last_five["timestamp"])), None)
-            rebuild = latest_live < int(state.last_five["timestamp"]) or (
-                same_stamp is not None and same_stamp != state.last_five
-            )
-        if live_fifteen and state.last_fifteen:
-            latest_live = int(live_fifteen[-1]["timestamp"])
-            same_stamp = next((row for row in live_fifteen
-                               if int(row["timestamp"]) == int(state.last_fifteen["timestamp"])), None)
-            rebuild = rebuild or latest_live < int(state.last_fifteen["timestamp"]) or (
-                same_stamp is not None and same_stamp != state.last_fifteen
-            )
+        for rows, known, last in (
+            (live_five, state.five_rows_by_timestamp, state.last_five),
+            (live_fifteen, state.fifteen_rows_by_timestamp, state.last_fifteen),
+        ):
+            last_stamp = int(last["timestamp"]) if last else None
+            for row in rows:
+                stamp = int(row["timestamp"])
+                previous = known.get(stamp)
+                if previous is not None and previous != row:
+                    rebuild = True
+                    break
+                if previous is None and last_stamp is not None and stamp <= last_stamp:
+                    rebuild = True
+                    break
+            if rebuild:
+                break
     if rebuild:
-        state = _RollingState(historical_five, historical_fifteen)
+        def merge_rows(history, live):
+            merged = {int(row["timestamp"]): dict(row) for row in history}
+            merged.update({int(row["timestamp"]): dict(row) for row in live})
+            return [merged[stamp] for stamp in sorted(merged)]
+        state = _RollingState(merge_rows(historical_five, live_five),
+                              merge_rows(historical_fifteen, live_fifteen))
         state.feed_generation = incoming_feed_generation
         state.history_seed_date = history_seed_date
         _ROLLING_STATES[symbol] = state
-    for row in live_five:
-        state.append_five(row)
-    for row in live_fifteen:
-        state.append_fifteen(row)
+    else:
+        for row in live_five:
+            state.append_five(row)
+        for row in live_fifteen:
+            state.append_fifteen(row)
     ready = all(value is not None for value in (
         state.ema20, state.atr14, state.vwap,
         state.relative_volume20, state.adx14,
@@ -362,9 +364,13 @@ def _worker():
             with _LOCK:
                 _STATE["failed_symbols"] += 1
                 _STATE["last_error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
-            _set_symbol(payload.get("symbol", "UNKNOWN"), status="ERROR",
-                        last_error=f"{type(exc).__name__}: {str(exc)[:200]}",
-                        generation=payload.get("generation"))
+            _set_symbol(
+                payload.get("symbol", "UNKNOWN"), status="ERROR",
+                last_error=f"{type(exc).__name__}: {str(exc)[:200]}",
+                generation=payload.get("generation"),
+                adx14=None, ema20=None, atr14=None, vwap=None,
+                relative_volume20=None,
+            )
         finally:
             _QUEUE.task_done()
     with _LOCK:

@@ -55,26 +55,70 @@ def rsi(values,period=14):
         delta=values[i]-values[i-1];avg_g=(avg_g*(period-1)+max(delta,D(0)))/period;avg_l=(avg_l*(period-1)+max(-delta,D(0)))/period;out[i]=calc(avg_g,avg_l)
     return out
 
-def adx(candles,period=14):
-    n=len(candles);out=[None]*n
-    if n<period*2+1:return out
-    plus=[];minus=[];trs=true_ranges(candles)
-    for i in range(1,n):
-        up=dec(candles[i]["high"])-dec(candles[i-1]["high"])
-        dn=dec(candles[i-1]["low"])-dec(candles[i]["low"])
-        plus.append(max(up,D(0)) if up>dn and up>0 else D(0))
-        minus.append(max(dn,D(0)) if dn>up and dn>0 else D(0))
-    dx=[]
-    for i in range(period-1,len(plus)):
-        start=i-period+1
-        tr=sum(trs[start+1:i+2],D(0))
-        p=sum(plus[start:i+1],D(0));m=sum(minus[start:i+1],D(0))
-        dx.append(D(0) if tr==0 or p+m==0 else abs(p-m)/(p+m)*100)
-    if len(dx)<period:return out
-    value=sum(dx[:period],D(0))/period;idx=period*2-1;out[idx]=value
-    for j in range(period,len(dx)):
-        value=(value*(period-1)+dx[j])/period;out[period+j]=value
-    return out
+def adx_wilder_state(candles, period=14):
+    """Calculate conventional Wilder ADX and return its recursive state."""
+    out = [None] * len(candles)
+    empty_state = {
+        "smoothed_plus_dm": None, "smoothed_minus_dm": None,
+        "smoothed_true_range": None, "dx_seed": [],
+        "plus_seed": [], "minus_seed": [], "tr_seed": [],
+    }
+    if period < 1 or len(candles) < 2:
+        return out, empty_state
+    plus_values, minus_values = [], []
+    tr_values = true_ranges(candles)[1:]
+    for index in range(1, len(candles)):
+        up = dec(candles[index]["high"]) - dec(candles[index - 1]["high"])
+        down = dec(candles[index - 1]["low"]) - dec(candles[index]["low"])
+        plus_values.append(max(up, D(0)) if up > down and up > 0 else D(0))
+        minus_values.append(max(down, D(0)) if down > up and down > 0 else D(0))
+    plus_seed, minus_seed, tr_seed, dx_seed = [], [], [], []
+    smoothed_plus = smoothed_minus = smoothed_tr = adx_value = None
+    for offset, (plus, minus, tr) in enumerate(zip(plus_values, minus_values, tr_values), start=1):
+        if smoothed_plus is None:
+            plus_seed.append(plus)
+            minus_seed.append(minus)
+            tr_seed.append(tr)
+            if len(plus_seed) < period:
+                continue
+            smoothed_plus = sum(plus_seed, D(0))
+            smoothed_minus = sum(minus_seed, D(0))
+            smoothed_tr = sum(tr_seed, D(0))
+            plus_seed.clear()
+            minus_seed.clear()
+            tr_seed.clear()
+        else:
+            smoothed_plus = smoothed_plus - smoothed_plus / period + plus
+            smoothed_minus = smoothed_minus - smoothed_minus / period + minus
+            smoothed_tr = smoothed_tr - smoothed_tr / period + tr
+        denominator = smoothed_plus + smoothed_minus
+        dx = D(0) if smoothed_tr == 0 or denominator == 0 else (
+            abs(smoothed_plus - smoothed_minus) / denominator * D(100)
+        )
+        if adx_value is None:
+            dx_seed.append(dx)
+            if len(dx_seed) == period:
+                adx_value = sum(dx_seed, D(0)) / period
+                out[offset] = adx_value
+        else:
+            adx_value = (adx_value * (period - 1) + dx) / period
+            out[offset] = adx_value
+    return out, {
+        "smoothed_plus_dm": smoothed_plus,
+        "smoothed_minus_dm": smoothed_minus,
+        "smoothed_true_range": smoothed_tr,
+        "adx": adx_value,
+        "dx_seed": list(dx_seed),
+        "plus_seed": list(plus_seed),
+        "minus_seed": list(minus_seed),
+        "tr_seed": list(tr_seed),
+    }
+
+
+def adx(candles, period=14):
+    """Conventional Wilder ADX series aligned to completed candle timestamps."""
+    values, _ = adx_wilder_state(candles, period)
+    return values
 
 def vwap(candles):
     pv=vol=D(0);out=[];session=None
