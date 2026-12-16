@@ -159,3 +159,29 @@ def test_cache_only_history_miss_fails_without_dispatching_rest(monkeypatch):
 
     with pytest.raises(MarketDataUnavailable, match="PRELOADED_HISTORY_UNAVAILABLE"):
         history.fetch_history("RELIANCE", "5", 20, require_cached=True)
+
+
+def test_history_cache_reads_canonical_rows_when_exact_window_key_is_missing(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        database, "settings",
+        SimpleNamespace(database_path=str(tmp_path / "canonical-history-cache.db")),
+    )
+    initialize_database()
+    today = datetime.now(IST).date()
+    row = _current_session_candle()
+    candles = [{
+        "timestamp": row[0], "open": str(row[1]), "high": str(row[2]),
+        "low": str(row[3]), "close": str(row[4]), "volume": str(row[5]),
+    }]
+    history.persist_history_cache("RELIANCE", "5", 20, today, candles)
+    with database.connect() as db:
+        db.execute(
+            "DELETE FROM scanner_history_cache WHERE symbol=? AND resolution=? AND days=? AND end_date=?",
+            ("NSE:RELIANCE-EQ", "5", 20, today.isoformat()),
+        )
+
+    restored = history._read_database_history_cache(
+        ("NSE:RELIANCE-EQ", "5", 21, today.isoformat()),
+        today - timedelta(days=42), today,
+    )
+    assert restored == candles
