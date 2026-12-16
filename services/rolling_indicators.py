@@ -162,7 +162,6 @@ def _calculate(payload):
 
 
 def _worker():
-    _STOP.clear()
     with _LOCK:
         _STATE.update(status="RUNNING", last_error=None)
     while not _STOP.is_set():
@@ -200,6 +199,10 @@ def start_rolling_indicator_worker():
             return snapshot()
         _STOP.clear()
         _HISTORY_SEEDS.clear()
+        _STATE.update(
+            status="STARTING", published=0, processed=0, dropped=0,
+            failed_symbols=0, last_error=None, last_processed_at=None, symbols={},
+        )
         while True:
             try:
                 _QUEUE.get_nowait()
@@ -217,7 +220,7 @@ def stop_rolling_indicator_worker():
     _STOP.set()
     thread = _THREAD
     if thread and thread.is_alive():
-        thread.join(timeout=1.0)
+        thread.join(timeout=2.0)
     with _LOCK:
         _STATE["status"] = "STOPPED" if not (thread and thread.is_alive()) else "STOPPING"
     return snapshot()

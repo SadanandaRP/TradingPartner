@@ -188,11 +188,13 @@ def healthz():
     from services.paper_guardian_worker import snapshot as guardian_snapshot
     from services.research_scanner_worker import snapshot as scanner_snapshot
     from services.fyers_data_socket import snapshot as socket_snapshot
+    from services.rolling_indicators import snapshot as rolling_indicator_snapshot
     from services.premarket_intelligence import snapshot as premarket_snapshot
 
     guardian = guardian_snapshot()
     scanner = scanner_snapshot()
     socket = socket_snapshot()
+    rolling_indicators = rolling_indicator_snapshot()
     premarket = premarket_snapshot()
     from services.worker_health import evaluate_worker_health
     worker_health = evaluate_worker_health(
@@ -224,6 +226,7 @@ def healthz():
                 "recovery_required": bool(socket.get("recovery_required")),
                 "live_orders_enabled": False,
             },
+            "rolling_indicators": rolling_indicators,
             "premarket_intelligence": {
                 "status": premarket.get("status"),
                 "worker_alive": bool(premarket.get("worker_alive")),
