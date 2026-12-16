@@ -562,15 +562,25 @@ function renderScannerDeepDiagnostics(s){
  const setText=(id,value)=>{const el=$(id);if(el)el.textContent=value;};
  setText('scanner-readiness-status',String(readiness.status||'WAITING').replaceAll('_',' '));
  const quality=readiness.data_feed_quality||{};
+ const preload=s?.history_preload||readiness.history_preload||{};
+ const readyEquities=Number(preload.ready_equities||0),expectedEquities=Number(preload.expected_equities||0);
  const readinessMetrics=[
   ['OVERALL DATA QUALITY',quality.status||readiness.overall_status||'UNKNOWN'],
   ['SCANNER FEED QUALITY',quality.scanner_feed_status||readiness.scanner_feed_status||'UNKNOWN'],
   ['STARTUP GATE',readiness.status||'WAITING'],
+  ['HISTORY PRELOAD',preload.status||'NOT STARTED'],
+  ['EQUITY HISTORY READY',expectedEquities?readyEquities+'/'+expectedEquities:'—'],
   ['ENTRY AUTHORIZATION','SEPARATE · PER CANDIDATE']
  ];
  setHtml('scanner-readiness-grid',readinessMetrics.map(x=>metric(x[0],x[1])).join(''));
+ const preloadErrors=Array.isArray(preload.errors)?preload.errors:[];
+ const preloadDetail=preload.instrument_master_status==='FAILED'
+  ?(' · Instrument master error: '+String(preload.instrument_master_error||'UNKNOWN'))
+  :(preloadErrors.length?' · History preload errors: '+preloadErrors.slice(0,3).join(' | '):'');
  setText('scanner-readiness-reason',(readiness.reason||'Waiting for Data Feed Quality.')
-  +(quality.reason?' · Quality detail: '+quality.reason:''));
+  +(quality.reason?' · Quality detail: '+quality.reason:'')
+  +(preload.status&&preload.status!=='NOT_STARTED'
+    ?(' · Startup history: '+preload.status+' · '+readyEquities+'/'+expectedEquities+' equities ready'+preloadDetail):''));
  const coverageMetrics=[
   ['REQUESTED',coverage.requested??s?.last_universe_requested??'—'],
   ['DAILY VALIDATED',coverage.daily_validated??'—'],['INTRADAY CHECKED',coverage.intraday_checked??'—'],
