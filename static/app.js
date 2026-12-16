@@ -1047,7 +1047,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     const pipe=socket.candle_pipeline||{};
     const continuity=socket.local_1m_session_continuity||{};
     const last=pipe.last_exchange_timestamp||diag.latest_source_timestamp||null;
-    const status=diag.reason||diag.status||candle.status||'Source capture active';
+    const status=(continuity.status||'UNVERIFIED')+' · '+(diag.reason||diag.status||candle.status||'Source capture active');
     const recentExpected=Number(continuity.recent_expected_minutes||0);
     const recentCompleted=Number(continuity.recent_completed_minutes||0);
     const recentForming=Number(continuity.recent_forming_minutes||0);
@@ -1060,12 +1060,14 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
       : (continuity.recent_window_status||'No closed session minutes');
     const detailTimes=[
       ['Completed',continuity.recent_completed_timestamps],
-      ['Unconfirmed',continuity.recent_unconfirmed_timestamps],
+      ['Unconfirmed',Array.isArray(continuity.recent_unconfirmed_details)&&continuity.recent_unconfirmed_details.length
+        ?continuity.recent_unconfirmed_details.map(item=>fmtTime(item.timestamp)+' '+(item.reason||'UNCONFIRMED'))
+        :continuity.recent_unconfirmed_timestamps],
       ['Missing / no trade',continuity.recent_missing_timestamps],
       ['Feed gap',continuity.recent_feed_gap_timestamps],
       ['Forming',continuity.recent_forming_timestamps]
     ].map(([label,stamps])=>label+': '+(Array.isArray(stamps)&&stamps.length?stamps.map(fmtTime).join(', '):'—')).join('\\n');
-    const coverage='Last closed minutes '+recentObserved+'/'+recentExpected+' observed · completed '+recentCompleted+' · unconfirmed '+recentUnconfirmed+' · missing '+recentMissing+' · feed gaps '+recentFeedGaps+' · forming now '+recentForming+' · '+range;
+    const coverage='Last closed minutes '+recentObserved+'/'+recentExpected+' observed · completed '+recentCompleted+' · unconfirmed '+recentUnconfirmed+' · no-trade/missing '+recentMissing+' · feed gaps '+recentFeedGaps+' · forming now '+recentForming+' · '+range;
     const bars=Number(pipe.one_minute_bars_created||0)+' created';
     const barTitle='Completed session minutes: '+Number(continuity.completed_minutes||0)+' / '+Number(continuity.expected_minutes_from_open||0)+'\\nUnconfirmed elapsed rows: '+Number(continuity.unconfirmed_minutes||0)+'\\n'+detailTimes;
     const reason=status+(continuity.session_reason?' · '+continuity.session_reason:'');
