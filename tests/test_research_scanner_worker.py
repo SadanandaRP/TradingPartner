@@ -530,17 +530,21 @@ def _run_worker_iteration(monkeypatch, *, local_now, calendar, trading_day=True,
     return worker.snapshot()
 
 
-def test_worker_loop_waits_when_exchange_calendar_is_unavailable(monkeypatch):
+def test_worker_loop_allows_research_without_calendar_but_keeps_paper_entries_fail_closed(monkeypatch):
     import datetime
-    from services import research_scanner_worker as worker
+    from zoneinfo import ZoneInfo
 
+    calls = []
     state = _run_worker_iteration(
         monkeypatch,
-        local_now=datetime.datetime(2026, 12, 9, 10, 0, tzinfo=__import__("zoneinfo").ZoneInfo("Asia/Kolkata")),
+        local_now=datetime.datetime(2026, 12, 9, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata")),
         calendar={"available": False, "holidays": []},
+        run_scan=lambda: calls.append("scan"),
     )
-    assert state["last_status"] == "WAITING_FOR_MARKET_SESSION"
-    assert "calendar" in state["last_reason"].lower()
+    assert calls == ["scan"]
+    assert state["last_status"] == "SCANNING"
+    assert "calendar unavailable" in state["last_reason"].lower()
+    assert state["entry_authorized"] is False
     assert state["live_orders_enabled"] is False
 
 
