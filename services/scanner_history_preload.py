@@ -78,14 +78,18 @@ def _preload_intraday(symbol: str, days: int, end_date):
                 symbol, "5", window_days, end_date=window_end,
                 use_cache=True, budget_wait_seconds=65.0,
             )
+            from services.fyers_history import persist_history_cache
+            persist_history_cache(symbol, "5", window_days, window_end, rows)
             window_start = window_end - timedelta(days=window_days * 2)
             window_end = window_start - timedelta(days=1)
             remaining_calendar_days -= window_days * 2
         return
-    fetch_history(
+    rows = fetch_history(
         symbol, "5", days, end_date=end_date,
         use_cache=True, budget_wait_seconds=65.0,
     )
+    from services.fyers_history import persist_history_cache
+    persist_history_cache(symbol, "5", days, end_date, rows)
 
 
 def _preload_symbol(symbol: str, *, equity: bool, local_date):
@@ -96,8 +100,11 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
     _symbol_update(symbol, daily_status="RUNNING", intraday_status="RUNNING")
     try:
         daily_rows = fetch_history(
-            symbol, "D", 35, budget_wait_seconds=65.0, use_cache=True,
+            symbol, "D", 35, end_date=local_date,
+            budget_wait_seconds=65.0, use_cache=True,
         )
+        from services.fyers_history import persist_history_cache
+        persist_history_cache(symbol, "D", 35, local_date, daily_rows)
         if len(daily_rows) < 21:
             raise ValueError(
                 f"INSUFFICIENT_DAILY_HISTORY: received {len(daily_rows)} candles; at least 21 required"
