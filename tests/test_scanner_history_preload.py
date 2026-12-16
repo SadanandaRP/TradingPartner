@@ -15,7 +15,7 @@ def test_equity_preload_uses_the_same_three_non_overlapping_five_minute_windows(
     monkeypatch.setattr(
         "services.fyers_history.persist_history_cache",
         lambda symbol, resolution, days, end_date, rows:
-            persisted.append((symbol, resolution, days, end_date, len(rows)),
+            persisted.append((symbol, resolution, days, end_date, len(rows)))
     )
 
     end = date(2026, 12, 15)
