@@ -697,8 +697,10 @@ function renderScannerDeepDiagnostics(s){
  if(count)count.textContent=rows.length+" SYMBOLS · "+(s?.last_scan_cycle_id?String(s.last_scan_cycle_id).slice(0,12):"NO CYCLE");
  const quality=readiness.data_feed_quality||{};
  const watchlistVolumeNotChecked=coverage.watchlist_volume_not_checked??0;
+ const watchlistVolumeVerified=coverage.watchlist_volume_verified??0;
+ const watchlistRvolPassed=coverage.watchlist_rvol_passed??0;
  const note=$("scanner-master-count");
- if(note)note.title="Feed: "+(quality.status||readiness.status||"UNKNOWN")+" · History preload: "+(preload.status||"UNKNOWN")+" · Coverage: "+(coverage.requested??"—")+" requested · Watchlist volume not checked: "+watchlistVolumeNotChecked+" · Validation: "+(validation.status||"NOT RUN");
+ if(note)note.title="Feed: "+(quality.status||readiness.status||"UNKNOWN")+" · History preload: "+(preload.status||"UNKNOWN")+" · Coverage: "+(coverage.requested??"—")+" requested · Volume verified: "+watchlistVolumeVerified+" · Volume not checked: "+watchlistVolumeNotChecked+" · RVOL passed: "+watchlistRvolPassed+" · Validation: "+(validation.status||"NOT RUN");
 }
 function renderScanProgress(p,scanStatus="UNKNOWN",scanReason=""){
  const stage=$("scan-progress-stage"),detail=$("scan-progress-detail"),badge=$("scan-progress-state"),elapsed=$("scan-progress-elapsed"),fill=$("scan-progress-fill");
