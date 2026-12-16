@@ -205,3 +205,24 @@ def test_manual_scanner_results_override_stale_worker_diagnostics_until_newer_cy
     assert "state.scanResultAt=Date.now()" in js
     assert "s?.symbol_diagnostics||s?.last_scan_diagnostics" in js
     assert "s?.scan_coverage||s?.last_scan_coverage" in js
+
+
+def test_scanner_history_preload_diagnostics_are_visible_and_assets_are_synced():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "HISTORY PRELOAD" in js
+    assert "EQUITY HISTORY READY" in js
+    assert "instrument_master_error" in js
+    assert "preload.errors" in js
+    assert "current[\"history_preload\"]" in (ROOT / "routers" / "strategy.py").read_text(encoding="utf-8")
+    css_version = re.search(r'href="/static/styles\.css\?v=([^"]+)"', html)
+    js_version = re.search(r'src="/static/app\.js\?v=([^"]+)"', html)
+    assert css_version and js_version and css_version.group(1) == js_version.group(1)
+
+
+def test_scanner_uses_cache_only_history_and_websocket_only_quotes():
+    strategy = (ROOT / "routers" / "strategy.py").read_text(encoding="utf-8")
+    assert "load_instrument_tick_sizes(allow_network=False)" in strategy
+    assert strategy.count("require_cached=True") >= 5
+    assert "allow_rest_fallback=False" in strategy
+    assert "SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS" not in strategy
