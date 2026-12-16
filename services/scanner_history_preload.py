@@ -117,106 +117,38 @@ def _intraday_history_validation(symbol, rows, local_date):
     return result
 
 
-def _cache_equity_intraday_windows(symbol, days, end_date, rows):
-    from services.fyers_history import persist_history_cache
+def _fetch_full_intraday(symbol: str, days: int, end_date):
+    """Fetch a complete fresh history window in bounded, non-overlapping chunks."""
+    from services.fyers_history import fetch_history, persist_history_cache
 
     remaining_calendar_days = days * 2
     window_end = end_date
+    all_rows = []
     while remaining_calendar_days > 0:
+        if _stop.is_set():
+            raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
         window_days = min(8, (remaining_calendar_days + 1) // 2)
+        rows = fetch_history(
+            symbol, "5", window_days, end_date=window_end,
+            use_cache=False, budget_wait_seconds=65.0,
+        )
+        persist_history_cache(symbol, "5", window_days, window_end, rows)
+        all_rows.extend(rows)
         window_start = window_end - timedelta(days=window_days * 2)
-        window_rows = [
-            row for row in rows
-            if window_start <= datetime.fromtimestamp(int(row["timestamp"]), IST).date() <= window_end
-        ]
-        persist_history_cache(symbol, "5", window_days, window_end, window_rows)
         window_end = window_start - timedelta(days=1)
         remaining_calendar_days -= window_days * 2
-
-
-def _fetch_full_intraday(symbol: str, days: int, end_date):
-    from services.fyers_history import fetch_history, persist_history_cache
-
-    if days >= 16 and symbol not in {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}:
-        remaining_calendar_days = days * 2
-        window_end = end_date
-        all_rows = []
-        while remaining_calendar_days > 0:
-            if _stop.is_set():
-                raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
-            window_days = min(8, (remaining_calendar_days + 1) // 2)
-            rows = fetch_history(
-                symbol, "5", window_days, end_date=window_end,
-                use_cache=False, budget_wait_seconds=65.0,
-            )
-            persist_history_cache(symbol, "5", window_days, window_end, rows)
-            all_rows.extend(rows)
-            window_start = window_end - timedelta(days=window_days * 2)
-            window_end = window_start - timedelta(days=1)
-            remaining_calendar_days -= window_days * 2
-        return all_rows
-
-    rows = fetch_history(
-        symbol, "5", days, end_date=end_date,
-        use_cache=False, budget_wait_seconds=65.0,
-    )
-    persist_history_cache(symbol, "5", days, end_date, rows)
-    return rows
+    return all_rows
 
 
 def _preload_intraday(symbol: str, days: int, end_date):
-    from services.fyers_history import (
-        fetch_history, persist_history_cache, read_history_candles,
-    )
+    """Always fetch a fresh complete history window; never reuse prior-run data."""
+    from services.fyers_history import read_history_candles
 
     local_date = end_date + timedelta(days=1)
     start_date = end_date - timedelta(days=days * 2)
-    cached = read_history_candles(symbol, "5", start_date, end_date)
-    validation = _intraday_history_validation(symbol, cached, local_date)
-    if validation["valid"]:
-        if symbol in {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}:
-            persist_history_cache(symbol, "5", days, end_date, cached)
-        else:
-            _cache_equity_intraday_windows(symbol, days, end_date, cached)
-        return {
-            "source": "SQLITE_REUSED", "candles": len(cached),
-            "sessions": validation["sessions"],
-        }
-
-    tail_error = None
-    # A warm database that is missing only the latest session is repaired with
-    # one short tail request. A cold or still-incomplete cache falls back to the
-    # full historical windows, never to scanner-time REST.
-    if cached:
-        try:
-            tail = fetch_history(
-                symbol, "5", 5, end_date=end_date,
-                use_cache=False, budget_wait_seconds=65.0,
-            )
-            persist_history_cache(symbol, "5", 5, end_date, tail)
-            cached = read_history_candles(symbol, "5", start_date, end_date)
-            validation = _intraday_history_validation(symbol, cached, local_date)
-            if validation["valid"]:
-                if symbol in {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}:
-                    persist_history_cache(symbol, "5", days, end_date, cached)
-                else:
-                    _cache_equity_intraday_windows(symbol, days, end_date, cached)
-                return {
-                    "source": "SQLITE_INCREMENTAL_TAIL_REFRESH",
-                    "candles": len(cached), "sessions": validation["sessions"],
-                }
-        except Exception as exc:
-            tail_error = _error_text(exc)
-
-    try:
-        _fetch_full_intraday(symbol, days, end_date)
-    except Exception as exc:
-        detail = _error_text(exc)
-        if tail_error:
-            detail = "INCREMENTAL_TAIL_REFRESH_FAILED: " + tail_error + "; FULL_HISTORY_PRELOAD_FAILED: " + detail
-        raise RuntimeError(detail) from exc
-    cached = read_history_candles(symbol, "5", start_date, end_date)
-    validation = _intraday_history_validation(symbol, cached, local_date)
+    _fetch_full_intraday(symbol, days, end_date)
+    rows = read_history_candles(symbol, "5", start_date, end_date)
+    validation = _intraday_history_validation(symbol, rows, local_date)
     if not validation["valid"]:
         detail = {
             "symbol": symbol,
@@ -225,92 +157,39 @@ def _preload_intraday(symbol: str, days: int, end_date):
             "rejected_sessions": validation.get("rejected_session_reasons", {}).get(symbol),
             "timestamp_errors": validation.get("timestamp_errors", {}).get(symbol),
         }
-        if tail_error:
-            detail["incremental_tail_refresh_error"] = tail_error
         raise ValueError("INSUFFICIENT_20_SESSION_5M_HISTORY: " + str(detail)[:420])
-    if symbol in {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}:
-        persist_history_cache(symbol, "5", days, end_date, cached)
-    else:
-        _cache_equity_intraday_windows(symbol, days, end_date, cached)
     return {
         "source": "FYERS_FULL_HISTORY_PRELOAD",
-        "candles": len(cached), "sessions": validation["sessions"],
+        "candles": len(rows), "sessions": validation["sessions"],
     }
 
 
 def _preload_daily(symbol: str, local_date):
+    """Always fetch fresh daily history; do not reuse SQLite or disk cache."""
     from services.fyers_history import (
-        fetch_history, history_candle_saved_at, persist_history_cache, read_history_candles,
+        fetch_history, persist_history_cache, read_history_candles,
     )
 
     expected_sessions = _expected_sessions(local_date)
     expected_previous = expected_sessions[-1]
     start_date = local_date - timedelta(days=70)
-    cached = read_history_candles(symbol, "D", start_date, local_date)
+    fetched = fetch_history(
+        symbol, "D", 35, end_date=local_date,
+        use_cache=False, budget_wait_seconds=65.0,
+    )
+    persist_history_cache(symbol, "D", 35, local_date, fetched)
+    rows = read_history_candles(symbol, "D", start_date, local_date)
     ready, completed, sessions = _daily_history_is_ready(
-        cached, local_date, expected_previous,
+        rows, local_date, expected_previous,
     )
-    source = "SQLITE_REUSED" if ready else None
-    tail_error = None
-    previous_session_saved_at = history_candle_saved_at(
-        symbol, "D", date.fromisoformat(expected_previous),
-    ) if ready else None
-    previous_session_close_epoch = datetime.fromisoformat(
-        expected_previous + "T16:00:00+05:30"
-    ).timestamp()
-    refresh_daily_tail = (
-        not ready or previous_session_saved_at is None
-        or previous_session_saved_at < previous_session_close_epoch
-    )
-
-    # A daily candle fetched during the previous session may have been partial.
-    # Reuse it only when the database confirms it was persisted after session close.
-    if cached and refresh_daily_tail:
-        try:
-            tail = fetch_history(
-                symbol, "D", 5, end_date=local_date,
-                use_cache=False, budget_wait_seconds=65.0,
-            )
-            persist_history_cache(symbol, "D", 5, local_date, tail)
-            cached = read_history_candles(symbol, "D", start_date, local_date)
-            ready, completed, sessions = _daily_history_is_ready(
-                cached, local_date, expected_previous,
-            )
-            if ready:
-                source = "FYERS_INCREMENTAL_TAIL_REFRESH"
-        except Exception as exc:
-            tail_error = _error_text(exc)
-            ready = False
-
-    if not ready:
-        try:
-            full = fetch_history(
-                symbol, "D", 35, end_date=local_date,
-                use_cache=False, budget_wait_seconds=65.0,
-            )
-            persist_history_cache(symbol, "D", 35, local_date, full)
-            cached = read_history_candles(symbol, "D", start_date, local_date)
-            ready, completed, sessions = _daily_history_is_ready(
-                cached, local_date, expected_previous,
-            )
-            source = "FYERS_FULL_DAILY_PRELOAD"
-        except Exception as exc:
-            detail = _error_text(exc)
-            if tail_error:
-                detail = "DAILY_TAIL_REFRESH_FAILED: " + tail_error + "; FULL_DAILY_PRELOAD_FAILED: " + detail
-            raise RuntimeError(detail) from exc
-
     if not ready:
         detail = (
             f"completed_sessions={len(sessions)} latest={sessions[-1] if sessions else None} "
             f"expected_previous_session={expected_previous}"
         )
-        if tail_error:
-            detail += " tail_refresh_error=" + tail_error
         raise ValueError("INSUFFICIENT_OR_STALE_DAILY_HISTORY: " + detail)
-    persist_history_cache(symbol, "D", 35, local_date, cached)
     return {
-        "source": source or "FYERS_FULL_DAILY_PRELOAD",
+        "source": "FYERS_FULL_DAILY_PRELOAD",
         "candles": len(completed), "latest_session": sessions[-1],
     }
 
@@ -368,8 +247,6 @@ def _run():
         return
     from services.market_data import WATCHLIST
     from services.scanner import load_instrument_tick_sizes
-    from services.fyers_history import prune_history_cache
-
     started = time.monotonic()
     local_date = datetime.now(IST).date()
     _set(
@@ -380,16 +257,8 @@ def _run():
         cache_entries_pruned=0, cache_prune_summary={},
         index_context_status="RUNNING", index_context_errors=[],
     )
-    try:
-        pruned = prune_history_cache(
-            local_date - timedelta(days=2),
-            candles_keep_from_date=local_date - timedelta(days=90),
-        )
-        _set(cache_entries_pruned=pruned["window_entries"] + pruned["candle_rows"],
-             cache_prune_summary=pruned)
-    except Exception as exc:
-        with _lock:
-            _state["errors"].append("HISTORY_CACHE_RETENTION_FAILED: " + _error_text(exc))
+    # Previous-run market history is cleared before this worker starts.
+    _set(cache_entries_pruned=0, cache_prune_summary={"status": "FRESH_PROCESS_CACHE"})
 
     try:
         master = load_instrument_tick_sizes()
@@ -413,7 +282,7 @@ def _run():
     index_errors = []
     for symbol in ("NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"):
         _symbol_update(symbol, daily_status="WAITING", intraday_status="WAITING")
-        _, ready, errors = _preload_symbol(symbol, equity=False, local_date=local_date)
+        _, ready, errors = _preload_symbol(symbol, equity=True, local_date=local_date)
         if not ready:
             index_errors.extend(errors)
     _set(

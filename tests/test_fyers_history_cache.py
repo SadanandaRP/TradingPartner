@@ -185,3 +185,63 @@ def test_history_cache_reads_canonical_rows_when_exact_window_key_is_missing(mon
         today - timedelta(days=42), today,
     )
     assert restored == candles
+
+
+
+def test_startup_reset_clears_only_market_history_and_preserves_durable_records(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    db_path = tmp_path / "startup-reset.db"
+    cache_dir = tmp_path / "fyers_history_cache"
+    cache_dir.mkdir()
+    monkeypatch.setattr(
+        database, "settings",
+        SimpleNamespace(database_path=str(db_path)),
+    )
+    monkeypatch.setattr(history, "_DAILY_DISK_CACHE_DIR", cache_dir)
+    initialize_database()
+
+    today = datetime.now(IST).date()
+    row = _current_session_candle()
+    candles = [{
+        "timestamp": row[0], "open": str(row[1]), "high": str(row[2]),
+        "low": str(row[3]), "close": str(row[4]), "volume": str(row[5]),
+    }]
+    history.persist_history_cache("RELIANCE", "5", 20, today, candles)
+    (cache_dir / "old-history.json").write_text('{"old":true}', encoding="utf-8")
+    (cache_dir / "stale.json.tmp").write_text("partial", encoding="utf-8")
+
+    with database.connect() as db:
+        db.execute(
+            "INSERT INTO app_state(key,value) VALUES('automatic_research_scans_today','3')"
+        )
+        db.execute(
+            "INSERT INTO positions(position_id,symbol,status) VALUES('paper-1','RELIANCE','OPEN')"
+        )
+        db.execute(
+            "INSERT INTO journal(event_id,event_type,payload,previous_hash,entry_hash,created_at) "
+            "VALUES('event-1','TEST','{}','prev','hash','2026-12-16T00:00:00+00:00')"
+        )
+
+    with history._CACHE_LOCK:
+        history._CACHE[("NSE:RELIANCE-EQ", "5", 20, today.isoformat())] = (time.monotonic(), candles)
+        history._HISTORY_DIAGNOSTICS[("NSE:RELIANCE-EQ", "5", 20, today.isoformat())] = {"source": "OLD"}
+        history._SESSION_PREFIX_DIAGNOSTICS[("NSE:RELIANCE-EQ", "5", today.isoformat())] = {"status": "OLD"}
+
+    result = history.reset_history_cache_for_new_process()
+
+    assert result["status"] == "CLEARED"
+    assert result["disk_cache_files_removed"] == 2
+    assert list(cache_dir.iterdir()) == []
+    with database.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM scanner_history_cache").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM scanner_history_candles").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 1
+        assert db.execute(
+            "SELECT value FROM app_state WHERE key='automatic_research_scans_today'"
+        ).fetchone()[0] == "3"
+    with history._CACHE_LOCK:
+        assert history._CACHE == {}
+        assert history._HISTORY_DIAGNOSTICS == {}
+        assert history._SESSION_PREFIX_DIAGNOSTICS == {}
