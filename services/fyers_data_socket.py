@@ -329,6 +329,33 @@ def _initial_1m_history_pass_ready() -> bool:
     return True
 
 
+def _finalize_completed_one_minute_bars(now_epoch: float | None = None) -> int:
+    """Close elapsed socket 1m bars without requiring another tick.
+
+    A bar is promoted only when its interval has ended and its original
+    socket-coverage validation passed. This never creates a bar or repairs
+    an invalid/missing source interval.
+    """
+    now = time.time() if now_epoch is None else float(now_epoch)
+    finalized = 0
+    with _LOCK:
+        for (symbol, minutes), rows in _candles.items():
+            if minutes != 1 or symbol not in _SYMBOLS:
+                continue
+            for row in rows.values():
+                if (
+                    row.get("source") == "FYERS_SOCKET_1M"
+                    and row.get("complete") is not True
+                    and row.get("minute_coverage_valid") is True
+                    and int(row.get("timestamp") or 0) + 60 <= now
+                ):
+                    row["complete"] = True
+                    row["completion_reason"] = "INTERVAL_CLOSED_AND_SOURCE_COVERAGE_VALID"
+                    row["completed_at"] = now
+                    finalized += 1
+    return finalized
+
+
 def _finalize_due_candles():
     """Run one non-overlapping, universe-wide sequential candle cycle."""
     with _CANDLE_PASS_LOCK:
@@ -348,14 +375,21 @@ def _finalize_due_candles_locked():
 
     symbols = list(_SYMBOLS)
     now_epoch = time.time()
+    # The worker wakes on its short timer. Close elapsed 1m source bars here,
+    # even when no later FYERS tick arrives for that symbol/minute.
+    _finalize_completed_one_minute_bars(now_epoch)
     with _LOCK:
         initial_pass = not bool(_CANDLE_BUILD_STATE.get("initial_pass_complete"))
         due_by_symbol = {}
         for symbol in symbols:
             minute_rows = _candles.get((symbol, 1), {})
             completed_stamps = [
-                int(stamp) for stamp in minute_rows
-                if int(stamp) + 60 <= now_epoch
+                int(stamp) for stamp, row in minute_rows.items()
+                if (
+                    int(stamp) + 60 <= now_epoch
+                    and row.get("source") == "FYERS_SOCKET_1M"
+                    and row.get("complete") is True
+                )
             ]
             latest_completed = max(completed_stamps) if completed_stamps else None
             if latest_completed is not None and (
@@ -618,7 +652,7 @@ def _validate_completed_candles(symbols, *, now_epoch):
                 completed = [
                     row for row in rows
                     if int(row.get("timestamp", 0)) + minutes * 60 <= now_epoch
-                    and (minutes == 1 or row.get("complete") is True)
+                    and row.get("complete") is True
                 ]
                 qualities = [
                     classify_candle(
@@ -1146,7 +1180,7 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, buc
         stamp for stamp in expected
         if stamp in present
         and stamp + source_interval <= now
-        and (source_minutes != 5 or present[stamp].get("complete") is True)
+        and present[stamp].get("complete") is True
     ]
     forming = [
         stamp for stamp in expected
@@ -2190,10 +2224,8 @@ def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = Tru
         rows = [
             row for row in rows
             if row["timestamp"] + minutes * 60 <= now
-            and (minutes == 1 or row.get("complete") is True)
+            and row.get("complete") is True
         ]
-        for row in rows:
-            row["complete"] = True
     max_age = {1: 120.0, 5: 360.0, 15: 1200.0}[minutes]
     for row in rows:
         row["quality"] = classify_candle(
