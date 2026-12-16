@@ -15,7 +15,7 @@ def test_candidate_15m_snapshot_uses_per_symbol_observation_time(monkeypatch):
         {"price": 100, "open": 99, "spread_pct": 0.04, "execution_quote_ready": True}, None
     ))
 
-    def bundle(symbol, candles, *, now):
+    def bundle(symbol, candles, *, now, include_volume_diagnostics=True):
         calls["bundle_now"] = now
         return {"synchronized": True, "candles_15m": [{"timestamp": 1}]}
 
