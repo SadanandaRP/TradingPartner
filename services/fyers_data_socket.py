@@ -242,8 +242,12 @@ def _one_minute_session_continuity_diagnostic(
             "reason": row.get("minute_coverage_reason") or row.get("completion_reason") or "ELAPSED_ROW_NOT_MARKED_COMPLETE",
             "minute_coverage_valid": row.get("minute_coverage_valid"),
         }
-        for stamp, row in elapsed_rows
+        for stamp, row in sorted(elapsed_rows, key=lambda item: item[0])
         if stamp in unconfirmed_stamps
+    ]
+    recent_unconfirmed_details = [
+        detail for detail in unconfirmed_details
+        if detail["timestamp"] in recent_expected_set
     ]
     recent_start = recent_expected[0] if recent_expected else None
     recent_end = recent_expected[-1] if recent_expected else None
@@ -279,6 +283,7 @@ def _one_minute_session_continuity_diagnostic(
         "recent_no_trade_timestamps": recent_no_trade[:30],
         "recent_feed_gap_timestamps": recent_feed_gaps[:30],
         "recent_unconfirmed_timestamps": recent_unconfirmed[:30],
+        "recent_unconfirmed_details": recent_unconfirmed_details[:30],
         "recent_forming_timestamps": recent_forming[:30],
         "recent_expected_timestamps": recent_expected,
         "recent_window_status": (
