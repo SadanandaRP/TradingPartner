@@ -3259,6 +3259,11 @@ def test_one_minute_diagnostics_separate_completed_unconfirmed_missing_and_formi
         item["timestamp"] == start + 60 and item["reason"] == "FEED_GAP_DURING_MINUTE"
         for item in result["recent_unconfirmed_details"]
     )
+    assert any(
+        item["timestamp"] == start + 300
+        and item["reason"] == "NO_CALLBACK_EVIDENCE_TO_CONFIRM_NO_TRADE_OR_FEED_GAP"
+        for item in result["recent_unconfirmed_details"]
+    )
     assert start + 180 in result["recent_missing_timestamps"]
     assert start + 240 in result["recent_feed_gap_timestamps"]
 
