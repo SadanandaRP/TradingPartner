@@ -325,7 +325,9 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
                "weekly_loss_pct":Decimal("0")}
     if not daily.get("journal_available",False):reasons.append("DATABASE_UNAVAILABLE")
     if not daily.get("weekly_available",False):reasons.append("WEEKLY_RISK_HISTORY_UNAVAILABLE")
-    elif daily.get("weekly_halted"):reasons.append("WEEKLY_LOSS_LIMIT")
+    elif (daily.get("weekly_halted")
+          or _decimal(daily["weekly_loss_pct"],"weekly_loss_pct")>=WEEKLY_LOSS_LIMIT_PCT):
+        reasons.append("WEEKLY_LOSS_LIMIT")
     day_start_equity=max(Decimal("0"),eq-daily["realized_net_pnl"])
     daily_cap=day_start_equity*DAILY_LOSS_LIMIT_PCT/100
     if daily['losing_trades']>=MAX_DAILY_LOSSES:reasons.append("THREE_LOSSES_DAILY_HALT")
