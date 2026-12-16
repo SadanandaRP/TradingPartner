@@ -247,12 +247,20 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         except Exception as exc:
             record_outcome(request_event_id, "RATE_LIMITED" if any(x in str(exc).lower() for x in ("429", "-360", "rate limit", "too many")) else "ERROR")
             record_fyers_rate_limit({"message": str(exc)})
-            raise MarketDataUnavailable("FYERS historical candle request failed.") from exc
+            raise MarketDataUnavailable(
+                "FYERS_HISTORICAL_REQUEST_FAILED: "
+                f"{type(exc).__name__}: {str(exc)[:180]}"
+            ) from exc
         if not isinstance(response,dict) or response.get("s")!="ok":
             code = response.get("code") if isinstance(response, dict) else None
             record_outcome(request_event_id, "RATE_LIMITED" if code in (-360, -429, 429) else "FAILED")
             record_fyers_rate_limit(response)
-            raise MarketDataUnavailable("FYERS returned no successful historical candle response.")
+            response_message = response.get("message") if isinstance(response, dict) else None
+            response_status = response.get("s") if isinstance(response, dict) else None
+            raise MarketDataUnavailable(
+                "FYERS_HISTORICAL_RESPONSE_FAILED: "
+                f"status={response_status!r} code={code!r} message={str(response_message or response)[:180]}"
+            )
         raw_candles=response.get("candles")
         if not isinstance(raw_candles,list):
             record_outcome(request_event_id, "ERROR")
