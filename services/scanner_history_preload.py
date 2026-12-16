@@ -73,6 +73,8 @@ def _preload_intraday(symbol: str, days: int, end_date):
         remaining_calendar_days = days * 2
         window_end = end_date
         while remaining_calendar_days > 0:
+            if _stop.is_set():
+                raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
             window_days = min(8, (remaining_calendar_days + 1) // 2)
             rows = fetch_history(
                 symbol, "5", window_days, end_date=window_end,
@@ -219,6 +221,22 @@ def _run():
     )
 
 
+def _run_guarded():
+    started = time.monotonic()
+    try:
+        _run()
+    except Exception as exc:
+        detail = "HISTORY_PRELOAD_WORKER_FAILED: " + _error_text(exc)
+        current = snapshot()
+        errors = list(current.get("errors") or [])
+        errors.append(detail)
+        _set(
+            status="FAILED", completed_at=datetime.now(timezone.utc).isoformat(),
+            duration_seconds=round(time.monotonic() - started, 3),
+            errors=errors,
+        )
+
+
 def start_history_preload_worker():
     global _thread
     with _lifecycle_lock:
@@ -226,7 +244,7 @@ def start_history_preload_worker():
             return snapshot()
         _stop.clear()
         _thread = threading.Thread(
-            target=_run, name="TradingPartnerStartupHistoryPreload", daemon=True,
+            target=_run_guarded, name="TradingPartnerStartupHistoryPreload", daemon=True,
         )
         _thread.start()
         return snapshot()
