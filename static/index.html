@@ -144,24 +144,52 @@
  </section>
  
  
- <section class="page-view" id="page-datafeed">
-  <div class="page-guide"><div class="page-guide-mark">04</div><div class="page-guide-copy"><b>How the live candle pipeline works</b><p>FYERS WebSocket ticks build 1-minute candles. Completed 1-minute candles are aggregated into 5-minute candles, then completed 5-minute candles into 15-minute candles. Validation runs only after all three build passes. No synthetic bars are created; a forming interval is not a completed candle.</p><div class="page-guide-points"><span><b>COMPLETED</b> A bar has closed and been published</span><span><b>RECENT / SOURCE-VALID</b> Price freshness and exact observed source chain</span><span><b>FEED-VALID</b> Scanner feed audit passed for that timeframe</div></div></div>
-  <div class="section-top candle-page-heading"><div><div class="section-kicker">LIVE MARKET DATA</div><h2>Candle pipeline</h2><p class="scanner-panel-copy">Observed FYERS ticks only · one builder · 1m → 5m → 15m · validation starts only after all three build passes.</p></div><span class="range-pill" id="datafeed-asof">WAITING FOR UPDATE</span></div>
+ <section class="page-view candles-page" id="page-datafeed">
+  <div class="candles-heading">
+   <div><div class="section-kicker">LIVE MARKET DATA</div><h2>Candles</h2><p>Observed FYERS ticks · sequential 1m → 5m → 15m construction</p></div>
+   <span class="range-pill" id="datafeed-asof">WAITING FOR UPDATE</span>
+  </div>
 
   <div class="metric-grid candle-overview-grid candle-feed-quality-grid">
    <article class="metric-card"><div class="metric-label">DATA FEED QUALITY</div><div class="metric-value metric-value-small" id="datafeed-overall-quality">WAITING</div><small id="datafeed-overall-reason">Current live feed health</small></article>
    <article class="metric-card"><div class="metric-label">SCANNER FEED QUALITY</div><div class="metric-value metric-value-small" id="datafeed-scanner-quality">WAITING</div><small id="datafeed-scanner-quality-reason">Current scanner data validation</small></article>
    <article class="metric-card"><div class="metric-label">SCANNER STARTUP GATE</div><div class="metric-value metric-value-small" id="datafeed-startup-gate">WAITING</div><small id="datafeed-startup-reason">Global scanner readiness</small></article>
    <article class="metric-card"><div class="metric-label">SOCKET TRANSPORT</div><div class="metric-value metric-value-small" id="datafeed-status">WAITING</div><small id="datafeed-socket-detail">Connection and recovery state</small></article>
-   <article class="metric-card"><div class="metric-label">1M · COMPLETED / PRICE-VALID / SOURCE-VALID</div><div class="metric-value metric-value-small" id="datafeed-1m-symbols">—</div><small>Latest observed candle quality · gaps are diagnostic</small></article>
-   <article class="metric-card"><div class="metric-label">5M · COMPLETED / PRICE-VALID / SOURCE-VALID</div><div class="metric-value metric-value-small" id="datafeed-5m-symbols">—</div><small>Five observed 1m sources required</small></article>
-   <article class="metric-card"><div class="metric-label">15M · COMPLETED / PRICE-VALID / SOURCE-VALID</div><div class="metric-value metric-value-small" id="datafeed-15m-symbols">—</div><small>Three completed 5m sources required</small></article>
-   <article class="metric-card"><div class="metric-label">15M NEXT CLOSE · ESTIMATED</div><div class="metric-value metric-value-small" id="datafeed-15m-eta">—</div><small id="datafeed-15m-eta-detail">Scheduled interval close; publication follows the sequential build queue</small></article>
+   <article class="metric-card"><div class="metric-label">1M · COMPLETED / PRICE / SOURCE</div><div class="metric-value metric-value-small" id="datafeed-1m-symbols">—</div><small>Latest observed candle quality</small></article>
+   <article class="metric-card"><div class="metric-label">5M · COMPLETED / PRICE / SOURCE</div><div class="metric-value metric-value-small" id="datafeed-5m-symbols">—</div><small>Five completed 1m sources required</small></article>
+   <article class="metric-card"><div class="metric-label">15M · COMPLETED / PRICE / SOURCE</div><div class="metric-value metric-value-small" id="datafeed-15m-symbols">—</div><small>Three completed 5m sources required</small></article>
+   <article class="metric-card"><div class="metric-label">NEXT 15M CLOSE</div><div class="metric-value metric-value-small" id="datafeed-15m-eta">—</div><small id="datafeed-15m-eta-detail">Estimated interval close</small></article>
   </div>
 
-  <article class="panel">
-   <div class="panel-header"><div><div class="section-kicker">GLOBAL TRANSPORT GATE</div><h3>Four feed-health checks</h3><p class="scanner-panel-copy">Only connection, recovery, quote-stream freshness and message-queue health determine global feed validity. Candle gaps and last-trade activity remain per-symbol diagnostics.</p></div><span class="mini-badge">FOUR CHECKS</span></div>
-   <div class="candle-transport-grid" id="datafeed-global-checks">
+  <article class="panel candle-pipeline-panel candle-main-panel">
+   <div class="panel-header"><div><div class="section-kicker">SEQUENTIAL WORKER</div><h3>Live candle construction</h3></div><span class="mini-badge" id="candle-build-mode">SEQUENTIAL</span></div>
+   <div class="candle-stage-list candle-stage-horizontal">
+    <div class="candle-stage"><div class="candle-stage-top"><b>01 <span>1-minute</span></b><strong id="candle-build-1m">0 / — · 0%</strong></div><div class="scan-progress-track"><div id="candle-build-1m-fill" class="scan-progress-fill"></div></div><small>Observed socket source bars</small></div>
+    <div class="candle-stage"><div class="candle-stage-top"><b>02 <span>5-minute</span></b><strong id="candle-build-5m">0 / — · 0%</strong></div><div class="scan-progress-track"><div id="candle-build-5m-fill" class="scan-progress-fill"></div></div><small>Aggregated from completed 1m bars</small></div>
+    <div class="candle-stage"><div class="candle-stage-top"><b>03 <span>15-minute</span></b><strong id="candle-build-15m">0 / — · 0%</strong></div><div class="scan-progress-track"><div id="candle-build-15m-fill" class="scan-progress-fill"></div></div><small>Aggregated from completed 5m bars</small></div>
+   </div>
+   <div class="candle-live-state candle-live-state-clean">
+    <div><small>WORKER ACTIVITY</small><b id="candle-build-active">Waiting for socket ticks</b></div>
+    <div><small>BUILD-PASS AUDIT</small><b id="candle-build-audit-status">WAITING</b></div>
+    <div><small>VALIDATION</small><b id="candle-validation-status">WAITING FOR COMPLETE 15M PASS</b></div>
+   </div>
+   <div class="candle-worker-summary"><span>Processed symbols are not successful candle counts.</span><b id="candle-build-summary">Waiting for initial pass</b></div>
+  </article>
+
+  <article class="panel candle-quality-panel candle-quality-main">
+   <div class="panel-header"><div><div class="section-kicker">CANDLE COVERAGE</div><h3>Timeframe health</h3></div><span class="mini-badge">PER-SYMBOL AUDIT</span></div>
+   <div class="table-scroll"><table class="wide-table candle-quality-table"><thead><tr><th>TIMEFRAME</th><th>COMPLETED</th><th>PRICE VALID</th><th>SOURCE VALID</th><th>FEED VALID</th><th>GAPS / REASONS</th></tr></thead><tbody id="datafeed-symbols"><tr><td colspan="6" class="empty-cell">Waiting for candle quality snapshot.</td></tr></tbody></table></div>
+   <div class="candle-scanner-note"><b id="datafeed-scanner-status">GAPS ARE INFORMATIONAL</b><span id="datafeed-reason">Each candidate is assessed independently before research and paper-entry eligibility.</span></div>
+  </article>
+
+  <details class="diagnostic-details candle-timing-details">
+   <summary><span>Worker timings</span><small>Measured processing duration · latest completed cycle</small></summary>
+   <div class="candle-timing-grid" id="candle-timing-rows"><div class="candle-timing-card"><b>Waiting for first completed worker cycle</b></div></div>
+  </details>
+
+  <article class="panel candle-global-panel">
+   <div class="panel-header"><div><div class="section-kicker">GLOBAL TRANSPORT</div><h3>Feed-health checks</h3></div><span class="mini-badge">4 CHECKS</span></div>
+   <div class="candle-transport-grid candle-global-checks" id="datafeed-global-checks">
     <div><small>FYERS WEBSOCKET</small><b id="datafeed-global-socket">WAITING</b></div>
     <div><small>RECOVERY STATE</small><b id="datafeed-global-recovery">WAITING</b></div>
     <div><small>QUOTE STREAM</small><b id="datafeed-global-quotes">WAITING</b></div>
@@ -169,39 +197,16 @@
    </div>
   </article>
 
-  <article class="panel candle-pipeline-panel">
-   <div class="panel-header"><div><div class="section-kicker">SINGLE WORKER · STRICT ORDER</div><h3>Build and validation sequence</h3><p class="scanner-panel-copy">All 1m source symbols are inspected first, then all 5m aggregates, then all 15m aggregates. Processed counts are not candle-success counts.</p></div><span class="mini-badge" id="candle-build-mode">SEQUENTIAL</span></div>
-   <div class="candle-stage-list">
-    <div class="candle-stage"><div class="candle-stage-top"><b>01 · Audit 1-minute source</b><span id="candle-build-1m">0 / — · 0%</span></div><div class="scan-progress-track"><div id="candle-build-1m-fill" class="scan-progress-fill"></div></div></div>
-    <div class="candle-stage"><div class="candle-stage-top"><b>02 · Aggregate 5-minute</b><span id="candle-build-5m">0 / — · 0%</span></div><div class="scan-progress-track"><div id="candle-build-5m-fill" class="scan-progress-fill"></div></div></div>
-    <div class="candle-stage"><div class="candle-stage-top"><b>03 · Aggregate 15-minute</b><span id="candle-build-15m">0 / — · 0%</span></div><div class="scan-progress-track"><div id="candle-build-15m-fill" class="scan-progress-fill"></div></div></div>
-   </div>
-   <div class="candle-live-state"><div><small>WORKER ACTIVITY</small><b id="candle-build-active">Waiting for socket ticks</b></div><div><small>SYMBOLS PROCESSED</small><b id="candle-build-summary">Waiting for initial pass</b></div></div>
-   <div class="candle-audit-state"><div><small>BUILD-PASS AUDIT</small><b id="candle-build-audit-status">WAITING</b></div><div><small>VALIDATION COVERAGE</small><b id="candle-validation-status">WAITING FOR COMPLETE 15M PASS</b></div></div>
-   <div class="candle-timing-panel">
-    <div class="panel-header"><div><div class="section-kicker">WORKER PERFORMANCE</div><h3>Build time by stage</h3><p class="scanner-panel-copy">Actual worker processing time. Waiting between candle intervals is shown separately from processing duration.</p></div><span class="mini-badge">MEASURED · READ ONLY</span></div>
-    <div class="candle-timing-grid" id="candle-timing-rows"><div class="candle-timing-card"><b>Waiting for first completed worker cycle</b></div></div>
-   </div>
-   <p class="candle-footnote">No synthetic candles or parallel timeframe builders. Forming buckets are not counted as completed. A dashboard refresh only reads the latest published audit.</p>
-  </article>
-
-  <article class="panel candle-quality-panel">
-   <div class="panel-header"><div><div class="section-kicker">COVERAGE & DATA QUALITY</div><h3>Timeframe health</h3><p class="scanner-panel-copy">This table is per-symbol candle diagnostics only. Missing or stale 1m/5m/15m candles do not change global feed quality; each candidate is assessed independently before scoring and paper-entry eligibility.</p></div><span class="mini-badge">READ ONLY</span></div>
-   <div class="table-scroll"><table class="wide-table candle-quality-table"><thead><tr><th>TIMEFRAME</th><th>COMPLETED</th><th>RECENT PRICE-VALID</th><th>SOURCE-VALID</th><th>FEED-VALID</th><th>ISSUES / REASONS</th></tr></thead><tbody id="datafeed-symbols"><tr><td colspan="6">Waiting for candle quality snapshot.</td></tr></tbody></table></div>
-   <div class="candle-scanner-note"><b id="datafeed-scanner-status">GAPS ARE INFORMATIONAL</b><span id="datafeed-reason">Price/source gaps affect only the relevant symbol. Each candidate is assessed independently for research and paper-entry eligibility.</span></div>
-  </article>
-
   <details class="diagnostic-details candle-advanced">
-   <summary><span>Advanced diagnostics</span><small>Transport lifecycle · symbol callbacks · rejected ticks · exact missing intervals</small></summary>
-   <article class="panel candle-transport-panel"><div class="panel-header"><div><div class="section-kicker">TRANSPORT & RECOVERY</div><h3>Socket lifecycle</h3><p class="scanner-panel-copy">SDK subscription-call return is not a server acknowledgement; incoming callbacks confirm process-level data receipt.</p></div></div><div class="candle-transport-grid" id="datafeed-transport-health"><span>Waiting for socket diagnostics.</span></div></article>
-   <article class="panel"><div class="panel-header"><div><div class="section-kicker">PER-SYMBOL SOCKET TRACE</div><h3>Symbol activity</h3><p class="scanner-panel-copy">A compact view of callback activity, accepted ticks, candle output and missing-minute evidence. Open a symbol for its detailed trace.</p></div></div>
+   <summary><span>Advanced diagnostics</span><small>Socket lifecycle · callbacks · rejected ticks · missing intervals</small></summary>
+   <article class="panel candle-transport-panel"><div class="panel-header"><div><div class="section-kicker">TRANSPORT & RECOVERY</div><h3>Socket lifecycle</h3></div></div><div class="candle-transport-grid" id="datafeed-transport-health"><span>Waiting for socket diagnostics.</span></div></article>
+   <article class="panel"><div class="panel-header"><div><div class="section-kicker">PER-SYMBOL SOCKET TRACE</div><h3>Symbol activity</h3></div></div>
     <div class="socket-summary-grid" id="datafeed-socket-summary"><div>Waiting for socket diagnostics.</div></div>
     <div class="socket-symbol-grid" id="datafeed-symbol-health"><div class="empty-cell">Waiting for per-symbol socket diagnostics.</div></div>
    </article>
   </details>
-  <p class="scanner-panel-copy candle-bottom-note">Paper-only environment · FYERS read-only · live order placement disabled. Missing symbols are skipped individually when scanner-wide readiness is satisfied.</p>
+  <p class="scanner-panel-copy candle-bottom-note">Paper-only · FYERS read-only · live order placement disabled.</p>
  </section>
- 
  <section class="page-view" id="page-positions">
   <div class="page-guide"><div class="page-guide-mark">05</div><div class="page-guide-copy"><b>Understanding paper positions</b><p>Open positions show current simulated exposure. Unrealized net P&amp;L is an estimate based on current market data and estimated costs; it can change before exit. Stop loss and target are active trade levels. Closing here closes the simulated position only—no broker order is sent.</p><div class="page-guide-points"><span><b>OPEN</b> Mark-to-market exposure</span><span><b>CLOSED</b> Finalized trade result with recorded costs</span></div></div></div>
   <div class="section-top"><div><div class="section-kicker">PORTFOLIO MANAGEMENT</div><h2>Positions</h2><p class="section-description">Monitor open paper exposure, estimated exit costs, stop/target levels and finalized trade history.</p></div><span class="range-pill" id="position-count">0 OPEN</span></div>
