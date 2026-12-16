@@ -107,6 +107,193 @@ def _classify_missing_minute(minute_stamp, callback_evidence, disconnect_at=None
     return "UNCONFIRMED"
 
 
+def _one_minute_session_continuity_diagnostic(
+    rows, callback_minute_observations, disconnect_at, now_epoch, *,
+    calendar_available=True, holidays=None,
+):
+    """Build read-only 1m coverage diagnostics for elapsed NSE session minutes.
+
+    This function only classifies already-published rows. It never creates,
+    finalizes, repairs, or mutates candles.
+    """
+    now = float(now_epoch)
+    local_now = datetime.fromtimestamp(now, timezone.utc).astimezone(_IST)
+    session_date = local_now.date()
+    session_open = int(datetime.combine(
+        session_date, datetime.min.time(), tzinfo=_IST,
+    ).replace(hour=9, minute=15).timestamp())
+    session_close = int(datetime.combine(
+        session_date, datetime.min.time(), tzinfo=_IST,
+    ).replace(hour=15, minute=30).timestamp())
+    holiday_dates = holidays if isinstance(holidays, set) else set(holidays or ())
+    is_trading_day = bool(
+        calendar_available
+        and session_date.weekday() < 5
+        and session_date.isoformat() not in holiday_dates
+    )
+
+    if not calendar_available:
+        session_state = "CALENDAR_UNVERIFIED"
+        session_reason = "NSE holiday calendar is unavailable; session coverage is not inferred."
+    elif not is_trading_day:
+        session_state = "NON_TRADING_DAY"
+        session_reason = "The date is a weekend or a configured NSE exchange holiday."
+    else:
+        session_state = "TRADING_DAY"
+        session_reason = None
+
+    valid_rows = []
+    for row in rows or ():
+        if not isinstance(row, dict):
+            continue
+        try:
+            stamp = int(row.get("timestamp"))
+            ticks = row.get("ticks")
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if (
+            stamp < session_open or stamp >= session_close
+            or row.get("source") != "FYERS_SOCKET_1M"
+            or not isinstance(ticks, int) or isinstance(ticks, bool) or ticks <= 0
+        ):
+            continue
+        row_date = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date()
+        if row_date == session_date:
+            valid_rows.append((stamp, row))
+
+    elapsed_rows = [
+        (stamp, row) for stamp, row in valid_rows if stamp + 60 <= now
+    ]
+    observed_stamps = {stamp for stamp, _ in elapsed_rows}
+    completed_stamps = {
+        stamp for stamp, row in elapsed_rows if row.get("complete") is True
+    }
+    unconfirmed_stamps = observed_stamps - completed_stamps
+
+    latest_closed_minute = min(
+        int(now // 60) * 60 - 60,
+        session_close - 60,
+    )
+    expected_stamps = (
+        set(range(session_open, latest_closed_minute + 1, 60))
+        if is_trading_day and latest_closed_minute >= session_open
+        else set()
+    )
+    missing_stamps = expected_stamps - observed_stamps
+    callback_evidence = callback_minute_observations if isinstance(callback_minute_observations, dict) else {}
+
+    def classify_missing(stamps):
+        result = {"NO_TRADE": [], "FEED_GAP": [], "UNCONFIRMED": []}
+        for stamp in sorted(stamps):
+            evidence = callback_evidence.get(stamp) or {}
+            classification = _classify_missing_minute(
+                stamp, evidence, disconnect_at=disconnect_at,
+            )
+            result[classification].append(stamp)
+        return result
+
+    full_classifications = classify_missing(missing_stamps)
+    full_unconfirmed = sorted(
+        unconfirmed_stamps | set(full_classifications["UNCONFIRMED"])
+    )
+    current_minute_start = int(now // 60) * 60
+    forming_stamps = sorted({
+        stamp for stamp, row in valid_rows
+        if (
+            is_trading_day
+            and stamp == current_minute_start
+            and session_open <= stamp < session_close
+            and row.get("complete") is not True
+        )
+    })
+
+    recent_expected = sorted(expected_stamps)[-30:]
+    recent_expected_set = set(recent_expected)
+    recent_missing_set = recent_expected_set - observed_stamps
+    recent_classifications = classify_missing(recent_missing_set)
+    recent_unconfirmed = sorted(
+        (recent_expected_set & unconfirmed_stamps)
+        | set(recent_classifications["UNCONFIRMED"])
+    )
+    recent_completed = sorted(recent_expected_set & completed_stamps)
+    recent_no_trade = recent_classifications["NO_TRADE"]
+    recent_feed_gaps = recent_classifications["FEED_GAP"]
+    recent_forming = [stamp for stamp in forming_stamps]
+
+    if not calendar_available:
+        status = "CALENDAR_UNVERIFIED"
+        coverage_status = "SESSION_CALENDAR_UNVERIFIED"
+    elif not is_trading_day:
+        status = "NON_TRADING_DAY"
+        coverage_status = "NO_SESSION_EXPECTED"
+    elif not expected_stamps:
+        status = "WAITING"
+        coverage_status = "NO_CLOSED_SESSION_MINUTES_YET"
+    elif len(recent_completed) == len(recent_expected) and len(completed_stamps) == len(expected_stamps):
+        status = "VALID"
+        coverage_status = "CONTIGUOUS_COMPLETED"
+    else:
+        status = "DEGRADED"
+        coverage_status = "INCOMPLETE_OR_UNCONFIRMED_INTERVALS"
+
+    unconfirmed_details = [
+        {
+            "timestamp": stamp,
+            "reason": row.get("minute_coverage_reason") or row.get("completion_reason") or "ELAPSED_ROW_NOT_MARKED_COMPLETE",
+            "minute_coverage_valid": row.get("minute_coverage_valid"),
+        }
+        for stamp, row in elapsed_rows
+        if stamp in unconfirmed_stamps
+    ]
+    recent_start = recent_expected[0] if recent_expected else None
+    recent_end = recent_expected[-1] if recent_expected else None
+    return {
+        "status": status,
+        "session_date": session_date.isoformat(),
+        "session_state": session_state,
+        "session_reason": session_reason,
+        "session_open_timestamp": session_open if is_trading_day else None,
+        "session_close_timestamp": session_close if is_trading_day else None,
+        "completed_minutes": len(completed_stamps),
+        "expected_minutes_from_open": len(expected_stamps),
+        "missing_minutes": len(missing_stamps),
+        "no_trade_minutes": len(full_classifications["NO_TRADE"]),
+        "feed_gap_minutes": len(full_classifications["FEED_GAP"]),
+        "unconfirmed_minutes": len(full_unconfirmed),
+        "no_trade_timestamps": full_classifications["NO_TRADE"][:30],
+        "feed_gap_timestamps": full_classifications["FEED_GAP"][:30],
+        "unconfirmed_timestamps": full_unconfirmed[:30],
+        "unconfirmed_details": unconfirmed_details[:30],
+        "recent_window_start": recent_start,
+        "recent_window_end": recent_end,
+        "recent_expected_minutes": len(recent_expected),
+        "recent_observed_minutes": len(recent_expected_set & observed_stamps),
+        "recent_completed_minutes": len(recent_completed),
+        "recent_completed_timestamps": recent_completed,
+        "recent_forming_minutes": len(recent_forming),
+        "recent_missing_minutes": len(recent_no_trade),
+        "recent_no_trade_minutes": len(recent_no_trade),
+        "recent_feed_gap_minutes": len(recent_feed_gaps),
+        "recent_unconfirmed_minutes": len(recent_unconfirmed),
+        "recent_missing_timestamps": recent_no_trade[:30],
+        "recent_no_trade_timestamps": recent_no_trade[:30],
+        "recent_feed_gap_timestamps": recent_feed_gaps[:30],
+        "recent_unconfirmed_timestamps": recent_unconfirmed[:30],
+        "recent_forming_timestamps": recent_forming[:30],
+        "recent_expected_timestamps": recent_expected,
+        "recent_window_status": (
+            "READY" if recent_expected else
+            "OUTSIDE_REGULAR_SESSION" if is_trading_day else session_state
+        ),
+        "coverage_status": coverage_status,
+        "unobserved_intervals_are_not_proof_of_feed_loss": True,
+        "classification_is_diagnostic_only": True,
+        "first_timestamp": min(observed_stamps) if observed_stamps else None,
+        "latest_timestamp": max(observed_stamps) if observed_stamps else None,
+        "source": "COMPLETION_FLAGGED_SOCKET_1M_ROWS_PLUS_RAW_CALLBACK_MINUTE_EVIDENCE",
+    }
+
+
 def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
     now = time.time()
     with _LOCK:
@@ -2822,7 +3009,7 @@ def snapshot():
             completed = [
                 bar for bar in bars
                 if bar["timestamp"] + minutes * 60 <= now
-                and (minutes == 1 or bar.get("complete") is True)
+                and bar.get("complete") is True
             ]
             latest = completed[-1] if completed else None
             in_progress = [bar for bar in bars if bar["timestamp"] + minutes * 60 > now]
@@ -2930,103 +3117,16 @@ def snapshot():
                     "timestamp_source": history_latest.get("timestamp_source") if history_latest else None,
                 },
             }
-        today = datetime.now(_IST).date()
-        session_open = int(datetime.combine(
-            today, datetime.min.time(), tzinfo=_IST
-        ).replace(hour=9, minute=15).timestamp())
-        minute_rows = [
-            row for row in candles.get((symbol, 1), {}).values()
-            if session_open <= int(row.get("timestamp", 0))
-            and int(row.get("timestamp", 0)) + 60 <= now
-            and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(_IST).date() == today
-            and row.get("source") == "FYERS_SOCKET_1M"
-            and isinstance(row.get("ticks"), int)
-            and not isinstance(row.get("ticks"), bool)
-            and row.get("ticks", 0) > 0
-        ]
-        minute_stamps = sorted({int(row["timestamp"]) for row in minute_rows})
-        expected_minutes = (
-            int((minute_stamps[-1] - session_open) // 60) + 1
-            if minute_stamps else 0
+        from services.exchange_calendar import load_nse_holidays
+        nse_calendar = load_nse_holidays()
+        minute_continuity = _one_minute_session_continuity_diagnostic(
+            candles.get((symbol, 1), {}).values(),
+            callback_minute_observations.get(symbol, {}),
+            socket_diagnostics.get("last_disconnect_at"),
+            now,
+            calendar_available=bool(nse_calendar.get("available")),
+            holidays=nse_calendar.get("holidays") or set(),
         )
-        expected_stamps = set(range(session_open, session_open + expected_minutes * 60, 60))
-        latest_closed_minute = int(now // 60) * 60 - 60
-        recent_window_start = max(
-            session_open,
-            latest_closed_minute - 29 * 60 if latest_closed_minute >= session_open else session_open,
-        )
-        recent_expected = set(range(recent_window_start, latest_closed_minute + 1, 60))
-        observed_stamps = set(minute_stamps)
-        missing_stamps = sorted(expected_stamps - observed_stamps)
-        recent_missing = sorted(recent_expected - observed_stamps)
-        callback_minutes = callback_minute_observations.get(symbol, {})
-        disconnect_at = socket_diagnostics.get("last_disconnect_at")
-        gap_classifications = {"NO_TRADE": [], "FEED_GAP": [], "UNCONFIRMED": []}
-        for missing_stamp in missing_stamps:
-            evidence = callback_minutes.get(missing_stamp) or {}
-            classification = _classify_missing_minute(
-                missing_stamp, evidence, disconnect_at=disconnect_at,
-            )
-            gap_classifications[classification].append(missing_stamp)
-        recent_missing_set = set(recent_missing)
-        recent_classifications = {
-            key: [stamp for stamp in values if stamp in recent_missing_set]
-            for key, values in gap_classifications.items()
-        }
-        current_minute_start = int(now // 60) * 60
-        forming_minute_rows = [
-            row for row in candles.get((symbol, 1), {}).values()
-            if int(row.get("timestamp", 0)) == current_minute_start
-            and int(row.get("timestamp", 0)) >= session_open
-            and row.get("source") == "FYERS_SOCKET_1M"
-            and isinstance(row.get("ticks"), int)
-            and not isinstance(row.get("ticks"), bool)
-            and row.get("ticks", 0) > 0
-            and row.get("complete") is not True
-        ]
-        recent_completed = sum(1 for stamp in recent_expected if stamp in observed_stamps)
-        recent_forming = len(forming_minute_rows)
-        minute_continuity = {
-            "status": (
-                "VALID" if minute_stamps and not missing_stamps
-                else "NO_TRADE_ONLY" if missing_stamps
-                and not gap_classifications["FEED_GAP"]
-                and not gap_classifications["UNCONFIRMED"]
-                else "DEGRADED"
-            ),
-            "completed_minutes": len(minute_stamps),
-            "expected_minutes_from_open": expected_minutes,
-            "missing_minutes": len(missing_stamps),
-            "no_trade_minutes": len(gap_classifications["NO_TRADE"]),
-            "feed_gap_minutes": len(gap_classifications["FEED_GAP"]),
-            "unconfirmed_minutes": len(gap_classifications["UNCONFIRMED"]),
-            "no_trade_timestamps": gap_classifications["NO_TRADE"][:30],
-            "feed_gap_timestamps": gap_classifications["FEED_GAP"][:30],
-            "unconfirmed_timestamps": gap_classifications["UNCONFIRMED"][:30],
-            "recent_window_start": recent_window_start if recent_expected else None,
-            "recent_window_end": latest_closed_minute if recent_expected else None,
-            "recent_expected_minutes": len(recent_expected),
-            "recent_completed_minutes": recent_completed,
-            "recent_forming_minutes": recent_forming,
-            "recent_missing_minutes": len(recent_classifications["NO_TRADE"]),
-            "recent_no_trade_minutes": len(recent_classifications["NO_TRADE"]),
-            "recent_feed_gap_minutes": len(recent_classifications["FEED_GAP"]),
-            "recent_unconfirmed_minutes": len(recent_classifications["UNCONFIRMED"]),
-            "recent_missing_timestamps": recent_classifications["NO_TRADE"][:30],
-            "recent_forming_timestamps": [current_minute_start] if recent_forming else [],
-            "coverage_status": (
-                "CONTIGUOUS_OBSERVED" if minute_stamps and not missing_stamps
-                else "NO_TRADE_INTERVALS_PRESENT" if missing_stamps
-                and not gap_classifications["FEED_GAP"]
-                and not gap_classifications["UNCONFIRMED"]
-                else "UNOBSERVED_INTERVALS"
-            ),
-            "unobserved_intervals_are_not_proof_of_feed_loss": True,
-            "classification_is_diagnostic_only": True,
-            "first_timestamp": minute_stamps[0] if minute_stamps else None,
-            "latest_timestamp": minute_stamps[-1] if minute_stamps else None,
-            "source": "OBSERVED_1M_ROWS_PLUS_RAW_CALLBACK_MINUTE_EVIDENCE",
-        }
         symbol_health[symbol] = {
             "local_1m_session_continuity": minute_continuity,
             "candle_trace": trace,
