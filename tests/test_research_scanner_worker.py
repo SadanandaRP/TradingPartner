@@ -685,298 +685,55 @@ def test_data_quality_readiness_does_not_add_session_prefix_as_a_second_gate():
     assert result["live_orders_enabled"] is False
 
 
-def test_session_prefix_bootstrap_advances_one_symbol_and_uses_one_day_history(monkeypatch):
-    from datetime import datetime
-    from types import SimpleNamespace
-    from zoneinfo import ZoneInfo
-    from services import research_scanner_worker as worker
-    import services.market_data as market_data
-    import services.fyers_history as history
-
-    monkeypatch.setattr(market_data, "WATCHLIST", {
-        "AAA": "NSE:AAA-EQ",
-        "BBB": "NSE:BBB-EQ",
-    })
-    monkeypatch.setattr(worker, "_prefix_bootstrap_state", {
-        "session_date": None, "attempts": {},
-    })
-    clock = iter((100.0, 101.0, 112.0))
-    monkeypatch.setattr(worker.time, "monotonic", lambda: next(clock))
-    observed = {"symbols": [], "valid": set()}
-
-    def diagnostics(session_date):
-        return [
-            {"symbol": symbol, "resolution": "5", "status": "VALID"}
-            for symbol in sorted(observed["valid"])
-        ]
-
-    history_fetches = []
-    strategy_fetches = []
-
-    def fetch_history(symbol, resolution, days, **kwargs):
-        history_fetches.append((symbol, resolution, days, kwargs))
-        return [{
-            "timestamp": int(datetime(2026, 12, 10, 9, 15, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp()),
-            "open": "100", "high": "101", "low": "99", "close": "100.5", "volume": "1000",
-        }]
-
-    def fetch_strategy_history(symbol, resolution, days, **kwargs):
-        strategy_fetches.append((symbol, resolution, days, kwargs))
-        assert kwargs["require_session_prefix"] is True
-        assert kwargs["force_history_refresh"] is False
-        assert kwargs["refresh_incomplete_prefix"] is False
-        observed["symbols"].append(symbol)
-        observed["valid"].add(symbol)
-        return []
-
-    import services.fyers_data_socket as socket
-
-    monkeypatch.setattr(history, "session_prefix_diagnostics", diagnostics)
-    monkeypatch.setattr(history, "fetch_history", fetch_history)
-    monkeypatch.setattr(history, "fetch_strategy_history", fetch_strategy_history)
-    monkeypatch.setattr(
-        socket, "record_history_bootstrap",
-        lambda symbol, minutes, rows, **kwargs: len(rows)
-        if kwargs.get("replace_existing") is True else 0,
-    )
-    quality = {"fresh_check_status": "VALID", "live_feed_status": "HEALTHY"}
-    moment = datetime(2026, 12, 10, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
-
-    first = worker._bootstrap_one_session_prefix(quality, now=moment)
-    throttled = worker._bootstrap_one_session_prefix(quality, now=moment)
-    second = worker._bootstrap_one_session_prefix(quality, now=moment)
-
-    assert observed["symbols"] == ["NSE:AAA-EQ", "NSE:BBB-EQ"]
-    assert [row[0] for row in history_fetches] == ["NSE:AAA-EQ", "NSE:BBB-EQ"]
-    assert all(row[1:3] == ("5", 1) and row[3]["use_cache"] is False for row in history_fetches)
-    assert [row[0] for row in strategy_fetches] == ["NSE:AAA-EQ", "NSE:BBB-EQ"]
-    assert first["status"] == "VALID"
-    assert throttled["status"] == "COOLDOWN"
-    assert second["status"] == "VALID"
-    assert second["valid_symbols"] == 2
-    assert first["entry_authorized"] is False
-    assert second["live_orders_enabled"] is False
-
-
-def test_session_prefix_bootstrap_applies_exponential_backoff_after_unusable_history(monkeypatch):
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    from services import research_scanner_worker as worker
-    import services.market_data as market_data
-    import services.fyers_history as history
-    import services.fyers_data_socket as socket
-
-    monkeypatch.setattr(market_data, "WATCHLIST", {"AAA": "NSE:AAA-EQ"})
-    monkeypatch.setattr(worker, "_prefix_bootstrap_state", {
-        "session_date": None, "attempts": {}, "failures": {},
-    })
-    clock = iter((100.0, 112.0, 173.0, 220.0))
-    monkeypatch.setattr(worker.time, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(history, "session_prefix_diagnostics", lambda _day: [])
-    calls = []
-    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: (
-        calls.append(args[0]) or [{"timestamp": 1}]
-    ))
-    monkeypatch.setattr(socket, "record_history_bootstrap", lambda *args, **kwargs: 0)
-    quality = {
-        "fresh_check_status": "VALID",
-        "live_feed_status": "HEALTHY",
-    }
-    moment = datetime(2026, 12, 10, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
-
-    first = worker._bootstrap_one_session_prefix(quality, now=moment)
-    global_cooldown = worker._bootstrap_one_session_prefix(quality, now=moment)
-    symbol_backoff = worker._bootstrap_one_session_prefix(quality, now=moment)
-    retry_due = worker._bootstrap_one_session_prefix(quality, now=moment)
-
-    assert first["status"] == "WAITING_FOR_COMPLETED_HISTORY"
-    assert global_cooldown["status"] == "COOLDOWN"
-    assert symbol_backoff["status"] == "COOLDOWN"
-    assert retry_due["status"] == "WAITING_FOR_COMPLETED_HISTORY"
-    assert calls == ["NSE:AAA-EQ", "NSE:AAA-EQ"]
-    assert worker._prefix_bootstrap_state["failures"]["NSE:AAA-EQ"] == 2
-
-
-def test_session_prefix_bootstrap_waits_until_first_five_minute_bar_is_complete(monkeypatch):
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    from services import research_scanner_worker as worker
-    from services import fyers_history as history
-
-    monkeypatch.setattr(history, "session_prefix_diagnostics", lambda day: [])
-    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: (
-        (_ for _ in ()).throw(AssertionError("history must not be requested before 09:20"))
-    ))
-    quality = {"fresh_check_status": "VALID", "live_feed_status": "HEALTHY"}
-    moment = datetime(2026, 12, 10, 9, 19, 59, tzinfo=ZoneInfo("Asia/Kolkata"))
-
-    result = worker._bootstrap_one_session_prefix(quality, now=moment)
-
-    assert result["status"] == "WAITING_FOR_FIRST_COMPLETED_5M_BAR"
-    assert result["entry_authorized"] is False
-    assert result["live_orders_enabled"] is False
-
-
-def test_session_prefix_bootstrap_does_not_claim_success_when_no_history_bar_is_accepted(monkeypatch):
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    import services.fyers_data_socket as socket
-    from services import research_scanner_worker as worker
-    from services import fyers_history as history
-
-    monkeypatch.setattr(worker, "_prefix_bootstrap_state", {
-        "session_date": None, "attempts": {},
-    })
-    monkeypatch.setattr(worker.time, "monotonic", lambda: 100.0)
-    monkeypatch.setattr(history, "session_prefix_diagnostics", lambda day: [])
-    monkeypatch.setattr(history, "fetch_history", lambda *args, **kwargs: [{"timestamp": 1}])
-    monkeypatch.setattr(socket, "record_history_bootstrap", lambda *args, **kwargs: 0)
-    monkeypatch.setattr(history, "fetch_strategy_history", lambda *args, **kwargs: (
-        (_ for _ in ()).throw(AssertionError("strategy must not run without accepted history"))
-    ))
-    quality = {"fresh_check_status": "VALID", "live_feed_status": "HEALTHY"}
-    moment = datetime(2026, 12, 10, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
-
-    result = worker._bootstrap_one_session_prefix(quality, now=moment)
-
-    assert result["status"] == "WAITING_FOR_COMPLETED_HISTORY"
-    assert result["bootstrap_bars_accepted"] == 0
-    assert result["entry_authorized"] is False
-    assert result["live_orders_enabled"] is False
-
-
-def test_session_prefix_bootstrap_does_not_fetch_without_fresh_live_quality(monkeypatch):
-    from services import research_scanner_worker as worker
-
-    monkeypatch.setattr(worker, "_bootstrap_one_session_prefix", lambda *args, **kwargs: (
-        (_ for _ in ()).throw(AssertionError("not used"))
-    ))
-    result = worker._data_quality_readiness({
-        "status": "HEALTHY",
-        "scanner_feed_status": "VALID",
-        "fresh_check_status": "RUNNING",
-    })
-    assert result["status"] == "WAITING_FOR_DATA_QUALITY"
-    assert result["entry_authorized"] is False
-
-
-
-def test_market_data_readiness_does_not_bootstrap_or_wait_for_session_prefix(monkeypatch):
+def test_market_data_readiness_exposes_history_preload_without_global_blocking(monkeypatch):
     import routers.api as api
-    from services import research_scanner_worker as worker
+    from services import scanner_history_preload
+    from services.research_scanner_worker import _check_market_data_readiness
 
-    quality = {
-        "status": "HEALTHY", "scanner_feed_status": "VALID",
-        "feed_diagnostics": {"strategy_session_prefix": {"status": "INCOMPLETE"}},
+    quality = {"status": "HEALTHY", "scanner_feed_status": "VALID"}
+    preload = {
+        "status": "RUNNING",
+        "instrument_master_status": "WAITING",
+        "index_context_status": "RUNNING",
+        "ready_equities": 12,
+        "expected_equities": 50,
+        "entry_authorized": False,
+        "live_orders_enabled": False,
     }
     monkeypatch.setattr(api, "data_feed_quality", lambda: quality)
-    monkeypatch.setattr(worker, "_bootstrap_one_session_prefix", lambda *args, **kwargs: (
-        (_ for _ in ()).throw(AssertionError("prefix bootstrap is not a scanner-start gate"))
-    ))
-    result = worker._check_market_data_readiness()
+    monkeypatch.setattr(scanner_history_preload, "snapshot", lambda: preload)
+
+    result = _check_market_data_readiness()
+
     assert result["status"] == "READY"
-    assert result["data_feed_quality"]["status"] == "HEALTHY"
+    assert result["history_preload"] == preload
+    assert result["history_preload_is_global_gate"] is False
+    assert result["symbol_history_policy"] == "PER_SYMBOL_READINESS"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
 
-def test_stale_5m_tail_is_refreshed_even_when_session_prefix_is_already_valid(monkeypatch):
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    from services import research_scanner_worker as worker
-    import services.market_data as market_data
-    import services.fyers_history as history
+def test_history_preload_failure_remains_visible_but_does_not_pause_clean_symbols(monkeypatch):
+    import routers.api as api
+    from services import scanner_history_preload
+    from services.research_scanner_worker import _check_market_data_readiness
 
-    monkeypatch.setattr(market_data, "WATCHLIST", {
-        "AAA": "NSE:AAA-EQ",
-        "BBB": "NSE:BBB-EQ",
-    })
-    monkeypatch.setattr(worker, "_prefix_bootstrap_state", {
-        "session_date": None, "attempts": {}, "last_attempt_at": None,
-    })
-    monkeypatch.setattr(worker.time, "monotonic", lambda: 100.0)
-    prefix_rows = [
-        {"symbol": "NSE:AAA-EQ", "resolution": "5", "status": "VALID"},
-        {"symbol": "NSE:BBB-EQ", "resolution": "5", "status": "VALID"},
-    ]
-    monkeypatch.setattr(history, "session_prefix_diagnostics", lambda _day: prefix_rows)
-    calls = []
-
-    def fetch(symbol, resolution, days, **kwargs):
-        calls.append((symbol, resolution, days, kwargs))
-        return []
-
-    monkeypatch.setattr(history, "fetch_history", fetch)
-    monkeypatch.setattr(
-        history, "fetch_strategy_history",
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            AssertionError("A valid opening prefix must not trigger prefix repair.")
-        ),
-    )
-    quality = {
-        "fresh_check_status": "VALID",
-        "live_feed_status": "HEALTHY",
-        "scanner_missing_5m_symbols": ["NSE:AAA-EQ"],
+    quality = {"status": "HEALTHY", "scanner_feed_status": "VALID"}
+    preload = {
+        "status": "DEGRADED",
+        "failed_equities": 3,
+        "errors": ["NSE:AAA-EQ daily: history unavailable"],
+        "entry_authorized": False,
+        "live_orders_enabled": False,
     }
-    moment = datetime(2026, 12, 10, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    monkeypatch.setattr(api, "data_feed_quality", lambda: quality)
+    monkeypatch.setattr(scanner_history_preload, "snapshot", lambda: preload)
 
-    result = worker._bootstrap_one_session_prefix(quality, now=moment)
+    result = _check_market_data_readiness()
 
-    assert result["status"] == "WAITING_FOR_COMPLETED_HISTORY"
-    assert result["refresh_kind"] == "FRESH_5M_TAIL"
-    assert result["bootstrap_bars_accepted"] == 0
-    assert result["symbol"] == "NSE:AAA-EQ"
-    assert len(calls) == 1
-    assert calls[0][1:3] == ("5", 1)
-    assert calls[0][3]["use_cache"] is False
-    assert calls[0][3]["end_date"] == moment.date()
+    assert result["status"] == "READY"
+    assert result["history_preload"]["failed_equities"] == 3
+    assert result["history_preload"]["errors"] == preload["errors"]
+    assert result["history_preload_is_global_gate"] is False
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
-
-
-
-def test_prefix_bootstrap_retry_backoff_starts_at_60_seconds_and_caps_at_15_minutes():
-    from services.research_scanner_worker import _prefix_bootstrap_retry_delay
-    assert _prefix_bootstrap_retry_delay(0) == 60.0
-    assert [_prefix_bootstrap_retry_delay(n) for n in range(1,5)] == [120.0,240.0,480.0,900.0]
-    assert _prefix_bootstrap_retry_delay(8) == 900.0
-
-
-def test_scanner_readiness_waits_for_startup_instrument_master_preload(monkeypatch):
-    from routers import api
-    from services import scanner_history_preload
-    from services.research_scanner_worker import _check_market_data_readiness
-
-    monkeypatch.setattr(api, "data_feed_quality", lambda: {
-        "status": "HEALTHY", "scanner_feed_status": "VALID",
-    })
-    monkeypatch.setattr(scanner_history_preload, "snapshot", lambda: {
-        "status": "RUNNING", "instrument_master_status": "WAITING",
-        "instrument_master_error": None, "index_context_status": "WAITING",
-    })
-
-    result = _check_market_data_readiness()
-
-    assert result["status"] == "WAITING_FOR_HISTORY_PRELOAD"
-    assert "instrument master" in result["reason"].lower()
-    assert result["entry_authorized"] is False
-
-
-def test_scanner_readiness_waits_for_index_context_preload(monkeypatch):
-    from routers import api
-    from services import scanner_history_preload
-    from services.research_scanner_worker import _check_market_data_readiness
-
-    monkeypatch.setattr(api, "data_feed_quality", lambda: {
-        "status": "HEALTHY", "scanner_feed_status": "VALID",
-    })
-    monkeypatch.setattr(scanner_history_preload, "snapshot", lambda: {
-        "status": "RUNNING", "instrument_master_status": "READY",
-        "index_context_status": "RUNNING",
-    })
-
-    result = _check_market_data_readiness()
-
-    assert result["status"] == "WAITING_FOR_HISTORY_PRELOAD"
-    assert "nifty" in result["reason"].lower() and "vix" in result["reason"].lower()
-    assert result["entry_authorized"] is False
