@@ -237,7 +237,7 @@ def _candle_quality_coverage(symbol_rows, expected_symbols, scanner_audit=None):
  thresholds = {"1m": 120.0, "5m": 360.0, "15m": 1200.0}
  result = {}
  for timeframe, max_age in thresholds.items():
-  available, recent, continuous, volume_verified = [], [], [], []
+  available, recent, continuous = [], [], []
   missing_reasons = {}
   audit = scanner_audit if isinstance(scanner_audit, dict) else {}
   if timeframe == "1m":
@@ -256,9 +256,6 @@ def _candle_quality_coverage(symbol_rows, expected_symbols, scanner_audit=None):
     available.append(symbol)
    quality = frame.get("latest_quality") or {}
    age = frame.get("latest_completed_age_seconds")
-   if not symbol.endswith("-INDEX") and frame.get("latest_volume_baseline_valid") is True:
-    if int(frame.get("completed_candles") or 0) > 0:
-     volume_verified.append(symbol)
    observed_complete = (
     quality.get("price_quality") == "VALID"
     and quality.get("coverage_status") == "COMPLETE"
@@ -300,9 +297,6 @@ def _candle_quality_coverage(symbol_rows, expected_symbols, scanner_audit=None):
    "symbols_with_any_completed_candle": len(available),
    "symbols_with_recent_valid_candle": len(recent),
    "symbols_with_continuous_source": len(continuous),
-   "symbols_with_volume_verified_candle": len(volume_verified),
-   "symbols_with_volume_verified_candle_list": volume_verified,
-   "volume_verification_required_symbols": sum(1 for symbol in expected_symbols if not symbol.endswith("-INDEX")),
    "symbols_with_feed_valid_candle": len(feed_valid_symbols),
    "feed_valid_required_symbols": feed_required_count,
    "symbols_missing_feed_valid_candle": [
@@ -514,11 +508,9 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
      "latest_observed_age_seconds": (frames.get(interval) or {}).get("latest_observed_age_seconds"),
      "latest_completed_timestamp": (frames.get(interval) or {}).get("latest_completed_timestamp"),
      "latest_completed_age_seconds": (frames.get(interval) or {}).get("latest_completed_age_seconds"),
-     "volume_baseline_valid": bool((frames.get(interval) or {}).get("latest_volume_baseline_valid")),
      "all_constituents_socket_observed": bool((frames.get(interval) or {}).get("all_constituents_socket_observed")),
      "socket_observed_constituent_count": (frames.get(interval) or {}).get("socket_observed_constituent_count"),
      "history_constituent_count": (frames.get(interval) or {}).get("history_constituent_count"),
-     "volume_source": (frames.get(interval) or {}).get("latest_volume_source"),
      "timestamp_source": (frames.get(interval) or {}).get("latest_timestamp_source"),
      "history_bootstrap": dict((frames.get(interval) or {}).get("history_bootstrap") or {}),
      "history_derived_from_5m": dict((frames.get(interval) or {}).get("history_derived_from_5m") or {}),
@@ -603,10 +595,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
       "rejected_ticks":int(((symbols.get(symbol) or {}).get("candle_trace") or {}).get("rejected_ticks") or 0),
       "candle_pipeline":(symbols.get(symbol) or {}).get("candle_pipeline") or {},
       "local_1m_session_continuity":(symbols.get(symbol) or {}).get("local_1m_session_continuity") or {},
-      "volume_baseline_1m":((symbols.get(symbol) or {}).get("candles") or {}).get("1m",{}).get("latest_volume_observation_diagnostic") or {},
-      "volume_baseline_reason_1m":(((symbols.get(symbol) or {}).get("candles") or {}).get("1m",{}).get("latest_volume_observation_diagnostic") or {}).get("volume_baseline_reason"),
-      "volume_baseline_5m":((symbols.get(symbol) or {}).get("candles") or {}).get("5m",{}).get("latest_volume_baseline_reason"),
-      "volume_baseline_5m_constituents":((symbols.get(symbol) or {}).get("candles") or {}).get("5m",{}).get("latest_completed_constituents") or []}
+      }
      for symbol in scanner_symbols
     ],
    },
@@ -628,8 +617,6 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
     "missing_5m_reasons": scanner_audit.get("symbols_missing_5m_reasons") or {},
     "missing_15m_reasons": scanner_audit.get("symbols_missing_15m_reasons") or {},
     "per_symbol_candle_diagnostics": scanner_audit.get("per_symbol_candle_diagnostics") or [],
-    "symbols_price_valid_volume_unverified_5m": scanner_audit.get("symbols_price_valid_volume_unverified_5m") or [],
-    "symbols_price_valid_volume_unverified_15m": scanner_audit.get("symbols_price_valid_volume_unverified_15m") or [],
     "symbols_with_local_5m_candle_records": scanner_audit.get("symbols_with_local_5m_candle_records") or [],
     "symbols_with_valid_local_5m": scanner_audit.get("symbols_with_valid_local_5m") or [],
     "missing_15m_symbols": scanner_audit.get("symbols_missing_15m") or [],
