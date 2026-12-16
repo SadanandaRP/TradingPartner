@@ -24,6 +24,12 @@ initialize_database()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """Start workers only after clearing previous-process market history."""
+    from services.fyers_history import reset_history_cache_for_new_process
+
+    # Fatal on failure: never let a new process consume stale market history.
+    reset_history_cache_for_new_process()
+
     from services.paper_guardian_worker import start_guardian_worker
     from services.fyers_data_socket import start_fyers_data_socket
     from services.research_scanner_worker import start_research_scanner
