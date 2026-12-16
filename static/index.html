@@ -115,35 +115,14 @@
    <article class="scanner-stat scanner-stat-guard"><span>PAPER EXECUTION</span><b id="scanner-paper-execution">AUTOMATIC</b><small id="scanner-paper-execution-detail">No manual approval · risk gates enforced</small></article>
   </div></div>
   <div class="scanner-diagnostic" id="scanner-diagnostic" role="status">Waiting for scan.</div>
-  <details class="diagnostic-details scanner-deep-diagnostics">
-   <summary><span>Scanner diagnostics</span><small>Readiness · data coverage · skip reasons · validation · execution audit</small></summary>
-   <article class="panel">
-    <div class="panel-header"><div><div class="section-kicker">STARTUP READINESS</div><h3>Live feed gate</h3><p class="scanner-panel-copy">Shows why the scanner is waiting or which live symbols qualify to start. This is not paper-entry authorization.</p></div><span class="mini-badge" id="scanner-readiness-status">WAITING</span></div>
-    <div class="regime-diagnostic-grid" id="scanner-readiness-grid"><div class="empty-cell">Waiting for feed readiness diagnostics.</div></div>
-    <div class="regime-diagnostic-foot" id="scanner-readiness-reason">No readiness reason reported.</div>
-    <div class="panel-header"><div><div class="section-kicker">SCAN COVERAGE</div><h3>Universe and validation</h3></div><span class="mini-badge" id="scanner-validation-status">NOT RUN</span></div>
-    <div class="regime-diagnostic-grid" id="scanner-coverage-grid"><div class="empty-cell">Waiting for a completed scan.</div></div>
-    <div class="regime-diagnostic-foot" id="scanner-audit-summary">Audit details will appear after the first scan.</div>
-    <div class="panel-header"><div><div class="section-kicker">PER-SYMBOL OUTCOMES</div><h3>Skip and rejection reasons</h3><p class="scanner-panel-copy">Symbols skipped for missing or invalid inputs are separated from strategy-quality rejections.</p></div></div>
-    <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL / OUTCOME</th><th>COUNT</th><th>STAGE DIAGNOSTICS / REASON</th></tr></thead><tbody id="scanner-reason-table"><tr><td colspan="3" class="empty-cell">No symbol outcomes yet.</td></tr></tbody></table></div>
-    <div class="panel-header"><div><div class="section-kicker">CYCLE INTEGRITY</div><h3>Timing and paper-entry reconciliation</h3></div></div>
-    <div class="regime-diagnostic-grid" id="scanner-cycle-grid"><div class="empty-cell">Waiting for cycle diagnostics.</div></div>
-    <div class="panel-header"><div><div class="section-kicker">PER-SYMBOL PERFORMANCE</div><h3>Scanner stage timings</h3><p class="scanner-panel-copy">Daily history, prefilter, intraday history, candidate evaluation, selected-watchlist volume verification and independent validation duration.</p></div></div>
-    <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>DAILY</th><th>PREFILTER</th><th>INTRADAY</th><th>EVALUATION</th><th>VOLUME</th><th>VALIDATION</th><th>TOTAL</th></tr></thead><tbody id="scanner-timing-table"><tr><td colspan="8" class="empty-cell">Per-symbol timings appear after a completed scan.</td></tr></tbody></table></div>
-   </article>
-  </details>
-  
-  
-  
-  
-  <article class="panel scanner-results-panel">
-   <div class="panel-header scanner-results-header"><div><div class="section-kicker">SCAN OUTPUT</div><h3>Research decisions</h3></div><span class="mini-badge" id="scan-result-badge">Awaiting scan</span></div>
-   <div class="table-scroll"><table class="wide-table scanner-table"><thead><tr><th>INSTRUMENT</th><th>DIRECTION</th><th>DECISION</th><th>QUALITY SCORE</th><th>RESEARCH RATIONALE</th></tr></thead><tbody id="scan-table"><tr><td colspan="5" class="empty-cell">No scan results.</td></tr></tbody></table></div>
-   <div class="scanner-table-foot"><span>Research only</span><span>Risk checks apply</span></div>
+  <article class="panel scanner-master-diagnostics">
+   <div class="panel-header"><div><div class="section-kicker">COMPLETE SCAN TRACE</div><h3>All-symbol decision ledger</h3><p class="scanner-panel-copy">One row per configured symbol. Sorted by paper entry, entry eligibility and the deepest completed setup stage. All recorded source, strategy, trigger, risk, execution and timing evidence is shown together.</p></div><span class="mini-badge" id="scanner-master-count">WAITING</span></div>
+   <div class="table-scroll scanner-master-scroll"><table class="wide-table scanner-master-table"><thead><tr>
+    <th>PRIORITY / SYMBOL</th><th>PIPELINE / REJECTION</th><th>MARKET DATA / CANDLES</th><th>ALL SETUP WINDOWS</th><th>TRIGGER CHECKS / OHLC</th><th>INDICATORS / SCORES</th><th>RISK / LEVELS</th><th>EXECUTION / VALIDATION</th><th>TIMINGS / AUDIT</th>
+   </tr></thead><tbody id="scanner-master-table"><tr><td colspan="9" class="empty-cell">Waiting for the first completed scan.</td></tr></tbody></table></div>
+   <div class="scanner-table-foot"><span>Research and paper decisions only</span><span>Live broker orders disabled</span></div>
   </article>
  </section>
- 
- 
  <section class="page-view candles-page institution-candles" id="page-datafeed">
  <div class="candles-command-header">
   <div class="candles-title-block">
