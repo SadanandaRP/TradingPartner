@@ -77,6 +77,12 @@ def test_socket_transport_indicators_use_authoritative_websocket_lifecycle_state
     assert "const fyersConnected=f.connected===true" not in js
 
 
+def test_inactive_candles_page_stays_hidden_until_selected():
+    css = (STATIC / "styles.css").read_text(encoding="utf-8")
+    assert ".page-view.candles-page{display:none;" in css
+    assert ".page-view.candles-page.active{display:flex}" in css
+
+
 def test_candle_dashboard_shows_fyers_feed_start_timestamp():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
