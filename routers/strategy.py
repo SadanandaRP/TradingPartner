@@ -568,13 +568,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     def _daily_history_result(symbol):
         with _measure_symbol_stage(symbol_scan_timings, symbol, "daily_history_fetch"):
             try:
-                preload_row = preloaded_symbols.get(symbol) or {}
-                if preload_started and preload_row.get("daily_status") != "READY":
-                    detail = preload_row.get("daily_error") or (
-                        "STARTUP_DAILY_HISTORY_NOT_READY: "
-                        + str(preload_row.get("daily_status") or "WAITING")
-                    )
-                    raise MarketDataUnavailable(str(detail))
+                # The cache/database is the source of truth for this symbol.
+                # Preload worker status is diagnostic only: WAITING for one
+                # symbol must not reject it before checking whether valid cached
+                # daily candles are already available. require_cached=True keeps
+                # this scanner path strictly REST-free.
                 return fetch_history(symbol,"D",35,require_cached=True),None
             except Exception as exc:
                 return None,exc
