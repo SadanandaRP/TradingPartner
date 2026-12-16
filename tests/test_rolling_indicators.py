@@ -76,3 +76,63 @@ def test_live_only_snapshot_stays_warming_until_history_is_seeded(monkeypatch):
     assert result["history_seed_status"] == "WAITING"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
+
+
+
+def test_publish_returns_false_while_worker_is_stopped():
+    rolling._STOP.set()
+    try:
+        assert rolling.publish_completed_candles("NSE:TEST-EQ", [], [], 1) is False
+    finally:
+        rolling._STOP.clear()
+
+
+def test_publish_drops_oldest_payload_when_queue_is_full():
+    while True:
+        try:
+            rolling._QUEUE.get_nowait()
+            rolling._QUEUE.task_done()
+        except Exception:
+            break
+    for index in range(rolling._QUEUE.maxsize):
+        rolling._QUEUE.put_nowait({
+            "symbol": f"NSE:OLD-{index}", "five": (), "fifteen": (),
+            "generation": index, "feed_generation": 1,
+        })
+    before = rolling.snapshot()["dropped"]
+    assert rolling.publish_completed_candles("NSE:NEW-EQ", [], [], 999, 1) is True
+    assert rolling.snapshot()["dropped"] == before + 1
+    queued = []
+    while True:
+        try:
+            queued.append(rolling._QUEUE.get_nowait())
+            rolling._QUEUE.task_done()
+        except Exception:
+            break
+    assert any(item["symbol"] == "NSE:NEW-EQ" for item in queued)
+    assert not any(item["symbol"] == "NSE:OLD-0" for item in queued)
+
+
+def test_feed_generation_change_rebuilds_rolling_state(monkeypatch):
+    historical_five = _candles(40, 300)
+    historical_fifteen = _candles(30, 900)
+    live_five = _candles(2, 300, offset=40)
+    live_fifteen = _candles(2, 900, offset=30)
+    monkeypatch.setattr(
+        rolling, "_history_seed",
+        lambda symbol: ((historical_five, historical_fifteen), None),
+    )
+    symbol = "NSE:GENERATION-EQ"
+    rolling._ROLLING_STATES.pop(symbol, None)
+    first = rolling._calculate({
+        "symbol": symbol, "five": live_five, "fifteen": live_fifteen,
+        "generation": 1, "feed_generation": 10,
+    })
+    old_state = rolling._ROLLING_STATES[symbol]
+    second = rolling._calculate({
+        "symbol": symbol, "five": live_five, "fifteen": live_fifteen,
+        "generation": 2, "feed_generation": 11,
+    })
+    assert rolling._ROLLING_STATES[symbol] is not old_state
+    assert second["feed_generation"] == 11
+    assert second["ema20"] == first["ema20"]

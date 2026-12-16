@@ -206,6 +206,7 @@ def healthz():
         "paper_only": True,
         "live_orders_enabled": False,
         "worker_health": worker_health,
+        "rolling_indicators": rolling_indicators,
         "workers": {
             "paper_guardian": guardian,
             "research_scanner": {
@@ -226,7 +227,6 @@ def healthz():
                 "recovery_required": bool(socket.get("recovery_required")),
                 "live_orders_enabled": False,
             },
-            "rolling_indicators": rolling_indicators,
             "premarket_intelligence": {
                 "status": premarket.get("status"),
                 "worker_alive": bool(premarket.get("worker_alive")),
