@@ -1120,3 +1120,7 @@ td{color:#b8c4ce}
 .institution-candles .candles-global-checks b,
 .institution-candles #datafeed-transport-health b{color:#c2ccd7}
 .institution-candles .socket-summary-card b{color:#c5cfda}
+
+
+/* Candle page title: softer contrast for reduced eye strain. */
+.institution-candles .candles-title-block h2{color:#aebbc9}
