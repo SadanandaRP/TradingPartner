@@ -41,7 +41,9 @@ def test_fresh_socket_ltp_counts_for_breadth_without_bid_ask(monkeypatch):
     monkeypatch.setattr(market_data, "fetch_live_quotes", forbidden_rest)
     monkeypatch.setattr(market_data, "fetch_live_depth", forbidden_rest)
 
-    rows = market_data.fetch_live_quotes_with_depth(\n        [symbol], include_depth=False, allow_rest_fallback=False,\n    )
+    rows = market_data.fetch_live_quotes_with_depth(
+        [symbol], include_depth=False, allow_rest_fallback=False,
+    )
 
     assert len(rows) == 1
     assert rows[0]["ltp"] == 1322.7
