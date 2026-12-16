@@ -227,26 +227,32 @@ def persist_history_cache(symbol, resolution, days, end_date, candles):
         for row in candles
     ]
     from core.database import connect
-    with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        try:
-            db.execute(
-                "INSERT INTO scanner_history_cache(symbol,resolution,days,end_date,candles_json,saved_at_epoch) "
-                "VALUES(?,?,?,?,?,?) ON CONFLICT(symbol,resolution,days,end_date) DO UPDATE SET "
-                "candles_json=excluded.candles_json,saved_at_epoch=excluded.saved_at_epoch",
-                (*key, payload, now_epoch),
-            )
-            db.executemany(
-                "INSERT INTO scanner_history_candles(symbol,resolution,timestamp,open,high,low,close,volume,saved_at_epoch) "
-                "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(symbol,resolution,timestamp) DO UPDATE SET "
-                "open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,"
-                "volume=excluded.volume,saved_at_epoch=excluded.saved_at_epoch",
-                candle_rows,
-            )
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
+    try:
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute(
+                    "INSERT INTO scanner_history_cache(symbol,resolution,days,end_date,candles_json,saved_at_epoch) "
+                    "VALUES(?,?,?,?,?,?) ON CONFLICT(symbol,resolution,days,end_date) DO UPDATE SET "
+                    "candles_json=excluded.candles_json,saved_at_epoch=excluded.saved_at_epoch",
+                    (*key, payload, now_epoch),
+                )
+                db.executemany(
+                    "INSERT INTO scanner_history_candles(symbol,resolution,timestamp,open,high,low,close,volume,saved_at_epoch) "
+                    "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(symbol,resolution,timestamp) DO UPDATE SET "
+                    "open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,"
+                    "volume=excluded.volume,saved_at_epoch=excluded.saved_at_epoch",
+                    candle_rows,
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+    except Exception as exc:
+        raise MarketDataUnavailable(
+            "HISTORY_CACHE_DATABASE_WRITE_FAILED: "
+            f"{type(exc).__name__}: {str(exc)[:180]}"
+        ) from exc
 
 
 def prune_history_cache(keep_from_date, *, candles_keep_from_date=None):
