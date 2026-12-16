@@ -1044,7 +1044,7 @@ function renderDataFeedQuality(payload){
    const auditReason=(audit.reasons||[]).join(', ');
    const bucket=diag.latest_closed_bucket||{};
    // An active bucket is incomplete until its close; ignore stale audit reasons.
-   const isBuilding=diag.status==='WAITING' && !bucket.status;
+   const isBuilding=diag.status==='WAITING';
    const buildState=isBuilding
     ? 'BUILDING · '+(diag.reason||'WAITING_FOR_BUCKET_CLOSE')
     : bucket.status
