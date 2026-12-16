@@ -1376,20 +1376,20 @@ def _rebuild_derived_candles_unlocked(symbol: str) -> None:
 def _rebuild_derived_candles(symbol: str) -> None:
     """Build one symbol's derived frames under the single worker's global lock."""
     with _CANDLE_PASS_LOCK:
-      with _CANDLE_BUILD_LOCK:
-        with _LOCK:
-            _CANDLE_BUILD_STATE.update(
-                active_symbol=symbol, stage="BUILDING_5M",
-                started_at=time.time(),
-            )
-        try:
-            _rebuild_derived_candles_unlocked(symbol)
-        finally:
+        with _CANDLE_BUILD_LOCK:
             with _LOCK:
                 _CANDLE_BUILD_STATE.update(
-                    active_symbol=None, last_symbol=symbol,
-                    stage="IDLE", completed_at=time.time(),
+                    active_symbol=symbol, stage="BUILDING_5M",
+                    started_at=time.time(),
                 )
+            try:
+                _rebuild_derived_candles_unlocked(symbol)
+            finally:
+                with _LOCK:
+                    _CANDLE_BUILD_STATE.update(
+                        active_symbol=None, last_symbol=symbol,
+                        stage="IDLE", completed_at=time.time(),
+                    )
 
 
 def _update_candles(*args, **kwargs):
