@@ -29,7 +29,7 @@ def test_authority_blocks_stale_or_degraded_data(isolated_db):
     q=valid_quote();q["last_trade_age_seconds"]=30
     result=authorize_paper_entry(quote=q)
     assert result["authorized"] is False
-    assert "valid_fyers_quote" in result["failed_gates"]
+    assert "data_quality" in result["failed_gates"]
 
 def test_authority_blocks_kill_switch_and_health_failure(isolated_db):
     from core.database import connect
