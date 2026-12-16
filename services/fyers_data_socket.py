@@ -2985,6 +2985,8 @@ def snapshot():
         queue_diagnostics = dict(_queue_diagnostics)
         queue_shard_diagnostics = {key: dict(value) for key, value in _queue_shard_diagnostics.items()}
         depth_queue_diagnostics = dict(_DEPTH_QUEUE_DIAGNOSTICS)
+    from services.exchange_calendar import load_nse_holidays
+    nse_calendar = load_nse_holidays()
     symbol_health = {}
     for symbol in _SYMBOLS:
         quote = quotes.get(symbol)
@@ -3117,8 +3119,6 @@ def snapshot():
                     "timestamp_source": history_latest.get("timestamp_source") if history_latest else None,
                 },
             }
-        from services.exchange_calendar import load_nse_holidays
-        nse_calendar = load_nse_holidays()
         minute_continuity = _one_minute_session_continuity_diagnostic(
             candles.get((symbol, 1), {}).values(),
             callback_minute_observations.get(symbol, {}),
