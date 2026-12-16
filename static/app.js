@@ -556,12 +556,14 @@ function renderScannerDeepDiagnostics(s){
  const readiness=s?.data_readiness||{},coverage=s?.scan_coverage||s?.last_scan_coverage||{};
  const validation=s?.scan_validation||s?.last_scan_validation||{},preload=s?.history_preload||readiness.history_preload||{};
  const diagnostics=s?.symbol_diagnostics||s?.last_scan_diagnostics||{};
+ const openedSymbols=new Set(s?.last_paper_opened_symbols||[]),rejectedSymbols=new Set(s?.last_paper_rejected_symbols||[]);
  const rows=Object.values(diagnostics).filter(x=>x&&typeof x==="object");
  const safe=value=>value===undefined||value===null?"—":typeof value==="string"?value:JSON.stringify(value,null,2);
  const outcome=d=>d?.outcome||{};
  const priority=d=>{
-  const o=outcome(d),st=String(o.status||"").toUpperCase(),opened=Boolean(o.paper_entry_opened||o.entry_opened||o.execution_status==="OPENED");
+  const o=outcome(d),st=String(o.status||"").toUpperCase(),opened=openedSymbols.has(d.symbol)||Boolean(o.paper_entry_opened||o.entry_opened||o.execution_status==="OPENED");
   if(opened)return 0;
+  if(rejectedSymbols.has(d.symbol))return 2;
   if(st==="SIGNAL"&&!(o.execution_blockers||[]).length)return 1;
   if(st==="SIGNAL")return 2;
   const x=o.setup_diagnostics||{},w=Array.isArray(x.window_records)?x.window_records:[];
@@ -595,7 +597,7 @@ function renderScannerDeepDiagnostics(s){
    cell("SETUP COUNTS",Object.fromEntries(Object.entries(setup).filter(([k,v])=>!["window_records","latest_5m_candle","previous_5m_candle"].includes(k)&&typeof v!=="object")))].join("\n");
   const risk=[cell("RISK CHECKS",o.risk_checks),cell("ENTRY / STOP / TARGET",{entry:o.entry_reference,stop:o.stop_loss,target:o.target_price}),
    cell("WINDOW RISK INPUTS / RESULTS",windows.flatMap(w=>(w.attempts||[]).map(a=>({side:a.side,inputs:a.risk_inputs,result:a.risk_result,rejection:a.rejection_reason}))))].join("\n");
-  const execution=[cell("OUTCOME",o),cell("ENTRY BLOCKERS",o.entry_blockers),cell("VALIDATION FAILURES",d.validation_failures),
+  const execution=[cell("OUTCOME",o),cell("PAPER EXECUTION",{opened:openedSymbols.has(d.symbol),rejected:rejectedSymbols.has(d.symbol)}),cell("ENTRY BLOCKERS",o.entry_blockers),cell("VALIDATION FAILURES",d.validation_failures),
    cell("VALIDATION",stages.final_outcome?.validation)].join("\n");
   const timing=[cell("STAGE TIMINGS",d.timings_seconds),cell("CYCLE",s?.last_scan_cycle_id),
    cell("SCAN SOURCE / UPDATED",{source:s?.last_scan_diagnostic_source,updated:s?.last_scan_diagnostic_received_at}),
