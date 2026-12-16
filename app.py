@@ -18,6 +18,7 @@ from routers.premarket import router as premarket_router
 BASE = Path(__file__).resolve().parent
 STATIC_DIR = BASE / "static"
 DASHBOARD_FILE = STATIC_DIR / "index.html"
+_RUNTIME_PROCESS_LOCK = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -26,7 +27,9 @@ async def lifespan(app: FastAPI):
     from core.process_lock import acquire_process_lock
     from services.fyers_history import reset_history_cache_for_new_process
 
+    global _RUNTIME_PROCESS_LOCK
     process_lock = acquire_process_lock(settings.database_path)
+    _RUNTIME_PROCESS_LOCK = process_lock
     workers_may_have_started = False
     try:
         # No database connection or background worker may race this reset.
@@ -50,11 +53,14 @@ async def lifespan(app: FastAPI):
         start_scheduler()
         yield
     finally:
-        try:
-            if workers_may_have_started:
-                await _stop_background_services()
-        finally:
+        still_running = []
+        if workers_may_have_started:
+            still_running = await _stop_background_services()
+        # If a worker did not stop, retain the OS lock until this process exits.
+        # A second process must never reset the DB while an old daemon worker writes.
+        if not still_running:
             process_lock.release()
+            _RUNTIME_PROCESS_LOCK = None
 
 
 async def _stop_background_services():
@@ -94,10 +100,11 @@ async def _stop_background_services():
         thread.join(timeout=max(0.0, deadline - time.monotonic()))
     still_running = [thread.name for thread in threads if thread.is_alive()]
     if still_running:
-        logger.warning(
-            "Shutdown deadline reached; stop tasks still running: %s",
+        logger.error(
+            "Shutdown deadline reached; process lock will remain held because stop tasks still run: %s",
             ", ".join(still_running),
         )
+    return still_running
 
 
 def _run_shutdown_task(callback, name, logger):

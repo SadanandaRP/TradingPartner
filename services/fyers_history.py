@@ -57,6 +57,7 @@ def reset_history_cache_for_new_process():
             _CACHE_KEY_LOCKS.clear()
             _HISTORY_DIAGNOSTICS.clear()
             _SESSION_PREFIX_DIAGNOSTICS.clear()
+            _GAP_RECOVERY_ATTEMPTS.clear()
             _DATABASE_CACHE_LAST_ERROR = None
 
         return {
