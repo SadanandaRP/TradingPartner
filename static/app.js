@@ -595,7 +595,8 @@ function renderScannerDeepDiagnostics(s){
   'Audit persisted: '+String(s?.last_audit_persisted??'—'),
   'Market-data audit: '+String(s?.last_market_data_audit_status||'NOT RUN'),
   'Validation checks: '+String(validation.checks_performed??'—'),
-  'REST requests: '+String((s?.last_fyers_rest_budget||{}).total_requests??'—')];
+  'Scanner REST requests: '+String(preload.scanner_rest_calls??0),
+  'App-wide FYERS REST requests: '+String((s?.last_fyers_rest_budget||{}).total_requests??'—')];
  setText('scanner-audit-summary',feedParts.join(' · '));
  const groups=new Map();
  for(const row of outcomes){
