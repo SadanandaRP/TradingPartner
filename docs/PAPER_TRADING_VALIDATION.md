@@ -1,157 +1,37 @@
 # Paper-trading validation plan
 
-This plan supplements automated tests. It does not enable live broker orders,
-change strategy parameters, or manufacture paper-trading performance.
+This plan validates the local paper workflow. It does not enable broker orders, alter strategy parameters or manufacture performance evidence.
 
-## Automated execution
+## Current operational contract
 
-Run on Python 3.11 in a clean environment:
+- FYERS is a read-only market-data source.
+- Current-session candles come from the sequential WebSocket 1m -> 5m -> 15m builder; no synthetic candles.
+- Startup history preload owns historical-candle REST requests. Scanner cycles read local cached history and do not issue historical-candle REST calls.
+- The scanner runs every 300 seconds and produces per-symbol research decisions.
+- The paper broker performs a separate serialized final validation before writing a local simulated position.
+- The guardian monitors strategy-managed paper positions approximately every five seconds.
+- Cash-funded sizing is 1×; current risk limits are 2% per trade, 6% daily loss, 4% combined active stop risk, two open positions, three daily losses, 98% cash utilization and 2% participation cap.
+- `PAPER_STARTING_CAPITAL` must be explicitly configured. Live order placement remains disabled.
 
-```powershell
-python -m pip install -r requirements.txt
-python -m pytest -q
-```
+## Validation tracks
 
-CI already runs the complete pytest suite on pushes and pull requests to
-`main`. A green test suite proves only the covered software contracts; it does
-not prove a profitable strategy or successful live-market operation.
+| Track | Required evidence |
+|---|---|
+| Startup and restart | Confirm the process lock is acquired; previous ephemeral history cache is cleared; positions, journal, risk state and operator settings remain; fresh preload status/errors are recorded per symbol. |
+| FYERS and candle pipeline | Confirm read-only socket connection, fresh quote/depth, completed-candle timestamps and strict 1m -> 5m -> 15m ordering. Verify no synthetic candles and no scanner history REST dispatch. |
+| Rolling indicators | Compare rolling outputs with batch calculations over the same completed candle set; verify EMA20, ATR14, VWAP, RVOL20 and Wilder ADX14; check warmup, correction rebuild, feed-generation changes and ERROR value clearing. |
+| Scanner | Verify 300-second cadence, single-flight ownership, per-symbol diagnostics and complete all-symbol decision ledger. Missing one symbol must not silently drop other symbols or the missing symbol's ledger row. |
+| Paper-entry authority | Trace signal -> final quote/depth -> session/clock/instrument -> kill switch/journal -> risk/slots/duplicate check -> persisted paper position. Confirm rejected candidates record explicit reasons. |
+| Guardian and exits | Exercise long/short positions, fresh/stale/missing quote and depth, stop management, EOD/prior-session handling, SQLite contention and one-position failure while other positions remain managed. |
+| Persistence and shutdown | Verify journal integrity and durable paper state; stop every worker; confirm the process lock remains held if any worker is still alive. |
+| Evidence and reporting | Reconcile closed strategy-managed paper trades, costs, drawdown, R, MAE/MFE and session evidence from persisted records. Preserve zero-trade and insufficient-evidence sessions. |
 
-## Acceptance tracks
+## Automatic paper-entry policy
 
-| Track | Automated coverage | Additional acceptance evidence |
-|---|---|---|
-| 1. Full suite | Entire existing pytest suite plus this file | Attach unedited CI run URL, commit SHA, pass/fail/skip counts; fix every failure before proceeding. |
-| 2. FYERS → scanner → signal → risk → paper entry | Scanner blocked/no-signal cases, paper broker final-snapshot requirement, broker safety tests | In a controlled test session, record one complete trace from FYERS candles/quotes/depth through scanner proposal, risk decision, authority gates and persisted paper entry. Confirm journal events and no broker order API call. |
-| 3. Stops/profit lock/monitoring | Stop rounding and net peak-R calculations | Exercise long and short positions with rising/falling marks, stop hit, target hit, trailing-stop raise, missing depth, stale quote, clock invalid, end-of-day and prior-session recovery. Verify persisted stop and close events. |
-| 4. Data failures/recovery | Disconnected FYERS, provider timeout, stale/future quote rejection | Simulate token expiry, malformed/partial quote response, missing symbol, rate limit, depth failure and reconnection. Confirm entries stay blocked until fresh quote + verified depth return. |
-| 5. Fills and costs | Directional bid/ask fill logic and cost-sensitive peak-R calculation | Reconcile each simulated fill against executable side of quote, quantity/depth, tick size, spread, slippage and current statutory charges. Do not treat configured cost estimates as verified exchange charges. |
-| 6. Paper results | Net-P&L accounting and exclusion of TEST/DEMO rows | Persist every signal, rejection, fill, modification and exit. Produce daily/monthly reports from closed strategy-managed trades only, with costs and drawdown. |
+Automatic paper mode is an unattended local research experiment, not a calibrated production release. The scanner may create a local simulated position only after all final operational, data-quality, session, journal, kill-switch and risk gates pass. It does not require per-trade owner confirmation, but it must not bypass objective gates. It does not authorize broker orders.
 
-## Automatic local paper-entry policy
+## Evidence requirements
 
-TradingPartner is designed to run its local paper workflow unattended. No
-per-trade owner approval, manual entry confirmation, signed calibration
-approval, or independent paper-release approval is required to create a
-local paper position in the explicitly enabled automatic paper-experiment
-mode.
+For each candidate/trade, preserve the session date, symbol, side, strategy/config identity, signal candle timestamp, quote/depth timestamps, decision and rejection reasons, quantity, stops/targets, simulated fill assumptions, itemized costs, gross/net P&L, R, MAE/MFE, exit reason and journal identity. Never record tokens or secrets.
 
-Automatic mode is a personal-use research experiment, not a calibrated
-production release and not evidence of profitability. It does not authorize
-broker orders. FYERS remains read-only and
-`LIVE_ORDER_PLACEMENT_ENABLED=false` must remain enforced.
-
-The automatic path may bypass only the calibration-registry and independent
-paper-release approval requirements. It must not bypass objective operational
-or risk controls. Every proposed entry must still pass all of the following
-at the final decision point:
-
-- Authenticated FYERS quote for the exact canonical instrument; no demo or
-  fallback prices.
-- Fresh, internally consistent quote with valid spread and positive volume.
-- Verified FYERS bid/ask depth and sufficient executable quantity.
-- Valid instrument identity and complete required candles.
-- Verified NSE trading calendar, session and entry cutoff.
-- Valid clock synchronization and intact hash-chained journal.
-- Clear kill switch and no freeze/recovery condition.
-- Phase-1 risk limits, available portfolio slots, daily loss/exposure limits,
-  valid stop/quantity calculations and all strategy-specific entry rules.
-- No duplicate position, duplicate signal execution or concurrent scan
-  ownership conflict.
-
-If any required operational, data-quality, market, portfolio-risk or integrity
-gate fails, the candidate is rejected and the reason is journaled. The system
-must not ask the owner to approve it or silently weaken the failed gate.
-It should resume automatically only after the relevant condition is healthy.
-
-The authority response must label this path
-`AUTOMATIC_PAPER_EXPERIMENT` / `AUTOMATIC_PAPER_NOT_CALIBRATED` so that
-experimental paper activity is never represented as independently approved,
-calibrated or production-ready. Manual entry paths, if retained, must not be
-used by the automatic scanner and must not change the automatic policy.
-
-Calibration evidence, the 1,600-session FHS validation, independent review,
-and signed release packages remain required for any future production
-readiness claim. They are evidence milestones, not per-trade approvals and
-not prerequisites for the local automatic paper experiment.
-
-## Required paper-trading record
-
-For every candidate/trade, retain:
-- session date, symbol, side, strategy version and configuration hash;
-- signal candle timestamp, score and module scores;
-- quote/depth timestamps, bid, ask, LTP, spread and available quantities;
-- risk decision, rejection reasons, approved quantity and stop/target;
-- simulated entry/exit prices, fill assumptions and slippage;
-- brokerage, exchange charges, STT, GST, stamp duty and other applicable costs;
-- gross P&L, net P&L, R multiple, MAE/MFE and exit reason;
-- journal sequence/hash and software commit SHA.
-
-Never put FYERS access tokens, app secrets, or other credentials in test fixtures,
-logs, reports, screenshots, or Git.
-
-## Exit criteria before unattended paper operation
-
-- Complete pytest suite passes with no unexplained skips or xfails.
-- End-to-end paper-entry trace succeeds using FYERS read-only data and verified
-  depth; all invalid/stale/missing data cases block entries.
-- Stop/target/profit-lock/guardian tests pass for long and short positions.
-- Restart/recovery and journal-integrity checks pass.
-- Fill and cost assumptions are documented and reconciled to current charges.
-- Paper operation has a sufficiently populated, auditable sample across market
-  regimes. Set sample-size and duration criteria before reviewing outcomes.
-- Live order placement remains disabled.
-
-## Important boundary
-
-A passing test suite is not a profitability result. Paper results are not live
-execution results. Do not tune strategy settings until the baseline evidence is
-collected and reviewed.
-
-
-## One-command paper-readiness automation
-
-Run locally from the repository root with the virtual environment activated:
-
-```powershell
-python scripts/paper_readiness.py
-```
-
-The runner validates the local paper-only configuration and required validation
-components, executes the complete pytest suite, and writes:
-- `artifacts/paper_readiness_report.md`
-- `artifacts/paper_readiness_report.json`
-- `artifacts/pytest-junit.xml`
-
-GitHub Actions runs the same automation on pushes and pull requests to
-`main`, on manual dispatch, and on weekday schedule. Reports are uploaded as
-workflow artifacts for 30 days.
-
-This automation is intentionally offline-safe: it does not authenticate with
-FYERS, call market-data endpoints, create paper trades, place broker orders,
-or change strategy configuration. It cannot automatically prove real-session
-market-data continuity, full-session stability, broker-side permissions,
-exchange fill quality, or profitability. Those require a supervised read-only
-market session and auditable paper-trading records. A PASS is not release
-approval and never authorizes live trading.
-
-## Automatic daily session evidence
-
-While the local application is running, each completed five-minute scanner
-cycle is aggregated into a date-scoped SQLite evidence record. The record
-tracks total cycles, valid/degraded feed cycles, missed scan intervals,
-signals, opened/rejected paper entries, and latest feed coverage. After 15:35
-IST on a verified NSE trading day, the scanner worker finalizes that day's
-record exactly once and appends a hash-chained
-`PAPER_SESSION_EVIDENCE_FINALIZED` journal event.
-
-The current record is exposed through the existing read-only
-`GET /api/strategy/scan/research/status` endpoint as
-`paper_session_evidence`. No FYERS credentials or raw authentication
-responses are included. If the application was offline or collected no cycles,
-the record is finalized as `INSUFFICIENT_SESSION_EVIDENCE`, never as a pass.
-Collected evidence is marked `COLLECTED_REQUIRES_REVIEW`; it does not grant
-entry authority or satisfy the independent signed paper-release gate.
-
-The runtime evidence collector depends on the local TradingPartner process
-remaining available during the NSE session. It does not run from GitHub Actions
-and cannot reconstruct a session the local application missed.
+A complete automated test suite is useful software evidence but cannot prove live-session continuity, provider permissions, realistic fills, profitability or release approval. No CI result is claimed by this document update.
