@@ -32,6 +32,7 @@ def initialize_database():
         CREATE TABLE IF NOT EXISTS experiments(experiment_id TEXT PRIMARY KEY,strategy_version TEXT,hypothesis TEXT,parameters_json TEXT,development_period TEXT,experiment_count INTEGER,status TEXT,created_at TEXT);
         CREATE TABLE IF NOT EXISTS app_state(key TEXT PRIMARY KEY,value TEXT);
         CREATE TABLE IF NOT EXISTS scanner_history_cache (symbol TEXT NOT NULL, resolution TEXT NOT NULL, days INTEGER NOT NULL, end_date TEXT NOT NULL, candles_json TEXT NOT NULL, saved_at_epoch REAL NOT NULL, PRIMARY KEY(symbol,resolution,days,end_date));
+        CREATE TABLE IF NOT EXISTS scanner_history_candles (symbol TEXT NOT NULL, resolution TEXT NOT NULL, timestamp INTEGER NOT NULL, open TEXT NOT NULL, high TEXT NOT NULL, low TEXT NOT NULL, close TEXT NOT NULL, volume TEXT NOT NULL, saved_at_epoch REAL NOT NULL, PRIMARY KEY(symbol,resolution,timestamp));
         """)
         existing={r["name"] for r in db.execute("PRAGMA table_info(positions)")}
         migrations={
