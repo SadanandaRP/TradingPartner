@@ -382,6 +382,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 if long_attempt["trigger_candle_direction_match"]:
                     diagnostics["directional_trigger_bars"] += 1
                     sides.append(("LONG",retrace,long_attempt))
+                else:
+                    long_attempt["rejection_stage"]="DIRECTION_CONFIRMATION"
+                    long_attempt["rejection_reason"]="LATEST_CANDLE_NOT_BULLISH"
         if bearish:
             retrace=pullback_retracement("SHORT",imp_high,imp_low,pull)
             in_band=retrace is not None and D(".25")<=retrace<=D(".60")
@@ -393,6 +396,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 if short_attempt["trigger_candle_direction_match"]:
                     diagnostics["directional_trigger_bars"] += 1
                     sides.append(("SHORT",retrace,short_attempt))
+                else:
+                    short_attempt["rejection_stage"]="DIRECTION_CONFIRMATION"
+                    short_attempt["rejection_reason"]="LATEST_CANDLE_NOT_BEARISH"
         for side,retrace,attempt in sides:
             trigger_eval=trigger_diagnostic(side,c,prev,a14[i],vw[i])
             attempt["trigger_evaluation"]=trigger_eval
@@ -421,7 +427,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             travelled=directional_session_travel(side,entry,day_open) if day_open is not None else dec(day_range)
             levels,level_failure=stop_and_runway_diagnostic(
                 side,entry,pb,a14[i],tick_size,obstacles,adr_abs,travelled)
-            attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14[i]),"day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,"directional_travel":str(travelled),"adr_abs":str(adr_abs),"obstacles":[str(x) for x in obstacles]}
+            attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14[i]),"minimum_stop_distance":str(max(a14[i],entry*D("0.0045"))),
+                "maximum_stop_distance":str(min(a14[i]*D("2.5"),entry*D("0.015"))),
+                "day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,"directional_travel":str(travelled),"adr_abs":str(adr_abs),"obstacles":[str(x) for x in obstacles]}
             if not levels:
                 attempt["rejection_stage"]="STOP_RUNWAY"; attempt["rejection_reason"]=level_failure
                 if level_failure and level_failure.startswith("STOP_DISTANCE_"):
