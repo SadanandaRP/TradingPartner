@@ -1243,6 +1243,8 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, buc
         "forming_source_timestamps": forming,
         "pending_source_timestamps": pending,
         "missing_source_timestamps": missing,
+        "observed_source_timestamps": sorted(present),
+        "completed_source_timestamps": completed,
         "consecutive_completed_source_count": consecutive,
         "bucket_timestamp": bucket,
         "volume_baseline_valid": built.get("volume_baseline_valid") is True if built else False,
