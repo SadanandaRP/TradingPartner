@@ -2321,6 +2321,41 @@ def test_derived_candle_diagnostic_reports_exact_missing_minute_intervals(monkey
 
 
 
+
+def test_derived_diagnostic_separates_unconfirmed_present_source_from_missing(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
+    now = base + 300
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    with stream._LOCK:
+        stream._candles.pop((symbol, 1), None)
+        stream._candles.pop((symbol, 5), None)
+        stream._candles[(symbol, 1)] = {
+            base + offset * 60: {
+                "timestamp": base + offset * 60,
+                "open": 100, "high": 101, "low": 99, "close": 100,
+                "volume": 10, "ticks": 1,
+                "complete": offset != 1,
+                "minute_coverage_valid": offset != 1,
+                "minute_coverage_reason": (
+                    "SOCKET_CONNECTED_AFTER_MINUTE_START_OR_UNKNOWN"
+                    if offset == 1 else "SOCKET_CONNECTED_BEFORE_MINUTE_START"
+                ),
+                "source": "FYERS_SOCKET_1M",
+            }
+            for offset in range(5) if offset != 0
+        }
+    diagnostic = stream._derived_candle_diagnostic(symbol, 5, now_epoch=now)
+    assert diagnostic["status"] == "BLOCKED"
+    assert diagnostic["reason"] == "MISSING_AND_UNCONFIRMED_1M_SOURCES"
+    assert diagnostic["observed_source_timestamps"] == [base + 120, base + 180, base + 240]
+    assert diagnostic["missing_source_timestamps"] == [base]
+    assert diagnostic["unconfirmed_source_timestamps"] == [base + 60]
+    assert diagnostic["unconfirmed_source_diagnostics"] == [{
+        "timestamp": base + 60,
+        "reason": "SOCKET_CONNECTED_AFTER_MINUTE_START_OR_UNKNOWN",
+    }]
+
 def test_open_5m_bucket_separates_missing_completed_minutes_from_forming_minute(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
     base = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
