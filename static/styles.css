@@ -831,3 +831,18 @@ td{color:#b8c4ce}
 .page-guide-points b{margin-right:5px;color:#bdd0e2;font:500 8px var(--mono);letter-spacing:.06em}
 .section-description{max-width:760px}
 @media(max-width:760px){.page-guide{gap:10px;padding:12px}.page-guide-mark{width:28px;height:28px}.page-guide-points{display:grid;gap:5px}}
+
+
+/* Candle timing: replace dense phase table with readable stage cards. */
+.candle-timing-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:12px}
+.candle-timing-card{min-width:0;padding:12px;border:1px solid #354755;border-radius:7px;background:#202d38}
+.candle-timing-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-height:28px}
+.candle-timing-card-top>b{color:#c8d5df;font:700 9px Manrope,sans-serif;line-height:1.45}
+.candle-phase-status{flex:none;font:700 7px var(--mono);letter-spacing:.06em}
+.candle-phase-status.good{color:#8fc6a8}.candle-phase-status.active{color:#8ebbe2}.candle-phase-status.warn{color:#e0b27d}.candle-phase-status.muted{color:#8295a5}
+.candle-timing-card>strong{display:block;margin:8px 0 5px;color:#e5edf4;font:600 18px var(--mono);letter-spacing:-.04em}
+.candle-timing-card>small,.candle-cycle-total>small{display:block;color:#8295a5;font:8px var(--mono);line-height:1.55;overflow-wrap:anywhere}
+.candle-cycle-total{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:9px;padding:10px 12px;border-top:1px solid #354653;color:#9eafbc;font:8px var(--mono)}
+.candle-cycle-total>b{color:#c8d5df;font-weight:700}
+@media(max-width:900px){.candle-timing-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.candle-timing-grid{grid-template-columns:1fr}}
