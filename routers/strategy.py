@@ -382,6 +382,8 @@ def automatic_research_status():
     from services.research_scanner_worker import snapshot
     from monitoring.paper_session_evidence import get_paper_session_evidence
     current = snapshot()
+    from services.scanner_history_preload import snapshot as history_preload_snapshot
+    current["history_preload"] = history_preload_snapshot()
     current["paper_session_evidence"] = get_paper_session_evidence(datetime.now(IST).date().isoformat())
     current["entry_authorized"] = False
     current["live_orders_enabled"] = False
