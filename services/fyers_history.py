@@ -103,6 +103,62 @@ def history_diagnostics(symbol: str, resolution: str, days: int, end_date: date 
         }
 
 
+def _read_database_history_cache(key, start, end):
+    """Read a previously validated history window from the local SQLite cache."""
+    try:
+        from core.database import connect
+        with connect() as db:
+            row = db.execute(
+                "SELECT candles_json FROM scanner_history_cache "
+                "WHERE symbol=? AND resolution=? AND days=? AND end_date=?",
+                key,
+            ).fetchone()
+        if not row:
+            return None
+        rows = json.loads(row["candles_json"])
+        if not isinstance(rows, list) or not rows:
+            return None
+        interval_seconds = {"1": 60, "5": 300, "15": 900, "D": None}[key[1]]
+        clean = []
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                return None
+            epoch = normalize_epoch_seconds(row.get("timestamp"))
+            if epoch in seen or epoch > datetime.now(timezone.utc).timestamp():
+                return None
+            candle_day = epoch_ist_date(epoch)
+            if candle_day < start or candle_day > end:
+                return None
+            if interval_seconds and epoch % interval_seconds:
+                return None
+            values = [Decimal(str(row.get(field))) for field in ("open", "high", "low", "close", "volume")]
+            op, hi, lo, close, volume = values
+            if (not all(value.is_finite() for value in values) or min(op, hi, lo, close) <= 0
+                    or volume < 0 or hi < max(op, close, lo) or lo > min(op, close, hi)):
+                return None
+            seen.add(epoch)
+            clean.append({"timestamp": epoch, "open": str(op), "high": str(hi),
+                          "low": str(lo), "close": str(close), "volume": str(volume)})
+        return sorted(clean, key=lambda item: item["timestamp"])
+    except Exception:
+        return None
+
+
+def persist_history_cache(symbol, resolution, days, end_date, candles):
+    """Persist validated broker candles under the exact history-window key."""
+    key = (canonical_symbol(symbol), str(resolution), int(days), end_date.isoformat())
+    payload = json.dumps(candles, separators=(",", ":"))
+    from core.database import connect
+    with connect() as db:
+        db.execute(
+            "INSERT INTO scanner_history_cache(symbol,resolution,days,end_date,candles_json,saved_at_epoch) "
+            "VALUES(?,?,?,?,?,?) ON CONFLICT(symbol,resolution,days,end_date) DO UPDATE SET "
+            "candles_json=excluded.candles_json,saved_at_epoch=excluded.saved_at_epoch",
+            (*key, payload, time.time()),
+        )
+
+
 def _cached_history(key, start, end, ttl):
     now = time.monotonic()
     with _CACHE_LOCK:
@@ -110,21 +166,30 @@ def _cached_history(key, start, end, ttl):
         if cached and now - cached[0] < ttl:
             return [dict(row) for row in cached[1]]
     disk_cached = _read_daily_disk_cache(key, start, end)
+    if disk_cached is None:
+        disk_cached = _read_database_history_cache(key, start, end)
+        cache_source = "DATABASE_CACHE"
+    else:
+        cache_source = "DISK_CACHE"
     if disk_cached is not None:
         with _CACHE_LOCK:
             _HISTORY_DIAGNOSTICS.setdefault(key, {
-                "source": "DISK_CACHE",
+                "source": cache_source,
                 "duplicate_rows_collapsed": None,
             })
-        with _CACHE_LOCK:
             _CACHE[key] = (now, disk_cached)
+        if cache_source == "DISK_CACHE":
+            try:
+                persist_history_cache(key[0], key[1], key[2], date.fromisoformat(key[3]), disk_cached)
+            except Exception:
+                pass
         return [dict(row) for row in disk_cached]
     return None
 
 
 def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None,
                   *, use_cache: bool=True, budget_wait_seconds: float|None=None,
-                  cache_ttl_seconds: float|None=None):
+                  cache_ttl_seconds: float|None=None, require_cached: bool=False):
     if resolution not in {"1","5","15","D"}:raise ValueError("resolution must be 1, 5, 15 or D")
     if not 1<=days<=365:raise ValueError("days must be 1..365")
     today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
@@ -135,12 +200,19 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     key=(canonical_symbol(symbol),resolution,days,end.isoformat())
     ttl = _CACHE_TTL[resolution] if cache_ttl_seconds is None else max(0.0, float(cache_ttl_seconds))
     if use_cache:
-        cached = _cached_history(key, start, end, ttl)
+        cache_ttl = max(ttl, 24 * 60 * 60) if require_cached else ttl
+        cached = _cached_history(key, start, end, cache_ttl)
         if cached is not None:
             from services.fyers_rest_telemetry import record_cache_hit
             record_cache_hit("history")
             _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE", requested_days=days)
             return cached
+    if require_cached:
+        raise MarketDataUnavailable(
+            "PRELOADED_HISTORY_UNAVAILABLE: "
+            f"symbol={key[0]} resolution={resolution} days={days} end_date={end.isoformat()}; "
+            "startup preload did not produce a valid local cache entry."
+        )
 
     # Single-flight per symbol/resolution/range. Scanner, dashboard and audit
     # callers share one provider request instead of racing and consuming quota.
@@ -242,6 +314,11 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 "duplicate_rows_collapsed": duplicate_rows_collapsed,
             }
         _write_daily_disk_cache(key,candles)
+        try:
+            persist_history_cache(key[0], resolution, days, end, candles)
+        except Exception:
+            # The in-memory and validated disk caches remain usable if SQLite is busy.
+            pass
         _capture_history_sample(key[0], resolution, candles, source="FYERS_REST",
                                 requested_days=days)
         return [dict(x) for x in candles]
@@ -379,7 +456,7 @@ def session_prefix_diagnostics(session_date=None):
     return sorted(rows, key=lambda row: (row["resolution"], row["symbol"]))
 
 
-def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None, require_session_prefix: bool = False, force_history_refresh: bool = False, refresh_incomplete_prefix: bool = True, socket_only_current_session: bool = False):
+def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None, require_session_prefix: bool = False, force_history_refresh: bool = False, refresh_incomplete_prefix: bool = True, socket_only_current_session: bool = False, require_cached: bool = False):
     """Return session history with price-valid local stream bars preferred for today.
 
     Historical REST candles provide prior-session context. When
@@ -425,7 +502,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
                     raise MarketDataUnavailable("Scanner-wide history wait deadline exhausted.")
             window=fetch_history(
                 symbol,resolution,window_days,end_date=window_end,use_cache=True,
-                budget_wait_seconds=remaining_wait,
+                budget_wait_seconds=remaining_wait, require_cached=require_cached,
             )
             history_windows.extend(window)
             window_start=window_end-timedelta(days=window_days*2)
@@ -444,6 +521,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
             use_cache=not force_history_refresh,
             budget_wait_seconds=remaining_wait,
             cache_ttl_seconds=45.0 if is_market_index and resolution in {"5", "15"} else None,
+            require_cached=require_cached,
         )
     historical = [row for row in cached_history if epoch_ist_date(row["timestamp"]) < local_date]
     # Daily candles and any future supported non-intraday resolutions are
