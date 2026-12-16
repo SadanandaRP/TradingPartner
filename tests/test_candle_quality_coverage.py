@@ -83,7 +83,7 @@ def test_unobserved_1m_clock_intervals_remain_diagnostic_not_a_continuity_gate()
     assert result["1m"]["symbols_missing_continuous_source_reasons"] == {
         "B": "NO_OBSERVED_1M_CANDLES",
     }
-    assert "not assumed to be feed loss" in result["1m"]["continuity_definition"]
+    assert "missing clock minutes remain diagnostics" in result["1m"]["continuity_definition"]
 
 
 def test_derived_continuity_requires_observed_complete_source_chain():
