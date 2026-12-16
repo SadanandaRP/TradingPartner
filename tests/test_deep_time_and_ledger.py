@@ -269,7 +269,7 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
     monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
         "calendar_verified":True,"is_trading_day":True,
         "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
-    with pytest.raises(ValueError,match="FINAL_FYERS_QUOTE_VALIDATION_FAILED"):
+    with pytest.raises(ValueError,match="FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID"):
         open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","95.00","110.00",
             session_key="paper_entry:2026-12-07:ABC",tick_size=".05",
             quote_snapshot=quote,require_market_session=True)
@@ -277,7 +277,7 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
     monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
         "calendar_verified":True,"is_trading_day":False,"market_open":False,
         "entry_window_allowed_by_clock":False,"session_date":"2026-12-05"})
-    with pytest.raises(ValueError,match="FINAL_NSE_MARKET_SESSION_NOT_OPEN"):
+    with pytest.raises(ValueError,match="FINAL_NSE_SESSION_CLOSED_OR_UNVERIFIED"):
         open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","95.00","110.00",
             session_key="paper_entry:2026-12-05:ABC",tick_size=".05",
             quote_snapshot=quote,require_market_session=True)
@@ -360,7 +360,7 @@ def test_final_paper_exit_uses_fresh_l2_receive_time_without_recent_last_trade(t
         type("S", (), {"database_path": str(tmp_path / "exit-depth-freshness.db")})(),
     )
     initialize_database()
-    monkeypatch.setattr(market_session, "market_session_status", lambda: {
+    monkeypatch.setattr(market_session, "market_session_status", lambda *args, **kwargs: {
         "calendar_verified": True, "is_trading_day": True,
         "market_open": True, "clock_verified": True,
     })
