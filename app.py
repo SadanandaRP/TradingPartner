@@ -9,7 +9,6 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from core.config import settings
-from core.database import initialize_database
 from routers.api import router
 from routers.strategy import router as strategy_router
 from routers.market import router as market_router
@@ -20,35 +19,42 @@ BASE = Path(__file__).resolve().parent
 STATIC_DIR = BASE / "static"
 DASHBOARD_FILE = STATIC_DIR / "index.html"
 
-initialize_database()
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Start workers only after clearing previous-process market history."""
+    """Own one process lock and reset ephemeral market state before workers start."""
+    from core.database import initialize_database
+    from core.process_lock import acquire_process_lock
     from services.fyers_history import reset_history_cache_for_new_process
 
-    # Fatal on failure: never let a new process consume stale market history.
-    reset_history_cache_for_new_process()
-
-    from services.paper_guardian_worker import start_guardian_worker
-    from services.fyers_data_socket import start_fyers_data_socket
-    from services.research_scanner_worker import start_research_scanner
-    from services.scanner_history_preload import start_history_preload_worker
-    from services.premarket_intelligence import start_premarket_worker
-    from services.deferred_research_scheduler import start_scheduler
-
-    start_guardian_worker()
-    start_fyers_data_socket()
-    start_history_preload_worker()
-    start_research_scanner()
-    start_premarket_worker()
-    # Heavy historical research remains queued until the verified NSE post-market window.
-    start_scheduler()
-
+    process_lock = acquire_process_lock(settings.database_path)
+    workers_may_have_started = False
     try:
+        # No database connection or background worker may race this reset.
+        initialize_database()
+        reset_history_cache_for_new_process()
+
+        from services.paper_guardian_worker import start_guardian_worker
+        from services.fyers_data_socket import start_fyers_data_socket
+        from services.research_scanner_worker import start_research_scanner
+        from services.scanner_history_preload import start_history_preload_worker
+        from services.premarket_intelligence import start_premarket_worker
+        from services.deferred_research_scheduler import start_scheduler
+
+        workers_may_have_started = True
+        start_guardian_worker()
+        start_fyers_data_socket()
+        start_history_preload_worker()
+        start_research_scanner()
+        start_premarket_worker()
+        # Heavy historical research remains queued until the verified NSE post-market window.
+        start_scheduler()
         yield
     finally:
-        await _stop_background_services()
+        try:
+            if workers_may_have_started:
+                await _stop_background_services()
+        finally:
+            process_lock.release()
 
 
 async def _stop_background_services():

@@ -1,4 +1,5 @@
 from datetime import date
+import pytest
 
 from services import scanner_history_preload as preload
 
@@ -116,3 +117,10 @@ def test_preload_symbol_preserves_database_or_history_failure_detail(monkeypatch
     row = preload.snapshot()["symbols"][symbol]
     assert row["intraday_status"] == "FAILED"
     assert "HISTORY_CACHE_DATABASE_WRITE_FAILED" in row["intraday_error"]
+
+
+@pytest.fixture(autouse=True)
+def isolate_preload_stop_event():
+    preload._stop.clear()
+    yield
+    preload._stop.clear()

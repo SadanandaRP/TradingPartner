@@ -13,6 +13,7 @@ from core.time_utils import normalize_epoch_seconds,epoch_ist_date
 _CACHE={}
 _CACHE_LOCK=threading.RLock()
 _CACHE_KEY_LOCKS={}
+_GAP_RECOVERY_ATTEMPTS = {}
 _HISTORY_DIAGNOSTICS={}
 _DATABASE_CACHE_LAST_ERROR=None
 _SESSION_PREFIX_DIAGNOSTICS={}
