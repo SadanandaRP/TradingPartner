@@ -182,3 +182,41 @@ def test_stop_and_runway_diagnostics_distinguish_stop_distance_from_2r_runway():
         "valid_triggers": 0, "score_passes": 0,
         "stop_distance_failures": 0, "runway_failures": 0,
         "level_validation_failures": 0}) == "NO_VALID_IMPULSE_PULLBACK_TRIGGER"
+
+
+def test_setup_diagnostics_record_every_window_and_latest_candle_evidence():
+    candles = bars(60)
+    session = bars(10)
+    result = evaluate_setup("TRACE", candles, candles, tick_size=".05",
+        obstacles=["120"], adr_abs="10", day_range="1",
+        session_candles=session, time_of_day_rvol="1.5")
+    diagnostic = result["setup_diagnostics"]
+    assert len(diagnostic["window_records"]) == diagnostic["windows_tested"]
+    assert diagnostic["latest_5m_candle"]["timestamp"] == session[-1]["timestamp"]
+    assert diagnostic["previous_5m_candle"]["timestamp"] == session[-2]["timestamp"]
+    first = diagnostic["window_records"][0]
+    assert first["impulse_candles"] and first["pullback_candles"]
+    assert first["trigger_candle"]["timestamp"] == session[-1]["timestamp"]
+    assert first["attempts"]
+    assert all("pullback_in_25_60_band" in item for item in first["attempts"])
+
+
+def test_trigger_diagnostic_exposes_exact_existing_long_comparisons():
+    from services.strategy_engine import trigger_diagnostic
+    current = {"open":"100","high":"103","low":"99","close":"102.5"}
+    previous = {"open":"99","high":"101","low":"98","close":"100"}
+    diagnostic = trigger_diagnostic("LONG", current, previous, "1", "101")
+    assert diagnostic["passed"] is True
+    assert diagnostic["checks"] == {
+        "candle_range_valid": True,
+        "atr_available": True,
+        "vwap_available": True,
+        "previous_bar_break": True,
+        "body_at_least_50pct": True,
+        "close_location": True,
+        "vwap_distance_within_2_2_atr": True,
+    }
+    failed = trigger_diagnostic("LONG", current, previous, "1", "100")
+    assert failed["checks"]["previous_bar_break"] is True
+    assert failed["checks"]["vwap_distance_within_2_2_atr"] is False
+    assert "vwap_distance_within_2_2_atr" in failed["failed_checks"]
