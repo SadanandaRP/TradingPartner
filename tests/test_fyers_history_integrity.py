@@ -50,9 +50,10 @@ def test_history_supports_one_minute_resolution_and_validates_minute_alignment(m
 
 
 def test_one_minute_history_rejects_non_minute_aligned_timestamp(monkeypatch):
+    fake_client = FakeFyers([[TS + 1, "100", "102", "99", "101", "100"]])
     monkeypatch.setattr(
-        history, "get_fyers_client",
-        lambda: FakeFyers([[TS + 1, "100", "102", "99", "101", "100"]]),
+        history, "run_fyers_rest_call",
+        lambda method, payload: getattr(fake_client, method)(payload),
     )
     with pytest.raises(MarketDataUnavailable, match="aligned"):
         history.fetch_history("NSE:BAD-ONE-MINUTE-EQ", "1", 2, end_date=date(2026, 12, 4))
