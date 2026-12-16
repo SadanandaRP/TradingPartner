@@ -1050,7 +1050,8 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     const status=diag.reason||diag.status||candle.status||'Source capture active';
     return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+Number(pipe.one_minute_bars_created||0)+'</td><td>'+escHtml(fmtTime(last))+'</td><td>'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</td><td>'+chainCell(status+' · feed gaps '+Number(continuity.recent_feed_gap_minutes||0)+' · unconfirmed '+Number(continuity.recent_unconfirmed_minutes||0))+'</td></tr>';
    }
-   const sourceTimes=constituentTimes.length?constituentTimes.join(', '):chainTimeList(diag.source_timestamps);
+   const activeSourceTimes=Array.isArray(diag.observed_source_timestamps)?diag.observed_source_timestamps:diag.source_timestamps;
+   const sourceTimes=chainTimeList(activeSourceTimes);
    const missingText=['Missing: '+missing,'Forming: '+forming,'Pending close: '+pending].filter(value=>!value.endsWith('—')).join(' · ')||'None reported';
    const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?Number(diag.consecutive_completed_source_count):'—';
    const completion=diag.latest_closed_bucket?.status||diag.status||candle.status||'NOT VERIFIED';
