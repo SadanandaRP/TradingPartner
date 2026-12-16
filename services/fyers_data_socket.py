@@ -395,8 +395,8 @@ def _has_ready_derived_candle_work(symbol: str, now_epoch: float) -> bool:
                 for stamp in expected
             )
             and not (
-                isinstance(_candles.get((symbol, 5), {}).get(bucket), dict)
-                and _candles[(symbol, 5)][bucket].get("complete") is True
+                isinstance(five_rows.get(bucket), dict)
+                and five_rows[bucket].get("complete") is True
             )
         ):
             return True
