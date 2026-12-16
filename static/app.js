@@ -987,6 +987,11 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const bar=$(fill);if(bar)bar.style.width=pct+'%';
  });
  set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
+ const feedStartedAt=Number(socket.last_connect_at);
+ const feedStartedLabel=Number.isFinite(feedStartedAt)&&feedStartedAt>0
+  ?'FEED STARTED · '+new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true}).format(new Date(feedStartedAt*1000))+' IST'
+  :'FEED STARTED · WAITING FOR FYERS CONNECTION';
+ set('datafeed-started-at',feedStartedLabel);
 
  const qualityBody=$('datafeed-symbols');
  if(qualityBody)qualityBody.innerHTML=timeframeRows.map(row=>{
