@@ -1275,9 +1275,27 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, buc
         stamp for stamp in expected
         if stamp + source_interval > now
     ]
-    missing = [
-        stamp for stamp in expected
-        if stamp + source_interval <= now and stamp not in completed
+    elapsed_expected = [
+        stamp for stamp in expected if stamp + source_interval <= now
+    ]
+    # Keep a genuinely absent interval separate from a present source row
+    # that failed its completion/coverage checks. The latter is observed,
+    # but must never be counted as a completed source candle.
+    missing = [stamp for stamp in elapsed_expected if stamp not in present]
+    unconfirmed = [
+        stamp for stamp in elapsed_expected
+        if stamp in present and stamp not in completed
+    ]
+    unconfirmed_diagnostics = [
+        {
+            "timestamp": stamp,
+            "reason": str(
+                present[stamp].get("minute_coverage_reason")
+                or present[stamp].get("completion_reason")
+                or "SOURCE_CANDLE_NOT_CONFIRMED_COMPLETE"
+            ),
+        }
+        for stamp in unconfirmed
     ]
 
     consecutive = 0
@@ -1293,8 +1311,14 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, buc
     built = target_rows.get(bucket)
     if not bucket_closed:
         status, reason = "WAITING", f"WAITING_FOR_{minutes}M_BUCKET_CLOSE"
-    elif missing:
-        status, reason = "BLOCKED", missing_reason
+    elif missing or unconfirmed:
+        status = "BLOCKED"
+        if missing and unconfirmed:
+            reason = f"MISSING_AND_UNCONFIRMED_{source_minutes}M_SOURCES"
+        elif missing:
+            reason = missing_reason
+        else:
+            reason = f"UNCONFIRMED_{source_minutes}M_INTERVALS"
     else:
         values_valid = True
         for stamp in completed:
@@ -1328,8 +1352,12 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, buc
         "forming_source_timestamps": forming,
         "pending_source_timestamps": pending,
         "missing_source_timestamps": missing,
-        "observed_source_timestamps": sorted(present),
+        # "Observed" in the table means completed, usable source bars;
+        # incomplete-but-present rows are listed separately below.
+        "observed_source_timestamps": completed,
         "completed_source_timestamps": completed,
+        "unconfirmed_source_timestamps": unconfirmed,
+        "unconfirmed_source_diagnostics": unconfirmed_diagnostics,
         "consecutive_completed_source_count": consecutive,
         "bucket_timestamp": bucket,
         "volume_baseline_valid": built.get("volume_baseline_valid") is True if built else False,
