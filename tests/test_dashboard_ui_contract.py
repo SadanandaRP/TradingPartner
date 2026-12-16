@@ -23,7 +23,7 @@ def test_no_page_contains_a_manual_refresh_or_reload_button():
     }
     assert len(pages) == len(page_ids)
     for page in pages:
-        buttons = re.findall(r'<button\\b[^>]*>.*?</button>', page, re.S | re.I)
+        buttons = re.findall(r'<button\b[^>]*>.*?</button>', page, re.S | re.I)
         assert not any(re.search(r"refresh|reload", button, re.I) for button in buttons)
 def test_dashboard_assets_use_the_same_cache_version():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
@@ -213,8 +213,8 @@ def test_scanner_history_preload_is_diagnostic_and_assets_are_synced():
     assert 'readiness["symbol_history_policy"] = "PER_SYMBOL_READINESS"' in worker
     assert '"status": "NOT_STARTED"' in preload
     assert '"scanner_rest_calls": 0' in preload
-    css_version = re.search(r'href="/static/styles\\.css\\?v=([^"]+)"', html)
-    js_version = re.search(r'src="/static/app\\.js\\?v=([^"]+)"', html)
+    css_version = re.search(r'href="/static/styles\.css\?v=([^"]+)"', html)
+    js_version = re.search(r'src="/static/app\.js\?v=([^"]+)"', html)
     assert css_version and js_version and css_version.group(1) == js_version.group(1)
 def test_scanner_uses_cache_only_history_and_websocket_only_quotes():
     strategy = (ROOT / "routers" / "strategy.py").read_text(encoding="utf-8")
