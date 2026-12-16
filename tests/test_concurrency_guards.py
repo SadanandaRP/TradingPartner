@@ -120,7 +120,7 @@ def test_socket_reconnect_during_scan_invalidates_old_quote_without_unlocking_sc
                 "received_at": time.time(), "source": "FYERS_DATA_SOCKET",
             }
             socket._state.update(connected=True, recovery_required=False)
-        socket._on_error(RuntimeError("simulated transport loss"))
+        socket._on_close(RuntimeError("simulated transport loss"))
         assert socket.quote_snapshot("NSE:RELIANCE-EQ") is None
         assert socket.snapshot()["recovery_required"] is True
         # The transport reconnect cannot release or duplicate the scanner slot.
