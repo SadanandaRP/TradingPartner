@@ -68,8 +68,8 @@ _last_scan_completed_epoch = None
 _last_readiness_master_check_epoch = 0.0
 _last_readiness_master_result = None
 _startup_scan_pending = True
-# Session-prefix bootstrap is research-only. It runs only after a fresh socket
-# observation passes, one equity at a time, before the scanner's data gate.
+# Legacy retry-delay calculation retained for diagnostics; scanner-side history
+# bootstrap has been removed and historical requests belong to app startup.
 def _prefix_bootstrap_retry_delay(failure_count: int) -> float:
     """Legacy diagnostic backoff calculation; no longer dispatches scanner REST."""
     try:
