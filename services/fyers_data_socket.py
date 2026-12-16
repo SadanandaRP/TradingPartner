@@ -356,6 +356,73 @@ def _finalize_completed_one_minute_bars(now_epoch: float | None = None) -> int:
     return finalized
 
 
+def _has_ready_derived_candle_work(symbol: str, now_epoch: float) -> bool:
+    """Detect closed, source-complete 5m/15m buckets still needing publication.
+
+    This is a retry trigger, not a relaxation of candle validity. It lets the
+    250ms builder clock retry a derived bucket if a prior sequential pass was
+    interrupted or its output was not published, without waiting for another
+    1m boundary or another market tick.
+    """
+    with _LOCK:
+        minute_rows = [
+            dict(row) for row in _candles.get((symbol, 1), {}).values()
+            if row.get("source") == "FYERS_SOCKET_1M"
+        ]
+        five_rows = {
+            int(stamp): dict(row)
+            for stamp, row in _candles.get((symbol, 5), {}).items()
+        }
+        fifteen_rows = dict(_candles.get((symbol, 15), {}))
+
+    minute_groups = {}
+    for row in minute_rows:
+        try:
+            stamp = int(row["timestamp"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        bucket = stamp - (stamp % 300)
+        minute_groups.setdefault(bucket, {})[stamp] = row
+
+    for bucket, constituents in minute_groups.items():
+        expected = list(range(bucket, bucket + 300, 60))
+        if (
+            bucket + 300 <= now_epoch
+            and all(stamp in constituents for stamp in expected)
+            and all(
+                constituents[stamp].get("complete") is True
+                and constituents[stamp].get("minute_coverage_valid") is True
+                for stamp in expected
+            )
+            and not (
+                isinstance(_candles.get((symbol, 5), {}).get(bucket), dict)
+                and _candles[(symbol, 5)][bucket].get("complete") is True
+            )
+        ):
+            return True
+
+    fifteen_groups = {}
+    for stamp, row in five_rows.items():
+        if stamp % 300:
+            continue
+        bucket = stamp - (stamp % 900)
+        fifteen_groups.setdefault(bucket, {})[stamp] = row
+
+    for bucket, constituents in fifteen_groups.items():
+        expected = [bucket, bucket + 300, bucket + 600]
+        if (
+            bucket + 900 <= now_epoch
+            and all(stamp in constituents for stamp in expected)
+            and all(constituents[stamp].get("complete") is True for stamp in expected)
+            and not (
+                isinstance(fifteen_rows.get(bucket), dict)
+                and fifteen_rows[bucket].get("complete") is True
+            )
+        ):
+            return True
+    return False
+
+
 def _finalize_due_candles():
     """Run one non-overlapping, universe-wide sequential candle cycle."""
     with _CANDLE_PASS_LOCK:
@@ -392,11 +459,20 @@ def _finalize_due_candles_locked():
                 )
             ]
             latest_completed = max(completed_stamps) if completed_stamps else None
-            if latest_completed is not None and (
-                initial_pass
-                or latest_completed > _last_finalized_minute_boundary.get(symbol, 0)
-            ):
-                due_by_symbol[symbol] = latest_completed
+            new_minute_boundary = bool(
+                latest_completed is not None
+                and (
+                    initial_pass
+                    or latest_completed > _last_finalized_minute_boundary.get(symbol, 0)
+                )
+            )
+            derived_work_ready = _has_ready_derived_candle_work(symbol, now_epoch)
+            if new_minute_boundary or derived_work_ready:
+                due_by_symbol[symbol] = (
+                    latest_completed
+                    if latest_completed is not None
+                    else _last_finalized_minute_boundary.get(symbol, 0)
+                )
 
         # Do not mark empty passes complete before the socket has produced
         # any completed 1m source data. The scanner remains independent.
