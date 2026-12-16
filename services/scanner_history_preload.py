@@ -381,4 +381,6 @@ def stop_history_preload_worker():
         thread = _thread
     if thread and thread.is_alive():
         thread.join(timeout=2.0)
-    return {"worker_alive": bool(thread and thread.is_alive())}
+    result = snapshot()
+    result["worker_alive"] = bool(thread and thread.is_alive())
+    return result

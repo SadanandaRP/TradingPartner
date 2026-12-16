@@ -582,4 +582,4 @@ def stop_research_scanner():
         thread = _thread
     if thread and thread.is_alive():
         thread.join(timeout=3.0)
-    return {"worker_alive": bool(thread and thread.is_alive())}
+    return snapshot()

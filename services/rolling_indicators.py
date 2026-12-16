@@ -410,4 +410,4 @@ def stop_rolling_indicator_worker():
     alive = bool(thread and thread.is_alive())
     with _LOCK:
         _STATE["status"] = "STOPPING" if alive else "STOPPED"
-    return {"worker_alive": alive}
+    return snapshot()
