@@ -494,7 +494,10 @@ def start_history_preload_worker():
         _set(status="RUNNING", started_at=datetime.now(timezone.utc).isoformat(),
              completed_at=None, duration_seconds=None,
              instrument_master_status="WAITING", instrument_master_error=None,
-             index_context_status="WAITING", index_context_errors=[], errors=[])
+             index_context_status="WAITING", index_context_errors=[], errors=[],
+             symbols={}, expected_equities=0, completed_equities=0,
+             ready_equities=0, failed_equities=0, cache_entries_pruned=0,
+             cache_prune_summary={})
         _thread = threading.Thread(
             target=_run_guarded, name="TradingPartnerStartupHistoryPreload", daemon=True,
         )
