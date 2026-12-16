@@ -274,7 +274,7 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
             session_key="paper_entry:2026-12-07:ABC",tick_size=".05",
             quote_snapshot=quote,require_market_session=True)
     quote["timestamp"]=now
-    monkeypatch.setattr(market_session,"market_session_status",lambda: {
+    monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
         "calendar_verified":True,"is_trading_day":False,"market_open":False,
         "entry_window_allowed_by_clock":False,"session_date":"2026-12-05"})
     with pytest.raises(ValueError,match="FINAL_NSE_MARKET_SESSION_NOT_OPEN"):
@@ -328,7 +328,7 @@ def test_final_paper_commit_enforces_cash_utilization_not_l2_depth(tmp_path,monk
     initialize_database()
     monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
         "calendar_verified":True,"is_trading_day":True,"market_open":True,
-        "session_date=datetime.now(ZoneInfo('Asia/Kolkata')).date().isoformat()})
+        "session_date":datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()})
     with pytest.raises(ValueError,match="PAPER_CASH_UTILIZATION_CAP_REACHED"):
         open_position("NSE:ABC-EQ","LONG",2000,"99.95","100.00","99.00","102.00",
             strategy_managed=True,tick_size=".05",quote_snapshot=quote,require_market_session=True)
