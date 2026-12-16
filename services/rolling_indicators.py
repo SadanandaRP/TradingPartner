@@ -136,7 +136,8 @@ def _calculate(payload):
     return {
         "symbol": symbol,
         "status": "READY" if (
-            ema_values and ema_values[-1] is not None
+            historical_five
+            and ema_values and ema_values[-1] is not None
             and atr_values and atr_values[-1] is not None
             and vwap_values and vwap_values[-1] is not None
             and rvol_values and rvol_values[-1] is not None

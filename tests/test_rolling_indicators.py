@@ -47,7 +47,7 @@ def test_rolling_snapshot_matches_batch_indicator_calculations(monkeypatch):
     assert result["generation"] == 7
 
 
-def test_indicator_worker_snapshot_is_not_entry_authorization(monkeypatch):
+def test_live_only_snapshot_stays_warming_until_history_is_seeded(monkeypatch):
     five = _candles(60, 300)
     fifteen = _candles(35, 900)
     monkeypatch.setattr(rolling, "_history_seed", lambda symbol: (([], []), None))
@@ -59,6 +59,7 @@ def test_indicator_worker_snapshot_is_not_entry_authorization(monkeypatch):
         "generation": 8,
     })
 
-    assert result["status"] == "READY"
+    assert result["status"] == "WARMING"
+    assert result["history_seed_status"] == "WAITING"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
