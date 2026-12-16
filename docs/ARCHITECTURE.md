@@ -56,12 +56,23 @@ The scanner produces research signals and per-symbol decisions. It does not dire
 
 Paper guardian failures are isolated so one position's unavailable quote or failed close does not intentionally discard management of unrelated positions. Exit validation is repeated within the serialized database close transaction.
 
+## Guardian stop, target and exit contract
+
+The guardian monitors strategy-managed positions approximately every five seconds using fresh executable-side prices (bid for long exits, ask for short exits), with FYERS socket data preferred and read-only REST fallback where needed.
+
+- It calculates cost-adjusted peak R and applies the profit-lock ladder: below 1.55R no lock; 1.55–2R lock 0R; 2–2.5R lock 1.80R; 2.5–3R lock 2.15R; at/above 3R lock peak R minus 0.45R, with a 2.15R minimum.
+- A hard 2% adverse-price stop is applied. Stop updates are conservative tick-rounded, require at least max(0.25R, ₹0.15) improvement and observe a three-second cooldown. Stops are never loosened.
+- The strategy computes and stores a target price based on available runway, but the current guardian does not explicitly trigger a close when that target is reached. The target is therefore not an active automatic TP rule at present.
+- At/after 15:12 IST it attempts EOD square-off; prior-session positions are handled as recovery exits when clock health is valid.
+- Invalid/stale quote or depth prevents an exit from being priced; one position's failure is isolated from others.
+
+The trailing-stop levels are intended protection logic, not guaranteed realized returns. The guardian depends on this process, provider connectivity and fresh executable quotes/depth; it cannot guarantee exits during outages.
+
 ## Safety and limitations
 
 - Host is loopback-only; FYERS is read-only; live order placement is hard-disabled.
 - Paper positions/fills are local simulations, not broker executions.
 - Cash sizing is 1×; no MIS leverage is simulated.
 - A local SQLite lock is single-host process protection, not distributed fencing or active-active failover.
-- The guardian depends on this process, FYERS connectivity and fresh executable quotes/depth; it cannot guarantee exits during power, network, machine or provider outages.
 - The opt-in candle-recovery coordinator is disabled by default. A reconnect does not imply automatic gap repair.
 - Historical data availability, sample evidence and software tests do not establish profitability, licensing, production readiness or broker reconciliation.

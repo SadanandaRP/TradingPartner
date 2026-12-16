@@ -22,11 +22,64 @@ The separate rolling-indicator worker publishes diagnostic snapshots:
 
 The indicator worker is asynchronous, consumes detached completed-candle snapshots, and reads history from local preload storage. It does not call FYERS or block the socket. A WARMING/ERROR snapshot is not a valid numeric signal; indicator status does not bypass scanner or paper-entry gates.
 
-## Scanner and paper workflow
+## Signal setup and scoring
 
-The scanner runs on a 300-second cadence and evaluates each symbol with its own diagnostics. It records signals, watchlist-only candidates and skip/rejection reasons. A research signal is not an instruction to trade.
+- Entry/setup timeframe: 5 minutes. Higher-timeframe trend-strength confirmation: 15-minute ADX14.
+- Impulse: 3–5 consecutive candles in one direction.
+- Pullback: 1–4 consecutive candles immediately after the impulse.
+- Pullback retracement must be 25–60% of the impulse range, measured to the deepest pullback extreme.
+- Trigger: latest completed 5-minute candle must confirm the impulse direction and close beyond the previous candle's high (long) or low (short).
+- Trigger checks also require a non-zero range, ATR14 and VWAP availability, body at least 50% of range, close in the upper 30% (long) or lower 30% (short), and VWAP distance no greater than 2.2 × ATR14.
+- ADX14 on 15 minutes must be at least 18.
+- Minimum composite score: 75/100. Weights: ADX momentum 25%, dual relative strength 25%, time-of-day RVOL 20%, golden retracement 15%, candle conviction/spread 15%.
+- Ranking: score descending, available runway R descending, then shorter pullback and shorter impulse.
+- EMA20 is calculated and displayed but is not currently a hard entry filter in evaluate_setup().
 
-A separate paper-entry authority validates the final FYERS quote/source/freshness, market session, kill switch, portfolio capacity, duplicate prevention and risk constraints before persisting a simulated position. The paper guardian manages only strategy-managed paper positions and uses fresh executable quote/depth data. No broker order is submitted.
+## Initial stop-loss and target calculation
+
+- Entry reference is the trigger candle close; the final paper fill uses the executable quote side (ask for long, bid for short).
+- Initial long stop is placed below the pullback low by 0.5 × ATR14. Initial short stop is above the pullback high by 0.5 × ATR14.
+- Stop distance must be at least max(ATR14, 0.45% of entry) and no greater than min(2.5 × ATR14, 1.5% of entry). Stop levels are rounded to the instrument tick.
+- The strategy checks nearby obstacles, the next ₹50 round-number level and remaining directional daily range (capped using 85% ADR).
+- A candidate needs at least 2R of available runway. The calculated target is derived from the available runway and rounded to tick size. This is the target recorded with the paper entry.
+
+## Position management and exit behavior
+
+The paper guardian runs on an approximately five-second cycle for open strategy-managed paper positions. It prefers fresh FYERS socket quote/depth data and uses read-only REST quote/depth fallback when needed. Exit decisions use executable-side prices: bid for a long position and ask for a short position. Quote/depth validity is checked before an exit.
+
+### Protective and trailing stop
+
+The guardian measures peak R after estimated round-trip trading costs and maintains a cost-aware protective stop. The current profit-lock ladder is:
+
+| Cost-adjusted peak R | Profit level protected by the trailing stop |
+|---|---:|
+| Below 1.55R | No profit lock |
+| 1.55R to below 2R | 0R |
+| 2R to below 2.5R | 1.80R |
+| 2.5R to below 3R | 2.15R |
+| 3R and above | Peak R − 0.45R, with a minimum lock of 2.15R |
+
+Further safeguards:
+- A hard 2% adverse-price stop is applied in addition to the profit-lock calculation.
+- Stop prices are rounded conservatively to the instrument tick.
+- A stop is only raised when the improvement is at least the greater of 0.25R or ₹0.15.
+- Stop updates have a minimum three-second cooldown.
+- The stop is never loosened.
+- A breached existing or newly tightened stop can trigger an exit, subject to fresh executable quote/depth validation.
+
+The lock levels are protective-stop calculations, not guaranteed realized returns. Slippage, gaps, unavailable quotes, exchange conditions and process/provider outages can change the actual exit.
+
+### Take-profit (TP) status — important implementation distinction
+
+The strategy calculates and stores a target price when creating a signal/paper position. However, the current guardian management path does not contain an explicit target-price-hit check or a TAKE_PROFIT close action. Therefore, the stored target is currently a planned/reference target, not a verified automatic TP execution rule. Positions are presently managed by protective-stop triggers and time-based exits. Do not describe the target as an active automatic take-profit until a target-trigger close path is implemented and verified.
+
+### Time-based exits and failure handling
+
+- At or after 15:12 IST, the guardian attempts EOD square-off when clock health is valid.
+- Positions carried from a prior IST session are handled as recovery/prior-session exits when clock health is valid.
+- If clock health or the opening timestamp is invalid, time-based exits are unavailable; protective stop checks remain active.
+- One position's quote or close failure is isolated and should not prevent management of other positions.
+- Exit requires valid FYERS executable quote/depth. If market data is unavailable or invalid, the guardian records an unavailable/error action rather than fabricating an exit price.
 
 ## Current Phase-1 paper risk limits
 
