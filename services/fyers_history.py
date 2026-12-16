@@ -82,13 +82,10 @@ def _write_daily_disk_cache(key,candles):
     except OSError:
         # Disk caching is an optimization; validated live provider data remains usable.
         return
-# Intraday candles must refresh inside the scanner freshness windows.
-# The old 8-hour TTL froze the first 5m/15m response for the rest of the
-# session, so the strategy later rejected it as stale even while FYERS was live.
-# These TTLs also bound REST usage: the automatic scanner runs every 5 minutes.
-# Provider history is the stable completed-session base. Live completed socket
-# candles are overlaid separately and their freshness is checked independently.
-# Reuse the base for the session instead of re-downloading it every scan.
+# Provider history is a stable completed-session base. The startup preload
+# refreshes the required date windows; scanner reads use require_cached=True and
+# never dispatch provider requests. Current-session freshness is checked against
+# completed WebSocket candles independently.
 _CACHE_TTL={"1":28800,"5":28800,"15":28800,"D":28800}
 
 def history_diagnostics(symbol: str, resolution: str, days: int, end_date: date | None = None):
@@ -491,11 +488,8 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         if socket_only_current_session else local_date
     )
     canonical = str(symbol).upper()
-    # Index context must not reuse an intraday REST snapshot for hours. The
-    # index websocket is not consistently delivering ticks on every account;
-    # refresh the official FYERS index history often enough to keep the
-    # completed-bar freshness gate meaningful. Equity bootstrap history keeps
-    # its longer cache to protect the shared REST quota.
+    # Prior-session index history is preloaded at application startup. The
+    # current-session freshness gate below remains tied to local WebSocket bars.
     is_market_index = canonical in {"NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"}
     # FYERS intraday history is capped by candle count. Keep bounded,
     # non-overlapping windows so every provider response can cover several
