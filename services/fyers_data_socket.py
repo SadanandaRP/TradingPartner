@@ -1266,6 +1266,7 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, buc
         if stamp in present
         and stamp + source_interval <= now
         and present[stamp].get("complete") is True
+        and present[stamp].get("minute_coverage_valid", True) is True
     ]
     forming = [
         stamp for stamp in expected
