@@ -74,6 +74,7 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
         return {
             "status": "READY", "validation": validation,
             "research_quote": research_quote, "m15": m15,
+            "feed_generation": bundle.get("feed_generation"),
             **({
                 "current_5m_volume_verified": bundle.get("current_5m_volume_verified") is True,
                 "volume_unverified_timestamps": list(
@@ -96,6 +97,7 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
     rolling_snapshot = get_indicator_snapshot(symbol)
     setup_args = {"tick_size": tick_size, "obstacles": obstacles,
         "indicator_snapshot": rolling_snapshot,
+        "feed_generation": prepared.get("feed_generation"),
         "adr_abs": str(ctx["adr_abs"]), "day_range": str(prepared["day_range"]),
         "relative_strength": str(ctx["relative_strength"]), "liquidity": str(ctx["liquidity"]),
         "minimum_score": minimum_score, "session_candles": today,

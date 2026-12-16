@@ -310,7 +310,7 @@ def pullback_retracement(side,impulse_high,impulse_low,pullback):
 
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
                    day_open=None,relative_strength=50,liquidity=50,spread_pct=".08",minimum_score=75,
-                   session_candles=None,time_of_day_rvol=None,indicator_snapshot=None):
+                   session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None):
     if len(candles_5m)<40 or len(candles_15m)<30:
         return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS"}
     closes=[dec(c["close"]) for c in candles_5m]
@@ -322,6 +322,10 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             == normalize_epoch_seconds(candles_5m[-1]["timestamp"])
         and int(indicator_snapshot.get("latest_15m_timestamp") or 0)
             == normalize_epoch_seconds(candles_15m[-1]["timestamp"])
+        and (
+            feed_generation is None
+            or int(indicator_snapshot.get("feed_generation") or 0) == int(feed_generation)
+        )
     )
     if snapshot_matches:
         e20_value=dec(indicator_snapshot["ema20"])
