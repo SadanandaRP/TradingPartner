@@ -136,6 +136,20 @@ def _normalize_database_history_rows(rows, resolution, start, end):
     return sorted(clean, key=lambda item: item["timestamp"])
 
 
+def history_candle_saved_at(symbol, resolution, session_date):
+    """Return the latest local persistence time for one exchange session."""
+    key_symbol = canonical_symbol(symbol)
+    start_epoch, end_epoch = _history_epoch_bounds(session_date, session_date)
+    from core.database import connect
+    with connect() as db:
+        row = db.execute(
+            "SELECT MAX(saved_at_epoch) AS saved_at FROM scanner_history_candles "
+            "WHERE symbol=? AND resolution=? AND timestamp>=? AND timestamp<?",
+            (key_symbol, str(resolution), start_epoch, end_epoch),
+        ).fetchone()
+    return float(row["saved_at"]) if row and row["saved_at"] is not None else None
+
+
 def read_history_candles(symbol, resolution, start, end):
     """Read canonical per-candle history from SQLite for an arbitrary date range."""
     global _DATABASE_CACHE_LAST_ERROR
