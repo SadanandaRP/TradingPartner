@@ -227,3 +227,19 @@ def test_scanner_uses_cache_only_history_and_websocket_only_quotes():
     assert strategy.count("require_cached=True") >= 5
     assert "allow_rest_fallback=False" in strategy
     assert "SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS" not in strategy
+
+
+def test_candle_page_exposes_live_rolling_indicator_snapshots_without_rest_or_recalculation():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    api = (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
+    rolling = (ROOT / "services" / "rolling_indicators.py").read_text(encoding="utf-8")
+    for field in ("ADX 14", "EMA 20", "ATR 14", "VWAP", "RELATIVE VOLUME 20",
+                  'id="rolling-indicator-table"', 'id="rolling-indicator-summary"'):
+        assert field in html
+    assert "rolling_indicator_universe" in api
+    assert 'payload["rolling_indicators"] = rolling_indicator_snapshot()' in api
+    assert "rollingSymbols[symbol]" in js
+    assert "latest_5m_timestamp" in js and "latest_15m_timestamp" in js
+    assert "get_indicator_snapshot" in rolling
+    assert "fetch_history" not in rolling

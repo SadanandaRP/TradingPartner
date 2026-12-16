@@ -1097,6 +1097,44 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   ];
   transportGrid.innerHTML=fields.map(([label,value])=>'<div><small>'+escHtml(label)+'</small><b>'+escHtml(value)+'</b></div>').join('');
  }
+ const rolling=p.rolling_indicators||{};
+ const rollingSymbols=rolling.symbols||{};
+ const rollingUniverse=Array.isArray(p.rolling_indicator_universe)?p.rolling_indicator_universe:Object.keys(rollingSymbols).sort();
+ const rollingReady=rollingUniverse.filter(symbol=>String(rollingSymbols[symbol]?.status||'').toUpperCase()==='READY').length;
+ const rollingErrors=rollingUniverse.filter(symbol=>String(rollingSymbols[symbol]?.status||'').toUpperCase()==='ERROR').length;
+ const rollingWarming=Math.max(0,rollingUniverse.length-rollingReady-rollingErrors);
+ set('rolling-indicator-summary',String(rolling.status||'STOPPED').toUpperCase()+' · READY '+rollingReady+'/'+rollingUniverse.length+' · WARMING '+rollingWarming+' · ERROR '+rollingErrors);
+ const indicatorValue=(value,digits=2)=>{
+  if(value===null||value===undefined||value==='')return '—';
+  const number=Number(value);
+  return Number.isFinite(number)?number.toFixed(digits):'—';
+ };
+ const indicatorTime=value=>{
+  const number=Number(value);
+  return Number.isFinite(number)&&number>0?new Date(number*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'—';
+ };
+ const indicatorUpdated=value=>{
+  if(!value)return '—';
+  const date=new Date(value);
+  return Number.isNaN(date.getTime())?'—':date.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+ };
+ const indicatorBody=$('rolling-indicator-table');
+ if(indicatorBody)indicatorBody.innerHTML=rollingUniverse.map(symbol=>{
+  const item=rollingSymbols[symbol]||{};
+  const status=String(item.status||(rolling.worker_alive?'WARMING':'WAITING')).toUpperCase();
+  const stateClass=status==='READY'?'ready':status==='ERROR'?'error':'warming';
+  const detail=item.history_seed_error||item.last_error||'Waiting for completed candle history and rolling updates.';
+  return '<tr><td><b>'+escHtml(symbol.replace(/^NSE:/,''))+'</b></td>'+
+   '<td><span class="rolling-indicator-state '+stateClass+'" title="'+escHtml(detail)+'">'+escHtml(status)+'</span></td>'+
+   '<td class="indicator-number">'+indicatorValue(item.adx14)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(item.ema20)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(item.atr14,3)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(item.vwap)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(item.relative_volume20,2)+'</td>'+
+   '<td>'+indicatorTime(item.latest_5m_timestamp)+'</td>'+
+   '<td>'+indicatorTime(item.latest_15m_timestamp)+'</td>'+
+   '<td>'+indicatorUpdated(item.updated_at)+'</td></tr>';
+ }).join('')||'<tr><td colspan="10" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
  const healthBody=$('datafeed-symbol-health');
  const summaryBody=$('datafeed-socket-summary');
  const socketStats=socketRows.reduce((acc,item)=>{

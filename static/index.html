@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=one-minute-diagnostics-2">
+<link rel="stylesheet" href="/static/styles.css?v=rolling-indicators-live-1">
 </head>
 <body>
 <div class="app-shell">
@@ -187,6 +187,15 @@
   <div class="candles-coverage-foot"><b id="datafeed-scanner-status">GAPS ARE INFORMATIONAL</b><span id="datafeed-reason">Each candidate is assessed independently before research and paper-entry eligibility.</span></div>
  </article>
 
+ <article class="candles-coverage-panel candles-indicator-panel">
+  <div class="candles-section-heading candles-coverage-heading">
+   <div><div class="candles-section-index">03 / LIVE INDICATORS</div><h3>Rolling indicator monitor</h3><p>Latest completed-candle values from the rolling engine. EMA 20, ATR 14, VWAP and Relative Volume 20 use 5-minute candles; ADX 14 uses 15-minute candles.</p></div>
+   <div class="candles-indicator-meta"><span class="candles-readonly-tag">SOCKET-DERIVED · READ ONLY</span><b id="rolling-indicator-summary">WAITING FOR SNAPSHOTS</b></div>
+  </div>
+  <div class="table-scroll candles-indicator-scroll"><table class="wide-table candles-indicator-table"><thead><tr><th>SYMBOL</th><th>STATE</th><th>ADX 14 <small>15M</small></th><th>EMA 20 <small>5M</small></th><th>ATR 14 <small>5M</small></th><th>VWAP <small>5M</small></th><th>RELATIVE VOLUME 20 <small>5M</small></th><th>LATEST 5M</th><th>LATEST 15M</th><th>UPDATED</th></tr></thead><tbody id="rolling-indicator-table"><tr><td colspan="10" class="empty-cell">Waiting for rolling indicator snapshots.</td></tr></tbody></table></div>
+  <div class="candles-coverage-foot"><b>COMPLETED CANDLES ONLY</b><span>Values update when the rolling worker processes new completed candles. The page refreshes the displayed snapshot every 5 seconds; it does not trigger calculations or REST requests.</span></div>
+ </article>
+
  <article class="candles-coverage-panel candles-source-chain-panel">
   <div class="candles-section-heading">
    <div><div class="candles-section-index">03 / SOURCE-CHAIN DIAGNOSTICS</div><h3>Why each candle did or did not build</h3><p>Inspect the exact source timestamps, source counts, completion state and reported blocker for each symbol.</p></div>
@@ -272,6 +281,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=one-minute-diagnostics-6" defer></script>
+<script src="/static/app.js?v=rolling-indicators-live-1" defer></script>
 </body>
 </html>

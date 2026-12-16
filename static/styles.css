@@ -1160,3 +1160,22 @@ td{color:#b8c4ce}
 
 /* The master decision ledger is the single visible per-symbol diagnostic surface. */
 #page-strategy .scanner-results-panel{display:none!important}
+
+
+/* Live rolling-indicator table on the Candle page */
+.candles-indicator-panel{min-width:0}
+.candles-indicator-meta{display:flex;flex-direction:column;align-items:flex-end;gap:7px;white-space:nowrap}
+.candles-indicator-meta>b{font:9px 'DM Mono',monospace;letter-spacing:.04em;color:#91a7bc}
+.candles-indicator-scroll{max-height:560px;overflow:auto}
+.candles-indicator-table{min-width:1160px;font-variant-numeric:tabular-nums}
+.candles-indicator-table th{position:sticky;top:0;z-index:2;background:#111c29;white-space:nowrap}
+.candles-indicator-table th small{display:block;margin-top:3px;color:#70869b;font:8px 'DM Mono',monospace}
+.candles-indicator-table td{color:#c0ccda;font:10px 'DM Mono',monospace;white-space:nowrap}
+.candles-indicator-table td:first-child{font-family:'Inter',sans-serif}
+.candles-indicator-table td:first-child b{color:#e0e9f2;font-size:10px;font-weight:650}
+.candles-indicator-table .indicator-number{color:#dce8f3;text-align:right}
+.rolling-indicator-state{display:inline-flex;align-items:center;padding:3px 6px;border:1px solid;border-radius:4px;font:8px 'DM Mono',monospace;letter-spacing:.05em}
+.rolling-indicator-state.ready{color:#80d5b1;border-color:rgba(88,199,160,.25);background:rgba(88,199,160,.07)}
+.rolling-indicator-state.warming{color:#d8b979;border-color:rgba(216,185,121,.22);background:rgba(216,185,121,.06)}
+.rolling-indicator-state.error{color:#ef9292;border-color:rgba(239,146,146,.24);background:rgba(239,146,146,.06)}
+@media(max-width:700px){.candles-indicator-meta{align-items:flex-start}.institution-candles .candles-indicator-panel{padding:14px}}

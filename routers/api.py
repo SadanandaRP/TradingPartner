@@ -894,6 +894,9 @@ def data_feed_quality():
  state = socket_snapshot()
  payload = _apply_scanner_startup_readiness(_apply_fresh_data_feed_check(_build_data_feed_quality(state), state))
  payload["fyers_rest_usage"] = rest_usage_snapshot()
+ from services.rolling_indicators import snapshot as rolling_indicator_snapshot
+ payload["rolling_indicators"] = rolling_indicator_snapshot()
+ payload["rolling_indicator_universe"] = list(WATCHLIST.values()) + ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"]
  return payload
 
 
