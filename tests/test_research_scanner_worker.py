@@ -2,11 +2,6 @@ from services.research_scanner_worker import _research_decisions
 
 
 
-def _mock_completed_candle_history_bootstrap(monkeypatch):
-    from services import candle_history_bootstrap
-    monkeypatch.setattr(candle_history_bootstrap, "snapshot", lambda: {"status": "COMPLETE"})
-
-
 def test_research_decisions_preserves_every_ranked_outcome_status():
     rows = [
         {"symbol": "NSE:AAA-EQ", "status": "REJECTED", "reason": "History integrity failed"},
