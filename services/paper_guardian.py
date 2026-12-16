@@ -48,7 +48,10 @@ def _close_with_verified_depth(position,quote,reason):
 
 def manage_strategy_positions(quotes_by_symbol):
     actions=[]
-    clock=get_clock_health()
+    try:
+        clock=get_clock_health()
+    except Exception:
+        clock={}
     clock_ok=clock.get("status")=="VALID"
     with connect() as db:
         rows=[dict(r) for r in db.execute("SELECT * FROM positions WHERE status='OPEN' AND strategy_managed=1")]

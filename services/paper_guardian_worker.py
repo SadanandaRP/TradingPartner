@@ -45,56 +45,64 @@ def _build_position_quote_map(active):
     mapping = {}
     fallback = []
     for position in active:
-        original = position["symbol"]
-        symbol = canonical_symbol(original)
-        depth = depth_snapshot(symbol, max_age_seconds=15)
-        quote = quote_snapshot(symbol)
-
-        if depth and depth.get("valid"):
-            bids = depth.get("bids") or []
-            asks = depth.get("asks") or []
-            mapping[original] = {
-                "symbol": display_symbol(symbol), "fyers_symbol": symbol,
-                "source": "FYERS", "quote_source": "FYERS_DATA_SOCKET",
-                "bid": depth.get("bid"), "ask": depth.get("ask"),
-                "ltp": (quote or {}).get("ltp") or depth.get("ltp"),
-                "volume": (quote or {}).get("volume") or depth.get("volume") or 0,
-                "response_received_at": depth.get("received_at"),
-                "received_at": depth.get("received_at"),
-                "depth_snapshot_received_at": depth.get("received_at"),
-                "depth_valid": True, "depth_source": "FYERS_DEPTH_SOCKET",
-                "bid_top_qty": depth.get("bid_size"), "ask_top_qty": depth.get("ask_size"),
-                "bid_depth_qty": sum(int(row.get("size") or 0) for row in bids),
-                "ask_depth_qty": sum(int(row.get("size") or 0) for row in asks),
-                "bid_levels": bids, "ask_levels": asks,
-            }
-            continue
-
-        if quote:
-            candidate = {
-                "symbol": display_symbol(symbol), "fyers_symbol": symbol,
-                "source": "FYERS_DATA_SOCKET",
-                "bid": quote.get("bid"), "ask": quote.get("ask"),
-                "ltp": quote.get("ltp"), "volume": quote.get("volume"),
-                "timestamp": quote.get("last_trade_timestamp"),
-                "last_trade_timestamp": quote.get("last_trade_timestamp"),
-                "response_received_at": quote.get("received_at"),
-                "received_at": quote.get("received_at"),
-                "quote_valid": True,
-            }
-            from services.market_data import validate_executable_exit_quote
-            check = validate_executable_exit_quote(
-                candidate, symbol=original, side=position["side"],
-                quantity=int(position["quantity"]), require_depth=False,
-                max_age_seconds=15,
-            )
-            if check["valid"]:
-                mapping[original] = candidate
+        try:
+            original = position["symbol"]
+            symbol = canonical_symbol(original)
+            depth = depth_snapshot(symbol, max_age_seconds=15)
+            quote = quote_snapshot(symbol)
+    
+            if depth and depth.get("valid"):
+                bids = depth.get("bids") or []
+                asks = depth.get("asks") or []
+                mapping[original] = {
+                    "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+                    "source": "FYERS", "quote_source": "FYERS_DATA_SOCKET",
+                    "bid": depth.get("bid"), "ask": depth.get("ask"),
+                    "ltp": (quote or {}).get("ltp") or depth.get("ltp"),
+                    "volume": (quote or {}).get("volume") or depth.get("volume") or 0,
+                    "response_received_at": depth.get("received_at"),
+                    "received_at": depth.get("received_at"),
+                    "depth_snapshot_received_at": depth.get("received_at"),
+                    "depth_valid": True, "depth_source": "FYERS_DEPTH_SOCKET",
+                    "bid_top_qty": depth.get("bid_size"), "ask_top_qty": depth.get("ask_size"),
+                    "bid_depth_qty": sum(int(row.get("size") or 0) for row in bids),
+                    "ask_depth_qty": sum(int(row.get("size") or 0) for row in asks),
+                    "bid_levels": bids, "ask_levels": asks,
+                }
                 continue
-        # An incomplete/invalid socket L1 quote is not sufficient to monitor
-        # a position. Try the read-only REST quote + depth path instead.
-        fallback.append(position)
-
+    
+            if quote:
+                candidate = {
+                    "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+                    "source": "FYERS_DATA_SOCKET",
+                    "bid": quote.get("bid"), "ask": quote.get("ask"),
+                    "ltp": quote.get("ltp"), "volume": quote.get("volume"),
+                    "timestamp": quote.get("last_trade_timestamp"),
+                    "last_trade_timestamp": quote.get("last_trade_timestamp"),
+                    "response_received_at": quote.get("received_at"),
+                    "received_at": quote.get("received_at"),
+                    "quote_valid": True,
+                }
+                from services.market_data import validate_executable_exit_quote
+                check = validate_executable_exit_quote(
+                    candidate, symbol=original, side=position["side"],
+                    quantity=int(position["quantity"]), require_depth=False,
+                    max_age_seconds=15,
+                )
+                if check["valid"]:
+                    mapping[original] = candidate
+                    continue
+            # An incomplete/invalid socket L1 quote is not sufficient to monitor
+            # a position. Try the read-only REST quote + depth path instead.
+            fallback.append(position)
+    
+        except Exception as exc:
+            _logger.warning(
+                "Guardian socket quote lookup unavailable for %s (%s).",
+                position.get("symbol", "UNKNOWN"), type(exc).__name__,
+            )
+            fallback.append(position)
+            continue
     if fallback:
         try:
             rows = fetch_live_quotes([p["symbol"] for p in fallback])
