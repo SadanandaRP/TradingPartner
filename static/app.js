@@ -1059,15 +1059,16 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
       ? fmtTime(continuity.recent_window_start)+' – '+fmtTime(continuity.recent_window_end)
       : (continuity.recent_window_status||'No closed session minutes');
     const unconfirmedReasons=Object.fromEntries((continuity.recent_unconfirmed_details||[]).map(item=>[item.timestamp,item.reason||'UNCONFIRMED']));
+    const unconfirmedLine=Array.isArray(continuity.recent_unconfirmed_timestamps)&&continuity.recent_unconfirmed_timestamps.length
+      ?continuity.recent_unconfirmed_timestamps.map(stamp=>fmtTime(stamp)+' '+(unconfirmedReasons[stamp]||'NO_COMPLETED_SOURCE_ROW_OR_INSUFFICIENT_CALLBACK_EVIDENCE')).join(', ')
+      :'—';
     const detailTimes=[
       ['Completed',continuity.recent_completed_timestamps],
-      ['Unconfirmed',Array.isArray(continuity.recent_unconfirmed_timestamps)&&continuity.recent_unconfirmed_timestamps.length
-        ?continuity.recent_unconfirmed_timestamps.map(stamp=>fmtTime(stamp)+' '+(unconfirmedReasons[stamp]||'NO_COMPLETED_SOURCE_ROW_OR_INSUFFICIENT_CALLBACK_EVIDENCE'))
-        :[]],
+      ['Unconfirmed',unconfirmedLine],
       ['Missing / no trade',continuity.recent_missing_timestamps],
       ['Feed gap',continuity.recent_feed_gap_timestamps],
       ['Forming',continuity.recent_forming_timestamps]
-    ].map(([label,stamps])=>label+': '+(Array.isArray(stamps)&&stamps.length?stamps.map(fmtTime).join(', '):'—')).join('\\n');
+    ].map(([label,values])=>label+': '+(typeof values==='string'?values:Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—')).join('\\n');
     const coverage='Last closed minutes '+recentObserved+'/'+recentExpected+' observed · completed '+recentCompleted+' · unconfirmed '+recentUnconfirmed+' · no-trade/missing '+recentMissing+' · feed gaps '+recentFeedGaps+' · forming now '+recentForming+' · '+range;
     const bars=Number(pipe.one_minute_bars_created||0)+' created';
     const barTitle='Completed session minutes: '+Number(continuity.completed_minutes||0)+' / '+Number(continuity.expected_minutes_from_open||0)+'\\nUnconfirmed elapsed minutes: '+Number(continuity.unconfirmed_minutes||0)+'\\nRaw callbacks: '+Number(socket.raw_callback_count||0)+'\\nLast callback: '+fmtTime(socket.last_raw_callback_at)+'\\nLast rejection: '+(pipe.last_rejection_reason||'None reported')+'\\n'+detailTimes;
