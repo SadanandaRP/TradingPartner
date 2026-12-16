@@ -772,9 +772,11 @@ function renderScanResult(r){
     else if(runwayFails>0)explanation='Quality passed, but available price runway was below the required 2R ('+runwayFails+' setup checks failed).';
     else explanation='Quality passed, but stop/runway validation did not complete successfully.';
    }
-   setup=' · '+(d.windows_tested||0)+' windows / '+(d.pullbacks_in_range||0)+' pullbacks / '+(d.valid_triggers||0)+' valid triggers'+(explanation?' — '+explanation:'');
+   setup=' · '+(d.windows_tested||0)+' windows / '+(d.pullbacks_in_range||0)+' pullbacks / '+(d.valid_triggers||0)+' valid triggers';
   }
-  return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc((s.reason||s.message||'—')+blockers+validation+quoteBasis+costText+setup)+'</td></tr>';
+  const rawReason=String(s.reason||s.message||'—');
+  const primaryReason=explanation||rawReason.replaceAll('_',' ');
+  return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc(primaryReason+blockers+validation+quoteBasis+costText+setup)+'</td></tr>';
  }).join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No qualifying stock setups returned. Check market-data and candidate filters.')+'</td></tr>';
 }
 
