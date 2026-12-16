@@ -978,5 +978,5 @@ def test_scanner_readiness_waits_for_index_context_preload(monkeypatch):
     result = _check_market_data_readiness()
 
     assert result["status"] == "WAITING_FOR_HISTORY_PRELOAD"
-    assert "index" in result["reason"].lower()
+    assert "nifty" in result["reason"].lower() and "vix" in result["reason"].lower()
     assert result["entry_authorized"] is False
