@@ -139,3 +139,11 @@ def test_candle_dashboard_exposes_latest_closed_bucket_and_source_timestamps():
     assert "diag.latest_closed_bucket||{}" in js
     assert "source timestamps" in js
     assert "volume_baseline_reason" not in js
+
+
+def test_candle_chain_uses_active_bucket_source_timestamps_not_previous_audit_constituents():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
+    assert '"observed_source_timestamps": sorted(present)' in socket
+    assert "Array.isArray(diag.observed_source_timestamps)" in js
+    assert "constituentTimes.length?constituentTimes.join" not in js
