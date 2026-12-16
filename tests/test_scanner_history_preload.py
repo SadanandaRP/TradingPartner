@@ -3,7 +3,7 @@ from datetime import date, timedelta
 from services import scanner_history_preload as preload
 
 
-def test_equity_preload_uses_the_same_three_non_overlapping_five_minute_windows(monkeypatch):
+def test_equity_full_preload_uses_the_same_three_non_overlapping_five_minute_windows(monkeypatch):
     calls = []
     persisted = []
 
@@ -19,7 +19,7 @@ def test_equity_preload_uses_the_same_three_non_overlapping_five_minute_windows(
     )
 
     end = date(2026, 12, 15)
-    preload._preload_intraday("NSE:RELIANCE-EQ", 23, end)
+    preload._fetch_full_intraday("NSE:RELIANCE-EQ", 23, end)
 
     assert [item[2] for item in calls] == [8, 8, 7]
     assert calls[0][3] == end
@@ -28,7 +28,7 @@ def test_equity_preload_uses_the_same_three_non_overlapping_five_minute_windows(
     assert [item[2] for item in persisted] == [8, 8, 7]
 
 
-def test_index_preload_uses_one_twenty_day_five_minute_window(monkeypatch):
+def test_index_full_preload_uses_one_twenty_day_five_minute_window(monkeypatch):
     calls = []
     monkeypatch.setattr(
         "services.fyers_history.fetch_history",
@@ -40,12 +40,37 @@ def test_index_preload_uses_one_twenty_day_five_minute_window(monkeypatch):
         lambda *args, **kwargs: None,
     )
 
-    preload._preload_intraday(
+    preload._fetch_full_intraday(
         "NSE:NIFTY50-INDEX", 20, date(2026, 12, 15),
     )
 
     assert len(calls) == 1
     assert calls[0][1:3] == ("5", 20)
+
+
+def test_complete_intraday_database_cache_is_reused_without_rest(monkeypatch):
+    end = date(2026, 12, 15)
+    cached_rows = [{"timestamp": 1, "open": "100", "high": "101",
+                    "low": "99", "close": "100", "volume": "1000"}]
+    monkeypatch.setattr(
+        "services.fyers_history.read_history_candles",
+        lambda *args, **kwargs: cached_rows,
+    )
+    monkeypatch.setattr(
+        preload, "_intraday_history_validation",
+        lambda *args, **kwargs: {"valid": True, "sessions": [f"S{i}" for i in range(20)]},
+    )
+    monkeypatch.setattr(preload, "_cache_equity_intraday_windows", lambda *args, **kwargs: None)
+
+    def forbidden_rest(*args, **kwargs):
+        raise AssertionError("A complete startup database cache must be reused without REST.")
+
+    monkeypatch.setattr("services.fyers_history.fetch_history", forbidden_rest)
+
+    result = preload._preload_intraday("NSE:RELIANCE-EQ", 23, end)
+
+    assert result["source"] == "SQLITE_REUSED"
+    assert result["candles"] == 1
 
 
 def test_preload_symbol_preserves_database_or_history_failure_detail(monkeypatch):
