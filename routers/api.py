@@ -1,7 +1,7 @@
 import csv,io,json
 from decimal import Decimal
 from datetime import datetime,timezone
-from fastapi import APIRouter,HTTPException,Request
+from fastapi import APIRouter,HTTPException
 from fastapi.responses import PlainTextResponse,Response,StreamingResponse
 from pydantic import BaseModel,Field
 from core.database import connect
@@ -1422,19 +1422,21 @@ def socket_quotes():
     }
 
 @router.get('/quotes/stream')
-def socket_quote_stream(request: Request):
-    """Push quote snapshots until the client disconnects or app shutdown begins."""
+def socket_quote_stream():
+    """Push quote snapshots in bounded SSE sessions so shutdown can drain cleanly."""
     import json
     import time
     from services.fyers_data_socket import snapshot as socket_snapshot
 
-    shutdown_event = request.app.state.shutdown_event
-
     def events():
         last_signature = None
         last_emit = 0.0
+        stream_started = time.monotonic()
         yield "retry: 1000\n\n"
-        while not shutdown_event.is_set():
+        # EventSource reconnects automatically after each bounded session. Keeping
+        # each response shorter than Uvicorn's 5s graceful timeout guarantees that
+        # no idle browser stream can hold process shutdown open.
+        while time.monotonic() - stream_started < 4.0:
             stream_state = socket_snapshot()
             signature = (
                 stream_state.get("messages_received", 0),
@@ -1451,9 +1453,7 @@ def socket_quote_stream(request: Request):
             elif now - last_emit >= 10.0:
                 yield ": keep-alive\n\n"
                 last_emit = now
-            # Event.wait wakes immediately on shutdown instead of sleeping out
-            # the polling interval and delaying graceful connection closure.
-            shutdown_event.wait(0.05)
+            time.sleep(0.05)
 
     return StreamingResponse(
         events(),
