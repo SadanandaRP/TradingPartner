@@ -1103,3 +1103,20 @@ td{color:#b8c4ce}
  .institution-candles .socket-symbol-card>summary{grid-template-columns:1fr}
  .institution-candles .socket-symbol-status,.institution-candles .socket-symbol-gap{text-align:left;justify-self:start}
 }
+
+
+/* Softer foreground contrast for the candle operations page */
+.institution-candles{
+ --candle-text:#cbd4de;
+}
+.institution-candles .candles-title-block h2{color:#cbd4de}
+.institution-candles .candles-update-block b{color:#c4ced9}
+.institution-candles .candles-kpi-card>b{color:#c7d1dc}
+.institution-candles .candles-section-heading h3{color:#cbd4de}
+.institution-candles .candles-stage-heading b{color:#c7d1dc}
+.institution-candles .candles-stage-value{color:#cbd5df}
+.institution-candles .candles-execution-cell b{color:#c2ccd7}
+.institution-candles .candles-disclosure-title b{color:#c5cfda}
+.institution-candles .candles-global-checks b,
+.institution-candles #datafeed-transport-health b{color:#c2ccd7}
+.institution-candles .socket-summary-card b{color:#c5cfda}
