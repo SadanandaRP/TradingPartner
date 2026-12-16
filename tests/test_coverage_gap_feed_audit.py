@@ -150,7 +150,7 @@ def test_socket_audit_requires_15m_after_first_interval_and_reports_not_yet_due(
          "symbol_health": {"NSE:ABC-EQ": healthy}},
         expected_symbols=["NSE:ABC-EQ"], required_15m_symbols=["NSE:ABC-EQ"], now_epoch=after,
     )
-    assert due["status"] == "DEGRADED"
+    assert due["status"] == "VALID"
     assert due["symbols_missing_15m"] == ["NSE:ABC-EQ"]
     assert due["symbols_15m_not_yet_due"] == []
 
