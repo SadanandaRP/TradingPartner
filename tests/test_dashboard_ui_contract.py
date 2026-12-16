@@ -141,6 +141,23 @@ def test_candle_dashboard_exposes_latest_closed_bucket_and_source_timestamps():
     assert "volume_baseline_reason" not in js
 
 
+
+def test_one_minute_source_chain_shows_distinct_recent_coverage_counts():
+    socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+    for field in (
+        '"recent_completed_minutes": recent_completed',
+        '"recent_forming_minutes": recent_forming',
+        '"recent_missing_minutes": len(recent_classifications["NO_TRADE"])',
+        '"recent_unconfirmed_minutes": len(recent_classifications["UNCONFIRMED"])',
+        '"recent_feed_gap_minutes": len(recent_classifications["FEED_GAP"])',
+    ):
+        assert field in socket
+    for label in ("completed ", "forming ", "unconfirmed ", "missing ", "feed gaps "):
+        assert label in js
+    assert "completed/forming/unconfirmed/missing/feed-gap minutes" in html
+
 def test_candle_chain_uses_active_bucket_source_timestamps_not_previous_audit_constituents():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
