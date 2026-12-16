@@ -13,7 +13,7 @@ import queue
 import threading
 import time
 
-from services.strategy_engine import adx_wilder_state, atr, ema, relative_volume, true_ranges, vwap
+from services.strategy_engine import adx_wilder_state, atr, ema, relative_volume, vwap
 from core.time_utils import epoch_ist_date
 
 _QUEUE = queue.Queue(maxsize=256)
@@ -258,7 +258,7 @@ class _RollingState:
 def _calculate(payload):
     symbol = payload["symbol"]
     (historical_five, historical_fifteen), seed_error = _history_seed(symbol)
-    if not historical_five or len(historical_fifteen) < 29:
+    if not historical_five or len(historical_fifteen) < 28:
         return {
             "symbol": symbol, "status": "WARMING",
             "generation": payload["generation"],
