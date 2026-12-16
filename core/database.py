@@ -31,6 +31,7 @@ def initialize_database():
         CREATE TABLE IF NOT EXISTS positions(position_id TEXT PRIMARY KEY,symbol TEXT,side TEXT,quantity INTEGER,entry_price TEXT,stop_loss TEXT,target_price TEXT,status TEXT,opened_at TEXT,closed_at TEXT,exit_price TEXT,gross_pnl TEXT,net_pnl TEXT);
         CREATE TABLE IF NOT EXISTS experiments(experiment_id TEXT PRIMARY KEY,strategy_version TEXT,hypothesis TEXT,parameters_json TEXT,development_period TEXT,experiment_count INTEGER,status TEXT,created_at TEXT);
         CREATE TABLE IF NOT EXISTS app_state(key TEXT PRIMARY KEY,value TEXT);
+        CREATE TABLE IF NOT EXISTS scanner_history_cache (symbol TEXT NOT NULL, resolution TEXT NOT NULL, days INTEGER NOT NULL, end_date TEXT NOT NULL, candles_json TEXT NOT NULL, saved_at_epoch REAL NOT NULL, PRIMARY KEY(symbol,resolution,days,end_date));
         """)
         existing={r["name"] for r in db.execute("PRAGMA table_info(positions)")}
         migrations={
