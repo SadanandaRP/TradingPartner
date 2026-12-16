@@ -211,6 +211,7 @@ def test_scanner_history_preload_diagnostics_are_visible_and_assets_are_synced()
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "HISTORY PRELOAD" in js
+    assert "Scanner REST requests:" in js
     assert "EQUITY HISTORY READY" in js
     assert "instrument_master_error" in js
     assert "preload.errors" in js
