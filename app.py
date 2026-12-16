@@ -38,6 +38,7 @@ async def lifespan(app: FastAPI):
 
         from services.paper_guardian_worker import start_guardian_worker
         from services.fyers_data_socket import start_fyers_data_socket
+        from services.rolling_indicators import start_rolling_indicator_worker
         from services.research_scanner_worker import start_research_scanner
         from services.scanner_history_preload import start_history_preload_worker
         from services.premarket_intelligence import start_premarket_worker
@@ -45,6 +46,7 @@ async def lifespan(app: FastAPI):
 
         workers_may_have_started = True
         start_guardian_worker()
+        start_rolling_indicator_worker()
         start_fyers_data_socket()
         start_history_preload_worker()
         start_research_scanner()
@@ -74,11 +76,13 @@ async def _stop_background_services():
     from services.research_scanner_worker import stop_research_scanner
     from services.scanner_history_preload import stop_history_preload_worker
     from services.fyers_data_socket import stop_fyers_data_socket
+    from services.rolling_indicators import stop_rolling_indicator_worker
     from services.premarket_intelligence import stop_premarket_worker
     from services.deferred_research_scheduler import stop_scheduler
 
     tasks = (
         ("fyers_socket", stop_fyers_data_socket),
+        ("rolling_indicators", stop_rolling_indicator_worker),
         ("paper_guardian", stop_guardian_worker),
         ("research_scanner", stop_research_scanner),
         ("startup_history_preload", stop_history_preload_worker),

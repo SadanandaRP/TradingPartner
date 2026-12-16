@@ -900,6 +900,36 @@ def _finalize_due_candles_locked():
             **({"initial_pass_completed_at": completed_at} if initial_pass else {}),
         )
 
+    # Publish detached canonical snapshots only after all timeframe passes and
+    # the full validation phase succeeded. The downstream worker is non-blocking
+    # and performs no work on the FYERS event/tick ingestion threads.
+    try:
+        from services.rolling_indicators import publish_completed_candles
+
+        with _LOCK:
+            indicator_generation = int(_CANDLE_VALIDATION_STATE.get("generation") or 0)
+            indicator_payloads = {
+                symbol: (
+                    [
+                        dict(row) for row in _candles.get((symbol, 5), {}).values()
+                        if row.get("complete") is True
+                        and int(row.get("timestamp", 0)) + 300 <= completed_at
+                    ],
+                    [
+                        dict(row) for row in _candles.get((symbol, 15), {}).values()
+                        if row.get("complete") is True
+                        and int(row.get("timestamp", 0)) + 900 <= completed_at
+                    ],
+                )
+                for symbol in build_symbols
+            }
+        for symbol, (five_rows, fifteen_rows) in indicator_payloads.items():
+            publish_completed_candles(
+                symbol, five_rows, fifteen_rows, indicator_generation,
+            )
+    except Exception:
+        _logger.exception("Completed-candle indicator snapshot publication failed.")
+
 def _validate_completed_candles(symbols, *, now_epoch):
     """Validate all completed 1m/5m/15m candles after the full 15m build pass.
 
