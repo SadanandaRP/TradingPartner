@@ -544,12 +544,12 @@ function renderScanner(s){
  }
 
 
- renderScanResult({status:s?.last_status||'AWAITING SCAN',
-  signals:Array.isArray(s?.last_signals)?s.last_signals:[],
-  reason:s?.last_reason||'No automatic research decisions yet.',
-  last_universe_ranked:s?.last_universe_ranked,
-  last_watchlist_only_count:s?.last_watchlist_only_count,
-  symbol_scan_timings:s?.last_symbol_scan_timings});
+ renderScanResult({status:s?.status||s?.last_status||'AWAITING SCAN',
+  signals:Array.isArray(s?.signals)?s.signals:(Array.isArray(s?.last_signals)?s.last_signals:[]),
+  reason:s?.reason||s?.last_reason||'No research decisions yet.',
+  last_universe_ranked:s?.universe_ranked??s?.last_universe_ranked,
+  last_watchlist_only_count:s?.watchlist_only_count??s?.last_watchlist_only_count,
+  symbol_scan_timings:s?.symbol_scan_timings||s?.last_symbol_scan_timings});
 }
 
 function renderScannerDeepDiagnostics(s){
