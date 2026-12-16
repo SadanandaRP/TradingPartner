@@ -97,6 +97,8 @@ def _preload_intraday(symbol: str, days: int, end_date):
 def _preload_symbol(symbol: str, *, equity: bool, local_date):
     from services.fyers_history import fetch_history
 
+    if _stop.is_set():
+        raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
     daily_error = None
     intraday_error = None
     _symbol_update(symbol, daily_status="RUNNING", intraday_status="RUNNING")
@@ -121,6 +123,8 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
         _symbol_update(symbol, daily_status="FAILED", daily_error=daily_error)
 
     try:
+        if _stop.is_set():
+            raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
         _preload_intraday(
             symbol, 23 if equity else 20, local_date - timedelta(days=1),
         )
@@ -142,6 +146,9 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
 
 
 def _run():
+    if _stop.is_set():
+        _set(status="STOPPED", completed_at=datetime.now(timezone.utc).isoformat())
+        return
     from services.market_data import WATCHLIST
     from services.scanner import load_instrument_tick_sizes
 
@@ -185,6 +192,10 @@ def _run():
         index_context_errors=index_errors,
     )
 
+    if _stop.is_set():
+        _set(status="STOPPED", completed_at=datetime.now(timezone.utc).isoformat())
+        return
+
     equities = list(WATCHLIST.values())
     for symbol in equities:
         _symbol_update(symbol, status="WAITING", daily_status="WAITING",
@@ -226,6 +237,10 @@ def _run_guarded():
     try:
         _run()
     except Exception as exc:
+        if _stop.is_set():
+            _set(status="STOPPED", completed_at=datetime.now(timezone.utc).isoformat(),
+                 duration_seconds=round(time.monotonic() - started, 3))
+            return
         detail = "HISTORY_PRELOAD_WORKER_FAILED: " + _error_text(exc)
         current = snapshot()
         errors = list(current.get("errors") or [])
