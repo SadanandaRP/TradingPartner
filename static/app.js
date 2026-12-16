@@ -1023,6 +1023,45 @@ function renderDataFeedQuality(payload){
   return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.recent+' / '+(expected||'—')+'</td><td>'+row.continuous+' / '+(expected||'—')+'</td><td>'+row.feedValid+' / '+(row.feedRequired||'—')+'</td><td>'+gapCell+'</td></tr>';
  }).join('')||'<tr><td colspan="6">No candle quality snapshot has been published yet. Waiting for the next completed build and validation cycle.</td></tr>';
 
+ const chainTimeList=(values)=>Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—';
+ const chainRows=Array.isArray(p.feed_diagnostics?.candles?.per_symbol_candle_diagnostics)?p.feed_diagnostics.candles.per_symbol_candle_diagnostics:[];
+ const chainCell=value=>'<span class="candles-chain-value">'+escHtml(value||'—')+'</span>';
+ const chainBody=(tf)=>{
+  const body=$('candle-chain-'+tf);if(!body)return;
+  const rows=symbols.map(item=>{
+   const symbol=String(item.symbol||'—');
+   const candle=item.candles?.[tf]||{};
+   const diag=candle.construction_diagnostic||{};
+   const audit=chainRows.find(entry=>entry.symbol===symbol)?.[tf]||{};
+   const constituents=Array.isArray(audit.constituents)?audit.constituents:[];
+   const constituentTimes=constituents.map(source=>fmtTime(source.timestamp)).filter(value=>value!=='—');
+   const observed=Number.isFinite(Number(diag.observed_source_count))?Number(diag.observed_source_count):constituents.length;
+   const expectedSources=Number(diag.expected_source_count)||(tf==='5m'?5:tf==='15m'?3:0);
+   const count=expectedSources?observed+'/'+expectedSources:String(observed);
+   const missing=chainTimeList(diag.missing_source_timestamps);
+   const forming=chainTimeList(diag.forming_source_timestamps);
+   const pending=chainTimeList(diag.pending_source_timestamps);
+   const reason=(audit.reasons||[]).join(', ')||diag.reason||diag.status||candle.status||'No rejection reason reported';
+   const bucket=diag.latest_closed_bucket||{};
+   const buildState=bucket.status?(bucket.status+(bucket.reason?' · '+bucket.reason:'')):reason;
+   if(tf==='1m'){
+    const socket=socketRows.find(entry=>entry.symbol===symbol)||{};
+    const pipe=socket.candle_pipeline||{};
+    const continuity=socket.local_1m_session_continuity||{};
+    const last=pipe.last_exchange_timestamp||diag.latest_source_timestamp||null;
+    const status=diag.reason||diag.status||candle.status||'Source capture active';
+    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+Number(pipe.one_minute_bars_created||0)+'</td><td>'+escHtml(fmtTime(last))+'</td><td>'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</td><td>'+chainCell(status+' · feed gaps '+Number(continuity.recent_feed_gap_minutes||0)+' · unconfirmed '+Number(continuity.recent_unconfirmed_minutes||0))+'</td></tr>';
+   }
+   const sourceTimes=constituentTimes.length?constituentTimes.join(', '):chainTimeList(diag.source_timestamps);
+   const missingText=['Missing: '+missing,'Forming: '+forming,'Pending close: '+pending].filter(value=>!value.endsWith('—')).join(' · ')||'None reported';
+   const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?Number(diag.consecutive_completed_source_count):'—';
+   const completion=diag.latest_closed_bucket?.status||diag.status||candle.status||'NOT VERIFIED';
+   return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+escHtml(count)+'</td><td>'+escHtml(consecutive)+'</td><td>'+chainCell(sourceTimes)+'</td><td>'+chainCell(missingText)+'</td><td>'+chainCell(completion+' · '+buildState)+'</td></tr>';
+  }).join('');
+  body.innerHTML=rows||'<tr><td colspan="'+(tf==='1m'?5:6)+'" class="empty-cell">No symbol diagnostics returned.</td></tr>';
+ };
+ ['1m','5m','15m'].forEach(chainBody);
+
  const transportGrid=$('datafeed-transport-health');
  if(transportGrid){
   const fields=[
