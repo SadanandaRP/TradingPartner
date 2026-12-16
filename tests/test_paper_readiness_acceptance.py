@@ -121,7 +121,8 @@ def test_quote_validation_blocks_future_timestamp():
 def test_market_data_fails_closed_when_fyers_disconnected(monkeypatch):
     import services.market_data as market_data
 
-    monkeypatch.setattr(market_data, "get_fyers_client", lambda: None)
+    fake_client = None
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     with pytest.raises(market_data.MarketDataUnavailable, match="disconnected"):
         market_data.fetch_live_quotes(["RELIANCE"])
 
@@ -133,7 +134,8 @@ def test_market_data_translates_provider_exception_to_unavailable(monkeypatch):
         def quotes(self, payload):
             raise TimeoutError("simulated provider timeout")
 
-    monkeypatch.setattr(market_data, "get_fyers_client", lambda: BrokenFyers())
+    fake_client = BrokenFyers()
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
     with pytest.raises(market_data.MarketDataUnavailable, match="request failed"):
         market_data.fetch_live_quotes(["RELIANCE"])
 
