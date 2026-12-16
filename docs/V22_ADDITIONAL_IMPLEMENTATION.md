@@ -1,15 +1,18 @@
-# Additional v22 software tranche
+# Additional v22 software tranche — historical scope
 
-This tranche adds reusable policy primitives for quota governance, WebSocket health, IST session windows, candle-window construction, Decimal trigger/stop calculations, phase risk limits, loss throttles, and a fail-closed release-evidence registry.
+This document records the original v22 policy-primitives tranche. It is a historical implementation note, not the current operational architecture or a complete feature list.
 
-These modules are not wired into broker order submission. They are not a substitute for broker plan documentation, licensed datasets, live feed integration, independent validation, or production operations.
+The tranche introduced reusable policy primitives for quota governance, WebSocket health, IST session windows, candle-window construction, Decimal trigger/stop calculations, phase risk limits, loss throttles and fail-closed release-evidence handling.
 
-Known deliberate gaps:
-- Scanner still requires a licensed daily instrument-master feed, verified schema, rolling baseline store, licensed historical Parquet source, and provenance manifest.
-- No official NSE holiday calendar is bundled; the session guard requires a maintained holiday set.
-- No FYERS order endpoints are invoked. Broker orderbook/tradebook/positions reconciliation is not implemented.
-- WebSocket policy is a monitor primitive, not an active socket client.
-- Session policy reports clock windows only; it does not schedule tasks or guarantee holiday-aware operation.
-- Strategy primitives do not implement full indicator history, purged nested validation, ranking, or an end-to-end scanner.
-- Portfolio limits are configuration primitives; FHS, stationary bootstrap, correlation shrinkage/PSD projection, and account reconciliation still require data-backed implementations.
-- Release gates remain NOT_EVIDENCED. A caller cannot mark them passed with booleans.
+## Current integration note
+
+Subsequent application work added an active FYERS read-only socket/candle pipeline, startup-owned history preload, rolling-indicator worker, automatic research scanner, local paper broker and guardian. The presence of the original policy primitives should not be confused with production broker execution or independent validation.
+
+The following remain outside the implemented live-broker boundary:
+- Broker order submission, modification, cancellation and broker-side reconciliation.
+- Production ExecutionGateway, distributed fencing and watchdog takeover.
+- Licensed dataset acquisition and independent strategy calibration.
+- Fully calibrated FHS/portfolio stress approval and signed production release.
+- Guaranteed guardian operation through machine, network or provider failure.
+
+Current runtime behaviour is described in [Architecture](ARCHITECTURE.md), [Strategy engine](STRATEGY_ENGINE.md) and [README](../README.md). Release gates remain NOT_EVIDENCED.

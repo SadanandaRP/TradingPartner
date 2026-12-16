@@ -1,14 +1,32 @@
-# Scanner policy module
+# Scanner policy and data-readiness model
 
-Adds a strict HTTPS instrument-master fetcher with TLS verification and redirect rejection, configurable schema validation, NSE_CM segment filtering, tick-size validation, relative active-count anomaly gate, trailing-20-session candle completeness gate, and deterministic candidate ranking primitives.
+## Universe and availability
 
-Operational caveats:
-- The official FYERS CSV schema must be confirmed against the licensed current feed. The default required columns are a conservative contract and may need a documented versioned schema update.
-- The session date is supplied by the scheduler; this module does not independently establish an NSE trading date.
-- A licensed historical dataset, provenance manifest, and authoritative NSE session calendar are required. This module does not create candles or fetch unlicensed history.
-- Candidate screening requires caller-supplied validated fields and is not connected to the current demo quote feed.
+The equity universe is controlled by `STOCK_UNIVERSE_SIZE` (1–50, default 50) from the maintained NIFTY 50 roster. NIFTY 50 and India VIX are additional index instruments. Universe counts are configuration-driven.
 
+The scanner is availability-driven. It evaluates configured symbols for which the required instrument metadata, market context, candles and candidate data are valid. Missing, stale, inactive or invalid data is reported against the affected symbol. One symbol's failure must not silently remove it from the decision ledger or prevent other eligible symbols from being evaluated.
 
-## Partial-universe scanning
+## Historical data ownership
 
-The scanner is availability-driven. It scans every configured symbol that has valid active instrument metadata and clean, sufficiently complete data for the strategy. A missing, stale, inactive, or invalid symbol is recorded as an individual skip; it does not fail the scan or prevent other clean symbols from being evaluated. Scan validation completeness applies to candidates that actually entered ranking, not to every configured watchlist member. Breadth coverage remains an execution-context control and may keep paper entries in research-only status; it does not stop stock scanning. No candle gaps are synthesized and scanner-triggered recovery remains disabled.
+- `services/scanner_history_preload.py` owns historical candle REST requests at startup.
+- It requests 35 calendar days of daily history and a fresh 23-calendar-day window of 5-minute history for the configured equities and index context.
+- 5-minute history is checked against the trailing 20 expected NSE sessions. Daily history must include sufficient prior sessions and the latest expected previous session.
+- Validated candles are persisted to local SQLite. The process-start reset clears the prior process's history cache before the new preload.
+- Scanner code reads cached history only. It must not add historical REST calls to the scan loop.
+- Quote/depth REST calls are distinct from historical-candle requests and may still be used for final market-data validation or fallback.
+
+## Global readiness versus candidate readiness
+
+Global Data Feed Quality represents shared transport/feed health; it is not a proxy for every symbol having complete history or every candidate being entry-eligible. Candidate history, quote, depth, strategy and risk checks are performed at the appropriate per-symbol/final-authority stage. A failed symbol receives an explicit skip/rejection reason. Do not convert per-symbol gaps into synthetic candles or a universal scanner block.
+
+## Candle and recovery policy
+
+Current-session candles are constructed from observed FYERS WebSocket ticks in the sequential 1m -> 5m -> 15m pipeline. Historical provider candles remain provenance-separated. No synthetic candles are permitted. The candle recovery coordinator is opt-in and disabled by default (`FYERS_CANDLE_RECOVERY_ENABLED=false`); reconnect does not mean automatic history repair.
+
+## Decision ledger
+
+The all-symbol decision ledger should retain the union of requested/configured symbols, coverage skip keys, symbol diagnostics and returned outcomes. If a symbol has no outcome row, expose it as an explicit skipped/diagnostic row rather than dropping it. Signal, watchlist-only, skipped and ranked outcomes are distinct states. Every row must remain research/paper-only and must not imply broker execution.
+
+## Candidate and final entry controls
+
+A strategy signal is only a proposal. The paper broker performs an independent final serialized validation before a local simulated entry. Operational, quote/depth, session, kill-switch, journal and risk failures must reject the candidate with a recorded reason. Never weaken a gate to improve scan coverage or dashboard status.
