@@ -1481,10 +1481,6 @@ def test_index_feed_timestamp_validation_rejects_malformed_value(monkeypatch, fe
         assert stream.snapshot()["candle_diagnostics"]["rejections_by_reason"][reason] == 1
 
 
-@pytest.mark.parametrize("offset,reason", [
-    (10, "FUTURE_INDEX_EXCHANGE_FEED_TIME"),
-    (-61, "STALE_INDEX_EXCHANGE_FEED_TIME"),
-])
 def test_first_observed_partial_minute_is_not_used_in_5m_aggregation(monkeypatch):
     start = int(datetime(2026, 12, 9, 9, 15, tzinfo=IST).timestamp())
     # The socket connected after this minute had already begun.
@@ -1560,6 +1556,10 @@ def test_feed_gap_inside_minute_invalidates_minute_coverage(monkeypatch):
     assert bar["complete"] is False
 
 
+@pytest.mark.parametrize("offset,reason", [
+    (10, "FUTURE_INDEX_EXCHANGE_FEED_TIME"),
+    (-61, "STALE_INDEX_EXCHANGE_FEED_TIME"),
+])
 def test_index_feed_rejects_future_and_stale_exchange_timestamps(monkeypatch, offset, reason):
     now = int(datetime(2026, 12, 9, 12, 0, tzinfo=IST).timestamp())
     monkeypatch.setattr(stream.time, "time", lambda: now)
