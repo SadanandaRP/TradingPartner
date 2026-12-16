@@ -1,0 +1,75 @@
+from datetime import date, timedelta
+
+from services import scanner_history_preload as preload
+
+
+def test_equity_preload_uses_the_same_three_non_overlapping_five_minute_windows(monkeypatch):
+    calls = []
+    persisted = []
+
+    def fake_fetch(symbol, resolution, days, **kwargs):
+        calls.append((symbol, resolution, days, kwargs["end_date"]))
+        return [{"timestamp": 1}]
+
+    monkeypatch.setattr("services.fyers_history.fetch_history", fake_fetch)
+    monkeypatch.setattr(
+        "services.fyers_history.persist_history_cache",
+        lambda symbol, resolution, days, end_date, rows:
+            persisted.append((symbol, resolution, days, end_date, len(rows)),
+    )
+
+    end = date(2026, 12, 15)
+    preload._preload_intraday("NSE:RELIANCE-EQ", 23, end)
+
+    assert [item[2] for item in calls] == [8, 8, 7]
+    assert calls[0][3] == end
+    assert calls[1][3] < calls[0][3]
+    assert calls[2][3] < calls[1][3]
+    assert [item[2] for item in persisted] == [8, 8, 7]
+
+
+def test_index_preload_uses_one_twenty_day_five_minute_window(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "services.fyers_history.fetch_history",
+        lambda symbol, resolution, days, **kwargs:
+            calls.append((symbol, resolution, days, kwargs["end_date"])) or [{"timestamp": 1}],
+    )
+    monkeypatch.setattr(
+        "services.fyers_history.persist_history_cache",
+        lambda *args, **kwargs: None,
+    )
+
+    preload._preload_intraday(
+        "NSE:NIFTY50-INDEX", 20, date(2026, 12, 15),
+    )
+
+    assert len(calls) == 1
+    assert calls[0][1:3] == ("5", 20)
+
+
+def test_preload_symbol_preserves_database_or_history_failure_detail(monkeypatch):
+    from services import fyers_history
+
+    daily_rows = [
+        {"timestamp": 1, "open": "100", "high": "101", "low": "99",
+         "close": "100", "volume": "1000"}
+        for _ in range(21)
+    ]
+    monkeypatch.setattr(fyers_history, "fetch_history", lambda *args, **kwargs: daily_rows)
+    monkeypatch.setattr(fyers_history, "persist_history_cache", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        preload, "_preload_intraday",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("HISTORY_CACHE_DATABASE_WRITE_FAILED")),
+    )
+
+    symbol, ready, errors = preload._preload_symbol(
+        "NSE:RELIANCE-EQ", equity=True, local_date=date(2026, 12, 16),
+    )
+
+    assert symbol == "NSE:RELIANCE-EQ"
+    assert ready is False
+    assert any("HISTORY_CACHE_DATABASE_WRITE_FAILED" in item for item in errors)
+    row = preload.snapshot()["symbols"][symbol]
+    assert row["intraday_status"] == "FAILED"
+    assert "HISTORY_CACHE_DATABASE_WRITE_FAILED" in row["intraday_error"]
