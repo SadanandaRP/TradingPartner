@@ -76,23 +76,17 @@ def test_fastapi_lifespan_starts_and_stops_all_background_services(monkeypatch):
 
 
 
-def test_quote_sse_stream_exits_when_application_shutdown_is_signalled():
+def test_quote_sse_stream_is_bounded_for_graceful_shutdown(monkeypatch):
     import asyncio
-    import threading
-    from types import SimpleNamespace
     import routers.api as api
 
-    shutdown_event = threading.Event()
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(shutdown_event=shutdown_event))
-    )
-    response = api.socket_quote_stream(request)
+    monkeypatch.setattr(api, "_QUOTE_STREAM_MAX_SECONDS", 0.0)
+    response = api.socket_quote_stream()
 
     async def exercise_stream():
         iterator = response.body_iterator
         first = await anext(iterator)
         assert first == "retry: 1000\\n\\n"
-        shutdown_event.set()
         with pytest.raises(StopAsyncIteration):
             await anext(iterator)
 
