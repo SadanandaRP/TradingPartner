@@ -101,8 +101,72 @@ def history_diagnostics(symbol: str, resolution: str, days: int, end_date: date 
         }
 
 
+def _history_epoch_bounds(start, end):
+    tz = ZoneInfo("Asia/Kolkata")
+    start_epoch = int(datetime.combine(start, datetime.min.time(), tzinfo=tz).timestamp())
+    end_epoch = int(datetime.combine(end + timedelta(days=1), datetime.min.time(), tzinfo=tz).timestamp())
+    return start_epoch, end_epoch
+
+
+def _normalize_database_history_rows(rows, resolution, start, end):
+    if not isinstance(rows, list) or not rows:
+        return None
+    interval_seconds = {"1": 60, "5": 300, "15": 900, "D": None}[str(resolution)]
+    clean = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        epoch = normalize_epoch_seconds(row.get("timestamp"))
+        if epoch in seen or epoch > datetime.now(timezone.utc).timestamp():
+            return None
+        candle_day = epoch_ist_date(epoch)
+        if candle_day < start or candle_day > end:
+            return None
+        if interval_seconds and epoch % interval_seconds:
+            return None
+        values = [Decimal(str(row.get(field))) for field in ("open", "high", "low", "close", "volume")]
+        op, hi, lo, close, volume = values
+        if (not all(value.is_finite() for value in values) or min(op, hi, lo, close) <= 0
+                or volume < 0 or hi < max(op, close, lo) or lo > min(op, close, hi)):
+            return None
+        seen.add(epoch)
+        clean.append({"timestamp": epoch, "open": str(op), "high": str(hi),
+                      "low": str(lo), "close": str(close), "volume": str(volume)})
+    return sorted(clean, key=lambda item: item["timestamp"])
+
+
+def read_history_candles(symbol, resolution, start, end):
+    """Read canonical per-candle history from SQLite for an arbitrary date range."""
+    global _DATABASE_CACHE_LAST_ERROR
+    key_symbol = canonical_symbol(symbol)
+    start_epoch, end_epoch = _history_epoch_bounds(start, end)
+    with _CACHE_LOCK:
+        _DATABASE_CACHE_LAST_ERROR = None
+    try:
+        from core.database import connect
+        with connect() as db:
+            rows = [dict(row) for row in db.execute(
+                "SELECT timestamp,open,high,low,close,volume FROM scanner_history_candles "
+                "WHERE symbol=? AND resolution=? AND timestamp>=? AND timestamp<? "
+                "ORDER BY timestamp",
+                (key_symbol, str(resolution), start_epoch, end_epoch),
+            ).fetchall()]
+        if not rows:
+            return []
+        clean = _normalize_database_history_rows(rows, resolution, start, end)
+        if clean is None:
+            raise ValueError("DATABASE_HISTORY_CANDLES_FAILED_VALIDATION")
+        return clean
+    except Exception as exc:
+        detail = f"{type(exc).__name__}: {str(exc)[:180]}"
+        with _CACHE_LOCK:
+            _DATABASE_CACHE_LAST_ERROR = detail
+        raise MarketDataUnavailable("HISTORY_CACHE_DATABASE_READ_FAILED: " + detail) from exc
+
+
 def _read_database_history_cache(key, start, end):
-    """Read a previously validated history window from the local SQLite cache."""
+    """Read a validated window or assemble it from canonical SQLite candles."""
     global _DATABASE_CACHE_LAST_ERROR
     with _CACHE_LOCK:
         _DATABASE_CACHE_LAST_ERROR = None
@@ -114,36 +178,24 @@ def _read_database_history_cache(key, start, end):
                 "WHERE symbol=? AND resolution=? AND days=? AND end_date=?",
                 key,
             ).fetchone()
-        if not row:
+            if row:
+                rows = json.loads(row["candles_json"])
+            else:
+                start_epoch, end_epoch = _history_epoch_bounds(start, end)
+                rows = [dict(item) for item in db.execute(
+                    "SELECT timestamp,open,high,low,close,volume FROM scanner_history_candles "
+                    "WHERE symbol=? AND resolution=? AND timestamp>=? AND timestamp<? "
+                    "ORDER BY timestamp",
+                    (key[0], key[1], start_epoch, end_epoch),
+                ).fetchall()]
+        if not rows:
             return None
+        clean = _normalize_database_history_rows(rows, key[1], start, end)
+        if clean is None:
+            raise ValueError("DATABASE_HISTORY_CACHE_FAILED_VALIDATION")
         with _CACHE_LOCK:
             _DATABASE_CACHE_LAST_ERROR = None
-        rows = json.loads(row["candles_json"])
-        if not isinstance(rows, list) or not rows:
-            return None
-        interval_seconds = {"1": 60, "5": 300, "15": 900, "D": None}[key[1]]
-        clean = []
-        seen = set()
-        for row in rows:
-            if not isinstance(row, dict):
-                return None
-            epoch = normalize_epoch_seconds(row.get("timestamp"))
-            if epoch in seen or epoch > datetime.now(timezone.utc).timestamp():
-                return None
-            candle_day = epoch_ist_date(epoch)
-            if candle_day < start or candle_day > end:
-                return None
-            if interval_seconds and epoch % interval_seconds:
-                return None
-            values = [Decimal(str(row.get(field))) for field in ("open", "high", "low", "close", "volume")]
-            op, hi, lo, close, volume = values
-            if (not all(value.is_finite() for value in values) or min(op, hi, lo, close) <= 0
-                    or volume < 0 or hi < max(op, close, lo) or lo > min(op, close, hi)):
-                return None
-            seen.add(epoch)
-            clean.append({"timestamp": epoch, "open": str(op), "high": str(hi),
-                          "low": str(lo), "close": str(close), "volume": str(volume)})
-        return sorted(clean, key=lambda item: item["timestamp"])
+        return clean
     except Exception as exc:
         with _CACHE_LOCK:
             _DATABASE_CACHE_LAST_ERROR = f"{type(exc).__name__}: {str(exc)[:180]}"
@@ -151,28 +203,64 @@ def _read_database_history_cache(key, start, end):
 
 
 def persist_history_cache(symbol, resolution, days, end_date, candles):
-    """Persist validated broker candles under the exact history-window key."""
+    """Persist a validated request window and upsert its canonical candles."""
     key = (canonical_symbol(symbol), str(resolution), int(days), end_date.isoformat())
     payload = json.dumps(candles, separators=(",", ":"))
+    now_epoch = time.time()
+    candle_rows = [
+        (key[0], key[1], int(row["timestamp"]), str(row["open"]), str(row["high"]),
+         str(row["low"]), str(row["close"]), str(row["volume"]), now_epoch)
+        for row in candles
+    ]
     from core.database import connect
     with connect() as db:
-        db.execute(
-            "INSERT INTO scanner_history_cache(symbol,resolution,days,end_date,candles_json,saved_at_epoch) "
-            "VALUES(?,?,?,?,?,?) ON CONFLICT(symbol,resolution,days,end_date) DO UPDATE SET "
-            "candles_json=excluded.candles_json,saved_at_epoch=excluded.saved_at_epoch",
-            (*key, payload, time.time()),
-        )
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute(
+                "INSERT INTO scanner_history_cache(symbol,resolution,days,end_date,candles_json,saved_at_epoch) "
+                "VALUES(?,?,?,?,?,?) ON CONFLICT(symbol,resolution,days,end_date) DO UPDATE SET "
+                "candles_json=excluded.candles_json,saved_at_epoch=excluded.saved_at_epoch",
+                (*key, payload, now_epoch),
+            )
+            db.executemany(
+                "INSERT INTO scanner_history_candles(symbol,resolution,timestamp,open,high,low,close,volume,saved_at_epoch) "
+                "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(symbol,resolution,timestamp) DO UPDATE SET "
+                "open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,"
+                "volume=excluded.volume,saved_at_epoch=excluded.saved_at_epoch",
+                candle_rows,
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
 
 
-def prune_history_cache(keep_from_date):
-    """Bound SQLite history-cache growth; retain only recently used window keys."""
+def prune_history_cache(keep_from_date, *, candles_keep_from_date=None):
+    """Bound cache-window metadata and retain a rolling canonical history window."""
     from core.database import connect
     with connect() as db:
-        cursor = db.execute(
-            "DELETE FROM scanner_history_cache WHERE end_date < ?",
-            (keep_from_date.isoformat(),),
-        )
-        return max(0, int(cursor.rowcount or 0))
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            window_cursor = db.execute(
+                "DELETE FROM scanner_history_cache WHERE end_date < ?",
+                (keep_from_date.isoformat(),),
+            )
+            candle_count = 0
+            if candles_keep_from_date is not None:
+                start_epoch, _ = _history_epoch_bounds(candles_keep_from_date, candles_keep_from_date)
+                candle_cursor = db.execute(
+                    "DELETE FROM scanner_history_candles WHERE timestamp < ?",
+                    (start_epoch,),
+                )
+                candle_count = max(0, int(candle_cursor.rowcount or 0))
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+    return {
+        "window_entries": max(0, int(window_cursor.rowcount or 0)),
+        "candle_rows": candle_count,
+    }
 
 
 def _cached_history(key, start, end, ttl):
