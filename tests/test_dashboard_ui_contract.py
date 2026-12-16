@@ -144,6 +144,8 @@ def test_candle_dashboard_exposes_latest_closed_bucket_and_source_timestamps():
 def test_candle_chain_uses_active_bucket_source_timestamps_not_previous_audit_constituents():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
-    assert '"observed_source_timestamps": sorted(present)' in socket
+    assert '"observed_source_timestamps": completed' in socket
+    assert '"unconfirmed_source_timestamps": unconfirmed' in socket
     assert "Array.isArray(diag.observed_source_timestamps)" in js
+    assert "Unconfirmed: '+unconfirmed" in js
     assert "constituentTimes.length?constituentTimes.join" not in js
