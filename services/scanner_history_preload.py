@@ -7,7 +7,7 @@ Current-session candles remain exclusively owned by the WebSocket candle pipelin
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import threading
 import time
 
