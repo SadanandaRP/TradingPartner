@@ -42,7 +42,7 @@ def test_daily_prefilter_rejects_low_turnover_without_calculating_other_features
     assert reason == "AVERAGE_DAILY_TURNOVER_BELOW_5_CRORE"
 
 
-def test_daily_prefilter_keeps_existing_adr_and_relative_strength_gates(monkeypatch):
+def test_daily_prefilter_keeps_adr_gate_but_treats_missing_relative_strength_as_diagnostic(monkeypatch):
     from routers import strategy
 
     monkeypatch.setattr(strategy, "_daily_context", lambda daily: (1.0, 1.0, []))
@@ -57,18 +57,16 @@ def test_daily_prefilter_keeps_existing_adr_and_relative_strength_gates(monkeypa
     context, reason = strategy._daily_candidate_prefilter(
         "RELIANCE", _daily_rows(), [{"close": "100"}] * 21, "12"
     )
-    assert context is None
-    assert reason == "RELATIVE_STRENGTH_HISTORY_UNAVAILABLE"
-
-
-def test_fully_covered_zero_candidate_scan_is_not_marked_degraded():
+    assert reason is None
+    assert context["relative_strength_available"] is False
+    assert context["relative_strength"] == 50
+    assert context["relative_strength_reason"] == "DUAL_RELATIVE_STRENGTH_HISTORY_UNAVAILABLE"
+def test_fully_evaluated_zero_candidate_scan_is_not_marked_degraded():
     from routers.strategy import _scan_validation_status
 
-    assert _scan_validation_status(validation_failed=0, coverage_complete=True) == "PASS"
-
-
-def test_incomplete_or_failed_scan_validation_remains_degraded():
+    assert _scan_validation_status({}, eligible_outcomes_complete=True) == "PASS"
+def test_only_missing_eligible_outcomes_degrade_scan_validation():
     from routers.strategy import _scan_validation_status
 
-    assert _scan_validation_status(validation_failed=1, coverage_complete=True) == "DEGRADED"
-    assert _scan_validation_status(validation_failed=0, coverage_complete=False) == "DEGRADED"
+    assert _scan_validation_status({"AAA": "SYMBOL_DATA_UNAVAILABLE"}, eligible_outcomes_complete=True) == "PASS"
+    assert _scan_validation_status({}, eligible_outcomes_complete=False) == "DEGRADED"
