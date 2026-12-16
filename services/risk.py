@@ -1,12 +1,14 @@
 """Phase-1 paper risk checks with IST day boundaries and conservative cost-inclusive risk."""
 from decimal import Decimal,InvalidOperation
-from datetime import datetime,timezone
+from datetime import datetime,timezone,timedelta
+import json
 from zoneinfo import ZoneInfo
 import sqlite3
 from core.database import connect
+from core.journal import append_event_in_transaction
 from core.time_utils import require_aware,parse_utc_datetime
 from services.paper_performance import paper_performance
-from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MINIMUM_REWARD_RISK)
+from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_WARNING_PCT, WEEKLY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MINIMUM_REWARD_RISK)
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.candidate_economics import round_trip_net_reward_risk
@@ -43,16 +45,88 @@ def consecutive_paper_loss_count(db):
     return streak
 
 
+
+def _persist_weekly_risk_state(current, starting_equity_candidate, weekly_net_pnl):
+    """Persist a weekly baseline and latch the 8% halt until the next ISO week."""
+    iso=current.date().isocalendar()
+    week_key=f"{iso.year}-W{iso.week:02d}"
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            row=db.execute("SELECT value FROM app_state WHERE key='paper_weekly_risk_state'").fetchone()
+            previous={}
+            if row:
+                try:
+                    previous=json.loads(row["value"])
+                    if not isinstance(previous,dict):
+                        raise ValueError("weekly risk state must be an object")
+                except (TypeError,ValueError,json.JSONDecodeError) as exc:
+                    raise ValueError("WEEKLY_RISK_STATE_INVALID") from exc
+            if previous.get("week_key")==week_key:
+                starting_equity=_decimal(previous.get("starting_equity"),"weekly_starting_equity")
+                halted=bool(previous.get("halted",False))
+                warning_triggered=bool(previous.get("warning_triggered",False))
+            else:
+                starting_equity=_decimal(starting_equity_candidate,"weekly_starting_equity")
+                halted=False
+                warning_triggered=False
+            if starting_equity<=0:
+                raise ValueError("WEEKLY_STARTING_EQUITY_INVALID")
+            loss_pct=max(Decimal("0"),-weekly_net_pnl)/starting_equity*Decimal("100")
+            warning=loss_pct>=WEEKLY_LOSS_WARNING_PCT
+            if warning and not warning_triggered:
+                append_event_in_transaction(db,"PAPER_WEEKLY_LOSS_WARNING",{
+                    "week_key":week_key,"loss_pct":str(loss_pct),
+                    "warning_limit_pct":str(WEEKLY_LOSS_WARNING_PCT),
+                    "weekly_net_pnl":str(weekly_net_pnl)})
+                warning_triggered=True
+            if loss_pct>=WEEKLY_LOSS_LIMIT_PCT and not halted:
+                append_event_in_transaction(db,"PAPER_WEEKLY_LOSS_HALT",{
+                    "week_key":week_key,"loss_pct":str(loss_pct),
+                    "halt_limit_pct":str(WEEKLY_LOSS_LIMIT_PCT),
+                    "weekly_net_pnl":str(weekly_net_pnl),
+                    "starting_equity":str(starting_equity)})
+                halted=True
+            state={
+                "week_key":week_key,
+                "starting_equity":str(starting_equity),
+                "weekly_net_pnl":str(weekly_net_pnl),
+                "loss_pct":str(loss_pct),
+                "warning_triggered":warning_triggered,
+                "warning":warning,
+                "halted":halted,
+                "updated_at":current.isoformat(),
+            }
+            db.execute(
+                "INSERT INTO app_state(key,value) VALUES('paper_weekly_risk_state',?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (json.dumps(state,sort_keys=True),))
+            db.execute("COMMIT")
+        except Exception:
+            db.execute("ROLLBACK")
+            raise
+    return {
+        "weekly_key":week_key,
+        "weekly_starting_equity":starting_equity,
+        "weekly_net_pnl":weekly_net_pnl,
+        "weekly_loss_pct":loss_pct,
+        "weekly_warning":warning,
+        "weekly_halted":halted,
+        "weekly_available":True,
+    }
+
+
 def daily_paper_stats(now=None):
     current=(datetime.now(timezone.utc) if now is None else require_aware(now,field="now")).astimezone(IST)
     try:
         with connect() as db:
-            closed_rows=db.execute("SELECT net_pnl,closed_at FROM positions WHERE status='CLOSED' AND closed_at IS NOT NULL ORDER BY closed_at").fetchall()
+            closed_rows=db.execute("SELECT symbol,net_pnl,closed_at FROM positions WHERE status='CLOSED' AND closed_at IS NOT NULL ORDER BY closed_at").fetchall()
             open_rows=db.execute("SELECT symbol,side,quantity,entry_price,opened_at FROM positions WHERE status='OPEN'").fetchall()
             consecutive_losses=consecutive_paper_loss_count(db)
     except sqlite3.OperationalError:
         return {"closed_trades":0,"losing_trades":0,"realized_net_pnl":Decimal("0"),
-                "unrealized_net_pnl":Decimal("0"),"journal_available":False,"consecutive_losses":None}
+                "unrealized_net_pnl":Decimal("0"),"journal_available":False,"consecutive_losses":None,
+                "weekly_available":False,"weekly_halted":None,"weekly_warning":False}
     selected=[]
     for row in closed_rows:
         try:
@@ -61,7 +135,8 @@ def daily_paper_stats(now=None):
                 selected.append(_decimal(row["net_pnl"] or "0","net_pnl"))
         except (TypeError,ValueError):
             return {"closed_trades":0,"losing_trades":0,"realized_net_pnl":Decimal("0"),
-                    "unrealized_net_pnl":Decimal("0"),"journal_available":False}
+                    "unrealized_net_pnl":Decimal("0"),"journal_available":False,
+                    "weekly_available":False,"weekly_halted":None,"weekly_warning":False}
     unrealized=Decimal("0")
     try:
         from services.fyers_data_socket import quote_snapshot
@@ -92,12 +167,41 @@ def daily_paper_stats(now=None):
         return {"closed_trades":len(selected),"losing_trades":sum(1 for x in selected if x<0),
                 "realized_net_pnl":sum(selected,Decimal("0")),
                 "unrealized_net_pnl":Decimal("0"),"journal_available":False,
-                "mark_available":False,"session_date":current.date().isoformat()}
+                "mark_available":False,"session_date":current.date().isoformat(),
+                "weekly_available":False,"weekly_halted":None,"weekly_warning":False}
+    weekly_realized=Decimal("0")
+    monday=current.date()-timedelta(days=current.weekday())
+    for row in closed_rows:
+        symbol=str(row["symbol"] or "").upper()
+        if symbol.startswith(("TEST-","TEST_","DEMO-","DEMO_")):
+            continue
+        try:
+            closed=parse_utc_datetime(row["closed_at"])
+            if closed.astimezone(IST).date()>=monday:
+                weekly_realized+=_decimal(row["net_pnl"] or "0","weekly_net_pnl")
+        except (TypeError,ValueError):
+            return {"closed_trades":len(selected),"losing_trades":sum(1 for x in selected if x<0),
+                "realized_net_pnl":sum(selected,Decimal("0")),"unrealized_net_pnl":unrealized,
+                "journal_available":False,"weekly_available":False,"weekly_halted":None,
+                "weekly_warning":False}
+    try:
+        account=paper_performance()
+        if not account.get("capital_configured") or account.get("balance") is None:
+            raise ValueError("PAPER_CAPITAL_NOT_CONFIGURED")
+        account_balance=_decimal(account["balance"],"paper_account_balance")
+        weekly_net_pnl=weekly_realized+unrealized
+        weekly_state=_persist_weekly_risk_state(current,account_balance-weekly_realized,weekly_net_pnl)
+    except (sqlite3.OperationalError,TypeError,ValueError,ArithmeticError):
+        return {"closed_trades":len(selected),"losing_trades":sum(1 for x in selected if x<0),
+            "realized_net_pnl":sum(selected,Decimal("0")),"unrealized_net_pnl":unrealized,
+            "consecutive_losses":consecutive_losses,"mark_available":True,"journal_available":False,
+            "session_date":current.date().isoformat(),"weekly_available":False,
+            "weekly_halted":None,"weekly_warning":False}
     return {"closed_trades":len(selected),"losing_trades":sum(1 for x in selected if x<0),
       "realized_net_pnl":sum(selected,Decimal("0")),"unrealized_net_pnl":unrealized,
       "session_net_pnl":sum(selected,Decimal("0"))+unrealized,
       "consecutive_losses":consecutive_losses,"mark_available":True,"journal_available":True,
-      "session_date":current.date().isoformat()}
+      "session_date":current.date().isoformat(),**weekly_state}
 
 def active_position_stop_risk(positions):
     """Estimate current open stop risk; BE/profit-locked positions retain 0.35 initial R."""
@@ -213,11 +317,15 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
             rr=Decimal("0")
         if rr<MINIMUM_REWARD_RISK:reasons.append("MINIMUM_2R_NET_REWARD_AFTER_CHARGES")
     daily=daily_stats_override if daily_stats_override is not None else daily_paper_stats(now)
-    required_daily_fields={"journal_available","realized_net_pnl","unrealized_net_pnl","losing_trades","consecutive_losses"}
+    required_daily_fields={"journal_available","realized_net_pnl","unrealized_net_pnl","losing_trades","consecutive_losses","weekly_available","weekly_halted","weekly_loss_pct"}
     if not isinstance(daily,dict) or not required_daily_fields.issubset(daily):
         daily={"journal_available":False,"realized_net_pnl":Decimal("0"),
-               "unrealized_net_pnl":Decimal("0"),"losing_trades":0,"consecutive_losses":None}
+               "unrealized_net_pnl":Decimal("0"),"losing_trades":0,"consecutive_losses":None,
+               "weekly_available":False,"weekly_halted":None,"weekly_warning":False,
+               "weekly_loss_pct":Decimal("0")}
     if not daily.get("journal_available",False):reasons.append("DATABASE_UNAVAILABLE")
+    if not daily.get("weekly_available",False):reasons.append("WEEKLY_RISK_HISTORY_UNAVAILABLE")
+    elif daily.get("weekly_halted"):reasons.append("WEEKLY_LOSS_LIMIT")
     day_start_equity=max(Decimal("0"),eq-daily["realized_net_pnl"])
     daily_cap=day_start_equity*DAILY_LOSS_LIMIT_PCT/100
     if daily['losing_trades']>=MAX_DAILY_LOSSES:reasons.append("THREE_LOSSES_DAILY_HALT")

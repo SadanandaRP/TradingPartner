@@ -90,6 +90,14 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 raise ValueError("PAPER_ENTRY_SESSION_KEY_DATE_MISMATCH")
     if side=="LONG" and not sl<entry<tp:raise ValueError("LONG requires stop < entry < target")
     if side=="SHORT" and not tp<entry<sl:raise ValueError("SHORT requires target < entry < stop")
+    # Refresh the weekly mark-to-market gate before taking the final write lock.
+    # This reads local socket snapshots only and does not issue FYERS REST requests.
+    from services.risk import daily_paper_stats
+    weekly_snapshot=daily_paper_stats()
+    if not weekly_snapshot.get("weekly_available") or not weekly_snapshot.get("journal_available"):
+        raise ValueError("WEEKLY_RISK_STATE_UNAVAILABLE")
+    if weekly_snapshot.get("weekly_halted"):
+        raise ValueError("WEEKLY_LOSS_LIMIT_REACHED")
     pid="PAPER-"+uuid.uuid4().hex[:10].upper();now=datetime.now(timezone.utc).isoformat()
     # BEGIN IMMEDIATE serializes competing writers so slot/duplicate checks cannot race.
     with connect() as db:
@@ -133,6 +141,23 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             from zoneinfo import ZoneInfo
             ist=ZoneInfo("Asia/Kolkata")
             session_day=datetime.now(ist).date()
+            iso_week=session_day.isocalendar()
+            week_key=f"{iso_week.year}-W{iso_week.week:02d}"
+            weekly_state_row=db.execute(
+                "SELECT value FROM app_state WHERE key='paper_weekly_risk_state'"
+            ).fetchone()
+            if not weekly_state_row:
+                raise ValueError("WEEKLY_RISK_STATE_UNAVAILABLE")
+            try:
+                weekly_state=json.loads(weekly_state_row["value"])
+                weekly_start_equity=Decimal(str(weekly_state["starting_equity"]))
+                weekly_loss_pct=Decimal(str(weekly_state["loss_pct"]))
+            except (TypeError,ValueError,KeyError,InvalidOperation):
+                raise ValueError("WEEKLY_RISK_STATE_INVALID")
+            if weekly_state.get("week_key")!=week_key or weekly_start_equity<=0:
+                raise ValueError("WEEKLY_RISK_STATE_STALE")
+            if weekly_state.get("halted") or weekly_loss_pct>=Decimal("8.00"):
+                raise ValueError("WEEKLY_LOSS_LIMIT_REACHED")
             day_start=datetime.combine(session_day,datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
             day_end=datetime.combine(session_day+timedelta(days=1),
                                      datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
