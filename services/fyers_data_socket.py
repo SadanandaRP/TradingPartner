@@ -2973,6 +2973,19 @@ def snapshot():
             key: [stamp for stamp in values if stamp in recent_missing_set]
             for key, values in gap_classifications.items()
         }
+        current_minute_start = int(now // 60) * 60
+        forming_minute_rows = [
+            row for row in candles.get((symbol, 1), {}).values()
+            if int(row.get("timestamp", 0)) == current_minute_start
+            and int(row.get("timestamp", 0)) >= session_open
+            and row.get("source") == "FYERS_SOCKET_1M"
+            and isinstance(row.get("ticks"), int)
+            and not isinstance(row.get("ticks"), bool)
+            and row.get("ticks", 0) > 0
+            and row.get("complete") is not True
+        ]
+        recent_completed = sum(1 for stamp in recent_expected if stamp in observed_stamps)
+        recent_forming = len(forming_minute_rows)
         minute_continuity = {
             "status": (
                 "VALID" if minute_stamps and not missing_stamps
@@ -2993,11 +3006,14 @@ def snapshot():
             "recent_window_start": recent_window_start if recent_expected else None,
             "recent_window_end": latest_closed_minute if recent_expected else None,
             "recent_expected_minutes": len(recent_expected),
-            "recent_missing_minutes": len(recent_missing),
+            "recent_completed_minutes": recent_completed,
+            "recent_forming_minutes": recent_forming,
+            "recent_missing_minutes": len(recent_classifications["NO_TRADE"]),
             "recent_no_trade_minutes": len(recent_classifications["NO_TRADE"]),
             "recent_feed_gap_minutes": len(recent_classifications["FEED_GAP"]),
             "recent_unconfirmed_minutes": len(recent_classifications["UNCONFIRMED"]),
-            "recent_missing_timestamps": recent_missing[:30],
+            "recent_missing_timestamps": recent_classifications["NO_TRADE"][:30],
+            "recent_forming_timestamps": [current_minute_start] if recent_forming else [],
             "coverage_status": (
                 "CONTIGUOUS_OBSERVED" if minute_stamps and not missing_stamps
                 else "NO_TRADE_INTERVALS_PRESENT" if missing_stamps
