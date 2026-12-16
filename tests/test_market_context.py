@@ -149,6 +149,10 @@ def test_time_of_day_rvol_excludes_two_known_post_close_rows_from_regular_sessio
             rows.append({"timestamp": start + index * 300, "volume": "10000"})
     rows.append({"timestamp": current_stamp, "volume": "0"})
 
+    # The current live 5m candle timestamp must be present in the supplied
+    # snapshot even though its cumulative volume is independently anchored
+    # by the FYERS socket.
+    rows.append({"timestamp": current_stamp, "volume": "1000"})
     result = time_of_day_relative_volume_diagnostic(
         rows, lookback=20, current_cumulative_volume=600000,
         current_timestamp=current_stamp,
