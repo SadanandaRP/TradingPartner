@@ -6,7 +6,7 @@ Indicator calculations run on this worker, never in the tick/message path.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import queue
 import threading
@@ -18,6 +18,7 @@ _QUEUE = queue.Queue(maxsize=256)
 _LOCK = threading.RLock()
 _STOP = threading.Event()
 _THREAD = None
+_HISTORY_SEEDS = {}
 _STATE = {
     "status": "STOPPED",
     "worker_alive": False,
@@ -86,10 +87,46 @@ def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, gen
     return True
 
 
+def get_indicator_snapshot(symbol):
+    """Return the latest indicator snapshot for one symbol."""
+    with _LOCK:
+        row = _STATE["symbols"].get(str(symbol))
+        return dict(row) if row else None
+
+
+def _history_seed(symbol):
+    """Read fully preloaded prior-session 5m candles; never dispatch REST."""
+    cached = _HISTORY_SEEDS.get(symbol)
+    if cached is not None:
+        return cached, None
+    from services.scanner_history_preload import snapshot as preload_snapshot
+    preload_row = (preload_snapshot().get("symbols") or {}).get(symbol) or {}
+    if preload_row.get("intraday_status") != "READY":
+        return ([], []), "STARTUP_5M_HISTORY_NOT_READY"
+    from core.time_utils import IST
+    from services.fyers_history import read_history_candles
+    from services.strategy_engine import aggregate_15m
+    today = datetime.now(IST).date()
+    rows = read_history_candles(
+        symbol, "5", today - timedelta(days=70), today - timedelta(days=1),
+    )
+    rows = [row for row in rows if datetime.fromtimestamp(
+        int(row["timestamp"]), IST
+    ).date() < today]
+    if len(rows) < 40:
+        return ([], []), "INSUFFICIENT_PRELOADED_5M_HISTORY"
+    seed = (rows, aggregate_15m(rows))
+    _HISTORY_SEEDS[symbol] = seed
+    return seed, None
+
+
 def _calculate(payload):
     symbol = payload["symbol"]
-    five = sorted(payload["five"], key=lambda row: int(row["timestamp"]))
-    fifteen = sorted(payload["fifteen"], key=lambda row: int(row["timestamp"]))
+    (historical_five, historical_fifteen), seed_error = _history_seed(symbol)
+    live_five = sorted(payload["five"], key=lambda row: int(row["timestamp"]))
+    live_fifteen = sorted(payload["fifteen"], key=lambda row: int(row["timestamp"]))
+    five = historical_five + live_five
+    fifteen = historical_fifteen + live_fifteen
     closes = [Decimal(str(row["close"])) for row in five]
     ema_values = ema(closes, 20)
     atr_values = atr(five, 14)
@@ -106,6 +143,8 @@ def _calculate(payload):
             and adx_values and adx_values[-1] is not None
         ) else "WARMING",
         "generation": payload["generation"],
+        "history_seed_status": "READY" if historical_five else "WAITING",
+        "history_seed_error": seed_error,
         "five_minute_count": len(five),
         "fifteen_minute_count": len(fifteen),
         "latest_5m_timestamp": int(five[-1]["timestamp"]) if five else None,
@@ -159,6 +198,7 @@ def start_rolling_indicator_worker():
         if _THREAD and _THREAD.is_alive():
             return snapshot()
         _STOP.clear()
+        _HISTORY_SEEDS.clear()
         while True:
             try:
                 _QUEUE.get_nowait()

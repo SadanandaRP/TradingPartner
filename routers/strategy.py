@@ -92,7 +92,10 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
     today = prepared["today"]
     obstacles = list(ctx["obstacles"]) + [prepared["day_high"], prepared["day_low"]]
     minimum_score = 82 if regime["regime"] in {"WEAK_BULLISH", "WEAK_BEARISH"} else 75
+    from services.rolling_indicators import get_indicator_snapshot
+    rolling_snapshot = get_indicator_snapshot(symbol)
     setup_args = {"tick_size": tick_size, "obstacles": obstacles,
+        "indicator_snapshot": rolling_snapshot,
         "adr_abs": str(ctx["adr_abs"]), "day_range": str(prepared["day_range"]),
         "relative_strength": str(ctx["relative_strength"]), "liquidity": str(ctx["liquidity"]),
         "minimum_score": minimum_score, "session_candles": today,

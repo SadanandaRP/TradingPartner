@@ -310,17 +310,35 @@ def pullback_retracement(side,impulse_high,impulse_low,pullback):
 
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
                    day_open=None,relative_strength=50,liquidity=50,spread_pct=".08",minimum_score=75,
-                   session_candles=None,time_of_day_rvol=None):
+                   session_candles=None,time_of_day_rvol=None,indicator_snapshot=None):
     if len(candles_5m)<40 or len(candles_15m)<30:
         return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS"}
-    closes=[dec(c["close"]) for c in candles_5m];e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20)
-    adx15=adx(candles_15m,14)
+    closes=[dec(c["close"]) for c in candles_5m]
     i=len(candles_5m)-1
-    if None in (e20[i],a14[i],vw[i],rv[i]) or not adx15 or adx15[-1] is None:
+    snapshot_matches = bool(
+        isinstance(indicator_snapshot, dict)
+        and indicator_snapshot.get("status") == "READY"
+        and int(indicator_snapshot.get("latest_5m_timestamp") or 0)
+            == normalize_epoch_seconds(candles_5m[-1]["timestamp"])
+        and int(indicator_snapshot.get("latest_15m_timestamp") or 0)
+            == normalize_epoch_seconds(candles_15m[-1]["timestamp"])
+    )
+    if snapshot_matches:
+        e20_value=dec(indicator_snapshot["ema20"])
+        a14_value=dec(indicator_snapshot["atr14"])
+        vw_value=dec(indicator_snapshot["vwap"])
+        rv_value=dec(indicator_snapshot["relative_volume20"])
+        adx_value=dec(indicator_snapshot["adx14"])
+    else:
+        e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20)
+        adx15=adx(candles_15m,14)
+        e20_value=e20[i];a14_value=a14[i];vw_value=vw[i];rv_value=rv[i]
+        adx_value=adx15[-1] if adx15 else None
+    if None in (e20_value,a14_value,vw_value,rv_value,adx_value):
         return {"symbol":symbol,"status":"REJECTED","reason":"INDICATOR_WARMUP"}
-    if adx15[-1]<D(18):
+    if adx_value<D(18):
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_BELOW_18"}
-    tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv[i]
+    tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv_value
     if tod_rvol is None or tod_rvol<=0:
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"TIME_OF_DAY_RVOL_UNAVAILABLE"}
     session_rows=list(session_candles) if session_candles is not None else list(candles_5m)
@@ -400,7 +418,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     short_attempt["rejection_stage"]="DIRECTION_CONFIRMATION"
                     short_attempt["rejection_reason"]="LATEST_CANDLE_NOT_BEARISH"
         for side,retrace,attempt in sides:
-            trigger_eval=trigger_diagnostic(side,c,prev,a14[i],vw[i])
+            trigger_eval=trigger_diagnostic(side,c,prev,a14_value,vw_value)
             attempt["trigger_evaluation"]=trigger_eval
             if not trigger_eval["passed"]:
                 attempt["rejection_stage"]="TRIGGER_CONFIRMATION"
@@ -408,7 +426,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 continue
             attempt["trigger_valid"]=True
             diagnostics["valid_triggers"] += 1
-            adx_score=adx_momentum_score(adx15[-1])
+            adx_score=adx_momentum_score(adx_value)
             dual_rs_score=dec(relative_strength)
             rvol_score=min(D(100),tod_rvol/D("1.3")*100)
             pull_score=max(D(0),100-abs(retrace-D(".425"))*400)
