@@ -386,6 +386,9 @@ def _finalize_due_candles():
         if initial_pass and _CANDLE_BUILD_STATE.get("initial_pass_started_at") is None:
             _CANDLE_BUILD_STATE["initial_pass_started_at"] = now_epoch
 
+    # Only symbols with a newly completed 1m source need derived work.
+    # Keep the three timeframe passes sequential; do not rebuild untouched symbols.
+    build_symbols = [symbol for symbol in symbols if symbol in due_by_symbol]
     pass_prefix = "BUILDING" if initial_pass else "UPDATING"
 
     cycle_started_perf = time.perf_counter()
@@ -449,8 +452,8 @@ def _finalize_due_candles():
     with _LOCK:
         _CANDLE_BUILD_STATE["between_passes_ms"]["1m_to_5m"] = round(max(0.0, phase_started_perf - previous_phase_end_perf) * 1000.0, 3)
 
-    # PASS 2: only after the complete 1m universe pass, rebuild every 5m symbol.
-    for index, symbol in enumerate(symbols, start=1):
+    # PASS 2: after the 1m audit, rebuild only symbols with new completed 1m data.
+    for index, symbol in enumerate(build_symbols, start=1):
         if _pipeline_stop.is_set() or _stopping.is_set():
             return
         with _CANDLE_BUILD_LOCK:
@@ -474,8 +477,8 @@ def _finalize_due_candles():
     with _LOCK:
         _CANDLE_BUILD_STATE["between_passes_ms"]["5m_to_15m"] = round(max(0.0, phase_started_perf - previous_phase_end_perf) * 1000.0, 3)
 
-    # PASS 3: only after every 5m symbol is processed, build 15m from 5m rows.
-    for index, symbol in enumerate(symbols, start=1):
+    # PASS 3: only after all eligible 5m work, build 15m for those same symbols.
+    for index, symbol in enumerate(build_symbols, start=1):
         if _pipeline_stop.is_set() or _stopping.is_set():
             return
         with _CANDLE_BUILD_LOCK:
@@ -500,8 +503,8 @@ def _finalize_due_candles():
     )
     with _LOCK:
         pass_covered = (
-            bool(symbols)
-            and int(_CANDLE_BUILD_STATE["timeframe_symbols_checked"].get("15m") or 0) == len(symbols)
+            bool(build_symbols)
+            and int(_CANDLE_BUILD_STATE["timeframe_symbols_checked"].get("15m") or 0) == len(build_symbols)
             and int(_CANDLE_BUILD_STATE["timeframe_failures"].get("15m") or 0) == 0
         )
         _CANDLE_BUILD_STATE["initial_15m_symbols_missing"] = list(fifteen_minute_symbols_missing)
