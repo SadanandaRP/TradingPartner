@@ -3,6 +3,12 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import threading
 import time
+from types import SimpleNamespace
+
+import pytest
+import core.database as database
+from core.database import initialize_database
+from services.market_data import MarketDataUnavailable
 
 import services.fyers_history as history
 
@@ -115,3 +121,41 @@ def test_intraday_disk_cache_reuses_prior_date_history_window(monkeypatch, tmp_p
     history._write_daily_disk_cache(key, candles)
 
     assert history._read_daily_disk_cache(key, start, end) == candles
+
+
+def test_history_cache_persists_validated_rows_in_sqlite(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        database, "settings",
+        SimpleNamespace(database_path=str(tmp_path / "history-cache.db")),
+    )
+    initialize_database()
+    today = datetime.now(IST).date()
+    row = _current_session_candle()
+    candles = [{
+        "timestamp": row[0], "open": str(row[1]), "high": str(row[2]),
+        "low": str(row[3]), "close": str(row[4]), "volume": str(row[5]),
+    }]
+
+    history.persist_history_cache("RELIANCE", "5", 20, today, candles)
+
+    restored = history._read_database_history_cache(
+        ("NSE:RELIANCE-EQ", "5", 20, today.isoformat()),
+        today - timedelta(days=40), today,
+    )
+    assert restored == candles
+
+
+def test_cache_only_history_miss_fails_without_dispatching_rest(monkeypatch):
+    with history._CACHE_LOCK:
+        history._CACHE.clear()
+    monkeypatch.setattr(history, "_cached_history", lambda *args, **kwargs: None)
+
+    def forbidden_rest(*args, **kwargs):
+        raise AssertionError("Cache-only scanner history must never dispatch FYERS REST.")
+
+    monkeypatch.setattr(history, "run_fyers_rest_call", forbidden_rest)
+    monkeypatch.setattr(history, "assert_fyers_rest_available", forbidden_rest)
+    monkeypatch.setattr(history, "_wait_for_depth_rate_slot", forbidden_rest)
+
+    with pytest.raises(MarketDataUnavailable, match="PRELOADED_HISTORY_UNAVAILABLE"):
+        history.fetch_history("RELIANCE", "5", 20, require_cached=True)
