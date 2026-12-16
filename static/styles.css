@@ -1157,3 +1157,6 @@ td{color:#b8c4ce}
 .scanner-master-table pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font:inherit;font-size:11px;line-height:1.45;color:var(--text-secondary,#b7c0ca);max-height:420px;overflow:auto}
 .scanner-master-table td:nth-child(4) pre{max-height:620px;min-width:300px}
 .scanner-master-table td:nth-child(5) pre{min-width:280px}
+
+/* The master decision ledger is the single visible per-symbol diagnostic surface. */
+#page-strategy .scanner-results-panel{display:none!important}
