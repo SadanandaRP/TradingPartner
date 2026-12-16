@@ -249,6 +249,10 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
             if pre is not None and (p["symbol"]!=pre["symbol"] or p["side"]!=pre["side"]
                     or int(p["quantity"])!=int(pre["quantity"]) or p["tick_size"]!=pre["tick_size"]):
                 raise ValueError("POSITION_CHANGED_DURING_EXIT_VALIDATION")
+            if quote_snapshot is not None:
+                # Revalidate after acquiring SQLite's write lock. The initial
+                # check may be stale by the time this serialized close commits.
+                _validate_exit_snapshot(p,bid_d,ask_d,quote_snapshot)
             exitp=bid_d if p["side"]=="LONG" else ask_d;entry=Decimal(p["entry_price"]);qty=int(p["quantity"])
             gross=(exitp-entry)*qty if p["side"]=="LONG" else (entry-exitp)*qty
             charge_breakdown=calculate_equity_intraday_charges(entry_price=entry,exit_price=exitp,quantity=qty,side=p["side"])

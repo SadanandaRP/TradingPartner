@@ -96,15 +96,31 @@ def _build_position_quote_map(active):
         fallback.append(position)
 
     if fallback:
-        rows = fetch_live_quotes([p["symbol"] for p in fallback])
+        try:
+            rows = fetch_live_quotes([p["symbol"] for p in fallback])
+        except Exception as exc:
+            _logger.warning(
+                "Guardian batched quote fallback failed; retaining valid socket quotes (%s).",
+                type(exc).__name__,
+            )
+            rows = []
         by_symbol = {row.get("fyers_symbol"): row for row in rows}
         for position in fallback:
-            symbol = canonical_symbol(position["symbol"])
-            quote = by_symbol.get(symbol)
-            if not quote:
+            try:
+                symbol = canonical_symbol(position["symbol"])
+                quote = by_symbol.get(symbol)
+                if not quote:
+                    continue
+                depth = fetch_live_depth(symbol)
+                if not depth:
+                    continue
+                mapping[position["symbol"]] = attach_market_depth(quote, depth)
+            except Exception as exc:
+                _logger.warning(
+                    "Guardian quote/depth fallback unavailable for %s (%s).",
+                    position.get("symbol", "UNKNOWN"), type(exc).__name__,
+                )
                 continue
-            depth = fetch_live_depth(symbol)
-            mapping[position["symbol"]] = attach_market_depth(quote, depth)
     return mapping
 
 def _run():
