@@ -39,18 +39,6 @@ def _measure_symbol_stage(timings: dict, symbol: str, stage: str):
         stages[stage] = round(max(0.0, time.monotonic() - started), 4)
 
 
-# Cold intraday history bootstrap is paced by the shared FYERS REST limiter.
-# Bound total waiting so one scan cannot run indefinitely.
-SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS=300.0
-SCANNER_HISTORY_SLOT_WAIT_SECONDS=65.0
-
-
-def _scanner_history_wait_seconds(deadline):
-    return max(0.0,min(SCANNER_HISTORY_SLOT_WAIT_SECONDS,deadline-time.monotonic()))
-
-
-
-
 SCANNER_SYMBOL_WORKERS = 6
 
 def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
@@ -463,7 +451,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "source":"FYERS_INSTRUMENT_MASTER","entry_authorized":False}
                  for symbol in requested_universe]
         return {"status":"RESEARCH_ONLY","source":"FYERS_STARTUP_HISTORY_CACHE_AND_WEBSOCKET_QUOTES",
-            "reason":"NO_SYMBOLS_HAVE_VALID_ACTIVE_INSTRUMENT_METADATA",
+            "reason":("INSTRUMENT_MASTER_PRELOAD_FAILED: "+str(master.get("detail") or master.get("reason")) if not master.get("valid") else "NO_SYMBOLS_HAVE_VALID_ACTIVE_INSTRUMENT_METADATA"),
+            "instrument_master_diagnostic":master,
             "universe_requested":len(requested_universe),"universe_ranked":0,
             "scan_validation":{"status":"PASS","counts":{},"failure_count":0,
                 "checks_performed":0,"method":"PER_ELIGIBLE_SYMBOL_VALIDATION"},
@@ -483,7 +472,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # clean individual equity symbols from being researched or paper-traded.
     market_context_started=time.monotonic()
     index5=[];index15=[];index_context_ready=False;index_context_issue=None
-    vix5=[];vix_intraday_fresh=False
+    vix5=[];vix_intraday_fresh=False;vix_context_issue=None
     try:
         progress("INDEX_CONTEXT", "Reading preloaded NIFTY 5m history and current-session local WebSocket candles.")
         index5=_completed(fetch_strategy_history(
@@ -507,19 +496,21 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         progress("VIX_CONTEXT", "Reading preloaded India VIX history; current-session context remains WebSocket-only.")
         vix5=_completed(fetch_strategy_history(
             "NSE:INDIAVIX-INDEX", "5", 20, now=now,
-            socket_only_current_session=True,
+            socket_only_current_session=True, require_cached=True,
         ),5,now)
         vix_intraday_fresh=_bar_feed_fresh(vix5,5,now,360)
-    except Exception:
+    except Exception as exc:
         vix5=[]
+        vix_context_issue="VIX_INTRADAY_CACHE_OR_SOCKET_UNAVAILABLE: "+type(exc).__name__+": "+str(exc)[:180]
     # A daily VIX close can support conservative research filters, but never
     # substitutes for fresh intraday context when authorizing an entry.
-    vix_daily=[]
+    vix_daily=[];vix_daily_issue=None
     if not vix_intraday_fresh:
         try:
             vix_daily_raw=fetch_history("NSE:INDIAVIX-INDEX","D",35,budget_wait_seconds=1.5,require_cached=True)
             vix_daily=[x for x in vix_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
-        except Exception:
+        except Exception as exc:
+            vix_daily_issue="VIX_DAILY_CACHE_UNAVAILABLE: "+type(exc).__name__+": "+str(exc)[:180]
             # Shared VIX unavailability restricts regime/entry authorization,
             # but must not prevent research of otherwise clean equities.
             vix_daily=[]
@@ -545,15 +536,21 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         quote_map={}
         performance["quote_collection_error"]=type(exc).__name__
     progress("INDEX_DAILY", "Reading previous-session NIFTY daily context from the startup cache.")
+    index_daily_issue=None
     try:
         index_daily_raw=fetch_history("NSE:NIFTY50-INDEX","D",35,budget_wait_seconds=1.5,require_cached=True)
         index_daily=[x for x in index_daily_raw if epoch_datetime(x["timestamp"]).astimezone(IST).date()<local.date()]
-    except Exception:
+    except Exception as exc:
         index_daily=[]
+        index_daily_issue="NIFTY_DAILY_CACHE_UNAVAILABLE: "+type(exc).__name__+": "+str(exc)[:180]
     if not index_daily or epoch_ist_date(index_daily[-1]["timestamp"])!=expected_previous_session:
         # Relative-strength-dependent candidates will be skipped individually;
         # the rest of the requested universe still proceeds through research.
         index_daily=[]
+        index_daily_issue=index_daily_issue or "NIFTY_DAILY_HISTORY_STALE_OR_MISSING_PREVIOUS_SESSION"
+    performance["market_context_cache_errors"]={key:value for key,value in {
+        "nifty_intraday":index_context_issue,"vix_intraday":vix_context_issue,
+        "vix_daily":vix_daily_issue,"nifty_daily":index_daily_issue}.items() if value}
     performance["market_context_seconds"]=round(time.monotonic()-market_context_started,3)
     daily_history_started=time.monotonic()
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;symbol_skip_reasons={}
@@ -686,54 +683,27 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     performance["intraday_eligible_symbols"]=len(daily_items)
     candidates=[];inputs={};candidate_observations={}
     intraday_history_started=time.monotonic()
-    intraday_history_deadline=time.monotonic()+SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS
     intraday_observed_at={}
-    intraday_progress_lock=threading.Lock()
-    intraday_progress={"started":0,"completed":0}
     def _intraday_history_result(item):
         symbol,_daily=item
         with _measure_symbol_stage(symbol_scan_timings, symbol, "intraday_history_fetch"):
-            with intraday_progress_lock:
-                intraday_progress["started"]+=1
-                started_count=intraday_progress["started"]
-            history_wait=_scanner_history_wait_seconds(intraday_history_deadline)
             progress("CANDIDATE_RANKING",
-                f"Preparing {symbol} 5m history from the startup SQLite cache and current-session local WebSocket candles.")
-            if history_wait<=0:
-                with intraday_progress_lock:
-                    intraday_progress["completed"]+=1
-                    completed_count=intraday_progress["completed"]
-                progress("CANDIDATE_RANKING",
-                    f"Intraday history completed {completed_count}/{len(daily_items)} · {symbol}: history budget exhausted.")
-                return None,"SCANNER_INTRADAY_HISTORY_BUDGET_EXHAUSTED"
+                f"Reading {symbol} 5m history from the startup SQLite cache and current-session local WebSocket candles.")
             try:
-                # Capture time when this symbol's history is actually retrieved.
-                # The full-universe scan can take several minutes under the shared
-                # FYERS REST limiter; using the scan-start timestamp here would
-                # make late-arriving completed candles appear future-dated or stale.
-                request_started_at=datetime.now(timezone.utc)
+                observed_at=datetime.now(timezone.utc)
                 rows=fetch_strategy_history(
-                    symbol, "5", 23, now=request_started_at,
-                    budget_wait_seconds=history_wait,
-                    wait_deadline_monotonic=intraday_history_deadline,
+                    symbol, "5", 23, now=observed_at,
                     socket_only_current_session=True, require_cached=True,
                 )
-                # Validate against retrieval time, not request-start time: a paced
-                # provider call can wait long enough for the latest candle to age.
                 observed_at=datetime.now(timezone.utc)
                 intraday_observed_at[symbol]=observed_at
                 outcome=(_completed(rows,5,observed_at),None)
             except Exception as exc:
                 intraday_observed_at[symbol]=datetime.now(timezone.utc)
                 outcome=(None,exc)
-            with intraday_progress_lock:
-                intraday_progress["completed"]+=1
-                completed_count=intraday_progress["completed"]
-            status="OK" if outcome[1] is None else "UNAVAILABLE"
-            progress("CANDIDATE_RANKING",
-                f"Intraday history returned {completed_count}/{len(daily_items)} · {symbol}: {status}.")
             return outcome
-    with ThreadPoolExecutor(max_workers=min(2,len(daily_items)) or 1,thread_name_prefix="tp-intraday-history") as pool:
+    with ThreadPoolExecutor(max_workers=min(4,len(daily_items)) or 1,
+                            thread_name_prefix="tp-intraday-cache-read") as pool:
         intraday_history_results=list(pool.map(_intraday_history_result,daily_items))
     performance["intraday_history_fetch_seconds"]=round(time.monotonic()-intraday_history_started,3)
     candidate_evaluation_started=time.monotonic()
@@ -1315,6 +1285,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "feed_sync_checks":feed_sync_checks,"feed_sync_failures":feed_sync_failures,
         "entry_authorized":False,"live_orders_enabled":False},
       "market_regime":regime,
+      "market_context_diagnostics":performance.get("market_context_cache_errors",{}),
+      "history_preload":__import__("services.scanner_history_preload",fromlist=["snapshot"]).snapshot(),
       "scan_performance":performance,
       "symbol_scan_timings":symbol_scan_timings,
       "symbol_diagnostics":symbol_diagnostics,
