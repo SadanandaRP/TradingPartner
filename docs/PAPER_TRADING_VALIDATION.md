@@ -10,7 +10,7 @@ This plan validates the local paper workflow. It does not enable broker orders, 
 - The scanner runs every 300 seconds and produces per-symbol research decisions.
 - The paper broker performs a separate serialized final validation before writing a local simulated position.
 - The guardian monitors strategy-managed paper positions approximately every five seconds.
-- Cash-funded sizing is 1×; current risk limits are 2% per trade, 6% daily loss, 4% combined active stop risk, two open positions, three daily losses, 98% cash utilization and 2% participation cap.
+- Cash-funded sizing is 1×; current risk limits are 2% per trade, 6% daily loss, 5% weekly warning (no size reduction), 8% weekly hard halt, 4% combined active stop risk, two open positions, three daily losses, 98% cash utilization and 2% participation cap.
 - `PAPER_STARTING_CAPITAL` must be explicitly configured. Live order placement remains disabled.
 
 ## Stop, trailing-stop and target behavior
@@ -30,7 +30,7 @@ This plan validates the local paper workflow. It does not enable broker orders, 
 | FYERS and candle pipeline | Confirm read-only socket connection, fresh quote/depth, completed-candle timestamps and strict 1m -> 5m -> 15m ordering. Verify no synthetic candles and no scanner history REST dispatch. |
 | Rolling indicators | Compare rolling outputs with batch calculations over the same completed candle set; verify EMA20, ATR14, VWAP, RVOL20 and Wilder ADX14; check warmup, correction rebuild, feed-generation changes and ERROR value clearing. |
 | Scanner | Verify 300-second cadence, single-flight ownership, per-symbol diagnostics and complete all-symbol decision ledger. Missing one symbol must not silently drop other symbols or the missing symbol's ledger row. |
-| Paper-entry authority | Trace signal -> final quote/depth -> session/clock/instrument -> kill switch/journal -> risk/slots/duplicate check -> persisted paper position. Confirm rejected candidates record explicit reasons. |
+| Paper-entry authority | Trace signal -> final quote/depth -> session/clock/instrument -> kill switch/journal -> daily/consecutive/weekly risk, slots and duplicate checks -> persisted paper position. Confirm rejected candidates record explicit reasons. |\n| Weekly risk circuit breaker | Verify the ISO-week baseline is persisted, 5% warning is journaled without reducing sizing, 8% loss latches the entry halt, open-position marks include costs, restart preserves the halt, new ISO week resets it, and guardian exits remain active. |
 | Guardian and exits | Verify initial stop and target are persisted; exercise long/short executable-side stop triggers, each profit-lock threshold, hard-stop behavior, tick rounding, cooldown, EOD/prior-session exits, stale/missing quote and depth, SQLite contention and one-position failure while other positions remain managed. Explicitly verify that TP is not represented as an automatic exit until its trigger exists. |
 | Persistence and shutdown | Verify journal integrity and durable paper state; stop every worker; confirm the process lock remains held if any worker is still alive. |
 | Evidence and reporting | Reconcile closed strategy-managed paper trades, costs, drawdown, R, MAE/MFE and session evidence from persisted records. Preserve zero-trade and insufficient-evidence sessions. |

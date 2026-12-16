@@ -88,7 +88,7 @@ Source: `services/paper_risk_config.py` and the paper broker.
 | Control | Current code value |
 |---|---:|
 | Risk per trade | 2.00% of configured paper equity |
-| Daily loss limit | 6.00% |
+| Daily loss limit | 6.00% |\n| Weekly loss warning | 5.00% (warning only; no size reduction) |\n| Weekly loss hard halt | 8.00% (blocks new entries for remainder of ISO week) |
 | Combined active stop-risk limit | 4.00% |
 | Maximum open positions | 2 |
 | Maximum daily losses | 3 |
@@ -97,7 +97,7 @@ Source: `services/paper_risk_config.py` and the paper broker.
 | Minimum reward/risk | 2.00R |
 | Starting capital | Required from `PAPER_STARTING_CAPITAL`; no silent default |
 
-The legacy maximum-stop-distance constant is retained for compatibility and is not an active fixed stop-distance cap in the current paper sizing policy. Cash-funded sizing is 1×. Broker MIS leverage and 3×/4× buying power are not simulated.
+Weekly loss is measured against a persisted weekly starting-equity baseline using closed net P&L plus executable-side mark-to-market P&L and estimated exit charges for open positions. At 5% the system records a warning only; it does not reduce position size or stop entries. At 8% it latches a new-entry halt until the next ISO week. The weekly state survives application restarts, and the guardian continues managing existing positions. The first risk evaluation in a new ISO week establishes the baseline; weekly state transitions are journaled.\n\nThe legacy maximum-stop-distance constant is retained for compatibility and is not an active fixed stop-distance cap in the current paper sizing policy. Cash-funded sizing is 1×. Broker MIS leverage and 3×/4× buying power are not simulated.
 
 ## Research and validation boundaries
 

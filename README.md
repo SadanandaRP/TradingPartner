@@ -61,7 +61,8 @@ Indicator snapshots are diagnostic inputs, not independent entry authorization. 
 - Scanner history comes from the startup cache; per-symbol missing history is diagnosed rather than triggering scanner-side historical REST calls.
 - Each symbol is evaluated independently where valid data is available. Missing or rejected symbols are reported as skips and do not automatically invalidate other symbols.
 - Strategy signals are proposals. The paper broker performs a separate serialized final check before creating a local simulated position.
-- Current Phase-1 limits in `services/paper_risk_config.py`: 2.00% equity risk per trade; 6.00% daily loss limit; 4.00% combined active stop-risk limit; maximum 2 open positions; maximum 3 daily losses; 98% cash-utilization cap; 2% participation cap; minimum 2.00R reward/risk.
+- Current Phase-1 limits in `services/paper_risk_config.py`: 2.00% equity risk per trade; 6.00% daily loss limit; 5.00% weekly warning (alert only); 8.00% weekly hard halt; 4.00% combined active stop-risk limit; maximum 2 open positions; maximum 3 daily losses; 98% cash-utilization cap; 2% participation cap; minimum 2.00R reward/risk.
+- Weekly P&L includes closed net results plus executable-side mark-to-market P&L and estimated exit charges for open positions. The weekly baseline and halt are persisted in SQLite; the 5% threshold warns without reducing risk, and the 8% halt blocks new entries until the next ISO week. Existing positions remain under guardian management.
 - Starting paper capital is read from `PAPER_STARTING_CAPITAL`; it has no silent code default. Configure it in the local `.env`.
 - Cash-funded sizing is 1×. MIS leverage, broker margin and 3×/4× buying power are not currently simulated.
 

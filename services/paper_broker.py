@@ -9,7 +9,7 @@ from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import finalize_excursion_metrics
 from services.paper_risk_config import (MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,
-    DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, RISK_PER_TRADE_PCT,
+    DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, RISK_PER_TRADE_PCT,
     CASH_UTILIZATION_CAP, get_starting_capital)
 
 def positions():
@@ -156,7 +156,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 raise ValueError("WEEKLY_RISK_STATE_INVALID")
             if weekly_state.get("week_key")!=week_key or weekly_start_equity<=0:
                 raise ValueError("WEEKLY_RISK_STATE_STALE")
-            if weekly_state.get("halted") or weekly_loss_pct>=Decimal("8.00"):
+            if weekly_state.get("halted") or weekly_loss_pct>=WEEKLY_LOSS_LIMIT_PCT:
                 raise ValueError("WEEKLY_LOSS_LIMIT_REACHED")
             day_start=datetime.combine(session_day,datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
             day_end=datetime.combine(session_day+timedelta(days=1),

@@ -56,7 +56,7 @@ The scanner produces research signals and per-symbol decisions. It does not dire
 
 Paper guardian failures are isolated so one position's unavailable quote or failed close does not intentionally discard management of unrelated positions. Exit validation is repeated within the serialized database close transaction.
 
-## Guardian stop, target and exit contract
+## Weekly paper-risk circuit breaker\n\nThe paper risk gate calculates ISO-week net P&L from closed trade net results and executable-side marks of open positions, including estimated exit charges. The weekly starting-equity baseline and state are stored in SQLite app_state and survive process restarts.\n\n- At 5.00% weekly loss, record a warning and continue normal entry evaluation; this threshold does not reduce position size.\n- At 8.00% weekly loss, latch a halt on new paper entries through the end of that ISO week.\n- The halt is refreshed by the risk assessment and independently checked by the paper broker before committing a new position.\n- At the first risk evaluation of a new ISO week, a new baseline is established and the prior weekly halt expires.\n- Existing positions are not force-liquidated; the guardian continues protective-stop and time-based management.\n- Warning and halt transitions are written to the journal. Missing or corrupt weekly risk state fails closed for new entries.\n\n## Guardian stop, target and exit contract
 
 The guardian monitors strategy-managed positions approximately every five seconds using fresh executable-side prices (bid for long exits, ask for short exits), with FYERS socket data preferred and read-only REST fallback where needed.
 
