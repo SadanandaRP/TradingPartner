@@ -642,7 +642,7 @@ def _finalize_due_candles():
 
 
 def _finalize_due_candles_locked():
-    global _ROLLING_CANDLE_GENERATION
+    global _ROLLING_CANDLE_UPDATES, _ROLLING_CANDLE_GENERATION
     """Run universe-wide candle passes in strict 1m -> 5m -> 15m order.
 
     The first audit is deferred until at least one completed 1m bar exists.
