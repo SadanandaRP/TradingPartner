@@ -534,6 +534,7 @@ function renderScanner(s){
  if(!detail)detail=status==='SCANNING'?'The automatic scanner is evaluating market data and candidate setups.':'No scan diagnostic has been reported yet.';
  const readiness=s?.data_readiness||{};
  renderScannerDeepDiagnostics(s);
+  renderScannerFailure(s?.last_scan_error||null);
  const readinessText=readiness.status?('Scanner startup: '+readiness.status+' — '+(readiness.reason||'')+' · entry eligibility is checked separately for each candidate'):'';
  const coverageText=Number(coverage.requested)>0
   ?('Coverage: '+(coverage.daily_validated??0)+'/'+coverage.requested+' daily validated · '+(coverage.intraday_checked??0)+' intraday checked · '+(coverage.candidate_pool??0)+' candidates · '+(coverage.ranked_candidates??0)+' ranked · '+(coverage.final_symbol_outcomes??outcomes.length)+' outcomes · '+(coverage.skipped_symbols??0)+' skipped'+(coverage.diagnostic_rows_synthesized?' · '+coverage.diagnostic_rows_synthesized+' diagnostic rows reconstructed':''))
@@ -556,6 +557,19 @@ function renderScanner(s){
   symbol_scan_timings:s?.symbol_scan_timings||s?.last_symbol_scan_timings});
 }
 
+function renderScannerFailure(error){
+ const panel=$("scanner-error-panel");
+ if(!panel)return;
+ const visible=Boolean(error&&typeof error==="object");
+ panel.hidden=!visible;
+ if(!visible)return;
+ const put=(id,value)=>{const node=$(id);if(node)node.textContent=String(value??"—");};
+ put("scanner-error-stage",error.stage||"UNKNOWN");
+ put("scanner-error-type",error.exception_type||"Unknown exception");
+ put("scanner-error-time",error.timestamp||"—");
+ put("scanner-error-message",error.message||"(no exception message)");
+ put("scanner-error-traceback",error.traceback||"Traceback was not captured.");
+}
 function renderScannerDeepDiagnostics(s){
  const readiness=s?.data_readiness||{},coverage=s?.scan_coverage||s?.last_scan_coverage||{};
  const validation=s?.scan_validation||s?.last_scan_validation||{},preload=s?.history_preload||readiness.history_preload||{};
