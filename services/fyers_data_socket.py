@@ -60,6 +60,7 @@ _CANDLE_VALIDATION_STATE = {
 # Structural source-chain diagnostics are published incrementally by the
 # candle worker, independently of the all-symbol validation result.
 _CANDLE_CONSTRUCTION_DIAGNOSTICS: dict[str, dict[str, dict]] = {}
+_CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK = threading.RLock()
 # Serialize start/stop transitions; the data lock remains dedicated to snapshots.
 _lifecycle_lock = threading.RLock()
 _socket = None
@@ -958,7 +959,8 @@ def _validate_completed_candles(symbols, *, now_epoch):
             status="RUNNING", started_at=now_epoch, last_error=None,
             timeframe_symbols_checked={"1m": 0, "5m": 0, "15m": 0},
         )
-        _CANDLE_CONSTRUCTION_DIAGNOSTICS.clear()
+        with _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK:
+            _CANDLE_CONSTRUCTION_DIAGNOSTICS.clear()
         candle_copy = {
             (symbol, minutes): [
                 dict(row) for row in _candles.get((symbol, minutes), {}).values()
@@ -1035,7 +1037,7 @@ def _validate_completed_candles(symbols, *, now_epoch):
                             symbol != "NSE:INDIAVIX-INDEX"
                         )
                     frame_result["construction_diagnostic"] = construction_diagnostic
-                    with _LOCK:
+                    with _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK:
                         _CANDLE_CONSTRUCTION_DIAGNOSTICS.setdefault(symbol, {})[
                             timeframe
                         ] = dict(construction_diagnostic)
@@ -3091,6 +3093,7 @@ def snapshot():
                 for symbol, frames in (_CANDLE_VALIDATION_STATE.get("results") or {}).items()
             },
         }
+    with _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK:
         construction_diagnostics = {
             symbol: {timeframe: dict(values) for timeframe, values in frames.items()}
             for symbol, frames in _CANDLE_CONSTRUCTION_DIAGNOSTICS.items()
