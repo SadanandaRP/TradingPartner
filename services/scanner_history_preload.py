@@ -134,7 +134,13 @@ def _fetch_full_intraday(symbol: str, days: int, end_date):
         symbol, "5", days, end_date=end_date,
         use_cache=False, budget_wait_seconds=65.0,
     )
-    persist_history_cache(symbol, "5", days, end_date, rows)
+    try:
+        persist_history_cache(symbol, "5", days, end_date, rows)
+    except Exception as exc:
+        raise RuntimeError(
+            "HISTORY_SQLITE_PERSIST_FAILED: "
+            f"{type(exc).__name__}: {str(exc)[:180]}"
+        ) from exc
     return rows
 
 
@@ -146,13 +152,24 @@ def _preload_intraday(symbol: str, days: int, end_date):
     local_date = end_date + timedelta(days=1)
     start_date = end_date - timedelta(days=days * 2)
     fetch_error = None
+    fetch_started = time.monotonic()
+    provider_rows = 0
     try:
-        _fetch_full_intraday(symbol, days, end_date)
+        fetched_rows = _fetch_full_intraday(symbol, days, end_date)
+        provider_rows = len(fetched_rows)
     except Exception as exc:
-        # Earlier chunks are committed independently. A later provider/rate-limit
-        # failure must not discard a usable partial seed already persisted in SQLite.
         fetch_error = _error_text(exc)
-    rows = read_history_candles(symbol, "5", start_date, end_date)
+    fetch_duration = round(time.monotonic() - fetch_started, 3)
+    from services.fyers_history import history_diagnostics
+    request_diagnostics = history_diagnostics(symbol, "5", days, end_date)
+    read_started = time.monotonic()
+    read_error = None
+    try:
+        rows = read_history_candles(symbol, "5", start_date, end_date)
+    except Exception as exc:
+        rows = []
+        read_error = _error_text(exc)
+    read_duration = round(time.monotonic() - read_started, 3)
 
     # Build the indicator seed from real regular-session candles independently
     # of the scanner's stricter 20-session completeness requirement.
@@ -203,6 +220,20 @@ def _preload_intraday(symbol: str, days: int, end_date):
         scanner_error = "INSUFFICIENT_20_SESSION_5M_HISTORY: " + str(detail)[:420]
     return {
         "source": "FYERS_FULL_HISTORY_PRELOAD",
+        "request_status": "SUCCESS" if fetch_error is None else "FAILED",
+        "request_error": fetch_error,
+        "request_source": request_diagnostics.get("source"),
+        "provider_rows": request_diagnostics.get("provider_rows", provider_rows),
+        "provider_unique_candles": request_diagnostics.get("unique_candles", provider_rows or None),
+        "duplicate_rows_collapsed": request_diagnostics.get("duplicate_rows_collapsed"),
+        "fetch_duration_seconds": fetch_duration,
+        "persistence_status": "FAILED" if fetch_error and "HISTORY_SQLITE_PERSIST_FAILED" in fetch_error else "COMPLETED" if provider_rows else "NOT_CONFIRMED",
+        "readback_status": "FAILED" if read_error else "COMPLETED",
+        "readback_error": read_error,
+        "readback_rows": len(rows),
+        "readback_duration_seconds": read_duration,
+        "valid_regular_5m_rows": len(regular_rows),
+        "derived_complete_15m_rows": len(fifteen),
         "candles": len(rows),
         "sessions": validation.get("sessions") or [],
         "scanner_intraday_ready": bool(validation["valid"]),
@@ -274,12 +305,29 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
             rolling_seed_error=intraday_summary["rolling_seed_error"],
             rolling_seed_5m_count=intraday_summary["rolling_seed_5m_count"],
             rolling_seed_15m_count=intraday_summary["rolling_seed_15m_count"],
+            intraday_request_status=intraday_summary["request_status"],
+            intraday_request_error=intraday_summary["request_error"],
+            intraday_request_source=intraday_summary["request_source"],
+            intraday_provider_rows=intraday_summary["provider_rows"],
+            intraday_provider_unique_candles=intraday_summary["provider_unique_candles"],
+            intraday_duplicate_rows_collapsed=intraday_summary["duplicate_rows_collapsed"],
+            intraday_fetch_duration_seconds=intraday_summary["fetch_duration_seconds"],
+            intraday_persistence_status=intraday_summary["persistence_status"],
+            intraday_readback_status=intraday_summary["readback_status"],
+            intraday_readback_error=intraday_summary["readback_error"],
+            intraday_readback_rows=intraday_summary["readback_rows"],
+            intraday_readback_duration_seconds=intraday_summary["readback_duration_seconds"],
+            intraday_valid_regular_5m_rows=intraday_summary["valid_regular_5m_rows"],
+            intraday_derived_complete_15m_rows=intraday_summary["derived_complete_15m_rows"],
         )
     except Exception as exc:
         intraday_error = _error_text(exc)
         _symbol_update(
             symbol, intraday_status="FAILED", intraday_error=intraday_error,
             rolling_seed_status="FAILED", rolling_seed_error=intraday_error,
+            intraday_request_status="FAILED", intraday_request_error=intraday_error,
+            intraday_persistence_status="UNKNOWN",
+            intraday_readback_status="NOT_REACHED",
         )
 
     # Notify immediately after the intraday state is committed. This remains

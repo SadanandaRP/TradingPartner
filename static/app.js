@@ -1218,7 +1218,24 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const seedError=item.history_seed_error||preload.rolling_seed_error||item.last_error||'';
   const scannerError=preload.intraday_error||'';
   const readinessReason=item.readiness_reason||'';
-  const detail=[status,readinessReason,seedStatus,'5m '+fiveCount,'15m '+fifteenCount,seedError,scannerError].filter(Boolean).join(' · ');
+  const requestStatus=String(preload.intraday_request_status||'UNKNOWN');
+  const requestError=preload.intraday_request_error||'';
+  const providerRows=preload.intraday_provider_rows??'—';
+  const uniqueRows=preload.intraday_provider_unique_candles??'—';
+  const persistedRows=preload.intraday_readback_rows??'—';
+  const validFive=preload.intraday_valid_regular_5m_rows??'—';
+  const derivedFifteen=preload.intraday_derived_complete_15m_rows??'—';
+  const persistStatus=preload.intraday_persistence_status||'UNKNOWN';
+  const readStatus=preload.intraday_readback_status||'UNKNOWN';
+  const readError=preload.intraday_readback_error||'';
+  const fetchSeconds=preload.intraday_fetch_duration_seconds??'—';
+  const readSeconds=preload.intraday_readback_duration_seconds??'—';
+  const detail=[status,readinessReason,seedStatus,'5m '+fiveCount,'15m '+fifteenCount,
+    'request '+requestStatus,'provider rows '+providerRows+' (unique '+uniqueRows+')',
+    'SQLite persist '+persistStatus,'SQLite readback '+readStatus+' rows '+persistedRows,
+    'valid 5m '+validFive,'derived 15m '+derivedFifteen,
+    'fetch '+fetchSeconds+'s','readback '+readSeconds+'s',
+    requestError,readError,seedError,scannerError].filter(Boolean).join(' · ');
   const current=status==='READY';
   return '<tr><td><b>'+escHtml(symbol.replace(/^NSE:/,''))+'</b></td>'+
    '<td><span class="rolling-indicator-state '+stateClass+'" title="'+escHtml(detail||'No diagnostic detail reported')+'">'+escHtml(status)+'</span></td>'+
