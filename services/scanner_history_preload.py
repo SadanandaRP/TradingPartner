@@ -238,6 +238,16 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
     ready = not errors
     _symbol_update(symbol, status="READY" if ready else "PARTIAL",
                    error="; ".join(errors) if errors else None)
+
+    # Notify the indicator worker after this symbol's final preload state is
+    # committed. It retries the latest full candle snapshot without REST,
+    # socket work, or waiting for another completed market candle.
+    try:
+        from services.rolling_indicators import notify_history_preload_complete
+        notify_history_preload_complete(symbol)
+    except Exception:
+        # Indicator notification is best-effort and must never change preload status.
+        pass
     return symbol, ready, errors
 
 

@@ -22,6 +22,7 @@ _STOP = threading.Event()
 _THREAD = None
 _HISTORY_SEEDS = {}
 _ROLLING_STATES = {}
+_LATEST_PAYLOADS = {}
 _STATE = {
     "status": "STOPPED",
     "worker_alive": False,
@@ -56,25 +57,14 @@ def _set_symbol(symbol, **values):
         _STATE["symbols"][symbol] = row
 
 
-def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, generation, feed_generation=0):
-    """Queue detached, completed canonical candle rows without waiting for the worker."""
+def _enqueue_payload(payload):
+    """Enqueue a canonical snapshot without ever blocking the candle/socket path."""
     if _STOP.is_set():
         return False
-    payload = {
-        "symbol": str(symbol),
-        "five": tuple(dict(row) for row in five_minute_rows
-                      if row.get("complete") is True),
-        "fifteen": tuple(dict(row) for row in fifteen_minute_rows
-                         if row.get("complete") is True),
-        "generation": int(generation),
-        "feed_generation": int(feed_generation),
-        "published_at": time.time(),
-    }
     try:
         _QUEUE.put_nowait(payload)
     except queue.Full:
-        # Prefer the newest canonical snapshot. A missed intermediate update
-        # is harmless because every payload contains the complete retained series.
+        # Prefer the newest full snapshot; intermediate snapshots are redundant.
         try:
             _QUEUE.get_nowait()
             _QUEUE.task_done()
@@ -89,6 +79,36 @@ def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, gen
     with _LOCK:
         _STATE["published"] += 1
     return True
+
+
+def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, generation, feed_generation=0):
+    """Queue detached, completed canonical candle rows without waiting for the worker."""
+    if _STOP.is_set():
+        return False
+    payload = {
+        "symbol": str(symbol),
+        "five": tuple(dict(row) for row in five_minute_rows
+                      if row.get("complete") is True),
+        "fifteen": tuple(dict(row) for row in fifteen_minute_rows
+                         if row.get("complete") is True),
+        "generation": int(generation),
+        "feed_generation": int(feed_generation),
+        "published_at": time.time(),
+    }
+    # Keep the latest full snapshot so history completion can trigger initialization
+    # even when no new candle arrives at that exact moment.
+    with _LOCK:
+        _LATEST_PAYLOADS[payload["symbol"]] = payload
+    return _enqueue_payload(payload)
+
+
+def notify_history_preload_complete(symbol):
+    """Retry the latest candle snapshot when this symbol's history preload finishes."""
+    with _LOCK:
+        payload = _LATEST_PAYLOADS.get(str(symbol))
+    if payload is None or _STOP.is_set():
+        return False
+    return _enqueue_payload(dict(payload))
 
 
 def get_indicator_snapshot(symbol):
@@ -107,8 +127,13 @@ def _history_seed(symbol):
         return cached[1], None
     from services.scanner_history_preload import snapshot as preload_snapshot
     preload_row = (preload_snapshot().get("symbols") or {}).get(symbol) or {}
-    if preload_row.get("intraday_status") != "READY":
-        return ([], []), "STARTUP_5M_HISTORY_NOT_READY"
+    intraday_status = str(preload_row.get("intraday_status") or "WAITING")
+    if intraday_status != "READY":
+        detail = str(preload_row.get("intraday_error") or "").strip()
+        reason = f"STARTUP_5M_HISTORY_{intraday_status}"
+        if detail:
+            reason += ": " + detail[:180]
+        return ([], []), reason
     from services.fyers_history import read_history_candles
     from services.strategy_engine import aggregate_15m
     rows = read_history_candles(
@@ -262,7 +287,12 @@ def _calculate(payload):
         return {
             "symbol": symbol, "status": "WARMING",
             "generation": payload["generation"],
-            "history_seed_status": "WAITING" if not historical_five else "INSUFFICIENT",
+            "history_seed_status": (
+                "WAITING" if seed_error and any(
+                    token in seed_error for token in ("_WAITING", "_RUNNING")
+                ) else "FAILED" if seed_error and not historical_five
+                else "INSUFFICIENT"
+            ),
             "history_seed_error": seed_error or "INSUFFICIENT_PRELOADED_15M_HISTORY",
             "five_minute_count": len(historical_five) + len(payload["five"]),
             "fifteen_minute_count": len(historical_fifteen) + len(payload["fifteen"]),
@@ -385,6 +415,7 @@ def start_rolling_indicator_worker():
         _STOP.clear()
         _HISTORY_SEEDS.clear()
         _ROLLING_STATES.clear()
+        _LATEST_PAYLOADS.clear()
         _STATE.update(
             status="STARTING", published=0, processed=0, dropped=0,
             failed_symbols=0, last_error=None, last_processed_at=None, symbols={},
