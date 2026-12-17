@@ -231,20 +231,39 @@ def _one_minute_session_continuity_diagnostic(
     recent_forming = [stamp for stamp in forming_stamps]
 
     if not calendar_available:
+        session_status = "CALENDAR_UNVERIFIED"
         status = "CALENDAR_UNVERIFIED"
         coverage_status = "SESSION_CALENDAR_UNVERIFIED"
     elif not is_trading_day:
+        session_status = "NON_TRADING_DAY"
         status = "NON_TRADING_DAY"
         coverage_status = "NO_SESSION_EXPECTED"
-    elif not expected_stamps:
-        status = "WAITING"
-        coverage_status = "NO_CLOSED_SESSION_MINUTES_YET"
-    elif len(recent_completed) == len(recent_expected) and len(completed_stamps) == len(expected_stamps):
-        status = "VALID"
-        coverage_status = "CONTIGUOUS_COMPLETED"
     else:
-        status = "DEGRADED"
-        coverage_status = "INCOMPLETE_OR_UNCONFIRMED_INTERVALS"
+        session_status = (
+            "VALID"
+            if expected_stamps and len(completed_stamps) == len(expected_stamps)
+            else "DEGRADED" if expected_stamps
+            else "WAITING"
+        )
+        # The headline status describes the displayed rolling 30-minute window.
+        # Earlier session minutes remain visible in session_status but do not
+        # keep a healthy recent window degraded after a mid-session app start.
+        if not recent_expected:
+            status = "WAITING"
+        elif (
+            len(recent_completed) == len(recent_expected)
+            and not recent_no_trade
+            and not recent_feed_gaps
+            and not recent_unconfirmed
+        ):
+            status = "VALID"
+        else:
+            status = "DEGRADED"
+        coverage_status = (
+            "RECENT_WINDOW_CONTIGUOUS_COMPLETED"
+            if status == "VALID"
+            else "RECENT_WINDOW_INCOMPLETE_OR_UNCONFIRMED"
+        )
 
     elapsed_row_by_stamp = {stamp: row for stamp, row in elapsed_rows}
     unconfirmed_details = []
@@ -272,10 +291,16 @@ def _one_minute_session_continuity_diagnostic(
         detail for detail in unconfirmed_details
         if detail["timestamp"] in recent_expected_set
     ]
+    recent_row_unconfirmed = sorted(recent_expected_set & unconfirmed_stamps)
+    recent_unobserved_unconfirmed = sorted(
+        set(recent_classifications["UNCONFIRMED"])
+    )
     recent_start = recent_expected[0] if recent_expected else None
     recent_end = recent_expected[-1] if recent_expected else None
     return {
         "status": status,
+        "recent_status": status,
+        "session_status": session_status,
         "session_date": session_date.isoformat(),
         "session_state": session_state,
         "session_reason": session_reason,
@@ -302,6 +327,10 @@ def _one_minute_session_continuity_diagnostic(
         "recent_no_trade_minutes": len(recent_no_trade),
         "recent_feed_gap_minutes": len(recent_feed_gaps),
         "recent_unconfirmed_minutes": len(recent_unconfirmed),
+        "recent_row_unconfirmed_minutes": len(recent_row_unconfirmed),
+        "recent_unobserved_unconfirmed_minutes": len(recent_unobserved_unconfirmed),
+        "recent_row_unconfirmed_timestamps": recent_row_unconfirmed[:30],
+        "recent_unobserved_unconfirmed_timestamps": recent_unobserved_unconfirmed[:30],
         "recent_missing_timestamps": recent_no_trade[:30],
         "recent_no_trade_timestamps": recent_no_trade[:30],
         "recent_feed_gap_timestamps": recent_feed_gaps[:30],
@@ -314,6 +343,10 @@ def _one_minute_session_continuity_diagnostic(
             "OUTSIDE_REGULAR_SESSION" if is_trading_day else session_state
         ),
         "coverage_status": coverage_status,
+        "session_coverage_status": (
+            "SESSION_CONTIGUOUS_COMPLETED" if session_status == "VALID"
+            else "SESSION_INCOMPLETE_OR_UNCONFIRMED"
+        ),
         "unobserved_intervals_are_not_proof_of_feed_loss": True,
         "classification_is_diagnostic_only": True,
         "first_timestamp": min(observed_stamps) if observed_stamps else None,
