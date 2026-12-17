@@ -105,9 +105,12 @@ def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, gen
 
 
 def notify_history_preload_complete(symbol):
-    """Retry the latest candle snapshot when this symbol's history preload finishes."""
+    """Invalidate any prior seed and retry the latest snapshot after preload completes."""
+    key = str(symbol)
     with _LOCK:
-        payload = _LATEST_PAYLOADS.get(str(symbol))
+        _HISTORY_SEEDS.pop(key, None)
+        _ROLLING_STATES.pop(key, None)
+        payload = _LATEST_PAYLOADS.get(key)
     if payload is None or _STOP.is_set():
         return False
     return _enqueue_payload(dict(payload))
