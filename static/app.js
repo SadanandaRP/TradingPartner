@@ -1170,9 +1170,11 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
       ['Feed gap',continuity.recent_feed_gap_timestamps],
       ['Forming',continuity.recent_forming_timestamps]
     ].map(([label,values])=>label+': '+(typeof values==='string'?values:Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—')).join('\\n');
-    const coverage='Last closed minutes '+recentObserved+'/'+recentExpected+' observed · completed '+recentCompleted+' · unconfirmed '+recentUnconfirmed+' · no-trade/missing '+recentMissing+' · feed gaps '+recentFeedGaps+' · forming now '+recentForming+' · '+range;
+    const recentRowUnconfirmed=Number(continuity.recent_row_unconfirmed_minutes||0);
+    const recentUnobserved=Number(continuity.recent_unobserved_unconfirmed_minutes||0);
+    const coverage='Last closed minutes '+recentObserved+'/'+recentExpected+' observed · completed '+recentCompleted+' · unconfirmed '+recentUnconfirmed+' (rows '+recentRowUnconfirmed+', no row '+recentUnobserved+') · no-trade '+recentMissing+' · feed gaps '+recentFeedGaps+' · forming '+recentForming+' · '+range;
     const bars=Number(pipe.one_minute_bars_created||0)+' created';
-    const barTitle='Completed session minutes: '+Number(continuity.completed_minutes||0)+' / '+Number(continuity.expected_minutes_from_open||0)+'\\nUnconfirmed elapsed minutes: '+Number(continuity.unconfirmed_minutes||0)+'\\nRaw callbacks: '+Number(socket.raw_callback_count||0)+'\\nLast callback: '+fmtTime(socket.last_raw_callback_at)+'\\nLast rejection: '+(pipe.last_rejection_reason||'None reported')+'\\n'+detailTimes;
+    const barTitle='Recent window status: '+(continuity.recent_status||continuity.status||'—')+'\\nFull-session status: '+(continuity.session_status||'—')+'\\nCompleted session minutes: '+Number(continuity.completed_minutes||0)+' / '+Number(continuity.expected_minutes_from_open||0)+'\\nUnconfirmed elapsed minutes: '+Number(continuity.unconfirmed_minutes||0)+'\\nRaw callbacks: '+Number(socket.raw_callback_count||0)+'\\nLast callback: '+fmtTime(socket.last_raw_callback_at)+'\\nLast rejection: '+(pipe.last_rejection_reason||'None reported')+'\\n'+detailTimes;
     const reason=status+(continuity.session_reason?' · '+continuity.session_reason:'');
     return '<tr><td><b>'+escHtml(symbol)+'</b></td><td title="'+escHtml(barTitle)+'">'+escHtml(bars)+'</td><td>'+escHtml(fmtTime(last))+'</td><td title="Accepted socket updates / rejected socket updates">'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</td><td title="'+escHtml(detailTimes)+'">'+chainCell(reason+' · '+coverage)+'</td></tr>';
    }
