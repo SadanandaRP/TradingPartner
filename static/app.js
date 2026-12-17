@@ -567,7 +567,7 @@ function renderScannerDeepDiagnostics(s){
   if(typeof value==="object")return JSON.stringify(value);
   return String(value).replaceAll("_"," ");
  };
- const fact=(label,value)=>'<div class="ledger-fact"><span>'+esc(label)+'</span><b>'+esc(valueText(value))+'</b></div>';
+ const fact=(label,value)=>'<span class="ledger-fact" title="'+esc(label)+': '+esc(valueText(value))+'"><span>'+esc(label)+'</span> <b>'+esc(valueText(value))+'</b></span>';
  const statusClass=status=>{
   const k=String(status||"NOT_REACHED").toUpperCase();
   if(["PASSED","VERIFIED","SELECTED","RANKED","READY","VALID","COMPLETE","OPENED"].includes(k))return "pass";
@@ -577,8 +577,7 @@ function renderScannerDeepDiagnostics(s){
  const stageLine=(label,record,extra)=>{
   const r=record||{},status=String(r.status||"NOT_REACHED").toUpperCase();
   const detail=extra||r.reason||r.detail||"";
-  return '<div class="ledger-stage"><span class="ledger-stage-name">'+esc(label)+'</span><span class="ledger-stage-status '+statusClass(status)+'">'+esc(status.replaceAll("_"," "))+'</span>'+
-   (detail?'<span class="ledger-stage-detail">'+esc(valueText(detail))+'</span>':'')+'</div>';
+  return '<span class="ledger-stage" title="'+esc(label+(detail?' · '+valueText(detail):''))+'"><span class="ledger-stage-name">'+esc(label.replace(/^\\d+ · /,''))+'</span> <b class="ledger-stage-status '+statusClass(status)+'">'+esc(status.replaceAll("_"," "))+'</b>'+(detail?'<span class="ledger-stage-detail">'+esc(valueText(detail))+'</span>':'')+'</span>';
  };
  const evidence=(label,data)=>{
   if(data===undefined||data===null||data===""||(Array.isArray(data)&&!data.length)||(typeof data==="object"&&!Array.isArray(data)&&!Object.keys(data).length))return "";
@@ -606,7 +605,15 @@ function renderScannerDeepDiagnostics(s){
   if(d?.validation_failures?.length)return 9;
   return 10;
  };
- rows.sort((a,b)=>priority(a)-priority(b)||
+ const scannerHistoryRank=d=>{
+  const status=String(d?.stages?.intraday_history?.status||d?.stages?.daily_history?.status||"WAITING").toUpperCase();
+  if(["READY","PASSED","VERIFIED","VALID","COMPLETE"].includes(status))return 0;
+  if(["RUNNING","IN_PROGRESS","FETCHING"].includes(status))return 1;
+  if(["WAITING","PENDING","NOT_STARTED","NOT_REACHED"].includes(status))return 2;
+  if(["FAILED","ERROR","UNAVAILABLE","REJECTED","BLOCKED"].includes(status))return 3;
+  return 4;
+ };
+ rows.sort((a,b)=>scannerHistoryRank(a)-scannerHistoryRank(b)||priority(a)-priority(b)||
   Number(outcome(b).score||0)-Number(outcome(a).score||0)||
   Number(outcome(b).setup_diagnostics?.valid_triggers||0)-Number(outcome(a).setup_diagnostics?.valid_triggers||0)||
   String(a.symbol||"").localeCompare(String(b.symbol||"")));

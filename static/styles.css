@@ -1221,3 +1221,15 @@ td{color:#b8c4ce}
 /* Rolling monitor: compact one-line preload diagnostics for dense symbol rows. */
 .candles-indicator-table .rolling-preload-diagnostic{max-width:390px;min-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;line-height:1.25;color:#9eafbf}
 .candles-indicator-table tbody tr{height:31px}
+
+/* All-symbol decision ledger: inline compact stage diagnostics. */
+.scanner-master-table td{line-height:1.25}
+.scanner-master-table .ledger-stage{display:inline-flex;align-items:baseline;gap:4px;max-width:100%;margin:0 7px 4px 0;padding:2px 5px;border:1px solid rgba(130,150,170,.13);border-radius:4px;vertical-align:top;white-space:nowrap}
+.scanner-master-table .ledger-stage-name{font-size:9px;white-space:nowrap}
+.scanner-master-table .ledger-stage-status{font-size:8px;white-space:nowrap}
+.scanner-master-table .ledger-stage-detail{display:none}
+.scanner-master-table .ledger-fact{display:inline-flex;align-items:baseline;gap:3px;margin:0 8px 3px 0;padding:2px 0;border:0;white-space:nowrap}
+.scanner-master-table .ledger-fact>span{font-size:8px}
+.scanner-master-table .ledger-fact>b{font-size:9px}
+.scanner-master-table .ledger-reason{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:9px;line-height:1.3}
+.scanner-master-table .ledger-evidence{margin-top:4px;padding-top:3px}
