@@ -1183,7 +1183,7 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float, *,
             len(ordered) == minutes
             and actual_stamps == expected_stamps
             and all(row.get("complete") is True for row in ordered)
-            and all(row.get("minute_coverage_valid") is True for row in ordered)
+            and all(row.get("minute_coverage_valid", True) is True for row in ordered)
             and bucket + interval <= now_epoch
         )
         socket_observed = [
@@ -1274,7 +1274,6 @@ def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float, *,
             "update_count": sum(int(row.get("update_count", row.get("ticks")) or 0) for row in ordered),
             "count_semantics": "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES",
             "complete": complete,
-            "minute_coverage_valid": all(row.get("minute_coverage_valid") is True for row in ordered),
             "contiguous_from_previous": True,
             "volume_baseline_valid": baseline_valid,
             "volume_integrity_invalidated": invalidated,
@@ -1406,10 +1405,9 @@ def _aggregate_five_minute_rows(symbol: str, rows, now_epoch: float) -> dict[int
             "count_semantics": "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES",
             "complete": bool(
                 all(row.get("complete") is True for row in ordered)
-                and all(row.get("minute_coverage_valid") is True for row in ordered)
+                and all(row.get("minute_coverage_valid", True) is True for row in ordered)
                 and bucket + interval <= now_epoch
             ),
-            "minute_coverage_valid": all(row.get("minute_coverage_valid") is True for row in ordered),
             "contiguous_from_previous": True,
             "volume_baseline_valid": baseline_valid,
             "volume_integrity_invalidated": any(
@@ -1516,7 +1514,7 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, buc
         if stamp in present
         and stamp + source_interval <= now
         and present[stamp].get("complete") is True
-        and present[stamp].get("minute_coverage_valid") is True
+        and present[stamp].get("minute_coverage_valid", True) is True
     ]
     forming = [
         stamp for stamp in expected
@@ -1550,11 +1548,13 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, buc
     ]
 
     consecutive = 0
-    completed_set = set(completed)
-    cursor = bucket
-    while cursor in completed_set:
-        consecutive += 1
-        cursor += source_interval
+    if completed:
+        latest_completed = max(completed)
+        cursor = latest_completed
+        completed_set = set(completed)
+        while cursor in completed_set:
+            consecutive += 1
+            cursor -= source_interval
 
     bucket_closed = bucket + target_interval <= now
     built = target_rows.get(bucket)
