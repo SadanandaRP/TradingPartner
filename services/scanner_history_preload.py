@@ -66,6 +66,42 @@ def _error_text(exc):
     return f"{type(exc).__name__}: {str(exc)[:240]}"
 
 
+def _request_failure_diagnostics(error):
+    """Classify the failed history request without exposing credentials."""
+    detail = str(error or "")
+    lowered = detail.lower()
+    if "fyers_historical_response_failed" in lowered:
+        stage = "PROVIDER_RESPONSE"
+    elif "fyers_historical_request_failed" in lowered:
+        stage = "PROVIDER_CALL"
+    elif "authentication is unavailable" in lowered or "token_expired" in lowered:
+        stage = "REST_AVAILABILITY_CHECK"
+    elif "rate limit" in lowered or "429" in lowered or "-360" in lowered:
+        stage = "RATE_LIMIT_WAIT_OR_PROVIDER"
+    elif "history_sqlite_persist_failed" in lowered:
+        stage = "SQLITE_PERSIST"
+    else:
+        stage = "REQUEST_OR_VALIDATION"
+
+    def field(name):
+        marker = name + "="
+        start = lowered.find(marker)
+        if start < 0:
+            return None
+        value = detail[start + len(marker):].strip()
+        if name == "message":
+            return value[:240].strip(" '")
+        return value.split()[0].strip(" ,;")[:80] if value else None
+
+    return {
+        "failure_stage": stage,
+        "error_type": type(error).__name__ if isinstance(error, BaseException) else "MarketDataUnavailable",
+        "provider_status": field("status"),
+        "provider_code": field("code"),
+        "provider_message": field("message"),
+    }
+
+
 def _expected_sessions(local_date):
     from services.exchange_calendar import load_nse_holidays, previous_nse_session
 
@@ -152,13 +188,20 @@ def _preload_intraday(symbol: str, days: int, end_date):
     local_date = end_date + timedelta(days=1)
     start_date = end_date - timedelta(days=days * 2)
     fetch_error = None
+    fetch_started_at = datetime.now(timezone.utc).isoformat()
     fetch_started = time.monotonic()
     provider_rows = 0
+    failure_details = {
+        "failure_stage": None, "error_type": None,
+        "provider_status": None, "provider_code": None,
+        "provider_message": None,
+    }
     try:
         fetched_rows = _fetch_full_intraday(symbol, days, end_date)
         provider_rows = len(fetched_rows)
     except Exception as exc:
         fetch_error = _error_text(exc)
+        failure_details = _request_failure_diagnostics(exc)
     fetch_duration = round(time.monotonic() - fetch_started, 3)
     from services.fyers_history import history_diagnostics
     request_diagnostics = history_diagnostics(symbol, "5", days, end_date)
@@ -222,6 +265,12 @@ def _preload_intraday(symbol: str, days: int, end_date):
         "source": "FYERS_FULL_HISTORY_PRELOAD",
         "request_status": "SUCCESS" if fetch_error is None else "FAILED",
         "request_error": fetch_error,
+        "request_started_at": fetch_started_at,
+        "request_failure_stage": failure_details["failure_stage"],
+        "request_error_type": failure_details["error_type"],
+        "provider_status": failure_details["provider_status"] or ("ok" if fetch_error is None else None),
+        "provider_code": failure_details["provider_code"],
+        "provider_message": failure_details["provider_message"],
         "request_source": request_diagnostics.get("source"),
         "provider_rows": request_diagnostics.get("provider_rows", provider_rows),
         "provider_unique_candles": request_diagnostics.get("unique_candles", provider_rows or None),
@@ -307,6 +356,12 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
             rolling_seed_15m_count=intraday_summary["rolling_seed_15m_count"],
             intraday_request_status=intraday_summary["request_status"],
             intraday_request_error=intraday_summary["request_error"],
+            intraday_request_started_at=intraday_summary["request_started_at"],
+            intraday_request_failure_stage=intraday_summary["request_failure_stage"],
+            intraday_request_error_type=intraday_summary["request_error_type"],
+            intraday_provider_status=intraday_summary["provider_status"],
+            intraday_provider_code=intraday_summary["provider_code"],
+            intraday_provider_message=intraday_summary["provider_message"],
             intraday_request_source=intraday_summary["request_source"],
             intraday_provider_rows=intraday_summary["provider_rows"],
             intraday_provider_unique_candles=intraday_summary["provider_unique_candles"],

@@ -1222,6 +1222,12 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const readinessReason=item.readiness_reason||'';
   const requestStatus=String(preload.intraday_request_status||'UNKNOWN');
   const requestError=preload.intraday_request_error||'';
+  const requestStarted=preload.intraday_request_started_at||'—';
+  const requestFailureStage=preload.intraday_request_failure_stage||'—';
+  const requestErrorType=preload.intraday_request_error_type||'—';
+  const providerStatus=preload.intraday_provider_status||'—';
+  const providerCode=preload.intraday_provider_code??'—';
+  const providerMessage=preload.intraday_provider_message||'—';
   const providerRows=preload.intraday_provider_rows??'—';
   const uniqueRows=preload.intraday_provider_unique_candles??'—';
   const persistedRows=preload.intraday_readback_rows??'—';
@@ -1253,7 +1259,9 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    '<td title="'+escHtml(item.latest_15m_timestamp?new Date(Number(item.latest_15m_timestamp)*1000).toLocaleString('en-IN'):'No completed 15m candle')+'">'+indicatorTime(item.latest_15m_timestamp)+'</td>'+
    '<td>'+indicatorUpdated(item.updated_at)+'</td>'+
    '<td style="white-space:normal;min-width:340px;max-width:520px;font-size:11px;line-height:1.45">'+[
-    'Request: '+requestStatus+(requestError?' — '+requestError:''),
+    'Request: '+requestStatus+' · started '+requestStarted,
+    'FYERS response: status '+providerStatus+' · code '+providerCode+' · stage '+requestFailureStage+' · error type '+requestErrorType,
+    'FYERS message: '+(providerMessage!=='—'?providerMessage:(requestError||'—')),
     'FYERS: '+(preload.intraday_request_source||'—')+' · provider rows '+providerRows+' · unique '+uniqueRows+' · duplicates '+(preload.intraday_duplicate_rows_collapsed??'—'),
     'SQLite: persist '+persistStatus+' · readback '+readStatus+' · rows '+persistedRows+(readError?' — '+readError:''),
     'Seed: valid 5m '+validFive+' · derived 15m '+derivedFifteen,
