@@ -3285,7 +3285,9 @@ def test_snapshot_exposes_15m_source_chain_while_post_build_validation_is_runnin
     with stream._LOCK:
         old_candles = dict(stream._candles)
         old_validation = dict(stream._CANDLE_VALIDATION_STATE)
+        old_construction_diagnostics = dict(stream._CANDLE_CONSTRUCTION_DIAGNOSTICS)
         stream._candles.clear()
+        stream._CANDLE_CONSTRUCTION_DIAGNOSTICS.clear()
         for offset in (0, 300, 600):
             stamp = bucket + offset
             stream._candles[(symbol, 5)][stamp] = {
@@ -3306,6 +3308,18 @@ def test_snapshot_exposes_15m_source_chain_while_post_build_validation_is_runnin
             timeframe_symbols_checked={"1m": 1, "5m": 1, "15m": 0},
         )
     try:
+        source_rows = [
+            stream._candles[(symbol, 5)][bucket + offset]
+            for offset in (0, 300, 600)
+        ]
+        target_rows = dict(stream._candles[(symbol, 15)])
+        diagnostic = stream._derived_candle_diagnostic(
+            symbol, 15, now_epoch=now,
+            source_rows=source_rows, target_rows=target_rows,
+        )
+        diagnostic["diagnostic_available"] = True
+        diagnostic["required_for_scanner"] = True
+        stream._CANDLE_CONSTRUCTION_DIAGNOSTICS[symbol] = {"15m": diagnostic}
         state = stream.snapshot()
         diagnostic = state["symbol_health"][symbol]["candles"]["15m"]["construction_diagnostic"]
         assert diagnostic["status"] == "READY"
@@ -3322,3 +3336,5 @@ def test_snapshot_exposes_15m_source_chain_while_post_build_validation_is_runnin
             stream._candles.update(old_candles)
             stream._CANDLE_VALIDATION_STATE.clear()
             stream._CANDLE_VALIDATION_STATE.update(old_validation)
+            stream._CANDLE_CONSTRUCTION_DIAGNOSTICS.clear()
+            stream._CANDLE_CONSTRUCTION_DIAGNOSTICS.update(old_construction_diagnostics)

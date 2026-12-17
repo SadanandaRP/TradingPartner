@@ -1123,7 +1123,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const constituents=Array.isArray(audit.constituents)?audit.constituents:[];
    const constituentTimes=constituents.map(source=>fmtTime(source.timestamp)).filter(value=>value!=='—');
    const expectedSources=Number(diag.expected_source_count)||(tf==='5m'?5:tf==='15m'?3:0);
-   const observed=Number.isFinite(Number(diag.observed_source_count))?Number(diag.observed_source_count):null;
+   const observed=diag.observed_source_count!==null && diag.observed_source_count!==undefined && Number.isFinite(Number(diag.observed_source_count))?Number(diag.observed_source_count):null;
    const count=expectedSources?(observed===null?'—':String(observed))+'/'+expectedSources:(observed===null?'—':String(observed));
    if(tf==='15m' && diag.required_for_scanner===false){
     return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>N/R</td><td>N/R</td><td>N/R</td><td>Not required for scanner</td><td>NOT REQUIRED · INDIAVIX IS 5M-ONLY</td></tr>';
@@ -1178,7 +1178,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    }
    const activeSourceTimes=Array.isArray(diag.observed_source_timestamps)?diag.observed_source_timestamps:diag.source_timestamps;
    const sourceTimes=chainTimeList(activeSourceTimes);
-   const missingText=['Missing: '+missing,'Unconfirmed: '+unconfirmed,'Forming: '+forming,'Pending close: '+pending].filter(value=>!value.endsWith('—')).join(' · ')||'None reported';
+   const missingText=diag.diagnostic_available===false?'Awaiting source-chain diagnostic':['Missing: '+missing,'Unconfirmed: '+unconfirmed,'Forming: '+forming,'Pending close: '+pending].filter(value=>!value.endsWith('—')).join(' · ')||'None reported';
    const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?Number(diag.consecutive_completed_source_count):'—';
    const completion=diag.latest_closed_bucket?.status||diag.status||candle.status||'NOT VERIFIED';
    const resultText=isBuilding?buildState:(completion+' · '+buildState);

@@ -57,6 +57,9 @@ _CANDLE_VALIDATION_STATE = {
     "results": {},
     "last_error": None,
 }
+# Structural source-chain diagnostics are published incrementally by the
+# candle worker, independently of the all-symbol validation result.
+_CANDLE_CONSTRUCTION_DIAGNOSTICS: dict[str, dict[str, dict]] = {}
 # Serialize start/stop transitions; the data lock remains dedicated to snapshots.
 _lifecycle_lock = threading.RLock()
 _socket = None
@@ -955,6 +958,7 @@ def _validate_completed_candles(symbols, *, now_epoch):
             status="RUNNING", started_at=now_epoch, last_error=None,
             timeframe_symbols_checked={"1m": 0, "5m": 0, "15m": 0},
         )
+        _CANDLE_CONSTRUCTION_DIAGNOSTICS.clear()
         candle_copy = {
             (symbol, minutes): [
                 dict(row) for row in _candles.get((symbol, minutes), {}).values()
@@ -1011,12 +1015,30 @@ def _validate_completed_candles(symbols, *, now_epoch):
                         completed[-1].get("timestamp") if completed else None
                     ),
                 }
-                # Structural source-chain diagnostics are part of the same
-                # post-15m validation phase, never recomputed by dashboard reads.
+                # Publish source-chain diagnostics per symbol/timeframe as soon
+                # as the worker computes them; do not wait for universe validation.
                 if minutes in (5, 15):
-                    frame_result["construction_diagnostic"] = _derived_candle_diagnostic(
+                    source_minutes = 1 if minutes == 5 else 5
+                    source_rows = candle_copy.get((symbol, source_minutes), [])
+                    target_rows = {
+                        int(row["timestamp"]): row
+                        for row in rows
+                        if isinstance(row, dict) and row.get("timestamp") is not None
+                    }
+                    construction_diagnostic = _derived_candle_diagnostic(
                         symbol, minutes, now_epoch=now_epoch,
+                        source_rows=source_rows, target_rows=target_rows,
                     )
+                    construction_diagnostic["diagnostic_available"] = True
+                    if minutes == 15:
+                        construction_diagnostic["required_for_scanner"] = (
+                            symbol != "NSE:INDIAVIX-INDEX"
+                        )
+                    frame_result["construction_diagnostic"] = construction_diagnostic
+                    with _LOCK:
+                        _CANDLE_CONSTRUCTION_DIAGNOSTICS.setdefault(symbol, {})[
+                            timeframe
+                        ] = dict(construction_diagnostic)
                 if minutes == 15:
                     frame_result["history_derived_from_5m"] = _history_derived_15m_quality(
                         symbol, now_epoch=now_epoch,
@@ -3069,6 +3091,10 @@ def snapshot():
                 for symbol, frames in (_CANDLE_VALIDATION_STATE.get("results") or {}).items()
             },
         }
+        construction_diagnostics = {
+            symbol: {timeframe: dict(values) for timeframe, values in frames.items()}
+            for symbol, frames in _CANDLE_CONSTRUCTION_DIAGNOSTICS.items()
+        }
     with _CALLBACK_DIAGNOSTICS_LOCK:
         callback_diagnostics = dict(_CALLBACK_DIAGNOSTICS)
         callback_symbols = {key: dict(value) for key, value in
@@ -3124,10 +3150,21 @@ def snapshot():
             construction_diagnostic = {}
             if minutes in (5, 15):
                 source_minutes = 1 if minutes == 5 else 5
-                construction_diagnostic = _derived_candle_diagnostic(
-                    symbol, minutes, now_epoch=now,
-                    source_rows=candles.get((symbol, source_minutes), {}).values(),
-                    target_rows=candles.get((symbol, minutes), {}),
+                construction_diagnostic = dict(
+                    construction_diagnostics.get(symbol, {}).get(f"{minutes}m") or {
+                        "status": "WAITING",
+                        "reason": "SOURCE_CHAIN_DIAGNOSTIC_NOT_YET_PUBLISHED",
+                        "source_timeframe": f"{source_minutes}m",
+                        "expected_source_count": minutes // source_minutes,
+                        "observed_source_count": None,
+                        "consecutive_completed_source_count": None,
+                        "observed_source_timestamps": [],
+                        "missing_source_timestamps": [],
+                        "unconfirmed_source_timestamps": [],
+                        "forming_source_timestamps": [],
+                        "pending_source_timestamps": [],
+                        "diagnostic_available": False,
+                    }
                 )
                 if minutes == 15:
                     construction_diagnostic["required_for_scanner"] = (
