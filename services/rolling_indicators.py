@@ -59,23 +59,47 @@ def _set_symbol(symbol, **values):
         _STATE["symbols"][symbol] = row
 
 
+def _merge_payloads(previous, incoming):
+    """Merge incremental completed-candle updates by timestamp."""
+    if not previous:
+        return incoming
+    merged = dict(previous)
+    for frame in ("five", "fifteen"):
+        rows = {
+            int(row["timestamp"]): dict(row)
+            for row in previous.get(frame, ())
+        }
+        rows.update({
+            int(row["timestamp"]): dict(row)
+            for row in incoming.get(frame, ())
+        })
+        merged[frame] = tuple(rows[key] for key in sorted(rows))
+    merged["generation"] = max(
+        int(previous.get("generation") or 0),
+        int(incoming.get("generation") or 0),
+    )
+    merged["feed_generation"] = int(
+        incoming.get("feed_generation", previous.get("feed_generation", 0)) or 0
+    )
+    merged["published_at"] = incoming.get("published_at") or previous.get("published_at")
+    return merged
+
+
 def _enqueue_payload(payload):
-    """Coalesce snapshots per symbol without evicting another symbol's work."""
+    """Coalesce incremental snapshots per symbol without blocking the publisher."""
     if _STOP.is_set():
         return False
     symbol = str(payload["symbol"])
     with _LOCK:
-        # The newest complete snapshot supersedes older pending snapshots for
-        # this symbol. Other symbols' pending work is never discarded.
-        _PENDING_PAYLOADS[symbol] = payload
+        _PENDING_PAYLOADS[symbol] = _merge_payloads(
+            _PENDING_PAYLOADS.get(symbol), payload,
+        )
         if symbol in _QUEUED_SYMBOLS:
             _STATE["published"] += 1
             return True
         try:
             _QUEUE.put_nowait(symbol)
         except queue.Full:
-            # Keep the payload pending. A later publication or preload
-            # notification can schedule it; never evict another symbol.
             _STATE["dropped"] += 1
             return False
         _QUEUED_SYMBOLS.add(symbol)
@@ -100,7 +124,33 @@ def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, gen
     # Keep the latest full snapshot so history completion can trigger initialization
     # even when no new candle arrives at that exact moment.
     with _LOCK:
-        _LATEST_PAYLOADS[payload["symbol"]] = payload
+        _LATEST_PAYLOADS[payload["symbol"]] = _merge_payloads(
+            _LATEST_PAYLOADS.get(payload["symbol"]), payload,
+        )
+    return _enqueue_payload(payload)
+
+
+
+def publish_completed_candle_updates(
+    symbol, *, five_rows=(), fifteen_rows=(), generation=0, feed_generation=0,
+):
+    """Non-blocking incremental handoff of builder-produced completed candles."""
+    if _STOP.is_set():
+        return False
+    payload = {
+        "symbol": str(symbol),
+        "five": tuple(dict(row) for row in five_rows if row.get("complete") is True),
+        "fifteen": tuple(dict(row) for row in fifteen_rows if row.get("complete") is True),
+        "generation": int(generation),
+        "feed_generation": int(feed_generation),
+        "published_at": time.time(),
+    }
+    if not payload["five"] and not payload["fifteen"]:
+        return True
+    with _LOCK:
+        _LATEST_PAYLOADS[payload["symbol"]] = _merge_payloads(
+            _LATEST_PAYLOADS.get(payload["symbol"]), payload,
+        )
     return _enqueue_payload(payload)
 
 

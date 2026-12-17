@@ -28,6 +28,12 @@ _SYMBOL_EVENT_LOCKS = {symbol: threading.RLock() for symbol in _SYMBOLS}
 _CANDLE_BUILD_LOCK = threading.RLock()
 # Own the complete universe cycle: no second caller may interleave timeframe passes.
 _CANDLE_PASS_LOCK = threading.Lock()
+# Rolling-indicator handoff is isolated from the socket data lock. Only freshly
+# constructed completed derived bars are copied into this small side buffer.
+_ROLLING_CANDLE_UPDATES_LOCK = threading.Lock()
+_ROLLING_CANDLE_UPDATES = {}
+_ROLLING_CANDLE_GENERATION = 0
+_ROLLING_FEED_GENERATION = 0
 _CANDLE_BUILD_STATE = {
     "active_symbol": None, "last_symbol": None, "stage": "IDLE",
     "started_at": None, "completed_at": None,
@@ -900,47 +906,37 @@ def _finalize_due_candles_locked():
             **({"initial_pass_completed_at": completed_at} if initial_pass else {}),
         )
 
-    # Publish detached canonical snapshots only after all timeframe passes and
-    # the full validation phase succeeded. The downstream worker is non-blocking
-    # and performs no work on the FYERS event/tick ingestion threads.
+    # Publish only incremental rows captured directly from the candle builder.
+    # No socket-cache scan, full-history copy, or shared socket-lock acquisition
+    # is performed for rolling indicators.
     try:
-        from services.rolling_indicators import publish_completed_candles
+        from services.rolling_indicators import publish_completed_candle_updates
 
-        # Capture references and generation metadata under the live-data lock.
-        # Filtering and detaching the full history happen after releasing it, so
-        # dictionary copies and per-row work cannot hold up quote/tick ingestion.
-        with _LOCK:
-            indicator_generation = int(_CANDLE_VALIDATION_STATE.get("generation") or 0)
-            indicator_feed_generation = int(_state.get("feed_generation") or 0)
-            indicator_sources = {
-                symbol: (
-                    tuple(_candles.get((symbol, 5), {}).values()),
-                    tuple(_candles.get((symbol, 15), {}).values()),
-                )
-                for symbol in build_symbols
-            }
-        indicator_payloads = {
-            symbol: (
-                [
-                    dict(row) for row in five_source
-                    if row.get("complete") is True
-                    and int(row.get("timestamp", 0)) + 300 <= completed_at
-                ],
-                [
-                    dict(row) for row in fifteen_source
-                    if row.get("complete") is True
-                    and int(row.get("timestamp", 0)) + 900 <= completed_at
-                ],
-            )
-            for symbol, (five_source, fifteen_source) in indicator_sources.items()
-        }
-        for symbol, (five_rows, fifteen_rows) in indicator_payloads.items():
-            publish_completed_candles(
-                symbol, five_rows, fifteen_rows, indicator_generation,
-                feed_generation=indicator_feed_generation,
+        with _ROLLING_CANDLE_UPDATES_LOCK:
+            pending_updates = _ROLLING_CANDLE_UPDATES
+            _ROLLING_CANDLE_UPDATES = {}
+            _ROLLING_CANDLE_GENERATION += 1
+            indicator_generation = _ROLLING_CANDLE_GENERATION
+        for symbol, frames in pending_updates.items():
+            publish_completed_candle_updates(
+                symbol,
+                five_rows=tuple(frames.get("five", {}).values()),
+                fifteen_rows=tuple(frames.get("fifteen", {}).values()),
+                generation=indicator_generation,
+                feed_generation=int(frames.get("feed_generation") or 0),
             )
     except Exception:
-        _logger.exception("Completed-candle indicator snapshot publication failed.")
+        # Restore the detached updates for the next successful validation cycle.
+        with _ROLLING_CANDLE_UPDATES_LOCK:
+            for symbol, frames in pending_updates.items():
+                current = _ROLLING_CANDLE_UPDATES.setdefault(
+                    symbol, {"five": {}, "fifteen": {},
+                             "feed_generation": frames.get("feed_generation", 0)}
+                )
+                for frame in ("five", "fifteen"):
+                    current[frame].update(frames.get(frame, {}))
+        _logger.exception("Incremental rolling-indicator publication failed.")
+
 
 def _validate_completed_candles(symbols, *, now_epoch):
     """Validate all completed 1m/5m/15m candles after the full 15m build pass.
@@ -1622,7 +1618,7 @@ def _store_derived_rows(
     symbol: str, minutes: int, rows: dict[int, dict], *,
     replace_buckets: set[int] | None = None,
 ) -> None:
-    """Replace only recomputed buckets while retaining untouched candle history."""
+    """Replace recomputed buckets and queue detached completed rows for indicators."""
     if not rows and not replace_buckets:
         return
     with _LOCK:
@@ -1632,9 +1628,6 @@ def _store_derived_rows(
             1 for stamp in rows if stamp not in previous
         )
         merged = dict(previous)
-        # Remove a candidate bucket before publishing its recomputed result.
-        # If its source set is now invalid/incomplete, an obsolete old candle
-        # must not survive as if it were still valid.
         for stamp in replace_buckets or ():
             merged.pop(stamp, None)
         merged.update(rows)
@@ -1642,6 +1635,34 @@ def _store_derived_rows(
             keep = sorted(merged)[-1000:]
             merged = {stamp: merged[stamp] for stamp in keep}
         _candles[key] = merged
+
+    # This path uses only the detached rows produced by aggregation above.
+    # It never reads the socket candle cache or acquires the socket's _LOCK.
+    if minutes not in (5, 15):
+        return
+    now_epoch = time.time()
+    completed_updates = {
+        int(stamp): dict(row)
+        for stamp, row in rows.items()
+        if (
+            isinstance(row, dict)
+            and row.get("complete") is True
+            and int(stamp) + minutes * 60 <= now_epoch
+        )
+    }
+    if not completed_updates:
+        return
+    frame = "five" if minutes == 5 else "fifteen"
+    with _ROLLING_CANDLE_UPDATES_LOCK:
+        target = _ROLLING_CANDLE_UPDATES.setdefault(
+            symbol, {"five": {}, "fifteen": {},
+                     "feed_generation": _ROLLING_FEED_GENERATION}
+        )
+        if int(target.get("feed_generation") or 0) != _ROLLING_FEED_GENERATION:
+            target.update(
+                five={}, fifteen={}, feed_generation=_ROLLING_FEED_GENERATION,
+            )
+        target[frame].update(completed_updates)
 
 
 def _rebuild_5m_candles_unlocked(symbol: str) -> None:
@@ -3740,6 +3761,7 @@ def _reset_active_candle_state_for_startup():
             return _reset_active_candle_state_locked()
 
 def _reset_active_candle_state_locked():
+    global _ROLLING_FEED_GENERATION
     """Start a fresh in-memory candle generation without reading or writing candle files.
 
     Provider history bootstrap is also cleared so the scanner must request a
@@ -3781,6 +3803,7 @@ def _reset_active_candle_state_locked():
                       local_queue_data_gap=False,
                       status="BOOTSTRAPPING", last_error=None,
                       feed_generation=int(_state.get("feed_generation") or 0) + 1)
+        _ROLLING_FEED_GENERATION += 1
     # A new feed generation starts with empty queues/caches, so old queue-loss
     # latches can be cleared. The socket transport itself is never restarted
     # merely because a local queue overflow occurred.

@@ -163,3 +163,44 @@ def test_new_trading_day_reseeds_indicator_state(monkeypatch):
     })
     assert rolling._ROLLING_STATES[symbol] is not old_state
     assert rolling._ROLLING_STATES[symbol].history_seed_date == date(2026, 12, 16)
+
+
+
+def test_incremental_completed_candle_updates_merge_both_timeframes():
+    symbol = "NSE:INCREMENTAL-EQ"
+    rolling._STOP.clear()
+    rolling._PENDING_PAYLOADS.pop(symbol, None)
+    rolling._LATEST_PAYLOADS.pop(symbol, None)
+    rolling._QUEUED_SYMBOLS.discard(symbol)
+    while True:
+        try:
+            queued_symbol = rolling._QUEUE.get_nowait()
+            rolling._QUEUE.task_done()
+            rolling._QUEUED_SYMBOLS.discard(queued_symbol)
+        except Exception:
+            break
+
+    five = _candles(1, 300)
+    fifteen = _candles(1, 900)
+    assert rolling.publish_completed_candle_updates(
+        symbol, five_rows=five, generation=10, feed_generation=3,
+    )
+    assert rolling.publish_completed_candle_updates(
+        symbol, fifteen_rows=fifteen, generation=11, feed_generation=3,
+    )
+    pending = rolling._PENDING_PAYLOADS[symbol]
+    assert len(pending["five"]) == 1
+    assert len(pending["fifteen"]) == 1
+    assert pending["generation"] == 11
+    assert rolling._LATEST_PAYLOADS[symbol]["five"] == pending["five"]
+    assert rolling._LATEST_PAYLOADS[symbol]["fifteen"] == pending["fifteen"]
+
+    rolling._PENDING_PAYLOADS.pop(symbol, None)
+    rolling._LATEST_PAYLOADS.pop(symbol, None)
+    rolling._QUEUED_SYMBOLS.discard(symbol)
+    while True:
+        try:
+            rolling._QUEUE.get_nowait()
+            rolling._QUEUE.task_done()
+        except Exception:
+            break
