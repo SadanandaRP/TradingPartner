@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import traceback
 import uuid
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -61,6 +62,7 @@ _state = {
     "startup_scan_pending": True,
     "data_readiness": {"status": "WAITING", "reason": "Waiting for FYERS and market data."},
     "scan_progress": {"stage": "IDLE", "detail": "Waiting for the next scan.", "started_at": None, "updated_at": None},
+    "last_scan_error": None,
 }
 _INTERVAL = 300
 _MAX_SCANS_PER_SESSION = 75
@@ -556,10 +558,20 @@ def _run():
                 else:
                     remaining = max(1, int(_INTERVAL - (time.monotonic() - last_scan_monotonic)))
                     _set(next_scan_at=(now.timestamp() + remaining))
-        except Exception:
-            update_scan_progress("ERROR", "Automatic scan failed. Check the local application log for the exception.")
-            _set(last_status="ERROR", last_reason="Automatic research scan failed; see local application logs.",
-                 entry_authorized=False, live_orders_enabled=False)
+        except Exception as exc:
+            # Retain failure details for the Strategy Scanner diagnostics panel.
+            progress = snapshot().get("scan_progress") or {}
+            failure = {
+                "timestamp": datetime.now(_ist).isoformat(),
+                "stage": str(progress.get("stage") or "UNKNOWN"),
+                "exception_type": type(exc).__name__,
+                "message": str(exc)[:4000] or "(no exception message)",
+                "traceback": traceback.format_exc()[-16000:],
+            }
+            update_scan_progress("ERROR", "{} failed: {}: {}".format(failure["stage"], failure["exception_type"], failure["message"]))
+            _set(last_status="ERROR",
+                 last_reason="Automatic research scan failed at {}: {}: {}".format(failure["stage"], failure["exception_type"], failure["message"]),
+                 last_scan_error=failure, entry_authorized=False, live_orders_enabled=False)
             _logger.exception("Automatic research scanner cycle failed")
         _stop.wait(5)
 
