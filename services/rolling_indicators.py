@@ -63,6 +63,8 @@ def _merge_payloads(previous, incoming):
     """Merge incremental completed-candle updates by timestamp."""
     if not previous:
         return incoming
+    if int(previous.get("feed_generation") or 0) != int(incoming.get("feed_generation") or 0):
+        return incoming
     merged = dict(previous)
     for frame in ("five", "fifteen"):
         rows = {

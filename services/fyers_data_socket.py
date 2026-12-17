@@ -909,11 +909,15 @@ def _finalize_due_candles_locked():
     # Publish only incremental rows captured directly from the candle builder.
     # No socket-cache scan, full-history copy, or shared socket-lock acquisition
     # is performed for rolling indicators.
+    pending_updates = {}
     try:
         from services.rolling_indicators import publish_completed_candle_updates
 
         with _ROLLING_CANDLE_UPDATES_LOCK:
-            pending_updates = _ROLLING_CANDLE_UPDATES
+            pending_updates = {
+                symbol: frames for symbol, frames in _ROLLING_CANDLE_UPDATES.items()
+                if int(frames.get("feed_generation") or 0) == _ROLLING_FEED_GENERATION
+            }
             _ROLLING_CANDLE_UPDATES = {}
             _ROLLING_CANDLE_GENERATION += 1
             indicator_generation = _ROLLING_CANDLE_GENERATION
