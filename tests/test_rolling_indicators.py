@@ -89,30 +89,38 @@ def test_publish_returns_false_while_worker_is_stopped():
         rolling._STOP.clear()
 
 
-def test_publish_drops_oldest_payload_when_queue_is_full():
+def test_publish_retains_newest_payload_when_queue_is_full():
     while True:
         try:
             rolling._QUEUE.get_nowait()
             rolling._QUEUE.task_done()
         except Exception:
             break
+    rolling._PENDING_PAYLOADS.clear()
+    rolling._QUEUED_SYMBOLS.clear()
     for index in range(rolling._QUEUE.maxsize):
-        rolling._QUEUE.put_nowait({
-            "symbol": f"NSE:OLD-{index}", "five": (), "fifteen": (),
-            "generation": index, "feed_generation": 1,
-        })
+        rolling._QUEUE.put_nowait(f"NSE:OLD-{index}")
     before = rolling.snapshot()["dropped"]
-    assert rolling.publish_completed_candles("NSE:NEW-EQ", [], [], 999, 1) is True
+    payload = {
+        "symbol": "NSE:NEW-EQ", "five": (), "fifteen": (),
+        "generation": 999, "feed_generation": 1,
+        "published_at": 1.0,
+    }
+    assert rolling._enqueue_payload(payload) is False
     assert rolling.snapshot()["dropped"] == before + 1
-    queued = []
+    # Existing queued work is never evicted; the new symbol remains pending
+    # and the worker's queue-drain retry will schedule it when capacity frees.
+    assert rolling._PENDING_PAYLOADS["NSE:NEW-EQ"] == payload
+    assert rolling._QUEUE.get_nowait() == "NSE:OLD-0"
+    rolling._QUEUE.task_done()
+    rolling._PENDING_PAYLOADS.clear()
+    rolling._QUEUED_SYMBOLS.clear()
     while True:
         try:
-            queued.append(rolling._QUEUE.get_nowait())
+            rolling._QUEUE.get_nowait()
             rolling._QUEUE.task_done()
         except Exception:
             break
-    assert any(item["symbol"] == "NSE:NEW-EQ" for item in queued)
-    assert not any(item["symbol"] == "NSE:OLD-0" for item in queued)
 
 
 def test_feed_generation_change_rebuilds_rolling_state(monkeypatch):
