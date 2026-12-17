@@ -129,10 +129,10 @@ def _history_seed(symbol):
         return cached[1], None
     from services.scanner_history_preload import snapshot as preload_snapshot
     preload_row = (preload_snapshot().get("symbols") or {}).get(symbol) or {}
-    intraday_status = str(preload_row.get("intraday_status") or "WAITING")
-    if intraday_status != "READY":
-        detail = str(preload_row.get("intraday_error") or "").strip()
-        reason = f"STARTUP_5M_HISTORY_{intraday_status}"
+    seed_status = str(preload_row.get("rolling_seed_status") or "WAITING")
+    if seed_status != "READY":
+        detail = str(preload_row.get("rolling_seed_error") or "").strip()
+        reason = f"ROLLING_SEED_{seed_status}"
         if detail:
             reason += ": " + detail[:180]
         return ([], []), reason
@@ -144,9 +144,25 @@ def _history_seed(symbol):
     rows = [row for row in rows if datetime.fromtimestamp(
         int(row["timestamp"]), IST
     ).date() < today]
-    if len(rows) < 40:
-        return ([], []), "INSUFFICIENT_PRELOADED_5M_HISTORY"
-    seed = (rows, aggregate_15m(rows))
+    regular_rows = []
+    for row in rows:
+        local = datetime.fromtimestamp(int(row["timestamp"]), IST)
+        clock = local.time().replace(tzinfo=None)
+        if (
+            clock.second == 0 and clock.microsecond == 0
+            and clock.minute % 5 == 0
+            and (clock.hour, clock.minute) >= (9, 15)
+            and (clock.hour, clock.minute) <= (15, 25)
+        ):
+            regular_rows.append(row)
+    fifteen = aggregate_15m(regular_rows)
+    if len(regular_rows) < 84 or len(fifteen) < 28:
+        return ([], []), (
+            "INSUFFICIENT_PRELOADED_ROLLING_HISTORY: "
+            f"valid_5m={len(regular_rows)} required>=84; "
+            f"complete_15m={len(fifteen)} required>=28"
+        )
+    seed = (regular_rows, fifteen)
     _HISTORY_SEEDS[symbol] = (today, seed)
     return seed, None
 
@@ -292,13 +308,21 @@ def _calculate(payload):
             "history_seed_status": (
                 "WAITING" if seed_error and any(
                     token in seed_error for token in ("_WAITING", "_RUNNING")
-                ) else "FAILED" if seed_error and not historical_five
-                else "INSUFFICIENT"
+                ) else "FAILED" if seed_error and any(
+                    token in seed_error for token in ("_FAILED", "_ERROR", "READ_FAILED")
+                ) else "INSUFFICIENT"
             ),
             "history_seed_error": seed_error or "INSUFFICIENT_PRELOADED_15M_HISTORY",
             "five_minute_count": len(historical_five) + len(payload["five"]),
             "fifteen_minute_count": len(historical_fifteen) + len(payload["fifteen"]),
-            "latest_5m_timestamp": None, "latest_15m_timestamp": None,
+            "latest_5m_timestamp": max(
+                [int(row["timestamp"]) for row in (*historical_five, *payload["five"])],
+                default=None,
+            ),
+            "latest_15m_timestamp": max(
+                [int(row["timestamp"]) for row in (*historical_fifteen, *payload["fifteen"])],
+                default=None,
+            ),
             "ema20": None, "atr14": None, "vwap": None,
             "relative_volume20": None, "adx14": None,
             "updated_at": datetime.now(timezone.utc).isoformat(),

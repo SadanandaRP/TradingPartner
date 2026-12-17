@@ -1183,11 +1183,14 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  }
  const rolling=p.rolling_indicators||{};
  const rollingSymbols=rolling.symbols||{};
+ const preloadSymbols=p.rolling_history_preload?.symbols||{};
  const rollingUniverse=Array.isArray(p.rolling_indicator_universe)?p.rolling_indicator_universe:Object.keys(rollingSymbols).sort();
  const rollingReady=rollingUniverse.filter(symbol=>String(rollingSymbols[symbol]?.status||'').toUpperCase()==='READY').length;
  const rollingErrors=rollingUniverse.filter(symbol=>String(rollingSymbols[symbol]?.status||'').toUpperCase()==='ERROR').length;
  const rollingWarming=Math.max(0,rollingUniverse.length-rollingReady-rollingErrors);
- set('rolling-indicator-summary',String(rolling.status||'STOPPED').toUpperCase()+' · READY '+rollingReady+'/'+rollingUniverse.length+' · WARMING '+rollingWarming+' · ERROR '+rollingErrors);
+ const preloadReady=rollingUniverse.filter(symbol=>String(preloadSymbols[symbol]?.rolling_seed_status||'').toUpperCase()==='READY').length;
+ const snapshotUpdated=rolling.last_processed_at?new Date(rolling.last_processed_at).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'NO PROCESSED SNAPSHOT';
+ set('rolling-indicator-summary',String(rolling.status||'STOPPED').toUpperCase()+' · READY '+rollingReady+'/'+rollingUniverse.length+' · SEED READY '+preloadReady+' · WARMING '+rollingWarming+' · ERROR '+rollingErrors+' · UPDATED '+snapshotUpdated);
  const indicatorValue=(value,digits=2)=>{
   if(value===null||value===undefined||value==='')return '—';
   const number=Number(value);
@@ -1205,14 +1208,22 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  const indicatorBody=$('rolling-indicator-table');
  if(indicatorBody)indicatorBody.innerHTML=rollingUniverse.map(symbol=>{
   const item=rollingSymbols[symbol]||{};
+  const preload=preloadSymbols[symbol]||{};
   const status=String(item.status||(rolling.worker_alive?'WARMING':'WAITING')).toUpperCase();
   const stateClass=status==='READY'?'ready':status==='ERROR'?'error':'warming';
-  const seedStatus=item.history_seed_status||'NOT_REPORTED';
-  const seedCounts='5m history '+(item.five_minute_count??'—')+' · 15m history '+(item.fifteen_minute_count??'—');
-  const detail=[seedStatus,seedCounts,item.history_seed_error||item.last_error||'Waiting for completed candle history and rolling updates.'].join(' · ');
+  const scannerStatus=String(preload.intraday_status||'WAITING').toUpperCase();
+  const seedStatus=String(item.history_seed_status||preload.rolling_seed_status||'WAITING').toUpperCase();
+  const fiveCount=item.five_minute_count??preload.rolling_seed_5m_count??'—';
+  const fifteenCount=item.fifteen_minute_count??preload.rolling_seed_15m_count??'—';
+  const seedError=item.history_seed_error||preload.rolling_seed_error||item.last_error||'';
+  const scannerError=preload.intraday_error||'';
+  const detail=[seedStatus,'5m '+fiveCount,'15m '+fifteenCount,seedError,scannerError].filter(Boolean).join(' · ');
   const current=status==='READY';
   return '<tr><td><b>'+escHtml(symbol.replace(/^NSE:/,''))+'</b></td>'+
-   '<td><span class="rolling-indicator-state '+stateClass+'" title="'+escHtml(detail)+'">'+escHtml(status)+'</span></td>'+
+   '<td><span class="rolling-indicator-state '+stateClass+'" title="'+escHtml(detail||'No diagnostic detail reported')+'">'+escHtml(status)+'</span></td>'+
+   '<td title="'+escHtml(scannerError||'Scanner 20-session history validation')+'">'+escHtml(scannerStatus)+'</td>'+
+   '<td title="'+escHtml(seedError||'Rolling indicator seed readiness')+'">'+escHtml(seedStatus)+'</td>'+
+   '<td>'+escHtml('5m '+fiveCount+' · 15m '+fifteenCount)+'</td>'+
    '<td class="indicator-number">'+indicatorValue(current?item.adx14:null)+'</td>'+
    '<td class="indicator-number">'+indicatorValue(current?item.ema20:null)+'</td>'+
    '<td class="indicator-number">'+indicatorValue(current?item.atr14:null,3)+'</td>'+
@@ -1221,7 +1232,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    '<td>'+indicatorTime(item.latest_5m_timestamp)+'</td>'+
    '<td>'+indicatorTime(item.latest_15m_timestamp)+'</td>'+
    '<td>'+indicatorUpdated(item.updated_at)+'</td></tr>';
- }).join('')||'<tr><td colspan="10" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
+ }).join('')||'<tr><td colspan="13" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
  const healthBody=$('datafeed-symbol-health');
  const summaryBody=$('datafeed-socket-summary');
  const socketStats=socketRows.reduce((acc,item)=>{

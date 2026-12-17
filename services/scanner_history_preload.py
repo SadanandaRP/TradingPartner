@@ -141,15 +141,50 @@ def _fetch_full_intraday(symbol: str, days: int, end_date):
 
 
 def _preload_intraday(symbol: str, days: int, end_date):
-    """Always fetch a fresh complete history window; never reuse prior-run data."""
+    """Fetch fresh 5m history and report scanner and rolling-seed readiness separately."""
     from services.fyers_history import read_history_candles
+    from services.strategy_engine import aggregate_15m
 
     local_date = end_date + timedelta(days=1)
     start_date = end_date - timedelta(days=days * 2)
     _fetch_full_intraday(symbol, days, end_date)
     rows = read_history_candles(symbol, "5", start_date, end_date)
-    validation = _intraday_history_validation(symbol, rows, local_date)
-    if not validation["valid"]:
+
+    # Build the indicator seed from real regular-session candles independently
+    # of the scanner's stricter 20-session completeness requirement.
+    regular_rows = []
+    for row in rows:
+        local = datetime.fromtimestamp(int(row["timestamp"]), IST)
+        clock = local.time().replace(tzinfo=None)
+        if (
+            local.date() < local_date
+            and clock.second == 0 and clock.microsecond == 0
+            and clock.minute % 5 == 0
+            and (clock.hour, clock.minute) >= (9, 15)
+            and (clock.hour, clock.minute) <= (15, 25)
+        ):
+            regular_rows.append(row)
+    fifteen = aggregate_15m(regular_rows)
+    # adx_wilder_state(period=14) needs 28 complete 15m candles to produce
+    # its first ADX value. Each 15m candle requires 3 contiguous real 5m bars.
+    rolling_ready = len(regular_rows) >= 84 and len(fifteen) >= 28
+    rolling_error = None if rolling_ready else (
+        "INSUFFICIENT_ROLLING_SEED_HISTORY: "
+        f"valid_5m={len(regular_rows)} required>=84; "
+        f"complete_15m={len(fifteen)} required>=28"
+    )
+
+    scanner_validation_error = None
+    try:
+        validation = _intraday_history_validation(symbol, rows, local_date)
+    except Exception as exc:
+        validation = {"valid": False, "sessions": []}
+        scanner_validation_error = (
+            "INTRADAY_SCANNER_VALIDATION_ERROR: "
+            f"{type(exc).__name__}: {str(exc)[:240]}"
+        )
+    scanner_error = scanner_validation_error
+    if not validation["valid"] and scanner_error is None:
         detail = {
             "symbol": symbol,
             "observed_sessions": validation.get("observed_session_count"),
@@ -157,10 +192,17 @@ def _preload_intraday(symbol: str, days: int, end_date):
             "rejected_sessions": validation.get("rejected_session_reasons", {}).get(symbol),
             "timestamp_errors": validation.get("timestamp_errors", {}).get(symbol),
         }
-        raise ValueError("INSUFFICIENT_20_SESSION_5M_HISTORY: " + str(detail)[:420])
+        scanner_error = "INSUFFICIENT_20_SESSION_5M_HISTORY: " + str(detail)[:420]
     return {
         "source": "FYERS_FULL_HISTORY_PRELOAD",
-        "candles": len(rows), "sessions": validation["sessions"],
+        "candles": len(rows),
+        "sessions": validation.get("sessions") or [],
+        "scanner_intraday_ready": bool(validation["valid"]),
+        "scanner_intraday_error": scanner_error,
+        "rolling_seed_status": "READY" if rolling_ready else "INSUFFICIENT",
+        "rolling_seed_error": rolling_error,
+        "rolling_seed_5m_count": len(regular_rows),
+        "rolling_seed_15m_count": len(fifteen),
     }
 
 
@@ -199,7 +241,11 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
         raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
     daily_error = None
     intraday_error = None
-    _symbol_update(symbol, daily_status="WAITING", intraday_status="RUNNING")
+    _symbol_update(
+        symbol, daily_status="WAITING", intraday_status="RUNNING",
+        rolling_seed_status="WAITING", rolling_seed_error=None,
+        rolling_seed_5m_count=0, rolling_seed_15m_count=0,
+    )
 
     # Rolling indicators depend on 5m history, not daily scanner history.
     # Complete and publish this result first so daily-history latency/failure
@@ -208,16 +254,25 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
         intraday_summary = _preload_intraday(
             symbol, 23 if equity else 20, local_date - timedelta(days=1),
         )
+        intraday_error = intraday_summary.get("scanner_intraday_error")
         _symbol_update(
-            symbol, intraday_status="READY",
+            symbol,
+            intraday_status="READY" if intraday_summary["scanner_intraday_ready"] else "FAILED",
             intraday_candles=intraday_summary["candles"],
             intraday_sessions=len(intraday_summary["sessions"]),
             intraday_source=intraday_summary["source"],
-            intraday_error=None,
+            intraday_error=intraday_error,
+            rolling_seed_status=intraday_summary["rolling_seed_status"],
+            rolling_seed_error=intraday_summary["rolling_seed_error"],
+            rolling_seed_5m_count=intraday_summary["rolling_seed_5m_count"],
+            rolling_seed_15m_count=intraday_summary["rolling_seed_15m_count"],
         )
     except Exception as exc:
         intraday_error = _error_text(exc)
-        _symbol_update(symbol, intraday_status="FAILED", intraday_error=intraday_error)
+        _symbol_update(
+            symbol, intraday_status="FAILED", intraday_error=intraday_error,
+            rolling_seed_status="FAILED", rolling_seed_error=intraday_error,
+        )
 
     # Notify immediately after the intraday state is committed. This remains
     # best-effort and cannot block the preload or socket/candle pipeline.
