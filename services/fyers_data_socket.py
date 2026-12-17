@@ -642,7 +642,6 @@ def _finalize_due_candles():
 
 
 def _finalize_due_candles_locked():
-    global _ROLLING_CANDLE_UPDATES, _ROLLING_CANDLE_GENERATION
     """Run universe-wide candle passes in strict 1m -> 5m -> 15m order.
 
     The first audit is deferred until at least one completed 1m bar exists.
@@ -650,6 +649,7 @@ def _finalize_due_candles_locked():
     universe pass. Missing source bars are never synthesized and never block
     the independent automatic scanner.
     """
+    global _ROLLING_CANDLE_UPDATES, _ROLLING_CANDLE_GENERATION
     if _stopping.is_set() or _pipeline_stop.is_set():
         return
 
