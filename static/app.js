@@ -363,7 +363,7 @@ function renderAnalytics(a){
  set('analytics-pf',a.profit_factor===null?'—':a.profit_factor==='INF'?'∞':compact(a.profit_factor));set('analytics-expectancy',a.expectancy_per_trade===null||a.expectancy_per_trade===undefined?'—':money(a.expectancy_per_trade));
  if(total){const w=wins/total*100,l=losses/total*100,b=be/total*100;$('outcome-visual').innerHTML='<div class="donut" style="background:conic-gradient(#53c99a 0 '+w+'%,#e47c86 '+w+'% '+(w+l)+'%,#657c94 '+(w+l)+'% 100%)"><div class="donut-center"><b>'+total+'</b><small>TRADES</small></div></div>';$('outcome-legend').innerHTML='<span class="legend-item"><i style="background:#53c99a"></i>Wins '+wins+'</span><span class="legend-item"><i style="background:#e47c86"></i>Losses '+losses+'</span><span class="legend-item"><i style="background:#657c94"></i>Breakeven '+be+'</span>'}else{$('outcome-visual').innerHTML='<div class="empty-state">No attributed outcomes yet.</div>';$('outcome-legend').innerHTML=''}
  $('module-table').innerHTML=(a?.modules||[]).map(m=>'<tr><td>'+esc(m.module)+'</td><td>'+esc(m.samples)+'</td><td>'+esc(pct(m.win_rate))+'</td><td>'+esc(compact(m.average_score))+'</td></tr>').join('')||'<tr><td colspan="4" class="empty-cell">No module attribution data.</td></tr>';
- $('analytics-trades-table').innerHTML=(a?.trades||[]).slice().reverse().map(t=>'<tr><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.outcome)+'</td><td class="'+cls(t.net_pnl)+'">'+esc(money(t.net_pnl))+'</td><td>'+esc(t.exit_reason)+'</td><td>'+esc(t.trade_class)+'</td></tr>').join('')||'<tr><td colspan="6" class="empty-cell">No attributed strategy trades.</td></tr>';
+ $('analytics-trades-table').innerHTML=(a?.trades||[]).slice().reverse().map(t=>'<tr><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.outcome)+'</td><td class="'+cls(t.net_pnl)+'">'+esc(money(t.net_pnl))+'</td><td>'+esc(t.exit_reason)+'</td><td>'+esc(t.trade_class)+'</td></tr>').join('')||'<tr><td colspan="4" class="empty-cell">No attributed strategy trades.</td></tr>';
 }
 function renderExcursionAnalytics(v){
  const fmtR=x=>x===null||x===undefined?'—':Number(x).toFixed(2)+'R';
@@ -625,18 +625,18 @@ function renderScannerDeepDiagnostics(s){
    evidence("Final outcome evidence",o);
 
   const dataCell=[
-   stageLine("Daily history",daily,daily.candle_count!==undefined?(daily.candle_count+" candles · latest "+valueText(daily.latest_timestamp)):daily.reason),
-   stageLine("Daily prefilter",prefilter,prefilter.reason),
-   stageLine("Intraday / price",intraday,intraday.price_range_status||intraday.reason),
-   stageLine("Spread", {status:intraday.spread_status},intraday.spread_pct!==undefined?("Spread "+valueText(intraday.spread_pct)+"%"):intraday.reason),
-   stageLine("Opening gap",{status:intraday.opening_gap_status},intraday.opening_gap_pct!==undefined?("Gap "+valueText(intraday.opening_gap_pct)+"%"):null),
-   stageLine("Preliminary watchlist",watchlist,watchlist.sector?("Sector "+watchlist.sector+" · score "+valueText(watchlist.composite_score)):watchlist.reason),
-   stageLine("Watchlist volume",watchlistVolumeStage,watchlistVolumeStage.reason),
-   stageLine("Relative volume",rvol,rvol.value!==undefined?("RVOL "+valueText(rvol.value)):rvol.reason),
-   stageLine("Final ranking",ranking,ranking.rank?("Rank #"+ranking.rank+" · "+valueText(ranking.composite_score)):ranking.reason)
+   stageLine("01 · Daily history",daily,daily.candle_count!==undefined?(daily.candle_count+" candles · "+valueText(daily.latest_timestamp)):daily.reason),
+   stageLine("02 · Daily eligibility",prefilter,prefilter.reason),
+   stageLine("03 · Intraday candles",intraday,intraday.candle_count!==undefined?(intraday.candle_count+" completed 5m candles"):intraday.reason),
+   stageLine("04 · Price / spread / gap",{status:[intraday.price_range_status,intraday.spread_status,intraday.opening_gap_status].some(x=>String(x||"").toUpperCase()==="FAILED")?"FAILED":[intraday.price_range_status,intraday.spread_status,intraday.opening_gap_status].some(x=>String(x||"").toUpperCase()==="PENDING")?"PENDING":"READY"},
+    ["Price "+valueText(intraday.price_range_status),"Spread "+(intraday.spread_pct!==undefined?valueText(intraday.spread_pct)+"%":valueText(intraday.spread_status)),"Gap "+(intraday.opening_gap_pct!==undefined?valueText(intraday.opening_gap_pct)+"%":valueText(intraday.opening_gap_status))].join(" · ")),
+   stageLine("05 · Watchlist / volume",watchlistVolumeStage.status?watchlistVolumeStage:watchlist,
+    [watchlist.sector,watchlist.composite_score!==undefined?"score "+valueText(watchlist.composite_score):null,watchlistVolumeStage.reason].filter(Boolean).join(" · ")||watchlist.reason),
+   stageLine("06 · RVOL / ranking",ranking,
+    [rvol.value!==undefined?"RVOL "+valueText(rvol.value):rvol.reason,ranking.rank?"Rank #"+ranking.rank:null,ranking.composite_score!==undefined?"score "+valueText(ranking.composite_score):null].filter(Boolean).join(" · ")||ranking.reason)
   ].join("")+
-  evidence("Market-data and selection evidence",{daily_history:daily,daily_prefilter:prefilter,intraday_history:intraday,preliminary_watchlist:watchlist,watchlist_volume_verification:watchlistVolumeStage,rvol,final_ranking:ranking});
-
+  evidence("Detailed market-data and selection evidence",{daily_history:daily,daily_prefilter:prefilter,intraday_history:intraday,preliminary_watchlist:watchlist,watchlist_volume_verification:watchlistVolumeStage,rvol,final_ranking:ranking});
+ 
   const windows=Array.isArray(setup.window_records)?setup.window_records:[];
   const setupSummary=[
    ["Windows tested",setup.windows_tested],["Directional impulses",setup.directional_impulses],
@@ -689,7 +689,9 @@ function renderScannerDeepDiagnostics(s){
    fact("Diagnostic source",s?.last_scan_diagnostic_source||"—")+
    evidence("Execution, blockers and audit trail",{outcome:o,opened,rejected,execution_blockers:o.execution_blockers||[],timings_seconds:timings,cycle:s?.last_scan_cycle_id,source:s?.last_scan_diagnostic_source,received_at:s?.last_scan_diagnostic_received_at});
 
-  return '<tr><td>'+symbolCell+'</td><td>'+dataCell+'</td><td>'+setupCell+'</td><td>'+indicatorCell+'</td><td>'+riskCell+'</td><td>'+executionCell+'</td></tr>';
+  const strategyCell=setupCell+indicatorCell;
+  const riskExecutionCell=riskCell+executionCell;
+  return '<tr><td>'+symbolCell+'</td><td>'+dataCell+'</td><td>'+strategyCell+'</td><td>'+riskExecutionCell+'</td></tr>';
  }).join("");
  const body=$("scanner-master-table");
  if(body)body.innerHTML=table||'<tr><td colspan="6" class="empty-cell">No per-symbol diagnostics have been returned yet.</td></tr>';

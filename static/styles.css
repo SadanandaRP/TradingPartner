@@ -1195,7 +1195,13 @@ td{color:#b8c4ce}
 .ledger-symbol{display:block;color:var(--text-primary,#e6edf5);font-size:13px}
 .ledger-outcome{display:block;margin-top:3px;color:var(--text-secondary,#aebdcd);font:9px 'DM Mono',monospace}
 .ledger-reason{margin:6px 0 0;color:var(--text-secondary,#aebdcd);font-size:10px;line-height:1.4;overflow-wrap:anywhere}
-.ledger-stage{display:grid;grid-template-columns:minmax(84px,auto) auto;gap:3px 7px;align-items:start;padding:4px 0;border-bottom:1px solid rgba(130,150,170,.10)}
+.ledger-stage{display:grid;grid-template-columns:minmax(108px,auto) auto;gap:3px 7px;align-items:start;padding:5px 0;border-bottom:1px solid rgba(130,150,170,.10)}
+.scanner-master-table{min-width:1120px}
+.scanner-master-table th{white-space:normal}
+.scanner-master-table td{vertical-align:top}
+.scanner-master-table td:nth-child(2){min-width:260px}
+.scanner-master-table td:nth-child(3){min-width:250px}
+.scanner-master-table td:nth-child(4){min-width:250px}
 .ledger-stage-name{color:var(--text-secondary,#aebdcd);font-size:10px}
 .ledger-stage-status{justify-self:end;font:8px 'DM Mono',monospace;letter-spacing:.025em}
 .ledger-stage-status.pass{color:#80d5b1}
