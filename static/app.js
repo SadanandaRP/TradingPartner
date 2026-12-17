@@ -1207,7 +1207,9 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const item=rollingSymbols[symbol]||{};
   const status=String(item.status||(rolling.worker_alive?'WARMING':'WAITING')).toUpperCase();
   const stateClass=status==='READY'?'ready':status==='ERROR'?'error':'warming';
-  const detail=item.history_seed_error||item.last_error||'Waiting for completed candle history and rolling updates.';
+  const seedStatus=item.history_seed_status||'NOT_REPORTED';
+  const seedCounts='5m history '+(item.five_minute_count??'—')+' · 15m history '+(item.fifteen_minute_count??'—');
+  const detail=[seedStatus,seedCounts,item.history_seed_error||item.last_error||'Waiting for completed candle history and rolling updates.'].join(' · ');
   const current=status==='READY';
   return '<tr><td><b>'+escHtml(symbol.replace(/^NSE:/,''))+'</b></td>'+
    '<td><span class="rolling-indicator-state '+stateClass+'" title="'+escHtml(detail)+'">'+escHtml(status)+'</span></td>'+
