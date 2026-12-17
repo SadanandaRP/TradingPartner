@@ -1250,7 +1250,17 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    '<td class="indicator-number">'+indicatorValue(current?item.relative_volume20:null,2)+'</td>'+
    '<td title="'+escHtml(item.latest_5m_timestamp?new Date(Number(item.latest_5m_timestamp)*1000).toLocaleString('en-IN'):'No completed 5m candle')+'">'+indicatorTime(item.latest_5m_timestamp)+'</td>'+
    '<td title="'+escHtml(item.latest_15m_timestamp?new Date(Number(item.latest_15m_timestamp)*1000).toLocaleString('en-IN'):'No completed 15m candle')+'">'+indicatorTime(item.latest_15m_timestamp)+'</td>'+
-   '<td>'+indicatorUpdated(item.updated_at)+'</td></tr>';
+   '<td>'+indicatorUpdated(item.updated_at)+'</td>'+
+   '<td style="white-space:normal;min-width:340px;max-width:520px;font-size:11px;line-height:1.45">'+[
+    'Request: '+requestStatus+(requestError?' — '+requestError:''),
+    'FYERS: '+(preload.intraday_request_source||'—')+' · provider rows '+providerRows+' · unique '+uniqueRows+' · duplicates '+(preload.intraday_duplicate_rows_collapsed??'—'),
+    'SQLite: persist '+persistStatus+' · readback '+readStatus+' · rows '+persistedRows+(readError?' — '+readError:''),
+    'Seed: valid 5m '+validFive+' · derived 15m '+derivedFifteen,
+    'Timing: fetch '+fetchSeconds+'s · readback '+readSeconds+'s',
+    'Rolling: '+seedStatus+(seedError?' — '+seedError:''),
+    'Scanner: '+scannerStatus+(scannerError?' — '+scannerError:''),
+    dailyError?'Daily: '+dailyError:''
+   ].filter(Boolean).map(line=>'<div>'+escHtml(line)+'</div>').join('')+'</td></tr>';
  }).join('')||'<tr><td colspan="13" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
  const healthBody=$('datafeed-symbol-health');
  const summaryBody=$('datafeed-socket-summary');
