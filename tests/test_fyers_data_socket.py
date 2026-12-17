@@ -3224,6 +3224,10 @@ def test_one_minute_diagnostics_separate_completed_unconfirmed_missing_and_formi
     )
 
     assert result["recent_expected_minutes"] == 30
+    assert result["recent_status"] == "DEGRADED"
+    assert result["session_status"] == "DEGRADED"
+    assert result["recent_row_unconfirmed_minutes"] == 1
+    assert result["recent_unobserved_unconfirmed_minutes"] == 1
     assert result["recent_completed_minutes"] == 2
     assert result["recent_unconfirmed_minutes"] >= 2
     assert result["recent_missing_minutes"] == 1
