@@ -377,6 +377,17 @@ def _worker():
         try:
             symbol = _QUEUE.get(timeout=0.25)
         except queue.Empty:
+            # Retry any snapshots retained after queue saturation. This makes
+            # overflow recoverable even if that symbol receives no new tick.
+            with _LOCK:
+                for pending_symbol in tuple(_PENDING_PAYLOADS):
+                    if pending_symbol in _QUEUED_SYMBOLS:
+                        continue
+                    try:
+                        _QUEUE.put_nowait(pending_symbol)
+                    except queue.Full:
+                        break
+                    _QUEUED_SYMBOLS.add(pending_symbol)
             continue
         try:
             with _LOCK:
