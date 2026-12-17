@@ -1217,7 +1217,8 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const fifteenCount=item.fifteen_minute_count??preload.rolling_seed_15m_count??'—';
   const seedError=item.history_seed_error||preload.rolling_seed_error||item.last_error||'';
   const scannerError=preload.intraday_error||'';
-  const detail=[seedStatus,'5m '+fiveCount,'15m '+fifteenCount,seedError,scannerError].filter(Boolean).join(' · ');
+  const readinessReason=item.readiness_reason||'';
+  const detail=[status,readinessReason,seedStatus,'5m '+fiveCount,'15m '+fifteenCount,seedError,scannerError].filter(Boolean).join(' · ');
   const current=status==='READY';
   return '<tr><td><b>'+escHtml(symbol.replace(/^NSE:/,''))+'</b></td>'+
    '<td><span class="rolling-indicator-state '+stateClass+'" title="'+escHtml(detail||'No diagnostic detail reported')+'">'+escHtml(status)+'</span></td>'+
@@ -1229,8 +1230,8 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    '<td class="indicator-number">'+indicatorValue(current?item.atr14:null,3)+'</td>'+
    '<td class="indicator-number">'+indicatorValue(current?item.vwap:null)+'</td>'+
    '<td class="indicator-number">'+indicatorValue(current?item.relative_volume20:null,2)+'</td>'+
-   '<td>'+indicatorTime(item.latest_5m_timestamp)+'</td>'+
-   '<td>'+indicatorTime(item.latest_15m_timestamp)+'</td>'+
+   '<td title="'+escHtml(item.latest_5m_timestamp?new Date(Number(item.latest_5m_timestamp)*1000).toLocaleString('en-IN'):'No completed 5m candle')+'">'+indicatorTime(item.latest_5m_timestamp)+'</td>'+
+   '<td title="'+escHtml(item.latest_15m_timestamp?new Date(Number(item.latest_15m_timestamp)*1000).toLocaleString('en-IN'):'No completed 15m candle')+'">'+indicatorTime(item.latest_15m_timestamp)+'</td>'+
    '<td>'+indicatorUpdated(item.updated_at)+'</td></tr>';
  }).join('')||'<tr><td colspan="13" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
  const healthBody=$('datafeed-symbol-health');
