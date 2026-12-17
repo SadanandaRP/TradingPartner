@@ -906,24 +906,34 @@ def _finalize_due_candles_locked():
     try:
         from services.rolling_indicators import publish_completed_candles
 
+        # Capture references and generation metadata under the live-data lock.
+        # Filtering and detaching the full history happen after releasing it, so
+        # dictionary copies and per-row work cannot hold up quote/tick ingestion.
         with _LOCK:
             indicator_generation = int(_CANDLE_VALIDATION_STATE.get("generation") or 0)
             indicator_feed_generation = int(_state.get("feed_generation") or 0)
-            indicator_payloads = {
+            indicator_sources = {
                 symbol: (
-                    [
-                        dict(row) for row in _candles.get((symbol, 5), {}).values()
-                        if row.get("complete") is True
-                        and int(row.get("timestamp", 0)) + 300 <= completed_at
-                    ],
-                    [
-                        dict(row) for row in _candles.get((symbol, 15), {}).values()
-                        if row.get("complete") is True
-                        and int(row.get("timestamp", 0)) + 900 <= completed_at
-                    ],
+                    tuple(_candles.get((symbol, 5), {}).values()),
+                    tuple(_candles.get((symbol, 15), {}).values()),
                 )
                 for symbol in build_symbols
             }
+        indicator_payloads = {
+            symbol: (
+                [
+                    dict(row) for row in five_source
+                    if row.get("complete") is True
+                    and int(row.get("timestamp", 0)) + 300 <= completed_at
+                ],
+                [
+                    dict(row) for row in fifteen_source
+                    if row.get("complete") is True
+                    and int(row.get("timestamp", 0)) + 900 <= completed_at
+                ],
+            )
+            for symbol, (five_source, fifteen_source) in indicator_sources.items()
+        }
         for symbol, (five_rows, fifteen_rows) in indicator_payloads.items():
             publish_completed_candles(
                 symbol, five_rows, fifteen_rows, indicator_generation,
