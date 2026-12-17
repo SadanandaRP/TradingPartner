@@ -1239,17 +1239,16 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     'valid 5m '+validFive,'derived 15m '+derivedFifteen,
     'fetch '+fetchSeconds+'s','readback '+readSeconds+'s',
     requestError,readError,dailyError,seedError,scannerError].filter(Boolean).join(' · ');
-  const current=status==='READY';
   return '<tr><td><b>'+escHtml(symbol.replace(/^NSE:/,''))+'</b></td>'+
    '<td><span class="rolling-indicator-state '+stateClass+'" title="'+escHtml(detail||'No diagnostic detail reported')+'">'+escHtml(status)+'</span></td>'+
    '<td title="'+escHtml(scannerError||'Scanner 20-session history validation')+'">'+escHtml(scannerStatus)+'</td>'+
    '<td title="'+escHtml(seedError||'Rolling indicator seed readiness')+'">'+escHtml(seedStatus)+'</td>'+
    '<td>'+escHtml('5m '+fiveCount+' · 15m '+fifteenCount)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(current?item.adx14:null)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(current?item.ema20:null)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(current?item.atr14:null,3)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(current?item.vwap:null)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(current?item.relative_volume20:null,2)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(item.adx14)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(item.ema20)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(item.atr14,3)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(item.vwap)+'</td>'+
+   '<td class="indicator-number">'+indicatorValue(item.relative_volume20,2)+'</td>'+
    '<td title="'+escHtml(item.latest_5m_timestamp?new Date(Number(item.latest_5m_timestamp)*1000).toLocaleString('en-IN'):'No completed 5m candle')+'">'+indicatorTime(item.latest_5m_timestamp)+'</td>'+
    '<td title="'+escHtml(item.latest_15m_timestamp?new Date(Number(item.latest_15m_timestamp)*1000).toLocaleString('en-IN'):'No completed 15m candle')+'">'+indicatorTime(item.latest_15m_timestamp)+'</td>'+
    '<td>'+indicatorUpdated(item.updated_at)+'</td>'+
@@ -1259,7 +1258,8 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     'SQLite: persist '+persistStatus+' · readback '+readStatus+' · rows '+persistedRows+(readError?' — '+readError:''),
     'Seed: valid 5m '+validFive+' · derived 15m '+derivedFifteen,
     'Timing: fetch '+fetchSeconds+'s · readback '+readSeconds+'s',
-    'Rolling: '+seedStatus+(seedError?' — '+seedError:''),
+    'Indicator: '+status+(readinessReason?' — '+readinessReason:''),
+    'Rolling seed: '+seedStatus+(seedError?' — '+seedError:''),
     'Scanner: '+scannerStatus+(scannerError?' — '+scannerError:''),
     dailyError?'Daily: '+dailyError:''
    ].filter(Boolean).map(line=>'<div>'+escHtml(line)+'</div>').join('')+'</td></tr>';
