@@ -1443,7 +1443,10 @@ def _aggregate_five_minute_rows(symbol: str, rows, now_epoch: float) -> dict[int
 
 
 
-def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, bucket_timestamp=None) -> dict:
+def _derived_candle_diagnostic(
+    symbol: str, minutes: int, *, now_epoch=None, bucket_timestamp=None,
+    source_rows=None, target_rows=None,
+) -> dict:
     """Report completed, missing, and still-forming source intervals.
 
     The current source interval is never reported as missing before it closes.
@@ -1455,14 +1458,20 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, buc
     source_minutes = 1 if minutes == 5 else 5
     source_interval = source_minutes * 60
     target_interval = minutes * 60
-    with _LOCK:
-        raw_source = [
-            dict(row) for row in _candles.get((symbol, source_minutes), {}).values()
-        ]
-        target_rows = {
-            int(stamp): dict(row)
-            for stamp, row in _candles.get((symbol, minutes), {}).items()
-        }
+    if source_rows is None or target_rows is None:
+        with _LOCK:
+            raw_source = [
+                dict(row) for row in _candles.get((symbol, source_minutes), {}).values()
+            ]
+            target_rows = {
+                int(stamp): dict(row)
+                for stamp, row in _candles.get((symbol, minutes), {}).items()
+            }
+    else:
+        # Dashboard diagnostics use detached snapshot rows and never reacquire
+        # the live ingestion lock.
+        raw_source = [dict(row) for row in source_rows]
+        target_rows = {int(stamp): dict(row) for stamp, row in target_rows.items()}
 
     source_name = f"{source_minutes}m"
     missing_reason = f"MISSING_{source_minutes}M_INTERVALS"
@@ -1615,6 +1624,7 @@ def _derived_candle_diagnostic(symbol: str, minutes: int, *, now_epoch=None, buc
         **({"latest_closed_bucket": _derived_candle_diagnostic(
             symbol, minutes, now_epoch=now,
             bucket_timestamp=max((stamp for stamp in grouped if stamp + target_interval <= now), default=None),
+            source_rows=raw_source, target_rows=target_rows,
         )} if bucket_timestamp is None and any(stamp + target_interval <= now for stamp in grouped) else {}),
     }
 
@@ -3111,16 +3121,20 @@ def snapshot():
                 if bar["timestamp"] + minutes * 60 <= now
             ]
             history_latest = history_completed[-1] if history_completed else None
-            frames[f"{minutes}m"] = {
-                **({
-                    "construction_diagnostic": (
-                        candle_validation_state.get("results", {}).get(symbol, {}).get(f"{minutes}m", {}).get("construction_diagnostic", {
-                            "status": "WAITING", "reason": "POST_BUILD_VALIDATION_PENDING",
-                        })
-                        if candle_validation_state.get("status") == "COMPLETE"
-                        else {"status": "WAITING", "reason": "POST_BUILD_VALIDATION_PENDING"}
+            construction_diagnostic = {}
+            if minutes in (5, 15):
+                source_minutes = 1 if minutes == 5 else 5
+                construction_diagnostic = _derived_candle_diagnostic(
+                    symbol, minutes, now_epoch=now,
+                    source_rows=candles.get((symbol, source_minutes), {}).values(),
+                    target_rows=candles.get((symbol, minutes), {}),
+                )
+                if minutes == 15:
+                    construction_diagnostic["required_for_scanner"] = (
+                        symbol != "NSE:INDIAVIX-INDEX"
                     )
-                } if minutes in (5, 15) else {}),
+            frames[f"{minutes}m"] = {
+                **({"construction_diagnostic": construction_diagnostic} if minutes in (5, 15) else {}),
                 **({
                     "history_derived_from_5m": (
                         candle_validation_state.get("results", {}).get(symbol, {}).get("15m", {}).get("history_derived_from_5m", {

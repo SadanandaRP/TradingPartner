@@ -3274,3 +3274,51 @@ def test_one_minute_diagnostics_do_not_infer_session_coverage_without_verified_c
     assert result["status"] == "CALENDAR_UNVERIFIED"
     assert result["recent_expected_minutes"] == 0
     assert result["recent_window_status"] == "CALENDAR_UNVERIFIED"
+
+
+def test_snapshot_exposes_15m_source_chain_while_post_build_validation_is_running(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    bucket = int(datetime(2026, 12, 11, 9, 15, tzinfo=IST).timestamp())
+    now = bucket + 901
+    monkeypatch.setattr(stream.time, "time", lambda: now)
+    monkeypatch.setattr(stream, "_SYMBOLS", (symbol,))
+    with stream._LOCK:
+        old_candles = dict(stream._candles)
+        old_validation = dict(stream._CANDLE_VALIDATION_STATE)
+        stream._candles.clear()
+        for offset in (0, 300, 600):
+            stamp = bucket + offset
+            stream._candles[(symbol, 5)][stamp] = {
+                "timestamp": stamp, "open": 100.0, "high": 102.0,
+                "low": 99.0, "close": 101.0, "volume": 10,
+                "complete": True, "minute_coverage_valid": True,
+                "all_constituents_socket_observed": True,
+                "constituent_diagnostics": [
+                    {"timestamp": stamp + minute * 60} for minute in range(5)
+                ],
+            }
+        stream._candles[(symbol, 15)][bucket] = {
+            "timestamp": bucket, "open": 100.0, "high": 102.0,
+            "low": 99.0, "close": 101.0, "volume": 30, "complete": True,
+        }
+        stream._CANDLE_VALIDATION_STATE.update(
+            status="RUNNING", results={},
+            timeframe_symbols_checked={"1m": 1, "5m": 1, "15m": 0},
+        )
+    try:
+        state = stream.snapshot()
+        diagnostic = state["symbol_health"][symbol]["candles"]["15m"]["construction_diagnostic"]
+        assert diagnostic["status"] == "READY"
+        assert diagnostic["source_timeframe"] == "5m"
+        assert diagnostic["expected_source_count"] == 3
+        assert diagnostic["observed_source_count"] == 3
+        assert diagnostic["consecutive_completed_source_count"] == 3
+        assert diagnostic["observed_source_timestamps"] == [bucket, bucket + 300, bucket + 600]
+        assert diagnostic["required_for_scanner"] is True
+        assert state["candle_validation"]["status"] == "RUNNING"
+    finally:
+        with stream._LOCK:
+            stream._candles.clear()
+            stream._candles.update(old_candles)
+            stream._CANDLE_VALIDATION_STATE.clear()
+            stream._CANDLE_VALIDATION_STATE.update(old_validation)
