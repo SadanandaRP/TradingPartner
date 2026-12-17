@@ -305,8 +305,15 @@ def _calculate(payload):
     symbol = payload["symbol"]
     (historical_five, historical_fifteen), seed_error = _history_seed(symbol)
     if not historical_five or len(historical_fifteen) < 28:
+        seed_reason = seed_error or "INSUFFICIENT_PRELOADED_15M_HISTORY"
+        indicator_diagnostics = {
+            name: {"status": "UNAVAILABLE", "reason": "HISTORY_SEED_NOT_READY",
+                   "detail": seed_reason[:180]}
+            for name in ("ema20", "atr14", "vwap", "relative_volume20", "adx14")
+        }
         return {
             "symbol": symbol, "status": "WARMING",
+            "indicator_diagnostics": indicator_diagnostics,
             "generation": payload["generation"],
             "history_seed_status": (
                 "WAITING" if seed_error and any(
@@ -411,8 +418,59 @@ def _calculate(payload):
     elif in_regular_session and (fifteen_age is None or fifteen_age < -2 or fifteen_age > 1800):
         readiness_reason = "LATEST_COMPLETED_15M_CANDLE_STALE"
     ready = readiness_reason is None
+
+    # Per-indicator diagnostics are observational only; calculations and
+    # readiness thresholds remain unchanged.
+    five_rows = [state.five_rows_by_timestamp[key]
+                 for key in sorted(state.five_rows_by_timestamp)]
+    latest_five = five_rows[-1] if five_rows else None
+    previous_twenty = five_rows[-21:-1] if len(five_rows) >= 21 else []
+    baseline_volume = (
+        sum((Decimal(str(row["volume"])) for row in previous_twenty), Decimal(0))
+        / Decimal(len(previous_twenty)) if previous_twenty else Decimal(0)
+    )
+    current_volume = Decimal(str(latest_five["volume"])) if latest_five else None
+    session_rows = [row for row in five_rows
+                    if epoch_ist_date(row["timestamp"]) == state.session_day]
+    indicator_diagnostics = {
+        "ema20": {
+            "status": "AVAILABLE" if state.ema20 is not None else "UNAVAILABLE",
+            "reason": None if state.ema20 is not None else "INSUFFICIENT_CLOSE_HISTORY",
+            "available_bars": len(five_rows), "required_bars": 20,
+        },
+        "atr14": {
+            "status": "AVAILABLE" if state.atr14 is not None else "UNAVAILABLE",
+            "reason": None if state.atr14 is not None else "INSUFFICIENT_TRUE_RANGE_HISTORY",
+            "available_bars": len(five_rows), "required_bars": 14,
+        },
+        "vwap": {
+            "status": "AVAILABLE" if state.vwap is not None else "UNAVAILABLE",
+            "reason": None if state.vwap is not None else "ZERO_SESSION_VOLUME",
+            "session_volume": _decimal_text(state.session_volume),
+            "session_bars": len(session_rows),
+            "session_nonzero_volume_bars": sum(
+                Decimal(str(row["volume"])) > 0 for row in session_rows
+            ),
+        },
+        "relative_volume20": {
+            "status": "AVAILABLE" if state.relative_volume20 is not None else "UNAVAILABLE",
+            "reason": None if state.relative_volume20 is not None else (
+                "INSUFFICIENT_PREVIOUS_20_BARS" if len(previous_twenty) < 20
+                else "ZERO_PREVIOUS_20_BAR_AVERAGE_VOLUME"
+            ),
+            "current_volume": _decimal_text(current_volume),
+            "baseline_bars": len(previous_twenty),
+            "baseline_average_volume": _decimal_text(baseline_volume),
+        },
+        "adx14": {
+            "status": "AVAILABLE" if state.adx14 is not None else "UNAVAILABLE",
+            "reason": None if state.adx14 is not None else "INSUFFICIENT_15M_DIRECTIONAL_HISTORY",
+            "available_bars": state.fifteen_count, "required_bars": 28,
+        },
+    }
     return {
         "symbol": symbol, "status": "READY" if ready else "WARMING",
+        "indicator_diagnostics": indicator_diagnostics,
         "readiness_reason": readiness_reason,
         "generation": payload["generation"], "feed_generation": incoming_feed_generation,
         "history_seed_status": "READY",

@@ -1234,6 +1234,21 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const seedError=item.history_seed_error||preload.rolling_seed_error||item.last_error||'';
   const scannerError=preload.intraday_error||'';
   const readinessReason=item.readiness_reason||'';
+  const indicatorDiagnostics=item.indicator_diagnostics||{};
+  const indicatorDiagnostic=(name)=>{
+   const diagnostic=indicatorDiagnostics[name]||{};
+   const status=String(diagnostic.status||'UNKNOWN');
+   const reason=diagnostic.reason||'';
+   const detail=Object.entries(diagnostic)
+    .filter(([key,value])=>!['status','reason'].includes(key)&&value!==null&&value!==undefined&&value!=='')
+    .map(([key,value])=>key.replaceAll('_',' ')+' '+value).join(' · ');
+   return [name.toUpperCase()+' '+status,reason,detail].filter(Boolean).join(' · ');
+  };
+  const indicatorDiagnosticSummary=['ema20','atr14','vwap','relative_volume20','adx14']
+   .map(name=>{
+    const diagnostic=indicatorDiagnostics[name]||{};
+    return name.toUpperCase()+' '+(diagnostic.status==='AVAILABLE'?'OK':diagnostic.reason||diagnostic.status||'UNKNOWN');
+   }).join(' · ');
   const requestStatus=String(preload.intraday_request_status||'UNKNOWN');
   const requestError=preload.intraday_request_error||'';
   const requestStarted=preload.intraday_request_started_at||'—';
@@ -1264,11 +1279,11 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    '<td title="'+escHtml(scannerError||'Scanner 20-session history validation')+'">'+escHtml(scannerStatus)+'</td>'+
    '<td title="'+escHtml(seedError||'Rolling indicator seed readiness')+'">'+escHtml(seedStatus)+'</td>'+
    '<td>'+escHtml('5m '+fiveCount+' · 15m '+fifteenCount)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(item.adx14)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(item.ema20)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(item.atr14,3)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(item.vwap)+'</td>'+
-   '<td class="indicator-number">'+indicatorValue(item.relative_volume20,2)+'</td>'+
+   '<td class="indicator-number" title="'+escHtml(indicatorDiagnostic('adx14'))+'">'+indicatorValue(item.adx14)+'</td>'+
+   '<td class="indicator-number" title="'+escHtml(indicatorDiagnostic('ema20'))+'">'+indicatorValue(item.ema20)+'</td>'+
+   '<td class="indicator-number" title="'+escHtml(indicatorDiagnostic('atr14'))+'">'+indicatorValue(item.atr14,3)+'</td>'+
+   '<td class="indicator-number" title="'+escHtml(indicatorDiagnostic('vwap'))+'">'+indicatorValue(item.vwap)+'</td>'+
+   '<td class="indicator-number" title="'+escHtml(indicatorDiagnostic('relative_volume20'))+'">'+indicatorValue(item.relative_volume20,2)+'</td>'+
    '<td title="'+escHtml(item.latest_5m_timestamp?new Date(Number(item.latest_5m_timestamp)*1000).toLocaleString('en-IN'):'No completed 5m candle')+'">'+indicatorTime(item.latest_5m_timestamp)+'</td>'+
    '<td title="'+escHtml(item.latest_15m_timestamp?new Date(Number(item.latest_15m_timestamp)*1000).toLocaleString('en-IN'):'No completed 15m candle')+'">'+indicatorTime(item.latest_15m_timestamp)+'</td>'+
    '<td>'+indicatorUpdated(item.updated_at)+'</td>'+
@@ -1281,10 +1296,11 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     'Seed valid 5m '+validFive+' / derived 15m '+derivedFifteen,
     'Timing fetch '+fetchSeconds+'s / readback '+readSeconds+'s',
     'Indicator '+status+(readinessReason?' / '+readinessReason:''),
+    'Indicator diagnostics '+indicatorDiagnosticSummary,
     'Rolling seed '+seedStatus+(seedError?' / '+seedError:''),
     'Scanner '+scannerStatus+(scannerError?' / '+scannerError:''),
     dailyError?'Daily '+dailyError:''
-   ].filter(Boolean).join(' · '))+'">'+escHtml('REQ '+requestStatus+' · FYERS '+providerStatus+'/'+providerCode+' · '+requestFailureStage+' · '+(providerMessage!=='—'?providerMessage:(requestError||'—'))+' · SQL '+persistStatus+'/'+readStatus+' ('+persistedRows+') · SEED '+seedStatus+' · '+validFive+'×5m/'+derivedFifteen+'×15m · '+fetchSeconds+'s/'+readSeconds+'s')+'</td></tr>';
+   ].filter(Boolean).join(' · '))+'">'+escHtml('REQ '+requestStatus+' · FYERS '+providerStatus+'/'+providerCode+' · '+requestFailureStage+' · '+(providerMessage!=='—'?providerMessage:(requestError||'—'))+' · SQL '+persistStatus+'/'+readStatus+' ('+persistedRows+') · SEED '+seedStatus+' · '+validFive+'×5m/'+derivedFifteen+'×15m · '+fetchSeconds+'s/'+readSeconds+'s · IND '+indicatorDiagnosticSummary)+'</td></tr>';
  }).join('')||'<tr><td colspan="14" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
  const healthBody=$('datafeed-symbol-health');
  const summaryBody=$('datafeed-socket-summary');
