@@ -17,6 +17,7 @@ _lock = threading.RLock()
 _lifecycle_lock = threading.Lock()
 _stop = threading.Event()
 _thread = None
+_started_once = False
 _state = {
     "status": "NOT_STARTED",
     "started_at": None,
@@ -532,12 +533,30 @@ def _run_guarded():
         _set(**current_updates)
 
 
-def start_history_preload_worker():
-    global _thread
+def defer_history_preload_until_auth():
+    """Expose that startup history work is waiting for the FYERS OAuth session."""
     with _lifecycle_lock:
-        if _thread and _thread.is_alive():
+        if not _started_once:
+            _set(status="WAITING_FOR_AUTH", started_at=None, completed_at=None,
+                 duration_seconds=None, instrument_master_status="WAITING",
+                 index_context_status="WAITING")
+    return snapshot()
+
+
+def start_history_preload_worker():
+    """Start the process-wide preload once, and only after FYERS auth is ready."""
+    global _thread, _started_once
+    from services.fyers_connection import is_fyers_authenticated
+
+    with _lifecycle_lock:
+        if _started_once:
+            return snapshot()
+        if not is_fyers_authenticated():
+            _set(status="WAITING_FOR_AUTH", instrument_master_status="WAITING",
+                 index_context_status="WAITING")
             return snapshot()
         _stop.clear()
+        _started_once = True
         _set(status="RUNNING", started_at=datetime.now(timezone.utc).isoformat(),
              completed_at=None, duration_seconds=None,
              instrument_master_status="WAITING", instrument_master_error=None,
@@ -550,7 +569,6 @@ def start_history_preload_worker():
         )
         _thread.start()
         return snapshot()
-
 
 def stop_history_preload_worker():
     _stop.set()

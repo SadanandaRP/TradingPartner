@@ -40,7 +40,7 @@ async def lifespan(app: FastAPI):
         from services.fyers_data_socket import start_fyers_data_socket
         from services.rolling_indicators import start_rolling_indicator_worker
         from services.research_scanner_worker import start_research_scanner
-        from services.scanner_history_preload import start_history_preload_worker
+        from services.scanner_history_preload import defer_history_preload_until_auth
         from services.premarket_intelligence import start_premarket_worker
         from services.deferred_research_scheduler import start_scheduler
 
@@ -48,7 +48,8 @@ async def lifespan(app: FastAPI):
         start_guardian_worker()
         start_rolling_indicator_worker()
         start_fyers_data_socket()
-        start_history_preload_worker()
+        # Defer history REST calls until OAuth installs a verified in-memory token.
+        defer_history_preload_until_auth()
         start_research_scanner()
         start_premarket_worker()
         # Heavy historical research remains queued until the verified NSE post-market window.

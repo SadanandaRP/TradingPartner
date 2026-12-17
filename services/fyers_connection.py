@@ -279,6 +279,16 @@ def fyers_callback(
             start_fyers_data_socket()
         except Exception:
             pass
+        # The OAuth token is verified and installed. Begin historical REST work
+        # only now; the preload worker itself enforces once-per-process startup.
+        try:
+            from services.scanner_history_preload import start_history_preload_worker
+            start_history_preload_worker()
+        except Exception:
+            import logging
+            logging.getLogger("tradingpartner.history_preload").exception(
+                "Could not start authenticated FYERS history preload"
+            )
         return RedirectResponse(url="/dashboard?fyers=connected", status_code=303)
     except Exception as exc:
         with _lock:
