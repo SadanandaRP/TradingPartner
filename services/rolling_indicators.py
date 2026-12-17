@@ -17,6 +17,8 @@ from services.strategy_engine import adx_wilder_state, atr, ema, relative_volume
 from core.time_utils import epoch_ist_date
 
 _QUEUE = queue.Queue(maxsize=256)
+_PENDING_PAYLOADS = {}
+_QUEUED_SYMBOLS = set()
 _LOCK = threading.RLock()
 _STOP = threading.Event()
 _THREAD = None
@@ -58,25 +60,25 @@ def _set_symbol(symbol, **values):
 
 
 def _enqueue_payload(payload):
-    """Enqueue a canonical snapshot without ever blocking the candle/socket path."""
+    """Coalesce snapshots per symbol without evicting another symbol's work."""
     if _STOP.is_set():
         return False
-    try:
-        _QUEUE.put_nowait(payload)
-    except queue.Full:
-        # Prefer the newest full snapshot; intermediate snapshots are redundant.
-        try:
-            _QUEUE.get_nowait()
-            _QUEUE.task_done()
-        except queue.Empty:
-            pass
-        with _LOCK:
-            _STATE["dropped"] += 1
-        try:
-            _QUEUE.put_nowait(payload)
-        except queue.Full:
-            return False
+    symbol = str(payload["symbol"])
     with _LOCK:
+        # The newest complete snapshot supersedes older pending snapshots for
+        # this symbol. Other symbols' pending work is never discarded.
+        _PENDING_PAYLOADS[symbol] = payload
+        if symbol in _QUEUED_SYMBOLS:
+            _STATE["published"] += 1
+            return True
+        try:
+            _QUEUE.put_nowait(symbol)
+        except queue.Full:
+            # Keep the payload pending. A later publication or preload
+            # notification can schedule it; never evict another symbol.
+            _STATE["dropped"] += 1
+            return False
+        _QUEUED_SYMBOLS.add(symbol)
         _STATE["published"] += 1
     return True
 
@@ -373,11 +375,15 @@ def _worker():
         _STATE.update(status="RUNNING", last_error=None)
     while not _STOP.is_set():
         try:
-            payload = _QUEUE.get(timeout=0.25)
+            symbol = _QUEUE.get(timeout=0.25)
         except queue.Empty:
             continue
         try:
-            symbol = payload["symbol"]
+            with _LOCK:
+                payload = _PENDING_PAYLOADS.pop(symbol, None)
+                _QUEUED_SYMBOLS.discard(symbol)
+            if payload is None:
+                continue
             with _LOCK:
                 previous = _STATE["symbols"].get(symbol) or {}
             if int(payload.get("generation") or 0) < int(previous.get("generation") or 0):
@@ -416,6 +422,8 @@ def start_rolling_indicator_worker():
         _HISTORY_SEEDS.clear()
         _ROLLING_STATES.clear()
         _LATEST_PAYLOADS.clear()
+        _PENDING_PAYLOADS.clear()
+        _QUEUED_SYMBOLS.clear()
         _STATE.update(
             status="STARTING", published=0, processed=0, dropped=0,
             failed_symbols=0, last_error=None, last_processed_at=None, symbols={},

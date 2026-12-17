@@ -199,22 +199,12 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
         raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
     daily_error = None
     intraday_error = None
-    _symbol_update(symbol, daily_status="RUNNING", intraday_status="RUNNING")
-    try:
-        daily_summary = _preload_daily(symbol, local_date)
-        _symbol_update(
-            symbol, daily_status="READY",
-            daily_candles=daily_summary["candles"],
-            daily_latest_session=daily_summary["latest_session"],
-            daily_source=daily_summary["source"], daily_error=None,
-        )
-    except Exception as exc:
-        daily_error = _error_text(exc)
-        _symbol_update(symbol, daily_status="FAILED", daily_error=daily_error)
+    _symbol_update(symbol, daily_status="WAITING", intraday_status="RUNNING")
 
+    # Rolling indicators depend on 5m history, not daily scanner history.
+    # Complete and publish this result first so daily-history latency/failure
+    # cannot delay indicator seeding.
     try:
-        if _stop.is_set():
-            raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
         intraday_summary = _preload_intraday(
             symbol, 23 if equity else 20, local_date - timedelta(days=1),
         )
@@ -229,6 +219,28 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
         intraday_error = _error_text(exc)
         _symbol_update(symbol, intraday_status="FAILED", intraday_error=intraday_error)
 
+    # Notify immediately after the intraday state is committed. This remains
+    # best-effort and cannot block the preload or socket/candle pipeline.
+    try:
+        from services.rolling_indicators import notify_history_preload_complete
+        notify_history_preload_complete(symbol)
+    except Exception:
+        pass
+
+    if _stop.is_set():
+        raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
+    try:
+        daily_summary = _preload_daily(symbol, local_date)
+        _symbol_update(
+            symbol, daily_status="READY",
+            daily_candles=daily_summary["candles"],
+            daily_latest_session=daily_summary["latest_session"],
+            daily_source=daily_summary["source"], daily_error=None,
+        )
+    except Exception as exc:
+        daily_error = _error_text(exc)
+        _symbol_update(symbol, daily_status="FAILED", daily_error=daily_error)
+
     errors = [f"{symbol} daily: {daily_error}" if daily_error else None,
               f"{symbol} 5m: {intraday_error}" if intraday_error else None]
     errors = [item for item in errors if item]
@@ -238,18 +250,7 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
     ready = not errors
     _symbol_update(symbol, status="READY" if ready else "PARTIAL",
                    error="; ".join(errors) if errors else None)
-
-    # Notify the indicator worker after this symbol's final preload state is
-    # committed. It retries the latest full candle snapshot without REST,
-    # socket work, or waiting for another completed market candle.
-    try:
-        from services.rolling_indicators import notify_history_preload_complete
-        notify_history_preload_complete(symbol)
-    except Exception:
-        # Indicator notification is best-effort and must never change preload status.
-        pass
     return symbol, ready, errors
-
 
 def _run():
     if _stop.is_set():
