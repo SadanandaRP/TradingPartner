@@ -1233,3 +1233,15 @@ td{color:#b8c4ce}
 .scanner-master-table .ledger-fact>b{font-size:9px}
 .scanner-master-table .ledger-reason{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:9px;line-height:1.3}
 .scanner-master-table .ledger-evidence{margin-top:4px;padding-top:3px}
+
+
+/* Automatic scanner failure diagnostics */
+.scanner-error-panel{margin:0 0 18px;padding:0 16px 14px;border-color:#765e4c}
+.scanner-error-panel[hidden]{display:none}
+.scanner-error-panel .panel-header{padding:15px 0 12px}
+.scanner-error-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:4px 0 12px}
+.scanner-error-fact{min-width:0;padding:10px 11px;border:1px solid #594b40;border-radius:7px;background:#2b2926}
+.scanner-error-fact span{display:block;color:#c7ae83;font:8px var(--mono);letter-spacing:.08em}
+.scanner-error-fact b{display:block;margin-top:6px;color:#e5d8ca;font:500 10px var(--mono);overflow-wrap:anywhere;white-space:pre-wrap}
+#scanner-error-traceback{max-height:420px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:#d4c5b7;font:10px/1.55 var(--mono)}
+@media(max-width:700px){.scanner-error-facts{grid-template-columns:1fr}}

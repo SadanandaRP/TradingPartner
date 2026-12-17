@@ -533,7 +533,7 @@ def _run():
                 elif _startup_scan_pending or time.monotonic() - last_scan_monotonic >= _INTERVAL:
                     if _stop.is_set():
                         break
-                    _set(last_status="SCANNING", next_scan_at=None,
+                    _set(last_status="SCANNING", last_scan_error=None, next_scan_at=None,
                          last_reason=("Starting research scan; NSE calendar unavailable, so paper entries remain fail-closed."
                                       if not calendar_available else "Starting automatic strategy scan."))
                     update_scan_progress("STARTING", "Starting research scan; per-symbol data availability determines candidate eligibility.")
