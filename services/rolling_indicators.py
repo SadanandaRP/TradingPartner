@@ -374,19 +374,53 @@ def _calculate(payload):
             state.append_five(row)
         for row in live_fifteen:
             state.append_fifteen(row)
-    ready = all(value is not None for value in (
+    latest_five_timestamp = int(state.last_five["timestamp"]) if state.last_five else None
+    latest_fifteen_timestamp = int(state.last_fifteen["timestamp"]) if state.last_fifteen else None
+    now_epoch = time.time()
+    from core.time_utils import IST
+    now_local = datetime.fromtimestamp(now_epoch, IST)
+    in_regular_session = (
+        now_local.weekday() < 5
+        and (now_local.hour, now_local.minute) >= (9, 15)
+        and (now_local.hour, now_local.minute) < (15, 30)
+    )
+    same_session_date = bool(
+        latest_five_timestamp and latest_fifteen_timestamp
+        and epoch_ist_date(latest_five_timestamp) == now_local.date()
+        and epoch_ist_date(latest_fifteen_timestamp) == now_local.date()
+    )
+    five_age = (
+        now_epoch - (latest_five_timestamp + 300)
+        if latest_five_timestamp is not None else None
+    )
+    fifteen_age = (
+        now_epoch - (latest_fifteen_timestamp + 900)
+        if latest_fifteen_timestamp is not None else None
+    )
+    indicators_available = all(value is not None for value in (
         state.ema20, state.atr14, state.vwap,
         state.relative_volume20, state.adx14,
     ))
+    readiness_reason = None
+    if not indicators_available:
+        readiness_reason = "INDICATOR_WARMUP_INCOMPLETE"
+    elif not same_session_date:
+        readiness_reason = "LATEST_CANDLES_NOT_FROM_CURRENT_IST_SESSION"
+    elif in_regular_session and (five_age is None or five_age < -2 or five_age > 900):
+        readiness_reason = "LATEST_COMPLETED_5M_CANDLE_STALE"
+    elif in_regular_session and (fifteen_age is None or fifteen_age < -2 or fifteen_age > 1800):
+        readiness_reason = "LATEST_COMPLETED_15M_CANDLE_STALE"
+    ready = readiness_reason is None
     return {
         "symbol": symbol, "status": "READY" if ready else "WARMING",
+        "readiness_reason": readiness_reason,
         "generation": payload["generation"], "feed_generation": incoming_feed_generation,
         "history_seed_status": "READY",
         "history_seed_error": None,
         "five_minute_count": state.five_count,
         "fifteen_minute_count": state.fifteen_count,
-        "latest_5m_timestamp": int(state.last_five["timestamp"]) if state.last_five else None,
-        "latest_15m_timestamp": int(state.last_fifteen["timestamp"]) if state.last_fifteen else None,
+        "latest_5m_timestamp": latest_five_timestamp,
+        "latest_15m_timestamp": latest_fifteen_timestamp,
         "ema20": _decimal_text(state.ema20),
         "atr14": _decimal_text(state.atr14),
         "vwap": _decimal_text(state.vwap),

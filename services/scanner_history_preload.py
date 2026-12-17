@@ -147,7 +147,13 @@ def _preload_intraday(symbol: str, days: int, end_date):
 
     local_date = end_date + timedelta(days=1)
     start_date = end_date - timedelta(days=days * 2)
-    _fetch_full_intraday(symbol, days, end_date)
+    fetch_error = None
+    try:
+        _fetch_full_intraday(symbol, days, end_date)
+    except Exception as exc:
+        # Earlier chunks are committed independently. A later provider/rate-limit
+        # failure must not discard a usable partial seed already persisted in SQLite.
+        fetch_error = _error_text(exc)
     rows = read_history_candles(symbol, "5", start_date, end_date)
 
     # Build the indicator seed from real regular-session candles independently
@@ -169,6 +175,8 @@ def _preload_intraday(symbol: str, days: int, end_date):
     # its first ADX value. Each 15m candle requires 3 contiguous real 5m bars.
     rolling_ready = len(regular_rows) >= 84 and len(fifteen) >= 28
     rolling_error = None if rolling_ready else (
+        (fetch_error + "; ") if fetch_error else ""
+    ) + (
         "INSUFFICIENT_ROLLING_SEED_HISTORY: "
         f"valid_5m={len(regular_rows)} required>=84; "
         f"complete_15m={len(fifteen)} required>=28"
@@ -184,6 +192,8 @@ def _preload_intraday(symbol: str, days: int, end_date):
             f"{type(exc).__name__}: {str(exc)[:240]}"
         )
     scanner_error = scanner_validation_error
+    if fetch_error and scanner_error is None and not validation["valid"]:
+        scanner_error = "INTRADAY_HISTORY_FETCH_INCOMPLETE: " + fetch_error
     if not validation["valid"] and scanner_error is None:
         detail = {
             "symbol": symbol,
