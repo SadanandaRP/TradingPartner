@@ -672,7 +672,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     # non-overlapping windows so every provider response can cover several
     # complete sessions; never assume a broad response is complete.
     history_windows=[]
-    if resolution == "5" and not is_market_index and days >= 16:
+    if resolution == "5" and not is_market_index and days >= 16 and not require_cached:
         window_end=history_end_date
         remaining_calendar_days=days*2
         while remaining_calendar_days>0:
@@ -684,7 +684,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
                     raise MarketDataUnavailable("Scanner-wide history wait deadline exhausted.")
             window=fetch_history(
                 symbol,resolution,window_days,end_date=window_end,use_cache=True,
-                budget_wait_seconds=remaining_wait, require_cached=require_cached,
+                budget_wait_seconds=remaining_wait, require_cached=False,
             )
             history_windows.extend(window)
             window_start=window_end-timedelta(days=window_days*2)
@@ -693,13 +693,18 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         unique={row["timestamp"]:row for row in history_windows}
         cached_history=sorted(unique.values(),key=lambda row:row["timestamp"])
     else:
+        # Startup preload stores one complete request window per symbol:
+        # 23 calendar-day setting for equities, 20 for market indices.
+        # Scanner cache-only reads must use that exact key; splitting it into
+        # 8-day windows would look for cache entries startup never created.
+        cache_days = 20 if require_cached and resolution == "5" and is_market_index else days
         remaining_wait=budget_wait_seconds
         if wait_deadline_monotonic is not None:
             remaining_wait=min(remaining_wait,max(0.0,wait_deadline_monotonic-time.monotonic()))
             if remaining_wait<=0:
                 raise MarketDataUnavailable("Scanner-wide history wait deadline exhausted.")
         cached_history = fetch_history(
-            symbol, resolution, days, end_date=history_end_date,
+            symbol, resolution, cache_days, end_date=history_end_date,
             use_cache=not force_history_refresh,
             budget_wait_seconds=remaining_wait,
             cache_ttl_seconds=45.0 if is_market_index and resolution in {"5", "15"} else None,

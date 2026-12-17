@@ -422,8 +422,6 @@ def scan_endpoint(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_lengt
 def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     from services.scanner_history_preload import snapshot as history_preload_snapshot
     preload_state = history_preload_snapshot()
-    preload_started = preload_state.get("status") != "NOT_STARTED"
-    preloaded_symbols = preload_state.get("symbols") or {}
     def progress(stage, detail):
         try:
             from services.research_scanner_worker import update_scan_progress
@@ -702,13 +700,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             progress("CANDIDATE_RANKING",
                 f"Reading {symbol} 5m history from the startup SQLite cache and current-session local WebSocket candles.")
             try:
-                preload_row = preloaded_symbols.get(symbol) or {}
-                if preload_started and preload_row.get("intraday_status") != "READY":
-                    detail = preload_row.get("intraday_error") or (
-                        "STARTUP_INTRADAY_HISTORY_NOT_READY: "
-                        + str(preload_row.get("intraday_status") or "WAITING")
-                    )
-                    raise MarketDataUnavailable(str(detail))
                 observed_at=datetime.now(timezone.utc)
                 rows=fetch_strategy_history(
                     symbol, "5", 23, now=observed_at,
