@@ -115,6 +115,16 @@
    <article class="scanner-stat scanner-stat-guard"><span>PAPER EXECUTION</span><b id="scanner-paper-execution">AUTOMATIC</b><small id="scanner-paper-execution-detail">No manual approval · risk gates enforced</small></article>
   </div></div>
   <div class="scanner-diagnostic" id="scanner-diagnostic" role="status">Waiting for scan.</div>
+   <article class="panel scanner-error-panel" id="scanner-error-panel" aria-live="polite" hidden>
+    <div class="panel-header"><div><div class="section-kicker">AUTOMATIC SCAN FAILURE</div><h3>Failure diagnostics</h3><p class="scanner-panel-copy">Captured from the scanner worker. This diagnostic panel does not change feed, candle or entry gates.</p></div><span class="mini-badge">ERROR DETAIL</span></div>
+    <div class="scanner-error-facts">
+     <div class="scanner-error-fact"><span>FAILING STAGE</span><b id="scanner-error-stage">—</b></div>
+     <div class="scanner-error-fact"><span>EXCEPTION TYPE</span><b id="scanner-error-type">—</b></div>
+     <div class="scanner-error-fact"><span>CAPTURED AT</span><b id="scanner-error-time">—</b></div>
+    </div>
+    <div class="scanner-error-fact"><span>ERROR MESSAGE</span><b id="scanner-error-message">—</b></div>
+    <details class="scanner-error-trace"><summary>Full traceback</summary><pre id="scanner-error-traceback">No traceback captured.</pre></details>
+   </article>
   <article class="panel scanner-master-diagnostics">
    <div class="panel-header"><div><div class="section-kicker">COMPLETE SCAN TRACE</div><h3>All-symbol decision ledger</h3><p class="scanner-panel-copy">One row per symbol. Follow the numbered flow from history and candle checks through setup, risk and paper execution. Open evidence only when you need the full audit detail.</p></div><span class="mini-badge" id="scanner-master-count">WAITING</span></div>
    <div class="table-scroll scanner-master-scroll"><table class="wide-table scanner-master-table"><thead><tr>
