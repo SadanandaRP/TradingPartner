@@ -260,3 +260,20 @@ def test_all_symbol_decision_ledger_shows_compact_complete_pipeline_and_expandab
     assert 'colspan="6"' in js
     assert "watchlist_volume_not_checked" in js
     assert "watchlist_volume_verification" in js
+
+
+def test_dashboard_refresh_isolates_panel_render_failures_and_missing_optional_elements():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "function safeRender(name,fn)" in js
+    assert "const premarketTable=$('premarket-table');if(premarketTable)" in js
+    assert "const scanTable=$('scan-table');if(scanTable)" in js
+    assert "safeRender('analytics'" in js
+    assert "safeRender('system health'" in js
+
+
+def test_dashboard_refresh_queues_visibility_refresh_and_fences_stale_position_responses():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "if(state.busy){refreshQueued=true;return;}" in js
+    assert "refreshQueued&&!document.hidden" in js
+    assert "generation!==positionRefreshGeneration" in js
+    assert "generation!==refreshGeneration" in js

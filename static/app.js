@@ -14,6 +14,9 @@ const pages={
  audit:['Audit journal','']
 };
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const asObject=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
+const setHtml=(id,value)=>{const el=$(id);if(el)el.innerHTML=value;};
+function safeRender(name,fn){try{fn();return true;}catch(error){console.error('Dashboard panel render failed ['+name+']:',error);const el=$('last-updated');if(el)el.textContent='PANEL ERROR · '+name.toUpperCase();return false;}}
 const num=v=>{if(v===null||v===undefined||v==='')return null;const n=Number(v);return Number.isFinite(n)?n:null};
 const money=v=>{const n=num(v);return n===null?'—':new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n)};
 const compact=v=>{const n=num(v);return n===null?'—':new Intl.NumberFormat('en-IN',{maximumFractionDigits:2}).format(n)};
@@ -83,7 +86,7 @@ function renderDashboard(d){
  const open=first(gold.positions,['open'],Array.isArray(d?.positions)?d.positions.filter(x=>x.status==='OPEN').length:null);
  const cap=first(gold.positions,['capacity'],null);
  const pnl=first(p,['realized_net_pnl','net_pnl','total_net_pnl','realized_pnl']);
- set('metric-balance',money(balance));set('metric-capital','Capital '+money(starting));set('metric-pnl',money(pnl));$('metric-pnl').className='metric-value '+cls(pnl);
+ set('metric-balance',money(balance));set('metric-capital','Capital '+money(starting));set('metric-pnl',money(pnl));{const el=$('metric-pnl');if(el)el.className='metric-value '+cls(pnl);}
  set('metric-pnl-note','Closed trades · excludes open P&L');set('metric-open',open===null?'—':String(open));set('metric-capacity',open===null?'—':open+' / '+(cap===null?'—':cap)+' slots');
  const winRate=first(p,['win_rate','win_rate_pct']);set('metric-winrate',pct(winRate));
  set('metric-trades',String(first(p,['closed_trades','total_trades','trade_count'],0))+' closed · sample size');
@@ -238,7 +241,7 @@ function renderQuotes(rows){
  const parsed=list.map(row);
  const overview=parsed.slice(0,7).map(x=>'<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td><span class="depth-pill '+depthTone(x.q)+'" title="'+esc(depthReason(x.q))+'">'+esc(x.quality)+'</span></td></tr>').join('');
  const overviewQuotes=$('overview-quotes');if(overviewQuotes)overviewQuotes.innerHTML=overview||'<tr><td colspan="4" class="empty-cell">No quote data returned. Connect FYERS or check the market feed.</td></tr>';
- $('market-table').innerHTML=parsed.map(x=>{const q=x.q,hasDepth=q.depth_valid===true,hasFreshDepth=hasDepth&&q.depth_fresh===true,useSocketL1=q.socket_live===true&&num(q.socket_bid)>0&&num(q.socket_ask)>0&&!hasFreshDepth,shownBid=useSocketL1?q.socket_bid:hasDepth?q.bid:null,shownAsk=useSocketL1?q.socket_ask:hasDepth?q.ask:null,shownSpread=useSocketL1?q.socket_spread_pct:hasDepth?q.spread_pct:null;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span><span class="table-sub">'+(q.socket_live?'LIVE SOCKET · '+esc(q.socket_age_seconds)+'s':q.socket_seen?'LAST SOCKET TICK · '+esc(q.socket_age_seconds)+'s':'WAITING FOR SOCKET TICK')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(shownBid))+'</td><td class="mono">'+esc(money(shownAsk))+'</td><td class="mono">'+esc(pct(shownSpread))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>';
+ setHtml('market-table',parsed.map(x=>{const q=x.q,hasDepth=q.depth_valid===true,hasFreshDepth=hasDepth&&q.depth_fresh===true,useSocketL1=q.socket_live===true&&num(q.socket_bid)>0&&num(q.socket_ask)>0&&!hasFreshDepth,shownBid=useSocketL1?q.socket_bid:hasDepth?q.bid:null,shownAsk=useSocketL1?q.socket_ask:hasDepth?q.ask:null,shownSpread=useSocketL1?q.socket_spread_pct:hasDepth?q.spread_pct:null;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span><span class="table-sub">'+(q.socket_live?'LIVE SOCKET · '+esc(q.socket_age_seconds)+'s':q.socket_seen?'LAST SOCKET TICK · '+esc(q.socket_age_seconds)+'s':'WAITING FOR SOCKET TICK')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(shownBid))+'</td><td class="mono">'+esc(money(shownAsk))+'</td><td class="mono">'+esc(pct(shownSpread))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>');
  set('market-count',parsed.length+' instruments');set('quote-source','Source: '+first(state.dashboard,['market_intelligence_source'],'FYERS read-only feed'));
  const quality=state.dashboard?.data_quality||{};
  const total=Number(quality.symbols_expected??list.length)||0;
@@ -318,7 +321,7 @@ function renderMonitor(m,gold){
  state.openPositionIds=currentIds;state.monitorSeen=true;
  const unreal=positions.reduce((s,p)=>s+(num(p.unrealized_net_pnl)||0),0);
  const costs=positions.reduce((s,p)=>s+(num(p.estimated_exit_costs)||0),0);
- renderOverviewPositionChart();set('position-count',positions.length+' OPEN');set('position-open-count',positions.length);set('position-unrealized',money(unreal));$('position-unrealized').className='metric-value '+cls(unreal);set('position-costs',money(costs));set('position-feed',m?.chart_feed?.connected?'CONNECTED':'WAITING');
+ renderOverviewPositionChart();set('position-count',positions.length+' OPEN');set('position-open-count',positions.length);set('position-unrealized',money(unreal));{const el=$('position-unrealized');if(el)el.className='metric-value '+cls(unreal);}set('position-costs',money(costs));set('position-feed',m?.chart_feed?.connected?'CONNECTED':'WAITING');
  $('position-cards').innerHTML=positions.map(p=>{
   const pnl=num(p.unrealized_net_pnl),chart=p.chart_status||'WAITING',pid=esc(p.position_id);
   return '<article class="position-card"><div class="position-card-head"><div><b>'+esc(p.symbol)+'</b><div class="table-sub">'+pid+'</div></div><span class="side-pill '+(p.side==='SHORT'?'short':'')+'">'+esc(p.side)+'</span></div><div class="position-numbers"><div><span>QUANTITY</span><b>'+esc(p.quantity)+'</b></div><div><span>ENTRY PRICE</span><b>'+esc(money(p.entry_price))+'</b></div><div><span>MARK PRICE</span><b>'+esc(money(p.current_price))+'</b></div></div><div class="position-numbers"><div><span>STOP LOSS</span><b>'+esc(money(p.stop_loss))+'</b></div><div><span>TARGET</span><b>'+esc(money(p.target_price))+'</b></div><div><span>NET P&amp;L</span><b class="'+cls(pnl)+'">'+esc(money(pnl))+'</b></div></div><section class="trade-chart-wrap" data-chart-id="'+pid+'"><div class="trade-chart-head"><div><b>PRICE ACTION</b><small>1 MIN · FYERS WEBSOCKET · '+esc(Array.isArray(p.chart_candles)?p.chart_candles.length:0)+' BARS</small></div><span class="trade-chart-status '+String(chart).toLowerCase()+'">'+esc(chart)+'</span></div><div class="trade-chart-plot">'+candleChartSvg(p.chart_candles,p)+'</div><div class="trade-chart-legend"><span><i class="entry"></i>Entry</span><span><i class="stop"></i>Stop loss</span><span><i class="target"></i>Target</span><span class="chart-note">Actual FYERS socket updates only</span></div></section><div class="position-card-foot"><small>'+esc(p.chart_source||'FYERS_WEBSOCKET')+' · '+esc(p.chart_interval||'1m')+'</small><button class="small-danger" data-close-position="'+pid+'">Close paper position</button></div></article>';
@@ -350,16 +353,17 @@ function renderPremarket(p){
  set('premarket-vix-state',first(vix,['status'],'—'));
  set('premarket-vix-close',compact(vix.last_close));
  set('premarket-vix-change','1D '+pct(vix.change_1d_pct));
- $('premarket-table').innerHTML=rows.map(x=>{
+ {const premarketTable=$('premarket-table');if(premarketTable)premarketTable.innerHTML=rows.map(x=>{
   const bias=String(x.bias||'UNKNOWN');
   const biasClass=bias==='BULLISH'?'good':bias==='BEARISH'?'bad':'warn';
   const change5=num(x.change_5d_pct),change20=num(x.change_20d_pct);
   return '<tr><td title="'+esc(x.rationale||'')+'"><span class="table-symbol">'+esc(x.symbol)+'</span></td><td><span class="depth-pill '+biasClass+'">'+esc(bias)+'</span></td><td class="mono">'+esc(money(x.previous_close))+'</td><td class="'+cls(change5)+'">'+(change5===null?'—':sign(change5)+change5.toFixed(2)+'%')+'</td><td class="'+cls(change20)+'">'+(change20===null?'—':sign(change20)+change20.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(x.atr14))+' <span class="table-sub">'+esc(pct(x.atr14_pct))+'</span></td><td class="mono">'+(num(x.volume_ratio)===null?'—':compact(x.volume_ratio)+'×')+'</td><td class="mono">'+esc(money(x.high_20d))+' / '+esc(money(x.low_20d))+'</td><td class="mono">'+esc(money(x.reference_upper))+' / '+esc(money(x.reference_lower))+'</td><td><span class="depth-pill warn" title="No verified indicative pre-open price is currently used for gap classification.">'+esc(String(x.gap_status||'PENDING').replaceAll('_',' '))+'</span></td></tr>';
- }).join('')||'<tr><td colspan="10" class="empty-cell">No pre-market analysis yet. The engine runs at 08:30 IST on NSE trading days or use Refresh analysis.</td></tr>';
+ }).join('')||'<tr><td colspan="10" class="empty-cell">No pre-market analysis yet. The engine runs at 08:30 IST on NSE trading days or use Refresh analysis.</td></tr>';}
+
 }
 function renderAnalytics(a){
  state.analytics=a||{};const o=a?.outcomes||{},wins=Number(o.wins)||0,losses=Number(o.losses)||0,be=Number(o.breakeven)||0,total=wins+losses+be;
- set('analytics-trades',first(a,['trade_count'],0));set('analytics-pnl',money(a.realized_net_pnl));$('analytics-pnl').className='metric-value '+cls(a.realized_net_pnl);
+ set('analytics-trades',first(a,['trade_count'],0));set('analytics-pnl',money(a.realized_net_pnl));{const el=$('analytics-pnl');if(el)el.className='metric-value '+cls(a.realized_net_pnl);}
  set('analytics-pf',a.profit_factor===null?'—':a.profit_factor==='INF'?'∞':compact(a.profit_factor));set('analytics-expectancy',a.expectancy_per_trade===null||a.expectancy_per_trade===undefined?'—':money(a.expectancy_per_trade));
  if(total){const w=wins/total*100,l=losses/total*100,b=be/total*100;$('outcome-visual').innerHTML='<div class="donut" style="background:conic-gradient(#53c99a 0 '+w+'%,#e47c86 '+w+'% '+(w+l)+'%,#657c94 '+(w+l)+'% 100%)"><div class="donut-center"><b>'+total+'</b><small>TRADES</small></div></div>';$('outcome-legend').innerHTML='<span class="legend-item"><i style="background:#53c99a"></i>Wins '+wins+'</span><span class="legend-item"><i style="background:#e47c86"></i>Losses '+losses+'</span><span class="legend-item"><i style="background:#657c94"></i>Breakeven '+be+'</span>'}else{$('outcome-visual').innerHTML='<div class="empty-state">No attributed outcomes yet.</div>';$('outcome-legend').innerHTML=''}
  $('module-table').innerHTML=(a?.modules||[]).map(m=>'<tr><td>'+esc(m.module)+'</td><td>'+esc(m.samples)+'</td><td>'+esc(pct(m.win_rate))+'</td><td>'+esc(compact(m.average_score))+'</td></tr>').join('')||'<tr><td colspan="4" class="empty-cell">No module attribution data.</td></tr>';
@@ -811,7 +815,7 @@ function renderScanResult(r){
  else set('scanner-candidates',signals.length);
  const watchCount=r?.watchlist_only_count??r?.last_watchlist_only_count??signals.filter(x=>x.status==='WATCHLIST_ONLY').length;
  set('scan-result-badge',String(first(r,['status'],'NO DATA'))+(watchCount?' · '+watchCount+' WATCHLIST ONLY':''));
- $('scan-table').innerHTML=signals.map(s=>{
+ {const scanTable=$('scan-table');if(scanTable)scanTable.innerHTML=signals.map(s=>{
   const blockers=Array.isArray(s.execution_blockers)&&s.execution_blockers.length?' · '+s.execution_blockers.join(', '):'';
   const validation=s.validation?.status?' · VALIDATION '+String(s.validation.status):'';
   const quoteBasis=s.research_spread_basis==='CONSERVATIVE_MAX_ALLOWED'
@@ -842,7 +846,8 @@ function renderScanResult(r){
   const rawReason=String(s.reason||s.message||'—');
   const primaryReason=explanation||rawReason.replaceAll('_',' ');
   return '<tr><td>'+esc(s.symbol)+'</td><td>'+esc(s.side||s.direction||'—')+'</td><td>'+esc(s.status||'—')+'</td><td>'+esc(compact(s.score))+'</td><td>'+esc(primaryReason+blockers+validation+quoteBasis+costText+setup)+'</td></tr>';
- }).join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No qualifying stock setups returned. Check market-data and candidate filters.')+'</td></tr>';
+ }).join('')||'<tr><td colspan="5" class="empty-cell">'+esc(r?.reason||'No qualifying stock setups returned. Check market-data and candidate filters.')+'</td></tr>';}
+
 }
 
 function applySocketPayload(payload){
@@ -1479,21 +1484,23 @@ if(historicalButton)historicalButton.addEventListener('click',async()=>{
  catch(error){toast('Unable to start historical validation: '+error.message);}
  finally{historicalButton.disabled=false;}
 });
-let positionRefreshBusy=false;
+let positionRefreshBusy=false,positionRefreshGeneration=0;
 async function refreshPositionSnapshot(){
  if(positionRefreshBusy||state.busy||document.hidden)return;
- positionRefreshBusy=true;
+ positionRefreshBusy=true;const generation=++positionRefreshGeneration;
  try{
   const [monitor,gold]=await Promise.all([api('/api/paper/monitor',{},10000),api('/api/dashboard/gold',{},10000).catch(()=>state.gold)]);
-  if(gold)state.gold=gold;
-  renderMonitor(monitor,state.gold);
-  renderOverviewCommandCenter();
+  if(generation!==positionRefreshGeneration||state.busy)return;
+  if(gold)state.gold=asObject(gold);
+  safeRender('positions',()=>renderMonitor(asObject(monitor),state.gold));
+  safeRender('overview status',renderOverviewCommandCenter);
  }catch(error){/* The primary refresh reports service-level failures. */}
  finally{positionRefreshBusy=false;}
 }
+let refreshQueued=false,refreshGeneration=0;
 async function refreshAll(){
- if(state.busy)return;
- state.busy=true;
+ if(state.busy){refreshQueued=true;return;}
+ state.busy=true;refreshQueued=false;const generation=++refreshGeneration;++positionRefreshGeneration;
  try{
   const tasks=await Promise.allSettled([
    api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
@@ -1501,18 +1508,19 @@ async function refreshAll(){
    api('/api/strategy/scan/research/status'),api('/api/data-feed/quality'),api('/api/analytics/excursions')
   ]);
   const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
+  if(generation!==refreshGeneration)return;
   const successCount=tasks.filter(t=>t.status==='fulfilled').length;
-  if(val(1))state.gold=val(1);
-  if(val(0))renderDashboard(val(0));else showError('Dashboard');
-  if(val(2))renderMonitor(val(2),state.gold);
-  if(val(3))renderAnalytics(val(3));
-  if(val(5))state.fyers=val(5);
-  if(val(7))state.dataFeedQuality=val(7);
-  if(val(4)||val(5)||val(6))renderSystem(val(4),val(5),val(6));
-  if(state.gold||val(0))renderAudit(state.gold,val(0));
-  if(val(6))renderScanner(val(6));
-  if(val(8))renderExcursionAnalytics(val(8));
-  renderOverviewCommandCenter();
+  if(val(1))state.gold=asObject(val(1));
+  if(val(0))safeRender('portfolio',()=>renderDashboard(asObject(val(0))));else showError('Dashboard');
+  if(val(2))safeRender('positions',()=>renderMonitor(asObject(val(2)),state.gold));
+  if(val(3))safeRender('analytics',()=>renderAnalytics(asObject(val(3))));
+  if(val(5))state.fyers=asObject(val(5));
+  if(val(7))state.dataFeedQuality=asObject(val(7));
+  if(val(4)||val(5)||val(6))safeRender('system health',()=>renderSystem(asObject(val(4)),asObject(val(5)),asObject(val(6))));
+  if(state.gold||val(0))safeRender('audit journal',()=>renderAudit(state.gold,asObject(val(0))));
+  if(val(6))safeRender('scanner',()=>renderScanner(asObject(val(6))));
+  if(val(8))safeRender('excursion analytics',()=>renderExcursionAnalytics(asObject(val(8))));
+  safeRender('overview status',renderOverviewCommandCenter);
   if(successCount){
    const updatedAt=new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
    set('last-updated',(successCount===tasks.length?'ALL SOURCES UPDATED ':'PARTIAL REFRESH · '+successCount+'/'+tasks.length+' SOURCES UPDATED · ')+updatedAt);
@@ -1521,7 +1529,7 @@ async function refreshAll(){
  }catch(error){
   console.error('Dashboard refresh failed:',error);set('last-updated','REFRESH FAILED · CHECK CONSOLE');
   toast('Dashboard refresh failed: '+(error?.message||'Unknown error'));
- }finally{state.busy=false;}
+ }finally{state.busy=false;if(refreshQueued&&!document.hidden)setTimeout(()=>refreshAll(),0);}
 }
 
 const freshCheckButton=$('datafeed-start-check');
