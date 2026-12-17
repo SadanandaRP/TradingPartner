@@ -2283,6 +2283,7 @@ def test_derived_candle_diagnostic_reports_exact_missing_minute_intervals(monkey
                 "timestamp": base + offset * 60,
                 "open": 100, "high": 101, "low": 99, "close": 100,
                 "volume": 10, "ticks": 1, "complete": True,
+                "minute_coverage_valid": True,
                 "volume_baseline_valid": True,
                 "volume_integrity_invalidated": False,
                 "source": "FYERS_SOCKET_1M",
@@ -2348,6 +2349,7 @@ def test_open_5m_bucket_separates_missing_completed_minutes_from_forming_minute(
                 "timestamp": base + offset * 60,
                 "open": 100, "high": 101, "low": 99, "close": 100,
                 "volume": 10, "ticks": 1, "complete": True,
+                "minute_coverage_valid": True,
                 "source": "FYERS_SOCKET_1M",
             }
             for offset in (2, 3, 4)
@@ -2376,6 +2378,7 @@ def test_open_5m_bucket_does_not_mark_current_minute_missing(monkeypatch):
                 "timestamp": base + offset * 60,
                 "open": 100, "high": 101, "low": 99, "close": 100,
                 "volume": 10, "ticks": 1, "complete": True,
+                "minute_coverage_valid": True,
                 "source": "FYERS_SOCKET_1M",
             }
             for offset in range(4)
@@ -2400,6 +2403,7 @@ def test_derived_candle_diagnostic_marks_built_completed_5m_as_ready(monkeypatch
                 "open": 100 + offset, "high": 101 + offset,
                 "low": 99 + offset, "close": 100 + offset,
                 "volume": 10, "ticks": 1, "complete": True,
+                "minute_coverage_valid": True,
                 "volume_baseline_valid": True,
                 "volume_integrity_invalidated": False,
                 "source": "FYERS_SOCKET_1M",
@@ -2426,6 +2430,8 @@ def test_missing_1m_constituent_keeps_5m_and_15m_aggregates_incomplete(monkeypat
                 "timestamp": base + offset * 60,
                 "open": 100, "high": 101, "low": 99, "close": 100,
                 "volume": 10, "ticks": 1, "complete": True,
+                "minute_coverage_valid": True,
+                "source": "FYERS_SOCKET_1M",
                 "volume_baseline_valid": True,
                 "volume_integrity_invalidated": False,
                 "timestamp_source": "EXCHANGE_LAST_TRADE_TIME",
@@ -2440,11 +2446,41 @@ def test_missing_1m_constituent_keeps_5m_and_15m_aggregates_incomplete(monkeypat
     assert first_five["constituent_count"] == 4
     assert first_five["expected_constituent_count"] == 5
     assert first_five["complete"] is False
-    assert fifteen[0]["constituent_count"] == 14
+    assert fifteen[0]["constituent_count"] == 3
+    assert fifteen[0]["expected_constituent_count"] == 3
     assert fifteen[0]["complete"] is False
     completed_five = stream.candle_snapshot(symbol, 5, completed_only=True)
     assert [row["timestamp"] for row in completed_five] == [base + 300, base + 600]
     assert stream.candle_snapshot(symbol, 15, completed_only=True) == []
+
+
+
+def test_5m_aggregation_fails_closed_when_minute_coverage_is_unknown():
+    symbol = "NSE:RELIANCE-EQ"
+    bucket = int(datetime(2026, 12, 8, 9, 15, tzinfo=IST).timestamp())
+    rows = [
+        {
+            "timestamp": bucket + offset * 60,
+            "open": 100, "high": 101, "low": 99, "close": 100,
+            "volume": 10, "ticks": 1, "complete": True,
+            "source": "FYERS_SOCKET_1M",
+            **({"minute_coverage_valid": True} if offset != 0 else {}),
+        }
+        for offset in range(5)
+    ]
+    result = stream._aggregate_minute_rows(symbol, 5, rows, bucket + 301)
+    assert result[bucket]["complete"] is False
+    assert result[bucket]["minute_coverage_valid"] is False
+
+    with stream._LOCK:
+        stream._candles[(symbol, 1)] = {
+            row["timestamp"]: dict(row) for row in rows
+        }
+        stream._candles[(symbol, 5)] = {}
+    diagnostic = stream._derived_candle_diagnostic(symbol, 5, now_epoch=bucket + 301)
+    assert diagnostic["status"] == "BLOCKED"
+    assert diagnostic["reason"] == "UNCONFIRMED_1M_INTERVALS"
+    assert diagnostic["consecutive_completed_source_count"] == 0
 
 
 def test_depth_updates_do_not_overwrite_trade_candle_trace(monkeypatch):
@@ -3138,6 +3174,7 @@ def test_derived_candle_diagnostic_keeps_latest_closed_bucket_visible_while_new_
                 "open": 100 + offset, "high": 101 + offset,
                 "low": 99 + offset, "close": 100 + offset,
                 "volume": 10, "ticks": 1, "complete": True,
+                "minute_coverage_valid": True,
                 "volume_baseline_valid": True,
                 "volume_integrity_invalidated": False,
                 "source": "FYERS_SOCKET_1M",
