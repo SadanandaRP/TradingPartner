@@ -1217,3 +1217,7 @@ td{color:#b8c4ce}
 .ledger-evidence[open]>summary{margin-bottom:5px;color:#b5c8da}
 .ledger-evidence pre{max-height:300px;overflow:auto;padding:7px;background:rgba(0,0,0,.16);border-radius:4px;font:9px/1.4 'DM Mono',monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:760px){.scanner-master-table{min-width:1500px}.scanner-master-table td:first-child{min-width:180px}}
+
+/* Rolling monitor: compact one-line preload diagnostics for dense symbol rows. */
+.candles-indicator-table .rolling-preload-diagnostic{max-width:390px;min-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;line-height:1.25;color:#9eafbf}
+.candles-indicator-table tbody tr{height:31px}

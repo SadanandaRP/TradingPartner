@@ -1208,7 +1208,14 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   return Number.isNaN(date.getTime())?'—':date.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
  };
  const indicatorBody=$('rolling-indicator-table');
- if(indicatorBody)indicatorBody.innerHTML=rollingUniverse.map(symbol=>{
+ const scannerHistoryRank={READY:0,RUNNING:1,WAITING:2,NOT_STARTED:3,FAILED:4,ERROR:5};
+ const orderedRollingUniverse=[...rollingUniverse].sort((left,right)=>{
+  const leftStatus=String(preloadSymbols[left]?.intraday_status||'WAITING').toUpperCase();
+  const rightStatus=String(preloadSymbols[right]?.intraday_status||'WAITING').toUpperCase();
+  const rank=(value)=>scannerHistoryRank[value]??99;
+  return rank(leftStatus)-rank(rightStatus)||left.localeCompare(right);
+ });
+ if(indicatorBody)indicatorBody.innerHTML=orderedRollingUniverse.map(symbol=>{
   const item=rollingSymbols[symbol]||{};
   const preload=preloadSymbols[symbol]||{};
   const status=String(item.status||(rolling.worker_alive?'WARMING':'WAITING')).toUpperCase();
@@ -1258,19 +1265,19 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    '<td title="'+escHtml(item.latest_5m_timestamp?new Date(Number(item.latest_5m_timestamp)*1000).toLocaleString('en-IN'):'No completed 5m candle')+'">'+indicatorTime(item.latest_5m_timestamp)+'</td>'+
    '<td title="'+escHtml(item.latest_15m_timestamp?new Date(Number(item.latest_15m_timestamp)*1000).toLocaleString('en-IN'):'No completed 15m candle')+'">'+indicatorTime(item.latest_15m_timestamp)+'</td>'+
    '<td>'+indicatorUpdated(item.updated_at)+'</td>'+
-   '<td style="white-space:normal;min-width:340px;max-width:520px;font-size:11px;line-height:1.45">'+[
-    'Request: '+requestStatus+' · started '+requestStarted,
-    'FYERS response: status '+providerStatus+' · code '+providerCode+' · stage '+requestFailureStage+' · error type '+requestErrorType,
-    'FYERS message: '+(providerMessage!=='—'?providerMessage:(requestError||'—')),
-    'FYERS: '+(preload.intraday_request_source||'—')+' · provider rows '+providerRows+' · unique '+uniqueRows+' · duplicates '+(preload.intraday_duplicate_rows_collapsed??'—'),
-    'SQLite: persist '+persistStatus+' · readback '+readStatus+' · rows '+persistedRows+(readError?' — '+readError:''),
-    'Seed: valid 5m '+validFive+' · derived 15m '+derivedFifteen,
-    'Timing: fetch '+fetchSeconds+'s · readback '+readSeconds+'s',
-    'Indicator: '+status+(readinessReason?' — '+readinessReason:''),
-    'Rolling seed: '+seedStatus+(seedError?' — '+seedError:''),
-    'Scanner: '+scannerStatus+(scannerError?' — '+scannerError:''),
-    dailyError?'Daily: '+dailyError:''
-   ].filter(Boolean).map(line=>'<div>'+escHtml(line)+'</div>').join('')+'</td></tr>';
+   '<td class="rolling-preload-diagnostic" title="'+escHtml([
+    'Request '+requestStatus+' @ '+requestStarted,
+    'FYERS '+providerStatus+' / code '+providerCode+' / '+requestFailureStage+' / '+requestErrorType,
+    'Message '+(providerMessage!=='—'?providerMessage:(requestError||'—')),
+    'Provider '+(preload.intraday_request_source||'—')+' rows '+providerRows+' / unique '+uniqueRows+' / duplicates '+(preload.intraday_duplicate_rows_collapsed??'—'),
+    'SQLite '+persistStatus+' / readback '+readStatus+' / rows '+persistedRows+(readError?' / '+readError:''),
+    'Seed valid 5m '+validFive+' / derived 15m '+derivedFifteen,
+    'Timing fetch '+fetchSeconds+'s / readback '+readSeconds+'s',
+    'Indicator '+status+(readinessReason?' / '+readinessReason:''),
+    'Rolling seed '+seedStatus+(seedError?' / '+seedError:''),
+    'Scanner '+scannerStatus+(scannerError?' / '+scannerError:''),
+    dailyError?'Daily '+dailyError:''
+   ].filter(Boolean).join(' · '))+'">'+escHtml('REQ '+requestStatus+' · FYERS '+providerStatus+'/'+providerCode+' · '+requestFailureStage+' · '+(providerMessage!=='—'?providerMessage:(requestError||'—'))+' · SQL '+persistStatus+'/'+readStatus+' ('+persistedRows+') · SEED '+seedStatus+' · '+validFive+'×5m/'+derivedFifteen+'×15m · '+fetchSeconds+'s/'+readSeconds+'s')+'</td></tr>';
  }).join('')||'<tr><td colspan="14" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
  const healthBody=$('datafeed-symbol-health');
  const summaryBody=$('datafeed-socket-summary');
