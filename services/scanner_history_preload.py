@@ -118,26 +118,24 @@ def _intraday_history_validation(symbol, rows, local_date):
 
 
 def _fetch_full_intraday(symbol: str, days: int, end_date):
-    """Fetch a complete fresh history window in bounded, non-overlapping chunks."""
+    """Fetch the fresh 5m history window in one FYERS request.
+
+    FYERS supports up to 100 calendar days per intraday-history request.
+    The configured 23-day preload spans 46 calendar days, so splitting it
+    into multiple 8-day requests only multiplies REST usage without adding
+    coverage. Keep the requested window intact and persist it once.
+    """
     from services.fyers_history import fetch_history, persist_history_cache
 
-    remaining_calendar_days = days * 2
-    window_end = end_date
-    all_rows = []
-    while remaining_calendar_days > 0:
-        if _stop.is_set():
-            raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
-        window_days = min(8, (remaining_calendar_days + 1) // 2)
-        rows = fetch_history(
-            symbol, "5", window_days, end_date=window_end,
-            use_cache=False, budget_wait_seconds=65.0,
-        )
-        persist_history_cache(symbol, "5", window_days, window_end, rows)
-        all_rows.extend(rows)
-        window_start = window_end - timedelta(days=window_days * 2)
-        window_end = window_start - timedelta(days=1)
-        remaining_calendar_days -= window_days * 2
-    return all_rows
+    if _stop.is_set():
+        raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
+
+    rows = fetch_history(
+        symbol, "5", days, end_date=end_date,
+        use_cache=False, budget_wait_seconds=65.0,
+    )
+    persist_history_cache(symbol, "5", days, end_date, rows)
+    return rows
 
 
 def _preload_intraday(symbol: str, days: int, end_date):
