@@ -1228,6 +1228,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const persistStatus=preload.intraday_persistence_status||'UNKNOWN';
   const readStatus=preload.intraday_readback_status||'UNKNOWN';
   const readError=preload.intraday_readback_error||'';
+  const dailyError=preload.daily_error||'';
   const fetchSeconds=preload.intraday_fetch_duration_seconds??'—';
   const readSeconds=preload.intraday_readback_duration_seconds??'—';
   const detail=[status,readinessReason,seedStatus,'5m '+fiveCount,'15m '+fifteenCount,
@@ -1235,7 +1236,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     'SQLite persist '+persistStatus,'SQLite readback '+readStatus+' rows '+persistedRows,
     'valid 5m '+validFive,'derived 15m '+derivedFifteen,
     'fetch '+fetchSeconds+'s','readback '+readSeconds+'s',
-    requestError,readError,seedError,scannerError].filter(Boolean).join(' · ');
+    requestError,readError,dailyError,seedError,scannerError].filter(Boolean).join(' · ');
   const current=status==='READY';
   return '<tr><td><b>'+escHtml(symbol.replace(/^NSE:/,''))+'</b></td>'+
    '<td><span class="rolling-indicator-state '+stateClass+'" title="'+escHtml(detail||'No diagnostic detail reported')+'">'+escHtml(status)+'</span></td>'+
