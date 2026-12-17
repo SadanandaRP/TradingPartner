@@ -1261,7 +1261,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     'Scanner: '+scannerStatus+(scannerError?' — '+scannerError:''),
     dailyError?'Daily: '+dailyError:''
    ].filter(Boolean).map(line=>'<div>'+escHtml(line)+'</div>').join('')+'</td></tr>';
- }).join('')||'<tr><td colspan="13" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
+ }).join('')||'<tr><td colspan="14" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
  const healthBody=$('datafeed-symbol-health');
  const summaryBody=$('datafeed-socket-summary');
  const socketStats=socketRows.reduce((acc,item)=>{
