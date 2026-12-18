@@ -21,6 +21,13 @@ def isolated_db(tmp_path, monkeypatch):
         SimpleNamespace(database_path=str(tmp_path / "paper-readiness.db")),
     )
     initialize_database()
+    import services.risk as risk
+    monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
+        "weekly_available": True, "weekly_halted": False,
+        "journal_available": True, "realized_net_pnl": 0,
+        "unrealized_net_pnl": 0, "losing_trades": 0,
+        "consecutive_losses": 0, "weekly_loss_pct": 0,
+    })
 
 
 def _fresh_quote_values(now_epoch):
