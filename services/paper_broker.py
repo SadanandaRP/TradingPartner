@@ -76,7 +76,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             timestamp=quote_snapshot.get("timestamp"),
             received_at=quote_snapshot.get("response_received_at") or quote_snapshot.get("snapshot_received_at"),max_age_seconds=15)
         if not check["entry_eligible"]:
-            raise ValueError("FINAL_FYERS_QUOTE_VALIDATION_FAILED:"+",".join(check["entry_rejection_reasons"]))
+            raise ValueError("FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID:"+",".join(check["entry_rejection_reasons"]))
         if Decimal(str(quote_snapshot.get("bid")))!=bid_d or Decimal(str(quote_snapshot.get("ask")))!=ask_d:
             raise ValueError("FINAL_FYERS_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
         from services.market_session import market_session_status
