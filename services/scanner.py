@@ -175,15 +175,12 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
 
 def screen_equity(row: dict, *, india_vix: str, slot_margin_cap: str,
                   opening_gap_pct: str, max_sector_count: int = 5) -> tuple[bool, list[str]]:
-    """Legacy compatibility screen; no share-price, turnover, ADR or MIS filter."""
+    """Legacy compatibility screen; only the configured cash-slot margin cap is a hard filter."""
     reasons = []
     margin = parse_canonical_decimal(row["live_margin_per_share"])
-    adr = parse_canonical_decimal(row["adr14_pct"])
-    spread = parse_canonical_decimal(row["max_spread_pct"])
-    gap = abs(parse_canonical_decimal(opening_gap_pct))
+    # Legacy helper mirrors the active scanner: spread and opening gap are
+    # diagnostics/cost inputs, not independent candidate rejection rules.
     if margin > parse_canonical_decimal(slot_margin_cap): reasons.append("SLOT_MARGIN_CAP")
-    if spread > Decimal("0.08"): reasons.append("SPREAD_TOO_WIDE")
-    if gap > max(Decimal("3.5"), Decimal("2.0")*adr): reasons.append("OPENING_GAP_EXCLUSION")
     return not reasons, reasons
 
 def composite_score(*, liquidity_score: str, adr_score: str) -> Decimal:
