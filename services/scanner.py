@@ -175,22 +175,14 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
 
 def screen_equity(row: dict, *, india_vix: str, slot_margin_cap: str,
                   opening_gap_pct: str, max_sector_count: int = 5) -> tuple[bool, list[str]]:
+    """Legacy compatibility screen; no share-price, turnover, ADR or MIS filter."""
     reasons = []
-    price = parse_canonical_decimal(row["price"])
     margin = parse_canonical_decimal(row["live_margin_per_share"])
-    turnover = parse_canonical_decimal(row["avg_turnover_20d"])
     adr = parse_canonical_decimal(row["adr14_pct"])
     spread = parse_canonical_decimal(row["max_spread_pct"])
-    leverage = parse_canonical_decimal(row["mis_leverage"])
-    vix = parse_canonical_decimal(india_vix)
     gap = abs(parse_canonical_decimal(opening_gap_pct))
-    adr_floor = Decimal("1.2") if vix < Decimal("11.5") else Decimal("1.5")
-    if not Decimal("150") <= price <= Decimal("3500"): reasons.append("PRICE_RANGE")
     if margin > parse_canonical_decimal(slot_margin_cap): reasons.append("SLOT_MARGIN_CAP")
-    if turnover < Decimal("50000000"): reasons.append("TURNOVER_BELOW_5CR")
-    if adr < adr_floor: reasons.append("ADR_BELOW_THRESHOLD")
     if spread > Decimal("0.08"): reasons.append("SPREAD_TOO_WIDE")
-    if leverage < Decimal("4.0"): reasons.append("MIS_LEVERAGE")
     if gap > max(Decimal("3.5"), Decimal("2.0")*adr): reasons.append("OPENING_GAP_EXCLUSION")
     return not reasons, reasons
 
@@ -207,10 +199,11 @@ def rank_candidates(rows: list[dict], *, sector_cap: int | None = None, limit: i
     # historical hard-coded stock count. Import lazily to avoid module cycles.
     from services.market_data import WATCHLIST
     universe_size = len(WATCHLIST)
-    sector_cap = min(5, universe_size) if sector_cap is None else sector_cap
     limit = universe_size if limit is None else limit
-    if not 1 <= sector_cap <= universe_size or not 1 <= limit <= universe_size:
-        raise ValueError(f"sector_cap and limit must be 1..{universe_size}")
+    if sector_cap is not None and not 1 <= sector_cap <= universe_size:
+        raise ValueError(f"sector_cap must be 1..{universe_size}")
+    if not 1 <= limit <= universe_size:
+        raise ValueError(f"limit must be 1..{universe_size}")
     ranked=[]
     for row in rows:
         score=composite_score(liquidity_score=row["liquidity_score"],adr_score=row["adr_score"])
@@ -219,8 +212,9 @@ def rank_candidates(rows: list[dict], *, sector_cap: int | None = None, limit: i
                               Decimal(x["spread_pct"]),str(x["symbol"])))
     selected=[];counts={}
     for row in ranked:
-        sector=str(row["sector"])
-        if counts.get(sector,0)>=sector_cap:continue
+        sector=str(row.get("sector") or "UNCLASSIFIED")
+        if sector_cap is not None and counts.get(sector,0)>=sector_cap:
+            continue
         selected.append(row);counts[sector]=counts.get(sector,0)+1
         if len(selected)>=limit:break
     return selected
