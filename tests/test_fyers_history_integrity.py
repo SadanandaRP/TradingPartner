@@ -122,6 +122,8 @@ def test_intraday_history_cache_is_reused_for_the_session(monkeypatch):
             return {"s": "ok", "candles": [[TS, "100", "102", "99", "101", "1000"]]}
 
     client = CountingFyers()
+    monkeypatch.setattr(history, "_read_daily_disk_cache", lambda *args, **kwargs: None)
+    monkeypatch.setattr(history, "_read_database_history_cache", lambda *args, **kwargs: None)
     clock = {"now": 100.0}
     fake_client = client
     monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload, **kwargs: getattr(fake_client, method)(payload))
@@ -314,9 +316,12 @@ def test_strategy_history_uses_quota_aware_wait(monkeypatch):
     expected_call = {"use_cache": True, "budget_wait_seconds": 1.5,
                      "cache_ttl_seconds": 45.0, "end_date": now.date(),
                      "require_cached": False}
-    # Index history uses the single startup-preloaded window; current-session
-    # freshness is checked separately against the WebSocket candle cache.
-    assert calls == [expected_call]
+    # One startup-preloaded historical window plus one bounded fresh index-tail
+    # request when the provider's current-session prefix is incomplete.
+    assert calls[0] == expected_call
+    assert len(calls) == 2
+    assert calls[1]["end_date"] == now.date()
+    assert calls[1]["cache_ttl_seconds"] == 45.0
 
 
 def test_index_intraday_history_cache_expires_quickly_but_equity_cache_is_session_long(monkeypatch):
