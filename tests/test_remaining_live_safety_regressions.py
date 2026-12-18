@@ -326,6 +326,16 @@ def test_paper_broker_enforces_two_open_position_limit(tmp_path, monkeypatch):
         SimpleNamespace(database_path=str(tmp_path / "slot-limit.db")),
     )
     initialize_database()
+    week = datetime.now(IST).date().isocalendar()
+    weekly_state = {
+        "week_key": f"{week.year}-W{week.week:02d}",
+        "starting_equity": "100000", "loss_pct": "0", "halted": False,
+    }
+    with database.connect() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
+            ("paper_weekly_risk_state", json.dumps(weekly_state)),
+        )
     import services.risk as risk
     monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
         "weekly_available": True, "weekly_halted": False,
