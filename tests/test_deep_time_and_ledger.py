@@ -428,6 +428,17 @@ def test_protective_auto_stop_can_close_with_clock_health_unverified_but_verifie
         type("S", (), {"database_path": str(tmp_path / "exit-stop-clock-fault.db")})(),
     )
     initialize_database()
+    import json
+    week = datetime.now(IST).date().isocalendar()
+    weekly_state = {
+        "week_key": f"{week.year}-W{week.week:02d}",
+        "starting_equity": "100000", "loss_pct": "0", "halted": False,
+    }
+    with connect() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
+            ("paper_weekly_risk_state", json.dumps(weekly_state)),
+        )
     monkeypatch.setattr(market_session, "market_session_status", lambda *args, **kwargs: {
         "calendar_verified": True, "is_trading_day": True,
         "market_open": True, "clock_verified": False,
