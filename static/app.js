@@ -751,7 +751,9 @@ function renderScannerDeepDiagnostics(s){
    ["Deterministic replay",outcomeValidation.decision_replay],["Validation summary",outcomeValidation.reason]
   ]));
   for(const f of failures){
-   const detail=Array.isArray(f.details)?f.details.map(x=>facts(Object.entries(x||{}).filter(([k,v])=>!["candles","rows","raw"].includes(k)).map(([k,v])=>[human(k),v]))).join(""):facts([["Details",f.details]]);
+   const detail=Array.isArray(f.details)?f.details.map(x=>typeof x==="object"&&x!==null?
+    facts(Object.entries(x).filter(([k,v])=>!["candles","rows","raw"].includes(k)).map(([k,v])=>[human(k),v])):
+    fact("Finding",x)).join(""):facts([["Details",f.details]]);
    parts.push('<div class="ledger-validation-row"><b>'+esc(human(f.stage||"Validation"))+'</b>'+detail+'</div>');
   }
   return parts.filter(Boolean).join("");
