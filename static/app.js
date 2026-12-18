@@ -706,16 +706,31 @@ function renderScannerDeepDiagnostics(s){
    ["Minimum runway",thresholds.minimum_runway_r]
   ];
   const windowRows=(setup.window_records||[]).map((w,i)=>{
+   const pull=w.pullback_candles||[],trigger=w.trigger_candle||{};
+   const pullHigh=pull.map(x=>Number(x.high)).filter(Number.isFinite),pullLow=pull.map(x=>Number(x.low)).filter(Number.isFinite);
+   const structure=facts([
+    ["Impulse open / close",w.impulse_open+" / "+w.impulse_close],["Impulse high / low",w.impulse_high+" / "+w.impulse_low],
+    ["Pullback high / low",pullHigh.length?Math.max(...pullHigh):null,pullLow.length?Math.min(...pullLow):null],
+    ["Trigger OHLC",["open","high","low","close"].map(k=>trigger[k]??"—").join(" / ")],
+    ["Trigger volume",trigger.volume],["Trigger timestamp",w.trigger_candle_timestamp]
+   ]);
    const attempts=(w.attempts||[]).map(at=>{
     const checks=at.trigger_evaluation?.failed_checks||[];
-    const outcomeText=at.rejection_reason||checks.join(", ")||(at.decision==="SIGNAL"?"Passed":"No valid trigger");
-    return human(at.side)+": "+(at.retracement!=null?"retracement "+at.retracement:"no retracement")+
-     (at.pullback_in_25_60_band===false?" · outside allowed pullback range":"")+
-     (at.trigger_evaluation?" · trigger "+(at.trigger_evaluation.passed?"passed":"failed"):"")+
-     (at.score!==undefined?" · score "+at.score+" / "+(at.minimum_score??"minimum not recorded"):"")+
-     " · "+human(outcomeText);
-   }).join(" | ");
-   return '<div class="ledger-window-row"><b>Window '+(i+1)+': '+w.impulse_bars+' impulse + '+w.pullback_bars+' pullback candles</b><span>'+esc(human(w.impulse_direction))+' · trigger '+esc(scalar(w.trigger_candle_timestamp))+'</span><p>'+esc(attempts||"No directional side qualified for evaluation.")+'</p></div>';
+    const attemptFacts=facts([
+     ["Side",at.side],["Retracement",at.retracement],["Pullback within 25–60%",at.pullback_in_25_60_band],
+     ["Trigger direction matches",at.trigger_candle_direction_match],["Trigger checks",at.trigger_evaluation?.checks],
+     ["Trigger measurements",at.trigger_evaluation?{
+      body_fraction:at.trigger_evaluation.body_fraction,close_location_fraction:at.trigger_evaluation.close_location_fraction,
+      vwap:at.trigger_evaluation.vwap,atr14:at.trigger_evaluation.atr14,
+      vwap_distance:at.trigger_evaluation.vwap_distance,vwap_distance_limit:at.trigger_evaluation.vwap_distance_limit
+     }:null],
+     ["Failed trigger checks",checks],["Score",at.score],["Minimum score",at.minimum_score],
+     ["Score components",at.module_scores],["Rejected at",at.rejection_stage],["Rejection reason",at.rejection_reason],
+     ["Risk inputs",at.risk_inputs],["Risk result",at.risk_result],["Decision",at.decision]
+    ]);
+    return '<details class="ledger-attempt-details"><summary>'+esc(human(at.side||"Setup attempt"))+' attempt · '+esc(at.rejection_reason?human(at.rejection_reason):at.decision==="SIGNAL"?"Passed":"Inspect checks")+'</summary>'+attemptFacts+'</details>';
+   }).join("");
+   return '<div class="ledger-window-row"><b>Window '+(i+1)+': '+w.impulse_bars+' impulse + '+w.pullback_bars+' pullback candles</b><span>'+esc(human(w.impulse_direction))+'</span>'+structure+attempts+'</div>';
   }).join("");
   let html="";
   html+=section("Setup inputs",facts(inputFacts));
