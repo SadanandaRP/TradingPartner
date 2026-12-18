@@ -2834,6 +2834,9 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
             latest_bucket_matches
             and latest_5m.get("volume_baseline_valid") is True
             and latest_5m.get("volume_integrity_invalidated") is not True
+            and latest_volume_evidence.get("baseline_valid") is True
+            and latest_volume_evidence.get("integrity_invalidated") is not True
+            and latest_volume_evidence.get("reason") in (None, "VALIDATED_EXACT_5M_OPENING_DELTA")
         )
         with _LOCK:
             session_counter_integrity = dict(
