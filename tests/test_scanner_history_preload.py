@@ -4,7 +4,7 @@ import pytest
 from services import scanner_history_preload as preload
 
 
-def test_full_intraday_preload_uses_three_non_overlapping_five_minute_windows(monkeypatch):
+def test_full_intraday_preload_uses_one_fresh_five_minute_window(monkeypatch):
     calls = []
     persisted = []
 
@@ -22,15 +22,14 @@ def test_full_intraday_preload_uses_three_non_overlapping_five_minute_windows(mo
     end = date(2026, 12, 15)
     preload._fetch_full_intraday("NSE:RELIANCE-EQ", 23, end)
 
-    assert [item[2] for item in calls] == [8, 8, 7]
-    assert all(item[4] is False for item in calls)
+    assert len(calls) == 1
+    assert calls[0][1:3] == ("5", 23)
     assert calls[0][3] == end
-    assert calls[1][3] < calls[0][3]
-    assert calls[2][3] < calls[1][3]
-    assert [item[2] for item in persisted] == [8, 8, 7]
+    assert calls[0][4] is False
+    assert [item[2] for item in persisted] == [23]
 
 
-def test_index_intraday_preload_also_uses_full_fresh_window(monkeypatch):
+def test_index_intraday_preload_also_uses_one_full_fresh_window(monkeypatch):
     calls = []
     monkeypatch.setattr(
         "services.fyers_history.fetch_history",
@@ -41,8 +40,9 @@ def test_index_intraday_preload_also_uses_full_fresh_window(monkeypatch):
 
     preload._fetch_full_intraday("NSE:NIFTY50-INDEX", 23, date(2026, 12, 15))
 
-    assert [item[2] for item in calls] == [8, 8, 7]
-    assert all(item[3] is False for item in calls)
+    assert len(calls) == 1
+    assert calls[0][1:3] == ("5", 23)
+    assert calls[0][3] is False
 
 
 def test_intraday_preload_does_not_reuse_existing_database_history(monkeypatch):
