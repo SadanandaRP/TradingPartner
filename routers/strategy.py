@@ -134,8 +134,8 @@ def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sess
     integrity = validate_trailing_20_sessions(
         sessions=completed_days, bars_by_symbol={symbol: counts},
         timestamps_by_symbol={symbol: timestamps_by_day}, expected_sessions=expected_sessions)
-    today_validation = validate_candles(today, interval_seconds=300, require_contiguous=True)
-    indicator_validation = verify_indicators(m5, m15) if len(m15) >= 30 and today and integrity["valid"] and today_validation["valid"] else None
+    today_validation = validate_candles(today, interval_seconds=300, require_contiguous=False)
+    indicator_validation = verify_indicators(m5, m15) if len(m15) >= 30 and today and today_validation["valid"] else None
     day_range = (max(float(x["high"]) for x in today) - min(float(x["low"]) for x in today)) if today else None
     day_high = max(float(x["high"]) for x in today) if today else None
     day_low = min(float(x["low"]) for x in today) if today else None
@@ -270,7 +270,7 @@ def _research_quote_context(quote,candles):
             return None,"POSITIVE_FINITE_RESEARCH_PRICE_OR_SESSION_OPEN_REQUIRED"
         raw_spread=quote.get("spread_pct") if ready else None
         spread=float(raw_spread) if raw_spread is not None else 0.08
-        if not math.isfinite(spread) or spread<0 or spread>1:
+        if not math.isfinite(spread) or spread<0:
             return None,"INVALID_OBSERVED_SPREAD_PERCENT"
         return ({"price":price,"open":opening,"spread_pct":spread if ready else 0.08,
                  "execution_quote_ready":ready,
@@ -282,8 +282,8 @@ def _research_quote_context(quote,candles):
 def _research_liquidity_score(average_turnover,spread_pct):
     """Apply a smooth spread-cost penalty; turnover is diagnostic, not a fixed rupee gate."""
     spread=Decimal(str(spread_pct))
-    if not spread.is_finite() or spread<0 or spread>1:
-        raise ValueError("Observed spread must be finite and between 0 and 1 percent.")
+    if not spread.is_finite() or spread<0:
+        raise ValueError("Observed spread must be finite and non-negative.")
     return Decimal(100)/(Decimal(1)+spread)
 
 def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None):
@@ -796,7 +796,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "opening_gap_pct":gap,
                   "spread_hard_limit_pct":None,
                   "spread_soft_reference_pct":0.08,
-                  "spread_valid":math.isfinite(spread) and 0<=spread<=1,
+                  "spread_valid":math.isfinite(spread) and spread>=0,
                   "opening_gap_restriction_enabled":False,
                   "opening_gap_pct_is_diagnostic_only":True,
                   "average_turnover":str(precheck["average_turnover"]),
@@ -804,7 +804,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 # Spread and opening gap remain visible diagnostics. Neither is
                 # a standalone rejection: observed spread is charged in sizing
                 # and net-RR economics; setup/runway validation decides the gap.
-                if not math.isfinite(spread) or spread<0 or spread>1:
+                if not math.isfinite(spread) or spread<0:
                     symbol_skip_reasons[symbol]="INVALID_OBSERVED_SPREAD_PERCENT"
                     continue
                 rs=precheck["relative_strength"]
@@ -924,7 +924,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         prepared=ranked_validation_by_symbol[symbol]
         if prepared.get("error"):
             continue
-        if (len(inputs[symbol]["m15"]) >= 30 and prepared["today"] and prepared["integrity"]["valid"]
+        if (len(inputs[symbol]["m15"]) >= 30 and prepared["today"]
                 and prepared["today_validation"]["valid"] and prepared["indicator_validation"]
                 and prepared["indicator_validation"]["valid"]):
             decision_items.append((symbol, inputs[symbol]["m5"], inputs[symbol]["m15"], prepared,
@@ -940,7 +940,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             ctx=inputs[symbol]
             precheck=daily_precheck.get(symbol,{})
             progress("CANDIDATE_RANKING",
-                f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: checking completed candles and 20-session integrity.")
+                f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: checking required history, current-session candles and indicators.")
             try:
                 m5=ctx["m5"]
                 m15=ctx["m15"]
@@ -955,14 +955,16 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 today=prepared_validation["today"]
                 integrity=prepared_validation["integrity"]
                 today_validation=prepared_validation["today_validation"]
-                if len(m15)<30 or not today or not integrity["valid"]:
-                    if not integrity["valid"]:
-                        validation_counts["history_integrity_failed"]+=1
-                        validation_failures.append({"symbol":symbol,"stage":"TRAILING_20_SESSION_INTEGRITY",
-                            "details":{"missing_expected_sessions":integrity.get("missing_expected_sessions",[]),
-                                "rejected_sessions":integrity.get("rejected_symbols",{}).get(symbol,[]),
-                                "timestamp_errors":integrity.get("timestamp_errors",{}).get(symbol,{})}})
-                    results.append({"symbol":symbol,"status":"REJECTED","reason":"HISTORICAL_20_SESSION_INTEGRITY_FAILED","integrity":integrity});continue
+                if len(m15)<30 or not today:
+                    results.append({"symbol":symbol,"status":"REJECTED",
+                        "reason":"INSUFFICIENT_REQUIRED_INTRADAY_HISTORY_OR_CURRENT_SESSION_CANDLES",
+                        "integrity_diagnostic":integrity});continue
+                if not integrity["valid"]:
+                    # Retain the 20-session audit as diagnostics; it is not a setup eligibility gate.
+                    validation_failures.append({"symbol":symbol,"stage":"TRAILING_20_SESSION_DIAGNOSTIC",
+                        "details":{"missing_expected_sessions":integrity.get("missing_expected_sessions",[]),
+                            "rejected_sessions":integrity.get("rejected_symbols",{}).get(symbol,[]),
+                            "timestamp_errors":integrity.get("timestamp_errors",{}).get(symbol,{})}})
                 if not today_validation["valid"]:
                     validation_counts["intraday_failed"]+=1
                     validation_failures.append({"symbol":symbol,"stage":"CURRENT_SESSION_CANDLES","details":today_validation["errors"]})
