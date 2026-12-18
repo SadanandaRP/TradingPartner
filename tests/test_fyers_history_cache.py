@@ -74,8 +74,7 @@ def test_concurrent_same_key_history_requests_are_single_flight(monkeypatch, tmp
             return {"s": "ok", "candles": [row]}
 
     fake_client = FakeClient()
-    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
-    monkeypatch.setattr(history, "assert_fyers_rest_available", lambda: None)
+    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload, **kwargs: getattr(fake_client, method)(payload))
     monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: None)
 
     def request():
