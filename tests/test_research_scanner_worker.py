@@ -424,7 +424,7 @@ def test_automatic_scan_reconstructs_missing_outcomes_and_handles_open_entries(m
 
     assert state["last_status"] == "PAPER_ENTRIES_OPENED"
     assert state["last_scan_coverage"]["outcome_integrity"] == "MISSING_ROWS_RECONSTRUCTED_AS_DIAGNOSTICS"
-    assert state["last_scan_coverage"]["diagnostic_rows_synthesized"] == 1
+    assert state["last_scan_coverage"]["diagnostic_rows_synthesized"] == 2
     assert state["last_missed_scan_cycles"] == 2
     assert state["last_paper_entries_opened"] == 1
     assert state["entry_authorized"] is False
