@@ -128,9 +128,11 @@ def test_quote_validation_blocks_future_timestamp():
 def test_market_data_fails_closed_when_fyers_disconnected(monkeypatch):
     import services.market_data as market_data
 
-    fake_client = None
-    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
-    with pytest.raises(market_data.MarketDataUnavailable, match="disconnected"):
+    monkeypatch.setattr(
+        market_data, "run_fyers_rest_call",
+        lambda *args, **kwargs: (_ for _ in ()).throw(ConnectionError("disconnected")),
+    )
+    with pytest.raises(market_data.MarketDataUnavailable, match="FYERS quote request failed"):
         market_data.fetch_live_quotes(["RELIANCE"])
 
 
