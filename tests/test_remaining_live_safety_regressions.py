@@ -326,6 +326,13 @@ def test_paper_broker_enforces_two_open_position_limit(tmp_path, monkeypatch):
         SimpleNamespace(database_path=str(tmp_path / "slot-limit.db")),
     )
     initialize_database()
+    import services.risk as risk
+    monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
+        "weekly_available": True, "weekly_halted": False,
+        "journal_available": True, "realized_net_pnl": 0,
+        "unrealized_net_pnl": 0, "losing_trades": 0,
+        "consecutive_losses": 0, "weekly_loss_pct": 0,
+    })
     open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "104")
     open_position("NSE:TCS-EQ", "LONG", 1, "200", "200.05", "196", "208")
     with pytest.raises(ValueError, match="max two open slots"):
