@@ -277,7 +277,7 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
     monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
         "calendar_verified":True,"is_trading_day":False,"market_open":False,
         "entry_window_allowed_by_clock":False,"session_date":"2026-12-05"})
-    with pytest.raises(ValueError,match="FINAL_NSE_SESSION_CLOSED_OR_UNVERIFIED"):
+    with pytest.raises(ValueError,match="FINAL_NSE_MARKET_SESSION_NOT_OPEN"):
         open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","95.00","110.00",
             session_key="paper_entry:2026-12-05:ABC",tick_size=".05",
             quote_snapshot=quote,require_market_session=True)
