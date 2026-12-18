@@ -199,22 +199,19 @@ def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,
     """Return stop/runway levels plus a precise failure stage for research diagnostics."""
     e,a=dec(entry),dec(atr14);ts=dec(tick)
     if a<=0 or ts<=0:return None,"STOP_DISTANCE_INPUT_INVALID"
-    min_dist=max(a,e*D("0.0045"));max_dist=min(a*D("2.5"),e*D("0.015"))
-    if min_dist>max_dist:return None,"STOP_DISTANCE_BOUNDS_INFEASIBLE"
+    if side not in {"LONG","SHORT"}:return None,"INVALID_SETUP_DIRECTION"
     raw=dec(pullback["low"])-D("0.5")*a if side=="LONG" else dec(pullback["high"])+D("0.5")*a
     mode=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
     sl=(raw/ts).to_integral_value(rounding=mode)*ts
+    if (side=="LONG" and sl>=e) or (side=="SHORT" and sl<=e) or sl<=0:
+        return None,"STOP_NOT_BEYOND_SETUP_INVALIDATION"
     one_r=abs(e-sl)
-    if not min_dist<=one_r<=max_dist:return None,"STOP_DISTANCE_OUT_OF_RANGE"
+    if one_r<=0:return None,"STOP_DISTANCE_INPUT_INVALID"
     levels=[dec(x) for x in obstacles]
-    # The next/previous ₹50 round-number level is a mandatory obstacle.
-    if side=="LONG":
-        levels.append(((e/D("50")).to_integral_value(rounding=ROUND_FLOOR)+1)*D("50"))
-    else:
-        levels.append(((e/D("50")).to_integral_value(rounding=ROUND_CEILING)-1)*D("50"))
     forward=[x-e for x in levels if x>e] if side=="LONG" else [e-x for x in levels if x<e]
-    if not forward:return None,"RUNWAY_OBSTACLE_UNAVAILABLE"
-    runway=min(min(forward),max(D(0),D("0.85")*dec(adr_abs)-dec(travelled)))
+    adr_runway=max(D(0),D("0.85")*dec(adr_abs)-dec(travelled))
+    runway=min(min(forward),adr_runway) if forward else adr_runway
+    if runway<=0:return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
     if runway/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
     target_raw=e+(D("2.0")*one_r if side=="LONG" else -D("2.0")*one_r)
     target=round_target_to_tick(target_raw,ts,side)
@@ -517,14 +514,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         )
         return {"symbol":symbol,"status":"REJECTED","reason":"OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES",
                 "setup_diagnostics":diagnostic}
-    if any(b-a!=300 for a,b in zip(stamps,stamps[1:])):
-        diagnostic = _setup_input_diagnostics(
-            candles_5m, candles_15m, session_rows, indicators=indicator_values,
-            failed_stage="SAME_SESSION_CANDLES", reason="GAP_IN_SESSION_SETUP_CANDLES",
-            minimum_score=minimum_score,
-        )
-        return {"symbol":symbol,"status":"REJECTED","reason":"GAP_IN_SESSION_SETUP_CANDLES",
-                "setup_diagnostics":diagnostic}
     if len(session_rows)<5:
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
@@ -569,6 +558,11 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             "pullback_candles":[{k:x.get(k) for k in ("timestamp","open","high","low","close","volume")} for x in pull],
             "trigger_candle_timestamp":c.get("timestamp"),
             "trigger_candle":{k:c.get(k) for k in ("timestamp","open","high","low","close","volume")},"attempts":[]}
+        window_stamps=[normalize_epoch_seconds(x["timestamp"]) for x in impulse+pull+[c]]
+        if any(b-a!=300 for a,b in zip(window_stamps,window_stamps[1:])):
+            window_record["rejection_reason"]="GAP_IN_SETUP_WINDOW"
+            diagnostics["window_records"].append(window_record)
+            continue
         if bullish or bearish:
             diagnostics["directional_impulses"] += 1
         if bullish:
@@ -627,8 +621,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             travelled=directional_session_travel(side,entry,day_open) if day_open is not None else dec(day_range)
             levels,level_failure=stop_and_runway_diagnostic(
                 side,entry,pb,a14_value,tick_size,obstacles,adr_abs,travelled)
-            attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14_value),"minimum_stop_distance":str(max(a14_value,entry*D("0.0045"))),
-                "maximum_stop_distance":str(min(a14_value*D("2.5"),entry*D("0.015"))),
+            attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14_value),
+                "stop_distance_policy":"STRUCTURAL_STOP_WITH_DYNAMIC_POSITION_SIZING",
                 "day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,"directional_travel":str(travelled),"adr_abs":str(adr_abs),"obstacles":[str(x) for x in obstacles]}
             if not levels:
                 attempt["rejection_stage"]="STOP_RUNWAY"; attempt["rejection_reason"]=level_failure
