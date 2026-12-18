@@ -253,7 +253,7 @@ def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot,*,allow_clock_un
         quote_snapshot, symbol=position["symbol"], side=position["side"],
         quantity=int(position["quantity"]), require_depth=True, max_age_seconds=15,
     )
-    if quote_snapshot.get("source")!="FYERS" or not check["valid"]:
+    if quote_snapshot.get("source") not in {"FYERS","FYERS_DATA_SOCKET"} or not check["valid"]:
         raise ValueError("FINAL_EXIT_FYERS_EXECUTABLE_BOOK_INVALID:" + ",".join(check["reasons"]))
     if check["bid"]!=bid_d or check["ask"]!=ask_d:
         raise ValueError("FINAL_EXIT_QUOTE_CHANGED_BEFORE_COMMIT")
