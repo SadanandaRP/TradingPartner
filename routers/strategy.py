@@ -280,9 +280,11 @@ def _research_quote_context(quote,candles):
 
 
 def _research_liquidity_score(average_turnover,spread_pct):
-    """Score observed spread; turnover remains diagnostic and sizing context, not a fixed rupee gate."""
+    """Apply a smooth spread-cost penalty; turnover is diagnostic, not a fixed rupee gate."""
     spread=Decimal(str(spread_pct))
-    return max(Decimal(0),Decimal(100)-spread/Decimal(".08")*100)
+    if not spread.is_finite() or spread<0 or spread>1:
+        raise ValueError("Observed spread must be finite and between 0 and 1 percent.")
+    return Decimal(100)/(Decimal(1)+spread)
 
 def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None):
     """Prepare daily context without arbitrary turnover, ADR or sector rejection."""
