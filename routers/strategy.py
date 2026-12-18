@@ -1509,21 +1509,39 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     if not result.get("signals"):
         return {"status":"NO_ENTRIES","reason":"NO_VALID_RESEARCH_SIGNALS",
             "scan":result,"opened":[]}
-    opened=[];rejected=[]
+    opened=[];rejected=[];not_attempted=[]
+    symbol_diagnostics=result.setdefault("symbol_diagnostics",{})
+    def _record_paper_entry(symbol, details):
+        item=symbol_diagnostics.setdefault(symbol,{"symbol":symbol,"stages":{},
+            "outcome":{"status":"DIAGNOSTIC_ONLY","reason":"PAPER_ENTRY_DECISION"}})
+        item["paper_entry"]=details
     equity=Decimal(paper_performance()["balance"])
-    for signal in result.get("signals",[]):
+    scan_signals=result.get("signals",[])
+    for signal_index,signal in enumerate(scan_signals):
         if signal.get("status")!="SIGNAL":
             append_event("STRATEGY_SCAN_DECISION",{"symbol":signal.get("symbol"),"status":signal.get("status"),
                 "reason":signal.get("reason","NO_SIGNAL"),"source":"FYERS","mode":"PAPER"})
             continue
         symbol=signal["symbol"];side=signal["side"]
+        paper_stage="ONE_ENTRY_PER_DAY_CHECK"
+        paper_context={}
         with connect() as db:
             key="paper_entry:"+datetime.now(IST).date().isoformat()+":"+symbol
             prior=db.execute("SELECT value FROM app_state WHERE key=?",(key,)).fetchone()
         if prior:
-            rejected.append({"symbol":symbol,"reason":"ONE_ENTRY_PER_SYMBOL_PER_DAY"});continue
+            reason="ONE_ENTRY_PER_SYMBOL_PER_DAY"
+            rejected.append({"symbol":symbol,"reason":reason})
+            _record_paper_entry(symbol,{"status":"REJECTED","attempted":False,
+                "failed_stage":paper_stage,"reason":reason,"checks":paper_context})
+            continue
         try:
+            paper_stage="FRESH_QUOTE_CHECK"
             q=next((x for x in fetch_live_quotes_with_depth([symbol], include_depth=False, allow_rest_fallback=False) if x["symbol"]==symbol),None)
+            paper_context["quote"]={
+                "available":q is not None,"valid":bool(q and q.get("quote_valid")),
+                "fresh":bool(q and q.get("quote_fresh")),"bid":(q or {}).get("bid"),
+                "ask":(q or {}).get("ask"),"spread_pct":(q or {}).get("spread_pct"),
+                "quality_reasons":(q or {}).get("quality_reasons",[])}
             if not q or not q.get("quote_valid") or not q.get("quote_fresh"):
                 reasons=(q or {}).get("quality_reasons",[])
                 raise ValueError("FRESH_SYMBOL_QUOTE_REQUIRED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
@@ -1533,12 +1551,19 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 raise ValueError("SYMBOL_SPREAD_ABOVE_PAPER_LIMIT")
             from services.entry_authority import authorize_paper_entry
             from services.portfolio_observations import current_5m_bar_observation
+            paper_stage="LATEST_COMPLETED_CANDLE_CHECK"
             active_bar=current_5m_bar_observation(symbol)
+            paper_context["active_5m_bar"]={k:active_bar.get(k) for k in ("bar_start","latest_completed_timestamp","source","complete")}
             if normalize_epoch_seconds(signal["trigger_bar_timestamp"])!=active_bar["bar_start"]-300:
                 raise ValueError("STALE_SIGNAL_TRIGGER_BAR_NOT_LAST_COMPLETED_CANDLE")
+            paper_stage="OPEN_POSITION_CHECK"
             current_positions=positions()
-            if any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions):
+            paper_context["portfolio"]={"open_positions":sum(1 for p in current_positions if p["status"]=="OPEN"),
+                "maximum_open_positions":MAX_OPEN_POSITIONS,
+                "same_symbol_open":any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions)}
+            if paper_context["portfolio"]["same_symbol_open"]:
                 raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")
+            paper_stage="ENTRY_POLICY_AND_RISK_CHECKS"
             from services.execution_policy import evaluate_entry_policy
             policy=evaluate_entry_policy(
                 signal=signal,quote=q,equity=equity,positions=current_positions,
@@ -1554,16 +1579,22 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             qty=policy["quantity"]
             executable_economics=policy["economics"]
             portfolio_risk=policy["risk"]
+            paper_context["entry_policy"]={"order_terms":order_terms,"quantity":qty,
+                "economics":executable_economics,"portfolio_risk":portfolio_risk}
             # Final central authority runs after quote, active-bar, sizing,
             # concentration, correlation and liquidity checks have been computed.
+            paper_stage="CENTRAL_ENTRY_AUTHORITY"
             authority=authorize_paper_entry(quote=q,phase="PHASE_1_VALIDATION",
                 instrument_valid=True,candles_complete=True,
                 expected_trigger_bar_timestamp=signal["trigger_bar_timestamp"],
                 automatic_paper_mode=True)
+            paper_context["entry_authority"]={"authorized":authority.get("authorized"),
+                "mode":authority.get("mode"),"failed_gates":authority.get("failed_gates",[])}
             if not authority["authorized"]:
                 raise ValueError("ENTRY_AUTHORITY_BLOCKED:"+",".join(authority["failed_gates"]))
             if authority.get("mode")!="AUTOMATIC_PAPER_EXPERIMENT":
                 raise ValueError("AUTOMATIC_PAPER_MODE_NOT_CONFIRMED")
+            paper_stage="PAPER_POSITION_OPEN"
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key,tick_size=str(tick_size),
                 quote_snapshot=q,require_market_session=True,max_open_positions=MAX_OPEN_POSITIONS,
@@ -1572,14 +1603,30 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                     "runway_r":signal.get("runway_r"),"cost_economics":executable_economics,
                     "portfolio_risk":portfolio_risk,"execution_contract":order_terms})
             opened.append(position)
+            _record_paper_entry(symbol,{"status":"OPENED","attempted":True,
+                "completed_stage":paper_stage,"checks":paper_context,
+                "position_id":position.get("position_id") if isinstance(position,dict) else None,
+                "quantity":qty,"entry_price":str(entry),"stop_loss":str(stop),"target_price":str(target)})
         except Exception as exc:
             reason=str(exc)
             append_event("STRATEGY_SCAN_DECISION",{"symbol":symbol,"status":"ENTRY_REJECTED",
                 "reason":reason,"score":signal.get("score"),"module_scores":signal.get("module_scores",{}),
                 "source":"FYERS","mode":"PAPER"})
             rejected.append({"symbol":symbol,"reason":reason})
-        if sum(1 for p in positions() if p['status']=='OPEN')>=MAX_OPEN_POSITIONS:break
+            _record_paper_entry(symbol,{"status":"REJECTED","attempted":True,
+                "failed_stage":paper_stage,"reason":reason,"checks":paper_context})
+        if sum(1 for p in positions() if p['status']=='OPEN')>=MAX_OPEN_POSITIONS:
+            for pending in scan_signals[signal_index+1:]:
+                if pending.get("status")=="SIGNAL":
+                    pending_symbol=pending.get("symbol")
+                    reason="MAX_OPEN_POSITIONS_REACHED_BEFORE_PAPER_ENTRY_CHECK"
+                    not_attempted.append({"symbol":pending_symbol,"reason":reason})
+                    _record_paper_entry(pending_symbol,{"status":"NOT_ATTEMPTED","attempted":False,
+                        "failed_stage":"PORTFOLIO_CAPACITY","reason":reason,
+                        "checks":{"maximum_open_positions":MAX_OPEN_POSITIONS}})
+            break
     return {"status":"PAPER_RUN_COMPLETE","scan":result,"opened":opened,"rejected":rejected,
+        "not_attempted":not_attempted,
         "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
         "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
         "note":"Automatic paper execution after objective gates. No per-trade owner approval; cash-funded sizing; no leverage or broker order routing."}
