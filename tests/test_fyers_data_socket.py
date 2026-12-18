@@ -2244,6 +2244,9 @@ def test_every_live_update_uses_universe_wide_timeframe_passes(monkeypatch):
         "initial_pass_complete": True, "initial_pass_symbols_checked": 3,
         "timeframe_symbols_checked": {"1m": 3, "5m": 3, "15m": 3},
         "initial_pass_started_at": first, "initial_pass_completed_at": first + 10,
+        "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
+        "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
+        "phase_timings": {}, "between_passes_ms": {},
     })
     monkeypatch.setattr(stream, "_candles", {
         (symbols[0], 1): {
