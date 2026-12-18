@@ -1231,6 +1231,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "average_daily_range":(daily_precheck.get(diagnostic_symbol) or {}).get("adr_abs"),
                 "average_daily_range_pct":(daily_precheck.get(diagnostic_symbol) or {}).get("adr_pct"),
                 "volatility_floor_pct":None,"volatility_filter_enabled":False,
+                "sector_classified":(daily_precheck.get(diagnostic_symbol) or {}).get("sector_classified"),
                 "reason":None if diagnostic_symbol in daily_item_symbols else reason},
             "intraday_history":{
                 "status":"PASSED" if observation else ("FAILED" if diagnostic_symbol in daily_item_symbols else "NOT_REACHED"),
