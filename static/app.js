@@ -668,8 +668,10 @@ function renderScannerDeepDiagnostics(s){
   const byKey={
    daily_history:[["Daily candles",stage.candle_count],["Latest daily candle",stage.latest_timestamp]],
    daily_prefilter:[["Eligibility",stage.status],["Average daily turnover",stage.average_turnover],
-    ["Minimum turnover required",stage.minimum_average_turnover],["Average daily range",stage.average_daily_range],
-    ["Average daily range %",stage.average_daily_range_pct],["Volatility floor %",stage.volatility_floor_pct],
+    ["Turnover hard filter",stage.turnover_hard_floor_enabled===false?"Disabled":stage.minimum_average_turnover],
+    ["Average daily range",stage.average_daily_range],["Average daily range %",stage.average_daily_range_pct],
+    ["ADR hard filter",stage.volatility_filter_enabled===false?"Disabled":stage.volatility_floor_pct],
+    ["Sector classification",stage.sector_classified===false?"Unclassified; still eligible":null],
     ["Reason",stage.reason]],
    intraday_history:[["5-minute candles",stage.five_minute_candles],["15-minute candles",stage.fifteen_minute_candles],["Latest 5-minute candle",stage.latest_five_minute_timestamp],["Latest 15-minute candle",stage.latest_fifteen_minute_timestamp],["Observed price",stage.research_price],["Price validity",stage.price_valid===true?"Valid positive price":stage.price_valid===false?"Invalid price":null],
     ["Spread",stage.spread_pct==null?null:stage.spread_pct+"%"],["Maximum spread",stage.spread_limit_pct==null?null:stage.spread_limit_pct+"%"],
