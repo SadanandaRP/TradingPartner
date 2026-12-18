@@ -159,3 +159,14 @@ def test_adx_rejection_includes_measured_value_and_required_threshold():
     assert details["failed_stage"] == "TREND_STRENGTH"
     assert details["indicator_values"]["adx14_15m"] == "16.4"
     assert details["thresholds"]["minimum_adx_15m"] == "18"
+
+
+def test_scanner_has_no_arbitrary_share_price_range_filter():
+    source = inspect.getsource(strategy.scan)
+    assert "150<=price<=3500" not in source
+    assert "PRICE_OUTSIDE_CONFIGURED_UNIVERSE_RANGE" not in source
+    assert '"price_range_min":150' not in source
+    assert '"price_range_max":3500' not in source
+    quote_source = inspect.getsource(strategy._research_quote_context)
+    assert "math.isfinite(price)" in quote_source
+    assert "price<=0" in quote_source
