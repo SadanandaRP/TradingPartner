@@ -144,3 +144,41 @@ def test_research_quote_rejects_observed_spread_above_existing_limit():
     context, reason = _research_quote_context(quote, [])
     assert context is None
     assert reason == "OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
+
+
+def test_independent_adx_reference_matches_wilder_engine_on_varied_series():
+    from services.scan_validation import _reference_adx
+    from services.strategy_engine import adx
+    from decimal import Decimal
+
+    base = int(datetime(2026, 12, 7, 9, 15, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    patterns = [
+        [2, -1, 3, -2, 1, -3, 2, 1, -2, 3, -1, 2, -3, 1, 2, -2],
+        [-2, 1, -3, 2, -1, 3, -2, -1, 2, -3, 1, -2, 3, -1, -2, 2],
+        [1, 1, -1, -1, 2, -2, 3, -3, 1, -1, 2, -2, 1, -1, 3, -3],
+    ]
+    for pattern_index, pattern in enumerate(patterns):
+        rows = []
+        close = 250 + pattern_index * 20
+        for index in range(100):
+            open_price = close
+            close += pattern[index % len(pattern)] * (1 + (index % 3) * 0.15)
+            spread = 0.8 + (index % 5) * 0.17
+            high = max(open_price, close) + spread
+            low = min(open_price, close) - spread * (0.7 + (index % 4) * 0.1)
+            rows.append({
+                "timestamp": base + index * 900, "open": str(open_price),
+                "high": str(high), "low": str(low), "close": str(close),
+                "volume": "1000",
+            })
+        engine_value = adx(rows, 14)[-1]
+        reference_value = _reference_adx(rows, 14)
+        assert engine_value is not None
+        assert reference_value is not None
+        tolerance = max(Decimal("0.00000001"), abs(reference_value) * Decimal("0.0000000001"))
+        assert abs(engine_value - reference_value) <= tolerance
+
+
+def test_independent_adx_reference_handles_insufficient_history():
+    from services.scan_validation import _reference_adx
+    assert _reference_adx(bars(28), 14) is None
