@@ -147,11 +147,8 @@ def test_time_of_day_rvol_excludes_two_known_post_close_rows_from_regular_sessio
         count = 77 if session == sessions[-1] else 75
         for index in range(count):
             rows.append({"timestamp": start + index * 300, "volume": "10000"})
-    rows.append({"timestamp": current_stamp, "volume": "0"})
-
-    # The current live 5m candle timestamp must be present in the supplied
-    # snapshot even though its cumulative volume is independently anchored
-    # by the FYERS socket.
+    # The current live 5m candle timestamp must appear exactly once in the
+    # supplied snapshot even though cumulative volume is socket-anchored.
     rows.append({"timestamp": current_stamp, "volume": "1000"})
     result = time_of_day_relative_volume_diagnostic(
         rows, lookback=20, current_cumulative_volume=600000,
@@ -185,6 +182,7 @@ def test_time_of_day_rvol_excludes_only_recognized_post_close_bars():
                 {"timestamp": int(datetime(session.year, session.month, session.day, 15, 30, tzinfo=IST).timestamp()), "volume": "1"},
                 {"timestamp": int(datetime(session.year, session.month, session.day, 15, 35, tzinfo=IST).timestamp()), "volume": "1"},
             ])
+    rows.append({"timestamp": current_stamp, "volume": "1000"})
     result = time_of_day_relative_volume_diagnostic(
         rows, lookback=20, current_cumulative_volume=600000,
         current_timestamp=current_stamp,
