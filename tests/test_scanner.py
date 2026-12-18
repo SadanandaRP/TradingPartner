@@ -246,11 +246,13 @@ def test_daily_prefilter_prepares_reusable_turnover_and_adr_features():
     assert features["relative_strength"] == 50
 
 
-def test_research_liquidity_score_uses_precomputed_turnover_without_changing_weights():
+def test_research_liquidity_score_uses_smooth_spread_penalty_not_turnover_gate():
     from routers.strategy import _research_liquidity_score
 
-    # ₹5 crore turnover earns 100 points; a 0.04% spread earns 50.
-    assert _research_liquidity_score("50000000", "0.04") == 85
+    # Turnover is diagnostic only; spread contributes a smooth execution-cost score.
+    score = _research_liquidity_score("50000000", "0.04")
+    assert score == Decimal("100") / Decimal("1.04")
+    assert _research_liquidity_score("100000", "0.04") == score
 
 
 def test_trailing_session_integrity_reports_exact_rejected_session_counts_and_reasons():
