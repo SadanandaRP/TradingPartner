@@ -293,11 +293,14 @@ def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value):
     turnovers=[Decimal(str(row["close"]))*Decimal(str(row["volume"])) for row in daily[-20:]]
     average_turnover=sum(turnovers,Decimal(0))/Decimal(len(turnovers))
     if average_turnover<Decimal("50000000"):
-        return None,"AVERAGE_DAILY_TURNOVER_BELOW_5_CRORE"
+        return {"average_turnover":str(average_turnover),
+            "minimum_average_turnover":"50000000"},"AVERAGE_DAILY_TURNOVER_BELOW_5_CRORE"
     adr_abs,adr_pct,obstacles=_daily_context(daily)
     adr_floor=Decimal("1.2") if Decimal(str(vix_value))<Decimal("11.5") else Decimal("1.5")
     if Decimal(str(adr_pct))<adr_floor:
-        return None,"AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR"
+        return {"average_turnover":str(average_turnover),
+            "adr_abs":str(adr_abs),"adr_pct":str(adr_pct),"adr_floor_pct":str(adr_floor),
+            "obstacles":[str(value) for value in obstacles]},"AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR"
     rs20=relative_strength_score(daily,index_daily,lookback=20)
     rs5=relative_strength_score(daily,index_daily,lookback=5)
     relative_strength_available = rs20 is not None and rs5 is not None
@@ -684,13 +687,14 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 precheck,reason=_daily_candidate_prefilter(symbol,daily,index_completed,vix_value)
         except Exception as exc:
             precheck,reason=None,type(exc).__name__ + ": " + str(exc)[:140]
+        if precheck:
+            daily_precheck[symbol]=precheck
         if reason:
             symbol_skip_reasons[symbol]=reason
             if reason in {"RELATIVE_STRENGTH_HISTORY_UNAVAILABLE","SECTOR_CLASSIFICATION_MISSING"}:
                 validation_counts["daily_prefilter_data_failed"]+=1
                 validation_failures.append({"symbol":symbol,"stage":"DAILY_PREFILTER","details":[{"reason":reason}]})
             continue
-        daily_precheck[symbol]=precheck
         daily_items.append((symbol,daily))
     performance["daily_prefilter_seconds"]=round(time.monotonic()-daily_prefilter_started,3)
     performance["daily_prefiltered_symbols"]=len(daily_by_symbol)-len(daily_items)
@@ -1238,6 +1242,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "daily_prefilter":{
                 "status":"PASSED" if diagnostic_symbol in daily_item_symbols else
                     ("FAILED" if daily_rows else "NOT_REACHED"),
+                "average_turnover":str((daily_precheck.get(diagnostic_symbol) or {}).get("average_turnover"))
+                    if (daily_precheck.get(diagnostic_symbol) or {}).get("average_turnover") is not None else None,
+                "minimum_average_turnover":(daily_precheck.get(diagnostic_symbol) or {}).get("minimum_average_turnover"),
+                "average_daily_range":(daily_precheck.get(diagnostic_symbol) or {}).get("adr_abs"),
+                "average_daily_range_pct":(daily_precheck.get(diagnostic_symbol) or {}).get("adr_pct"),
+                "volatility_floor_pct":(daily_precheck.get(diagnostic_symbol) or {}).get("adr_floor_pct"),
                 "reason":None if diagnostic_symbol in daily_item_symbols else reason},
             "intraday_history":{
                 "status":"PASSED" if observation else ("FAILED" if diagnostic_symbol in daily_item_symbols else "NOT_REACHED"),
