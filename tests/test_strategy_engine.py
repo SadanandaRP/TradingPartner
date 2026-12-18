@@ -70,14 +70,14 @@ def test_directional_session_travel_uses_side_and_session_open():
     assert directional_session_travel("SHORT","102","100")==Decimal("0")
 
 
-def test_stop_runway_rejects_when_next_or_previous_fifty_rupee_level_is_too_close():
+def test_fixed_fifty_rupee_round_levels_do_not_create_artificial_obstacles():
     from services.strategy_engine import stop_and_runway
     long_result=stop_and_runway("LONG","149",{"low":"148.5","high":"149"},
         "1","0.05",["200"],"100","0")
     short_result=stop_and_runway("SHORT","151",{"low":"151","high":"152.5"},
         "1","0.05",["100"],"100","0")
-    assert long_result is None
-    assert short_result is None
+    assert long_result is not None and long_result["r_available"] >= Decimal("2")
+    assert short_result is not None and short_result["r_available"] >= Decimal("2")
 
 
 def test_impulse_pullback_windows_cover_all_disjoint_allowed_lengths():
@@ -161,8 +161,8 @@ def test_stop_and_runway_diagnostics_distinguish_stop_distance_from_2r_runway():
     stop_levels, stop_reason = stop_and_runway_diagnostic(
         "LONG", "100", {"low": "98.9", "high": "100"}, "1", ".05",
         ["110"], "10", "0")
-    assert stop_levels is None
-    assert stop_reason == "STOP_DISTANCE_OUT_OF_RANGE"
+    assert stop_levels is not None
+    assert stop_reason is None
 
     runway_levels, runway_reason = stop_and_runway_diagnostic(
         "LONG", "100", {"low": "99", "high": "100"}, "1", ".05",
