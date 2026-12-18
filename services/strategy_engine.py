@@ -352,11 +352,60 @@ def pullback_retracement(side,impulse_high,impulse_low,pullback):
     deepest=max(dec(x["high"]) for x in pullback)
     return (deepest-low)/impulse_range
 
+def _setup_diagnostic_timestamp(row):
+    try:
+        return normalize_epoch_seconds(row["timestamp"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def _setup_input_diagnostics(candles_5m, candles_15m, session_rows=None, *,
+                            indicators=None, failed_stage=None, reason=None):
+    """Build compact, factual setup evidence for every early and completed decision."""
+    session = list(session_rows or [])
+    stamps = [_setup_diagnostic_timestamp(row) for row in session]
+    valid_stamps = [value for value in stamps if value is not None]
+    gaps = [
+        {"from": left, "to": right, "minutes": int((right-left)/60)}
+        for left, right in zip(valid_stamps, valid_stamps[1:])
+        if right-left != 300
+    ]
+    return {
+        "failed_stage": failed_stage,
+        "failure_reason": reason,
+        "input_bars": {
+            "historical_5m_available": len(candles_5m),
+            "historical_5m_required": 40,
+            "historical_15m_available": len(candles_15m),
+            "historical_15m_required": 30,
+            "same_session_5m_available": len(session),
+            "same_session_5m_required": 5,
+            "first_same_session_timestamp": session[0].get("timestamp") if session else None,
+            "latest_same_session_timestamp": session[-1].get("timestamp") if session else None,
+            "same_session_timestamp_gaps": gaps,
+        },
+        "indicator_values": dict(indicators or {}),
+        "thresholds": {
+            "minimum_adx_15m": "18",
+            "minimum_setup_score": None,
+            "pullback_retracement_minimum": "0.25",
+            "pullback_retracement_maximum": "0.60",
+            "minimum_runway_r": "2.0",
+        },
+    }
+
+
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
                    day_open=None,relative_strength=50,liquidity=50,spread_pct=".08",minimum_score=75,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None):
     if len(candles_5m)<40 or len(candles_15m)<30:
-        return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS"}
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_candles,
+            failed_stage="HISTORICAL_INPUT",
+            reason="INSUFFICIENT_HISTORICAL_BARS",
+        )
+        return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS",
+                "setup_diagnostics":diagnostic}
     closes=[dec(c["close"]) for c in candles_5m]
     i=len(candles_5m)-1
     snapshot_matches = bool(
@@ -382,31 +431,90 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         adx15=adx(candles_15m,14)
         e20_value=e20[i];a14_value=a14[i];vw_value=vw[i];rv_value=rv[i]
         adx_value=adx15[-1] if adx15 else None
-    if None in (e20_value,a14_value,vw_value,rv_value,adx_value):
-        return {"symbol":symbol,"status":"REJECTED","reason":"INDICATOR_WARMUP"}
-    if adx_value<D(18):
-        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_BELOW_18"}
-    tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv_value
-    if tod_rvol is None or tod_rvol<=0:
-        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"TIME_OF_DAY_RVOL_UNAVAILABLE"}
+    indicator_values = {
+        "ema20_5m": str(e20_value) if e20_value is not None else None,
+        "atr14_5m": str(a14_value) if a14_value is not None else None,
+        "vwap_5m": str(vw_value) if vw_value is not None else None,
+        "relative_volume20_5m": str(rv_value) if rv_value is not None else None,
+        "adx14_15m": str(adx_value) if adx_value is not None else None,
+        "time_of_day_rvol": str(time_of_day_rvol) if time_of_day_rvol is not None else None,
+    }
     session_rows=list(session_candles) if session_candles is not None else list(candles_5m)
+    if None in (e20_value,a14_value,vw_value,rv_value,adx_value):
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="INDICATOR_VALIDATION", reason="INDICATOR_WARMUP",
+        )
+        return {"symbol":symbol,"status":"REJECTED","reason":"INDICATOR_WARMUP",
+                "setup_diagnostics":diagnostic}
+    if adx_value<D(18):
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="TREND_STRENGTH", reason="ADX_BELOW_18",
+        )
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_BELOW_18",
+                "setup_diagnostics":diagnostic}
+    tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv_value
+    indicator_values["time_of_day_rvol"] = str(tod_rvol) if tod_rvol is not None else None
+    if tod_rvol is None or tod_rvol<=0:
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="RELATIVE_VOLUME", reason="TIME_OF_DAY_RVOL_UNAVAILABLE",
+        )
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"TIME_OF_DAY_RVOL_UNAVAILABLE",
+                "setup_diagnostics":diagnostic}
     if not session_rows:
-        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_CURRENT_SESSION_CANDLES"}
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="SAME_SESSION_CANDLES", reason="NO_CURRENT_SESSION_CANDLES",
+        )
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_CURRENT_SESSION_CANDLES",
+                "setup_diagnostics":diagnostic}
     try:
         session_dates={epoch_ist_date(x["timestamp"]) for x in session_rows}
         stamps=[normalize_epoch_seconds(x["timestamp"]) for x in session_rows]
-    except (KeyError,ValueError,TypeError):
-        return {"symbol":symbol,"status":"REJECTED","reason":"INVALID_SESSION_CANDLE_TIMESTAMP"}
+    except (KeyError,ValueError,TypeError,OverflowError):
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="SAME_SESSION_CANDLES", reason="INVALID_SESSION_CANDLE_TIMESTAMP",
+        )
+        return {"symbol":symbol,"status":"REJECTED","reason":"INVALID_SESSION_CANDLE_TIMESTAMP",
+                "setup_diagnostics":diagnostic}
     if len(session_dates)!=1:
-        return {"symbol":symbol,"status":"REJECTED","reason":"CROSS_SESSION_SETUP_WINDOW"}
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="SAME_SESSION_CANDLES", reason="CROSS_SESSION_SETUP_WINDOW",
+        )
+        return {"symbol":symbol,"status":"REJECTED","reason":"CROSS_SESSION_SETUP_WINDOW",
+                "setup_diagnostics":diagnostic}
     if stamps!=sorted(stamps) or len(set(stamps))!=len(stamps):
-        return {"symbol":symbol,"status":"REJECTED","reason":"OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES"}
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="SAME_SESSION_CANDLES", reason="OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES",
+        )
+        return {"symbol":symbol,"status":"REJECTED","reason":"OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES",
+                "setup_diagnostics":diagnostic}
     if any(b-a!=300 for a,b in zip(stamps,stamps[1:])):
-        return {"symbol":symbol,"status":"REJECTED","reason":"GAP_IN_SESSION_SETUP_CANDLES"}
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="SAME_SESSION_CANDLES", reason="GAP_IN_SESSION_SETUP_CANDLES",
+        )
+        return {"symbol":symbol,"status":"REJECTED","reason":"GAP_IN_SESSION_SETUP_CANDLES",
+                "setup_diagnostics":diagnostic}
     if len(session_rows)<5:
-        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"INSUFFICIENT_SAME_SESSION_SETUP_BARS"}
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="SAME_SESSION_SETUP", reason="INSUFFICIENT_SAME_SESSION_SETUP_BARS",
+        )
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"INSUFFICIENT_SAME_SESSION_SETUP_BARS",
+                "setup_diagnostics":diagnostic}
     c=session_rows[-1];prev=session_rows[-2]
     diagnostics = {
+        **_setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+        ),
+        "failed_stage": None,
+        "failure_reason": None,
         "windows_tested": 0, "directional_impulses": 0,
         "pullbacks_in_range": 0, "directional_trigger_bars": 0,
         "valid_triggers": 0, "score_passes": 0, "runway_passes": 0,
