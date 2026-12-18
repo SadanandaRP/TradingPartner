@@ -126,9 +126,9 @@
     <details class="scanner-error-trace"><summary>Full traceback</summary><pre id="scanner-error-traceback">No traceback captured.</pre></details>
    </article>
   <article class="panel scanner-master-diagnostics">
-   <div class="panel-header"><div><div class="section-kicker">SCAN SUMMARY</div><h3>All-symbol decisions</h3><p class="scanner-panel-copy">One compact row per stock. Expand Details only when investigating a symbol.</p></div><div class="scanner-ledger-actions"><span class="mini-badge" id="scanner-master-count">WAITING</span><button type="button" class="secondary-button scanner-ledger-copy" id="scanner-ledger-copy">Copy table</button><small id="scanner-ledger-copy-status" aria-live="polite"></small></div></div>
+   <div class="panel-header"><div><div class="section-kicker">SCAN SUMMARY</div><h3>All-symbol decisions</h3><p class="scanner-panel-copy">One row per symbol. Each column groups distinct evidence; setup attempts and measurements are shown together.</p></div><div class="scanner-ledger-actions"><span class="mini-badge" id="scanner-master-count">WAITING</span><button type="button" class="secondary-button scanner-ledger-copy" id="scanner-ledger-copy">Copy table</button><small id="scanner-ledger-copy-status" aria-live="polite"></small></div></div>
    <div class="table-scroll scanner-master-scroll"><table class="wide-table scanner-master-table"><thead><tr>
-    <th>SYMBOL</th><th>DECISION</th><th>LAST STAGE</th><th>WHY</th><th>SCORE</th><th>MORE</th>
+    <th>SYMBOL</th><th>DECISION &amp; REASON</th><th>PIPELINE CHECKS</th><th>SETUP INPUTS &amp; WINDOWS</th><th>RISK &amp; PAPER ENTRY</th><th>VALIDATION &amp; TIMINGS</th>
    </tr></thead><tbody id="scanner-master-table"><tr><td colspan="6" class="empty-cell">Waiting for the first completed scan.</td></tr></tbody></table></div>
    <div class="scanner-table-foot"><span>Research and paper decisions only</span><span>Live broker orders disabled</span></div>
   </article>
