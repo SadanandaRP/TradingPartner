@@ -1611,6 +1611,8 @@ def test_bulk_subscription_failure_falls_back_per_symbol_and_records_call_status
 def test_individual_subscription_failures_are_isolated():
     class FakeSocket:
         def subscribe(self, *, symbols, data_type):
+            if len(symbols) > 1:
+                raise RuntimeError("bulk subscription unavailable")
             if symbols == ["NSE:BAD-EQ"]:
                 raise ValueError("bad symbol")
     original = stream._socket_diagnostics
@@ -2539,47 +2541,12 @@ def test_derived_rebuild_waits_for_symbol_event_lock():
     worker.join(timeout=1.0)
 
 
-def test_message_queue_shards_process_independent_symbols_concurrently(monkeypatch):
-    import threading
-
+def test_message_queue_uses_one_fifo_worker_for_all_symbols():
     first_symbol = "NSE:RELIANCE-EQ"
     second_symbol = "NSE:HDFCBANK-EQ"
-    assert stream._message_queue_for_symbol(first_symbol) is not stream._message_queue_for_symbol(second_symbol)
-    # Isolated queues avoid interference from the module's long-lived socket workers.
-    import queue
-    first_queue = queue.Queue(maxsize=4)
-    second_queue = queue.Queue(maxsize=4)
-
-    barrier = threading.Barrier(2)
-    processed = []
-    processed_lock = threading.Lock()
-
-    def fake_handle(message):
-        barrier.wait(timeout=2.0)
-        with processed_lock:
-            processed.append(message["symbol"])
-        return True
-
-    monkeypatch.setattr(stream, "handle_message", fake_handle)
-    stream._pipeline_stop.clear()
-    workers = [
-        threading.Thread(target=stream._message_queue_worker, args=(first_queue, 0), daemon=True),
-        threading.Thread(target=stream._message_queue_worker, args=(second_queue, 1), daemon=True),
-    ]
-    for worker in workers:
-        worker.start()
-    first_queue.put_nowait((time.perf_counter(), {"symbol": first_symbol}))
-    second_queue.put_nowait((time.perf_counter(), {"symbol": second_symbol}))
-    try:
-        deadline = time.monotonic() + 3.0
-        while len(processed) < 2 and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert set(processed) == {first_symbol, second_symbol}
-    finally:
-        stream._pipeline_stop.set()
-        for worker in workers:
-            worker.join(timeout=1.0)
-        stream._pipeline_stop.clear()
+    assert stream._MESSAGE_QUEUE_WORKERS == 1
+    assert stream._message_queue_for_symbol(first_symbol) is stream._message_queue_for_symbol(second_symbol)
+    assert len(stream._MESSAGE_QUEUES) == 1
 
 
 
