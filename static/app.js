@@ -598,18 +598,30 @@ function renderScannerDeepDiagnostics(s){
  const facts=(items)=>items.filter(x=>x&&x.length>1&&x[1]!==undefined&&x[1]!==null&&x[1]!=="").map(x=>fact(x[0],x[1])).join("");
  const section=(heading,content)=>content?'<section class="ledger-detail-section"><h4>'+esc(heading)+'</h4>'+content+'</section>':"";
  const reasonText=(d)=>{
-  const o=outcome(d),setup=setupOf(d),code=o.reason||setup.failure_reason||d?.stages?.final_outcome?.reason||d?.validation_failures?.[0]?.details?.[0]?.reason;
+  const o=outcome(d),setup=setupOf(d),paper=d?.paper_entry||{},code=(["REJECTED","NOT_ATTEMPTED"].includes(String(paper.status||"").toUpperCase())?paper.reason:null)||o.reason||setup.failure_reason||d?.stages?.final_outcome?.reason||d?.validation_failures?.[0]?.details?.[0]?.reason;
   if(!code)return "No qualifying setup was produced.";
   if(code==="INSUFFICIENT_SAME_SESSION_SETUP_BARS"){
    const b=setup.input_bars||{},have=b.same_session_5m_available,need=b.same_session_5m_required;
    return have!==undefined&&need!==undefined?"Only "+have+" of "+need+" required completed same-session 5-minute candles were available.":"Not enough completed same-session 5-minute candles.";
   }
+  if(String(code).startsWith("FRESH_SYMBOL_QUOTE_REQUIRED:"))return "The latest symbol quote was missing, invalid or stale: "+String(code).split(":").slice(1).join(":").replaceAll("_"," ")+".";
+  if(String(code).startsWith("ENTRY_AUTHORITY_BLOCKED:"))return "The central paper-entry authority blocked the trade: "+String(code).split(":").slice(1).join(", ").replaceAll("_"," ")+".";
   if(code==="ADX_BELOW_18"){
    const adx=setup.indicator_values?.adx14_15m;
    return adx!==undefined&&adx!==null?"15-minute ADX was "+adx+"; the strategy minimum is 18.":"15-minute ADX was below the strategy minimum of 18.";
   }
   const map={
    PRICE_OUTSIDE_CONFIGURED_UNIVERSE_RANGE:"The observed price was outside the configured universe price range.",
+   ONE_ENTRY_PER_SYMBOL_PER_DAY:"A paper entry for this symbol has already been recorded today.",
+   VALID_TWO_SIDED_SYMBOL_QUOTE_REQUIRED:"A valid positive bid and ask were not available.",
+   SYMBOL_SPREAD_ABOVE_PAPER_LIMIT:"The live bid/ask spread exceeded the paper-entry limit.",
+   STALE_SIGNAL_TRIGGER_BAR_NOT_LAST_COMPLETED_CANDLE:"The signal trigger was no longer the latest completed 5-minute candle.",
+   SYMBOL_ALREADY_HAS_OPEN_POSITION:"This symbol already has an open paper position.",
+   AUTOMATIC_PAPER_MODE_NOT_CONFIRMED:"Automatic paper mode was not confirmed by the entry authority.",
+   MAX_OPEN_POSITIONS_REACHED_BEFORE_PAPER_ENTRY_CHECK:"The portfolio position limit was reached before this signal could be checked.",
+   NET_REWARD_RISK_BELOW_PHASE_1_MINIMUM:"Estimated costs reduced reward-to-risk below the required minimum.",
+   COST_INCLUSIVE_RISK_SIZING_RETURNED_ZERO:"Risk-based position sizing returned zero shares.",
+   PAPER_CAPITAL_NOT_CONFIGURED:"Paper starting capital is not configured.",
    AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR:"Average daily range was below the required volatility floor.",
    NO_VALID_IMPULSE_PULLBACK_TRIGGER:"No valid impulse, pullback and trigger combination was found.",
    TRIGGER_SCORE_BELOW_MINIMUM:"A valid trigger was not strong enough to meet the minimum setup score.",
@@ -621,7 +633,8 @@ function renderScannerDeepDiagnostics(s){
   return map[code]||human(code)+".";
  };
  const stageSummary=d=>{
-  const setup=setupOf(d),failed=setup.failed_stage;
+  const setup=setupOf(d),failed=setup.failed_stage,paper=d?.paper_entry||{};
+  if(["REJECTED","NOT_ATTEMPTED"].includes(String(paper.status||"").toUpperCase()))return human(paper.failed_stage||"PAPER_ENTRY");
   if(failed)return human(failed);
   const stages=d.stages||{};
   for(const [key,label] of stageNames.slice().reverse()){
@@ -632,8 +645,9 @@ function renderScannerDeepDiagnostics(s){
  };
  const decision=d=>{
   const o=outcome(d),symbol=d.symbol||"—";
-  if(openedSymbols.has(symbol)||o.paper_entry_opened||o.entry_opened||o.execution_status==="OPENED")return "PAPER OPENED";
-  if(rejectedSymbols.has(symbol)||o.paper_entry_rejected||o.execution_status==="REJECTED")return "ENTRY REJECTED";
+  if(openedSymbols.has(symbol)||d?.paper_entry?.status==="OPENED"||o.paper_entry_opened||o.entry_opened||o.execution_status==="OPENED")return "PAPER OPENED";
+  if(d?.paper_entry?.status==="NOT_ATTEMPTED")return "NOT ATTEMPTED";
+  if(rejectedSymbols.has(symbol)||d?.paper_entry?.status==="REJECTED"||o.paper_entry_rejected||o.execution_status==="REJECTED")return "ENTRY REJECTED";
   if(String(o.status||"").toUpperCase()==="SIGNAL")return (o.execution_blockers||[]).length?"SIGNAL BLOCKED":"SIGNAL";
   return human(o.status||"NO SIGNAL").toUpperCase();
  };
@@ -720,6 +734,7 @@ function renderScannerDeepDiagnostics(s){
   const pipeline=stageNames.map(([key])=>stageDetail(key,stages[key])).filter(Boolean).join("");
   const blockers=o.execution_blockers||stages.final_outcome?.entry_blockers||[];
   const risk=o.risk_checks||stages.final_outcome?.risk_checks||{};
+  const paper=d.paper_entry||{};
   const entryFacts=[
    ["Entry reference",o.entry_reference||stages.final_outcome?.entry_reference],
    ["Stop loss",o.stop_loss||stages.final_outcome?.stop_loss],
@@ -732,7 +747,13 @@ function renderScannerDeepDiagnostics(s){
    section("Why no paper entry",facts([["Decision",decision(d)],["Main reason",reasonText(d)],["Failed stage",setup.failed_stage||stageSummary(d)],["Paper entry opened",o.paper_entry_opened===true],["Paper entry rejected",o.paper_entry_rejected===true]]))+
    section("Scanner pipeline",pipeline)+
    setupDetails(d)+
-   section("Paper-entry and risk checks",facts(entryFacts))+
+   section("Paper-entry result",facts([
+    ["Paper entry status",paper.status],["Attempted",paper.attempted],["Failed at",paper.failed_stage],
+    ["Reason",paper.reason],["Position ID",paper.position_id],["Quantity",paper.quantity],
+    ["Entry price",paper.entry_price],["Stop loss",paper.stop_loss],["Target",paper.target_price],
+    ["Checks and evidence",paper.checks]
+   ]))+
+   section("Signal levels and risk checks",facts(entryFacts))+
    section("Independent validation",validationDetails(d))+
    section("Stage timings",facts(timingFacts));
   return '<details class="ledger-evidence"><summary>More / details · full candidate diagnostics</summary><div class="ledger-evidence-body">'+(content||'<p>No additional diagnostics were recorded for this symbol.</p>')+'</div></details>';
