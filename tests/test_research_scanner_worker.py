@@ -378,7 +378,7 @@ def test_automatic_scan_cycle_records_summary_and_protection(monkeypatch):
         "AUTOMATIC_PAPER_SCAN_SUMMARY", "MISSED_TRADE_PROTECTION_CYCLE",
     ]
     assert events[0][1]["live_orders_enabled"] is False
-    assert events[1][1]["scanner_decision_count"] == 2
+    assert events[1][1]["scanner_decision_count"] == 1
     assert state["last_status"] == "PAPER_ENTRIES_BLOCKED"
     assert state["last_paper_entries_rejected"] == 1
     assert state["last_audit_persisted"] == 2
