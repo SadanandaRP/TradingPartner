@@ -187,3 +187,21 @@ def test_scanner_ranking_does_not_apply_a_sector_cap():
     assert "rank_candidates(candidates,limit=len(requested))" in source
     assert "rank_candidates(volume_verified_candidates,limit=len(requested))" in source
     assert "sector_cap=5" not in source
+
+
+
+def test_gap_earlier_in_session_does_not_reject_contiguous_latest_setup_window():
+    start = int(datetime(2026, 12, 18, 3, 45, tzinfo=timezone.utc).timestamp())
+    session_rows = _diagnostic_candles(7, 300, start)
+    offsets = [0, 300, 900, 1200, 1500, 1800, 2100]
+    for row, offset in zip(session_rows, offsets):
+        row["timestamp"] = start + offset
+
+    result = _evaluate_with_diagnostic_snapshot(session_rows)
+
+    assert result["reason"] != "GAP_IN_SESSION_SETUP_CANDLES"
+    assert result["setup_diagnostics"]["windows_tested"] > 0
+    assert any(
+        item.get("rejection_reason") != "GAP_IN_SETUP_WINDOW"
+        for item in result["setup_diagnostics"]["window_records"]
+    )
