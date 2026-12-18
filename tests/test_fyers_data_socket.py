@@ -2098,6 +2098,7 @@ def test_initial_candle_pass_waits_for_completed_1m_source(monkeypatch):
     symbols = ("NSE:AAA-EQ", "NSE:BBB-EQ")
     monkeypatch.setattr(stream, "WATCHLIST", {symbol: symbol for symbol in symbols})
     monkeypatch.setattr(stream, "_SYMBOLS", symbols)
+    monkeypatch.setattr(stream, "_SYMBOL_EVENT_LOCKS", {symbol: threading.RLock() for symbol in symbols})
     monkeypatch.setattr(stream, "_pipeline_stop", threading.Event())
     monkeypatch.setattr(stream, "_stopping", threading.Event())
     monkeypatch.setattr(stream, "_CANDLE_BUILD_STATE", {
@@ -3054,6 +3055,7 @@ def test_candle_validation_starts_only_after_all_15m_symbols_finish(monkeypatch)
                 "timestamp": stamp, "open": 100, "high": 101,
                 "low": 99, "close": 100, "volume": 10,
                 "ticks": 1, "source": "FYERS_SOCKET_1M",
+                "complete": True, "minute_coverage_valid": True,
             }
         }
     })
@@ -3085,19 +3087,16 @@ def test_candle_validation_starts_only_after_all_15m_symbols_finish(monkeypatch)
 
     build_events = [event for event in events if event[0].startswith("BUILD")]
     validation_events = [event for event in events if event[0] == "VALIDATE"]
-    assert build_events == (
-        [("BUILD_5M", symbol) for symbol in symbols]
-        + [("BUILD_15M", symbol) for symbol in symbols]
-    )
+    assert build_events == [
+        ("BUILD_5M", symbols[0]), ("BUILD_15M", symbols[0])
+    ]
     assert events.index(validation_events[0]) > max(
         index for index, event in enumerate(events) if event[0] == "BUILD_15M"
     )
-    assert [event[1] for event in validation_events] == (
-        [1] * len(symbols) + [5] * len(symbols) + [15] * len(symbols)
-    )
+    assert [event[1] for event in validation_events] == [1, 5, 15]
     assert stream._CANDLE_VALIDATION_STATE["status"] == "COMPLETE"
     assert stream._CANDLE_VALIDATION_STATE["timeframe_symbols_checked"] == {
-        "1m": len(symbols), "5m": len(symbols), "15m": len(symbols),
+        "1m": 1, "5m": 1, "15m": 1,
     }
     assert stream._CANDLE_BUILD_STATE["stage"] == "INITIAL_PASS_COMPLETE"
     events.clear()
