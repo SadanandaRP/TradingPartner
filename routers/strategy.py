@@ -1543,7 +1543,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 "ask":(q or {}).get("ask"),"spread_pct":(q or {}).get("spread_pct"),
                 "quality_reasons":(q or {}).get("quality_reasons",[])}
             if not q or not q.get("quote_valid") or not q.get("quote_fresh"):
-                reasons=(q or {}).get("quality_reasons",[])
+                reasons=(q or {}).get("entry_rejection_reasons") or (q or {}).get("quality_reasons",[])
                 raise ValueError("FRESH_SYMBOL_QUOTE_REQUIRED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
             if not q.get("bid") or not q.get("ask") or Decimal(str(q["bid"])) <= 0 or Decimal(str(q["ask"])) < Decimal(str(q["bid"])):
                 raise ValueError("VALID_TWO_SIDED_SYMBOL_QUOTE_REQUIRED")
