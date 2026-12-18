@@ -104,21 +104,28 @@ def _save_budget(day, count, last_epoch, quota_paused=False):
 
 def _research_decisions(result):
     """Merge final decisions with complete per-symbol stage diagnostics."""
+    def roster_key(value):
+        key = str(value or "").strip().upper()
+        if key.startswith("NSE:") and key.endswith("-EQ"):
+            return key[4:-3]
+        return key
+
     rows = result.get("signals") or []
     decisions_by_symbol = {
-        str(row.get("symbol")): dict(row)
+        roster_key(row.get("symbol")): dict(row)
         for row in rows if isinstance(row, dict) and row.get("symbol")
     }
     diagnostics = result.get("symbol_diagnostics") or {}
     for symbol, diagnostic in diagnostics.items():
         if not isinstance(diagnostic, dict):
             continue
-        existing = decisions_by_symbol.get(str(symbol), {})
+        key = roster_key(symbol)
+        existing = decisions_by_symbol.get(key, {})
         outcome = diagnostic.get("outcome") or {}
         merged = {**outcome, **existing}
-        merged["symbol"] = str(symbol)
+        merged["symbol"] = existing.get("symbol") or str(symbol)
         merged["diagnostics"] = diagnostic
-        decisions_by_symbol[str(symbol)] = merged
+        decisions_by_symbol[key] = merged
     coverage = result.get("scan_coverage") or {}
     requested_symbols = list(coverage.get("requested_symbols") or [])
     skip_reasons = coverage.get("symbol_skip_reasons") or {}
@@ -136,11 +143,11 @@ def _research_decisions(result):
         requested_symbols = list(skip_reasons)
 
     for symbol in requested_symbols:
-        key = str(symbol)
+        key = roster_key(symbol)
         if key not in decisions_by_symbol:
-            reason = skip_reasons.get(symbol) or skip_reasons.get(key)
+            reason = skip_reasons.get(symbol) or skip_reasons.get(key) or skip_reasons.get(str(symbol))
             decisions_by_symbol[key] = {
-                "symbol": key,
+                "symbol": str(symbol),
                 "status": "SKIPPED" if reason else "DIAGNOSTIC_ONLY",
                 "reason": reason or "NO_PER_SYMBOL_OUTCOME_RETURNED_BY_SCAN",
                 "source": "SCANNER_COVERAGE_DIAGNOSTIC",
