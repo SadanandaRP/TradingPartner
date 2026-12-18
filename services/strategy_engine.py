@@ -360,7 +360,8 @@ def _setup_diagnostic_timestamp(row):
 
 
 def _setup_input_diagnostics(candles_5m, candles_15m, session_rows=None, *,
-                            indicators=None, failed_stage=None, reason=None):
+                            indicators=None, failed_stage=None, reason=None,
+                            minimum_score=None):
     """Build compact, factual setup evidence for every early and completed decision."""
     session = list(session_rows or [])
     stamps = [_setup_diagnostic_timestamp(row) for row in session]
@@ -387,7 +388,7 @@ def _setup_input_diagnostics(candles_5m, candles_15m, session_rows=None, *,
         "indicator_values": dict(indicators or {}),
         "thresholds": {
             "minimum_adx_15m": "18",
-            "minimum_setup_score": None,
+            "minimum_setup_score": str(minimum_score) if minimum_score is not None else None,
             "pullback_retracement_minimum": "0.25",
             "pullback_retracement_maximum": "0.60",
             "minimum_runway_r": "2.0",
@@ -402,7 +403,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_candles,
             failed_stage="HISTORICAL_INPUT",
-            reason="INSUFFICIENT_HISTORICAL_BARS",
+            reason="INSUFFICIENT_HISTORICAL_BARS", minimum_score=minimum_score,
         )
         return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS",
                 "setup_diagnostics":diagnostic}
@@ -444,6 +445,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="INDICATOR_VALIDATION", reason="INDICATOR_WARMUP",
+            minimum_score=minimum_score,
         )
         return {"symbol":symbol,"status":"REJECTED","reason":"INDICATOR_WARMUP",
                 "setup_diagnostics":diagnostic}
@@ -451,6 +453,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="TREND_STRENGTH", reason="ADX_BELOW_18",
+            minimum_score=minimum_score,
         )
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_BELOW_18",
                 "setup_diagnostics":diagnostic}
@@ -460,6 +463,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="RELATIVE_VOLUME", reason="TIME_OF_DAY_RVOL_UNAVAILABLE",
+            minimum_score=minimum_score,
         )
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"TIME_OF_DAY_RVOL_UNAVAILABLE",
                 "setup_diagnostics":diagnostic}
@@ -467,6 +471,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="SAME_SESSION_CANDLES", reason="NO_CURRENT_SESSION_CANDLES",
+            minimum_score=minimum_score,
         )
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_CURRENT_SESSION_CANDLES",
                 "setup_diagnostics":diagnostic}
@@ -477,6 +482,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="SAME_SESSION_CANDLES", reason="INVALID_SESSION_CANDLE_TIMESTAMP",
+            minimum_score=minimum_score,
         )
         return {"symbol":symbol,"status":"REJECTED","reason":"INVALID_SESSION_CANDLE_TIMESTAMP",
                 "setup_diagnostics":diagnostic}
@@ -484,6 +490,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="SAME_SESSION_CANDLES", reason="CROSS_SESSION_SETUP_WINDOW",
+            minimum_score=minimum_score,
         )
         return {"symbol":symbol,"status":"REJECTED","reason":"CROSS_SESSION_SETUP_WINDOW",
                 "setup_diagnostics":diagnostic}
@@ -491,6 +498,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="SAME_SESSION_CANDLES", reason="OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES",
+            minimum_score=minimum_score,
         )
         return {"symbol":symbol,"status":"REJECTED","reason":"OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES",
                 "setup_diagnostics":diagnostic}
@@ -498,6 +506,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="SAME_SESSION_CANDLES", reason="GAP_IN_SESSION_SETUP_CANDLES",
+            minimum_score=minimum_score,
         )
         return {"symbol":symbol,"status":"REJECTED","reason":"GAP_IN_SESSION_SETUP_CANDLES",
                 "setup_diagnostics":diagnostic}
@@ -505,6 +514,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="SAME_SESSION_SETUP", reason="INSUFFICIENT_SAME_SESSION_SETUP_BARS",
+            minimum_score=minimum_score,
         )
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"INSUFFICIENT_SAME_SESSION_SETUP_BARS",
                 "setup_diagnostics":diagnostic}
@@ -512,6 +522,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
     diagnostics = {
         **_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            minimum_score=minimum_score,
         ),
         "failed_stage": None,
         "failure_reason": None,
