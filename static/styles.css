@@ -1245,3 +1245,26 @@ td{color:#b8c4ce}
 .scanner-error-fact b{display:block;margin-top:6px;color:#e5d8ca;font:500 10px var(--mono);overflow-wrap:anywhere;white-space:pre-wrap}
 #scanner-error-traceback{max-height:420px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:#d4c5b7;font:10px/1.55 var(--mono)}
 @media(max-width:700px){.scanner-error-facts{grid-template-columns:1fr}}
+
+
+/* Compact, copy-friendly scanner decision ledger */
+.scanner-master-scroll{max-height:68vh;overflow:auto}
+.scanner-master-table{min-width:900px;width:100%;table-layout:auto}
+.scanner-master-table th{position:sticky;top:0;z-index:2;background:var(--panel,#111820);white-space:nowrap}
+.scanner-master-table td{min-width:0;max-width:340px;vertical-align:top;white-space:normal;overflow-wrap:anywhere;padding:8px 9px}
+.scanner-master-table td:first-child{position:static;min-width:90px;max-width:120px;background:transparent}
+.scanner-master-table td:nth-child(2){min-width:125px}
+.scanner-master-table td:nth-child(3){min-width:145px;max-width:190px}
+.scanner-master-table td:nth-child(4){min-width:180px;max-width:360px}
+.scanner-ledger-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.scanner-ledger-copy{white-space:nowrap;padding:7px 11px;font-size:11px}
+#scanner-ledger-copy-status{color:var(--text-muted,#8192a4);font-size:10px}
+.ledger-pill{display:inline-block;padding:3px 6px;border-radius:4px;font-size:9px;line-height:1.35;font-weight:700;letter-spacing:.02em;background:rgba(130,150,170,.12);color:var(--text-secondary,#c1ccd8)}
+.ledger-pill.pass{background:rgba(80,190,140,.12);color:#80d5b1}
+.ledger-pill.fail{background:rgba(220,100,100,.12);color:#e4a0a0}
+.ledger-muted{color:var(--text-muted,#8192a4);font-size:10px}
+.ledger-details{min-width:110px}
+.ledger-details>summary{cursor:pointer;color:#8ea5ba;font-size:10px;white-space:nowrap}
+.ledger-details>div{max-width:520px;max-height:280px;overflow:auto;margin-top:6px;padding:7px 9px;background:rgba(0,0,0,.14);border-radius:4px}
+.ledger-details p{margin:3px 0;color:var(--text-secondary,#b7c0ca);font-size:10px;line-height:1.45;overflow-wrap:anywhere}
+@media(max-width:760px){.scanner-master-table{min-width:820px}.scanner-master-table td{padding:7px 6px}.scanner-ledger-actions{justify-content:flex-start}}
