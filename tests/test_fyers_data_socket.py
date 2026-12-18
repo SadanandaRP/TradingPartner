@@ -2991,7 +2991,7 @@ def test_event_worker_keeps_processing_while_sequential_candle_pass_is_blocked(m
         "vol_traded_today": 1000, "open_price": 99.0,
         "high_price": 100.0, "low_price": 98.5, "prev_close_price": 98.0,
     }
-    message_queue.put((time.perf_counter(), live_tick))
+    message_queue.put((time.perf_counter(), int(stream._state.get("feed_generation") or 0), live_tick))
 
     try:
         assert event_processed.wait(timeout=1), (
