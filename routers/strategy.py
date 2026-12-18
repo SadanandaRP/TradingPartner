@@ -1585,7 +1585,8 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             # concentration, correlation and liquidity checks have been computed.
             paper_stage="CENTRAL_ENTRY_AUTHORITY"
             authority=authorize_paper_entry(quote=q,phase="PHASE_1_VALIDATION",
-                instrument_valid=True,candles_complete=True,
+                instrument_valid=(symbol in WATCHLIST and q.get("fyers_symbol")==WATCHLIST.get(symbol)),
+                candles_complete=True,
                 expected_trigger_bar_timestamp=signal["trigger_bar_timestamp"],
                 automatic_paper_mode=True)
             paper_context["entry_authority"]={"authorized":authority.get("authorized"),
