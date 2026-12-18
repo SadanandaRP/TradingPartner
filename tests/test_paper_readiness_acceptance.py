@@ -34,6 +34,10 @@ def isolated_db(tmp_path, monkeypatch):
             "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
             ("paper_weekly_risk_state", json.dumps(weekly_state)),
         )
+        db.execute(
+            "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
+            ("paper_account_starting_capital", "100000"),
+        )
     import services.risk as risk
     monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
         "weekly_available": True, "weekly_halted": False,
