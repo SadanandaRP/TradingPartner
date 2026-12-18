@@ -4092,7 +4092,9 @@ def _stop_fyers_data_socket():
         worker.join(timeout=0.25)
     active = [
         thread.name for thread in threading.enumerate()
-        if thread.is_alive() and thread.name.startswith("TradingPartnerFyers")
+        if thread.is_alive()
+        and thread.name.startswith("TradingPartnerFyers")
+        and thread.name != "TradingPartnerFyersSocketCloser"
     ]
     if worker and worker.is_alive():
         _logger.info("FYERS Data Socket worker remains active after bounded shutdown.")
