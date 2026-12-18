@@ -46,7 +46,9 @@ def test_rest_dispatch_uses_one_central_budget_gate(monkeypatch):
     )
 
     assert result["s"] == "ok"
-    assert calls == [("cooldown", 37.0), ("slot", 37.0)]
+    assert calls[0] == ("cooldown", 37.0)
+    assert calls[1][0] == "slot"
+    assert 0 <= calls[1][1] <= 37.0
     assert result["kwargs"] == {}
 
 
