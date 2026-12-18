@@ -227,23 +227,52 @@ def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
 
 
 def setup_no_signal_reason(diagnostics):
-    """Classify the deepest completed setup stage without changing acceptance rules."""
-    if diagnostics.get("valid_triggers",0)<=0:
-        return "NO_VALID_IMPULSE_PULLBACK_TRIGGER"
-    if diagnostics.get("score_passes",0)<=0:
+    """Return the most advanced concrete rejection observed across tested setup windows."""
+    if diagnostics.get("score_passes", 0) <= 0 and diagnostics.get("valid_triggers", 0) > 0:
         return "TRIGGER_SCORE_BELOW_MINIMUM"
-    stop_failures=diagnostics.get("stop_distance_failures",0)
-    runway_failures=diagnostics.get("runway_failures",0)
-    other_failures=diagnostics.get("level_validation_failures",0)
-    if stop_failures and runway_failures:
-        return "STOP_DISTANCE_AND_2R_RUNWAY_FAILED"
-    if stop_failures:
-        return "STOP_DISTANCE_OUT_OF_RANGE"
-    if runway_failures:
-        return "MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
-    if other_failures:
-        return "STOP_OR_RUNWAY_VALIDATION_FAILED"
-    return "NO_QUALIFYING_SETUP_AFTER_VALIDATION"
+    if diagnostics.get("score_passes", 0) > 0:
+        stop_failures = diagnostics.get("stop_distance_failures", 0)
+        runway_failures = diagnostics.get("runway_failures", 0)
+        other_failures = diagnostics.get("level_validation_failures", 0)
+        if stop_failures and runway_failures:
+            return "STOP_DISTANCE_AND_2R_RUNWAY_FAILED"
+        if stop_failures:
+            return "STRUCTURAL_STOP_VALIDATION_FAILED"
+        if runway_failures:
+            return "MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+        if other_failures:
+            return "STOP_OR_RUNWAY_VALIDATION_FAILED"
+
+    # Rank concrete setup-stage failures by how far the candidate progressed.
+    stage_priority = {
+        "TRIGGER_CONFIRMATION": 5,
+        "DIRECTION_CONFIRMATION": 4,
+        "PULLBACK_RETRACEMENT": 3,
+        "IMPULSE": 2,
+        "SETUP_WINDOW": 1,
+    }
+    observed = {}
+    for window in diagnostics.get("window_records", []):
+        reason = window.get("rejection_reason")
+        stage = window.get("rejection_stage", "SETUP_WINDOW")
+        if reason:
+            observed.setdefault((stage, reason), 0)
+            observed[(stage, reason)] += 1
+        for attempt in window.get("attempts", []):
+            reason = attempt.get("rejection_reason")
+            stage = attempt.get("rejection_stage")
+            if reason and stage:
+                observed.setdefault((stage, reason), 0)
+                observed[(stage, reason)] += 1
+    if observed:
+        (stage, reason), _count = max(
+            observed.items(),
+            key=lambda item: (stage_priority.get(item[0][0], 0), item[1], item[0][1]),
+        )
+        return reason
+    if diagnostics.get("windows_tested", 0) == 0:
+        return "NO_COMPLETE_IMPULSE_PULLBACK_TRIGGER_WINDOW"
+    return "INSUFFICIENT_SETUP_DIAGNOSTICS"
 
 def target_stop_r(peak_r, entry, one_r, side, friction_per_share=0, peak_cap_r=None):
     """Cost-aware profit lock; optionally cap the peak-R input for live management."""
@@ -561,16 +590,24 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             "trigger_candle":{k:c.get(k) for k in ("timestamp","open","high","low","close","volume")},"attempts":[]}
         window_stamps=[normalize_epoch_seconds(x["timestamp"]) for x in impulse+pull+[c]]
         if any(b-a!=300 for a,b in zip(window_stamps,window_stamps[1:])):
+            window_record["rejection_stage"]="SETUP_WINDOW"
             window_record["rejection_reason"]="GAP_IN_SETUP_WINDOW"
             diagnostics["window_records"].append(window_record)
             continue
-        if bullish or bearish:
-            diagnostics["directional_impulses"] += 1
+        if not bullish and not bearish:
+            window_record["rejection_stage"]="IMPULSE"
+            window_record["rejection_reason"]="IMPULSE_NOT_DIRECTIONAL"
+            diagnostics["window_records"].append(window_record)
+            continue
+        diagnostics["directional_impulses"] += 1
         if bullish:
             retrace=pullback_retracement("LONG",imp_high,imp_low,pull)
             in_band=retrace is not None and D(".25")<=retrace<=D(".60")
             long_attempt={"side":"LONG","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
             window_record["attempts"].append(long_attempt)
+            if not in_band:
+                long_attempt["rejection_stage"]="PULLBACK_RETRACEMENT"
+                long_attempt["rejection_reason"]="PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
             if in_band:
                 diagnostics["pullbacks_in_range"] += 1
                 long_attempt["trigger_candle_direction_match"]=dec(c["close"])>dec(c["open"])
@@ -585,6 +622,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             in_band=retrace is not None and D(".25")<=retrace<=D(".60")
             short_attempt={"side":"SHORT","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
             window_record["attempts"].append(short_attempt)
+            if not in_band:
+                short_attempt["rejection_stage"]="PULLBACK_RETRACEMENT"
+                short_attempt["rejection_reason"]="PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
             if in_band:
                 diagnostics["pullbacks_in_range"] += 1
                 short_attempt["trigger_candle_direction_match"]=dec(c["close"])<dec(c["open"])
