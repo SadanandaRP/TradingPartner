@@ -759,40 +759,37 @@ function renderScannerDeepDiagnostics(s){
   return parts.filter(Boolean).join("");
  };
  const evidence=d=>{
-  const o=outcome(d),stages=d.stages||{},setup=setupOf(d);
-  const pipeline=stageNames.map(([key])=>stageDetail(key,stages[key])).filter(Boolean).join("");
-  const blockers=o.execution_blockers||stages.final_outcome?.entry_blockers||[];
-  const risk=o.risk_checks||stages.final_outcome?.risk_checks||{};
-  const paper=d.paper_entry||{};
-  const entryFacts=[
-   ["Entry reference",o.entry_reference||stages.final_outcome?.entry_reference],
-   ["Stop loss",o.stop_loss||stages.final_outcome?.stop_loss],
-   ["Target",o.target_price||stages.final_outcome?.target_price],
-   ["Risk checks",risk],["Paper-entry blockers",blockers]
+  const o=outcome(d),stages=d.stages||{},setup=setupOf(d),paper=d.paper_entry||{};
+  const pipeline=stageNames.filter(([key])=>key!=="final_outcome").map(([key])=>stageDetail(key,stages[key])).filter(Boolean).join("");
+  const decisionFacts=facts([
+   ["Decision",decision(d)],["Failed stage",setup.failed_stage||stageSummary(d)],
+   ["Reason",reasonText(d)],["Paper entry status",paper.status],
+   ["Research score",o.score],["Side",o.side]
+  ]);
+  const setupHtml=setupDetails(d)||'<p>No setup measurements were recorded.</p>';
+  const riskFacts=facts([
+   ["Entry reference",o.entry_reference||paper.entry_price],
+   ["Stop loss",o.stop_loss||paper.stop_loss],["Target",o.target_price||paper.target_price],
+   ["One R",o.one_r],["Runway R",o.runway_r],
+   ["Risk checks",o.risk_checks||stages.final_outcome?.risk_checks],
+   ["Execution blockers",o.execution_blockers||stages.final_outcome?.entry_blockers],
+   ["Paper attempt",paper.attempted],["Paper failure stage",paper.failed_stage],
+   ["Paper failure reason",paper.reason],["Quantity",paper.quantity],
+   ["Paper position ID",paper.position_id],["Entry checks",paper.checks]
+  ]);
+  const timingFacts=facts(Object.entries(d.timings_seconds||{}).map(([k,v])=>[human(k)+" timing (sec)",v]));
+  return [
+   '<div class="ledger-cell-block">'+section("Decision",decisionFacts)+'</div>',
+   '<div class="ledger-cell-block">'+(pipeline?section("Earlier pipeline checks",pipeline):'<p>No earlier-stage diagnostics recorded.</p>')+'</div>',
+   '<div class="ledger-cell-block">'+setupHtml+'</div>',
+   '<div class="ledger-cell-block">'+section("Risk and paper-entry checks",riskFacts)+'</div>',
+   '<div class="ledger-cell-block">'+section("Independent validation",validationDetails(d))+section("Stage timings",timingFacts)+'</div>'
   ];
-  const timing=d.timings_seconds||{};
-  const timingFacts=Object.entries(timing).map(([k,v])=>[human(k).replace(/ seconds?/i,""),Number(v).toFixed(3)+" sec"]);
-  const content=
-   section("Why no paper entry",facts([["Decision",decision(d)],["Main reason",reasonText(d)],["Failed stage",setup.failed_stage||stageSummary(d)],["Paper entry opened",o.paper_entry_opened===true],["Paper entry rejected",o.paper_entry_rejected===true]]))+
-   section("Scanner pipeline",pipeline)+
-   setupDetails(d)+
-   section("Paper-entry result",facts([
-    ["Paper entry status",paper.status],["Attempted",paper.attempted],["Failed at",paper.failed_stage],
-    ["Reason",paper.reason],["Position ID",paper.position_id],["Quantity",paper.quantity],
-    ["Entry price",paper.entry_price],["Stop loss",paper.stop_loss],["Target",paper.target_price],
-    ["Checks and evidence",paper.checks]
-   ]))+
-   section("Signal levels and risk checks",facts(entryFacts))+
-   section("Independent validation",validationDetails(d))+
-   section("Stage timings",facts(timingFacts));
-  return '<details class="ledger-evidence"><summary>More / details · full candidate diagnostics</summary><div class="ledger-evidence-body">'+(content||'<p>No additional diagnostics were recorded for this symbol.</p>')+'</div></details>';
  };
- const reason=d=>reasonText(d);
  const table=rows.map(d=>{
-  const o=outcome(d),symbol=d.symbol||"—",decisionText=decision(d),stage=stageSummary(d),why=reason(d);
-  const score=o.score??o.setup_diagnostics?.composite_score??"—";
+  const symbol=d.symbol||"—",cells=evidence(d),decisionText=decision(d);
   const cls=decisionText.includes("OPENED")||decisionText==="SIGNAL"?"pass":decisionText.includes("BLOCKED")||decisionText.includes("REJECTED")||decisionText==="SKIPPED"?"fail":"neutral";
-  return '<tr><td><b>'+esc(symbol)+'</b></td><td><span class="ledger-pill '+cls+'">'+esc(decisionText)+'</span></td><td>'+esc(stage)+'</td><td>'+esc(why)+'</td><td>'+esc(scalar(score))+'</td><td>'+evidence(d)+'</td></tr>';
+  return '<tr><td class="ledger-symbol"><b>'+esc(symbol)+'</b></td><td><span class="ledger-pill '+cls+'">'+esc(decisionText)+'</span>'+cells[0]+'</td><td>'+cells[1]+'</td><td>'+cells[2]+'</td><td>'+cells[3]+'</td><td>'+cells[4]+'</td></tr>';
  }).join("");
  const body=$("scanner-master-table");
  if(body)body.innerHTML=table||'<tr><td colspan="6" class="empty-cell">No symbol decisions returned for this scan.</td></tr>';
@@ -802,10 +799,15 @@ function renderScannerDeepDiagnostics(s){
  if(count)count.title="Feed: "+(quality.status||readiness.status||"UNKNOWN")+" · History preload: "+(preload.status||"UNKNOWN")+" · Coverage: "+(coverage.requested??"—")+" · Volume verified: "+(coverage.watchlist_volume_verified??0)+" · Validation: "+(validation.status||"NOT RUN");
  const copy=$("scanner-ledger-copy"),copyStatus=$("scanner-ledger-copy-status");
  if(copy)copy.onclick=async()=>{
-  const tsv=[["SYMBOL","DECISION","LAST STAGE","REASON","SCORE"],...rows.map(d=>[d.symbol||"—",decision(d),stageSummary(d),reason(d),scalar(outcome(d).score??outcome(d).setup_diagnostics?.composite_score??"—")])].map(row=>row.map(v=>String(v).replace(/[\t\r\n]+/g," ")).join("\t")).join("\n");
-  try{await navigator.clipboard.writeText(tsv);if(copyStatus)copyStatus.textContent="Copied "+rows.length+" rows";}
+  const headers=["SYMBOL","DECISION AND REASON","PIPELINE CHECKS","SETUP INPUTS AND WINDOWS","RISK AND PAPER ENTRY","INDEPENDENT VALIDATION AND TIMINGS"];
+  const tableNode=$("scanner-master-table");
+  const tsv=[headers,...Array.from(tableNode?.querySelectorAll("tr")||[]).map(tr=>
+   Array.from(tr.querySelectorAll("td")).map(td=>td.innerText.replace(/\s*\n\s*/g," · ").replace(/[\t\r]+/g," ").trim())
+  )].map(row=>row.map(v=>String(v??"").replace(/\t/g," ").replace(/\n/g," | ")).join("\t")).join("\n");
+  try{await navigator.clipboard.writeText(tsv);if(copyStatus)copyStatus.textContent="Copied full audit for "+rows.length+" symbols";}
   catch(e){if(copyStatus)copyStatus.textContent="Clipboard unavailable — select and copy the table text";}
  };
+
 }
 function renderScanProgress(p,scanStatus="UNKNOWN",scanReason=""){
  const stage=$("scan-progress-stage"),detail=$("scan-progress-detail"),badge=$("scan-progress-state"),elapsed=$("scan-progress-elapsed"),fill=$("scan-progress-fill");
