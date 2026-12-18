@@ -125,7 +125,6 @@ def test_intraday_history_cache_is_reused_for_the_session(monkeypatch):
     clock = {"now": 100.0}
     fake_client = client
     monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload, **kwargs: getattr(fake_client, method)(payload))
-    monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: None)
     monkeypatch.setattr(history.time, "monotonic", lambda: clock["now"])
     history._CACHE.clear()
 
@@ -138,14 +137,16 @@ def test_intraday_history_cache_is_reused_for_the_session(monkeypatch):
     assert client.calls == 1
 
 
-def test_intraday_history_waits_for_shared_rest_slot(monkeypatch):
+def test_intraday_history_passes_wait_budget_to_shared_rest_scheduler(monkeypatch):
     calls = []
     fake_client = FakeFyers([[TS, "100", "102", "99", "101", "1000"]])
-    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload, **kwargs: getattr(fake_client, method)(payload))
-    monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: calls.append(kwargs))
+    def fake_rest(method, *args, **kwargs):
+        calls.append(kwargs.get("rate_limit_wait_seconds"))
+        return getattr(fake_client, method)(args[0])
+    monkeypatch.setattr(history, "run_fyers_rest_call", fake_rest)
     history._CACHE.clear()
     history.fetch_history("NSE:WAITFORBUDGET-EQ", "5", 1, end_date=date(2026, 12, 4))
-    assert calls == [{"max_wait_seconds": 1.5}]
+    assert calls == [1.5]
 
 
 def test_strategy_history_keeps_price_valid_socket_bar_when_volume_is_unverified(monkeypatch):
@@ -325,7 +326,6 @@ def test_index_intraday_history_cache_expires_quickly_but_equity_cache_is_sessio
     clock = {"now": 100.0}
     fake_client = client
     monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload, **kwargs: getattr(fake_client, method)(payload))
-    monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: None)
     monkeypatch.setattr(history.time, "monotonic", lambda: clock["now"])
     history._CACHE.clear()
     history.fetch_history("NSE:NIFTY50-INDEX", "5", 1, end_date=date(2026, 12, 4), cache_ttl_seconds=45)
@@ -352,7 +352,6 @@ def test_daily_history_cache_persists_across_process_memory_reset(monkeypatch, t
     client = CountingFyers()
     fake_client = client
     monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload, **kwargs: getattr(fake_client, method)(payload))
-    monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: None)
     monkeypatch.setattr(history, "_DAILY_DISK_CACHE_DIR", tmp_path)
     history._CACHE.clear()
     first = history.fetch_history("NSE:PERSIST-EQ", "D", 35, end_date=today)
