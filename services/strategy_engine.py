@@ -316,7 +316,8 @@ def candle_conviction_spread_score(side,candle,spread_pct):
     close_score=((location-D(".70"))/D(".30")*100 if side=="LONG"
                  else (D(".30")-location)/D(".30")*100)
     close_score=max(D(0),min(D(100),close_score))
-    spread_score=max(D(0),min(D(100),D(100)-spread/D(".08")*100))
+    # Smoothly penalize observed execution cost without a fixed 0.08% cutoff.
+    spread_score=D(100)/(D(1)+spread)
     return body*D(".40")+close_score*D(".30")+spread_score*D(".30")
 
 def directional_session_travel(side, entry, day_open):
