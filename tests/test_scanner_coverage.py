@@ -254,14 +254,18 @@ def test_fyers_json_master_filters_bad_rows_and_requires_active_cash_watchlist()
     assert parsed["active_equity_count"] == 500
 
 
-def test_fyers_json_master_rejects_missing_watchlist_and_small_active_universe():
+def test_fyers_json_master_keeps_available_universe_when_watchlist_member_is_missing():
     from services.market_data import WATCHLIST
     payload = _valid_master_payload()
     payload.pop(WATCHLIST["RELIANCE"])
     payload["NSE:REPLACEMENT-EQ"] = {
         "exchange":10,"segment":10,"exInstType":0,"tradeStatus":1,"tickSize":"0.05"}
-    with pytest.raises(ValueError, match="missing active watchlist"):
-        scanner._parse_fyers_json_master(json.dumps(payload).encode(), session_date="2026-12-08")
+    parsed = scanner._parse_fyers_json_master(
+        json.dumps(payload).encode(), session_date="2026-12-08"
+    )
+    assert parsed["active_equity_count"] == 500
+    assert "RELIANCE" in parsed["missing_watchlist_symbols"]
+    assert "RELIANCE" not in parsed["tick_sizes"]
 
 
 def test_load_instrument_tick_sizes_uses_same_day_cache_and_baseline(monkeypatch, tmp_path):
