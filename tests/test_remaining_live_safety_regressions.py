@@ -112,36 +112,50 @@ def test_local_candles_aggregate_ohlcv_without_inventing_initial_volume(monkeypa
     monkeypatch.setattr(stream.time, "time", lambda: clock["now"])
     symbol = "NSE:RELIANCE-EQ"
 
-    assert stream.handle_message(_tick(symbol, first, ltp=100, volume=1000))
-    second = first + 60
-    clock["now"] = second
-    assert stream.handle_message(_tick(symbol, second, ltp=103, volume=1020, last_qty=20))
+    observations = [
+        (100, 1000, None),
+        (101, 1020, 20),
+        (103, 1040, 20),
+        (102, 1060, 20),
+        (104, 1080, 20),
+        (105, 1100, 20),
+    ]
+    for index, (ltp, cumulative, last_qty) in enumerate(observations):
+        stamp = first + index * 60
+        clock["now"] = stamp
+        assert stream.handle_message(_tick(
+            symbol, stamp, ltp=ltp, volume=cumulative, last_qty=last_qty,
+        ))
 
+    # Five completed 1m sources now exist; the sixth minute is only forming.
+    clock["now"] = first + 300
+    stream._rebuild_derived_candles(symbol)
     one = stream.candle_snapshot(symbol, 1, completed_only=False)
     five = stream.candle_snapshot(symbol, 5, completed_only=False)
     fifteen = stream.candle_snapshot(symbol, 15, completed_only=False)
-    assert len(one) == 2
+
+    assert len(one) == 6
     assert one[0]["volume"] == 0  # no baseline or last-trade quantity on first tick
-    assert one[1]["volume"] == 20
-    # The prior socket observation was in the preceding 1m interval. The
-    # cumulative-volume delta exactly matches this trade's quantity, so this
-    # newly observed 1m bar has a verified volume baseline.
+    assert [row["volume"] for row in one[1:5]] == [20, 20, 20, 20]
     assert one[1]["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
     assert one[1]["volume_baseline_valid"] is True
+
+    assert len(five) == 1
     assert five[0]["open"] == 100
-    assert five[0]["high"] == 103
+    assert five[0]["high"] == 104
     assert five[0]["low"] == 100
-    assert five[0]["close"] == 103
-    assert five[0]["volume"] == 20
+    assert five[0]["close"] == 104
+    assert five[0]["volume"] == 80
     # The first cumulative observation occurred after the interval opened.
-    # A later delta cannot reconstruct the unobserved beginning of the bar.
+    # Later exact trade deltas cannot reconstruct the unobserved first minute.
     assert five[0]["volume_baseline_valid"] is False
     assert five[0]["volume_source"] == "DERIVED_FROM_1M_BASELINE_UNVERIFIED"
+
     assert len(fifteen) == 1
-    assert fifteen[0]["close"] == 103
-    assert fifteen[0]["volume"] == 20
+    assert fifteen[0]["close"] == 104
+    assert fifteen[0]["volume"] == 80
     assert fifteen[0]["volume_baseline_valid"] is False
-    assert fifteen[0]["volume_source"] == "DERIVED_FROM_1M_BASELINE_UNVERIFIED"
+    assert fifteen[0]["volume_source"] == "DERIVED_FROM_5M_BASELINE_UNVERIFIED"
 
 
 def test_candle_snapshot_rejects_unsupported_resolution():
