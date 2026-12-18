@@ -456,15 +456,16 @@ def _apply_price_queue_overflow():
         first_overflow = not _queue_diagnostics.get("overflow_latched")
         if first_overflow:
             _queue_diagnostics["overflow_count"] += 1
-            _queue_diagnostics["overflow_latched"] = True
-    if first_overflow:
-        _invalidate_active_five_minute_volume_buckets("LOCAL_QUEUE_DATA_GAP")
-        with _LOCK:
-            _socket_diagnostics["last_feed_gap_at"] = time.time()
-            # A local dropped-event gap is not a transport reconnect.
-            # Keep the socket connected and let clean symbols continue scanning.
-            _state.update(status="DEGRADED", local_queue_data_gap=True,
-                          last_error="MESSAGE_QUEUE_OVERFLOW_DATA_GAP")
+        _queue_diagnostics["overflow_latched"] = True
+    # The callback may have latched the diagnostic before the worker consumes
+    # this event. Always apply the integrity consequences, but count only once.
+    _invalidate_active_five_minute_volume_buckets("LOCAL_QUEUE_DATA_GAP")
+    with _LOCK:
+        _socket_diagnostics["last_feed_gap_at"] = time.time()
+        # A local dropped-event gap is not a transport reconnect.
+        # Keep the socket connected and let clean symbols continue scanning.
+        _state.update(status="DEGRADED", local_queue_data_gap=True,
+                      last_error="MESSAGE_QUEUE_OVERFLOW_DATA_GAP")
     _QUEUE_OVERFLOW_EVENT.clear()
 
 
@@ -3792,8 +3793,28 @@ def _on_message(message):
     except queue.Full:
         if isinstance(message, dict) and message.get("type") == "dp":
             _DEPTH_QUEUE_OVERFLOW_EVENT.set()
+            if _QUEUE_DIAGNOSTICS_LOCK.acquire(blocking=False):
+                try:
+                    first = not _DEPTH_QUEUE_DIAGNOSTICS.get("overflow_latched")
+                    if first:
+                        _DEPTH_QUEUE_DIAGNOSTICS["overflow_count"] += 1
+                    _DEPTH_QUEUE_DIAGNOSTICS["overflow_latched"] = True
+                finally:
+                    _QUEUE_DIAGNOSTICS_LOCK.release()
         else:
             _QUEUE_OVERFLOW_EVENT.set()
+            if _QUEUE_DIAGNOSTICS_LOCK.acquire(blocking=False):
+                try:
+                    first = not _queue_diagnostics.get("overflow_latched")
+                    if first:
+                        _queue_diagnostics["overflow_count"] += 1
+                        shard_index = _SYMBOL_QUEUE_INDEX.get(symbol, 0) if isinstance(payload, dict) else 0
+                        _queue_shard_diagnostics[str(shard_index)]["overflow_count"] += 1
+                    else:
+                        _queue_diagnostics["dropped_after_overflow"] += 1
+                    _queue_diagnostics["overflow_latched"] = True
+                finally:
+                    _QUEUE_DIAGNOSTICS_LOCK.release()
         # Queue loss affects local data integrity, never socket transport state.
     except Exception:
         if _CALLBACK_DIAGNOSTICS_LOCK.acquire(blocking=False):
