@@ -223,3 +223,35 @@ def test_rank_candidates_can_select_more_than_five_from_one_sector():
     ]
     selected = rank_candidates(rows, limit=8)
     assert len(selected) == 8
+
+
+def test_observed_spread_above_old_point_zero_eight_limit_is_not_rejected():
+    quote = {
+        "quote_valid": True, "breadth_valid": True, "breadth_fresh": True,
+        "spread_pct": 0.12, "ltp": 100, "open": 99,
+    }
+    result, reason = strategy._research_quote_context(quote, [{"timestamp": 1}])
+    assert reason is None
+    assert result["spread_pct"] == 0.12
+    assert result["spread_basis"] == "OBSERVED"
+
+
+def test_opening_gap_is_diagnostic_and_not_a_candidate_hard_gate():
+    source = inspect.getsource(strategy.scan)
+    assert "OPENING_GAP_EXCEEDS_CONFIGURED_LIMIT" not in source
+    assert '"opening_gap_restriction_enabled":False' in source
+    assert "opening_gap_pct_is_diagnostic_only" in source
+
+
+def test_legacy_screen_does_not_reject_spread_or_opening_gap():
+    from services.scanner import screen_equity
+    row = {
+        "live_margin_per_share": "100",
+        "adr14_pct": "1",
+        "max_spread_pct": "0.20",
+    }
+    passed, reasons = screen_equity(
+        row, india_vix="15", slot_margin_cap="1000", opening_gap_pct="8"
+    )
+    assert passed is True
+    assert reasons == []
