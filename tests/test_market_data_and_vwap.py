@@ -264,7 +264,7 @@ def test_fyers_depth_uses_centralized_rest_scheduler_budget(monkeypatch):
     calls = []
     class FakeFyers:
         def depth(self, data):
-            now = int(time.time())
+            now = int(datetime.now(timezone.utc).timestamp())
             return {"s":"ok","d":{"NSE:RELIANCE-EQ":{
                 "bids":[{"price":100.00,"volume":50}],
                 "ask":[{"price":100.05,"volume":60}],
@@ -278,7 +278,8 @@ def test_fyers_depth_uses_centralized_rest_scheduler_budget(monkeypatch):
     monkeypatch.setattr(module, "_DEPTH_CACHE", {})
     result = module._fetch_live_depth_uncached("RELIANCE")
     assert result["depth_valid"] is True
-    assert calls == [1.5]
+    # The shared FYERS REST scheduler applies its default wait budget centrally.
+    assert calls == [None]
 
 
 def test_fyers_depth_cache_reuses_success_without_refreshing_snapshot_time(monkeypatch):
