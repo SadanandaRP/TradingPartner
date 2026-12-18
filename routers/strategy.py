@@ -269,18 +269,20 @@ def _research_quote_context(quote,candles):
         if not math.isfinite(price) or not math.isfinite(opening) or price<=0 or opening<=0:
             return None,"POSITIVE_FINITE_RESEARCH_PRICE_OR_SESSION_OPEN_REQUIRED"
         raw_spread=quote.get("spread_pct") if ready else None
-        spread=float(raw_spread) if raw_spread is not None else 0.08
-        if not math.isfinite(spread) or spread<0:
+        spread=float(raw_spread) if raw_spread is not None else None
+        if spread is not None and (not math.isfinite(spread) or spread<0):
             return None,"INVALID_OBSERVED_SPREAD_PERCENT"
-        return ({"price":price,"open":opening,"spread_pct":spread if ready else 0.08,
+        return ({"price":price,"open":opening,"spread_pct":spread,
                  "execution_quote_ready":ready,
-                 "spread_basis":"OBSERVED" if ready else "CONSERVATIVE_MAX_ALLOWED"}, None)
+                 "spread_basis":"OBSERVED" if spread is not None else "UNAVAILABLE"}, None)
     except (TypeError,ValueError,OverflowError):
         return None,"INVALID_RESEARCH_PRICE_OPEN_OR_SPREAD"
 
 
 def _research_liquidity_score(average_turnover,spread_pct):
-    """Apply a smooth spread-cost penalty; turnover is diagnostic, not a fixed rupee gate."""
+    """Score observed spread smoothly; missing spread is neutral, never fabricated."""
+    if spread_pct is None:
+        return Decimal(100)
     spread=Decimal(str(spread_pct))
     if not spread.is_finite() or spread<0:
         raise ValueError("Observed spread must be finite and non-negative.")
@@ -794,9 +796,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "research_price":price,"price_valid":math.isfinite(price) and price>0,
                   "spread_pct":spread,"spread_basis":research_quote["spread_basis"],
                   "opening_gap_pct":gap,
-                  "spread_hard_limit_pct":None,
-                  "spread_soft_reference_pct":0.08,
-                  "spread_valid":math.isfinite(spread) and spread>=0,
+                  "spread_valid":spread is None or (math.isfinite(spread) and spread>=0),
                   "opening_gap_restriction_enabled":False,
                   "opening_gap_pct_is_diagnostic_only":True,
                   "average_turnover":str(precheck["average_turnover"]),
@@ -804,7 +804,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 # Spread and opening gap remain visible diagnostics. Neither is
                 # a standalone rejection: observed spread is charged in sizing
                 # and net-RR economics; setup/runway validation decides the gap.
-                if not math.isfinite(spread) or spread<0:
+                if spread is not None and (not math.isfinite(spread) or spread<0):
                     symbol_skip_reasons[symbol]="INVALID_OBSERVED_SPREAD_PERCENT"
                     continue
                 rs=precheck["relative_strength"]
