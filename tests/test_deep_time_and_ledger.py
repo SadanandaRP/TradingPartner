@@ -439,6 +439,13 @@ def test_protective_auto_stop_can_close_with_clock_health_unverified_but_verifie
             "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
             ("paper_weekly_risk_state", json.dumps(weekly_state)),
         )
+    import services.risk as risk
+    monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
+        "weekly_available": True, "weekly_halted": False,
+        "journal_available": True, "realized_net_pnl": 0,
+        "unrealized_net_pnl": 0, "losing_trades": 0,
+        "consecutive_losses": 0, "weekly_loss_pct": 0,
+    })
     monkeypatch.setattr(market_session, "market_session_status", lambda *args, **kwargs: {
         "calendar_verified": True, "is_trading_day": True,
         "market_open": True, "clock_verified": False,
