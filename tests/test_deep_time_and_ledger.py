@@ -420,6 +420,40 @@ def test_final_paper_exit_rejects_stale_depth_even_if_quote_fields_are_present(t
 
 
 
+def test_protective_auto_stop_can_close_with_clock_health_unverified_but_verified_session_and_depth(tmp_path, monkeypatch):
+    import time
+    import services.market_session as market_session
+    monkeypatch.setattr(
+        database, "settings",
+        type("S", (), {"database_path": str(tmp_path / "exit-stop-clock-fault.db")})(),
+    )
+    initialize_database()
+    monkeypatch.setattr(market_session, "market_session_status", lambda *args, **kwargs: {
+        "calendar_verified": True, "is_trading_day": True,
+        "market_open": True, "clock_verified": False,
+    })
+    from services.paper_broker import open_position, close_position, positions
+    position = open_position(
+        "NSE:ABC-EQ", "LONG", 1, "99.95", "100.00", "98.00", "104.00",
+        tick_size="0.05",
+    )
+    now = time.time()
+    snapshot = {
+        "source": "FYERS", "fyers_symbol": "NSE:ABC-EQ",
+        "bid": "97.95", "ask": "98.00", "ltp": None, "volume": 0,
+        "timestamp": None, "last_trade_timestamp": None,
+        "response_received_at": now, "depth_snapshot_received_at": now,
+        "depth_valid": True, "depth_source": "FYERS_DEPTH_SOCKET",
+        "bid_top_qty": 10, "ask_top_qty": 10,
+    }
+    result = close_position(
+        position["position_id"], "97.95", "98.00", "AUTO_STOP",
+        quote_snapshot=snapshot,
+    )
+    assert result["position_id"] == position["position_id"]
+    assert next(row for row in positions() if row["position_id"] == position["position_id"])["status"] == "CLOSED"
+
+
 def test_generated_journal_timestamp_is_clamped_after_clock_moves_backwards(tmp_path, monkeypatch):
     from datetime import datetime, timezone, timedelta
     from core.journal import append_event_in_transaction
