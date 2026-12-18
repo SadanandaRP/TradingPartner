@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import inspect
 
 from routers import strategy
+from services import strategy_engine
 
 
 def test_candidate_15m_snapshot_uses_per_symbol_observation_time(monkeypatch):
@@ -89,3 +90,72 @@ def test_scan_captures_startup_history_preload_snapshot(monkeypatch):
     assert "preload_state = _scanner_history_preload_snapshot()" in source
     assert '"history_preload":preload_state' in source
     assert strategy._scanner_history_preload_snapshot() == expected
+
+
+def _diagnostic_candles(count, interval_seconds, start_epoch):
+    rows = []
+    for index in range(count):
+        price = 100 + index * 0.1
+        rows.append({
+            "timestamp": start_epoch + index * interval_seconds,
+            "open": str(price),
+            "high": str(price + 0.3),
+            "low": str(price - 0.2),
+            "close": str(price + 0.1),
+            "volume": "1000",
+        })
+    return rows
+
+
+def _evaluate_with_diagnostic_snapshot(session_rows, adx_value="22"):
+    start = int(datetime(2026, 12, 18, 3, 45, tzinfo=timezone.utc).timestamp())
+    candles_5m = _diagnostic_candles(40, 300, start)
+    candles_15m = _diagnostic_candles(30, 900, start)
+    snapshot = {
+        "status": "READY",
+        "latest_5m_timestamp": candles_5m[-1]["timestamp"],
+        "latest_15m_timestamp": candles_15m[-1]["timestamp"],
+        "feed_generation": 7,
+        "ema20": "103",
+        "atr14": "1.2",
+        "vwap": "102.5",
+        "relative_volume20": "1.1",
+        "adx14": adx_value,
+    }
+    return strategy_engine.evaluate_setup(
+        "TEST", candles_5m, candles_15m, tick_size="0.05",
+        obstacles=[], adr_abs="5", day_range="2", day_open="100",
+        minimum_score=75, session_candles=session_rows,
+        time_of_day_rvol="1.1", indicator_snapshot=snapshot,
+        feed_generation=7,
+    )
+
+
+def test_insufficient_same_session_bars_include_counts_and_timestamps():
+    start = int(datetime(2026, 12, 18, 3, 45, tzinfo=timezone.utc).timestamp())
+    session_rows = _diagnostic_candles(3, 300, start)
+
+    result = _evaluate_with_diagnostic_snapshot(session_rows)
+
+    assert result["reason"] == "INSUFFICIENT_SAME_SESSION_SETUP_BARS"
+    details = result["setup_diagnostics"]
+    assert details["failed_stage"] == "SAME_SESSION_SETUP"
+    assert details["input_bars"]["same_session_5m_available"] == 3
+    assert details["input_bars"]["same_session_5m_required"] == 5
+    assert details["input_bars"]["first_same_session_timestamp"] == session_rows[0]["timestamp"]
+    assert details["input_bars"]["latest_same_session_timestamp"] == session_rows[-1]["timestamp"]
+    assert details["indicator_values"]["adx14_15m"] == "22"
+    assert details["thresholds"]["minimum_setup_score"] == "75"
+
+
+def test_adx_rejection_includes_measured_value_and_required_threshold():
+    start = int(datetime(2026, 12, 18, 3, 45, tzinfo=timezone.utc).timestamp())
+    session_rows = _diagnostic_candles(5, 300, start)
+
+    result = _evaluate_with_diagnostic_snapshot(session_rows, adx_value="16.4")
+
+    assert result["reason"] == "ADX_BELOW_18"
+    details = result["setup_diagnostics"]
+    assert details["failed_stage"] == "TREND_STRENGTH"
+    assert details["indicator_values"]["adx14_15m"] == "16.4"
+    assert details["thresholds"]["minimum_adx_15m"] == "18"
