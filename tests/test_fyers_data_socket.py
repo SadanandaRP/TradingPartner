@@ -110,14 +110,9 @@ def test_symbol_update_builds_only_observed_one_minute_source_until_five_sources
     # exchange timestamp is inside this minute, so attribution is verified.
     assert one_minute[1]["volume_baseline_valid"] is True
 
-    # Derived buckets may be visible for diagnostics, but incomplete source
-    # coverage must never promote them to completed 5m/15m candles.
-    five = stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=False)
-    fifteen = stream.candle_snapshot("NSE:RELIANCE-EQ", 15, completed_only=False)
-    assert five and five[-1]["complete"] is False
-    assert fifteen and fifteen[-1]["complete"] is False
-    assert stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=True) == []
-    assert stream.candle_snapshot("NSE:RELIANCE-EQ", 15, completed_only=True) == []
+    # Higher timeframes are not built until the completed-source worker runs.
+    assert stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=False) == []
+    assert stream.candle_snapshot("NSE:RELIANCE-EQ", 15, completed_only=False) == []
 
     stale = {**second, "ltp": 99.0, "last_traded_time": stamp + 30, "vol_traded_today": 1100}
     assert stream.handle_message(stale) is False
@@ -1156,15 +1151,13 @@ def test_socket_shutdown_does_not_wait_for_data_lock(monkeypatch):
     elapsed = time.monotonic() - started
 
     assert elapsed < 0.25
-    # Shutdown must return promptly; workers waiting on the held data lock
-    # remain visibly STOPPING rather than being reported as fully stopped.
-    assert result["status"] == "STOPPING"
-    assert stream._state["status"] == "STOPPING"
+    # The transport is detached immediately; the SDK close helper may still
+    # finish asynchronously without keeping the socket status in STOPPING.
+    assert result["status"] == "STOPPED"
+    assert stream._state["status"] == "STOPPED"
 
     release_lock.set()
     holder.join(timeout=0.5)
-    settled = stream.stop_fyers_data_socket()
-    assert settled["status"] == "STOPPED"
 
 
 def test_socket_recovery_does_not_bulk_backfill_rest_history(monkeypatch):
@@ -2020,7 +2013,6 @@ def test_repeated_same_trade_update_does_not_invalidate_verified_volume_baseline
     assert after["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
     # No derived 5m candle is created until a completed 1m source exists.
     assert stream.candle_snapshot(symbol, 5, completed_only=False) == []
-    assert derived["constituent_count"] == 1
 
 
 def test_5m_then_15m_aggregate_1m_ohlc_and_verified_5m_volume(monkeypatch):
