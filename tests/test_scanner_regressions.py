@@ -170,3 +170,20 @@ def test_scanner_has_no_arbitrary_share_price_range_filter():
     quote_source = inspect.getsource(strategy._research_quote_context)
     assert "math.isfinite(price)" in quote_source
     assert "price<=0" in quote_source
+
+
+
+def test_daily_prefilter_does_not_reject_turnover_adr_or_missing_sector():
+    import inspect
+    source = inspect.getsource(strategy._daily_candidate_prefilter)
+    assert "AVERAGE_DAILY_TURNOVER_BELOW_5_CRORE" not in source
+    assert "AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR" not in source
+    assert "SECTOR_CLASSIFICATION_MISSING" not in source
+    assert 'SECTOR_MAP.get(symbol,"UNCLASSIFIED")' in source
+
+
+def test_scanner_ranking_does_not_apply_a_sector_cap():
+    source = inspect.getsource(strategy.scan)
+    assert "rank_candidates(candidates,limit=len(requested))" in source
+    assert "rank_candidates(volume_verified_candidates,limit=len(requested))" in source
+    assert "sector_cap=5" not in source
