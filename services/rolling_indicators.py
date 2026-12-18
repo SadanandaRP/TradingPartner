@@ -157,14 +157,24 @@ def publish_completed_candle_updates(
 
 
 def notify_history_preload_complete(symbol):
-    """Invalidate any prior seed and retry the latest snapshot after preload completes."""
+    """Initialize rolling indicators from history even before a live bar closes."""
     key = str(symbol)
     with _LOCK:
         _HISTORY_SEEDS.pop(key, None)
         _ROLLING_STATES.pop(key, None)
         payload = _LATEST_PAYLOADS.get(key)
-    if payload is None or _STOP.is_set():
+    if _STOP.is_set():
         return False
+    if payload is None:
+        # A fresh-start preload can finish before the first completed live
+        # candle. Queue an empty live payload so the worker calculates and
+        # publishes historical indicator values immediately. Readiness remains
+        # WARMING until current-session completed candles satisfy its gates.
+        payload = {
+            "symbol": key, "five": (), "fifteen": (),
+            "generation": 0, "feed_generation": 0,
+            "published_at": time.time(),
+        }
     return _enqueue_payload(dict(payload))
 
 
