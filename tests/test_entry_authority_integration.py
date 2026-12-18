@@ -9,6 +9,13 @@ from recovery.kill_switch import activate
 def isolated_db(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "settings", SimpleNamespace(database_path=str(tmp_path / "paper.db")))
     initialize_database()
+    import services.risk as risk
+    monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
+        "weekly_available": True, "weekly_halted": False,
+        "journal_available": True, "realized_net_pnl": 0,
+        "unrealized_net_pnl": 0, "losing_trades": 0,
+        "consecutive_losses": 0, "weekly_loss_pct": 0,
+    })
 
 def test_paper_broker_enforces_hierarchical_kill_switch(isolated_db):
     from core.database import connect
