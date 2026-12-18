@@ -21,6 +21,19 @@ def isolated_db(tmp_path, monkeypatch):
         SimpleNamespace(database_path=str(tmp_path / "paper-readiness.db")),
     )
     initialize_database()
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import json
+    week = datetime.now(ZoneInfo("Asia/Kolkata")).date().isocalendar()
+    weekly_state = {
+        "week_key": f"{week.year}-W{week.week:02d}",
+        "starting_equity": "100000", "loss_pct": "0", "halted": False,
+    }
+    with database.connect() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
+            ("paper_weekly_risk_state", json.dumps(weekly_state)),
+        )
     import services.risk as risk
     monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
         "weekly_available": True, "weekly_halted": False,
