@@ -243,7 +243,9 @@ def wait_for_fyers_rest_available(*, max_wait_seconds: float = 1.5) -> None:
         if remaining <= 0:
             return
         budget = deadline - time.monotonic()
-        if budget <= 0 or remaining > budget:
+        # Long cooldowns are daily-quota or extended provider blocks. Do not
+        # make every symbol worker sleep for the same long interval.
+        if remaining > 300 or budget <= 0 or remaining > budget:
             raise MarketDataUnavailable(
                 "FYERS REST request deferred: provider cooldown remains active "
                 f"for {int(remaining) + 1} seconds; available wait budget "
