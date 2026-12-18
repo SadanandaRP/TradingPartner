@@ -87,5 +87,6 @@ def test_scanner_dashboard_renders_volume_stage_and_full_per_symbol_diagnostics(
     assert "watchlist_volume_not_checked" in app_js
     assert "watchlist_volume_verified" in app_js
     assert "watchlist_rvol_passed" in app_js
-    assert '["WATCHLIST_VOLUME","Selected-watchlist volume verification"]' in app_js
+    assert '["volume_verification","Watchlist volume"]' in app_js
+    assert '["rvol","Relative volume"]' in app_js
     assert "watchlist_volume_verification" in app_js
