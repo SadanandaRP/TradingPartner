@@ -123,8 +123,6 @@ def _reference_adx(candles, period=14):
                          abs(low - previous_close))
         directional.append((plus_dm, minus_dm, true_range))
 
-    if len(directional) < period:
-        return None
     smoothed_plus = sum((row[0] for row in directional[:period]), D(0))
     smoothed_minus = sum((row[1] for row in directional[:period]), D(0))
     smoothed_tr = sum((row[2] for row in directional[:period]), D(0))
@@ -142,8 +140,6 @@ def _reference_adx(candles, period=14):
             D(0) if smoothed_tr == 0 or denominator == 0
             else abs(smoothed_plus - smoothed_minus) / denominator * D(100)
         )
-    if len(dx_values) < period:
-        return None
     adx_value = sum(dx_values[:period], D(0)) / D(period)
     for current_dx in dx_values[period:]:
         adx_value = (adx_value * D(period - 1) + current_dx) / D(period)
