@@ -756,7 +756,7 @@ function renderScannerDeepDiagnostics(s){
     fact("Finding",x)).join(""):facts([["Details",f.details]]);
    parts.push('<div class="ledger-validation-row"><b>'+esc(human(f.stage||"Validation"))+'</b>'+detail+'</div>');
   }
-  return parts.filter(Boolean).join("");
+  return parts.filter(Boolean).join("")||fact("Independent verification","Not recorded for this outcome; engine decision is not independently confirmed.");
  };
  const evidence=d=>{
   const o=outcome(d),stages=d.stages||{},setup=setupOf(d),paper=d.paper_entry||{};
