@@ -439,6 +439,10 @@ def test_protective_auto_stop_can_close_with_clock_health_unverified_but_verifie
             "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
             ("paper_weekly_risk_state", json.dumps(weekly_state)),
         )
+        db.execute(
+            "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
+            ("paper_account_starting_capital", "100000"),
+        )
     import services.risk as risk
     monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
         "weekly_available": True, "weekly_halted": False,
