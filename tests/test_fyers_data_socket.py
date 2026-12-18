@@ -2457,7 +2457,10 @@ def test_missing_1m_constituent_keeps_5m_and_15m_aggregates_incomplete(monkeypat
     assert first_five["constituent_count"] == 4
     assert first_five["expected_constituent_count"] == 5
     assert first_five["complete"] is False
-    assert fifteen[0]["constituent_count"] == 14
+    # A 15m aggregate is built from three 5m source candles, not by
+    # flattening fourteen 1m rows into a synthetic 15m source.
+    assert fifteen[0]["constituent_count"] == 3
+    assert fifteen[0]["expected_constituent_count"] == 3
     assert fifteen[0]["complete"] is False
     completed_five = stream.candle_snapshot(symbol, 5, completed_only=True)
     assert [row["timestamp"] for row in completed_five] == [base + 300, base + 600]
