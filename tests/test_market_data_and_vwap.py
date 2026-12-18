@@ -268,7 +268,7 @@ def test_fyers_depth_uses_centralized_rest_scheduler_budget(monkeypatch):
             return {"s":"ok","d":{"NSE:RELIANCE-EQ":{
                 "bids":[{"price":100.00,"volume":50}],
                 "ask":[{"price":100.05,"volume":60}],
-                "ltt":now,"ltp":100.02,"volume":1000,
+                "ltt":now,"ltp":100.02,"v":1000,
             }}}
     fake = FakeFyers()
     def fake_rest(method, *args, **kwargs):
