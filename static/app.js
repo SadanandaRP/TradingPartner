@@ -586,10 +586,10 @@ function renderScannerDeepDiagnostics(s){
  };
  const rows=Object.values(diagnostics).filter(x=>x&&typeof x==="object").sort((a,b)=>auditPriority(a)-auditPriority(b)||String(a.symbol||"").localeCompare(String(b.symbol||"")));
  const stageNames=[
-  ["daily_history","Daily history"],["daily_prefilter","Daily eligibility"],
-  ["intraday_history","Intraday candles"],["preliminary_watchlist","Watchlist selection"],
-  ["volume_verification","5-minute volume"],["rvol","Relative volume"],
-  ["final_ranking","Ranking"],["final_outcome","Strategy setup"]
+  ["daily_history","Daily history"],["daily_prefilter","Daily prefilter"],
+  ["intraday_history","Intraday / price"],["preliminary_watchlist","Preliminary watchlist"],
+  ["volume_verification","Watchlist volume"],["rvol","Relative volume"],
+  ["final_ranking","Final ranking"],["final_outcome","Strategy setup"]
  ];
  const outcome=d=>d?.outcome||{};
  const setupOf=d=>outcome(d).setup_diagnostics||d?.stages?.final_outcome?.setup_diagnostics||{};
@@ -678,7 +678,7 @@ function renderScannerDeepDiagnostics(s){
     ["Opening gap",stage.opening_gap_pct==null?null:stage.opening_gap_pct+"%"],["Maximum opening gap",stage.opening_gap_limit_pct==null?null:stage.opening_gap_limit_pct+"%"],
     ["Price validity check",stage.price_valid===true?"PASS":stage.price_valid===false?"FAIL":null],["Spread check",stage.spread_status],["Opening gap check",stage.opening_gap_status],["Feed sync",stage.feed_sync?.reason]],
    preliminary_watchlist:[["Selection",stage.status],["Preliminary score",stage.composite_score],["Sector",stage.sector],["Reason",stage.reason]],
-   volume_verification:[["Selected for check",stage.checked],["Volume status",stage.status],["Unverified candle times",stage.unverified_timestamps],["Volume evidence",stage.five_minute_volume_diagnostics],["Reason",stage.reason]],
+   volume_verification:[["Watchlist volume verification",stage.checked===false?"watchlist_volume_not_checked":"watchlist_volume_verification"],["Selected for check",stage.checked],["Volume status",stage.status],["Unverified candle times",stage.unverified_timestamps],["Volume evidence",stage.five_minute_volume_diagnostics],["Reason",stage.reason]],
    rvol:[["Relative volume",stage.value],["Volume diagnostics",stage.diagnostics],["Reason",stage.reason]],
    final_ranking:[["Ranking status",stage.status],["Rank",stage.rank],["Composite score",stage.composite_score]],
    final_outcome:[["Decision",stage.status],["Side",stage.side],["Score",stage.score],["Trigger candle",stage.trigger_bar_timestamp],["Entry reference",stage.entry_reference],["Stop loss",stage.stop_loss],["Target",stage.target_price],["Paper-entry blockers",stage.entry_blockers]]
@@ -748,7 +748,7 @@ function renderScannerDeepDiagnostics(s){
   html+=section("Indicator readings",facts(indicatorFacts));
   html+=section("Strategy requirements",facts(thresholdFacts));
   html+=section("Setup evaluation counts",facts(counters));
-  html+=section("Setup windows examined",windowRows);
+  html+=section("All setup windows and trigger attempts",windowRows);
   if(setup.failed_stage||setup.failure_reason)html+=section("First failed setup check",facts([["Failed at",setup.failed_stage],["Reason",setup.failure_reason]]));
   return html;
  };
@@ -782,19 +782,22 @@ function renderScannerDeepDiagnostics(s){
    ["Entry reference",o.entry_reference||paper.entry_price],
    ["Stop loss",o.stop_loss||paper.stop_loss],["Target",o.target_price||paper.target_price],
    ["One R",o.one_r],["Runway R",o.runway_r],
-   ["Risk checks",o.risk_checks||stages.final_outcome?.risk_checks],
-   ["Execution blockers",o.execution_blockers||stages.final_outcome?.entry_blockers],
-   ["Paper attempt",paper.attempted],["Paper failure stage",paper.failed_stage],
-   ["Paper failure reason",paper.reason],["Quantity",paper.quantity],
-   ["Paper position ID",paper.position_id],["Entry checks",paper.checks]
+   ["Risk checks",o.risk_checks||stages.final_outcome?.risk_checks]
+  ]);
+  const paperFacts=facts([
+   ["Paper entry attempted",paper.attempted],["Paper entry status",paper.status],
+   ["Paper failure stage",paper.failed_stage],["Paper failure reason",paper.reason],
+   ["Quantity",paper.quantity],["Paper position ID",paper.position_id],
+   ["Entry checks",paper.checks],
+   ["Execution blockers",o.execution_blockers||stages.final_outcome?.entry_blockers]
   ]);
   const timingFacts=facts(Object.entries(d.timings_seconds||{}).map(([k,v])=>[human(k)+" timing (sec)",v]));
   return [
    '<div class="ledger-cell-block">'+section("Decision",decisionFacts)+'</div>',
    '<div class="ledger-cell-block">'+(pipeline?section("Earlier pipeline checks",pipeline):'<p>No earlier-stage diagnostics recorded.</p>')+'</div>',
    '<div class="ledger-cell-block">'+setupHtml+'</div>',
-   '<div class="ledger-cell-block">'+section("Risk and paper-entry checks",riskFacts)+'</div>',
-   '<div class="ledger-cell-block">'+section("Independent validation",validationDetails(d))+section("Stage timings",timingFacts)+'</div>'
+   '<div class="ledger-cell-block">'+section("Risk checks, validation and failures",riskFacts)+section("Independent validation",validationDetails(d))+'</div>',
+   '<div class="ledger-cell-block">'+section("Execution, blockers and audit trail",paperFacts)+section("Stage timings",timingFacts)+'</div>'
   ];
  };
  const table=rows.map(d=>{
