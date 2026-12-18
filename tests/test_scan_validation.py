@@ -137,13 +137,15 @@ def test_research_quote_uses_observed_spread_only_for_valid_quote():
     assert context["spread_basis"] == "OBSERVED"
 
 
-def test_research_quote_rejects_observed_spread_above_existing_limit():
+def test_research_quote_accepts_observed_spread_above_old_soft_reference():
     from routers.strategy import _research_quote_context
     quote = {"quote_valid": True, "breadth_valid": True, "breadth_fresh": True,
              "ltp": 102, "open": 101, "spread_pct": 0.11}
     context, reason = _research_quote_context(quote, [])
-    assert context is None
-    assert reason == "OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
+    assert reason is None
+    assert context["execution_quote_ready"] is True
+    assert context["spread_pct"] == 0.11
+    assert context["spread_basis"] == "OBSERVED"
 
 
 def test_independent_adx_reference_matches_wilder_engine_on_varied_series():
