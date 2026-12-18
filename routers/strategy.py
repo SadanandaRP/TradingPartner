@@ -358,6 +358,12 @@ def _apply_breadth_coverage_blocker(regime, breadth_observations, requested_coun
     })
     return regime
 
+def _scanner_history_preload_snapshot():
+    """Return startup history-preload diagnostics without dispatching provider requests."""
+    from services.scanner_history_preload import snapshot
+    return snapshot()
+
+
 def _validated_scan_symbols(symbols: str) -> list[str]:
     """Validate against the actual configured universe, including its full default set."""
     requested=list(dict.fromkeys(x.strip().upper() for x in symbols.split(",") if x.strip()))
@@ -1280,7 +1286,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     feed_sync_failures=validation_counts["feed_sync_failed"]
     feed_sync_checks=sum(1 for item in candidate_preparations.values()
                          if item[0].get("status") in {"READY","FEED_SYNC_FAILED"})
-    return {"status":"RESEARCH_ONLY","source":"FYERS_HYBRID_CANONICAL_FEED_AND_QUOTES",
+    preload_state = _scanner_history_preload_snapshot()\n    return {"status":"RESEARCH_ONLY","source":"FYERS_HYBRID_CANONICAL_FEED_AND_QUOTES",
       "data_feed":{"model":"STARTUP_FYERS_REST_HISTORY_PRELOAD_PLUS_WEBSOCKET_CANONICAL_1M_DERIVED_5M_15M",
         "scanner_candle_source":"PRELOADED_SQLITE_PRIOR_SESSION_HISTORY_PLUS_CANONICAL_LOCAL_CURRENT_SESSION_CANDLES",
         "live_5m_15m_volume_source":"SAME_LOCAL_1M_AGGREGATION",
