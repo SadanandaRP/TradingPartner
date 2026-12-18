@@ -1446,9 +1446,11 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const tradeMessages=Number(types.sf||0)+Number(types['if']||0);
   const reasons=Object.entries(pipeline.rejections_by_reason||{}).map(([reason,count])=>reason+' × '+count).join(', ');
   const continuity=item.local_1m_session_continuity||{};
+  const completed=Number(continuity.recent_completed_minutes||0);
   const noTrade=Number(continuity.recent_no_trade_minutes||0);
   const feedGap=Number(continuity.recent_feed_gap_minutes||0);
   const unconfirmed=Number(continuity.recent_unconfirmed_minutes||0);
+  const forming=Number(continuity.recent_forming_minutes||0);
   const missing=Number(continuity.recent_missing_minutes||0);
   const sub=String(item.subscription_call_status||'NOT_REQUESTED').replaceAll('_',' ');
   const rejected=Number(pipeline.rejected_trade_updates||0);
@@ -1461,7 +1463,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    ['Accepted updates',Number(pipeline.accepted_trade_updates||0)],
    ['1m bars built',Number(pipeline.one_minute_bars_created||0)],
    ['Rejected updates',rejected+(reasons?' · '+reasons:'')],
-   ['Recent missing minutes',missing+' total · '+noTrade+' no trade · '+feedGap+' feed gap · '+unconfirmed+' unconfirmed'],
+   ['Recent source coverage',completed+' completed · '+unconfirmed+' unconfirmed · '+noTrade+' no-trade/missing · '+feedGap+' feed gaps · '+forming+' forming now'],
    ['Last callback',(item.last_raw_callback_message_type||'—')+' · '+callbackTime],
    ['Last exchange timestamp',fmtTime(pipeline.last_exchange_timestamp)],
    ['Subscription error',item.subscription_call_error_type||'None']
