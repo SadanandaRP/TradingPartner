@@ -230,6 +230,22 @@ def test_paper_broker_rejects_unaligned_tick_prices(isolated_db):
         )
 
 
+def test_paper_broker_final_gate_includes_unrealized_daily_loss(isolated_db, monkeypatch):
+    from services.paper_broker import open_position
+    from services.paper_risk_config import DAILY_LOSS_LIMIT_PCT
+    import services.risk as risk
+
+    loss_at_limit = Decimal("100000") * DAILY_LOSS_LIMIT_PCT / Decimal("100")
+    monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
+        "weekly_available": True, "weekly_halted": False,
+        "journal_available": True, "realized_net_pnl": 0,
+        "unrealized_net_pnl": -loss_at_limit, "losing_trades": 0,
+        "consecutive_losses": 0, "weekly_loss_pct": 0,
+    })
+    with pytest.raises(ValueError, match="DAILY_LOSS_LIMIT_REACHED"):
+        open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "104")
+
+
 def test_paper_broker_enforces_phase_one_slot_limit(isolated_db):
     from services.paper_broker import open_position
 
