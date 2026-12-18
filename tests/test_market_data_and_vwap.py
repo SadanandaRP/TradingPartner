@@ -250,7 +250,6 @@ def test_fyers_depth_ignores_empty_zero_quantity_book_slots(monkeypatch):
                 "ltt":now,"ltp":100.02,"v":1000}}}
     fake_client = FakeFyers()
     monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, *args, **kwargs: getattr(fake_client, method)(kwargs.get('data', args[0] if args else None)))
-    monkeypatch.setattr(market_data,"_wait_for_depth_rate_slot",lambda:None)
     depth=market_data.fetch_live_depth("RELIANCE")
     assert depth["depth_valid"] is True
     assert depth["bid"]=="100.00"
@@ -260,26 +259,26 @@ def test_fyers_depth_ignores_empty_zero_quantity_book_slots(monkeypatch):
     assert depth["volume"]==1000
 
 
-def test_fyers_depth_rate_limiter_enforces_safe_standard_plan_budget(monkeypatch):
+def test_fyers_depth_uses_centralized_rest_scheduler_budget(monkeypatch):
     import services.market_data as module
-    now=[100.0]
-    sleeps=[]
-    monkeypatch.setattr(module.time,"monotonic",lambda:now[0])
-    def fake_sleep(seconds):
-        sleeps.append(seconds)
-        now[0]+=seconds
-    monkeypatch.setattr(module.time,"sleep",fake_sleep)
-    with module._DEPTH_RATE_LOCK:
-        module._DEPTH_REQUEST_TIMES.clear()
-    try:
-        for _ in range(10):
-            module._wait_for_depth_rate_slot()
-        assert all(x>=0 for x in sleeps)
-        assert now[0]>=101.0
-        assert len(module._DEPTH_REQUEST_TIMES)==10
-    finally:
-        with module._DEPTH_RATE_LOCK:
-            module._DEPTH_REQUEST_TIMES.clear()
+    calls = []
+    class FakeFyers:
+        def depth(self, data):
+            now = int(time.time())
+            return {"s":"ok","d":{"NSE:RELIANCE-EQ":{
+                "bids":[{"price":100.00,"volume":50}],
+                "ask":[{"price":100.05,"volume":60}],
+                "ltt":now,"ltp":100.02,"volume":1000,
+            }}}
+    fake = FakeFyers()
+    def fake_rest(method, *args, **kwargs):
+        calls.append(kwargs.get("rate_limit_wait_seconds"))
+        return getattr(fake, method)(kwargs.get("data", args[0] if args else None))
+    monkeypatch.setattr(module, "run_fyers_rest_call", fake_rest)
+    monkeypatch.setattr(module, "_DEPTH_CACHE", {})
+    result = module._fetch_live_depth_uncached("RELIANCE")
+    assert result["depth_valid"] is True
+    assert calls == [1.5]
 
 
 def test_fyers_depth_cache_reuses_success_without_refreshing_snapshot_time(monkeypatch):
