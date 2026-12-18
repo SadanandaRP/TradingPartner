@@ -439,7 +439,7 @@ def test_protective_auto_stop_can_close_with_clock_health_unverified_but_verifie
     )
     now = time.time()
     snapshot = {
-        "source": "FYERS", "fyers_symbol": "NSE:ABC-EQ",
+        "source": "FYERS_DATA_SOCKET", "fyers_symbol": "NSE:ABC-EQ",
         "bid": "97.95", "ask": "98.00", "ltp": None, "volume": 0,
         "timestamp": None, "last_trade_timestamp": None,
         "response_received_at": now, "depth_snapshot_received_at": now,
