@@ -1020,7 +1020,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                             "reason":"Setup retained for research because its trigger bar closed outside the entry window.",
                             "execution_blockers":blockers,"score":result.get("score"),
                             "module_scores":result.get("module_scores",{}),"indicators":result.get("indicators",{}),
-                            "risk_checks":result.get("risk_checks",{}),"trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
+                            "risk_checks":result.get("risk_checks",{}),"setup_diagnostics":result.get("setup_diagnostics",{}),
+                            "trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
                             "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
                             "target_price":result.get("target_price"),"one_r":result.get("one_r"),
                             "runway_r":result.get("runway_r")}
@@ -1033,6 +1034,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                             "reason": "PAPER_CAPITAL_NOT_CONFIGURED",
                             "execution_blockers": ["PAPER_CAPITAL_NOT_CONFIGURED"],
                             "score": result.get("score"), "module_scores": result.get("module_scores", {}),
+                            "indicators": result.get("indicators", {}), "risk_checks": result.get("risk_checks", {}),
+                            "setup_diagnostics": result.get("setup_diagnostics", {}),
                             "trigger_bar_timestamp": result.get("trigger_bar_timestamp")}
                     else:
                         estimate = size_quantity_for_risk(
@@ -1054,10 +1057,16 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                                 result = {"symbol":symbol, "side":result["side"], "status":"REJECTED",
                                     "reason":"NET_REWARD_RISK_BELOW_PHASE_1_MINIMUM",
                                     "cost_economics":result["cost_economics"], "score":result.get("score"),
+                                    "module_scores":result.get("module_scores",{}),"indicators":result.get("indicators",{}),
+                                    "risk_checks":result.get("risk_checks",{}),"setup_diagnostics":result.get("setup_diagnostics",{}),
                                     "trigger_bar_timestamp":result.get("trigger_bar_timestamp")}
                         elif result.get("status") == "SIGNAL":
                             result = {"symbol":symbol, "side":result.get("side"), "status":"REJECTED",
-                                "reason":"COST_INCLUSIVE_RISK_SIZING_RETURNED_ZERO", "cost_economics":estimate}
+                                "reason":"COST_INCLUSIVE_RISK_SIZING_RETURNED_ZERO", "cost_economics":estimate,
+                                "score":result.get("score"),"module_scores":result.get("module_scores",{}),
+                                "indicators":result.get("indicators",{}),"risk_checks":result.get("risk_checks",{}),
+                                "setup_diagnostics":result.get("setup_diagnostics",{}),
+                                "trigger_bar_timestamp":result.get("trigger_bar_timestamp")}
                 result.update({"scan_observed_bar_timestamp":m5[-1]["timestamp"] if m5 else None,
                   "research_spread_basis":ctx["research_quote"]["spread_basis"],
                   "execution_quote_ready":ctx["research_quote"]["execution_quote_ready"],
