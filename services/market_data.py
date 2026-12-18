@@ -229,6 +229,28 @@ def assert_fyers_rest_available() -> None:
             f"for another {int(remaining) + 1} seconds."
         )
 
+def wait_for_fyers_rest_available(*, max_wait_seconds: float = 1.5) -> None:
+    """Wait for a short provider-directed cooldown within the caller's budget.
+
+    A temporary -360/-429 backoff must delay the next REST call, not mark every
+    remaining preload symbol failed. Daily-quota pauses remain effectively
+    non-recoverable within this bounded wait and fail closed.
+    """
+    deadline = time.monotonic() + max(0.0, float(max_wait_seconds))
+    while True:
+        with _REST_COOLDOWN_LOCK:
+            remaining = _REST_COOLDOWN_UNTIL - time.time()
+        if remaining <= 0:
+            return
+        budget = deadline - time.monotonic()
+        if budget <= 0 or remaining > budget:
+            raise MarketDataUnavailable(
+                "FYERS REST request deferred: provider cooldown remains active "
+                f"for {int(remaining) + 1} seconds; available wait budget "
+                f"{max(0, int(budget))} seconds."
+            )
+        time.sleep(min(remaining, budget))
+
 
 def fyers_rest_budget_snapshot() -> dict:
     now_mono = time.monotonic()
