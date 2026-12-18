@@ -240,19 +240,20 @@ def test_candle_page_exposes_live_rolling_indicator_snapshots_without_rest_or_re
     assert "fetch_history" not in rolling
 
 
-def test_all_symbol_decision_ledger_shows_compact_complete_pipeline_and_expandable_evidence():
+def test_all_symbol_decision_ledger_shows_compact_pipeline_and_expandable_evidence():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     for heading in (
-        "SYMBOL / FINAL DECISION", "DATA &amp; SELECTION", "SETUP &amp; TRIGGER",
-        "INDICATORS &amp; SCORE", "RISK &amp; VALIDATION", "PAPER EXECUTION / AUDIT",
+        "SYMBOL", "DECISION &amp; REASON", "PIPELINE CHECKS",
+        "SETUP INPUTS &amp; WINDOWS", "RISK &amp; PAPER ENTRY",
+        "VALIDATION &amp; TIMINGS",
     ):
         assert heading in html
     for stage in (
         "Daily history", "Daily prefilter", "Intraday / price", "Spread",
         "Opening gap", "Preliminary watchlist", "Watchlist volume",
         "Relative volume", "Final ranking", "Directional impulses",
-        "Pullbacks in range", "Valid triggers", "Independent validation",
+        "Pullbacks in 25–60% range", "Valid triggers", "Independent validation",
         "Paper entry", "All setup windows and trigger attempts",
         "Risk checks, validation and failures", "Execution, blockers and audit trail",
     ):
