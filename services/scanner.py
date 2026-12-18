@@ -105,6 +105,7 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
     rejected = {}
     timestamp_errors = {}
     session_bar_counts = {}
+    regular_session_bar_counts = {}
     rejected_session_reasons = {}
     excluded_extended_session_timestamps = {}
     for symbol, per_session in bars_by_symbol.items():
@@ -151,7 +152,10 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
                     reason = str(exc) or "INVALID_TIMESTAMP"
                     timestamp_errors.setdefault(symbol, {})[day] = reason
                     reasons[day] = reason
-            session_bar_counts[symbol] = regular_counts | {
+            # Preserve the raw provider count for diagnosis; report the
+            # validated regular-session count separately rather than replacing
+            # a rejected day's observed count with zero.
+            regular_session_bar_counts[symbol] = regular_counts | {
                 day: 0 for day in selected if day not in regular_counts
             }
             excluded_extended_session_timestamps[symbol] = {
@@ -168,6 +172,8 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
         "missing_expected_sessions": missing_sessions,
         "rejected_symbols": rejected, "timestamp_errors": timestamp_errors,
         "session_bar_counts": session_bar_counts,
+        "regular_session_bar_counts": regular_session_bar_counts,
+        "excluded_extended_session_timestamps": excluded_extended_session_timestamps,
         "rejected_session_reasons": rejected_session_reasons,
         "minimum_bars_per_session": 72, "expected_bars_per_session": 75,
         "timestamp_validation_enabled": timestamps_by_symbol is not None,
