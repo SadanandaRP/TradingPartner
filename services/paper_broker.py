@@ -247,7 +247,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             raise
     return {"position_id":pid,"symbol":symbol,"side":side,"quantity":qty,"entry_price":str(entry),"stop_loss":str(sl),"target_price":str(tp),"status":"OPEN","strategy_managed":bool(strategy_managed),"journal":ev,"strategy_journal":strategy_ev}
 
-def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot):
+def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot,*,allow_clock_unverified=False):
     from services.market_data import validate_executable_exit_quote
     check=validate_executable_exit_quote(
         quote_snapshot, symbol=position["symbol"], side=position["side"],
@@ -262,8 +262,12 @@ def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot):
         raise ValueError("FINAL_EXIT_PRICE_NOT_TICK_ALIGNED")
     from services.market_session import market_session_status
     session=market_session_status()
-    if not (session.get("calendar_verified") and session.get("is_trading_day")
-            and session.get("market_open") and session.get("clock_verified")):
+    session_valid=bool(session.get("calendar_verified") and session.get("is_trading_day")
+                        and session.get("market_open"))
+    # A triggered protective stop is a risk-reducing paper close. Do not let a
+    # failed NTP/clock-health diagnostic strand it when the exchange calendar,
+    # open-session state and fresh executable FYERS depth are still verified.
+    if not session_valid or (not allow_clock_unverified and not session.get("clock_verified")):
         raise ValueError("FINAL_EXIT_SESSION_OR_CLOCK_NOT_VERIFIED")
 
 def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
@@ -274,7 +278,7 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
         with connect() as read_db:
             pre=read_db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
         if not pre:raise ValueError("Open paper position not found or already closed")
-        _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot)
+        _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason=="AUTO_STOP"))
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
@@ -286,7 +290,7 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
             if quote_snapshot is not None:
                 # Revalidate after acquiring SQLite's write lock. The initial
                 # check may be stale by the time this serialized close commits.
-                _validate_exit_snapshot(p,bid_d,ask_d,quote_snapshot)
+                _validate_exit_snapshot(p,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason=="AUTO_STOP"))
             exitp=bid_d if p["side"]=="LONG" else ask_d;entry=Decimal(p["entry_price"]);qty=int(p["quantity"])
             gross=(exitp-entry)*qty if p["side"]=="LONG" else (entry-exitp)*qty
             charge_breakdown=calculate_equity_intraday_charges(entry_price=entry,exit_price=exitp,quantity=qty,side=p["side"])
