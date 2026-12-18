@@ -658,7 +658,10 @@ function renderScannerDeepDiagnostics(s){
   const common=[["Result",stage.status],["Reason",stage.reason]];
   const byKey={
    daily_history:[["Daily candles",stage.candle_count],["Latest daily candle",stage.latest_timestamp]],
-   daily_prefilter:[["Eligibility",stage.status],["Reason",stage.reason]],
+   daily_prefilter:[["Eligibility",stage.status],["Average daily turnover",stage.average_turnover],
+    ["Minimum turnover required",stage.minimum_average_turnover],["Average daily range",stage.average_daily_range],
+    ["Average daily range %",stage.average_daily_range_pct],["Volatility floor %",stage.volatility_floor_pct],
+    ["Reason",stage.reason]],
    intraday_history:[["5-minute candles",stage.five_minute_candles],["15-minute candles",stage.fifteen_minute_candles],["Latest 5-minute candle",stage.latest_five_minute_timestamp],["Latest 15-minute candle",stage.latest_fifteen_minute_timestamp],["Observed price",stage.research_price],["Spread",stage.spread_pct==null?null:stage.spread_pct+"%"],["Opening gap",stage.opening_gap_pct==null?null:stage.opening_gap_pct+"%"],["Price range check",stage.price_range_status],["Spread check",stage.spread_status],["Opening gap check",stage.opening_gap_status],["Feed sync",stage.feed_sync?.reason]],
    preliminary_watchlist:[["Selection",stage.status],["Preliminary score",stage.composite_score],["Sector",stage.sector],["Reason",stage.reason]],
    volume_verification:[["Selected for check",stage.checked],["Volume status",stage.status],["Unverified candle times",stage.unverified_timestamps],["Volume evidence",stage.five_minute_volume_diagnostics],["Reason",stage.reason]],
