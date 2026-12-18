@@ -90,3 +90,21 @@ def test_wait_for_fyers_rest_available_waits_out_short_cooldown(monkeypatch):
     market_data.wait_for_fyers_rest_available(max_wait_seconds=5.0)
 
     assert sleeps == [2.0]
+
+
+def test_wait_for_fyers_rest_fails_fast_on_extended_daily_cooldown(monkeypatch):
+    fake_clock = {"mono": 100.0, "wall": 100.0}
+    monkeypatch.setattr(market_data.time, "monotonic", lambda: fake_clock["mono"])
+    monkeypatch.setattr(market_data.time, "time", lambda: fake_clock["wall"])
+    monkeypatch.setattr(
+        market_data.time, "sleep",
+        lambda seconds: (_ for _ in ()).throw(AssertionError("must not sleep")),
+    )
+    monkeypatch.setattr(market_data, "_REST_COOLDOWN_UNTIL", 100.0 + 3600.0)
+
+    try:
+        market_data.wait_for_fyers_rest_available(max_wait_seconds=65.0)
+    except market_data.MarketDataUnavailable as exc:
+        assert "cooldown remains active" in str(exc)
+    else:
+        raise AssertionError("extended cooldown should fail fast")
