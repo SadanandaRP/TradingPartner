@@ -366,6 +366,61 @@ def test_trailing_session_integrity_rejects_unrecognized_extra_bar_after_close()
     assert result["timestamp_errors"]["ABC"][last_day] == "BAR_OUTSIDE_REGULAR_SESSION_NOT_RECOGNIZED_AS_EXTENDED"
 
 
+def test_trailing_session_integrity_rejects_more_than_two_extended_bars():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from services.scanner import validate_trailing_20_sessions
+
+    ist = ZoneInfo("Asia/Kolkata")
+    days = [(datetime(2026, 1, 1, tzinfo=ist).date() + timedelta(days=i)).isoformat()
+            for i in range(20)]
+    stamps = {}
+    counts = {}
+    for day in days:
+        start = datetime.fromisoformat(day).replace(hour=9, minute=15, tzinfo=ist)
+        stamps[day] = [int((start + timedelta(minutes=5 * i)).timestamp()) for i in range(75)]
+        counts[day] = 75
+    last = days[-1]
+    close = datetime.fromisoformat(last)
+    stamps[last].extend([
+        int(close.replace(hour=15, minute=30, tzinfo=ist).timestamp()),
+        int(close.replace(hour=15, minute=35, tzinfo=ist).timestamp()),
+        int(close.replace(hour=15, minute=40, tzinfo=ist).timestamp()),
+    ])
+    counts[last] += 3
+
+    result = validate_trailing_20_sessions(
+        sessions=days, bars_by_symbol={"ABC": counts},
+        timestamps_by_symbol={"ABC": stamps}, expected_sessions=days,
+    )
+    assert result["timestamp_errors"]["ABC"][last] == "TOO_MANY_EXTENDED_SESSION_BARS"
+
+
+def test_trailing_session_integrity_rejects_fewer_than_72_regular_bars():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from services.scanner import validate_trailing_20_sessions
+
+    ist = ZoneInfo("Asia/Kolkata")
+    days = [(datetime(2026, 1, 1, tzinfo=ist).date() + timedelta(days=i)).isoformat()
+            for i in range(20)]
+    stamps = {}
+    counts = {}
+    for day in days:
+        start = datetime.fromisoformat(day).replace(hour=9, minute=15, tzinfo=ist)
+        stamps[day] = [int((start + timedelta(minutes=5 * i)).timestamp()) for i in range(75)]
+        counts[day] = 75
+    last = days[-1]
+    stamps[last] = stamps[last][:71]
+    counts[last] = 71
+
+    result = validate_trailing_20_sessions(
+        sessions=days, bars_by_symbol={"ABC": counts},
+        timestamps_by_symbol={"ABC": stamps}, expected_sessions=days,
+    )
+    assert result["timestamp_errors"]["ABC"][last] == "REGULAR_SESSION_BAR_COUNT_OUTSIDE_72_TO_75"
+
+
 def test_instrument_master_cache_only_mode_fails_with_explicit_preload_reason(tmp_path, monkeypatch):
     import services.scanner as scanner
 
