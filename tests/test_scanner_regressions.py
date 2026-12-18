@@ -270,3 +270,38 @@ def test_trigger_spread_score_has_no_fixed_point_zero_eight_cutoff():
     at_reference = candle_conviction_spread_score("LONG", candle, "0.08")
     above_reference = candle_conviction_spread_score("LONG", candle, "0.12")
     assert at_reference > above_reference > 0
+
+
+
+def test_research_quote_accepts_finite_spread_above_one_percent():
+    quote = {
+        "quote_valid": True, "breadth_valid": True, "breadth_fresh": True,
+        "spread_pct": 1.25, "ltp": 100, "open": 99,
+    }
+    result, reason = strategy._research_quote_context(quote, [{"timestamp": 1}])
+    assert reason is None
+    assert result["spread_pct"] == 1.25
+
+
+def test_research_liquidity_score_remains_smooth_above_one_percent():
+    low = strategy._research_liquidity_score("0", "0.8")
+    high = strategy._research_liquidity_score("0", "1.25")
+    assert low > high > 0
+
+
+def test_intraday_history_integrity_is_diagnostic_not_candidate_gate():
+    source = inspect.getsource(strategy._validate_ranked_candidate_inputs)
+    assert "and integrity[\"valid\"]" not in source
+    scan_source = inspect.getsource(strategy.scan)
+    assert 'not integrity["valid"]' not in scan_source.split('if len(m15)<30 or not today:', 1)[-1].split('if not today_validation', 1)[0]
+
+
+def test_current_session_gaps_are_not_a_whole_candidate_gate():
+    source = inspect.getsource(strategy._validate_ranked_candidate_inputs)
+    assert "require_contiguous=False" in source
+
+
+def test_relative_strength_missing_history_uses_neutral_score():
+    source = inspect.getsource(strategy._daily_candidate_prefilter)
+    assert 'relative_strength = (rs20+rs5)/2 if relative_strength_available else Decimal("50")' in source
+    assert '"DUAL_RELATIVE_STRENGTH_HISTORY_UNAVAILABLE"' in source
