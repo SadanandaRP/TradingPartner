@@ -287,34 +287,23 @@ def _research_liquidity_score(average_turnover,spread_pct):
     spread_component=max(Decimal(0),Decimal(100)-spread/Decimal(".08")*100)
     return turnover_component*Decimal(".70")+spread_component*Decimal(".30")
 
-def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value):
-    """Reject daily-ineligible symbols before spending time/quota on 5m history."""
-    if symbol not in SECTOR_MAP:
-        return None,"SECTOR_CLASSIFICATION_MISSING"
+def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None):
+    """Prepare daily context without arbitrary turnover, ADR or sector rejection."""
     turnovers=[Decimal(str(row["close"]))*Decimal(str(row["volume"])) for row in daily[-20:]]
     average_turnover=sum(turnovers,Decimal(0))/Decimal(len(turnovers))
-    if average_turnover<Decimal("50000000"):
-        return {"average_turnover":str(average_turnover),
-            "minimum_average_turnover":"50000000"},"AVERAGE_DAILY_TURNOVER_BELOW_5_CRORE"
     adr_abs,adr_pct,obstacles=_daily_context(daily)
-    adr_floor=Decimal("1.2") if Decimal(str(vix_value))<Decimal("11.5") else Decimal("1.5")
-    if Decimal(str(adr_pct))<adr_floor:
-        return {"average_turnover":str(average_turnover),
-            "adr_abs":str(adr_abs),"adr_pct":str(adr_pct),"adr_floor_pct":str(adr_floor),
-            "obstacles":[str(value) for value in obstacles]},"AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR"
     rs20=relative_strength_score(daily,index_daily,lookback=20)
     rs5=relative_strength_score(daily,index_daily,lookback=5)
     relative_strength_available = rs20 is not None and rs5 is not None
-    # Missing shared NIFTY daily history must not erase otherwise-clean stock
-    # research. Use a neutral score only for ranking; the strategy can still
-    # evaluate the symbol's own clean setup without a market-wide RS gate.
+    # Missing shared NIFTY daily history is neutral for ranking, not a candidate gate.
     relative_strength = (rs20+rs5)/2 if relative_strength_available else Decimal("50")
     return {
         "adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
         "relative_strength":relative_strength,
         "relative_strength_available":relative_strength_available,
         "relative_strength_reason":None if relative_strength_available else "DUAL_RELATIVE_STRENGTH_HISTORY_UNAVAILABLE",
-        "sector":SECTOR_MAP[symbol],
+        "sector":SECTOR_MAP.get(symbol,"UNCLASSIFIED"),
+        "sector_classified":symbol in SECTOR_MAP,
         "average_turnover":average_turnover,
         "adr_score":max(Decimal(0),min(Decimal(100),(Decimal(str(adr_pct))-Decimal("1"))*Decimal(40))),
     },None
@@ -692,9 +681,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             daily_precheck[symbol]=precheck
         if reason:
             symbol_skip_reasons[symbol]=reason
-            if reason in {"RELATIVE_STRENGTH_HISTORY_UNAVAILABLE","SECTOR_CLASSIFICATION_MISSING"}:
-                validation_counts["daily_prefilter_data_failed"]+=1
-                validation_failures.append({"symbol":symbol,"stage":"DAILY_PREFILTER","details":[{"reason":reason}]})
             continue
         daily_items.append((symbol,daily))
     performance["daily_prefilter_seconds"]=round(time.monotonic()-daily_prefilter_started,3)
@@ -842,7 +828,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     ranking_validation_started=time.monotonic()
     # Preliminary price-only ranking defines the watchlist. Only these selected
     # symbols proceed to volume attribution and same-time RVOL verification.
-    preliminary_watchlist=rank_candidates(candidates,sector_cap=5,limit=len(requested))
+    preliminary_watchlist=rank_candidates(candidates,limit=len(requested))
     volume_check_started=time.monotonic()
     volume_checked_symbols=set()
     volume_verified_symbols=set()
@@ -920,7 +906,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     performance["watchlist_rvol_passed"]=len(volume_verified_candidates)
     progress("CANDIDATE_RANKING",
         f"Watchlist volume checks complete: {len(volume_verified_symbols)}/{len(preliminary_watchlist)} volume verified; {len(volume_verified_candidates)} also passed RVOL.")
-    ranked=rank_candidates(volume_verified_candidates,sector_cap=5,limit=len(requested)) if volume_verified_candidates else []
+    ranked=rank_candidates(volume_verified_candidates,limit=len(requested)) if volume_verified_candidates else []
     results=[]
     ranked_validation_items=[(row["symbol"], inputs[row["symbol"]]["m5"], inputs[row["symbol"]]["m15"])
         for row in ranked]
@@ -1244,10 +1230,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     ("FAILED" if daily_rows else "NOT_REACHED"),
                 "average_turnover":str((daily_precheck.get(diagnostic_symbol) or {}).get("average_turnover"))
                     if (daily_precheck.get(diagnostic_symbol) or {}).get("average_turnover") is not None else None,
-                "minimum_average_turnover":(daily_precheck.get(diagnostic_symbol) or {}).get("minimum_average_turnover"),
+                "minimum_average_turnover":None,"turnover_hard_floor_enabled":False,
                 "average_daily_range":(daily_precheck.get(diagnostic_symbol) or {}).get("adr_abs"),
                 "average_daily_range_pct":(daily_precheck.get(diagnostic_symbol) or {}).get("adr_pct"),
-                "volatility_floor_pct":(daily_precheck.get(diagnostic_symbol) or {}).get("adr_floor_pct"),
+                "volatility_floor_pct":None,"volatility_filter_enabled":False,
                 "reason":None if diagnostic_symbol in daily_item_symbols else reason},
             "intraday_history":{
                 "status":"PASSED" if observation else ("FAILED" if diagnostic_symbol in daily_item_symbols else "NOT_REACHED"),
@@ -1357,7 +1343,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "skip_reasons":{key:sum(1 for value in symbol_skip_reasons.values() if value==key)
             for key in sorted(set(symbol_skip_reasons.values()))}},
       "watchlist_only_count":sum(1 for row in results if row.get("status")=="WATCHLIST_ONLY"),
-      "sector_cap":5,"entry_authorized":False,"live_orders_enabled":False,
+      "sector_cap":None,"sector_cap_enabled":False,"entry_authorized":False,"live_orders_enabled":False,
       "margin_and_mis_leverage":"NOT_VERIFIED","exchange_calendar":calendar.get("path"),"exchange_calendar_available":calendar_available,"instrument_master":master["path"],"signals":results,
       "warning":"Scanner uses live FYERS data and point-in-time filters. It remains research-only until margin/leverage, holiday calendar, costs and validation gates are independently verified."}
 
