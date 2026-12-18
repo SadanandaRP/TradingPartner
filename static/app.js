@@ -682,7 +682,9 @@ function renderScannerDeepDiagnostics(s){
    ["Historical 15-minute candles",bars.historical_15m_available+(bars.historical_15m_required!==undefined?" / required "+bars.historical_15m_required:"")],
    ["Today's completed 5-minute candles",bars.same_session_5m_available+(bars.same_session_5m_required!==undefined?" / required "+bars.same_session_5m_required:"")],
    ["First same-session candle",bars.first_same_session_timestamp],["Latest same-session candle",bars.latest_same_session_timestamp],
-   ["Timestamp gaps",bars.same_session_timestamp_gaps]
+   ["Invalid candle timestamps",bars.invalid_timestamp_count],["Timestamps in order",bars.timestamps_in_order],
+   ["No duplicate timestamps",bars.timestamps_unique],["Single exchange session",bars.single_exchange_session],
+   ["Continuous 5-minute sequence",bars.five_minute_sequence_contiguous],["Timestamp gaps",bars.same_session_timestamp_gaps]
   ];
   const indicatorFacts=[
    ["EMA 20 · 5m",ind.ema20_5m],["ATR 14 · 5m",ind.atr14_5m],["VWAP · 5m",ind.vwap_5m],
