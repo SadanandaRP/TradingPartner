@@ -84,7 +84,8 @@ def test_dashboard_universe_panels_do_not_use_a_hardcoded_50_fallback():
     assert "p?.total||50" not in app_js
     assert "Number(v?.symbols_total)||50" not in app_js
     assert "0 / 50" not in index_html
-    assert "datafeed-universe" in app_js
+    assert "overview-universe-value" in app_js
+    assert "datafeed-1m-symbols" in app_js
     assert "datafeed-api-wiring-5" in index_html
 
 
