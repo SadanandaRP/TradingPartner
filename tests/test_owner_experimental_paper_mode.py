@@ -59,6 +59,7 @@ def test_automatic_paper_mode_does_not_require_l2_depth(tmp_path, monkeypatch):
 
     _prepare(monkeypatch, tmp_path, "automatic-paper-depth.db")
     monkeypatch.setattr(authority, "assess_quality", lambda **kwargs: {"status": "VALID", "reasons": []})
+    monkeypatch.setattr(authority, "_validated_local_candle_evidence", lambda *a, **k: {"valid": True, "reason": None})
     quote = _valid_quote()
     quote.update({"depth_valid": False, "depth_source": None})
     quote.pop("bid_depth_qty")
