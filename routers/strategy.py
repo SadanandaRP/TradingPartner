@@ -1286,7 +1286,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     feed_sync_failures=validation_counts["feed_sync_failed"]
     feed_sync_checks=sum(1 for item in candidate_preparations.values()
                          if item[0].get("status") in {"READY","FEED_SYNC_FAILED"})
-    preload_state = _scanner_history_preload_snapshot()\n    return {"status":"RESEARCH_ONLY","source":"FYERS_HYBRID_CANONICAL_FEED_AND_QUOTES",
+    preload_state = _scanner_history_preload_snapshot()
+    return {"status":"RESEARCH_ONLY","source":"FYERS_HYBRID_CANONICAL_FEED_AND_QUOTES",
       "data_feed":{"model":"STARTUP_FYERS_REST_HISTORY_PRELOAD_PLUS_WEBSOCKET_CANONICAL_1M_DERIVED_5M_15M",
         "scanner_candle_source":"PRELOADED_SQLITE_PRIOR_SESSION_HISTORY_PLUS_CANONICAL_LOCAL_CURRENT_SESSION_CANDLES",
         "live_5m_15m_volume_source":"SAME_LOCAL_1M_AGGREGATION",
