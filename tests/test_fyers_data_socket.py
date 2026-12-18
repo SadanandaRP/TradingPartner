@@ -1641,6 +1641,11 @@ def test_socket_message_callback_records_latency_without_retaining_payload(monke
         "subscription_requests": {},
         "subscription_acknowledgement": "NOT_EXPOSED_BY_SDK_CALLBACK",
     })
+    monkeypatch.setattr(stream, "_CALLBACK_DIAGNOSTICS", {
+        "raw_messages_received": 0, "callback_errors": 0,
+        "callback_duration_ms_last": None, "callback_duration_ms_max": 0.0,
+        "symbol_callbacks": {},
+    })
     stream._stopping.clear()
     stream._pipeline_stop.clear()
     stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ", "sensitive": "never-store"})
