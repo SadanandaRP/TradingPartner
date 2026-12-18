@@ -97,10 +97,16 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         if candles_required else {"valid": True, "reason": None, "status": "NOT_REQUIRED"}
     )
     actual_candles_complete = candle_evidence.get("valid") is True
+    spread_valid = False
+    try:
+        spread_value = Decimal(str(spread))
+        spread_valid = spread_value.is_finite() and spread_value >= 0
+    except Exception:
+        spread_valid = False
     quality=assess_quality(
         age_seconds=age,max_age_seconds=15,
         timestamp_consistent=age is not None and age>=0,
-        spread_valid=spread is not None and Decimal(str(spread))>=0 and Decimal(str(spread))<=Decimal("0.08"),
+        spread_valid=spread_valid,
         volume_valid=int(quote.get("volume") or 0)>0,
         instrument_valid=instrument_valid,candles_complete=actual_candles_complete,candles_required=candles_required)
     # Automatic paper mode remains an experiment (no calibration/release
@@ -111,11 +117,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
             quote_age_ok = age is not None and 0 <= float(age) <= 15
         except (TypeError, ValueError, OverflowError):
             quote_age_ok = False
-        spread_ok = False
-        try:
-            spread_ok = spread is not None and Decimal("0") <= Decimal(str(spread)) <= Decimal("0.08")
-        except Exception:
-            spread_ok = False
+        spread_ok = spread_valid
         quote_ok = bool(source_valid and quote.get("quote_valid") and quote_age_ok
                         and spread_ok and int(quote.get("volume") or 0) > 0
                         and quote.get("bid") is not None and quote.get("ask") is not None
