@@ -975,8 +975,8 @@ def test_scanner_uses_fresh_socket_quotes_without_rest_depth_calls(monkeypatch):
     assert rows[0]["source"] == "FYERS_DATA_SOCKET"
     assert rows[0]["quote_valid"] is True
     assert rows[0]["depth_valid"] is False
-    assert rows[0]["entry_eligible"] is False
-    assert "DEPTH_REQUIRED_FOR_ENTRY" in rows[0]["entry_rejection_reasons"]
+    assert rows[0]["entry_eligible"] is True
+    assert rows[0]["entry_rejection_reasons"] == []
 
 
 def test_rest_rate_limit_applies_retry_after_backoff(monkeypatch):
