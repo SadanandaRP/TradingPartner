@@ -590,6 +590,8 @@ function renderScannerDeepDiagnostics(s){
   if(typeof v==="boolean")return v?"Yes":"No";
   if(Array.isArray(v))return v.length?v.map(x=>typeof x==="object"?Object.entries(x||{}).map(([k,val])=>human(k)+": "+scalar(val)).join(", "):scalar(x)).join("; "):"None";
   if(typeof v==="object")return Object.entries(v).map(([k,val])=>human(k)+": "+scalar(val)).join("; ");
+  if(typeof v==="number"&&v>1000000000&&v<100000000000)return new Date(v*1000).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"});
+  if(typeof v==="string"&&/^\\d{10}$/.test(v))return new Date(Number(v)*1000).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"});
   return String(v);
  };
  const fact=(label,value)=>'<div class="ledger-fact"><span>'+esc(label)+'</span><b>'+esc(scalar(value))+'</b></div>';
@@ -702,7 +704,11 @@ function renderScannerDeepDiagnostics(s){
   const failures=d.validation_failures||[];
   const outcomeValidation=outcome(d).validation;
   const parts=[];
-  if(outcomeValidation)parts.push(facts([["Independent validation",outcomeValidation.status],["Validation method",outcomeValidation.method],["Validation summary",outcomeValidation.reason]]));
+  if(outcomeValidation)parts.push(facts([
+   ["Independent validation",outcomeValidation.status],["Validation method",outcomeValidation.method],
+   ["Indicator checks",outcomeValidation.indicators],["Decision checks",outcomeValidation.decision],
+   ["Deterministic replay",outcomeValidation.decision_replay],["Validation summary",outcomeValidation.reason]
+  ]));
   for(const f of failures){
    const detail=Array.isArray(f.details)?f.details.map(x=>facts(Object.entries(x||{}).filter(([k,v])=>!["candles","rows","raw"].includes(k)).map(([k,v])=>[human(k),v]))).join(""):facts([["Details",f.details]]);
    parts.push('<div class="ledger-validation-row"><b>'+esc(human(f.stage||"Validation"))+'</b>'+detail+'</div>');
