@@ -1052,12 +1052,12 @@ def test_stale_socket_quote_uses_rest_recovery(monkeypatch):
         "volume": 10000, "last_trade_timestamp": now - 120,
         "received_at": time.time(), "source": "FYERS_DATA_SOCKET",
     })
-    monkeypatch.setattr(market_data, "fetch_live_quotes", lambda symbols=None: (_ for _ in ()).throw(
-        AssertionError("stale stream must use REST recovery")
-    ))
-    import pytest
-    with pytest.raises(AssertionError, match="REST recovery"):
-        market_data.fetch_live_quotes_with_depth(["RELIANCE"])
+    calls = []
+    monkeypatch.setattr(market_data, "fetch_live_quotes", lambda symbols=None: calls.append(symbols) or [])
+    rows = market_data.fetch_live_quotes_with_depth(["RELIANCE"])
+    assert calls == [["NSE:RELIANCE-EQ"]]
+    assert rows[0]["source"] == "FYERS_REST_FALLBACK_UNAVAILABLE"
+    assert rows[0]["entry_eligible"] is False
 
 
 def test_mixed_stream_coverage_rest_recovers_only_missing_symbol(monkeypatch):
@@ -1154,11 +1154,15 @@ def test_socket_shutdown_does_not_wait_for_data_lock(monkeypatch):
     elapsed = time.monotonic() - started
 
     assert elapsed < 0.25
-    assert result["status"] == "STOPPED"
-    assert stream._state["status"] == "STOPPED"
+    # Shutdown must return promptly; workers waiting on the held data lock
+    # remain visibly STOPPING rather than being reported as fully stopped.
+    assert result["status"] == "STOPPING"
+    assert stream._state["status"] == "STOPPING"
 
     release_lock.set()
     holder.join(timeout=0.5)
+    settled = stream.stop_fyers_data_socket()
+    assert settled["status"] == "STOPPED"
 
 
 def test_socket_recovery_does_not_bulk_backfill_rest_history(monkeypatch):
@@ -2012,10 +2016,8 @@ def test_repeated_same_trade_update_does_not_invalidate_verified_volume_baseline
     assert after["volume_baseline_valid"] is True
     assert after["volume"] == 25
     assert after["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
-    # The derived 5m bucket is still incomplete because it has only one of
-    # its five required 1m constituents.
-    derived = stream.candle_snapshot(symbol, 5, completed_only=False)[0]
-    assert derived["complete"] is False
+    # No derived 5m candle is created until a completed 1m source exists.
+    assert stream.candle_snapshot(symbol, 5, completed_only=False) == []
     assert derived["constituent_count"] == 1
 
 
