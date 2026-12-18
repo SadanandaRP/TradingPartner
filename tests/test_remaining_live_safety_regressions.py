@@ -131,7 +131,7 @@ def test_local_candles_aggregate_ohlcv_without_inventing_initial_volume(monkeypa
     clock["now"] = first + 300
     stream._rebuild_derived_candles(symbol)
     one = stream.candle_snapshot(symbol, 1, completed_only=False)
-    five = stream.candle_snapshot(symbol, 5, completed_only=False)
+    five = stream.candle_snapshot(symbol, 5, completed_only=True)
     fifteen = stream.candle_snapshot(symbol, 15, completed_only=False)
 
     assert len(one) == 6
