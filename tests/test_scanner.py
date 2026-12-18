@@ -247,6 +247,7 @@ def test_daily_prefilter_prepares_reusable_turnover_and_adr_features():
 
 
 def test_research_liquidity_score_uses_smooth_spread_penalty_not_turnover_gate():
+    from decimal import Decimal
     from routers.strategy import _research_liquidity_score
 
     # Turnover is diagnostic only; spread contributes a smooth execution-cost score.
@@ -278,7 +279,7 @@ def test_trailing_session_integrity_reports_exact_rejected_session_counts_and_re
     assert result["observed_session_count"] == 20
     assert result["session_bar_counts"]["ABC"][sessions[4]] == 68
     assert result["rejected_symbols"]["ABC"] == [sessions[4]]
-    assert result["rejected_session_reasons"]["ABC"][sessions[4]] == "BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH"
+    assert result["rejected_session_reasons"]["ABC"][sessions[4]] == "OUT_OF_ORDER_OR_DUPLICATE_BAR"
 
 
 def test_trailing_session_integrity_reports_insufficient_bars_without_timestamps():
@@ -334,7 +335,7 @@ def test_trailing_session_integrity_excludes_two_recognized_post_close_bars():
     )
 
     assert result["valid"] is True
-    assert result["session_bar_counts"]["ABC"][last_day] == 75
+    assert result["regular_session_bar_counts"]["ABC"][last_day] == 75
     assert len(result["excluded_extended_session_timestamps"]["ABC"][last_day]) == 2
 
 
