@@ -3275,6 +3275,8 @@ def test_snapshot_exposes_15m_source_chain_while_post_build_validation_is_runnin
         old_validation = dict(stream._CANDLE_VALIDATION_STATE)
         old_construction_diagnostics = dict(stream._CANDLE_CONSTRUCTION_DIAGNOSTICS)
         stream._candles.clear()
+        stream._candles[(symbol, 5)] = {}
+        stream._candles[(symbol, 15)] = {}
         stream._CANDLE_CONSTRUCTION_DIAGNOSTICS.clear()
         for offset in (0, 300, 600):
             stamp = bucket + offset
