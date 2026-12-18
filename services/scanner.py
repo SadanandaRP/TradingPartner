@@ -212,7 +212,7 @@ def rank_candidates(rows: list[dict], *, sector_cap: int | None = None, limit: i
         score=composite_score(liquidity_score=row["liquidity_score"],adr_score=row["adr_score"])
         ranked.append({**row,"composite_score":str(score)})
     ranked.sort(key=lambda x:(-Decimal(x["composite_score"]),-Decimal(x["tod_rvol"]),
-                              Decimal(x["spread_pct"]),str(x["symbol"])))
+                              str(x["symbol"])))
     selected=[];counts={}
     for row in ranked:
         sector=str(row.get("sector") or "UNCLASSIFIED")
