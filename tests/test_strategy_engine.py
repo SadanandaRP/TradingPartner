@@ -180,8 +180,42 @@ def test_stop_and_runway_diagnostics_distinguish_stop_distance_from_2r_runway():
         "level_validation_failures": 0}) == "STOP_DISTANCE_OUT_OF_RANGE"
     assert setup_no_signal_reason({
         "valid_triggers": 0, "score_passes": 0,
+        "windows_tested": 2,
+        "window_records": [
+            {"rejection_stage": "IMPULSE", "rejection_reason": "IMPULSE_NOT_DIRECTIONAL"},
+            {"attempts": [{
+                "rejection_stage": "PULLBACK_RETRACEMENT",
+                "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"}]},
+        ],
         "stop_distance_failures": 0, "runway_failures": 0,
-        "level_validation_failures": 0}) == "NO_VALID_IMPULSE_PULLBACK_TRIGGER"
+        "level_validation_failures": 0}) == "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+
+
+def test_setup_no_signal_reason_reports_actual_trigger_failure():
+    from services.strategy_engine import setup_no_signal_reason
+
+    diagnostics = {
+        "valid_triggers": 0, "score_passes": 0, "windows_tested": 1,
+        "window_records": [{"attempts": [{
+            "rejection_stage": "TRIGGER_CONFIRMATION",
+            "rejection_reason": "TRIGGER_CLOSE_NOT_ABOVE_PREVIOUS_HIGH,BODY_BELOW_50_PERCENT",
+        }]}],
+    }
+    assert setup_no_signal_reason(diagnostics) == (
+        "TRIGGER_CLOSE_NOT_ABOVE_PREVIOUS_HIGH,BODY_BELOW_50_PERCENT"
+    )
+
+
+def test_setup_no_signal_reason_reports_gap_when_no_setup_window_is_valid():
+    from services.strategy_engine import setup_no_signal_reason
+
+    assert setup_no_signal_reason({
+        "valid_triggers": 0, "score_passes": 0, "windows_tested": 1,
+        "window_records": [{
+            "rejection_stage": "SETUP_WINDOW",
+            "rejection_reason": "GAP_IN_SETUP_WINDOW",
+        }],
+    }) == "GAP_IN_SETUP_WINDOW"
 
 
 def test_setup_diagnostics_record_every_window_and_latest_candle_evidence():
