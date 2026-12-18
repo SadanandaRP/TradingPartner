@@ -212,3 +212,43 @@ def test_incremental_completed_candle_updates_merge_both_timeframes():
             rolling._QUEUE.task_done()
         except Exception:
             break
+
+
+def test_history_preload_queues_seed_calculation_without_live_candle(monkeypatch):
+    symbol = "NSE:PRELOAD-SEED-EQ"
+    five = _candles(40, 300)
+    fifteen = _candles(30, 900)
+    monkeypatch.setattr(rolling, "_history_seed", lambda requested: ((five, fifteen), None))
+    rolling._STOP.clear()
+    rolling._LATEST_PAYLOADS.pop(symbol, None)
+    rolling._PENDING_PAYLOADS.pop(symbol, None)
+    rolling._QUEUED_SYMBOLS.discard(symbol)
+    rolling._HISTORY_SEEDS.pop(symbol, None)
+    rolling._ROLLING_STATES.pop(symbol, None)
+    try:
+        assert rolling.notify_history_preload_complete(symbol) is True
+        payload = rolling._PENDING_PAYLOADS[symbol]
+        assert payload["five"] == ()
+        assert payload["fifteen"] == ()
+        result = rolling._calculate(payload)
+        assert result["ema20"] is not None
+        assert result["atr14"] is not None
+        assert result["vwap"] is not None
+        assert result["relative_volume20"] is not None
+        assert result["adx14"] is not None
+        assert result["status"] == "WARMING"
+        assert result["entry_authorized"] is False
+        assert result["live_orders_enabled"] is False
+    finally:
+        rolling._PENDING_PAYLOADS.pop(symbol, None)
+        rolling._LATEST_PAYLOADS.pop(symbol, None)
+        rolling._QUEUED_SYMBOLS.discard(symbol)
+        rolling._HISTORY_SEEDS.pop(symbol, None)
+        rolling._ROLLING_STATES.pop(symbol, None)
+        while True:
+            try:
+                queued = rolling._QUEUE.get_nowait()
+                rolling._QUEUE.task_done()
+                rolling._QUEUED_SYMBOLS.discard(queued)
+            except Exception:
+                break
