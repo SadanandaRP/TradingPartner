@@ -388,9 +388,14 @@ def run_fyers_rest_call(
     if method not in _REST_METHODS:
         raise ValueError("Unsupported FYERS REST method.")
     # Import lazily to avoid the market_data <-> connection module import cycle.
-    from services.market_data import assert_fyers_rest_available, _wait_for_depth_rate_slot
-    assert_fyers_rest_available()
-    _wait_for_depth_rate_slot(max_wait_seconds=rate_limit_wait_seconds)
+    from services.market_data import (
+        wait_for_fyers_rest_available, _wait_for_depth_rate_slot,
+    )
+    wait_budget = max(0.0, float(rate_limit_wait_seconds))
+    wait_deadline = time.monotonic() + wait_budget
+    wait_for_fyers_rest_available(max_wait_seconds=wait_budget)
+    remaining_budget = max(0.0, wait_deadline - time.monotonic())
+    _wait_for_depth_rate_slot(max_wait_seconds=remaining_budget)
     wait_seconds = max(0.0, min(1.0, float(timeout or _REST_CALL_TIMEOUT_SECONDS) / 10.0))
     if not _REST_IN_FLIGHT.acquire(timeout=wait_seconds):
         raise TimeoutError("FYERS REST worker capacity is temporarily exhausted.")
