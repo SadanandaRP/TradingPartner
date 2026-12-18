@@ -237,7 +237,7 @@ def setup_no_signal_reason(diagnostics):
         if stop_failures and runway_failures:
             return "STOP_DISTANCE_AND_2R_RUNWAY_FAILED"
         if stop_failures:
-            return "STRUCTURAL_STOP_VALIDATION_FAILED"
+            return "STOP_DISTANCE_OUT_OF_RANGE"
         if runway_failures:
             return "MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
         if other_failures:
