@@ -75,7 +75,6 @@ def test_concurrent_same_key_history_requests_are_single_flight(monkeypatch, tmp
 
     fake_client = FakeClient()
     monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload, **kwargs: getattr(fake_client, method)(payload))
-    monkeypatch.setattr(history, "_wait_for_depth_rate_slot", lambda **kwargs: None)
 
     def request():
         return history.fetch_history("RELIANCE", "5", 20)
@@ -154,8 +153,6 @@ def test_cache_only_history_miss_fails_without_dispatching_rest(monkeypatch):
         raise AssertionError("Cache-only scanner history must never dispatch FYERS REST.")
 
     monkeypatch.setattr(history, "run_fyers_rest_call", forbidden_rest)
-    monkeypatch.setattr(history, "assert_fyers_rest_available", forbidden_rest)
-    monkeypatch.setattr(history, "_wait_for_depth_rate_slot", forbidden_rest)
 
     with pytest.raises(MarketDataUnavailable, match="PRELOADED_HISTORY_UNAVAILABLE"):
         history.fetch_history("RELIANCE", "5", 20, require_cached=True)
