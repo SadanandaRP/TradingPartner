@@ -75,7 +75,7 @@ def test_live_only_snapshot_stays_warming_until_history_is_seeded(monkeypatch):
     })
 
     assert result["status"] == "WARMING"
-    assert result["history_seed_status"] == "WAITING"
+    assert result["history_seed_status"] == "INSUFFICIENT"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
