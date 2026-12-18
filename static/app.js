@@ -678,8 +678,8 @@ function renderScannerDeepDiagnostics(s){
     ["Opening gap",stage.opening_gap_pct==null?null:stage.opening_gap_pct+"%"],["Maximum opening gap",stage.opening_gap_limit_pct==null?null:stage.opening_gap_limit_pct+"%"],
     ["Price validity check",stage.price_valid===true?"PASS":stage.price_valid===false?"FAIL":null],["Spread check",stage.spread_status],["Opening gap check",stage.opening_gap_status],["Feed sync",stage.feed_sync?.reason]],
    preliminary_watchlist:[["Selection",stage.status],["Preliminary score",stage.composite_score],["Sector",stage.sector],["Reason",stage.reason]],
-   volume_verification:[["Watchlist volume verification",stage.checked===false?"watchlist_volume_not_checked":"watchlist_volume_verification"],["Selected for check",stage.checked],["Volume status",stage.status],["Unverified candle times",stage.unverified_timestamps],["Volume evidence",stage.five_minute_volume_diagnostics],["Reason",stage.reason]],
-   rvol:[["Relative volume",stage.value],["Volume diagnostics",stage.diagnostics],["Reason",stage.reason]],
+   volume_verification:[["Watchlist volume verification",stage.checked===false?"watchlist_volume_not_checked":String(stage.status||"").toUpperCase()==="VERIFIED"?"watchlist_volume_verified":"watchlist_volume_verification"],["Selected for check",stage.checked],["Volume status",stage.status],["Unverified candle times",stage.unverified_timestamps],["Volume evidence",stage.five_minute_volume_diagnostics],["Reason",stage.reason]],
+   rvol:[["Watchlist RVOL status",String(stage.status||"").toUpperCase()==="PASSED"?"watchlist_rvol_passed":stage.status],["Relative volume",stage.value],["Volume diagnostics",stage.diagnostics],["Reason",stage.reason]],
    final_ranking:[["Ranking status",stage.status],["Rank",stage.rank],["Composite score",stage.composite_score]],
    final_outcome:[["Decision",stage.status],["Side",stage.side],["Score",stage.score],["Trigger candle",stage.trigger_bar_timestamp],["Entry reference",stage.entry_reference],["Stop loss",stage.stop_loss],["Target",stage.target_price],["Paper-entry blockers",stage.entry_blockers]]
   };
