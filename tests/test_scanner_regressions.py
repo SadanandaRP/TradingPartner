@@ -205,3 +205,21 @@ def test_gap_earlier_in_session_does_not_reject_contiguous_latest_setup_window()
         item.get("rejection_reason") != "GAP_IN_SETUP_WINDOW"
         for item in result["setup_diagnostics"]["window_records"]
     )
+
+
+
+def test_turnover_is_not_a_fixed_rupee_liquidity_score_gate():
+    low = strategy._research_liquidity_score("1000000", "0.02")
+    high = strategy._research_liquidity_score("500000000", "0.02")
+    assert low == high
+
+
+def test_rank_candidates_can_select_more_than_five_from_one_sector():
+    from services.scanner import rank_candidates
+    rows = [
+        {"symbol": f"S{i}", "sector": "ONE_SECTOR", "liquidity_score": "90",
+         "adr_score": "90", "tod_rvol": "1", "spread_pct": "0.02"}
+        for i in range(8)
+    ]
+    selected = rank_candidates(rows, limit=8)
+    assert len(selected) == 8
