@@ -293,7 +293,12 @@ def test_intraday_history_integrity_is_diagnostic_not_candidate_gate():
     source = inspect.getsource(strategy._validate_ranked_candidate_inputs)
     assert "and integrity[\"valid\"]" not in source
     scan_source = inspect.getsource(strategy.scan)
-    assert 'not integrity["valid"]' not in scan_source.split('if len(m15)<30 or not today:', 1)[-1].split('if not today_validation', 1)[0]
+    diagnostic = scan_source.split('if not integrity["valid"]:', 1)[1].split(
+        'if not today_validation', 1
+    )[0]
+    assert "TRAILING_20_SESSION_DIAGNOSTIC" in diagnostic
+    assert "continue" not in diagnostic
+    assert "results.append" not in diagnostic
 
 
 def test_current_session_gaps_are_not_a_whole_candidate_gate():
