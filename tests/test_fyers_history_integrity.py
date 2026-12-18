@@ -311,9 +311,9 @@ def test_strategy_history_uses_quota_aware_wait(monkeypatch):
     history.fetch_strategy_history("NSE:NIFTY50-INDEX", "5", 20, now=now)
     expected_call = {"use_cache": True, "budget_wait_seconds": 1.5,
                      "cache_ttl_seconds": 45.0, "end_date": now.date()}
-    # The index's current-session prefix is incomplete, so strategy history
-    # performs the initial read plus one bounded tail refresh.
-    assert calls == [expected_call, expected_call]
+    # Index history uses the single startup-preloaded window; current-session
+    # freshness is checked separately against the WebSocket candle cache.
+    assert calls == [expected_call]
 
 
 def test_index_intraday_history_cache_expires_quickly_but_equity_cache_is_session_long(monkeypatch):
