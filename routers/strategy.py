@@ -280,12 +280,9 @@ def _research_quote_context(quote,candles):
 
 
 def _research_liquidity_score(average_turnover,spread_pct):
-    """Score spread against the already-prepared 20-session turnover average."""
-    average=Decimal(str(average_turnover))
+    """Score observed spread; turnover remains diagnostic and sizing context, not a fixed rupee gate."""
     spread=Decimal(str(spread_pct))
-    turnover_component=min(Decimal(100),average/Decimal("50000000")*100)
-    spread_component=max(Decimal(0),Decimal(100)-spread/Decimal(".08")*100)
-    return turnover_component*Decimal(".70")+spread_component*Decimal(".30")
+    return max(Decimal(0),Decimal(100)-spread/Decimal(".08")*100)
 
 def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None):
     """Prepare daily context without arbitrary turnover, ADR or sector rejection."""
