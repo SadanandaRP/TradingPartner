@@ -255,3 +255,18 @@ def test_legacy_screen_does_not_reject_spread_or_opening_gap():
     )
     assert passed is True
     assert reasons == []
+
+
+def test_spread_scoring_degrades_smoothly_above_old_point_zero_eight_reference():
+    low = strategy._research_liquidity_score("0", "0.08")
+    medium = strategy._research_liquidity_score("0", "0.12")
+    high = strategy._research_liquidity_score("0", "0.30")
+    assert low > medium > high > 0
+
+
+def test_trigger_spread_score_has_no_fixed_point_zero_eight_cutoff():
+    from services.strategy_engine import candle_conviction_spread_score
+    candle = {"open": "100", "high": "102", "low": "99", "close": "101.8"}
+    at_reference = candle_conviction_spread_score("LONG", candle, "0.08")
+    above_reference = candle_conviction_spread_score("LONG", candle, "0.12")
+    assert at_reference > above_reference > 0
