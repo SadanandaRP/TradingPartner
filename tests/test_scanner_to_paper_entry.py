@@ -43,7 +43,7 @@ def test_signal_proposal_with_invalid_final_quote_is_rejected_without_position(
     assert result["status"] == "PAPER_RUN_COMPLETE"
     assert result["opened"] == []
     assert result["rejected"]
-    assert "FYERS_ENTRY_QUALITY_BLOCKED" in result["rejected"][0]["reason"]
+    assert result["rejected"][0]["reason"] == "FRESH_SYMBOL_QUOTE_REQUIRED:STALE_QUOTE"
     assert positions() == []
     assert result["live_orders_enabled"] is False
 
