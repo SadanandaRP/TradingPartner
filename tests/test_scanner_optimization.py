@@ -27,30 +27,28 @@ def test_daily_prefilter_reuses_daily_features_before_intraday_history(monkeypat
     assert context["average_turnover"] == Decimal("60000000")
 
 
-def test_daily_prefilter_rejects_low_turnover_without_calculating_other_features(monkeypatch):
+def test_daily_prefilter_keeps_low_turnover_symbols_eligible(monkeypatch):
     from routers import strategy
 
-    monkeypatch.setattr(strategy, "_daily_context", lambda daily: (_ for _ in ()).throw(
-        AssertionError("low-turnover symbols should be rejected before other calculations")
-    ))
-
+    monkeypatch.setattr(strategy, "_daily_context", lambda daily: (4.0, 4.0, [105.0, 95.0]))
     context, reason = strategy._daily_candidate_prefilter(
         "RELIANCE", _daily_rows(volume=100_000), [{"close": "100"}] * 21, "12"
     )
+    assert reason is None
+    assert context is not None
+    assert context["average_turnover"] < Decimal("50000000")
 
-    assert context is None
-    assert reason == "AVERAGE_DAILY_TURNOVER_BELOW_5_CRORE"
 
-
-def test_daily_prefilter_keeps_adr_gate_but_treats_missing_relative_strength_as_diagnostic(monkeypatch):
+def test_daily_prefilter_treats_adr_and_missing_relative_strength_as_diagnostics(monkeypatch):
     from routers import strategy
 
     monkeypatch.setattr(strategy, "_daily_context", lambda daily: (1.0, 1.0, []))
     context, reason = strategy._daily_candidate_prefilter(
         "RELIANCE", _daily_rows(), [{"close": "100"}] * 21, "12"
     )
-    assert context is None
-    assert reason == "AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR"
+    assert reason is None
+    assert context is not None
+    assert context["adr_pct"] == 1.0
 
     monkeypatch.setattr(strategy, "_daily_context", lambda daily: (4.0, 4.0, []))
     monkeypatch.setattr(strategy, "relative_strength_score", lambda *args, **kwargs: None)
