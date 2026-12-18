@@ -138,6 +138,14 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             account_equity=starting_capital+Decimal(str(realised_row["pnl"] or 0))
             if account_equity<=0:
                 raise ValueError("PAPER_ACCOUNT_EQUITY_DEPLETED")
+            # The final broker gate must include marked open-position losses,
+            # not only closed-trade P&L. The snapshot is freshly obtained from
+            # local socket quotes before this serialized transaction.
+            daily_realized=Decimal(str(weekly_snapshot.get("realized_net_pnl") or 0))
+            daily_unrealized=Decimal(str(weekly_snapshot.get("unrealized_net_pnl") or 0))
+            daily_mtm_loss=max(Decimal("0"),-(daily_realized+daily_unrealized))
+            if daily_mtm_loss>=account_equity*DAILY_LOSS_LIMIT_PCT/Decimal("100"):
+                raise ValueError("DAILY_LOSS_LIMIT_REACHED")
             from zoneinfo import ZoneInfo
             ist=ZoneInfo("Asia/Kolkata")
             session_day=datetime.now(ist).date()
