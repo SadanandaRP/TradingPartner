@@ -97,9 +97,14 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         if candles_required else {"valid": True, "reason": None, "status": "NOT_REQUIRED"}
     )
     actual_candles_complete = candle_evidence.get("valid") is True
-    # Automatic paper mode uses only per-trade evidence. Missing market-wide
-    # context, L2 depth, calibration, strategy-health telemetry, NTP and journal
-    # diagnostics must not suppress otherwise valid paper experiments.
+    quality=assess_quality(
+        age_seconds=age,max_age_seconds=15,
+        timestamp_consistent=age is not None and age>=0,
+        spread_valid=spread is not None and Decimal(str(spread))>=0 and Decimal(str(spread))<=Decimal("0.08"),
+        volume_valid=int(quote.get("volume") or 0)>0,
+        instrument_valid=instrument_valid,candles_complete=actual_candles_complete,candles_required=candles_required)
+    # Automatic paper mode remains an experiment (no calibration/release
+    # approval), but it must pass the same per-candidate feed-quality gate.
     if automatic_paper_mode:
         quote_age_ok = False
         try:
@@ -121,6 +126,8 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         gates = {
             "paper_mode": {"passed": True, "status": "PAPER_ONLY"},
             "valid_fyers_quote": {"passed": quote_ok, "status": "VALID" if quote_ok else "INVALID"},
+            "data_quality": {"status":quality["status"],"passed":quality["status"]=="VALID",
+                             "reasons":quality.get("reasons",[])},
             "symbol_candles": {"passed": actual_candles_complete,
                                "status": "VALID" if actual_candles_complete else "INVALID",
                                "evidence": candle_evidence},
@@ -136,12 +143,6 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                 "mode": "AUTOMATIC_PAPER_EXPERIMENT" if not failures else "BLOCKED",
                 "live_orders_enabled": False, "broker_data_access": "FYERS_READ_ONLY",
                 "entry_kind": entry_kind}
-    quality=assess_quality(
-        age_seconds=age,max_age_seconds=15,
-        timestamp_consistent=age is not None and age>=0,
-        spread_valid=spread is not None and Decimal(str(spread))>=0 and Decimal(str(spread))<=Decimal("0.08"),
-        volume_valid=int(quote.get("volume") or 0)>0,
-        instrument_valid=instrument_valid,candles_complete=actual_candles_complete,candles_required=candles_required)
     with connect() as db:
         frozen=entries_blocked(db)
         # Signed evidence is checked on every final authorization attempt.
