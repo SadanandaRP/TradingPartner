@@ -598,7 +598,9 @@ function renderScannerDeepDiagnostics(s){
  const facts=(items)=>items.filter(x=>x&&x.length>1&&x[1]!==undefined&&x[1]!==null&&x[1]!=="").map(x=>fact(x[0],x[1])).join("");
  const section=(heading,content)=>content?'<section class="ledger-detail-section"><h4>'+esc(heading)+'</h4>'+content+'</section>':"";
  const reasonText=(d)=>{
-  const o=outcome(d),setup=setupOf(d),paper=d?.paper_entry||{},code=(["REJECTED","NOT_ATTEMPTED"].includes(String(paper.status||"").toUpperCase())?paper.reason:null)||o.reason||setup.failure_reason||d?.stages?.final_outcome?.reason||d?.validation_failures?.[0]?.details?.[0]?.reason;
+  const o=outcome(d),setup=setupOf(d),paper=d?.paper_entry||{};
+  if(String(paper.status||"").toUpperCase()==="OPENED")return "Paper entry opened; all recorded entry checks passed.";
+  const code=(["REJECTED","NOT_ATTEMPTED"].includes(String(paper.status||"").toUpperCase())?paper.reason:null)||o.reason||setup.failure_reason||d?.stages?.final_outcome?.reason||d?.validation_failures?.[0]?.details?.[0]?.reason;
   if(!code)return "No qualifying setup was produced.";
   if(code==="INSUFFICIENT_SAME_SESSION_SETUP_BARS"){
    const b=setup.input_bars||{},have=b.same_session_5m_available,need=b.same_session_5m_required;
@@ -677,10 +679,12 @@ function renderScannerDeepDiagnostics(s){
    ["Runway checks passed",setup.runway_passes],["Stop-distance failures",setup.stop_distance_failures],
    ["Runway failures",setup.runway_failures],["Other level failures",setup.level_validation_failures]
   ];
+  const countValue=(available,required)=>available===undefined&&required===undefined?null:
+   (available===undefined?"Not recorded":available)+(required===undefined?"":" / required "+required);
   const inputFacts=[
-   ["Historical 5-minute candles",bars.historical_5m_available+(bars.historical_5m_required!==undefined?" / required "+bars.historical_5m_required:"")],
-   ["Historical 15-minute candles",bars.historical_15m_available+(bars.historical_15m_required!==undefined?" / required "+bars.historical_15m_required:"")],
-   ["Today's completed 5-minute candles",bars.same_session_5m_available+(bars.same_session_5m_required!==undefined?" / required "+bars.same_session_5m_required:"")],
+   ["Historical 5-minute candles",countValue(bars.historical_5m_available,bars.historical_5m_required)],
+   ["Historical 15-minute candles",countValue(bars.historical_15m_available,bars.historical_15m_required)],
+   ["Today's completed 5-minute candles",countValue(bars.same_session_5m_available,bars.same_session_5m_required)],
    ["First same-session candle",bars.first_same_session_timestamp],["Latest same-session candle",bars.latest_same_session_timestamp],
    ["Invalid candle timestamps",bars.invalid_timestamp_count],["Timestamps in order",bars.timestamps_in_order],
    ["No duplicate timestamps",bars.timestamps_unique],["Single exchange session",bars.single_exchange_session],
