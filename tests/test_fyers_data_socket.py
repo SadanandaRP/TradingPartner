@@ -108,9 +108,14 @@ def test_symbol_update_builds_only_observed_one_minute_source_until_five_sources
     assert one_minute[1]["volume"] == 200
     assert one_minute[1]["volume_baseline_valid"] is False
 
-    # A partial minute cannot be promoted into a 5m/15m candle.
-    assert stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=False) == []
-    assert stream.candle_snapshot("NSE:RELIANCE-EQ", 15, completed_only=False) == []
+    # Derived buckets may be visible for diagnostics, but incomplete source
+    # coverage must never promote them to completed 5m/15m candles.
+    five = stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=False)
+    fifteen = stream.candle_snapshot("NSE:RELIANCE-EQ", 15, completed_only=False)
+    assert five and five[-1]["complete"] is False
+    assert fifteen and fifteen[-1]["complete"] is False
+    assert stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=True) == []
+    assert stream.candle_snapshot("NSE:RELIANCE-EQ", 15, completed_only=True) == []
 
     stale = {**second, "ltp": 99.0, "last_traded_time": stamp + 30, "vol_traded_today": 1100}
     assert stream.handle_message(stale) is False
@@ -1298,14 +1303,14 @@ def test_socket_trace_distinguishes_forming_from_completed_local_bars(monkeypatc
     }) is True
     state = stream.snapshot()
     health = state["symbol_health"]["NSE:RELIANCE-EQ"]
-    assert health["candles"]["5m"]["candles"] == 1
+    assert health["candles"]["5m"]["candles"] == 0
     assert health["candles"]["5m"]["completed_candles"] == 0
-    assert health["candles"]["5m"]["in_progress_candles"] == 1
+    assert health["candles"]["5m"]["in_progress_candles"] == 0
     assert health["candle_trace"]["last_event"] == "accepted"
-    assert state["local_5m_candle_symbols"] == 1
+    assert state["local_5m_candle_symbols"] == 0
     assert state["local_5m_completed_symbols"] == 0
     assert state["candle_diagnostics"]["accepted_ticks"] == 1
-    assert state["candle_diagnostics"]["bars_created"] == 3
+    assert state["candle_diagnostics"]["bars_created"] == 1
 
 
 def test_scanner_15m_snapshot_reuses_data_feed_current_session_bars(monkeypatch):
@@ -2101,6 +2106,9 @@ def test_initial_candle_pass_waits_for_completed_1m_source(monkeypatch):
         "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
         "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
         "initial_pass_started_at": None, "initial_pass_completed_at": None,
+        "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
+        "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
+        "phase_timings": {}, "between_passes_ms": {},
     })
     monkeypatch.setattr(stream, "_candles", {})
     monkeypatch.setattr(stream, "_last_finalized_minute_boundary", {})
@@ -2134,6 +2142,9 @@ def test_initial_candle_pass_does_not_wait_for_full_universe_history_bootstrap(m
         "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
         "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
         "initial_pass_started_at": None, "initial_pass_completed_at": None,
+        "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
+        "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
+        "phase_timings": {}, "between_passes_ms": {},
     })
     monkeypatch.setattr(stream, "_candles", {
         (symbols[0], 1): {stamp: {
@@ -2161,7 +2172,7 @@ def test_initial_candle_pass_does_not_wait_for_full_universe_history_bootstrap(m
     assert stream._CANDLE_BUILD_STATE["initial_pass_complete"] is True
     assert stream._CANDLE_BUILD_STATE["stage"] == "INITIAL_PASS_COMPLETE"
     assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"] == {
-        "1m": 2, "5m": 2, "15m": 2,
+        "1m": 2, "5m": 1, "15m": 1,
     }
 
 
@@ -2180,6 +2191,9 @@ def test_initial_candle_build_finishes_timeframes_in_separate_universe_passes(mo
         "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
         "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
         "initial_pass_started_at": None, "initial_pass_completed_at": None,
+        "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
+        "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
+        "phase_timings": {}, "between_passes_ms": {},
     })
     monkeypatch.setattr(stream, "_candles", {
         (symbols[0], 1): {
@@ -2201,7 +2215,7 @@ def test_initial_candle_build_finishes_timeframes_in_separate_universe_passes(mo
         calls.append(("5m", symbol))
 
     def build_15m(symbol):
-        assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] == len(symbols)
+        assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] == 1
         calls.append(("15m", symbol))
 
     monkeypatch.setattr(stream, "_rebuild_5m_candles_unlocked", build_5m)
@@ -2430,6 +2444,7 @@ def test_missing_1m_constituent_keeps_5m_and_15m_aggregates_incomplete(monkeypat
                 "volume": 10, "ticks": 1, "complete": True,
                 "volume_baseline_valid": True,
                 "volume_integrity_invalidated": False,
+                "source": "FYERS_SOCKET_1M",
                 "timestamp_source": "EXCHANGE_LAST_TRADE_TIME",
             }
             for offset in range(15) if offset != 2
