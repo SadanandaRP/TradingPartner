@@ -219,15 +219,18 @@ def test_history_preload_queues_seed_calculation_without_live_candle(monkeypatch
     five = _candles(40, 300)
     fifteen = _candles(30, 900)
     monkeypatch.setattr(rolling, "_history_seed", lambda requested: ((five, fifteen), None))
+    captured = {}
+    monkeypatch.setattr(
+        rolling, "_enqueue_payload",
+        lambda payload: captured.setdefault("payload", dict(payload)) is not None,
+    )
     rolling._STOP.clear()
     rolling._LATEST_PAYLOADS.pop(symbol, None)
-    rolling._PENDING_PAYLOADS.pop(symbol, None)
-    rolling._QUEUED_SYMBOLS.discard(symbol)
     rolling._HISTORY_SEEDS.pop(symbol, None)
     rolling._ROLLING_STATES.pop(symbol, None)
     try:
         assert rolling.notify_history_preload_complete(symbol) is True
-        payload = rolling._PENDING_PAYLOADS[symbol]
+        payload = captured["payload"]
         assert payload["five"] == ()
         assert payload["fifteen"] == ()
         result = rolling._calculate(payload)
@@ -240,15 +243,6 @@ def test_history_preload_queues_seed_calculation_without_live_candle(monkeypatch
         assert result["entry_authorized"] is False
         assert result["live_orders_enabled"] is False
     finally:
-        rolling._PENDING_PAYLOADS.pop(symbol, None)
         rolling._LATEST_PAYLOADS.pop(symbol, None)
-        rolling._QUEUED_SYMBOLS.discard(symbol)
         rolling._HISTORY_SEEDS.pop(symbol, None)
         rolling._ROLLING_STATES.pop(symbol, None)
-        while True:
-            try:
-                queued = rolling._QUEUE.get_nowait()
-                rolling._QUEUE.task_done()
-                rolling._QUEUED_SYMBOLS.discard(queued)
-            except Exception:
-                break
