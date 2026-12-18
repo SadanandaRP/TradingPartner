@@ -457,15 +457,14 @@ def _apply_price_queue_overflow():
         if first_overflow:
             _queue_diagnostics["overflow_count"] += 1
         _queue_diagnostics["overflow_latched"] = True
-    # The callback may have latched the diagnostic before the worker consumes
-    # this event. Always apply the integrity consequences, but count only once.
-    _invalidate_active_five_minute_volume_buckets("LOCAL_QUEUE_DATA_GAP")
-    with _LOCK:
-        _socket_diagnostics["last_feed_gap_at"] = time.time()
-        # A local dropped-event gap is not a transport reconnect.
-        # Keep the socket connected and let clean symbols continue scanning.
-        _state.update(status="DEGRADED", local_queue_data_gap=True,
-                      last_error="MESSAGE_QUEUE_OVERFLOW_DATA_GAP")
+    if first_overflow:
+        _invalidate_active_five_minute_volume_buckets("LOCAL_QUEUE_DATA_GAP")
+        with _LOCK:
+            _socket_diagnostics["last_feed_gap_at"] = time.time()
+            # A local dropped-event gap is not a transport reconnect.
+            # Keep the socket connected and let clean symbols continue scanning.
+            _state.update(status="DEGRADED", local_queue_data_gap=True,
+                          last_error="MESSAGE_QUEUE_OVERFLOW_DATA_GAP")
     _QUEUE_OVERFLOW_EVENT.clear()
 
 
@@ -1614,15 +1613,14 @@ def _derived_candle_diagnostic(
         for stamp in unconfirmed
     ]
 
-    # A derived candle needs a contiguous prefix from the bucket open.
-    # Counting a contiguous suffix would incorrectly report progress when the
-    # earliest source minutes are missing.
-    completed_set = set(completed)
     consecutive = 0
-    for stamp in expected:
-        if stamp not in completed_set:
-            break
-        consecutive += 1
+    if completed:
+        latest_completed = max(completed)
+        cursor = latest_completed
+        completed_set = set(completed)
+        while cursor in completed_set:
+            consecutive += 1
+            cursor -= source_interval
 
     bucket_closed = bucket + target_interval <= now
     built = target_rows.get(bucket)
@@ -2836,9 +2834,6 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
             latest_bucket_matches
             and latest_5m.get("volume_baseline_valid") is True
             and latest_5m.get("volume_integrity_invalidated") is not True
-            and latest_volume_evidence.get("baseline_valid") is True
-            and latest_volume_evidence.get("integrity_invalidated") is not True
-            and latest_volume_evidence.get("reason") in (None, "VALIDATED_EXACT_5M_OPENING_DELTA")
         )
         with _LOCK:
             session_counter_integrity = dict(
@@ -3701,7 +3696,6 @@ def _on_message(message):
     by on_connect. The callback itself remains enqueue-only and never clears
     reconnect/data-integrity latches.
     """
-    callback_started = time.perf_counter()
     try:
         if _stopping.is_set() or _pipeline_stop.is_set():
             return
@@ -3793,28 +3787,8 @@ def _on_message(message):
     except queue.Full:
         if isinstance(message, dict) and message.get("type") == "dp":
             _DEPTH_QUEUE_OVERFLOW_EVENT.set()
-            if _QUEUE_DIAGNOSTICS_LOCK.acquire(blocking=False):
-                try:
-                    first = not _DEPTH_QUEUE_DIAGNOSTICS.get("overflow_latched")
-                    if first:
-                        _DEPTH_QUEUE_DIAGNOSTICS["overflow_count"] += 1
-                    _DEPTH_QUEUE_DIAGNOSTICS["overflow_latched"] = True
-                finally:
-                    _QUEUE_DIAGNOSTICS_LOCK.release()
         else:
             _QUEUE_OVERFLOW_EVENT.set()
-            if _QUEUE_DIAGNOSTICS_LOCK.acquire(blocking=False):
-                try:
-                    first = not _queue_diagnostics.get("overflow_latched")
-                    if first:
-                        _queue_diagnostics["overflow_count"] += 1
-                        shard_index = _SYMBOL_QUEUE_INDEX.get(symbol, 0) if isinstance(payload, dict) else 0
-                        _queue_shard_diagnostics[str(shard_index)]["overflow_count"] += 1
-                    else:
-                        _queue_diagnostics["dropped_after_overflow"] += 1
-                    _queue_diagnostics["overflow_latched"] = True
-                finally:
-                    _QUEUE_DIAGNOSTICS_LOCK.release()
         # Queue loss affects local data integrity, never socket transport state.
     except Exception:
         if _CALLBACK_DIAGNOSTICS_LOCK.acquire(blocking=False):
@@ -3822,18 +3796,6 @@ def _on_message(message):
                 _CALLBACK_DIAGNOSTICS["callback_errors"] += 1
             finally:
                 _CALLBACK_DIAGNOSTICS_LOCK.release()
-    finally:
-        duration_ms = max(0.0, (time.perf_counter() - callback_started) * 1000.0)
-        if _CALLBACK_DIAGNOSTICS_LOCK.acquire(blocking=False):
-            try:
-                _CALLBACK_DIAGNOSTICS["callback_duration_ms_last"] = round(duration_ms, 3)
-                _CALLBACK_DIAGNOSTICS["callback_duration_ms_max"] = round(
-                    max(float(_CALLBACK_DIAGNOSTICS.get("callback_duration_ms_max") or 0.0),
-                        duration_ms), 3
-                )
-            finally:
-                _CALLBACK_DIAGNOSTICS_LOCK.release()
-
 def _on_error(message):
     """Record an SDK error without inventing a transport disconnect.
 
@@ -4119,7 +4081,6 @@ def _stop_fyers_data_socket():
         thread.name for thread in threading.enumerate()
         if thread.is_alive()
         and thread.name.startswith("TradingPartnerFyers")
-        and thread.name != "TradingPartnerFyersSocketCloser"
     ]
     if worker and worker.is_alive():
         _logger.info("FYERS Data Socket worker remains active after bounded shutdown.")
