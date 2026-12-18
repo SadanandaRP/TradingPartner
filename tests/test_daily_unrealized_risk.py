@@ -14,6 +14,9 @@ class _Rows:
     def fetchall(self):
         return self.rows
 
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
 
 class _DB:
     def __init__(self, open_rows):
@@ -50,6 +53,13 @@ def test_daily_paper_stats_includes_open_position_unrealized_loss(monkeypatch):
     monkeypatch.setattr(market_data, "canonical_symbol", lambda symbol: symbol)
     monkeypatch.setattr(market_data, "validate_quote", lambda **kwargs: {
         "quote_valid": True, "quote_fresh": True,
+    })
+    monkeypatch.setattr(risk, "paper_performance", lambda: {
+        "capital_configured": True, "balance": 100000,
+    })
+    monkeypatch.setattr(risk, "_persist_weekly_risk_state", lambda *args: {
+        "weekly_available": True, "weekly_halted": False,
+        "weekly_warning": False, "weekly_loss_pct": 0,
     })
 
     result = risk.daily_paper_stats(
@@ -95,6 +105,8 @@ def test_assess_new_entry_blocks_when_realized_plus_unrealized_loss_hits_daily_c
         "closed_trades": 0, "losing_trades": 0,
         "realized_net_pnl": 0, "unrealized_net_pnl": -6000,
         "journal_available": True, "mark_available": True,
+        "consecutive_losses": 0, "weekly_available": True,
+        "weekly_halted": False, "weekly_loss_pct": 0,
     })
 
     result = risk.assess_new_entry(
