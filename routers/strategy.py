@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import time
 import threading
+import math
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
@@ -265,8 +266,8 @@ def _research_quote_context(quote,candles):
                 return None,"NO_CURRENT_SESSION_COMPLETED_CANDLE_FOR_RESEARCH"
             price=float(today[-1]["close"])
             opening=float(today[0]["open"])
-        if price<=0 or opening<=0:
-            return None,"POSITIVE_RESEARCH_PRICE_OR_SESSION_OPEN_UNAVAILABLE"
+        if not math.isfinite(price) or not math.isfinite(opening) or price<=0 or opening<=0:
+            return None,"POSITIVE_FINITE_RESEARCH_PRICE_OR_SESSION_OPEN_REQUIRED"
         raw_spread=quote.get("spread_pct") if ready else None
         spread=float(raw_spread) if raw_spread is not None else 0.08
         if spread<0 or spread>0.08:
@@ -805,17 +806,14 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "five_minute_candles":len(m5),"fifteen_minute_candles":len(m15),
                   "latest_five_minute_timestamp":m5[-1].get("timestamp") if m5 else None,
                   "latest_fifteen_minute_timestamp":m15[-1].get("timestamp") if m15 else None,
-                  "research_price":price,"spread_pct":spread,
-                  "spread_basis":research_quote["spread_basis"],"opening_gap_pct":gap,
-                  "price_range_min":150,"price_range_max":3500,
+                  "research_price":price,"price_valid":math.isfinite(price) and price>0,
+                  "spread_pct":spread,"spread_basis":research_quote["spread_basis"],
+                  "opening_gap_pct":gap,
                   "spread_limit_pct":0.08,"opening_gap_limit_pct":max(3.5,2*adr_pct),
-                  "price_range_passed":150<=price<=3500,"spread_passed":spread<=.08,
+                  "spread_passed":spread<=.08,
                   "opening_gap_passed":gap<=max(3.5,2*adr_pct),
                   "average_turnover":str(precheck["average_turnover"]),
                   "adr_pct":str(adr_pct)}
-                if not 150<=price<=3500:
-                    symbol_skip_reasons[symbol]="PRICE_OUTSIDE_CONFIGURED_UNIVERSE_RANGE"
-                    continue
                 if spread>.08:
                     symbol_skip_reasons[symbol]="OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
                     continue
