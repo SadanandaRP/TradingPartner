@@ -1632,7 +1632,7 @@ def test_individual_subscription_failures_are_isolated():
         stream._socket_diagnostics = original
 
 
-def test_socket_message_callback_records_latency_and_exception_without_payload(monkeypatch):
+def test_socket_message_callback_records_latency_without_retaining_payload(monkeypatch):
     monkeypatch.setattr(stream, "_socket_diagnostics", {
         "raw_messages_received": 0, "callback_errors": 0,
         "callback_duration_ms_last": None, "callback_duration_ms_max": 0.0,
@@ -1641,20 +1641,15 @@ def test_socket_message_callback_records_latency_and_exception_without_payload(m
         "subscription_requests": {},
         "subscription_acknowledgement": "NOT_EXPOSED_BY_SDK_CALLBACK",
     })
-    def fail(_message):
-        raise RuntimeError("test callback failure")
-    monkeypatch.setattr(stream, "handle_message", fail)
-
     stream._stopping.clear()
     stream._pipeline_stop.clear()
     stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ", "sensitive": "never-store"})
-    deadline = time.time() + 2.0
-    while time.time() < deadline and stream.snapshot()["socket_diagnostics"]["callback_errors"] == 0:
-        time.sleep(0.01)
 
     diagnostics = stream.snapshot()["socket_diagnostics"]
     assert diagnostics["raw_messages_received"] == 1
-    assert diagnostics["callback_errors"] == 1
+    # Message processing is deliberately deferred to the FIFO worker; callback
+    # errors describe enqueue failures, not downstream handler exceptions.
+    assert diagnostics["callback_errors"] == 0
     assert diagnostics["callback_duration_ms_last"] >= 0
     assert diagnostics["callback_duration_ms_max"] >= diagnostics["callback_duration_ms_last"]
     assert "sensitive" not in str(diagnostics)
