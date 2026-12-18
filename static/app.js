@@ -575,159 +575,55 @@ function renderScannerDeepDiagnostics(s){
  const validation=s?.scan_validation||s?.last_scan_validation||{},preload=s?.history_preload||readiness.history_preload||{};
  const diagnostics=s?.symbol_diagnostics||s?.last_scan_diagnostics||{};
  const openedSymbols=new Set(s?.last_paper_opened_symbols||[]),rejectedSymbols=new Set(s?.last_paper_rejected_symbols||[]);
- const rows=Object.values(diagnostics).filter(x=>x&&typeof x==="object");
- const safe=value=>value===undefined||value===null?"—":typeof value==="string"?value:JSON.stringify(value,null,2);
- const valueText=value=>{
-  if(value===undefined||value===null||value==="")return "—";
-  if(value===true)return "Yes";
-  if(value===false)return "No";
-  if(Array.isArray(value))return value.length?value.map(x=>typeof x==="object"?JSON.stringify(x):String(x)).join(", "):"None";
-  if(typeof value==="object")return JSON.stringify(value);
-  return String(value).replaceAll("_"," ");
- };
- const fact=(label,value)=>'<span class="ledger-fact" title="'+esc(label)+': '+esc(valueText(value))+'"><span>'+esc(label)+'</span> <b>'+esc(valueText(value))+'</b></span>';
- const statusClass=status=>{
-  const k=String(status||"NOT_REACHED").toUpperCase();
-  if(["PASSED","VERIFIED","SELECTED","RANKED","READY","VALID","COMPLETE","OPENED"].includes(k))return "pass";
-  if(["FAILED","REJECTED","BLOCKED","NOT_SELECTED","NOT_RANKED","ERROR","INVALID"].includes(k))return "fail";
-  return "pending";
- };
- const stageLine=(label,record,extra)=>{
-  const r=record||{},status=String(r.status||"NOT_REACHED").toUpperCase();
-  const detail=extra||r.reason||r.detail||"";
-  return '<span class="ledger-stage" title="'+esc(label+(detail?' · '+valueText(detail):''))+'"><span class="ledger-stage-name">'+esc(label.replace(/^\\d+ · /,''))+'</span> <b class="ledger-stage-status '+statusClass(status)+'">'+esc(status.replaceAll("_"," "))+'</b>'+(detail?'<span class="ledger-stage-detail">'+esc(valueText(detail))+'</span>':'')+'</span>';
- };
- const evidence=(label,data)=>{
-  if(data===undefined||data===null||data===""||(Array.isArray(data)&&!data.length)||(typeof data==="object"&&!Array.isArray(data)&&!Object.keys(data).length))return "";
-  return '<details class="ledger-evidence"><summary>'+esc(label)+'</summary><pre>'+esc(safe(data))+'</pre></details>';
- };
- const primitiveFacts=(obj,limit=8)=>{
-  if(!obj||typeof obj!=="object"||Array.isArray(obj))return "";
-  return Object.entries(obj).filter(([,v])=>v===null||["string","number","boolean"].includes(typeof v)).slice(0,limit)
-   .map(([k,v])=>fact(k.replaceAll("_"," "),v)).join("");
+ const rows=Object.values(diagnostics).filter(x=>x&&typeof x==="object").sort((a,b)=>String(a.symbol||"").localeCompare(String(b.symbol||"")));
+ const statusText=v=>String(v??"—").replaceAll("_"," ");
+ const clean=v=>v===undefined||v===null||v===""?"—":typeof v==="object"?JSON.stringify(v):String(v);
+ const stageNames=[
+  ["daily_history","Daily history"],["daily_prefilter","Daily eligibility"],
+  ["intraday_history","Intraday candles"],["preliminary_watchlist","Watchlist"],
+  ["watchlist_volume_verification","Volume check"],["volume_verification","Volume check"],
+  ["rvol","RVOL"],["final_ranking","Ranking"],["final_outcome","Final validation"]
+ ];
+ const stageSummary=d=>{
+  const stages=d.stages||{};
+  for(const [key,label] of stageNames){const r=stages[key];if(r&&["FAILED","REJECTED","BLOCKED","ERROR","UNAVAILABLE"].includes(String(r.status||"").toUpperCase()))return label+": "+statusText(r.reason||r.status);}
+  const reached=stageNames.map(([key,label])=>({r:stages[key],label})).filter(x=>x.r&&x.r.status);
+  const last=reached[reached.length-1];return last?last.label+": "+statusText(last.r.status):"No stage detail";
  };
  const outcome=d=>d?.outcome||{};
- const priority=d=>{
-  const o=outcome(d),st=String(o.status||"").toUpperCase(),opened=openedSymbols.has(d.symbol)||Boolean(o.paper_entry_opened||o.entry_opened||o.execution_status==="OPENED");
-  if(opened)return 0;
-  if(rejectedSymbols.has(d.symbol))return 2;
-  if(st==="SIGNAL"&&!(o.execution_blockers||[]).length)return 1;
-  if(st==="SIGNAL")return 2;
-  const x=o.setup_diagnostics||{};
-  if(Number(x.runway_passes)>0)return 3;
-  if(Number(x.score_passes)>0)return 4;
-  if(Number(x.valid_triggers)>0)return 5;
-  if(Number(x.directional_trigger_bars)>0)return 6;
-  if(Number(x.pullbacks_in_range)>0)return 7;
-  if(Number(x.directional_impulses)>0)return 8;
-  if(d?.validation_failures?.length)return 9;
-  return 10;
+ const decision=d=>{const o=outcome(d),symbol=d.symbol||"—";
+  if(openedSymbols.has(symbol)||o.paper_entry_opened||o.entry_opened||o.execution_status==="OPENED")return "PAPER OPENED";
+  if(rejectedSymbols.has(symbol)||o.paper_entry_rejected||o.execution_status==="REJECTED")return "ENTRY REJECTED";
+  if(String(o.status||"").toUpperCase()==="SIGNAL")return (o.execution_blockers||[]).length?"SIGNAL BLOCKED":"SIGNAL";
+  return statusText(o.status||"NO SIGNAL").toUpperCase();
  };
- const scannerHistoryRank=d=>{
-  const status=String(d?.stages?.intraday_history?.status||d?.stages?.daily_history?.status||"WAITING").toUpperCase();
-  if(["READY","PASSED","VERIFIED","VALID","COMPLETE"].includes(status))return 0;
-  if(["RUNNING","IN_PROGRESS","FETCHING"].includes(status))return 1;
-  if(["WAITING","PENDING","NOT_STARTED","NOT_REACHED"].includes(status))return 2;
-  if(["FAILED","ERROR","UNAVAILABLE","REJECTED","BLOCKED"].includes(status))return 3;
-  return 4;
+ const reason=d=>{const o=outcome(d),f=d.validation_failures?.[0];return clean(o.reason||o.setup_diagnostics?.reason||f?.details||d.stages?.final_outcome?.reason||"No qualifying setup");};
+ const evidence=d=>{const o=outcome(d),stages=d.stages||{};
+  const lines=stageNames.filter(([k])=>stages[k]).map(([k,label])=>label+": "+statusText(stages[k].status||"NOT REACHED")+(stages[k].reason?" — "+clean(stages[k].reason):""));
+  const setup=o.setup_diagnostics||{};if(setup.windows_tested!==undefined)lines.push("Setup: windows "+clean(setup.windows_tested)+", impulses "+clean(setup.directional_impulses)+", pullbacks "+clean(setup.pullbacks_in_range)+", triggers "+clean(setup.valid_triggers)+", score passes "+clean(setup.score_passes));
+  if(o.indicators)lines.push("Indicators: "+clean(o.indicators));
+  if(o.risk_checks)lines.push("Risk: "+clean(o.risk_checks));
+  if((o.execution_blockers||[]).length)lines.push("Entry blockers: "+clean(o.execution_blockers));
+  if((d.validation_failures||[]).length)lines.push("Validation failures: "+clean(d.validation_failures));
+  return lines.length?'<details class="ledger-details"><summary>Details</summary><div>'+lines.map(x=>'<p>'+esc(x)+'</p>').join("")+'</div></details>':'<span class="ledger-muted">No extra evidence</span>';
  };
- rows.sort((a,b)=>scannerHistoryRank(a)-scannerHistoryRank(b)||priority(a)-priority(b)||
-  Number(outcome(b).score||0)-Number(outcome(a).score||0)||
-  Number(outcome(b).setup_diagnostics?.valid_triggers||0)-Number(outcome(a).setup_diagnostics?.valid_triggers||0)||
-  String(a.symbol||"").localeCompare(String(b.symbol||"")));
- const table=rows.map(d=>{
-  const stages=d.stages||{},o=outcome(d),setup=o.setup_diagnostics||{};
-  const daily=stages.daily_history||{},prefilter=stages.daily_prefilter||{};
-  const intraday=stages.intraday_history||{},watchlist=stages.preliminary_watchlist||{};
-  const watchlistVolumeStage=stages.watchlist_volume_verification||stages.volume_verification||{};
-  const rvol=stages.rvol||{},ranking=stages.final_ranking||{},final=stages.final_outcome||{};
-  const p=priority(d),status=String(o.status||"DIAGNOSTIC_ONLY").toUpperCase();
-  const priorityLabel=p===0?"PAPER ENTRY OPENED":p===1?"SIGNAL · READY FOR PAPER GATES":p===2?"SIGNAL · BLOCKED":p<=5?"QUALITY / RISK PASSED":p<=8?"SETUP DEVELOPING":p===9?"VALIDATION BLOCKED":(["SKIPPED","DATA_REJECTED"].includes(status)?"DATA / QUALITY REJECTED":"NO QUALIFYING SETUP");
-  const symbolCell='<div class="ledger-decision '+(p<=1?"positive":p<=5?"progress":"blocked")+'">'+esc(priorityLabel)+'</div>'+
-   '<b class="ledger-symbol">'+esc(d.symbol||"—")+'</b>'+
-   '<span class="ledger-outcome">'+esc(status.replaceAll("_"," "))+(o.side?" · "+esc(o.side):"")+'</span>'+
-   '<p class="ledger-reason">'+esc(valueText(o.reason||final.reason||d.validation_failures?.[0]?.details||"No final rejection reason recorded."))+'</p>'+
-   evidence("Final outcome evidence",o);
-
-  const dataCell=[
-   stageLine("01 · Daily history",daily,daily.candle_count!==undefined?(daily.candle_count+" candles · "+valueText(daily.latest_timestamp)):daily.reason),
-   stageLine("02 · Daily eligibility",prefilter,prefilter.reason),
-   stageLine("03 · Intraday candles",intraday,intraday.candle_count!==undefined?(intraday.candle_count+" completed 5m candles"):intraday.reason),
-   stageLine("04 · Price / spread / gap",{status:[intraday.price_range_status,intraday.spread_status,intraday.opening_gap_status].some(x=>String(x||"").toUpperCase()==="FAILED")?"FAILED":[intraday.price_range_status,intraday.spread_status,intraday.opening_gap_status].some(x=>String(x||"").toUpperCase()==="PENDING")?"PENDING":"READY"},
-    ["Price "+valueText(intraday.price_range_status),"Spread "+(intraday.spread_pct!==undefined?valueText(intraday.spread_pct)+"%":valueText(intraday.spread_status)),"Gap "+(intraday.opening_gap_pct!==undefined?valueText(intraday.opening_gap_pct)+"%":valueText(intraday.opening_gap_status))].join(" · ")),
-   stageLine("05 · Watchlist / volume",watchlistVolumeStage.status?watchlistVolumeStage:watchlist,
-    [watchlist.sector,watchlist.composite_score!==undefined?"score "+valueText(watchlist.composite_score):null,watchlistVolumeStage.reason].filter(Boolean).join(" · ")||watchlist.reason),
-   stageLine("06 · RVOL / ranking",ranking,
-    [rvol.value!==undefined?"RVOL "+valueText(rvol.value):rvol.reason,ranking.rank?"Rank #"+ranking.rank:null,ranking.composite_score!==undefined?"score "+valueText(ranking.composite_score):null].filter(Boolean).join(" · ")||ranking.reason)
-  ].join("")+
-  evidence("Detailed market-data and selection evidence",{daily_history:daily,daily_prefilter:prefilter,intraday_history:intraday,preliminary_watchlist:watchlist,watchlist_volume_verification:watchlistVolumeStage,rvol,final_ranking:ranking});
- 
-  const windows=Array.isArray(setup.window_records)?setup.window_records:[];
-  const setupSummary=[
-   ["Windows tested",setup.windows_tested],["Directional impulses",setup.directional_impulses],
-   ["Pullbacks in range",setup.pullbacks_in_range],["Trigger bars",setup.directional_trigger_bars],
-   ["Valid triggers",setup.valid_triggers],["Score passes",setup.score_passes],
-   ["Runway passes",setup.runway_passes]
-  ].filter(([,v])=>v!==undefined).map(([k,v])=>fact(k,v)).join("");
-  let setupReason="";
-  if(setup.windows_tested!==undefined){
-   if(Number(setup.windows_tested)>0&&Number(setup.directional_impulses)===0)setupReason="No directional impulse formed in the tested windows.";
-   else if(Number(setup.directional_impulses)>0&&Number(setup.pullbacks_in_range)===0)setupReason="Impulse found; no pullback met the required retracement band.";
-   else if(Number(setup.pullbacks_in_range)>0&&Number(setup.directional_trigger_bars)===0)setupReason="Pullbacks formed; no directional 5-minute trigger candle confirmed.";
-   else if(Number(setup.directional_trigger_bars)>0&&Number(setup.valid_triggers)===0)setupReason="Trigger candles failed confirmation checks.";
-   else if(Number(setup.valid_triggers)>0&&Number(setup.score_passes)===0)setupReason="Trigger passed; composite quality score did not meet threshold.";
-   else if(Number(setup.score_passes)>0&&Number(setup.runway_passes)===0)setupReason="Quality passed; stop-distance or minimum 2R runway failed.";
-  }
-  const candleFacts=c=>{
-   if(!c||typeof c!=="object")return "—";
-   return ["O "+valueText(c.open),"H "+valueText(c.high),"L "+valueText(c.low),"C "+valueText(c.close),"V "+valueText(c.volume)].join(" · ");
-  };
-  const setupCell=setupSummary+
-   (setupReason?'<p class="ledger-reason">'+esc(setupReason)+'</p>':"")+
-   fact("Latest 5m",candleFacts(setup.latest_5m_candle))+
-   fact("Previous 5m",candleFacts(setup.previous_5m_candle))+
-   evidence("All setup windows and trigger attempts",windows)+
-   evidence("Trigger candle and confirmation evidence",{latest_5m_candle:setup.latest_5m_candle,previous_5m_candle:setup.previous_5m_candle,setup_diagnostics:setup});
-
-  const indicators=o.indicators||final.indicators||{};
-  const moduleScores=o.module_scores||final.module_scores||{};
-  const indicatorCell=primitiveFacts(indicators,10)+
-   '<div class="ledger-score-line">'+fact("Final score",o.score??final.score)+fact("Rank",ranking.rank)+'</div>'+
-   evidence("All indicators and module scores",{indicators,module_scores:moduleScores});
-
-  const riskLevels={entry:o.entry_reference??final.entry_reference,stop:o.stop_loss??final.stop_loss,target:o.target_price??final.target_price};
-  const riskCell=primitiveFacts(o.risk_checks||final.risk_checks,10)+
-   '<div class="ledger-levels">'+fact("Entry",riskLevels.entry)+fact("Stop",riskLevels.stop)+fact("Target",riskLevels.target)+'</div>'+
-   stageLine("Independent validation",final.validation||stages.final_outcome?.validation||{},(final.validation||{}).reason||"")+
-   (Array.isArray(d.validation_failures)&&d.validation_failures.length?'<p class="ledger-reason">'+esc(d.validation_failures.map(x=>x.stage+": "+(x.details||"")).join(" · "))+'</p>':"")+
-   ((o.execution_blockers||final.entry_blockers||[]).length?'<p class="ledger-reason">Entry blockers: '+esc(valueText(o.execution_blockers||final.entry_blockers))+'</p>':"")+
-   evidence("Risk checks, validation and failures",{risk_checks:o.risk_checks||final.risk_checks,validation:final.validation||stages.final_outcome?.validation,validation_failures:d.validation_failures,entry_blockers:o.execution_blockers||final.entry_blockers,window_risk_inputs:windows.flatMap(w=>(w.attempts||[]).map(a=>({side:a.side,inputs:a.risk_inputs,result:a.risk_result,rejection:a.rejection_reason})))});
-
-  const opened=openedSymbols.has(d.symbol)||Boolean(o.paper_entry_opened||o.entry_opened||o.execution_status==="OPENED");
-  const rejected=rejectedSymbols.has(d.symbol)||Boolean(o.paper_entry_rejected||o.execution_status==="REJECTED");
-  const timings=d.timings_seconds||{};
-  const executionCell=stageLine("Paper entry", {status:opened?"OPENED":rejected?"REJECTED":o.execution_status||"NOT_OPENED"},o.execution_reason||o.reason)+
-   fact("Paper outcome",opened?"Position opened":rejected?"Entry rejected":(o.execution_status||"No position opened"))+
-   fact("Scan duration",s?.last_scan_duration_seconds!==undefined?(Number(s.last_scan_duration_seconds).toFixed(3)+" s"):"—")+
-   fact("Symbol timings",Object.entries(timings).map(([k,v])=>k.replaceAll("_"," ")+": "+Number(v||0).toFixed(3)+"s").join(" · ")||"—")+
-   fact("Cycle",s?.last_scan_cycle_id||"—")+
-   fact("Diagnostic source",s?.last_scan_diagnostic_source||"—")+
-   evidence("Execution, blockers and audit trail",{outcome:o,opened,rejected,execution_blockers:o.execution_blockers||[],timings_seconds:timings,cycle:s?.last_scan_cycle_id,source:s?.last_scan_diagnostic_source,received_at:s?.last_scan_diagnostic_received_at});
-
-  const strategyCell=setupCell+indicatorCell;
-  const riskExecutionCell=riskCell+executionCell;
-  return '<tr><td>'+symbolCell+'</td><td>'+dataCell+'</td><td>'+strategyCell+'</td><td>'+riskExecutionCell+'</td></tr>';
+ const table=rows.map(d=>{const o=outcome(d),symbol=d.symbol||"—",decisionText=decision(d),stage=stageSummary(d),why=reason(d);
+  const score=o.score??o.setup_diagnostics?.composite_score??"—";
+  const cls=decisionText.includes("OPENED")||decisionText==="SIGNAL"?"pass":decisionText.includes("BLOCKED")||decisionText.includes("REJECTED")?"fail":"neutral";
+  return '<tr><td><b>'+esc(symbol)+'</b></td><td><span class="ledger-pill '+cls+'">'+esc(decisionText)+'</span></td><td>'+esc(stage)+'</td><td>'+esc(why)+'</td><td>'+esc(clean(score))+'</td><td>'+evidence(d)+'</td></tr>';
  }).join("");
  const body=$("scanner-master-table");
- if(body)body.innerHTML=table||'<tr><td colspan="6" class="empty-cell">No per-symbol diagnostics have been returned yet.</td></tr>';
+ if(body)body.innerHTML=table||'<tr><td colspan="6" class="empty-cell">No symbol decisions returned for this scan.</td></tr>';
  const count=$("scanner-master-count");
  if(count)count.textContent=rows.length+" SYMBOLS · "+(s?.last_scan_cycle_id?String(s.last_scan_cycle_id).slice(0,12):"NO CYCLE");
  const quality=readiness.data_feed_quality||{};
- const watchlistVolumeNotChecked=coverage.watchlist_volume_not_checked??0;
- const watchlistVolumeVerified=coverage.watchlist_volume_verified??0;
- const watchlistRvolPassed=coverage.watchlist_rvol_passed??0;
- const note=$("scanner-master-count");
- if(note)note.title="Feed: "+(quality.status||readiness.status||"UNKNOWN")+" · History preload: "+(preload.status||"UNKNOWN")+" · Coverage: "+(coverage.requested??"—")+" requested · Volume verified: "+watchlistVolumeVerified+" · Volume not checked: "+watchlistVolumeNotChecked+" · RVOL passed: "+watchlistRvolPassed+" · Validation: "+(validation.status||"NOT RUN");
+ if(count)count.title="Feed: "+(quality.status||readiness.status||"UNKNOWN")+" · History preload: "+(preload.status||"UNKNOWN")+" · Coverage: "+(coverage.requested??"—")+" · Volume verified: "+(coverage.watchlist_volume_verified??0)+" · Validation: "+(validation.status||"NOT RUN");
+ const copy=$("scanner-ledger-copy"),copyStatus=$("scanner-ledger-copy-status");
+ if(copy)copy.onclick=async()=>{
+  const tsv=[["SYMBOL","DECISION","LAST STAGE","REASON","SCORE"],...rows.map(d=>[d.symbol||"—",decision(d),stageSummary(d),reason(d),clean(outcome(d).score??outcome(d).setup_diagnostics?.composite_score??"—")])].map(row=>row.map(v=>String(v).replace(/[\t\r\n]+/g," ")).join("\t")).join("\n");
+  try{await navigator.clipboard.writeText(tsv);if(copyStatus)copyStatus.textContent="Copied "+rows.length+" rows";}
+  catch(e){if(copyStatus)copyStatus.textContent="Clipboard unavailable — select and copy the table text";}
+ };
 }
 function renderScanProgress(p,scanStatus="UNKNOWN",scanReason=""){
  const stage=$("scan-progress-stage"),detail=$("scan-progress-detail"),badge=$("scan-progress-state"),elapsed=$("scan-progress-elapsed"),fill=$("scan-progress-fill");
