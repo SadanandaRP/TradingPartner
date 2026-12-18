@@ -1547,8 +1547,12 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 raise ValueError("FRESH_SYMBOL_QUOTE_REQUIRED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
             if not q.get("bid") or not q.get("ask") or Decimal(str(q["bid"])) <= 0 or Decimal(str(q["ask"])) < Decimal(str(q["bid"])):
                 raise ValueError("VALID_TWO_SIDED_SYMBOL_QUOTE_REQUIRED")
-            if q.get("spread_pct") is None or Decimal(str(q["spread_pct"])) > Decimal("0.08"):
-                raise ValueError("SYMBOL_SPREAD_ABOVE_PAPER_LIMIT")
+            try:
+                observed_spread = Decimal(str(q.get("spread_pct")))
+            except Exception:
+                raise ValueError("VALID_OBSERVED_SPREAD_REQUIRED")
+            if not observed_spread.is_finite() or observed_spread < 0:
+                raise ValueError("VALID_OBSERVED_SPREAD_REQUIRED")
             from services.entry_authority import authorize_paper_entry
             from services.portfolio_observations import current_5m_bar_observation
             paper_stage="LATEST_COMPLETED_CANDLE_CHECK"
