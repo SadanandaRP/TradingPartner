@@ -807,6 +807,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "latest_fifteen_minute_timestamp":m15[-1].get("timestamp") if m15 else None,
                   "research_price":price,"spread_pct":spread,
                   "spread_basis":research_quote["spread_basis"],"opening_gap_pct":gap,
+                  "price_range_min":150,"price_range_max":3500,
+                  "spread_limit_pct":0.08,"opening_gap_limit_pct":max(3.5,2*adr_pct),
                   "price_range_passed":150<=price<=3500,"spread_passed":spread<=.08,
                   "opening_gap_passed":gap<=max(3.5,2*adr_pct),
                   "average_turnover":str(precheck["average_turnover"]),
