@@ -710,7 +710,7 @@ function renderScannerDeepDiagnostics(s){
    const pullHigh=pull.map(x=>Number(x.high)).filter(Number.isFinite),pullLow=pull.map(x=>Number(x.low)).filter(Number.isFinite);
    const structure=facts([
     ["Impulse open / close",w.impulse_open+" / "+w.impulse_close],["Impulse high / low",w.impulse_high+" / "+w.impulse_low],
-    ["Pullback high / low",pullHigh.length?Math.max(...pullHigh):null,pullLow.length?Math.min(...pullLow):null],
+    ["Pullback high / low",pullHigh.length?Math.max(...pullHigh)+" / "+Math.min(...pullLow):null],
     ["Trigger OHLC",["open","high","low","close"].map(k=>trigger[k]??"—").join(" / ")],
     ["Trigger volume",trigger.volume],["Trigger timestamp",w.trigger_candle_timestamp]
    ]);
