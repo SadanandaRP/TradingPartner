@@ -575,7 +575,16 @@ function renderScannerDeepDiagnostics(s){
  const validation=s?.scan_validation||s?.last_scan_validation||{},preload=s?.history_preload||readiness.history_preload||{};
  const diagnostics=s?.symbol_diagnostics||s?.last_scan_diagnostics||{};
  const openedSymbols=new Set(s?.last_paper_opened_symbols||[]),rejectedSymbols=new Set(s?.last_paper_rejected_symbols||[]);
- const rows=Object.values(diagnostics).filter(x=>x&&typeof x==="object").sort((a,b)=>String(a.symbol||"").localeCompare(String(b.symbol||"")));
+ const auditPriority=d=>{
+  const o=d?.outcome||{},p=d?.paper_entry||{};
+  const status=String(o.status||"").toUpperCase(),paper=String(p.status||"").toUpperCase();
+  if(status==="SIGNAL"||paper==="OPENED"||o.paper_entry_opened||o.entry_opened||o.execution_status==="OPENED")return 0;
+  if(paper==="REJECTED"||paper==="NOT_ATTEMPTED"||o.paper_entry_rejected||o.execution_status==="REJECTED")return 1;
+  if(status==="NO_SIGNAL"||status==="NO SIGNAL")return 2;
+  if(status==="SKIPPED")return 3;
+  return 4;
+ };
+ const rows=Object.values(diagnostics).filter(x=>x&&typeof x==="object").sort((a,b)=>auditPriority(a)-auditPriority(b)||String(a.symbol||"").localeCompare(String(b.symbol||"")));
  const stageNames=[
   ["daily_history","Daily history"],["daily_prefilter","Daily eligibility"],
   ["intraday_history","Intraday candles"],["preliminary_watchlist","Watchlist selection"],
