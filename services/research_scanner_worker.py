@@ -124,15 +124,16 @@ def _research_decisions(result):
     skip_reasons = coverage.get("symbol_skip_reasons") or {}
 
     # Coverage payloads from older/partial scan paths may omit requested_symbols.
-    # Preserve every explicit skip key rather than silently dropping those symbols.
-    if not requested_symbols:
-        requested_symbols = list(skip_reasons)
+    # When a universe size is known, reconstruct the full configured roster;
+    # sparse skip-reason keys must not silently truncate the symbol ledger.
     if not requested_symbols and result.get("universe_requested"):
         try:
             from services.market_data import WATCHLIST
             requested_symbols = list(WATCHLIST)
         except Exception:
             requested_symbols = []
+    if not requested_symbols:
+        requested_symbols = list(skip_reasons)
 
     for symbol in requested_symbols:
         key = str(symbol)
