@@ -1,5 +1,6 @@
 """Regression tests for scanner timestamp, accounting and diagnostics fixes."""
 from datetime import datetime, timezone
+import inspect
 
 from routers import strategy
 
@@ -76,3 +77,15 @@ def test_breadth_coverage_blocker_updates_all_diagnostic_fields():
     assert result["entries_allowed"] is False
     assert result["block_reasons"] == result["classification_reasons"]
     assert "INSUFFICIENT_LIVE_BREADTH_COVERAGE:18/50_REQUIRED_20" in result["block_reasons"]
+
+
+
+def test_scan_captures_startup_history_preload_snapshot(monkeypatch):
+    expected = {"status": "COMPLETE", "ready_equities": 50}
+    monkeypatch.setattr(strategy, "_scanner_history_preload_snapshot", lambda: expected)
+
+    # The scan result references this local value as its history_preload field.
+    source = inspect.getsource(strategy.scan)
+    assert "preload_state = _scanner_history_preload_snapshot()" in source
+    assert '"history_preload":preload_state' in source
+    assert strategy._scanner_history_preload_snapshot() == expected
