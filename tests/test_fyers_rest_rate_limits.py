@@ -33,8 +33,8 @@ def test_generic_minus_360_uses_short_backoff_not_midnight(monkeypatch):
 
 def test_rest_dispatch_uses_one_central_budget_gate(monkeypatch):
     calls = []
-    monkeypatch.setattr(market_data, "assert_fyers_rest_available",
-                        lambda: calls.append(("assert", None)))
+    monkeypatch.setattr(market_data, "wait_for_fyers_rest_available",
+                        lambda *, max_wait_seconds: calls.append(("cooldown", max_wait_seconds)))
     monkeypatch.setattr(market_data, "_wait_for_depth_rate_slot",
                         lambda *, max_wait_seconds: calls.append(("slot", max_wait_seconds)))
     monkeypatch.setattr(fyers_connection, "_invoke_fyers_rest",
@@ -46,5 +46,47 @@ def test_rest_dispatch_uses_one_central_budget_gate(monkeypatch):
     )
 
     assert result["s"] == "ok"
-    assert calls == [("assert", None), ("slot", 37.0)]
+    assert calls == [("cooldown", 37.0), ("slot", 37.0)]
     assert result["kwargs"] == {}
+
+
+def test_rest_dispatch_waits_for_short_cooldown_within_history_budget(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        market_data, "wait_for_fyers_rest_available",
+        lambda *, max_wait_seconds: calls.append(("cooldown", max_wait_seconds)),
+    )
+    monkeypatch.setattr(
+        market_data, "_wait_for_depth_rate_slot",
+        lambda *, max_wait_seconds: calls.append(("slot", max_wait_seconds)),
+    )
+    monkeypatch.setattr(
+        fyers_connection, "_invoke_fyers_rest",
+        lambda method, args, kwargs: {"s": "ok"},
+    )
+
+    result = fyers_connection.run_fyers_rest_call(
+        "history", {}, rate_limit_wait_seconds=65.0,
+    )
+
+    assert result == {"s": "ok"}
+    assert calls[0] == ("cooldown", 65.0)
+    assert calls[1][0] == "slot"
+    assert 0 <= calls[1][1] <= 65.0
+
+
+def test_wait_for_fyers_rest_available_waits_out_short_cooldown(monkeypatch):
+    sleeps = []
+    fake_clock = {"mono": 100.0, "wall": 100.0}
+    monkeypatch.setattr(market_data.time, "monotonic", lambda: fake_clock["mono"])
+    monkeypatch.setattr(market_data.time, "time", lambda: fake_clock["wall"])
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        fake_clock["mono"] += seconds
+        fake_clock["wall"] += seconds
+    monkeypatch.setattr(market_data.time, "sleep", fake_sleep)
+    monkeypatch.setattr(market_data, "_REST_COOLDOWN_UNTIL", 102.0)
+
+    market_data.wait_for_fyers_rest_available(max_wait_seconds=5.0)
+
+    assert sleeps == [2.0]
