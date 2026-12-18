@@ -1613,14 +1613,15 @@ def _derived_candle_diagnostic(
         for stamp in unconfirmed
     ]
 
+    # A derived candle needs a contiguous prefix from the bucket open.
+    # Counting a contiguous suffix would incorrectly report progress when the
+    # earliest source minutes are missing.
+    completed_set = set(completed)
     consecutive = 0
-    if completed:
-        latest_completed = max(completed)
-        cursor = latest_completed
-        completed_set = set(completed)
-        while cursor in completed_set:
-            consecutive += 1
-            cursor -= source_interval
+    for stamp in expected:
+        if stamp not in completed_set:
+            break
+        consecutive += 1
 
     bucket_closed = bucket + target_interval <= now
     built = target_rows.get(bucket)
