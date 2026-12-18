@@ -106,7 +106,9 @@ def test_symbol_update_builds_only_observed_one_minute_source_until_five_sources
     assert one_minute[0]["source"] == "FYERS_SOCKET_1M"
     assert one_minute[1]["source"] == "FYERS_SOCKET_1M"
     assert one_minute[1]["volume"] == 200
-    assert one_minute[1]["volume_baseline_valid"] is False
+    # The cumulative delta exactly matches the last trade quantity and its
+    # exchange timestamp is inside this minute, so attribution is verified.
+    assert one_minute[1]["volume_baseline_valid"] is True
 
     # Derived buckets may be visible for diagnostics, but incomplete source
     # coverage must never promote them to completed 5m/15m candles.
