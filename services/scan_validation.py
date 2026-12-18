@@ -134,6 +134,9 @@ def _reference_adx(candles, period=14):
             smoothed_plus = smoothed_plus - smoothed_plus / D(period) + plus_dm
             smoothed_minus = smoothed_minus - smoothed_minus / D(period) + minus_dm
             smoothed_tr = smoothed_tr - smoothed_tr / D(period) + true_range
+        # Wilder's first DX is available only after the initial period of DM/TR.
+        if index < period - 1:
+            continue
         denominator = smoothed_plus + smoothed_minus
         dx_values.append(
             D(0) if smoothed_tr == 0 or denominator == 0
