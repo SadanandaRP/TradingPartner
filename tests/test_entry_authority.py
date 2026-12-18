@@ -162,3 +162,30 @@ def test_automatic_paper_mode_still_blocks_invalid_market_data(isolated_db):
     assert result["authorized"] is False
     assert "data_quality" in result["failed_gates"]
     assert result["live_orders_enabled"] is False
+
+
+def test_automatic_paper_mode_does_not_apply_fixed_spread_ceiling(isolated_db,monkeypatch):
+    import services.entry_authority as authority
+    monkeypatch.setattr(authority, "_validated_local_candle_evidence",
+        lambda *args, **kwargs: {"valid": True, "reason": None, "source": "TEST_FIXTURE"})
+    quote=valid_quote()
+    quote["spread_pct"]="0.25"
+    result=authorize_paper_entry(
+        quote=quote,instrument_valid=True,candles_complete=True,
+        automatic_paper_mode=True)
+    assert result["gates"]["valid_fyers_quote"]["passed"] is True
+    assert result["gates"]["data_quality"]["passed"] is True
+    assert result["authorized"] is True
+
+
+def test_automatic_paper_mode_rejects_invalid_spread(isolated_db,monkeypatch):
+    import services.entry_authority as authority
+    monkeypatch.setattr(authority, "_validated_local_candle_evidence",
+        lambda *args, **kwargs: {"valid": True, "reason": None, "source": "TEST_FIXTURE"})
+    quote=valid_quote()
+    quote["spread_pct"]="-0.01"
+    result=authorize_paper_entry(
+        quote=quote,instrument_valid=True,candles_complete=True,
+        automatic_paper_mode=True)
+    assert result["authorized"] is False
+    assert "data_quality" in result["failed_gates"]
