@@ -103,32 +103,48 @@ def _reference_vwap(candles):
 
 
 def _reference_adx(candles, period=14):
-    if len(candles) < period * 2 + 1:
+    """Independent Wilder ADX reference using recursive smoothed DM/TR sums."""
+    if period < 1 or len(candles) < period * 2 + 1:
         return None
-    true_ranges = []
-    plus, minus = [], []
-    for i, candle in enumerate(candles):
-        high, low = _number(candle["high"], "HIGH"), _number(candle["low"], "LOW")
-        previous_close = _number(candles[i - 1]["close"], "CLOSE") if i else _number(candle["close"], "CLOSE")
-        true_ranges.append(max(high-low, abs(high-previous_close), abs(low-previous_close)))
-        if i:
-            up = high - _number(candles[i-1]["high"], "HIGH")
-            down = _number(candles[i-1]["low"], "LOW") - low
-            plus.append(max(up, D(0)) if up > down and up > 0 else D(0))
-            minus.append(max(down, D(0)) if down > up and down > 0 else D(0))
-    dx = []
-    for i in range(period - 1, len(plus)):
-        start = i - period + 1
-        tr = sum(true_ranges[start + 1:i + 2], D(0))
-        p = sum(plus[start:i + 1], D(0))
-        m = sum(minus[start:i + 1], D(0))
-        dx.append(D(0) if tr == 0 or p + m == 0 else abs(p - m) / (p + m) * D(100))
-    value = sum(dx[:period], D(0)) / D(period)
-    for current in dx[period:]:
-        value = (value * D(period - 1) + current) / D(period)
-    return value
 
+    directional = []
+    for index in range(1, len(candles)):
+        current, previous = candles[index], candles[index - 1]
+        high = _number(current["high"], "HIGH")
+        low = _number(current["low"], "LOW")
+        previous_high = _number(previous["high"], "HIGH")
+        previous_low = _number(previous["low"], "LOW")
+        previous_close = _number(previous["close"], "CLOSE")
+        upward = high - previous_high
+        downward = previous_low - low
+        plus_dm = upward if upward > downward and upward > 0 else D(0)
+        minus_dm = downward if downward > upward and downward > 0 else D(0)
+        true_range = max(high - low, abs(high - previous_close),
+                         abs(low - previous_close))
+        directional.append((plus_dm, minus_dm, true_range))
 
+    if len(directional) < period:
+        return None
+    smoothed_plus = sum((row[0] for row in directional[:period]), D(0))
+    smoothed_minus = sum((row[1] for row in directional[:period]), D(0))
+    smoothed_tr = sum((row[2] for row in directional[:period]), D(0))
+    dx_values = []
+    for index, (plus_dm, minus_dm, true_range) in enumerate(directional):
+        if index >= period:
+            smoothed_plus = smoothed_plus - smoothed_plus / D(period) + plus_dm
+            smoothed_minus = smoothed_minus - smoothed_minus / D(period) + minus_dm
+            smoothed_tr = smoothed_tr - smoothed_tr / D(period) + true_range
+        denominator = smoothed_plus + smoothed_minus
+        dx_values.append(
+            D(0) if smoothed_tr == 0 or denominator == 0
+            else abs(smoothed_plus - smoothed_minus) / denominator * D(100)
+        )
+    if len(dx_values) < period:
+        return None
+    adx_value = sum(dx_values[:period], D(0)) / D(period)
+    for current_dx in dx_values[period:]:
+        adx_value = (adx_value * D(period - 1) + current_dx) / D(period)
+    return adx_value
 def verify_indicators(candles_5m, candles_15m):
     """Compare engine outputs to separately implemented reference formulas."""
     from services.strategy_engine import ema, atr, vwap, adx, dec
