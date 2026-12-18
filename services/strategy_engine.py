@@ -371,6 +371,10 @@ def _setup_input_diagnostics(candles_5m, candles_15m, session_rows=None, *,
         for left, right in zip(valid_stamps, valid_stamps[1:])
         if right-left != 300
     ]
+    try:
+        session_dates = {epoch_ist_date(value) for value in valid_stamps}
+    except (TypeError, ValueError, OverflowError):
+        session_dates = set()
     return {
         "failed_stage": failed_stage,
         "failure_reason": reason,
@@ -384,6 +388,17 @@ def _setup_input_diagnostics(candles_5m, candles_15m, session_rows=None, *,
             "first_same_session_timestamp": session[0].get("timestamp") if session else None,
             "latest_same_session_timestamp": session[-1].get("timestamp") if session else None,
             "same_session_timestamp_gaps": gaps,
+            "invalid_timestamp_count": len(session) - len(valid_stamps),
+            "timestamps_in_order": len(valid_stamps) == len(session) and valid_stamps == sorted(valid_stamps),
+            "timestamps_unique": len(valid_stamps) == len(set(valid_stamps)),
+            "single_exchange_session": len(session_dates) == 1,
+            "five_minute_sequence_contiguous": (
+                len(valid_stamps) == len(session) and len(valid_stamps) > 0
+                and valid_stamps == sorted(valid_stamps)
+                and len(valid_stamps) == len(set(valid_stamps))
+                and len(session_dates) == 1
+                and all(right-left == 300 for left, right in zip(valid_stamps, valid_stamps[1:]))
+            ),
         },
         "indicator_values": dict(indicators or {}),
         "thresholds": {
