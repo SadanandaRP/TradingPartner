@@ -270,8 +270,8 @@ def _research_quote_context(quote,candles):
             return None,"POSITIVE_FINITE_RESEARCH_PRICE_OR_SESSION_OPEN_REQUIRED"
         raw_spread=quote.get("spread_pct") if ready else None
         spread=float(raw_spread) if raw_spread is not None else 0.08
-        if spread<0 or spread>0.08:
-            return None,"OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
+        if not math.isfinite(spread) or spread<0 or spread>1:
+            return None,"INVALID_OBSERVED_SPREAD_PERCENT"
         return ({"price":price,"open":opening,"spread_pct":spread if ready else 0.08,
                  "execution_quote_ready":ready,
                  "spread_basis":"OBSERVED" if ready else "CONSERVATIVE_MAX_ALLOWED"}, None)
@@ -792,16 +792,18 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "research_price":price,"price_valid":math.isfinite(price) and price>0,
                   "spread_pct":spread,"spread_basis":research_quote["spread_basis"],
                   "opening_gap_pct":gap,
-                  "spread_limit_pct":0.08,"opening_gap_limit_pct":max(3.5,2*adr_pct),
-                  "spread_passed":spread<=.08,
-                  "opening_gap_passed":gap<=max(3.5,2*adr_pct),
+                  "spread_hard_limit_pct":None,
+                  "spread_soft_reference_pct":0.08,
+                  "spread_valid":math.isfinite(spread) and 0<=spread<=1,
+                  "opening_gap_restriction_enabled":False,
+                  "opening_gap_pct_is_diagnostic_only":True,
                   "average_turnover":str(precheck["average_turnover"]),
                   "adr_pct":str(adr_pct)}
-                if spread>.08:
-                    symbol_skip_reasons[symbol]="OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
-                    continue
-                if gap>max(3.5,2*adr_pct):
-                    symbol_skip_reasons[symbol]="OPENING_GAP_EXCEEDS_CONFIGURED_LIMIT"
+                # Spread and opening gap remain visible diagnostics. Neither is
+                # a standalone rejection: observed spread is charged in sizing
+                # and net-RR economics; setup/runway validation decides the gap.
+                if not math.isfinite(spread) or spread<0 or spread>1:
+                    symbol_skip_reasons[symbol]="INVALID_OBSERVED_SPREAD_PERCENT"
                     continue
                 rs=precheck["relative_strength"]
                 liq=_research_liquidity_score(precheck["average_turnover"],spread);adr=precheck["adr_score"]
