@@ -169,7 +169,7 @@ def test_one_minute_source_chain_shows_distinct_recent_coverage_counts():
         '"recent_feed_gap_minutes": len(recent_feed_gaps)',
     ):
         assert field in socket
-    for label in ("completed ", "unconfirmed ", "no-trade/missing ", "feed gaps ", "forming now "):
+    for label in ("completed ", "unconfirmed ", "no-trade/missing ", "feed gaps ", "forming now"):
         assert label in js
     assert "completed, unconfirmed, no-trade and feed-gap counts" in html
 def test_candle_chain_uses_active_bucket_source_timestamps_not_previous_audit_constituents():
