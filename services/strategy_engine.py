@@ -336,6 +336,17 @@ def score_signal(parts):
         total+=v*D(w)/100
     return total
 
+def directional_relative_strength_score(relative_strength, side):
+    """Reward NIFTY-relative outperformance for longs and underperformance for shorts."""
+    value=dec(relative_strength)
+    if not D(0) <= value <= D(100):
+        raise ValueError("relative_strength must be between 0 and 100")
+    normalized_side=str(side).upper()
+    if normalized_side not in {"LONG", "SHORT"}:
+        raise ValueError("side must be LONG or SHORT")
+    return value if normalized_side == "LONG" else D(100)-value
+
+
 def adx_momentum_score(adx_value):
     """Map directional ADX strength to a bounded 0–100 score component."""
     value=dec(adx_value)
@@ -659,8 +670,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             adx_score=adx_momentum_score(adx_value)
             # Relative strength is directional: reward outperformance for longs
             # and underperformance versus NIFTY for shorts on the same 0..100 scale.
-            base_rs_score=dec(relative_strength)
-            dual_rs_score=base_rs_score if side=="LONG" else D(100)-base_rs_score
+            dual_rs_score=directional_relative_strength_score(relative_strength,side)
             rvol_score=min(D(100),tod_rvol/D("1.3")*100)
             pull_score=max(D(0),100-abs(retrace-D(".425"))*400)
             candle_score=candle_conviction_spread_score(side,c,spread_pct)
