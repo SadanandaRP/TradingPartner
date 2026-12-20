@@ -12,13 +12,14 @@ from services.historical_validation import (
     filter_nse_session_candles, generate_point_in_time_signals,
     regime_breakdown, parameter_sensitivity,
 )
+from services.scan_validation import evaluate_two_r_outcome, summarize_two_r_outcomes
 from services.backtest import simulate_trades
 from services.paper_risk_config import historical_simulation_kwargs
 from services.scanner import load_instrument_tick_sizes
 from services.market_data import WATCHLIST, MarketDataUnavailable
 
 IST = ZoneInfo("Asia/Kolkata")
-PERIODS = {"1M": 20, "3M": 60, "6M": 120, "1Y": 365}
+PERIODS = {"1M": 20, "3M": 60, "6M": 120, "1Y": 252}
 
 
 def _iso(epoch):
