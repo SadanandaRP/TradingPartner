@@ -105,7 +105,7 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
         # validator checks the resulting decision without replaying the engine.
         result = evaluate_setup(symbol, m5, m15, **setup_args)
         decision_validation = validate_setup_decision(result, m5,
-            minimum_score=minimum_score, tick_size=tick_size)
+            minimum_score=minimum_score, tick_size=tick_size, candles_15m=m15)
         return {"setup_args": setup_args, "result": result,
                 "decision_validation": decision_validation}
     except Exception as exc:
