@@ -203,6 +203,20 @@
   <div class="candles-coverage-foot"><b id="datafeed-scanner-status">GAPS ARE INFORMATIONAL</b><span id="datafeed-reason">Each candidate is assessed independently before research and paper-entry eligibility.</span></div>
  </article>
 
+ <article class="candles-coverage-panel candles-preparation-panel">
+  <div class="candles-section-heading candles-coverage-heading">
+   <div><div class="candles-section-index">03 / SCANNER DATA PREPARATION</div><h3>Per-symbol readiness stages</h3><p>Data Feed validates completed 5m integrity and freshness, canonical 15m synchronization, current-session volume provenance and the 20-session historical volume baseline. A failed symbol does not block its peers.</p></div>
+   <span class="candles-readonly-tag">PER SYMBOL · NO GLOBAL SYMBOL COUNT GATE</span>
+  </div>
+  <div class="candles-preparation-summary" id="datafeed-preparation-summary">Waiting for per-symbol preparation checks.</div>
+  <div class="table-scroll candles-table-wrap">
+   <table class="wide-table candles-preparation-table">
+    <thead><tr><th>SYMBOL</th><th>5M INTEGRITY</th><th>5M FRESHNESS</th><th>15M SYNC / FRESH</th><th>SESSION VOLUME</th><th>20-SESSION BASELINE</th><th>RESULT / REASON</th></tr></thead>
+    <tbody id="datafeed-preparation-table"><tr><td colspan="7" class="empty-cell">Waiting for preparation snapshot.</td></tr></tbody>
+   </table>
+  </div>
+ </article>
+
  <article class="candles-coverage-panel candles-indicator-panel">
   <div class="candles-section-heading candles-coverage-heading">
    <div><div class="candles-section-index">03 / LIVE INDICATORS</div><h3>Rolling indicator monitor</h3><p>Latest completed-candle values from the rolling engine. EMA 20, ATR 14, VWAP and Relative Volume 20 use 5-minute candles; ADX 14 uses 15-minute candles.</p></div>
