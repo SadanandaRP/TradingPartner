@@ -125,6 +125,10 @@ def _research_decisions(result):
         merged = {**outcome, **existing}
         merged["symbol"] = existing.get("symbol") or str(symbol)
         merged["diagnostics"] = diagnostic
+        # Promote execution details onto the decision row for downstream consumers.
+        paper_entry = diagnostic.get("paper_entry") or existing.get("paper_entry")
+        if isinstance(paper_entry, dict):
+            merged["paper_entry"] = dict(paper_entry)
         decisions_by_symbol[key] = merged
     coverage = result.get("scan_coverage") or {}
     requested_symbols = list(coverage.get("requested_symbols") or [])
@@ -311,6 +315,7 @@ def _run_scan():
             "scanner_decision_count": len(all_decisions),
             "scanner_outcomes": [{"symbol": row.get("symbol"), "status": row.get("status"),
                 "reason": row.get("reason"), "trigger_bar_timestamp": row.get("trigger_bar_timestamp"),
+                "paper_entry": row.get("paper_entry"),
                 "diagnostics": row.get("diagnostics")}
                 for row in all_decisions],
             "market_data_audit": feed_audit,
