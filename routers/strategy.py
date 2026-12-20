@@ -299,6 +299,23 @@ def _research_quote_context(quote,candles):
         return None,"INVALID_RESEARCH_PRICE_OPEN_OR_SPREAD"
 
 
+def _market_signal_gate(regime):
+    """Return the hard new-signal decision for the approved market regime policy."""
+    regime = regime if isinstance(regime, dict) else {}
+    name = str(regime.get("regime") or "ABNORMAL_MARKET").upper()
+    allowed = {"STRONG_BULLISH", "WEAK_BULLISH", "STRONG_BEARISH", "WEAK_BEARISH"}
+    if name in allowed and regime.get("entries_allowed") is True:
+        return {"allowed": True, "regime": name,
+                "minimum_score": 82 if name in {"WEAK_BULLISH", "WEAK_BEARISH"} else 75}
+    reasons = list(regime.get("block_reasons") or regime.get("classification_reasons") or [])
+    if name not in allowed:
+        reasons.insert(0, "MARKET_REGIME_NOT_ALLOWED:" + name)
+    elif not reasons:
+        reasons = ["MARKET_ENTRIES_NOT_ALLOWED"]
+    return {"allowed": False, "reason": "MARKET_REGIME_BLOCKED",
+            "regime": name, "block_reasons": list(dict.fromkeys(reasons))}
+
+
 def _research_liquidity_score(average_turnover,spread_pct):
     """Combine turnover capacity and observed spread; unknown spread is unrankable."""
     if average_turnover is None or spread_pct is None:
@@ -720,21 +737,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # The approved market policy is a hard signal gate. Only the four directional
     # regimes may produce a signal; SIDEWAYS, HIGH_VOLATILITY, ABNORMAL_MARKET,
     # incomplete context and any entries_allowed=False state block all new signals.
-    allowed_signal_regimes={"STRONG_BULLISH","WEAK_BULLISH","STRONG_BEARISH","WEAK_BEARISH"}
-    market_regime_name=str(regime.get("regime") or "ABNORMAL_MARKET").upper()
-    market_gate_allowed=(market_regime_name in allowed_signal_regimes
-                         and regime.get("entries_allowed") is True)
-    if not market_gate_allowed:
-        gate_reasons=list(regime.get("block_reasons") or regime.get("classification_reasons") or [])
-        if market_regime_name not in allowed_signal_regimes:
-            gate_reasons.insert(0,"MARKET_REGIME_NOT_ALLOWED:"+market_regime_name)
-        elif not gate_reasons:
-            gate_reasons=["MARKET_ENTRIES_NOT_ALLOWED"]
-        regime["signal_gate"]={"allowed":False,"reason":"MARKET_REGIME_BLOCKED",
-            "regime":market_regime_name,"block_reasons":list(dict.fromkeys(gate_reasons))}
-    else:
-        regime["signal_gate"]={"allowed":True,"regime":market_regime_name,
-            "minimum_score":82 if market_regime_name in {"WEAK_BULLISH","WEAK_BEARISH"} else 75}
+    regime["signal_gate"]=_market_signal_gate(regime)
+    market_gate_allowed=regime["signal_gate"]["allowed"]
+    market_regime_name=regime["signal_gate"]["regime"]
     execution_blockers=[]
     # Reuse immutable scan-wide context instead of rebuilding it for every ranked symbol.
     expected_sessions=_expected_trailing_sessions(expected_previous_session,calendar["holidays"])
