@@ -156,7 +156,7 @@ def _job_terminal(job):
     else:
         from services.missed_trade_audit import snapshot
         status = snapshot().get("status")
-    return status not in {"RUNNING", "QUEUED", "QUEUED_FOR_SAFE_WINDOW"}
+    return status not in {"RUNNING", "QUEUED", "QUEUED_FOR_SAFE_WINDOW", "QUEUED_UNTIL_MARKET_CLOSE"}
 
 
 def _run_scheduler():
