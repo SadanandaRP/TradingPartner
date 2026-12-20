@@ -15,14 +15,31 @@ def relative_strength_score(stock_daily,index_daily,lookback=20):
     excess=sr-ir
     return max(Decimal(0),min(Decimal(100),Decimal(50)+excess*Decimal(8)))
 
-def liquidity_score(daily,quote,lookback=20):
-    if len(daily)<lookback or not quote.get("quote_valid"):return None
-    turnovers=[dec(x["close"])*dec(x["volume"]) for x in daily[-lookback:]]
-    avg=sum(turnovers,Decimal(0))/len(turnovers)
-    spread=dec(quote["spread_pct"]) if quote.get("spread_pct") is not None else Decimal(100)
-    turnover_component=min(Decimal(100),avg/Decimal("50000000")*100)
-    spread_component=max(Decimal(0),Decimal(100)-spread/Decimal(".08")*100)
-    return turnover_component*Decimal(".70")+spread_component*Decimal(".30")
+def liquidity_score_from_average_turnover(average_turnover, spread_pct):
+    """Canonical 0-100 liquidity ranking component; never a hard candidate gate."""
+    turnover = dec(average_turnover)
+    if turnover < 0:
+        raise ValueError("average_turnover must be non-negative")
+    turnover_component = min(Decimal(100), turnover / Decimal("50000000") * 100)
+    if spread_pct is None:
+        spread_component = Decimal(50)
+    else:
+        spread = dec(spread_pct)
+        if spread < 0:
+            raise ValueError("spread_pct must be non-negative")
+        spread_component = max(Decimal(0), min(Decimal(100),
+            Decimal(100) - spread / Decimal(".08") * 100))
+    return turnover_component * Decimal(".70") + spread_component * Decimal(".30")
+
+
+def liquidity_score(daily, quote, lookback=20):
+    """Compatibility wrapper around the canonical liquidity component."""
+    if len(daily) < lookback:
+        return None
+    turnovers = [dec(row["close"]) * dec(row["volume"]) for row in daily[-lookback:]]
+    average_turnover = sum(turnovers, Decimal(0)) / Decimal(len(turnovers))
+    spread_pct = quote.get("spread_pct") if isinstance(quote, dict) else None
+    return liquidity_score_from_average_turnover(average_turnover, spread_pct)
 
 def adr_score(daily,lookback=14):
     if len(daily)<lookback:return None
