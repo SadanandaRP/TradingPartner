@@ -338,3 +338,28 @@ def test_session_gap_diagnostics_report_missing_completed_intervals_only():
     assert result["observed_session_candles"] == 3
     assert result["missing_intervals"] == 1
     assert result["gap_samples"][0]["missing_intervals"] == 1
+
+
+
+def test_history_seed_warmup_is_not_reported_as_synchronized():
+    symbol = "NSE:SEED-WAIT-SYNC-EQ"
+    original = rolling._PUBLISH_DIAGNOSTICS.get(symbol)
+    try:
+        rolling._PUBLISH_DIAGNOSTICS[symbol] = {
+            "feed_generation": 3,
+            "builder_latest_5m_timestamp": 1_800_000_000,
+            "builder_latest_15m_timestamp": 1_800_000_900,
+        }
+        result = rolling._symbol_sync_diagnostics(symbol, {
+            "status": "WARMING",
+            "history_seed_status": "WAITING",
+            "latest_5m_timestamp": 1_800_000_000,
+            "latest_15m_timestamp": 1_800_000_900,
+            "feed_generation": 3,
+        })
+        assert result["rolling_sync_status"] == "HISTORY_SEED_NOT_READY"
+    finally:
+        if original is None:
+            rolling._PUBLISH_DIAGNOSTICS.pop(symbol, None)
+        else:
+            rolling._PUBLISH_DIAGNOSTICS[symbol] = original
