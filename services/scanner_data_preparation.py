@@ -41,7 +41,7 @@ def _freshness(candles, minutes: int, now, max_age_seconds: float):
         return False, None
 
 
-def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_seconds=_MAX_5M_AGE_SECONDS):
+def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_seconds=_MAX_5M_AGE_SECONDS, expected_sessions=None):
     """Return one reusable immutable-by-copy 5m/15m preparation result per feed generation."""
     rows = list(m5 or [])
     latest = str(rows[-1].get("timestamp")) if rows else "NO_5M_CANDLE"
@@ -82,6 +82,29 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
     m15 = _completed(bundle.get("candles_15m"), 15, observed_at)
     m15_fresh, m15_age = _freshness(m15, 15, observed_at, 1200.0)
     volume_valid = bundle.get("current_session_cumulative_volume_valid") is True
+    if volume_valid and expected_sessions:
+        from services.market_context import time_of_day_relative_volume_diagnostic
+        baseline_check = time_of_day_relative_volume_diagnostic(
+            rows, lookback=20,
+            current_cumulative_volume=bundle.get("current_session_cumulative_volume"),
+            current_timestamp=bundle.get("current_session_cumulative_volume_timestamp"),
+            expected_sessions=expected_sessions,
+        )
+        baseline_diagnostics = baseline_check.get("diagnostics") or {}
+        baseline = {
+            "status": "VALID" if baseline_diagnostics.get("status") == "VALID" else "INVALID",
+            "reason": baseline_diagnostics.get("reason"),
+            "valid_sessions": int(baseline_diagnostics.get("reference_sessions_valid") or 0),
+            "required_sessions": 20,
+            "rejected_sessions": baseline_diagnostics.get("reference_sessions_rejected") or [],
+        }
+    else:
+        baseline = {
+            "status": "NOT_CHECKED",
+            "reason": "EXPECTED_REFERENCE_SESSIONS_NOT_SUPPLIED" if volume_valid else
+                      (bundle.get("current_session_cumulative_volume_reason") or "CURRENT_SESSION_VOLUME_UNAVAILABLE"),
+            "valid_sessions": 0, "required_sessions": 20,
+        }
     prepared = {
         "status": "READY",
         "symbol": symbol,
@@ -110,6 +133,8 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
         "volume_provenance_reason": None if volume_valid else (
             bundle.get("current_session_cumulative_volume_reason") or "SESSION_VOLUME_UNAVAILABLE"
         ),
+        "historical_volume_baseline": baseline,
+        "historical_volume_baseline_status": baseline.get("status"),
     }
     key = (symbol, latest, str(bundle.get("feed_generation") or ""), fingerprint)
     with _CACHE_LOCK:
@@ -126,7 +151,8 @@ def snapshot_status(rows: dict[str, dict]):
     ready = [symbol for symbol, row in rows.items()
              if row.get("status") == "READY"
              and row.get("current_session_cumulative_volume_valid") is True
-             and row.get("fifteen_minute_fresh") is True]
+             and row.get("fifteen_minute_fresh") is True
+             and row.get("historical_volume_baseline_status") == "VALID"]
     volume_ready = list(ready)
     reasons = {}
     for symbol, row in rows.items():
@@ -136,6 +162,9 @@ def snapshot_status(rows: dict[str, dict]):
             reason = row.get("volume_provenance_reason") or "SESSION_VOLUME_UNAVAILABLE"
         elif row.get("fifteen_minute_fresh") is not True:
             reason = "COMPLETED_15M_FEED_NOT_FRESH"
+        elif row.get("historical_volume_baseline_status") != "VALID":
+            baseline = row.get("historical_volume_baseline") or {}
+            reason = baseline.get("reason") or "HISTORICAL_VOLUME_BASELINE_UNAVAILABLE"
         else:
             continue
         reasons[symbol] = str(reason)
