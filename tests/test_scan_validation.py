@@ -184,3 +184,17 @@ def test_independent_adx_reference_matches_wilder_engine_on_varied_series():
 def test_independent_adx_reference_handles_insufficient_history():
     from services.scan_validation import _reference_adx
     assert _reference_adx(bars(28), 14) is None
+
+
+def test_valid_research_quote_without_spread_keeps_ltp_but_is_not_execution_ready():
+    from routers.strategy import _research_quote_context
+    quote = {
+        "quote_valid": True, "breadth_valid": True, "breadth_fresh": True,
+        "ltp": 102, "open": 101, "spread_pct": None,
+    }
+    context, reason = _research_quote_context(quote, [])
+    assert reason is None
+    assert context["price"] == 102
+    assert context["spread_pct"] is None
+    assert context["spread_basis"] == "UNAVAILABLE"
+    assert context["execution_quote_ready"] is False
