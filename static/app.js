@@ -501,7 +501,6 @@ if(missedAuditButton)missedAuditButton.addEventListener('click',async()=>{
  finally{missedAuditButton.disabled=false;missedAuditButton.classList.remove('spinning');}
 });
 function renderScanner(s){
- markSnapshot('scanner','snapshot-scanner-freshness',s?.last_scan_at||s?.last_scan_diagnostic_received_at||null,s?.last_scan_cycle_id?'CYCLE '+s.last_scan_cycle_id:'scanner status');
  const serverScanAt=Date.parse(s?.last_scan_at||'')||0;
  const manualResult=state.scanResult;
  const manualAt=Number(state.scanResultAt||0);
@@ -522,6 +521,7 @@ function renderScanner(s){
  }else if(manualResult&&serverScanAt>=manualAt){
   state.scanResult=null;state.scanResultAt=0;
  }
+ markSnapshot('scanner','snapshot-scanner-freshness',s?.last_scan_diagnostic_received_at||s?.last_scan_at||null,s?.last_scan_cycle_id?'CYCLE '+s.last_scan_cycle_id:'scanner status');
  state.scanner=s||{};
  set('scanner-status',first(s,['last_status','status'],'UNKNOWN'));
  set('scanner-last',time(first(s,['last_scan_at','last_heartbeat_at'])));
