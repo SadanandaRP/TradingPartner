@@ -27,7 +27,7 @@ _DATA_FEED_CHECK_LOCK=threading.Lock()
 _DATA_FEED_CHECK=None
 _DATA_FEED_CHECK_TIMEOUT_SECONDS=60.0
 _DATA_PREPARATION_CACHE_LOCK=threading.Lock()
-_DATA_PREPARATION_CACHE={"checked_at":0.0,"payload":None}
+_DATA_PREPARATION_CACHE={"checked_at":0.0,"feed_generation":None,"payload":None}
 
 class Trade(BaseModel):
  symbol:str=Field(min_length=1,max_length=40);side:str;quantity:int=Field(ge=1,le=1000);stop_loss:str;target_price:str;strategy_managed:bool=False
@@ -609,7 +609,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   },
   "equity_universe_size": len(WATCHLIST),
    "equity_universe_name": "NIFTY 50",
-   "stock_universe": {"configured_equities": len(WATCHLIST), "available_equities": 50,
+   "stock_universe": {"configured_equities": len(WATCHLIST), "available_equities": len(__import__("services.market_data", fromlist=["_AVAILABLE_WATCHLIST"])._AVAILABLE_WATCHLIST),
     "equity_symbols": list(WATCHLIST.keys()), "index_symbols": ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"],
     "expected_total_subscriptions": len(WATCHLIST) + 2, "configuration_source": "PROJECT_DOTENV_OR_PROCESS_ENV",
     "live_orders_enabled": False, "entry_authorized": False},
@@ -928,8 +928,11 @@ def data_feed_quality():
  if payload.get("market_session", {}).get("is_closed") is not True:
   with _DATA_PREPARATION_CACHE_LOCK:
    cached_preparation = _DATA_PREPARATION_CACHE.get("payload")
+   cached_generation = _DATA_PREPARATION_CACHE.get("feed_generation")
    cache_age = time.monotonic() - float(_DATA_PREPARATION_CACHE.get("checked_at") or 0.0)
-  if cached_preparation is not None and cache_age <= 5.0:
+  current_generation = state.get("feed_generation")
+  if (cached_preparation is not None and cached_generation == current_generation
+      and cache_age <= 5.0):
    preparation = cached_preparation
   else:
    with ThreadPoolExecutor(max_workers=min(4, len(required)) or 1,
@@ -940,6 +943,7 @@ def data_feed_quality():
    preparation = snapshot_status(prepared_rows)
    with _DATA_PREPARATION_CACHE_LOCK:
     _DATA_PREPARATION_CACHE["checked_at"] = time.monotonic()
+    _DATA_PREPARATION_CACHE["feed_generation"] = current_generation
     _DATA_PREPARATION_CACHE["payload"] = preparation
  else:
   preparation = {
@@ -1019,7 +1023,9 @@ def paper_trade_monitor():
  from services.fyers_data_socket import candle_snapshot, snapshot as socket_snapshot
  stream_state=socket_snapshot()
  stream_connected=bool(stream_state.get("connected") and not stream_state.get("recovery_required"))
- management_actions=[]
+ from services.paper_guardian_worker import snapshot as guardian_snapshot
+ guardian_state=guardian_snapshot()
+ management_actions=guardian_state.get("last_actions") or []
  opened=[p for p in positions() if p['status']=='OPEN']
  result=[]
  for p in opened:
@@ -1056,7 +1062,10 @@ def paper_trade_monitor():
   side=p['side']; qty=int(p['quantity']); entry=Decimal(str(p['entry_price']))
   mark=Decimal(str(q['bid'] if side=='LONG' else q['ask']))
   gross=(mark-entry)*qty if side=='LONG' else (entry-mark)*qty
-  costs=(entry+mark)*qty*Decimal('0.0005')+Decimal('40')
+  from services.trading_costs import calculate_equity_intraday_charges
+  costs=Decimal(calculate_equity_intraday_charges(
+   entry_price=entry,exit_price=mark,quantity=qty,side=side
+  )["total_charges"])
   risk=abs(entry-Decimal(str(p.get('initial_stop_loss') or p['stop_loss'])))
   move=(mark-entry) if side=='LONG' else (entry-mark)
   progress=float(move/risk*Decimal('100')) if risk else 0.0
@@ -1078,6 +1087,9 @@ def paper_trade_monitor():
  return {'source':source,'data_access':'READ_ONLY','refresh_interval_seconds':5,
          'positions':result,'unavailable_positions':unavailable,
          'management_actions':management_actions,
+         'management_actions_cycle_at':guardian_state.get("last_cycle_at"),
+         'management_actions_cycles_completed':guardian_state.get("cycles_completed",0),
+         'management_actions_worker_status':guardian_state.get("status","STOPPED"),
          'chart_feed':{'source':'FYERS_WEBSOCKET','interval':'1m',
           'connected':stream_connected,'recovery_required':bool(stream_state.get("recovery_required")),
           'live_orders_enabled':False}}
