@@ -317,21 +317,13 @@ def _market_signal_gate(regime):
 
 
 def _research_liquidity_score(average_turnover,spread_pct):
-    """Combine turnover capacity and observed spread; unknown spread is unrankable."""
-    if average_turnover is None or spread_pct is None:
-        return None
-    turnover=Decimal(str(average_turnover))
-    spread=Decimal(str(spread_pct))
-    if not turnover.is_finite() or turnover<=0:
-        raise ValueError("Average turnover must be finite and positive.")
-    if not spread.is_finite() or spread<0:
-        raise ValueError("Observed spread must be finite and non-negative.")
-    # Log scale avoids letting a few very large-cap stocks dominate. ₹100 crore
-    # average daily turnover maps to 100; smaller values scale continuously.
-    turnover_score=min(Decimal(100),max(Decimal(0),
-        Decimal(100)*(Decimal(1)+turnover/Decimal("10000000")).ln()/Decimal(101).ln()))
-    spread_score=Decimal(100)/(Decimal(1)+spread)
-    return (turnover_score+spread_score)/Decimal(2)
+    """Return a neutral ranking component; turnover and spread are not extra gates.
+
+    Turnover is retained as a diagnostic. Observed spread is handled once by
+    the strategy's candle/cost scoring and executable-entry economics, so it
+    must not be weighted again in candidate ranking.
+    """
+    return Decimal("50")
 
 def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None,current_session_date=None):
     """Prepare daily context without arbitrary turnover, ADR or sector rejection."""
@@ -916,8 +908,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     continue
                 rs=precheck["relative_strength"]
                 liq=_research_liquidity_score(precheck["average_turnover"],spread);adr=precheck["adr_score"]
-                if liq is None or adr is None:
-                    symbol_skip_reasons[symbol]="LIQUIDITY_OR_ADR_SCORE_UNAVAILABLE"
+                if adr is None:
+                    symbol_skip_reasons[symbol]="ADR_SCORE_UNAVAILABLE"
                     continue
                 # Keep every otherwise eligible configured candidate. Volume
                 # provenance is already captured in its single canonical bundle;
