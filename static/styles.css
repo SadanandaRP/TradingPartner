@@ -1307,3 +1307,14 @@ td{color:#b8c4ce}
 .scanner-master-table .ledger-attempt-details>b{display:block;margin-bottom:4px;color:#a9bfd2;font-size:9px}
 .scanner-master-table .ledger-symbol{position:sticky;left:0;z-index:1;background:var(--panel,#111820);font-weight:700}
 .scanner-master-table .ledger-evidence{border:0;padding:0;margin:0}
+
+/* Compact per-symbol scanner stage progression matrix. */
+.scanner-stage-matrix-scroll{max-height:520px;overflow:auto}
+.scanner-stage-matrix-table{min-width:1580px;font-size:10px}
+.scanner-stage-matrix-table th{position:sticky;top:0;z-index:2;white-space:nowrap;background:var(--panel,#111820);font:9px 'DM Mono',monospace;letter-spacing:.035em}
+.scanner-stage-matrix-table td{white-space:nowrap;padding:8px 9px}
+.scanner-stage-matrix-table .scanner-stage-symbol{position:sticky;left:0;z-index:1;background:var(--panel,#111820);font-weight:700}
+.scanner-stage-matrix-table .scanner-stage-count{font:10px 'DM Mono',monospace;color:#c5d5e4}
+.scanner-stage-pill{display:inline-flex;align-items:center;justify-content:center;min-width:54px;padding:3px 6px;border:1px solid;border-radius:4px;font:8px 'DM Mono',monospace;letter-spacing:.04em}
+.scanner-stage-pill.pass{color:#8ed8b2;border-color:rgba(80,190,135,.28);background:rgba(50,150,100,.09)}
+.scanner-stage-pill.fail{color:#f0a0a0;border-color:rgba(220,100,100,.3);background:rgba(180,65,65,.09)}
