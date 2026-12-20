@@ -195,11 +195,14 @@ def round_target_to_tick(price, tick_size, side):
     if rounded<=0:raise ValueError("rounded target must remain positive")
     return rounded
 
-def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
-    """Return stop/runway levels plus a precise failure stage for research diagnostics."""
+def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,session_range_consumed,spread_pct=None):
+    """Calculate conservative runway after consumed session range and executable spread."""
     e,a=dec(entry),dec(atr14);ts=dec(tick)
     if a<=0 or ts<=0:return None,"STOP_DISTANCE_INPUT_INVALID"
     if side not in {"LONG","SHORT"}:return None,"INVALID_SETUP_DIRECTION"
+    consumed=dec(session_range_consumed)
+    spread=D(0) if spread_pct is None else dec(spread_pct)
+    if consumed<0 or spread<0:return None,"RUNWAY_CONSUMPTION_OR_SPREAD_INVALID"
     raw=dec(pullback["low"])-D("0.5")*a if side=="LONG" else dec(pullback["high"])+D("0.5")*a
     mode=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
     sl=(raw/ts).to_integral_value(rounding=mode)*ts
@@ -208,15 +211,19 @@ def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,
     one_r=abs(e-sl)
     if one_r<=0:return None,"STOP_DISTANCE_INPUT_INVALID"
     levels=[dec(x) for x in obstacles]
-    forward=[x-e for x in levels if x>e] if side=="LONG" else [e-x for x in levels if x<e]
-    adr_runway=max(D(0),D("0.85")*dec(adr_abs)-dec(travelled))
+    obstacle_buffer=max(ts,e*spread/D(100))
+    forward=[max(D(0),x-e-obstacle_buffer) for x in levels if x>e] if side=="LONG" else [max(D(0),e-x-obstacle_buffer) for x in levels if x<e]
+    adr_capacity=D("0.85")*dec(adr_abs)
+    adr_runway=max(D(0),adr_capacity-consumed)
     runway=min(min(forward),adr_runway) if forward else adr_runway
-    if runway<=0:return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
-    if runway/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+    if runway<=0 or runway/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
     target_raw=e+(D("2.0")*one_r if side=="LONG" else -D("2.0")*one_r)
     target=round_target_to_tick(target_raw,ts,side)
     if abs(target-e)/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
-    return {"stop":sl,"one_r":one_r,"runway":runway,"r_available":runway/one_r,"target":target},None
+    return {"stop":sl,"one_r":one_r,"runway":runway,"r_available":runway/one_r,
+            "target":target,"adr_capacity":adr_capacity,"adr_runway":adr_runway,
+            "obstacle_buffer":obstacle_buffer,
+            "nearest_buffered_obstacle_distance":min(forward) if forward else None},None
 
 
 def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
@@ -663,9 +670,14 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             pb={"low":min(dec(x["low"]) for x in pull),
                 "high":max(dec(x["high"]) for x in pull)}
             entry=dec(c["close"])
-            travelled=directional_session_travel(side,entry,day_open) if day_open is not None else dec(day_range)
+            travelled=directional_session_travel(side,entry,day_open) if day_open is not None else D(0)
+            session_rows=list(session_candles or [])
+            session_high=max((dec(x["high"]) for x in session_rows),default=entry)
+            session_low=min((dec(x["low"]) for x in session_rows),default=entry)
+            session_range_consumed=session_high-session_low
             levels,level_failure=stop_and_runway_diagnostic(
-                side,entry,pb,a14_value,tick_size,obstacles,adr_abs,travelled)
+                side,entry,pb,a14_value,tick_size,obstacles,adr_abs,
+                session_range_consumed,spread_pct)
             attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14_value),
                 "stop_distance_policy":"STRUCTURAL_STOP_WITH_DYNAMIC_POSITION_SIZING",
                 "day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,"directional_travel":str(travelled),"adr_abs":str(adr_abs),"obstacles":[str(x) for x in obstacles]}
@@ -706,9 +718,13 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     "pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),
                     "atr14":str(a14_value),"adr_abs":str(dec(adr_abs)),
                     "day_open":str(dec(day_open)) if day_open is not None else None,
+                    "session_high":str(session_high),"session_low":str(session_low),
+                    "session_range_consumed":str(session_range_consumed),
+                    "spread_pct":str(dec(spread_pct)) if spread_pct is not None else None,
                     "obstacles":[str(x) for x in obstacles],
-                    "travel_basis":"DIRECTIONAL_FROM_SESSION_OPEN",
-                    "adr_basis":"14_SESSION_AVERAGE_HIGH_LOW_RANGE",
+                    "travel_basis":"DIRECTIONAL_FROM_SESSION_OPEN_DIAGNOSTIC_ONLY",
+                    "adr_basis":"14_COMPLETED_SESSION_AVERAGE_HIGH_LOW_RANGE_MINUS_CURRENT_SESSION_HIGH_LOW",
+                    "obstacle_buffer_basis":"MAX_ONE_TICK_OR_OBSERVED_FULL_SPREAD",
                 }})
         diagnostics["window_records"].append(window_record)
     results.sort(key=lambda x:(-D(x["score"]),-D(x["runway_r"]),
