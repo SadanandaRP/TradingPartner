@@ -26,7 +26,7 @@ _LOCK = RLock()
 _JOB = {"status": "NOT_RUN", "job_id": None, "started_at": None,
         "completed_at": None, "symbols_total": 0, "symbols_done": 0,
         "stage": "NOT_RUN", "progress_pct": 0, "history_symbols_done": 0,
-        "replay_symbols_done": 0, "heartbeat_at": None,
+        "replay_symbols_done": 0, "replay_symbols_total": 0, "heartbeat_at": None,
         "results": [], "potential_setups": [], "failures": [],
         "scanner_reconciliation": {"status": "NOT_RUN", "scan_cycles_found": 0, "records_found": 0,
                                    "patterns_compared": 0, "counts_by_status": {}},
@@ -383,6 +383,7 @@ def _run_job(job_id, symbols):
         with _LOCK:
             _JOB["stage"] = "POINT_IN_TIME_REPLAY"
             _JOB["replay_symbols_done"] = 0
+            _JOB["replay_symbols_total"] = len(replay_tasks)
             _JOB["progress_pct"] = 50.0
             _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
         def publish_replay(symbol, result):
@@ -429,6 +430,9 @@ def _run_job(job_id, symbols):
                     completed_symbols.add(symbol)
 
     with _LOCK:
+        _JOB["stage"] = "SCANNER_RECONCILIATION"
+        _JOB["progress_pct"] = max(float(_JOB.get("progress_pct") or 0), 96.0)
+        _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
         # Process completion order is nondeterministic; publish a stable symbol/time order.
         _JOB["results"].sort(key=lambda row: str(row.get("symbol") or ""))
         _JOB["potential_setups"].sort(key=lambda row: (
