@@ -1728,6 +1728,10 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             _record_paper_entry(symbol,{"status":"REJECTED","attempted":False,
                 "failed_stage":paper_stage,"reason":reason,"checks":paper_context})
             continue
+        # One portfolio snapshot per candidate. The broker rechecks all
+        # capacity/risk constraints atomically at commit, so a second read
+        # after the attempt is diagnostic duplication rather than authority.
+        current_positions=positions()
         try:
             paper_stage="FRESH_QUOTE_CHECK"
             q=next((x for x in fetch_live_quotes_with_depth([symbol], include_depth=False, allow_rest_fallback=False) if x["symbol"]==symbol),None)
@@ -1755,7 +1759,6 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             if normalize_epoch_seconds(signal["trigger_bar_timestamp"])!=active_bar["bar_start"]-300:
                 raise ValueError("STALE_SIGNAL_TRIGGER_BAR_NOT_LAST_COMPLETED_CANDLE")
             paper_stage="OPEN_POSITION_CHECK"
-            current_positions=positions()
             paper_context["portfolio"]={"open_positions":sum(1 for p in current_positions if p["status"]=="OPEN"),
                 "maximum_open_positions":MAX_OPEN_POSITIONS,
                 "same_symbol_open":any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions)}
@@ -1802,6 +1805,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                     "runway_r":signal.get("runway_r"),"cost_economics":executable_economics,
                     "portfolio_risk":portfolio_risk,"execution_contract":order_terms})
             opened.append(position)
+            current_positions.append(position)
             _record_paper_entry(symbol,{"status":"OPENED","attempted":True,
                 "completed_stage":paper_stage,"checks":paper_context,
                 "position_id":position.get("position_id") if isinstance(position,dict) else None,
@@ -1814,7 +1818,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             rejected.append({"symbol":symbol,"reason":reason})
             _record_paper_entry(symbol,{"status":"REJECTED","attempted":True,
                 "failed_stage":paper_stage,"reason":reason,"checks":paper_context})
-        if sum(1 for p in positions() if p['status']=='OPEN')>=MAX_OPEN_POSITIONS:
+        if sum(1 for p in current_positions if p['status']=='OPEN')>=MAX_OPEN_POSITIONS:
             for pending in scan_signals[signal_index+1:]:
                 if pending.get("status")=="SIGNAL":
                     pending_symbol=pending.get("symbol")
@@ -1826,7 +1830,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             break
     return {"status":"PAPER_RUN_COMPLETE","scan":result,"opened":opened,"rejected":rejected,
         "not_attempted":not_attempted,
-        "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
+        "open_positions":sum(1 for p in current_positions if p["status"]=="OPEN"),
         "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
         "note":"Automatic paper execution after objective gates. No per-trade owner approval; cash-funded sizing; no leverage or broker order routing."}
 
