@@ -4,7 +4,7 @@
 
 Repository: `SadanandaRP/TradingPartner`  
 Branch inspected: `main`  
-Source revision reviewed: `88b0e38e` (the revision reported in the preceding audit; re-check HEAD before relying on this snapshot after later commits).
+Source revision reviewed: `90be66fec8ceea1e6fe16c003f0cdda46e013fe5`. Corrective implementation commits are listed in the repository history; this document does not claim those changes passed CI.
 
 This document records a source-level review of the major execution layers and their ownership boundaries. It is not a local Windows runtime test, a live FYERS certification, a complete static call-graph proof, or a passing regression report. The latest reported GitHub Actions run for this revision failed. Individual failing test names were not available in the evidence inspected for this review, so no failure is classified here as fixed or harmless.
 
@@ -17,15 +17,15 @@ This document records a source-level review of the major execution layers and th
 | Historical preload | `services/scanner_history_preload.py`, `services/fyers_history.py` | Own historical REST requests, validate/persist provider history and supply local cache | Ownership reviewed; quota/auth/restart tests pending |
 | Instrument/calendar context | `services/scanner.py`, `services/exchange_calendar.py` | Instrument metadata/tick-size and NSE calendar context | Source reviewed; boundary tests pending |
 | Rolling indicators | `services/rolling_indicators.py` | Consume completed candle snapshots; calculate 5m EMA20/ATR14/VWAP/RVOL20 and 15m ADX14 | Ownership reviewed; numerical/rebuild tests not verified |
-| Shared data preparation | `services/scanner_data_preparation.py` | Prepare and validate per-symbol completed intraday data for scanner use | Ownership reviewed; cache/invalidation tests pending |
+| Shared data preparation | `services/scanner_data_preparation.py` | Prepare and validate per-symbol completed intraday data for scanner use through a read-only canonical candle-snapshot dependency on `services.fyers_data_socket` | Ownership reviewed; cache/invalidation tests pending |
 | Scanner orchestration | `routers/strategy.py`, `services/scanner.py` | Per-symbol history/context, candidate filtering, volume/RVOL checks, ranking and decision ledger | Source path reviewed; full regression not verified |
 | Independent scan validation | `services/scan_validation.py` and strategy replay path | Validate candle/indicator evidence and deterministic decision integrity | Source path reviewed; failure-path tests pending |
 | Strategy evaluation | `services/strategy_engine.py` | Pure research evaluation: setup, score, trigger, stop/target and runway | Boundary reviewed; numerical parity tests pending |
-| Entry policy/authority | `services/execution_policy.py`, `services/entry_authority.py` | Executable order terms, quantity/exposure policy and central final authorization gates | Source reviewed; caller/authority depth contract unresolved |
+| Entry policy/authority | `services/execution_policy.py`, `services/entry_authority.py` | Executable order terms, quantity/exposure policy and central final authorization gates | Source reviewed; automatic L1 and explicit non-automatic L2 paths distinguished |
 | Paper broker/risk | `services/paper_broker.py`, `services/risk.py`, `services/paper_risk_config.py` | Final serialized risk checks and local simulated-position persistence | Source reviewed; full transactional regression not verified |
 | Position guardian | `services/paper_guardian_worker.py`, `services/paper_guardian.py` | Monitor strategy-managed positions and attempt protective/time-based exits | Source reviewed; target-hit TP absent; runtime tests pending |
 | Persistence/governance | `core/database.py`, `core/journal.py`, `recovery/kill_switch.py` | Durable state, journal integrity and entry freeze controls | Connections reviewed; fault-injection tests pending |
-| API/dashboard/diagnostics | `routers/api.py`, `routers/strategy.py`, `static/*` | Expose runtime state and per-symbol decisions | Partial source review; API-to-UI contract tests failed in latest reported CI |
+| API/dashboard/diagnostics | `routers/api.py`, `routers/strategy.py`, `static/*` | Expose runtime state and per-symbol decisions | Partial source review; API-to-UI contract verification remains pending |
 
 ## Execution boundaries
 
@@ -43,9 +43,9 @@ This document records a source-level review of the major execution layers and th
 
 The scanner calls `authorize_paper_entry(..., automatic_paper_mode=True)`. That mode bypasses calibration evidence and paper-release approval because the mode is explicitly an uncalibrated paper experiment. It does not bypass the authority's other gates.
 
-### 2. L2 depth caller/authority contract requires proof
+### 2. Automatic L1 and non-automatic L2 are separate authorization paths
 
-The automatic paper caller obtains its fresh quote using `fetch_live_quotes_with_depth(..., include_depth=False, allow_rest_fallback=False)`. The central authority nevertheless requires `depth_valid=True`, `depth_source=FYERS_DEPTH`, and positive integer bid/ask depth and top quantities. The source does not establish from this call site alone whether a valid cached depth snapshot is attached to the returned quote. Therefore the correct finding is **unresolved integration contract**, not “automatic mode is L1-only” and not “entries always fail”. Add a focused test that proves the exact returned quote fields and resulting authorization decision. Preserve the L2 gate until an explicit policy decision is made.
+The automatic scanner path calls the authority with `automatic_paper_mode=True` and obtains a fresh quote with `include_depth=False` and `allow_rest_fallback=False`. The automatic branch validates a fresh, valid two-sided L1 quote and does not require L2 depth. The L2 depth gate applies to the separate non-automatic authorization path. A stale router comment and earlier documentation incorrectly conflated these paths; both have been corrected. Keep regression coverage for the branch distinction.
 
 ### 3. Target is stored, not an automatic take-profit
 
