@@ -344,14 +344,19 @@ def test_intraday_history_integrity_is_diagnostic_not_candidate_gate():
     diagnostic = scan_source.split('if not integrity["valid"]:', 1)[1].split(
         'if not today_validation', 1
     )[0]
-    assert "TRAILING_20_SESSION_DIAGNOSTIC" in diagnostic
+    assert "DATA_FEED_VOLUME_BASELINE" in diagnostic
     assert "continue" not in diagnostic
     assert "results.append" not in diagnostic
 
 
 def test_current_session_gaps_are_not_a_whole_candidate_gate():
-    source = inspect.getsource(strategy._validate_ranked_candidate_inputs)
-    assert "require_contiguous=False" in source
+    from services import scanner_data_preparation
+
+    scanner_source = inspect.getsource(strategy._validate_ranked_candidate_inputs)
+    feed_source = inspect.getsource(scanner_data_preparation.prepare_intraday_feed)
+    assert "current_session_validation" in scanner_source
+    assert "validate_candles(rows)" in feed_source
+    assert "require_contiguous=True" not in feed_source
 
 
 def test_relative_strength_missing_history_uses_neutral_score():
