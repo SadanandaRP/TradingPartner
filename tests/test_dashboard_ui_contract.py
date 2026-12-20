@@ -282,3 +282,24 @@ def test_dashboard_refresh_queues_visibility_refresh_and_fences_stale_position_r
     assert "refreshQueued&&!document.hidden" in js
     assert "generation!==positionRefreshGeneration" in js
     assert "generation!==refreshGeneration" in js
+
+
+
+def test_positions_dashboard_renders_actual_guardian_cycle_actions():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    api = (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
+    worker = (ROOT / "services" / "paper_guardian_worker.py").read_text(encoding="utf-8")
+    assert 'id="guardian-actions-table"' in html
+    assert "m?.management_actions" in js
+    assert "management_actions_cycle_at" in js
+    assert 'guardian_state.get("last_actions")' in api
+    assert 'last_actions=actions if active else []' in worker
+    css_version = re.search(r'href="/static/styles\\.css\\?v=([^"]+)"', html)
+    js_version = re.search(r'src="/static/app\\.js\\?v=([^"]+)"', html)
+    assert css_version and js_version and css_version.group(1) == js_version.group(1)
+
+
+def test_positions_dashboard_does_not_describe_target_as_automatic_take_profit():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "target is a reference and is not an automatic take-profit trigger" in html
