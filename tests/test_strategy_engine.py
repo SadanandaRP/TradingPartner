@@ -275,6 +275,12 @@ def test_strategy_signal_preserves_tick_size_for_executable_entry_contract(monke
     import services.strategy_engine as engine
 
     session = bars(10)
+    # A rising impulse followed by a 50% retracement and bullish trigger.
+    session[-5].update({"open":"100", "high":"101", "low":"99", "close":"100.5"})
+    session[-4].update({"open":"100.5", "high":"102", "low":"100", "close":"101.5"})
+    session[-3].update({"open":"101.5", "high":"103", "low":"101", "close":"102.5"})
+    session[-2].update({"open":"102.5", "high":"102.8", "low":"101", "close":"101.5"})
+    session[-1].update({"open":"101.5", "high":"103", "low":"101.2", "close":"102.5"})
     impulse = session[-5:-2]
     pullback = session[-2:-1]
     monkeypatch.setattr(engine, "disjoint_impulse_pullback_windows",
