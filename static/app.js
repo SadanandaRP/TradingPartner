@@ -12,6 +12,7 @@ const pages={
  positions:['Positions','Open exposure and completed paper trades'],
  analytics:['Quant analytics','Descriptive realized performance and trade-path metrics'],
  risk:['Risk & controls','Paper risk budgets, account limits and entry-freeze controls'],
+ validation:['Research validation','Historical replay, robustness checks and missed-pattern audit'],
  audit:['Audit journal','Timestamped operational and trading evidence'],
  system:['System health','Application, worker, broker and isolated REST diagnostics']
 };
@@ -62,7 +63,7 @@ async function api(path,options={},timeout=20000){
  return data;
  }catch(e){if(e.name==='AbortError')throw new Error('Request timed out');throw e}finally{clearTimeout(timer)}
 }
-function navigate(page){if(!pages[page])return;state.page=page;document.body.classList.toggle('overview-active',page==='overview');document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='datafeed')setTimeout(refreshDataFeedQuality,0);if(page==='markets'){setTimeout(startMarketStream,0);}if(['overview','audit','risk','execution'].includes(page))refreshJournalEvents();if(['risk','execution'].includes(page))setTimeout(renderGovernancePages,0);}
+function navigate(page){if(!pages[page])return;state.page=page;document.body.classList.toggle('overview-active',page==='overview');document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='datafeed')setTimeout(refreshDataFeedQuality,0);if(page==='markets'){setTimeout(startMarketStream,0);}if(['overview','audit','risk','execution'].includes(page))refreshJournalEvents();if(['risk','execution'].includes(page))setTimeout(renderGovernancePages,0);if(page==='validation'){setTimeout(refreshHistorical,0);setTimeout(refreshMissedAudit,0);}}
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
 function updateLocalClock(){const now=new Date();const timeText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(now);const dateText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'2-digit',month:'short',year:'numeric'}).format(now);set('local-clock-time',timeText+' IST');set('local-clock-date',dateText+' · INDIA');}
@@ -1855,6 +1856,7 @@ async function initial(){
  setInterval(()=>{if(!document.hidden)refreshAll()},60000);
  setInterval(refreshSnapshotAges,1000);
  setInterval(()=>{if(!document.hidden&&['overview','audit','risk','execution'].includes(state.page))refreshJournalEvents()},5000);
+  setInterval(()=>{if(!document.hidden&&state.page==='validation'){refreshHistorical();refreshMissedAudit();}},15000);
  
  setInterval(()=>{if(!document.hidden&&state.page==='datafeed')refreshDataFeedQuality()},5000);
  setInterval(()=>{if(!document.hidden&&['overview','positions'].includes(state.page))refreshPositionSnapshot()},5000);
