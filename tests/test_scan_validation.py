@@ -122,8 +122,8 @@ def test_research_quote_falls_back_to_completed_fyers_candles_without_entry_auth
     assert context["price"] == 102
     assert context["open"] == 100
     assert context["execution_quote_ready"] is False
-    assert context["spread_pct"] == 0.08
-    assert context["spread_basis"] == "CONSERVATIVE_MAX_ALLOWED"
+    assert context["spread_pct"] is None
+    assert context["spread_basis"] == "UNAVAILABLE"
 
 
 def test_research_quote_uses_observed_spread_only_for_valid_quote():
