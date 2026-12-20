@@ -86,9 +86,13 @@ def test_malformed_signal_is_rejected_by_independent_decision_check():
 
 def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
     from services.scan_validation import validate_setup_decision
+    from services.scan_validation import _reference_atr
+    from decimal import Decimal
     rows = bars(60)
     rows[-1] = {**rows[-1], "open": "105.50", "high": "108.00",
                 "low": "105.00", "close": "107.50"}
+    atr14 = _reference_atr(rows, 14)
+    pullback_low = Decimal("106.50") + Decimal("0.5") * atr14
     modules = {"adx_momentum": "100", "dual_relative_strength": "100",
                "time_of_day_rvol": "100", "golden_retracement": "100",
                "candle_conviction_spread": "100"}
@@ -96,9 +100,9 @@ def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
               "trigger_bar_timestamp": rows[-1]["timestamp"],
               "entry_reference": "107.50", "stop_loss": "106.50",
               "target_price": "109.50", "one_r": "1.00",
-              "runway_r": "2.45", "score": "100",
-              "runway_constraints": {"pullback_low": "107.50",
-                  "pullback_high": "108.00", "atr14": "2.00",
+              "runway_r": "2.50", "score": "100",
+              "runway_constraints": {"pullback_low": str(pullback_low),
+                  "pullback_high": str(pullback_low + Decimal("0.50")), "atr14": str(atr14),
                   "adr_abs": "20.00", "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00",
                   "obstacles": ["110.00"]},
               "module_scores": modules}
