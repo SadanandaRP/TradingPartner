@@ -58,7 +58,6 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
         if research_quote is None:
             return {"status": "QUOTE_UNAVAILABLE", "reason": quote_issue,
                     "feed_generation": prepared.get("feed_generation")}
-        bundle = prepared.get("feed_sync") or {}
         result = {
             "status": "READY",
             "validation": prepared.get("five_minute_validation"),
@@ -902,7 +901,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         progress("WATCHLIST_VOLUME",
             f"Volume verification {watch_index}/{len(candidates)} · {symbol}.")
         ctx=inputs[symbol]
-        observed_at=intraday_observed_at.get(symbol, datetime.now(timezone.utc))
         try:
             prepared_bundle=candidate_preparations.get(symbol, ({}, None))[0]
             # Canonical feed synchronization and volume provenance were
