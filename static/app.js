@@ -459,8 +459,8 @@ function renderScanValidation(v){
   ['Daily data failures',counts.daily_failed??0],
   ['Intraday data failures',counts.intraday_failed??0],
   ['Stale intraday feeds',counts.intraday_stale??0],
-  ['Ranked candidates / independently validated',String(counts.ranked_candidates??0)+' / '+String(counts.decision_integrity_checked??0)],
-  ['Decision validations not completed',String(counts.decision_integrity_not_checked??0)],
+  ['Ranked candidates / independently validated',String(counts.ranked_candidates??0)+' / '+String(counts.decision_validation_checked??0)],
+  ['Decision validations not completed',String(counts.decision_validation_not_checked??0)],
   ['Signal arithmetic checks / failures',String(counts.decision_checked??0)+' / '+String(counts.decision_failed??0)],
   ['Failure samples',v.failure_count??0]
  ];
