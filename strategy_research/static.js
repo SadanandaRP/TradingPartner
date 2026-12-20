@@ -10,7 +10,7 @@ $('metrics').innerHTML=[['Signals',m.signals],['Closed trades',m.closed_trades],
 const meth=r.methodology||{};$('methodology').innerHTML='<p><b>Signal:</b> '+esc(meth.signal_engine)+'</p><p><b>Entry:</b> '+esc(meth.entry)+'</p><p><b>Exit:</b> '+esc(meth.exit)+'</p><p><b>Costs:</b> '+esc(meth.costs)+'</p><p><b>2R:</b> '+esc(meth['2r'])+'</p><ul>'+(meth.limits||[]).map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul><p>'+esc(r.universe_note)+'</p><p>'+esc(d.coverage_note)+'</p>';
 $('recommendations').innerHTML=(r.recommendations||[]).map(x=>'<p><b>'+esc(x.topic)+' · '+esc(x.status)+'</b><br>'+esc(x.finding)+'<br><small>Sample: '+esc(x.sample_size)+'</small></p>').join('')||'No recommendations.';
 table('coverage',Object.entries(d.coverage_by_symbol||{}).map(([symbol,x])=>({symbol,...x})),[x=>x.symbol,x=>x.daily_candles,x=>x.five_minute_candles,x=>x.first_5m,x=>x.last_5m,x=>x.status,x=>[x.daily_failure,x.intraday_failure].filter(Boolean).join(' | ')]);
-table('signals',r.signals||[],[x=>x.timestamp,x=>x.symbol,x=>x.side,x=>x.score,x=>x.entry_price,x=>x.stop_loss,x=>x.target_price||x.runway_r,x=>x.status],'No signals');
+table('signals',r.signals||[],[x=>x.timestamp,x=>x.symbol,x=>x.side,x=>x.score,x=>x.entry||x.entry_price,x=>x.stop||x.stop_loss,x=>x.target||x.target_price||x.runway_r,x=>x.status],'No signals');
 table('trades',r.trades||[],[x=>x.entry_timestamp||x.signal_timestamp,x=>x.symbol,x=>x.side,x=>x.entry,x=>x.exit,x=>x.net_pnl,x=>x.realised_r,x=>x.exit_reason||x.reason,x=>x.mfe_r,x=>x.mae_r],'No closed trades');
 table('rejected',r.rejected_signals||[],[x=>x.signal_timestamp,x=>x.symbol,x=>x.reason,x=>JSON.stringify(x)],'No rejected signals');
 $('raw').textContent=JSON.stringify(r,null,2);
