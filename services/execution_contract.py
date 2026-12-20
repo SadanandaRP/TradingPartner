@@ -46,6 +46,8 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
         raise ValueError("INITIAL_STOP_ON_WRONG_SIDE")
     target_reference = _positive(signal.get("target_price"), "TARGET_PRICE")
     target_r = abs(target_reference - reference) / one_r
+    if target_r < Decimal("2"):
+        raise ValueError("SIGNAL_TARGET_BELOW_MINIMUM_2R")
     if target_r <= 0:
         raise ValueError("TARGET_R_MUST_BE_POSITIVE")
     actual_one_r = abs(entry - stop)
@@ -53,6 +55,23 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
         raise ValueError("EXECUTABLE_STOP_DISTANCE_INVALID")
     raw_target = entry + actual_one_r * target_r if side == "LONG" else entry - actual_one_r * target_r
     target = round_target_to_tick(raw_target, tick, side)
+    constraints = signal.get("runway_constraints")
+    if not isinstance(constraints, dict):
+        raise ValueError("EXECUTABLE_RUNWAY_CONSTRAINTS_MISSING")
+    adr_abs = _positive(constraints.get("adr_abs"), "ADR_ABS")
+    day_open = _positive(constraints.get("day_open"), "DAY_OPEN")
+    obstacles = [_positive(value, "OBSTACLE") for value in constraints.get("obstacles", [])]
+    travelled = (max(Decimal("0"), entry - day_open) if side == "LONG"
+                 else max(Decimal("0"), day_open - entry))
+    adr_remaining = max(Decimal("0"), Decimal("0.85") * adr_abs - travelled)
+    forward = ([level - entry for level in obstacles if level > entry]
+               if side == "LONG" else
+               [entry - level for level in obstacles if level < entry])
+    executable_runway = min(min(forward), adr_remaining) if forward else adr_remaining
+    if executable_runway < Decimal("2") * actual_one_r:
+        raise ValueError("EXECUTABLE_MINIMUM_2R_RUNWAY_NOT_AVAILABLE")
+    if abs(target - entry) > executable_runway:
+        raise ValueError("EXECUTABLE_TARGET_EXCEEDS_OBSTACLE_OR_ADR_BOUNDARY")
     if (side == "LONG" and not stop < entry < target) or (side == "SHORT" and not target < entry < stop):
         raise ValueError("EXECUTABLE_ORDER_LEVELS_INVALID")
     return {
@@ -62,6 +81,8 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
         "target_price": str(target),
         "one_r": str(actual_one_r),
         "target_r": str(target_r),
+        "executable_available_runway": str(executable_runway),
+        "executable_available_runway_r": str(executable_runway / actual_one_r),
         "tick_size": str(tick),
         "quote_source": quote.get("source"),
         "contract_version": "1",
