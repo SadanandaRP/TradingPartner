@@ -7,7 +7,7 @@ Indicator calculations run on this worker, never in the tick/message path.
 from __future__ import annotations
 
 from collections import deque
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, time as datetime_time
 from decimal import Decimal
 import queue
 import threading
@@ -51,6 +51,23 @@ def _decimal_text(value):
 def _symbol_lock(symbol):
     with _LOCK:
         return _SYMBOL_LOCKS.setdefault(str(symbol), threading.RLock())
+
+
+def _session_prefix_complete(rows, interval_seconds, session_date):
+    """Require the full regular-session prefix before trusting rolling indicators."""
+    from core.time_utils import IST
+    stamps = sorted({
+        int(row["timestamp"]) for row in rows
+        if row.get("complete") is True
+        and epoch_ist_date(row.get("timestamp")) == session_date
+    })
+    if not stamps:
+        return False
+    start = int(datetime.combine(
+        session_date, datetime_time(9, 15), tzinfo=IST,
+    ).timestamp())
+    expected = list(range(start, stamps[-1] + 1, interval_seconds))
+    return stamps == expected
 
 
 def _session_gap_diagnostics(rows, interval_seconds):
@@ -670,6 +687,14 @@ def _calculate_unlocked(payload):
         readiness_reason = "INDICATOR_WARMUP_INCOMPLETE"
     elif not same_session_date:
         readiness_reason = "LATEST_CANDLES_NOT_FROM_CURRENT_IST_SESSION"
+    elif not _session_prefix_complete(
+        list(state.five_rows_by_timestamp.values()), 300, now_local.date(),
+    ):
+        readiness_reason = "CURRENT_SESSION_5M_HISTORY_INCOMPLETE"
+    elif not _session_prefix_complete(
+        list(state.fifteen_rows_by_timestamp.values()), 900, now_local.date(),
+    ):
+        readiness_reason = "CURRENT_SESSION_15M_HISTORY_INCOMPLETE"
     elif in_regular_session and (five_age is None or five_age < -2 or five_age > 900):
         readiness_reason = "LATEST_COMPLETED_5M_CANDLE_STALE"
     elif in_regular_session and (fifteen_age is None or fifteen_age < -2 or fifteen_age > 1800):
@@ -838,9 +863,8 @@ def start_rolling_indicator_worker():
         _STOP.clear()
         _HISTORY_SEEDS.clear()
         _ROLLING_STATES.clear()
-        _LATEST_PAYLOADS.clear()
-        _PUBLISH_DIAGNOSTICS.clear()
-        _PENDING_PAYLOADS.clear()
+        # Preserve this process's accumulated canonical completed rows across
+        # worker restarts. The worker will rebuild its indicator state from them.
         _QUEUED_SYMBOLS.clear()
         _PROCESSING_SYMBOLS.clear()
         _RETRY_NOT_BEFORE.clear()
@@ -855,6 +879,16 @@ def start_rolling_indicator_worker():
                 _QUEUE.task_done()
             except queue.Empty:
                 break
+        for symbol, latest in tuple(_LATEST_PAYLOADS.items()):
+            _PENDING_PAYLOADS[symbol] = _merge_payloads(
+                _PENDING_PAYLOADS.get(symbol), latest,
+            )
+        for symbol in tuple(_PENDING_PAYLOADS):
+            try:
+                _QUEUE.put_nowait(symbol)
+            except queue.Full:
+                break
+            _QUEUED_SYMBOLS.add(symbol)
         _THREAD = threading.Thread(
             target=_worker, name="TradingPartnerRollingIndicatorWorker", daemon=True,
         )
