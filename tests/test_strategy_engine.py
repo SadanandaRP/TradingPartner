@@ -269,3 +269,37 @@ def test_observed_spread_above_one_percent_is_scored_smoothly():
     low = candle_conviction_spread_score("LONG", candle, "0.5")
     high = candle_conviction_spread_score("LONG", candle, "1.5")
     assert high < low
+
+
+def test_strategy_signal_preserves_tick_size_for_executable_entry_contract(monkeypatch):
+    import services.strategy_engine as engine
+
+    session = bars(10)
+    impulse = session[-5:-2]
+    pullback = session[-2:-1]
+    monkeypatch.setattr(engine, "disjoint_impulse_pullback_windows",
+        lambda rows: [(3, 1, impulse, pullback)])
+    monkeypatch.setattr(engine, "ema", lambda values, period: [Decimal("100")] * len(values))
+    monkeypatch.setattr(engine, "atr", lambda candles, period=14: [Decimal("1")] * len(candles))
+    monkeypatch.setattr(engine, "vwap", lambda candles: [Decimal("100")] * len(candles))
+    monkeypatch.setattr(engine, "relative_volume", lambda candles, lookback=20: [Decimal("2")] * len(candles))
+    monkeypatch.setattr(engine, "adx", lambda candles, period=14: [Decimal("25")] * len(candles))
+    monkeypatch.setattr(engine, "trigger_diagnostic", lambda *args: {"passed": True, "failed_checks": []})
+    monkeypatch.setattr(engine, "score_signal", lambda parts: Decimal("90"))
+    monkeypatch.setattr(engine, "stop_and_runway_diagnostic", lambda *args: (
+        {"stop": Decimal("99"), "one_r": Decimal("1"), "runway": Decimal("3"),
+         "r_available": Decimal("3"), "target": Decimal("102")}, None))
+
+    result = engine.evaluate_setup("TEST", bars(60), bars(60), tick_size="0.05",
+        obstacles=["110"], adr_abs="10", day_range="3",
+        session_candles=session, time_of_day_rvol="2")
+
+    assert result["status"] == "SIGNAL"
+    assert result["tick_size"] == "0.05"
+    # The exact signal payload must be accepted by the executable order contract.
+    from services.execution_contract import build_executable_order_terms
+    terms = build_executable_order_terms(result, {
+        "quote_valid": True, "quote_fresh": True, "source": "FYERS",
+        "bid": "102", "ask": "102.05",
+    })
+    assert terms["tick_size"] == "0.05"
