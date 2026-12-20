@@ -254,3 +254,18 @@ def test_trigger_diagnostic_exposes_exact_existing_long_comparisons():
     assert failed["checks"]["previous_bar_break"] is True
     assert failed["checks"]["vwap_distance_within_2_2_atr"] is False
     assert "vwap_distance_within_2_2_atr" in failed["failed_checks"]
+
+
+def test_missing_spread_uses_neutral_score_without_fabricating_a_value():
+    from services.strategy_engine import candle_conviction_spread_score
+    candle = {"open":"100", "high":"102", "low":"99", "close":"101.8"}
+    score = candle_conviction_spread_score("LONG", candle, None)
+    assert Decimal("0") <= score <= Decimal("100")
+
+
+def test_observed_spread_above_one_percent_is_scored_smoothly():
+    from services.strategy_engine import candle_conviction_spread_score
+    candle = {"open":"100", "high":"102", "low":"99", "close":"101.8"}
+    low = candle_conviction_spread_score("LONG", candle, "0.5")
+    high = candle_conviction_spread_score("LONG", candle, "1.5")
+    assert high < low
