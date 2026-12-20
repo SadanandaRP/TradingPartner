@@ -1,7 +1,8 @@
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id);
-const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,historical:null,dataFeedQuality:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set()};
+const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,historical:null,dataFeedQuality:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set(),snapshotMeta:{}};
+const panelRequestSeq={datafeed:0,journal:0};
 const pages={
  overview:['Portfolio overview',''],
  markets:['Market watch',''],
@@ -25,6 +26,21 @@ const time=v=>{if(!v)return'—';const d=new Date(typeof v==='number'?v*1000:v);
 const first=(o,keys,fallback=null)=>{for(const k of keys){if(o&&o[k]!==undefined&&o[k]!==null)return o[k]}return fallback};
 const set=(id,v)=>{const el=$(id);if(el)el.textContent=v};
 const cls=v=>Number(v)>0?'positive':Number(v)<0?'negative':'neutral';
+function snapshotClock(value){const d=new Date(value);return Number.isNaN(d.getTime())?'—':d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});}
+function markSnapshot(key,elementId,sourceAt=null,detail=''){
+ const receivedAt=Date.now();state.snapshotMeta[key]={receivedAt,sourceAt:sourceAt?Date.parse(sourceAt):null,detail};
+ const node=$(elementId);if(node){node.textContent='RECEIVED '+snapshotClock(receivedAt)+(sourceAt?' · SOURCE '+snapshotClock(sourceAt):'')+(detail?' · '+detail:'');node.dataset.state='live';node.title='Browser receipt time is shown separately from the source record time.';}
+}
+function refreshSnapshotAges(){
+ const limits={scanner:90000,datafeed:15000,journal:15000,positions:15000,analytics:90000,system:90000,markets:15000};
+ for(const [key,limit] of Object.entries(limits)){
+  const meta=state.snapshotMeta[key];if(!meta)continue;
+  const node=$('snapshot-'+key+'-freshness');if(!node)continue;
+  const age=Math.max(0,Math.floor((Date.now()-meta.receivedAt)/1000));
+  const stale=age*1000>limit;node.dataset.state=stale?'stale':'live';
+  node.textContent=(stale?'STALE · ':'LIVE · ')+age+'s since received'+(meta.detail?' · '+meta.detail:'');
+ }
+}
 const sign=v=>Number(v)>0?'+':'';
 const toast=(message)=>{const el=$('toast');el.textContent=message;el.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.remove('show'),3200)};
  function tradeStartedAlert(symbol,quantity){const el=$('toast');el.innerHTML='<span class="trade-sparkle" aria-hidden="true">✦　✧　✦</span><span class="toast-kicker">✨  A NEW TRADE IS LIVE</span><span class="toast-symbol">'+esc(symbol)+'</span><span class="toast-details">'+esc(quantity)+' units · Paper position opened</span><span class="trade-surprise-foot">THE MARKET IS IN MOTION</span>';el.classList.add('show','trade-started');clearTimeout(toast.timer);toast.timer=setTimeout(()=>{el.classList.remove('show','trade-started');el.textContent=''},6500);}
@@ -315,6 +331,7 @@ async function refreshCandleCharts(){
  }catch(e){const status=$('overview-chart-status');if(status)status.textContent='FEED UNAVAILABLE';document.querySelectorAll('.trade-chart-status').forEach(x=>{x.textContent='FEED UNAVAILABLE';x.className='trade-chart-status stale'})}
 }
 function renderMonitor(m,gold){
+ markSnapshot('positions','snapshot-positions-freshness',null,'open / closed paper positions');
  state.monitor=m||{};const positions=Array.isArray(m?.positions)?m.positions:[];
  const currentIds=new Set(positions.map(p=>String(p.position_id||'')).filter(Boolean));
  if(state.monitorSeen){const started=positions.filter(p=>p.position_id&&!state.openPositionIds.has(String(p.position_id)));if(started.length){const p=started[0];const extra=started.length>1?' + '+(started.length-1)+' more':'';tradeStartedAlert(p.symbol,compact(p.quantity)+(started.length>1?' positions opened':' position opened'));}}
@@ -362,6 +379,7 @@ function renderPremarket(p){
 
 }
 function renderAnalytics(a){
+ markSnapshot('analytics','snapshot-analytics-freshness',null,'analytics');
  state.analytics=a||{};const o=a?.outcomes||{},wins=Number(o.wins)||0,losses=Number(o.losses)||0,be=Number(o.breakeven)||0,total=wins+losses+be;
  set('analytics-trades',first(a,['trade_count'],0));set('analytics-pnl',money(a.realized_net_pnl));{const el=$('analytics-pnl');if(el)el.className='metric-value '+cls(a.realized_net_pnl);}
  set('analytics-pf',a.profit_factor===null?'—':a.profit_factor==='INF'?'∞':compact(a.profit_factor));set('analytics-expectancy',a.expectancy_per_trade===null||a.expectancy_per_trade===undefined?'—':money(a.expectancy_per_trade));
@@ -385,6 +403,7 @@ function renderExcursionAnalytics(v){
  }).join('')||'<tr><td colspan="7" class="empty-cell">No excursion samples yet.</td></tr>';
 }
 function renderSystem(h,f,s){
+ markSnapshot('system','snapshot-system-freshness',null,'health / FYERS / scanner worker');
  state.health=h||{};state.fyers=f||{};state.scanner=s||{};
  const workers=h?.workers||{},workerScanner=workers.research_scanner||{},guardian=workers.paper_guardian||{};
  set('system-app',first(h,['status'],'UNKNOWN'));set('system-fyers',f?.connected?'CONNECTED':first(f,['connection_state'],'NOT CONNECTED'));set('system-scanner',first(workerScanner,['status'],'UNKNOWN'));set('system-guardian',first(guardian,['status'],'UNKNOWN'));
@@ -481,6 +500,7 @@ if(missedAuditButton)missedAuditButton.addEventListener('click',async()=>{
  finally{missedAuditButton.disabled=false;missedAuditButton.classList.remove('spinning');}
 });
 function renderScanner(s){
+ markSnapshot('scanner','snapshot-scanner-freshness',s?.last_scan_at||s?.last_scan_diagnostic_received_at||null,s?.last_scan_cycle_id?'CYCLE '+s.last_scan_cycle_id:'scanner status');
  const serverScanAt=Date.parse(s?.last_scan_at||'')||0;
  const manualResult=state.scanResult;
  const manualAt=Number(state.scanResultAt||0);
@@ -950,6 +970,7 @@ function renderRegimeDiagnostics(r){
  blockers.innerHTML='<span>BLOCK REASONS</span><b>'+esc(reasons.length?reasons.map(x=>String(x).replaceAll('_',' ')).join(' · '):(r.entries_allowed?'Directional regime conditions passed':'No detailed reason supplied by engine'))+'</b>';
 }
 function renderAudit(g,d){
+ markSnapshot('journal','snapshot-journal-freshness',null,'event journal');
  const j=d?.journal||{};set('journal-status',first(j,['status','integrity_status','valid'],'—'));set('journal-events',first(j,['event_count','events','total_events'],goldEventCount(g)));set('config-hash',first(g,['config_hash'],d?.config_hash||'—'));set('journal-coverage',g?.event_history_truncated?'Recent 40+':'Available history');
  const events=g?.recent_events||[];
  $('audit-table').innerHTML=events.slice().reverse().map(e=>'<tr><td>'+esc(time(e.created_at))+'</td><td>'+esc(e.event_type)+'</td><td>'+esc(e.symbol||'—')+'</td><td>'+esc(e.position_id||e.seq||'—')+'</td><td>'+esc(e.reason||'—')+'</td></tr>').join('')||'<tr><td colspan="5" class="empty-cell">No journal events returned.</td></tr>';
@@ -1022,6 +1043,7 @@ function renderScanResult(r){
 }
 
 function applySocketPayload(payload){
+ markSnapshot('markets','snapshot-markets-freshness',null,'FYERS quote stream');
  const incoming=Array.isArray(payload?.items)?payload.items:[];
  if(payload?.connected&&incoming.length){
   const bySymbol=new Map(state.quotes.map(q=>[q.fyers_symbol||q.symbol,q]));
@@ -1137,6 +1159,7 @@ function formatAge(value){
  const n=num(value);return n===null?'—':(n<60?n.toFixed(1)+'s':(n/60).toFixed(1)+'m');
 }
 function renderDataFeedQuality(payload){
+ markSnapshot('datafeed','snapshot-datafeed-freshness',payload?.generated_at||payload?.observed_at||payload?.snapshot_at||null,'feed / candle diagnostics');
  state.dataFeedQuality=payload||{};
  const p=payload||{};
  const progress=p.candle_construction_progress||{};
@@ -1201,15 +1224,24 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  const prepRows=prep.per_symbol&&typeof prep.per_symbol==='object'?Object.entries(prep.per_symbol):[];
  const stageText=(passed,available=true)=>!available?'NOT CHECKED':passed?'PASSED':'FAILED';
  const prepBody=prepRows.map(([symbol,row])=>{
+   const fiveIntegrityAvailable=!!row.five_minute_validation;
   const fiveIntegrity=row.five_minute_validation?.valid===true;
+  const fiveFreshAvailable=row.five_minute_fresh!==undefined;
   const fiveFresh=row.five_minute_fresh===true;
+  const fifteenAvailable=!!row.feed_sync||row.status==='FIFTEEN_MINUTE_STALE';
   const fifteenSync=row.feed_sync?.synchronized===true&&row.fifteen_minute_fresh===true;
+  const volumeAvailable=row.current_session_cumulative_volume_valid!==undefined;
   const volume=row.current_session_cumulative_volume_valid===true;
   const baseline=row.historical_volume_baseline_status==='VALID';
-  const reason=(prep.symbols_with_stage_failures||{})[symbol]||'ALL PREPARATION STAGES PASSED';
-  const finalPass=fiveIntegrity&&fiveFresh&&fifteenSync&&volume&&baseline;
-  const cell=(value)=>'<span class="prep-stage '+(value==='PASSED'?'pass':value==='FAILED'?'fail':'neutral')+'">'+value+'</span>';
-  return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+cell(stageText(fiveIntegrity))+'</td><td>'+cell(stageText(fiveFresh))+'</td><td>'+cell(stageText(fifteenSync))+'</td><td>'+cell(stageText(volume))+'</td><td>'+cell(stageText(baseline,!!row.historical_volume_baseline&&row.historical_volume_baseline.status!=='NOT_CHECKED'))+'</td><td><b class="prep-result '+(finalPass?'ready':'warn')+'">'+(finalPass?'READY':'NOT READY')+'</b><small>'+escHtml(reason)+'</small></td></tr>';
+  const baselineAvailable=!!row.historical_volume_baseline&&row.historical_volume_baseline.status!=='NOT_CHECKED';
+  const reason=(prep.symbols_with_stage_failures||{})[symbol]||row.reason||'ALL PREPARATION STAGES PASSED';
+  const finalPass=row.status==='READY'&&fiveIntegrity&&fiveFresh&&fifteenSync&&volume&&baseline;
+  const cell=(value,available)=>'<span class="prep-stage '+(value==='PASSED'?'pass':value==='FAILED'?'fail':'neutral')+'">'+value+'</span>';
+  const baselineInfo=row.historical_volume_baseline?'<small>'+Number(row.historical_volume_baseline.valid_sessions||0)+' / '+Number(row.historical_volume_baseline.required_sessions||20)+' valid sessions</small>':'';
+  const volumeInfo=row.current_session_cumulative_volume!==undefined?'<small>'+escHtml(compact(row.current_session_cumulative_volume))+' · quote age '+escHtml(formatAge(row.current_session_cumulative_volume_quote_age_seconds))+'</small>':'';
+  const fiveAge=row.latest_5m_age_seconds!==undefined?'<small>Age '+escHtml(formatAge(row.latest_5m_age_seconds))+'</small>':'';
+  const fifteenAge=row.latest_15m_age_seconds!==undefined?'<small>Age '+escHtml(formatAge(row.latest_15m_age_seconds))+'</small>':'';
+  return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+cell(stageText(fiveIntegrity,fiveIntegrityAvailable))+'</td><td>'+cell(stageText(fiveFresh,fiveFreshAvailable))+fiveAge+'</td><td>'+cell(stageText(fifteenSync,fifteenAvailable))+fifteenAge+'</td><td>'+cell(stageText(volume,volumeAvailable))+volumeInfo+'</td><td>'+cell(stageText(baseline,baselineAvailable))+baselineInfo+'</td><td><b class="prep-result '+(finalPass?'ready':'warn')+'">'+(finalPass?'READY':'NOT READY')+'</b><small>'+escHtml(reason)+'</small></td></tr>';
  }).join('');
  set('datafeed-preparation-summary',
   prep.status==='MARKET_CLOSED'?'MARKET CLOSED · PREPARATION PAUSED':
@@ -1588,9 +1620,11 @@ async function startFreshDataFeedCheck(){
  }
 }
 async function refreshDataFeedQuality(){
+ const requestSeq=++panelRequestSeq.datafeed;
  let payload;
  try{payload=await api('/api/data-feed/quality',{},10000);}
- catch(error){set('datafeed-reason','Feed quality request failed: '+error.message);return;}
+ catch(error){if(requestSeq===panelRequestSeq.datafeed)set('datafeed-reason','Feed quality request failed: '+error.message);return;}
+ if(requestSeq!==panelRequestSeq.datafeed)return;
  try{renderDataFeedQuality(payload);}
  catch(error){set('datafeed-reason','Candle diagnostics display error: '+error.message);}
 }
@@ -1711,6 +1745,7 @@ let refreshQueued=false,refreshGeneration=0;
 async function refreshAll(){
  if(state.busy){refreshQueued=true;return;}
  state.busy=true;refreshQueued=false;const generation=++refreshGeneration;++positionRefreshGeneration;
+ const feedSeq=++panelRequestSeq.datafeed,journalSeq=++panelRequestSeq.journal;
  try{
   const tasks=await Promise.allSettled([
    api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
@@ -1720,14 +1755,14 @@ async function refreshAll(){
   const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
   if(generation!==refreshGeneration)return;
   const successCount=tasks.filter(t=>t.status==='fulfilled').length;
-  if(val(1))state.gold=asObject(val(1));
+  if(val(1)&&journalSeq===panelRequestSeq.journal)state.gold=asObject(val(1));
   if(val(0))safeRender('portfolio',()=>renderDashboard(asObject(val(0))));else showError('Dashboard');
   if(val(2))safeRender('positions',()=>renderMonitor(asObject(val(2)),state.gold));
   if(val(3))safeRender('analytics',()=>renderAnalytics(asObject(val(3))));
   if(val(5))state.fyers=asObject(val(5));
-  if(val(7))state.dataFeedQuality=asObject(val(7));
+  if(val(7)&&feedSeq===panelRequestSeq.datafeed){state.dataFeedQuality=asObject(val(7));if(state.page==='datafeed')safeRender('data feed quality',()=>renderDataFeedQuality(asObject(val(7))));}
   if(val(4)||val(5)||val(6))safeRender('system health',()=>renderSystem(asObject(val(4)),asObject(val(5)),asObject(val(6))));
-  if(state.gold||val(0))safeRender('audit journal',()=>renderAudit(state.gold,asObject(val(0))));
+  if((state.gold||val(0))&&journalSeq===panelRequestSeq.journal)safeRender('audit journal',()=>renderAudit(state.gold,asObject(val(0))));
   if(val(6))safeRender('scanner',()=>renderScanner(asObject(val(6))));
   if(val(8))safeRender('excursion analytics',()=>renderExcursionAnalytics(asObject(val(8))));
   safeRender('overview status',renderOverviewCommandCenter);
@@ -1746,9 +1781,10 @@ async function refreshAll(){
 let journalRefreshBusy=false;
 async function refreshJournalEvents(){
  if(journalRefreshBusy||state.busy||document.hidden||!['overview','audit'].includes(state.page))return;
- journalRefreshBusy=true;
+ journalRefreshBusy=true;const requestSeq=++panelRequestSeq.journal;
  try{
   const payload=await api('/api/dashboard/gold',{cache:'no-store'},10000);
+  if(requestSeq!==panelRequestSeq.journal)return;
   state.gold=asObject(payload);
   if(state.page==='audit')safeRender('audit journal',()=>renderAudit(state.gold,state.dashboard||{}));
   if(state.page==='overview')safeRender('overview recent activity',renderOverviewCommandCenter);
@@ -1781,6 +1817,7 @@ async function initial(){
   return;
  }
  setInterval(()=>{if(!document.hidden)refreshAll()},60000);
+ setInterval(refreshSnapshotAges,1000);
  setInterval(()=>{if(!document.hidden&&['overview','audit'].includes(state.page))refreshJournalEvents()},5000);
  
  setInterval(()=>{if(!document.hidden&&state.page==='datafeed')refreshDataFeedQuality()},5000);
