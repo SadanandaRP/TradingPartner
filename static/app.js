@@ -350,6 +350,17 @@ function renderMonitor(m,gold){
  const unreal=positions.reduce((s,p)=>s+(num(p.unrealized_net_pnl)||0),0);
  const costs=positions.reduce((s,p)=>s+(num(p.estimated_exit_costs)||0),0);
  renderOverviewPositionChart();set('position-count',positions.length+' OPEN');set('position-open-count',positions.length);set('position-unrealized',money(unreal));{const el=$('position-unrealized');if(el)el.className='metric-value '+cls(unreal);}set('position-costs',money(costs));set('position-feed',m?.chart_feed?.connected?'CONNECTED':'WAITING');
+ const guardianActions=Array.isArray(m?.management_actions)?m.management_actions:[];
+ const guardianStatus=first(m,['management_actions_worker_status'],'STOPPED');
+ const guardianCycle=m?.management_actions_cycle_at?time(m.management_actions_cycle_at):'No completed cycle';
+ set('guardian-actions-status',String(guardianStatus)+' · '+guardianCycle+' · '+Number(m?.management_actions_cycles_completed||0)+' cycles');
+ const guardianTable=$('guardian-actions-table');
+ if(guardianTable)guardianTable.innerHTML=guardianActions.map(a=>{
+  const reason=a.reason||a.detail||a.result?.reason||a.result?.status||'—';
+  const stop=a.stop_loss??a.result?.stop_loss??'—';
+  const peak=a.peak_r??a.result?.peak_r??'—';
+  return '<tr><td><b>'+esc(a.symbol||'—')+'</b></td><td>'+esc(a.position_id||'—')+'</td><td><span class="depth-pill '+(a.action==='CLOSED'?'good':a.action==='POSITION_MANAGEMENT_ERROR'?'bad':'warn')+'">'+esc(String(a.action||'UNKNOWN').replaceAll('_',' '))+'</span></td><td>'+esc(reason)+'</td><td>'+esc(stop==='—'?'—':money(stop))+'</td><td>'+esc(peak)+'</td></tr>';
+ }).join('')||'<tr><td colspan="6" class="empty-cell">No management action in the latest completed guardian cycle.</td></tr>';
  $('position-cards').innerHTML=positions.map(p=>{
   const pnl=num(p.unrealized_net_pnl),chart=p.chart_status||'WAITING',pid=esc(p.position_id);
   return '<article class="position-card"><div class="position-card-head"><div><b>'+esc(p.symbol)+'</b><div class="table-sub">'+pid+'</div></div><span class="side-pill '+(p.side==='SHORT'?'short':'')+'">'+esc(p.side)+'</span></div><div class="position-numbers"><div><span>QUANTITY</span><b>'+esc(p.quantity)+'</b></div><div><span>ENTRY PRICE</span><b>'+esc(money(p.entry_price))+'</b></div><div><span>MARK PRICE</span><b>'+esc(money(p.current_price))+'</b></div></div><div class="position-numbers"><div><span>STOP LOSS</span><b>'+esc(money(p.stop_loss))+'</b></div><div><span>TARGET</span><b>'+esc(money(p.target_price))+'</b></div><div><span>NET P&amp;L</span><b class="'+cls(pnl)+'">'+esc(money(pnl))+'</b></div></div><section class="trade-chart-wrap" data-chart-id="'+pid+'"><div class="trade-chart-head"><div><b>PRICE ACTION</b><small>1 MIN · FYERS WEBSOCKET · '+esc(Array.isArray(p.chart_candles)?p.chart_candles.length:0)+' BARS</small></div><span class="trade-chart-status '+String(chart).toLowerCase()+'">'+esc(chart)+'</span></div><div class="trade-chart-plot">'+candleChartSvg(p.chart_candles,p)+'</div><div class="trade-chart-legend"><span><i class="entry"></i>Entry</span><span><i class="stop"></i>Stop loss</span><span><i class="target"></i>Target</span><span class="chart-note">Actual FYERS socket updates only</span></div></section><div class="position-card-foot"><small>'+esc(p.chart_source||'FYERS_WEBSOCKET')+' · '+esc(p.chart_interval||'1m')+'</small><button class="small-danger" data-close-position="'+pid+'">Close paper position</button></div></article>';
