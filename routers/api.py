@@ -1582,7 +1582,8 @@ def gold_dashboard_snapshot():
     open_rows=[p for p in position_rows if p.get("status")=="OPEN"]
     closed_rows=[p for p in position_rows if p.get("status")=="CLOSED"]
     from services.risk import daily_paper_stats,active_position_stop_risk
-    from services.paper_risk_config import DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT
+    from services.paper_risk_config import (DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT,
+        MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, RISK_PER_TRADE_PCT, CASH_UTILIZATION_CAP)
     risk_positions=positions()
     active_risk,risk_issues=active_position_stop_risk(risk_positions)
     daily=daily_paper_stats()
@@ -1624,11 +1625,15 @@ def gold_dashboard_snapshot():
         "losing_trades_today":daily.get("losing_trades"),
         "risk_data_status":"INSUFFICIENT_DATA" if risk_data_issues or not daily.get("journal_available") else "ESTIMATED_FROM_PAPER_LEDGER",
         "risk_data_issues":list(dict.fromkeys(risk_data_issues)),
+        "policy":{"risk_per_trade_pct":str(RISK_PER_TRADE_PCT),"daily_loss_limit_pct":str(DAILY_LOSS_LIMIT_PCT),
+            "max_daily_losses":MAX_DAILY_LOSSES,"max_open_positions":MAX_OPEN_POSITIONS,
+            "global_active_stop_risk_pct":str(GLOBAL_ACTIVE_STOP_RISK_PCT),
+            "cash_utilization_cap_pct":str(CASH_UTILIZATION_CAP*Decimal("100"))},
         "note":"Risk budgets use the configured paper limits and local paper ledger; they are not broker margin or live account risk."
     }
     return {"mode":"LOCAL_DEV_ONLY / PAPER","live_orders_enabled":False,
         "kill_switch":"ON" if state_rows.get("kill_switch")=="ON" else "NOT_REPORTED",
-        "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":2},
+        "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":MAX_OPEN_POSITIONS},
         "risk":risk_snapshot,
         "closed_positions":list(reversed([p for p in closed_rows if not is_test_or_demo_trade(p)])),"recent_events":list(reversed(events)),
         "event_count_returned":len(events),"event_count_total":event_count_total,"event_history_truncated":event_count_total>len(events),
