@@ -1563,8 +1563,9 @@ def gold_dashboard_snapshot():
             "SELECT position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,closed_at,net_pnl,exit_price FROM positions ORDER BY opened_at DESC LIMIT 250"
         )]
         event_rows=[dict(r) for r in db.execute(
-            "SELECT seq,event_type,payload,created_at FROM journal ORDER BY seq DESC LIMIT 40"
+            "SELECT seq,event_type,payload,created_at FROM journal ORDER BY seq DESC LIMIT 250"
         )]
+        event_count_total=int(db.execute("SELECT COUNT(*) FROM journal").fetchone()[0])
         state_rows={r["key"]:r["value"] for r in db.execute(
             "SELECT key,value FROM app_state WHERE key IN ('kill_switch')"
         )}
@@ -1574,7 +1575,10 @@ def gold_dashboard_snapshot():
         except (TypeError,ValueError): payload={"payload_unavailable":True}
         events.append({"seq":row.get("seq"),"event_type":row.get("event_type"),
             "created_at":row.get("created_at"),"symbol":payload.get("symbol"),
-            "position_id":payload.get("position_id"),"reason":payload.get("reason") or payload.get("message")})
+            "position_id":payload.get("position_id"),"scan_cycle_id":payload.get("scan_cycle_id") or payload.get("cycle_id"),
+            "stage":payload.get("stage") or payload.get("failed_stage") or payload.get("completed_stage"),
+            "status":payload.get("status"),"reason":payload.get("reason") or payload.get("message"),
+            "payload":payload})
     open_rows=[p for p in position_rows if p.get("status")=="OPEN"]
     closed_rows=[p for p in position_rows if p.get("status")=="CLOSED"]
     from services.risk import daily_paper_stats,active_position_stop_risk
@@ -1627,7 +1631,7 @@ def gold_dashboard_snapshot():
         "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":2},
         "risk":risk_snapshot,
         "closed_positions":list(reversed([p for p in closed_rows if not is_test_or_demo_trade(p)])),"recent_events":list(reversed(events)),
-        "event_count_returned":len(events),"event_history_truncated":len(events)>=40,
+        "event_count_returned":len(events),"event_count_total":event_count_total,"event_history_truncated":event_count_total>len(events),
         "source":"LOCAL_SQLITE_LEDGER_AND_HASH_CHAIN_JOURNAL"}
 
 @router.get('/health')
