@@ -486,7 +486,7 @@ function renderMissedAudit(v){
  set('missed-audit-bars',bars);
  set('missed-audit-failures',failures.length);
  set('missed-audit-progress-state',status);
- set('missed-audit-progress-label',status==='RUNNING'||status==='QUEUED'?'Replaying '+done+' of '+total+' instruments':status==='COMPLETE'?'Replay completed':status==='PARTIAL'?'Replay completed with data gaps':status==='ERROR'?'Audit failed — inspect failure details':'Run the audit to begin replay');
+ set('missed-audit-progress-label',status==='QUEUED'?'Waiting for replay worker':status==='RUNNING'?(phase==='HISTORY FETCH'?'Fetching daily and intraday history · '+historyDone+' / '+total+' symbols':phase==='POINT IN TIME REPLAY'?'Replaying validated history · '+replayDone+' / '+(v?.replay_symbols_total||total)+' symbols':phase):status==='COMPLETE'?'Replay completed':status==='PARTIAL'?'Replay completed with data gaps':status==='ERROR'?'Audit failed — inspect failure details':'Run the audit to begin replay');
  set('missed-audit-progress-detail',failures.length+' data failures · '+setups.length+' potential patterns');
  const fill=$('missed-audit-progress-fill');if(fill){fill.style.width=progressPct+'%';fill.classList.toggle('is-active',status==='RUNNING'||status==='QUEUED');fill.classList.toggle('is-complete',status==='COMPLETE'||status==='PARTIAL');fill.classList.toggle('is-error',status==='ERROR');}
  set('missed-audit-result-badge',setups.length+' POTENTIAL PATTERNS');
