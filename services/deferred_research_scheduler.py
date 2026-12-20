@@ -98,7 +98,7 @@ def request(job):
     allowed, reason = _research_window()
     if not allowed:
         blocked = "MARKET_HOURS_BLOCKED" if reason == "NSE_MARKET_HOURS" else "RESEARCH_WINDOW_UNAVAILABLE"
-        message = ("Research Validation is disabled during NSE market hours (09:15–15:30 IST)."
+        message = ("Research Validation is disabled during the NSE session and the 5-minute post-close safety buffer (09:15–15:35 IST)."
                    if reason == "NSE_MARKET_HOURS" else
                    "Research cannot start because the verified NSE calendar is unavailable.")
         return {"status": blocked, "job": job, "reason": reason, "message": message,
@@ -212,11 +212,17 @@ def _run_scheduler():
                             _write_queue(remaining)
                         _RUNNING = False
             else:
-                if reason not in {"WAITING_FOR_NSE_MARKET_CLOSE", "NOT_AN_NSE_TRADING_DAY"}:
-                    pass
+                if reason not in {"WAITING_FOR_POSTMARKET_OR_NONTRADING_DAY", "NON_TRADING_DAY"}:
+                    import logging
+                    logging.getLogger("tradingpartner.research").warning(
+                        "Deferred research scheduler window closed: %s", reason
+                    )
         except Exception:
             # Fail closed: keep queued work persisted and retry on the next poll.
-            pass
+            import logging
+            logging.getLogger("tradingpartner.research").exception(
+                "Deferred research scheduler iteration failed"
+            )
         _STOP.wait(20)
 
 
@@ -250,9 +256,28 @@ def start_scheduler():
 
 
 def stop_scheduler():
+    """Close the research window and join every owned research worker at shutdown."""
     _STOP.set()
+    _WINDOW_CLOSED.set()
     with _LOCK:
-        thread = _THREAD
-    if thread and thread.is_alive():
-        thread.join(timeout=2.0)
-    return {"worker_alive": bool(thread and thread.is_alive())}
+        scheduler_thread = _THREAD
+    if scheduler_thread and scheduler_thread.is_alive():
+        scheduler_thread.join(timeout=2.0)
+
+    workers = []
+    try:
+        from services.historical_validation_worker import worker_thread as historical_thread
+        workers.append(("historical_validation", historical_thread()))
+    except Exception:
+        pass
+    try:
+        from services.missed_trade_audit import worker_thread as audit_thread
+        workers.append(("missed_trade_audit", audit_thread()))
+    except Exception:
+        pass
+    for _, worker in workers:
+        if worker and worker.is_alive():
+            worker.join(timeout=3.0)
+    alive = [name for name, worker in workers if worker and worker.is_alive()]
+    return {"worker_alive": bool((scheduler_thread and scheduler_thread.is_alive()) or alive),
+            "research_workers_alive": alive}
