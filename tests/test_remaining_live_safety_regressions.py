@@ -214,15 +214,16 @@ def test_websocket_quote_depth_composite_satisfies_final_fyers_snapshot_contract
     assert final_check["entry_eligible"] is True
 
 
-def test_quote_quality_separates_monitoring_from_entry_spread_gate():
+def test_quote_quality_treats_observed_spread_as_cost_not_hard_entry_gate():
     now = datetime(2026, 12, 7, 10, 0, tzinfo=IST).timestamp()
     result = market_data.validate_quote(
         bid=100, ask=100.20, ltp=100.10, volume=1000,
         timestamp=now, received_at=now, now=now,
     )
     assert result["quote_valid"] is True
-    assert result["entry_eligible"] is False
-    assert "SPREAD_ABOVE_ENTRY_LIMIT" in result["entry_rejection_reasons"]
+    assert result["entry_eligible"] is True
+    assert result["spread_pct"] > 0
+    assert "SPREAD_ABOVE_ENTRY_LIMIT" not in result["entry_rejection_reasons"]
 
 
 def test_quote_quality_rejects_future_trade_and_snapshot_timestamps():
