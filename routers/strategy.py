@@ -1286,12 +1286,16 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "sector_classified":(daily_precheck.get(diagnostic_symbol) or {}).get("sector_classified"),
                 "reason":None if diagnostic_symbol in daily_item_symbols else reason},
             "intraday_history":{
-                "status":"PASSED" if observation else ("FAILED" if diagnostic_symbol in daily_item_symbols else "NOT_REACHED"),
+                **_scanner_stage_diagnostic(
+                    reached=diagnostic_symbol in daily_item_symbols,
+                    passed=bool(observation and observation.get("price_valid") is True and observation.get("spread_valid") is True),
+                    reason=reason or ("INTRADAY_OBSERVATION_OR_PRICE_VALIDATION_FAILED" if diagnostic_symbol in daily_item_symbols else None),
+                ),
                 **observation,
                 "price_status":"VALID" if observation.get("price_valid") is True else ("INVALID" if "price_valid" in observation else "NOT_REACHED"),
                 "spread_status":"OBSERVED" if observation.get("spread_basis")=="OBSERVED" else ("UNAVAILABLE" if observation else "NOT_REACHED"),
                 "opening_gap_status":"DIAGNOSTIC_ONLY" if "opening_gap_pct" in observation else "NOT_REACHED",
-                "reason":None if ctx else reason},
+                "opening_gap_is_rejection_gate":False},
             "candidate_eligibility":_scanner_stage_diagnostic(
                 reached=diagnostic_symbol in daily_item_symbols,
                 passed=selected,
@@ -1320,9 +1324,19 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "composite_score":ranked_by_symbol.get(diagnostic_symbol,{}).get("composite_score")},
             "independent_validation":_scanner_stage_diagnostic(
                 reached=is_ranked,
-                passed=bool(ranked_validation_by_symbol.get(diagnostic_symbol) and not ranked_validation_by_symbol[diagnostic_symbol].get("error") and len(ctx.get("m15", [])) >= 30 and ranked_validation_by_symbol[diagnostic_symbol].get("today") and ranked_validation_by_symbol[diagnostic_symbol].get("today_validation", {}).get("valid") and ranked_validation_by_symbol[diagnostic_symbol].get("indicator_validation", {}).get("valid")) if ctx else False,
+                passed=bool(ranked_validation_by_symbol.get(diagnostic_symbol)
+                    and not ranked_validation_by_symbol[diagnostic_symbol].get("error")
+                    and len(ctx.get("m15", [])) >= 30
+                    and ranked_validation_by_symbol[diagnostic_symbol].get("today")
+                    and ranked_validation_by_symbol[diagnostic_symbol].get("today_validation", {}).get("valid")
+                    and ranked_validation_by_symbol[diagnostic_symbol].get("indicator_validation", {}).get("valid")) if ctx else False,
                 reason=next((str(item.get("details")) for item in failures_by_symbol.get(diagnostic_symbol,[])
-                             if item.get("stage") in {"INDEPENDENT_VALIDATION","CURRENT_SESSION_CANDLES","INDICATORS"}), reason),
+                             if item.get("stage") in {"INDEPENDENT_VALIDATION","CURRENT_SESSION_CANDLES","INDICATORS"}),
+                            (ranked_validation_by_symbol.get(diagnostic_symbol) or {}).get("error") or reason),
+                required_15m_candles=30,
+                observed_15m_candles=len(ctx.get("m15", [])) if ctx else None,
+                current_session_validation=(ranked_validation_by_symbol.get(diagnostic_symbol) or {}).get("today_validation"),
+                indicator_validation=(ranked_validation_by_symbol.get(diagnostic_symbol) or {}).get("indicator_validation"),
             ),
             "strategy_evaluation":_scanner_stage_diagnostic(
                 reached=diagnostic_symbol in decisions_by_symbol,
