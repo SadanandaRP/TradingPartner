@@ -101,6 +101,8 @@ def test_daily_risk_ignores_test_and_demo_positions(monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *args): return False
         def execute(self, query, *args):
+            if "status='CLOSED'" in query and "AND symbol NOT LIKE" in query:
+                return _Rows([])
             if "status='CLOSED'" in query: return _Rows(closed)
             if "status='OPEN'" in query: return _Rows(opened)
             return _Rows([{"n": 0}])
