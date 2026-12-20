@@ -245,6 +245,18 @@ def run_research(period, progress=None, cancelled=None):
         "two_r_before_initial_stop": _json_safe(two_r_summary),
         
         "sensitivity": _json_safe(parameter_sensitivity(intraday, daily, master["tick_sizes"], index_daily)),
+        "execution_diagnostics": _json_safe({
+            "open_at_end": backtest.get("open_at_end"),
+            "unresolved_overnight": backtest.get("unresolved_overnight"),
+            "signal_diagnostics": backtest.get("signal_diagnostics"),
+            "cost_assumptions": backtest.get("cost_assumptions"),
+            "warning": backtest.get("warning"),
+            "equity_curve": backtest.get("equity_curve"),
+        }),
+        "out_of_sample_validation": {
+            "status": "NOT_RUN",
+            "reason": "This initial release reports the chronological replay and parameter sensitivity but does not yet run a separate walk-forward holdout. No production parameter recommendation is authorized.",
+        },
         "recommendations": recommendations,
         "methodology": {
             "signal_engine": "Shared evaluate_setup point-in-time replay; this is not a full replay of the latest live scanner preparation/ranking pipeline.",
