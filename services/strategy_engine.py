@@ -494,7 +494,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         "time_of_day_rvol": str(time_of_day_rvol) if time_of_day_rvol is not None else None,
     }
     session_rows=list(session_candles) if session_candles is not None else list(candles_5m)
-    if None in (e20_value,a14_value,vw_value,rv_value,adx_value):
+    # EMA20 and per-bar RVOL are diagnostic/readiness outputs, not directional
+    # entry filters in the approved strategy. ATR, VWAP and 15m ADX are required.
+    if None in (a14_value,vw_value,adx_value):
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="INDICATOR_VALIDATION", reason="INDICATOR_WARMUP",
@@ -655,7 +657,10 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             attempt["trigger_valid"]=True
             diagnostics["valid_triggers"] += 1
             adx_score=adx_momentum_score(adx_value)
-            dual_rs_score=dec(relative_strength)
+            # Relative strength is directional: reward outperformance for longs
+            # and underperformance versus NIFTY for shorts on the same 0..100 scale.
+            base_rs_score=dec(relative_strength)
+            dual_rs_score=base_rs_score if side=="LONG" else D(100)-base_rs_score
             rvol_score=min(D(100),tod_rvol/D("1.3")*100)
             pull_score=max(D(0),100-abs(retrace-D(".425"))*400)
             candle_score=candle_conviction_spread_score(side,c,spread_pct)
