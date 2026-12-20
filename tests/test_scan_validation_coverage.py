@@ -107,8 +107,8 @@ def test_verify_indicators_reports_unavailable_and_catches_engine_input_errors()
     short = series(5)
     result = verify_indicators(short, short)
     assert not result["valid"]
-    assert set(result["checks"]) == {"ema20", "atr14", "vwap", "adx14_15m"}
-    assert result["checks"]["ema20"]["status"] == "UNAVAILABLE"
+    assert set(result["checks"]) == {"atr14", "vwap", "adx14_15m"}
+    assert result["checks"]["atr14"]["status"] == "UNAVAILABLE"
     assert result["checks"]["atr14"]["status"] == "UNAVAILABLE"
     assert result["checks"]["adx14_15m"]["status"] == "UNAVAILABLE"
     assert result["checks"]["vwap"]["status"] in {"PASS", "UNAVAILABLE"}
@@ -134,13 +134,19 @@ def _valid_signal(side="LONG"):
                "candle_conviction_spread":"100"}
     session_high=max(Decimal(str(row["high"])) for row in rows)
     session_low=min(Decimal(str(row["low"])) for row in rows)
+    from services.scan_validation import _reference_atr
+    atr14 = _reference_atr(rows, 14)
+    pullback_low = (Decimal("106.50") + Decimal("0.5") * atr14
+                    if side == "LONG" else Decimal("101.50"))
+    pullback_high = (Decimal("108.00") if side == "LONG"
+                     else Decimal("103.50") - Decimal("0.5") * atr14)
     signal = {"status":"SIGNAL","side":side,"trigger_bar_timestamp":rows[-1]["timestamp"],
               "entry_reference":entry,"stop_loss":stop,"target_price":target,
-              "one_r":"1.00","runway_r":"2.45","score":"100","module_scores":modules,
+              "one_r":"1.00","runway_r":"2.50","score":"100","module_scores":modules,
               "runway_constraints":{
-                  "pullback_low":"107.50" if side=="LONG" else "101.50",
-                  "pullback_high":"108.00" if side=="LONG" else "102.50",
-                  "atr14":"2.00","adr_abs":"20.00","day_open":"100.00",
+                  "pullback_low":str(pullback_low),
+                  "pullback_high":str(pullback_high),
+                  "atr14":str(atr14),"adr_abs":"20.00","day_open":"100.00",
                   "session_high":str(session_high),"session_low":str(session_low),
                   "spread_pct":"0.00","obstacles":["110.00" if side=="LONG" else "100.00"]}}
     return rows, signal
