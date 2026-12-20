@@ -141,6 +141,11 @@ def _run():
             if active:
                 mapping = _build_position_quote_map(active)
                 actions = manage_strategy_positions(mapping)
+                symbol_by_position = {str(p["position_id"]): p.get("symbol") for p in active}
+                actions = [
+                    {**action, "symbol": symbol_by_position.get(str(action.get("position_id")))}
+                    for action in actions
+                ]
                 time_issues = [x for x in actions if x.get("action") == "TIME_BASED_EXIT_UNAVAILABLE"]
                 if time_issues and time.monotonic() - _last_clock_warning >= 60:
                     _last_clock_warning = time.monotonic()
@@ -151,7 +156,7 @@ def _run():
             _update(last_cycle_at=time.time(), cycles_completed=completed,
                     last_error=None, last_actions=actions if active else [], status="RUNNING")
         except (MarketDataUnavailable, ValueError) as exc:
-            _update(last_error=type(exc).__name__, last_cycle_at=time.time())
+            _update(last_error=type(exc).__name__, last_cycle_at=time.time(), last_actions=[])
             if time.monotonic() - _last_data_warning >= 60:
                 _last_data_warning = time.monotonic()
                 _logger.warning("Guardian cycle skipped: market data unavailable or invalid (%s)", type(exc).__name__)
