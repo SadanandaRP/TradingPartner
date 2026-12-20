@@ -42,6 +42,10 @@ def _write_queue(items):
 
 def _research_window(now=None):
     now = (now or datetime.now(IST)).astimezone(IST)
+    # Weekends are unambiguously non-trading days and do not depend on a
+    # holiday-file lookup. Weekday holidays still require the verified calendar.
+    if now.weekday() >= 5:
+        return True, "NON_TRADING_DAY"
     calendar = load_nse_holidays()
     if not calendar.get("available"):
         return False, calendar.get("reason") or "NSE_HOLIDAY_CALENDAR_UNAVAILABLE"
