@@ -1318,6 +1318,7 @@ td{color:#b8c4ce}
 .scanner-stage-pill{display:inline-flex;align-items:center;justify-content:center;min-width:54px;padding:3px 6px;border:1px solid;border-radius:4px;font:8px 'DM Mono',monospace;letter-spacing:.04em}
 .scanner-stage-pill.pass{color:#8ed8b2;border-color:rgba(80,190,135,.28);background:rgba(50,150,100,.09)}
 .scanner-stage-pill.fail{color:#f0a0a0;border-color:rgba(220,100,100,.3);background:rgba(180,65,65,.09)}
+.scanner-stage-reason{display:block;max-width:190px;margin-top:5px;color:#d99b9b;font:8px/1.4 'DM Mono',monospace;white-space:normal;overflow-wrap:anywhere}
 
 
 /* Per-symbol feed preparation stages */
