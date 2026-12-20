@@ -55,6 +55,10 @@ def test_point_in_time_replay_only_returns_timestamped_research_signals():
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
     assert result["diagnostics"]["bars_evaluated"] > 0
+    funnel = result["diagnostics"]["candidate_funnel"]
+    assert funnel["bars_seen"] > 0
+    assert funnel["setup_evaluations"] > 0
+    assert sum(funnel["setup_status_counts"].values()) == funnel["setup_evaluations"]
     assert all(row["timestamp"] <= _intraday()[-1]["timestamp"] for row in result["signals"])
 
 
@@ -353,3 +357,20 @@ def test_historical_replay_accepts_full_configured_universe_and_rejects_overflow
     else:
         raise AssertionError("historical replay must reject symbols outside configured universe")
 
+
+
+def test_historical_regime_proxy_uses_only_daily_rows_completed_before_signal_session():
+    from datetime import date
+    from services.historical_validation import _classify_daily_regime, _daily_before
+
+    history = _daily()
+    session_date = date(2026, 11, 10)
+    asof = _daily_before(history, session_date)
+    baseline = _classify_daily_regime(asof)
+    future_rows = [{
+        "timestamp": int(datetime(2026, 12, 20, 9, 15, tzinfo=IST).timestamp()),
+        "open": "500", "high": "600", "low": "490", "close": "590",
+        "volume": "1000000",
+    }]
+    with_future_data = _daily_before(history + future_rows, session_date)
+    assert _classify_daily_regime(with_future_data) == baseline
