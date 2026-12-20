@@ -682,6 +682,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 "dual_relative_strength":str(dual_rs_score),"time_of_day_rvol":str(rvol_score),
                 "golden_retracement":str(pull_score),"candle_conviction_spread":str(candle_score)}
             results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),
+                # Execution contract needs the same tick size used by strategy level construction.
+                "tick_size":str(dec(tick_size)),
                 "time_of_day_rvol":str(tod_rvol),"trigger_bar_volume":str(dec(c.get("volume",0))),
                 "trigger_bar_timestamp":c.get("timestamp"),"module_scores":module_scores,
                 "setup_window":{"impulse_bars":impulse_len,"pullback_bars":pull_len},
