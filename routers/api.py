@@ -29,6 +29,26 @@ _DATA_FEED_CHECK_TIMEOUT_SECONDS=60.0
 _DATA_PREPARATION_CACHE_LOCK=threading.Lock()
 _DATA_PREPARATION_CACHE={"checked_at":0.0,"feed_generation":None,"payload":None}
 
+
+def _cached_preparation_for_generation(feed_generation, now_monotonic):
+ """Return only a recent preparation snapshot from the current socket generation."""
+ with _DATA_PREPARATION_CACHE_LOCK:
+  cached = _DATA_PREPARATION_CACHE.get("payload")
+  cached_generation = _DATA_PREPARATION_CACHE.get("feed_generation")
+  age = now_monotonic - float(_DATA_PREPARATION_CACHE.get("checked_at") or 0.0)
+  if cached is not None and cached_generation == feed_generation and 0.0 <= age <= 5.0:
+   return cached
+ return None
+
+
+def _estimate_position_exit_costs(entry, mark, quantity, side):
+ """Use the ledger's published NSE intraday charge model for monitor estimates."""
+ from services.trading_costs import calculate_equity_intraday_charges
+ return Decimal(calculate_equity_intraday_charges(
+  entry_price=entry, exit_price=mark, quantity=quantity, side=side
+ )["total_charges"])
+
+
 class Trade(BaseModel):
  symbol:str=Field(min_length=1,max_length=40);side:str;quantity:int=Field(ge=1,le=1000);stop_loss:str;target_price:str;strategy_managed:bool=False
 class Experiment(BaseModel):
@@ -926,13 +946,9 @@ def data_feed_quality():
 
  prepared_rows = {}
  if payload.get("market_session", {}).get("is_closed") is not True:
-  with _DATA_PREPARATION_CACHE_LOCK:
-   cached_preparation = _DATA_PREPARATION_CACHE.get("payload")
-   cached_generation = _DATA_PREPARATION_CACHE.get("feed_generation")
-   cache_age = time.monotonic() - float(_DATA_PREPARATION_CACHE.get("checked_at") or 0.0)
   current_generation = state.get("feed_generation")
-  if (cached_preparation is not None and cached_generation == current_generation
-      and cache_age <= 5.0):
+  cached_preparation = _cached_preparation_for_generation(current_generation, time.monotonic())
+  if cached_preparation is not None:
    preparation = cached_preparation
   else:
    with ThreadPoolExecutor(max_workers=min(4, len(required)) or 1,
@@ -1062,10 +1078,7 @@ def paper_trade_monitor():
   side=p['side']; qty=int(p['quantity']); entry=Decimal(str(p['entry_price']))
   mark=Decimal(str(q['bid'] if side=='LONG' else q['ask']))
   gross=(mark-entry)*qty if side=='LONG' else (entry-mark)*qty
-  from services.trading_costs import calculate_equity_intraday_charges
-  costs=Decimal(calculate_equity_intraday_charges(
-   entry_price=entry,exit_price=mark,quantity=qty,side=side
-  )["total_charges"])
+  costs=_estimate_position_exit_costs(entry,mark,qty,side)
   risk=abs(entry-Decimal(str(p.get('initial_stop_loss') or p['stop_loss'])))
   move=(mark-entry) if side=='LONG' else (entry-mark)
   progress=float(move/risk*Decimal('100')) if risk else 0.0
