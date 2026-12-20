@@ -867,13 +867,11 @@ def _apply_scanner_startup_readiness(payload):
  elif (
   payload.get("status") not in {"HEALTHY", "VALID"}
   or payload.get("live_feed_status") not in {"HEALTHY", "VALID"}
-  or payload.get("scanner_feed_status") != "VALID"
  ):
   status = "WAITING_FOR_DATA_QUALITY"
   reason = (
-   payload.get("scanner_feed_reason")
-   or payload.get("reason")
-   or "Waiting for the global Data Feed Quality checks to become VALID."
+   payload.get("reason")
+   or "Waiting for the four global Data Feed Quality transport checks to become VALID."
   )
  else:
   status = "READY"
@@ -970,10 +968,9 @@ def data_feed_quality():
    "global_gate":False,"entry_authorized":False,"live_orders_enabled":False,
   }
 
- # Data Feed Quality is valid only after the new preparation stages have
- # actually run and at least one symbol has passed 5m integrity/freshness,
- # canonical 15m synchronization/freshness and current-session volume provenance.
- # Other symbols remain visible as isolated failures and do not become global blockers.
+ # Keep the four global transport checks separate from per-symbol scanner
+ # preparation. A candidate/history/volume failure must never downgrade the
+ # WebSocket's global Data Feed Quality or prevent clean symbols being scanned.
  if payload.get("market_session", {}).get("is_closed") is not True:
   transport_valid = (
    payload.get("live_feed_status") in {"HEALTHY","VALID"}
@@ -981,21 +978,24 @@ def data_feed_quality():
    and payload.get("recovery_required") is not True
    and payload.get("reconnect_gap_detected") is not True
   )
-  if transport_valid and preparation.get("status") == "VALID":
+  if transport_valid:
    payload["status"] = "VALID"
-   payload["scanner_feed_status"] = "VALID"
-   payload["reason"] = "Global transport checks and per-symbol data preparation passed."
-   payload["scanner_feed_reason"] = (
-    f"{preparation['symbols_prepared']}/{preparation['symbols_expected']} symbols passed "
-    "5m integrity/freshness, canonical 15m synchronization/freshness, current-session "
-    "volume provenance and 20-session historical volume baseline. Other symbols are isolated."
+   payload["reason"] = (
+    "Global Data Feed Quality is VALID: WebSocket connected, recovery clear, "
+    "quote stream fresh and message queue healthy. Candidate readiness is evaluated separately."
    )
-  elif transport_valid:
-   payload["status"] = "DEGRADED"
-   payload["scanner_feed_status"] = "DEGRADED"
-   payload["reason"] = "Transport checks pass, but no symbol has completed all required data-preparation stages."
-   payload["scanner_feed_reason"] = payload["reason"]
+  # This is a diagnostic summary only. It is deliberately not a global startup gate.
+  payload["scanner_feed_status"] = preparation.get("status", "DEGRADED")
+  payload["scanner_feed_reason"] = (
+   f"{preparation.get('symbols_prepared', 0)}/{preparation.get('symbols_expected', 0)} "
+   "equities passed per-symbol 5m integrity/freshness, 15m synchronization/freshness, "
+   "current-session volume provenance and historical volume baseline. "
+   "Failures remain isolated to their symbols."
+  )
 
+ payload["scanner_preparation_status"] = preparation.get("status", "UNAVAILABLE")
+ payload["scanner_preparation_symbols_ready"] = list(preparation.get("symbols_ready") or [])
+ payload["scanner_preparation_symbols_failed"] = dict(preparation.get("symbols_with_stage_failures") or {})
  payload["data_preparation"] = preparation
  payload = _apply_scanner_startup_readiness(
   _apply_fresh_data_feed_check(payload, state)
