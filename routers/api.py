@@ -1632,7 +1632,7 @@ def gold_dashboard_snapshot():
         "note":"Risk budgets use the configured paper limits and local paper ledger; they are not broker margin or live account risk."
     }
     return {"mode":"LOCAL_DEV_ONLY / PAPER","live_orders_enabled":False,
-        "kill_switch":"ON" if state_rows.get("kill_switch")=="ON" else "NOT_REPORTED",
+        "kill_switch":"ON" if state_rows.get("kill_switch")=="ON" else "OFF",
         "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":MAX_OPEN_POSITIONS},
         "risk":risk_snapshot,
         "closed_positions":list(reversed([p for p in closed_rows if not is_test_or_demo_trade(p)])),"recent_events":list(reversed(events)),
