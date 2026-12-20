@@ -72,7 +72,7 @@ def _session_volume_prefixes(rows):
 
 def time_of_day_relative_volume_diagnostic(
     candles, *, lookback=20, current_cumulative_volume=None, current_timestamp=None,
-    expected_sessions=None, allow_partial_current_session=False,
+    expected_sessions=None,
 ):
     """Return strict same-time RVOL using a verified live cumulative-volume anchor.
 
@@ -121,7 +121,7 @@ def time_of_day_relative_volume_diagnostic(
         for stamp, volume in normalized:
             grouped.setdefault(epoch_ist_date(stamp), []).append((stamp, volume))
 
-        def inspect_prefix(day, rows, *, require_full_session=True):
+        def inspect_prefix(day, rows):
             if not rows:
                 return None, {"reason": "SESSION_MISSING", "observed_bars": 0}
             try:
@@ -166,17 +166,12 @@ def time_of_day_relative_volume_diagnostic(
                 first_local = epoch_datetime(day_stamps[0]).astimezone(IST)
                 if first_local.time().replace(tzinfo=None) != time(9, 15):
                     return None, {"reason": "MISSING_0915_OPENING_BAR", "first_timestamp": day_stamps[0]}
-                if require_full_session and not 72 <= len(parsed) <= 75:
+                if not 72 <= len(parsed) <= 75:
                     return None, {
                         "reason": "REFERENCE_SESSION_REGULAR_BAR_COUNT_OUTSIDE_72_TO_75",
                         "observed_bars": len(parsed), "minimum_bars": 72,
                         "maximum_bars": 75,
                         "excluded_extended_session_timestamps": excluded_extended,
-                    }
-                if not require_full_session and len(parsed) != expected:
-                    return None, {
-                        "reason": "CURRENT_SESSION_PREFIX_LENGTH_MISMATCH",
-                        "observed_bars": len(parsed), "expected_bars": expected,
                     }
                 # Only regular-session candles feed the immutable prefix cache.
                 prefix_stamps, cumulative_prefix = _session_volume_prefixes(tuple(parsed))
@@ -213,16 +208,8 @@ def time_of_day_relative_volume_diagnostic(
 
         current_day = current_local.date()
         if current_cumulative_volume is None:
-            # Historical replay passes only candles known at this decision point.
-            # Validate that available prefix from 09:15 through current_stamp;
-            # never demand the remainder of a session that has not happened yet.
-            current_rows = [
-                (stamp, volume) for stamp, volume in grouped.get(current_day, ())
-                if stamp <= current_stamp
-            ]
             current_volume, current_detail = inspect_prefix(
-                current_day, current_rows,
-                require_full_session=not allow_partial_current_session,
+                current_day, grouped.get(current_day, ())
             )
             diagnostics["current_session"] = current_detail
             if current_volume is None:
@@ -286,16 +273,9 @@ def time_of_day_relative_volume_diagnostic(
         return {"value": None, "diagnostics": diagnostics}
 
 
-def time_of_day_relative_volume(candles, *, lookback=20, allow_partial_current_session=False):
-    """Backward-compatible RVOL value wrapper.
-
-    Partial current-session prefixes are opt-in for point-in-time historical
-    replay only. Production callers retain complete-session validation.
-    """
-    return time_of_day_relative_volume_diagnostic(
-        candles, lookback=lookback,
-        allow_partial_current_session=allow_partial_current_session,
-    )["value"]
+def time_of_day_relative_volume(candles, *, lookback=20):
+    """Backward-compatible strict RVOL value wrapper."""
+    return time_of_day_relative_volume_diagnostic(candles, lookback=lookback)["value"]
 
 def breadth_percentage(advancers,decliners,observations=None):
     """Use every observed constituent, including unchanged symbols, in breadth."""
