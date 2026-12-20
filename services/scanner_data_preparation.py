@@ -17,6 +17,7 @@ from services.fyers_data_socket import strategy_candle_bundle
 _MAX_5M_AGE_SECONDS = 360.0
 _CACHE_LOCK = threading.RLock()
 _PREPARED: dict[tuple[Any, ...], dict[str, Any]] = {}
+_CURRENT_FEED_GENERATION: str | None = None
 
 
 def _completed(candles, minutes: int, now):
@@ -41,8 +42,15 @@ def _freshness(candles, minutes: int, now, max_age_seconds: float):
         return False, None
 
 
-def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_seconds=_MAX_5M_AGE_SECONDS, expected_sessions=None):
+def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_seconds=_MAX_5M_AGE_SECONDS, expected_sessions=None, feed_generation=None):
     """Return one reusable immutable-by-copy 5m/15m preparation result per feed generation."""
+    global _CURRENT_FEED_GENERATION
+    if feed_generation is not None:
+        generation_key = str(feed_generation)
+        with _CACHE_LOCK:
+            if _CURRENT_FEED_GENERATION != generation_key:
+                _PREPARED.clear()
+                _CURRENT_FEED_GENERATION = generation_key
     rows = list(m5 or [])
     latest = str(rows[-1].get("timestamp")) if rows else "NO_5M_CANDLE"
     fingerprint = tuple(
@@ -53,7 +61,8 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
     # preparation; include the complete input OHLCV sequence in the cache key.
     with _CACHE_LOCK:
         candidates = [(key, value) for key, value in _PREPARED.items()
-                      if key[0] == symbol and key[1] == latest and key[3] == fingerprint]
+                      if key[0] == symbol and key[1] == latest and key[3] == fingerprint
+                      and (_CURRENT_FEED_GENERATION is None or key[2] == _CURRENT_FEED_GENERATION)]
         if candidates:
             key, cached = candidates[-1]
             if cached.get("checked_at_epoch") is not None:
