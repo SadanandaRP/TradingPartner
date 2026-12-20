@@ -1637,7 +1637,8 @@ def gold_dashboard_snapshot():
         "risk":risk_snapshot,
         "closed_positions":list(reversed([p for p in closed_rows if not is_test_or_demo_trade(p)])),"recent_events":list(reversed(events)),
         "event_count_returned":len(events),"event_count_total":event_count_total,"event_history_truncated":event_count_total>len(events),
-        "source":"LOCAL_SQLITE_LEDGER_AND_HASH_CHAIN_JOURNAL"}
+        "source":"LOCAL_SQLITE_LEDGER_AND_HASH_CHAIN_JOURNAL",
+        "generated_at":datetime.now(timezone.utc).isoformat()}
 
 @router.get('/health')
 def health():return system_health()
