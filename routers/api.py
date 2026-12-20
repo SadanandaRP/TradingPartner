@@ -444,25 +444,16 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
                    ("Global feed checks pass. Per-symbol candle and trade gaps remain candidate-level diagnostics."
                     if scanner_audit.get("status") == "VALID"
                     else "Global feed checks are not valid: " + (", ".join(scanner_issues) or "transport/recovery validation failed") + "."))
- # Global quality stays degraded until the initial sequential 1m -> 5m ->
- # 15m construction pass has processed every configured symbol.
- # Transport health remains separately visible to distinguish the two states.
+ # Initial universe-wide candle-construction progress is diagnostic only.
+ # Per-symbol prepared-data readiness is evaluated by the shared preparation
+ # service in data_feed_quality(); one missing symbol never blocks clean peers.
  candle_construction_ready = candle_build_progress.get("initial_15m_construction_complete") is True
  fifteen_minute_symbols_missing = list(candle_build_progress.get("initial_15m_symbols_missing") or [])
  candle_construction_reason = (
-  "Every required instrument has a complete socket-derived 15m candle."
+  "Initial sequential 15m construction pass completed."
   if candle_construction_ready else
-  ("Waiting for usable socket-derived 15m candles: " + ", ".join(fifteen_minute_symbols_missing[:8])
-   + (f" and {len(fifteen_minute_symbols_missing) - 8} more" if len(fifteen_minute_symbols_missing) > 8 else "")
-   if fifteen_minute_symbols_missing else
-   "Waiting for the initial universe-wide 15m candle construction pass to complete.")
+  "Initial sequential 15m construction is still in progress; per-symbol readiness is evaluated independently."
  )
- if not market_closed and scanner_audit.get("status") == "VALID" and not candle_construction_ready:
-  scanner_status = "DEGRADED"
-  scanner_reason = candle_construction_reason
- if not market_closed and status == "HEALTHY" and not candle_construction_ready:
-  status = "DEGRADED"
-  reason = "FYERS transport is healthy, but Data Feed Quality is waiting for usable 15m candles. " + candle_construction_reason
  rows = []
  for symbol, item in sorted(symbols.items()):
   frames = item.get("candles") or {}
@@ -891,16 +882,84 @@ def data_feed_quality():
  """Inspect feed health and any active fresh-observation run without REST usage."""
  from services.fyers_data_socket import snapshot as socket_snapshot
  from services.fyers_rest_telemetry import snapshot as rest_usage_snapshot
- state = socket_snapshot()
- payload = _apply_scanner_startup_readiness(_apply_fresh_data_feed_check(_build_data_feed_quality(state), state))
- payload["fyers_rest_usage"] = rest_usage_snapshot()
- from services.rolling_indicators import snapshot as rolling_indicator_snapshot
  from services.scanner_history_preload import snapshot as rolling_history_preload_snapshot
+ from services.rolling_indicators import snapshot as rolling_indicator_snapshot
+ from services.market_data import WATCHLIST
+ from services.scanner_data_preparation import prepare_intraday_feed, snapshot_status
+ from services.fyers_history import fetch_strategy_history
+ from datetime import datetime, timezone
+ from concurrent.futures import ThreadPoolExecutor
+ import time
+
+ state = socket_snapshot()
+ payload = _build_data_feed_quality(state)
+ now = datetime.now(timezone.utc)
+ required = list(WATCHLIST.values()) + ["NSE:NIFTY50-INDEX"]
+
+ def _prepare_one(symbol):
+  started = time.monotonic()
+  try:
+   rows = fetch_strategy_history(
+    symbol, "5", 23, now=now,
+    socket_only_current_session=True, require_cached=True,
+   )
+   prepared = prepare_intraday_feed(symbol, rows, datetime.now(timezone.utc))
+   return symbol, prepared, round(time.monotonic()-started, 4)
+  except Exception as exc:
+   return symbol, {"status":"ERROR","reason":"INTRADAY_HISTORY_UNAVAILABLE:"+type(exc).__name__}, round(time.monotonic()-started,4)
+
+ prepared_rows = {}
+ if payload.get("market_session", {}).get("is_closed") is not True:
+  with ThreadPoolExecutor(max_workers=min(4, len(required)) or 1,
+                          thread_name_prefix="tp-feed-preparation") as pool:
+   results = list(pool.map(_prepare_one, required))
+  for symbol, prepared, elapsed in results:
+   prepared_rows[symbol] = {**prepared, "preparation_seconds": elapsed}
+  preparation = snapshot_status(prepared_rows)
+ else:
+  preparation = {
+   "status":"MARKET_CLOSED","symbols_expected":len(required),
+   "symbols_prepared":0,"symbols_volume_provenance_valid":0,
+   "symbols_ready":[],"symbols_with_stage_failures":{},
+   "per_symbol":{},"policy":"PER_SYMBOL_FAILURE_ISOLATION",
+   "global_gate":False,"entry_authorized":False,"live_orders_enabled":False,
+  }
+
+ # Data Feed Quality is valid only after the new preparation stages have
+ # actually run and at least one symbol has passed 5m integrity/freshness,
+ # canonical 15m synchronization/freshness and current-session volume provenance.
+ # Other symbols remain visible as isolated failures and do not become global blockers.
+ if payload.get("market_session", {}).get("is_closed") is not True:
+  transport_valid = (
+   payload.get("live_feed_status") in {"HEALTHY","VALID"}
+   and payload.get("transport_connected") is True
+   and payload.get("recovery_required") is not True
+   and payload.get("reconnect_gap_detected") is not True
+  )
+  if transport_valid and preparation.get("status") == "VALID":
+   payload["status"] = "VALID"
+   payload["scanner_feed_status"] = "VALID"
+   payload["reason"] = "Global transport checks and per-symbol data preparation passed."
+   payload["scanner_feed_reason"] = (
+    f"{preparation['symbols_prepared']}/{preparation['symbols_expected']} symbols passed "
+    "5m integrity/freshness, canonical 15m synchronization/freshness and current-session "
+    "volume provenance. Other symbols are isolated."
+   )
+  elif transport_valid:
+   payload["status"] = "DEGRADED"
+   payload["scanner_feed_status"] = "DEGRADED"
+   payload["reason"] = "Transport checks pass, but no symbol has completed all required data-preparation stages."
+   payload["scanner_feed_reason"] = payload["reason"]
+
+ payload["data_preparation"] = preparation
+ payload = _apply_scanner_startup_readiness(
+  _apply_fresh_data_feed_check(payload, state)
+ )
+ payload["fyers_rest_usage"] = rest_usage_snapshot()
  payload["rolling_indicators"] = rolling_indicator_snapshot()
  payload["rolling_history_preload"] = rolling_history_preload_snapshot()
  payload["rolling_indicator_universe"] = list(WATCHLIST.values()) + ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"]
  return payload
-
 
 @router.get('/dashboard')
 def dashboard():
