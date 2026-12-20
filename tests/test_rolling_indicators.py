@@ -246,3 +246,95 @@ def test_history_preload_queues_seed_calculation_without_live_candle(monkeypatch
         rolling._LATEST_PAYLOADS.pop(symbol, None)
         rolling._HISTORY_SEEDS.pop(symbol, None)
         rolling._ROLLING_STATES.pop(symbol, None)
+
+
+
+def test_rolling_sync_diagnostics_compare_builder_and_processed_timestamps():
+    symbol = "NSE:SYNC-DIAG-EQ"
+    original = rolling._PUBLISH_DIAGNOSTICS.get(symbol)
+    try:
+        rolling._PUBLISH_DIAGNOSTICS[symbol] = {
+            "feed_generation": 12,
+            "builder_latest_5m_timestamp": 1_800_000_000,
+            "builder_latest_15m_timestamp": 1_800_000_900,
+            "duplicate_update_count": 2,
+            "corrected_update_count": 1,
+            "last_published_at": 1.0,
+        }
+        processed = {
+            "latest_5m_timestamp": 1_800_000_000,
+            "latest_15m_timestamp": 1_800_000_900,
+            "feed_generation": 12,
+        }
+        result = rolling._symbol_sync_diagnostics(symbol, processed)
+        assert result["rolling_sync_status"] == "SYNCED"
+        assert result["duplicate_update_count"] == 2
+        assert result["corrected_update_count"] == 1
+
+        processed["latest_5m_timestamp"] -= 300
+        result = rolling._symbol_sync_diagnostics(symbol, processed)
+        assert result["rolling_sync_status"] == "LAGGING"
+
+        processed["feed_generation"] = 11
+        result = rolling._symbol_sync_diagnostics(symbol, processed)
+        assert result["rolling_sync_status"] == "FEED_GENERATION_MISMATCH"
+    finally:
+        if original is None:
+            rolling._PUBLISH_DIAGNOSTICS.pop(symbol, None)
+        else:
+            rolling._PUBLISH_DIAGNOSTICS[symbol] = original
+
+
+def test_publish_diagnostics_count_duplicate_and_corrected_candle_updates():
+    symbol = "NSE:REPEATED-DIAG-EQ"
+    original_latest = rolling._LATEST_PAYLOADS.get(symbol)
+    original_pending = rolling._PENDING_PAYLOADS.get(symbol)
+    original_diag = rolling._PUBLISH_DIAGNOSTICS.get(symbol)
+    rolling._LATEST_PAYLOADS.pop(symbol, None)
+    rolling._PENDING_PAYLOADS.pop(symbol, None)
+    rolling._PUBLISH_DIAGNOSTICS.pop(symbol, None)
+    stamp = 1_800_000_000
+    first = {
+        "symbol": symbol, "five": ({"timestamp": stamp, "close": "100", "complete": True},),
+        "fifteen": (), "generation": 1, "feed_generation": 4, "published_at": 1.0,
+    }
+    second = {
+        **first,
+        "five": ({"timestamp": stamp, "close": "101", "complete": True},),
+        "generation": 2, "published_at": 2.0,
+    }
+    try:
+        rolling._record_published_updates(first)
+        rolling._LATEST_PAYLOADS[symbol] = rolling._merge_payloads(None, first)
+        rolling._record_published_updates(second)
+        diagnostic = rolling._PUBLISH_DIAGNOSTICS[symbol]
+        assert diagnostic["builder_latest_5m_timestamp"] == stamp
+        assert diagnostic["duplicate_update_count"] == 1
+        assert diagnostic["corrected_update_count"] == 1
+    finally:
+        for store, original in (
+            (rolling._LATEST_PAYLOADS, original_latest),
+            (rolling._PENDING_PAYLOADS, original_pending),
+            (rolling._PUBLISH_DIAGNOSTICS, original_diag),
+        ):
+            if original is None:
+                store.pop(symbol, None)
+            else:
+                store[symbol] = original
+
+
+def test_session_gap_diagnostics_report_missing_completed_intervals_only():
+    from datetime import datetime, timedelta
+    from core.time_utils import IST
+
+    start = datetime.now(IST).replace(hour=10, minute=0, second=0, microsecond=0)
+    first = int(start.timestamp())
+    rows = [
+        {"timestamp": first, "complete": True},
+        {"timestamp": int((start + timedelta(minutes=10)).timestamp()), "complete": True},
+        {"timestamp": int((start + timedelta(minutes=15)).timestamp()), "complete": True},
+    ]
+    result = rolling._session_gap_diagnostics(rows, 300)
+    assert result["observed_session_candles"] == 3
+    assert result["missing_intervals"] == 1
+    assert result["gap_samples"][0]["missing_intervals"] == 1
