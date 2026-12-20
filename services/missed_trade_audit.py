@@ -323,6 +323,19 @@ def _load_scanner_records(session_date):
     return records
 
 
+def _research_window_closed():
+    from services.deferred_research_scheduler import should_stop_research
+    return should_stop_research()
+
+
+def _pause_for_market_open():
+    with _LOCK:
+        _JOB.update({"status": "QUEUED_FOR_SAFE_WINDOW", "stage": "PAUSED_AT_MARKET_OPEN",
+                     "heartbeat_at": datetime.now(IST).isoformat(),
+                     "detail": "Research paused at NSE market open; it will resume in the next safe window.",
+                     "entry_authorized": False, "live_orders_enabled": False})
+
+
 def _run_job(job_id, symbols):
     started = datetime.now(IST).isoformat()
     with _LOCK:
@@ -353,6 +366,9 @@ def _run_job(job_id, symbols):
     # independent CPU replay stage is parallelized after validated inputs
     # have been collected.
     for index, symbol in enumerate(symbols):
+        if _research_window_closed():
+            _pause_for_market_open()
+            return
         try:
             if symbol not in master.get("tick_sizes", {}):
                 raise ValueError("INSTRUMENT_TICK_SIZE_MISSING")
@@ -376,7 +392,21 @@ def _run_job(job_id, symbols):
         # Preserve the existing FYERS request pacing; parallel workers never
         # issue broker requests.
         if index < len(symbols) - 1:
-            sleep(5.1)
+            from services.deferred_research_scheduler import should_stop_research
+            if should_stop_research():
+                _pause_for_market_open()
+                return
+            # Preserve the established pacing while remaining responsive to the
+            # scheduler's market-open stop signal.
+            for _ in range(51):
+                if should_stop_research():
+                    _pause_for_market_open()
+                    return
+                sleep(0.1)
+
+    if _research_window_closed():
+        _pause_for_market_open()
+        return
 
     if replay_tasks:
         completed_symbols = set()
