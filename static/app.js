@@ -585,6 +585,14 @@ function renderScannerDeepDiagnostics(s){
   return 4;
  };
  const rows=Object.values(diagnostics).filter(x=>x&&typeof x==="object").sort((a,b)=>auditPriority(a)-auditPriority(b)||String(a.symbol||"").localeCompare(String(b.symbol||"")));
+ const stageNames=[
+  ["daily_history","Daily history"],["daily_prefilter","Daily prefilter"],
+  ["intraday_history","Intraday / price"],["preliminary_watchlist","Preliminary watchlist"],
+  ["volume_verification","Watchlist volume"],["rvol","Relative volume"],
+  ["final_ranking","Final ranking"],["final_outcome","Strategy setup"]
+ ];
+ const outcome=d=>d?.outcome||{};
+ const setupOf=d=>outcome(d).setup_diagnostics||d?.stages?.strategy_setup?.setup_diagnostics||d?.stages?.final_outcome?.setup_diagnostics||{};
  const matrixStages=[
   ["daily_history","Daily history"],["daily_prefilter","Daily prefilter"],
   ["intraday_history","Intraday data"],["preliminary_watchlist","Preliminary selection"],
@@ -647,14 +655,6 @@ function renderScannerDeepDiagnostics(s){
  ).join("")||'<tr><td colspan="'+(matrixStages.length+2)+'" class="empty-cell">No per-symbol stage diagnostics returned for this scan.</td></tr>';
  const matrixCount=$("scanner-stage-matrix-count");
  if(matrixCount)matrixCount.textContent=matrixRows.length+" SYMBOLS · SORTED BY STAGES PASSED";
- const stageNames=[
-  ["daily_history","Daily history"],["daily_prefilter","Daily prefilter"],
-  ["intraday_history","Intraday / price"],["preliminary_watchlist","Preliminary watchlist"],
-  ["volume_verification","Watchlist volume"],["rvol","Relative volume"],
-  ["final_ranking","Final ranking"],["final_outcome","Strategy setup"]
- ];
- const outcome=d=>d?.outcome||{};
- const setupOf=d=>outcome(d).setup_diagnostics||d?.stages?.strategy_setup?.setup_diagnostics||d?.stages?.final_outcome?.setup_diagnostics||{};
  const human=v=>String(v??"Not recorded").replaceAll("_"," ").replace(/\s+/g," ").trim();
  const scalar=v=>{
   if(v===undefined||v===null||v==="")return "Not recorded";
