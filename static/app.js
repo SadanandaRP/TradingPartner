@@ -459,8 +459,8 @@ function renderScanValidation(v){
   ['Daily data failures',counts.daily_failed??0],
   ['Intraday data failures',counts.intraday_failed??0],
   ['Stale intraday feeds',counts.intraday_stale??0],
-  ['Ranked candidates / replayed',String(counts.ranked_candidates??0)+' / '+String(counts.decision_replay_checked??0)],
-  ['Replay failures / not checked',String(counts.decision_replay_failed??0)+' / '+String(counts.decision_replay_not_checked??0)],
+  ['Ranked candidates / independently validated',String(counts.ranked_candidates??0)+' / '+String(counts.decision_integrity_checked??0)],
+  ['Decision validations not completed',String(counts.decision_integrity_not_checked??0)],
   ['Signal arithmetic checks / failures',String(counts.decision_checked??0)+' / '+String(counts.decision_failed??0)],
   ['Failure samples',v.failure_count??0]
  ];
@@ -858,8 +858,8 @@ function renderScannerDeepDiagnostics(s){
   const parts=[];
   if(outcomeValidation)parts.push(facts([
    ["Independent validation",outcomeValidation.status],["Validation method",outcomeValidation.method],
-   ["Indicator checks",outcomeValidation.indicators],["Decision checks",outcomeValidation.decision],
-   ["Deterministic replay",outcomeValidation.decision_replay],["Validation summary",outcomeValidation.reason]
+   ["Indicator checks",outcomeValidation.indicators],["Independent decision checks",outcomeValidation.decision],
+   ["Validation summary",outcomeValidation.reason]
   ]));
   for(const f of failures){
    const detail=Array.isArray(f.details)?f.details.map(x=>typeof x==="object"&&x!==null?
