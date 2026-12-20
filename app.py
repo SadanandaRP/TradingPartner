@@ -184,7 +184,7 @@ app.include_router(
 
 # Keep the dashboard assets available from /static/*.
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-app.mount("/strategy-research/assets", StaticFiles(directory=BASE / "strategy_research"), name="strategy-research-assets")
+app.mount("/strategy-research/assets", StaticFiles(directory=BASE / "strategy_research" / "assets"), name="strategy-research-assets")
 
 
 @app.get("/", include_in_schema=False)
