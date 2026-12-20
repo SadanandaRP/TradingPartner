@@ -118,6 +118,18 @@ def run_research(period, progress=None, cancelled=None):
 
     check_cancel()
     intraday, session_filter = filter_nse_session_candles(intraday, holidays)
+    available_sessions = sorted({
+        datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date()
+        for rows in intraday.values() for row in rows
+    })
+    evaluation_sessions = available_sessions[-sessions_target:]
+    evaluation_start = evaluation_sessions[0] if evaluation_sessions else None
+    if evaluation_start is not None:
+        intraday = {
+            symbol: [row for row in rows
+                     if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() >= evaluation_start]
+            for symbol, rows in intraday.items()
+        }
     if not any(intraday.values()):
         raise RuntimeError("NO_VALID_INTRADAY_HISTORY_FOR_RESEARCH")
 
@@ -194,6 +206,10 @@ def run_research(period, progress=None, cancelled=None):
         "period": period,
         "requested_trading_sessions": sessions_target,
         "history_request_days": history_request_days,
+        "available_session_days": len(available_sessions),
+        "evaluation_session_days": len(evaluation_sessions),
+        "evaluation_start_date": evaluation_start.isoformat() if evaluation_start else None,
+        "evaluation_end_date": evaluation_sessions[-1].isoformat() if evaluation_sessions else None,
         "measurement_start": min((x["first_5m"] for x in coverage.values() if x["first_5m"]), default=None),
         "measurement_end": max((x["last_5m"] for x in coverage.values() if x["last_5m"]), default=None),
         "universe": symbols,
