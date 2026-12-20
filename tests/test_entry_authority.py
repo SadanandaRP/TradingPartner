@@ -198,7 +198,16 @@ def test_automatic_paper_mode_blocks_broken_journal(isolated_db,monkeypatch):
     assert "journal_integrity" in result["failed_gates"]
 
 
-def test_automatic_paper_mode_still_blocks_invalid_market_data(isolated_db):
+def test_automatic_paper_mode_still_blocks_invalid_market_data(isolated_db,monkeypatch):
+    import services.clock_health as clock_health
+    import services.market_session as market_session
+    import core.journal as journal
+    monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
+    monkeypatch.setattr(market_session, "market_session_status", lambda *args, **kwargs: {
+        "status": "OPEN", "calendar_verified": True, "is_trading_day": True,
+        "market_open": True, "entry_window_allowed_by_clock": True,
+        "session_date": "2026-12-07"})
+    monkeypatch.setattr(journal, "verify_chain", lambda: {"valid": True})
     quote=valid_quote()
     quote["last_trade_age_seconds"]=30
     result=authorize_paper_entry(
@@ -234,8 +243,17 @@ def test_automatic_paper_mode_does_not_apply_fixed_spread_ceiling(isolated_db,mo
 
 def test_automatic_paper_mode_rejects_invalid_spread(isolated_db,monkeypatch):
     import services.entry_authority as authority
+    import services.clock_health as clock_health
+    import services.market_session as market_session
+    import core.journal as journal
     monkeypatch.setattr(authority, "_validated_local_candle_evidence",
         lambda *args, **kwargs: {"valid": True, "reason": None, "source": "TEST_FIXTURE"})
+    monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
+    monkeypatch.setattr(market_session, "market_session_status", lambda *args, **kwargs: {
+        "status": "OPEN", "calendar_verified": True, "is_trading_day": True,
+        "market_open": True, "entry_window_allowed_by_clock": True,
+        "session_date": "2026-12-07"})
+    monkeypatch.setattr(journal, "verify_chain", lambda: {"valid": True})
     quote=valid_quote()
     quote["spread_pct"]="-0.01"
     result=authorize_paper_entry(
