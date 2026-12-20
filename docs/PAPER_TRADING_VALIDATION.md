@@ -62,3 +62,16 @@ Automatic paper mode is an unattended local research experiment, not a calibrate
 For each candidate/trade, preserve the session date, symbol, side, strategy/config identity, signal candle timestamp, quote/depth timestamps, decision and rejection reasons, quantity, stops/targets, simulated fill assumptions, itemized costs, gross/net P&L, R, MAE/MFE, exit reason and journal identity. Never record tokens or secrets.
 
 A complete automated test suite is useful software evidence but cannot prove live-session continuity, provider permissions, realistic fills, profitability or release approval. No CI result is claimed by this document update.
+
+
+## Layer ownership and unresolved contract checks
+
+Use `docs/LAYER_VALIDATION_2026-12-20.md` as the current source-review snapshot and `docs/ARCHITECTURE.md` as the enduring layer ownership map.
+
+Automatic paper mode is explicitly an uncalibrated research experiment. The central authority bypasses calibration evidence and release approval only; it still evaluates its other gates, including L2 execution-depth evidence. The current scanner caller requests the fresh quote with `include_depth=False`, while the authority requires a valid `FYERS_DEPTH` snapshot with positive bid/ask depth and top quantities. This caller/authority contract must be verified against the actual quote-provider behavior and covered by a regression test. Do not assume that automatic mode is L1-only or relax the depth gate without an explicit policy decision.
+
+The source review also confirms that a stored strategy target is not an active automatic take-profit trigger. The guardian currently relies on protective-stop and time-based exit paths. Keep target-hit behavior marked NOT IMPLEMENTED until an explicit close path and long/short regression tests exist.
+
+A peak-equity/high-water-mark drawdown halt remains NOT IMPLEMENTED / NOT VERIFIED. Daily, consecutive-loss and weekly limits are separate controls and do not substitute for it.
+
+The latest reported CI run for commit `88b0e38e` failed. The source review is not a test pass. Record individual failure names and classify them as product defect, stale test contract, environment issue or protected socket/candle regression before changing code. Do not weaken assertions or alter socket/candle construction as a cleanup shortcut.
