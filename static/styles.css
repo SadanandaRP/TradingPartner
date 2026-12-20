@@ -1343,3 +1343,13 @@ td{color:#b8c4ce}
 .snapshot-freshness[data-state="live"]{color:#78c9a7}
 .snapshot-freshness[data-state="stale"]{color:#e0b36f}
 .candles-update-block .snapshot-freshness{max-width:260px}
+
+/* Institutional governance and evidence views */
+.audit-filter-label{display:flex;align-items:center;gap:9px;color:var(--muted,#8295a8);font:9px 'DM Mono',monospace;letter-spacing:.06em}
+.audit-filter-label input{min-width:220px;padding:9px 11px;border:1px solid var(--line,rgba(150,170,190,.18));border-radius:5px;background:rgba(4,10,16,.55);color:var(--text,#dce7f1);font:11px Inter,sans-serif}
+.audit-payload{max-width:520px;max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px;background:rgba(0,0,0,.2);border:1px solid rgba(130,150,170,.16);border-radius:4px;color:#a9bfd2;font:9px 'DM Mono',monospace}
+#page-execution .wide-table{min-width:1180px}
+#page-risk .detail-list{padding:8px 14px}
+#page-risk .detail-row{min-height:34px}
+#page-risk .detail-row b{max-width:62%;text-align:right;overflow-wrap:anywhere}
+@media(max-width:760px){.audit-filter-label{width:100%;align-items:flex-start;flex-direction:column}.audit-filter-label input{width:100%;min-width:0}}
