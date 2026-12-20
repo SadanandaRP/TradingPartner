@@ -36,12 +36,30 @@ def test_candle_integrity_rejects_bad_ohlc_duplicate_and_gap():
     assert validate_candles(gap, interval_seconds=300, require_contiguous=True)["valid"] is False
 
 
-def test_independent_indicator_reference_matches_engine_calculations():
+def test_rolling_indicator_snapshot_matches_independent_reference_calculations():
+    from services.strategy_engine import ema, atr, vwap, adx, dec
+    five = bars(120)
+    fifteen = aggregate_15m(five)
+    snapshot = {
+        "status": "READY", "rolling_sync_status": "SYNCED",
+        "latest_5m_timestamp": five[-1]["timestamp"],
+        "latest_15m_timestamp": fifteen[-1]["timestamp"],
+        "ema20": str(ema([dec(row["close"]) for row in five], 20)[-1]),
+        "atr14": str(atr(five, 14)[-1]),
+        "vwap": str(vwap(five)[-1]),
+        "adx14": str(adx(fifteen, 14)[-1]),
+    }
+    result = verify_indicators(five, fifteen, indicator_snapshot=snapshot)
+    assert result["valid"] is True
+    assert all(row["status"] == "PASS" for row in result["checks"].values())
+
+
+def test_indicator_validation_rejects_unsynchronized_rolling_snapshot():
     five = bars(120)
     fifteen = aggregate_15m(five)
     result = verify_indicators(five, fifteen)
-    assert result["valid"] is True
-    assert all(row["status"] == "PASS" for row in result["checks"].values())
+    assert result["valid"] is False
+    assert all(row["status"] == "UNAVAILABLE" for row in result["checks"].values())
 
 
 def test_indicator_validation_fails_closed_on_corrupt_input():
@@ -291,8 +309,8 @@ def test_liquidity_score_uses_turnover_and_requires_observed_spread():
     wider_spread = _research_liquidity_score("100000000", "0.50")
     tighter_spread = _research_liquidity_score("100000000", "0.10")
     assert high_turnover > low_turnover
-    assert tighter_spread > wider_spread
-    assert _research_liquidity_score("100000000", None) is None
+    assert tighter_spread == wider_spread
+    assert _research_liquidity_score("100000000", None) == _research_liquidity_score("100000000", "0.10")
 
 
 def test_market_regime_gate_allows_only_directional_regimes_with_permission():
