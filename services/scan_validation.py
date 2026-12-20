@@ -3,7 +3,7 @@
 These checks do not generate signals or authorize entries. Any failed check
 is a hard research rejection; final paper-entry gates remain independent.
 """
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_CEILING
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
 
 D = Decimal
@@ -214,7 +214,41 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size):
         if tick <= 0 or any((price / tick) != (price / tick).to_integral_value()
                             for price in (entry, stop, target)):
             raise ValueError("PRICE_NOT_ALIGNED_TO_INSTRUMENT_TICK")
+        runway_inputs = result.get("runway_constraints")
+        if not isinstance(runway_inputs, dict):
+            raise ValueError("RUNWAY_CONSTRAINT_INPUTS_MISSING")
+        pullback_low = _number(runway_inputs["pullback_low"], "PULLBACK_LOW")
+        pullback_high = _number(runway_inputs["pullback_high"], "PULLBACK_HIGH")
+        atr14 = _number(runway_inputs["atr14"], "ATR14")
+        adr_abs = _number(runway_inputs["adr_abs"], "ADR_ABS")
+        day_open = _number(runway_inputs["day_open"], "DAY_OPEN")
+        obstacles = [_number(value, "OBSTACLE") for value in runway_inputs.get("obstacles", [])]
+        if atr14 <= 0 or adr_abs <= 0 or day_open <= 0:
+            raise ValueError("RUNWAY_CONSTRAINT_INPUT_INVALID")
+        raw_stop = (pullback_low - D("0.5") * atr14 if side == "LONG"
+                    else pullback_high + D("0.5") * atr14)
+        stop_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
+        expected_stop = (raw_stop / tick).to_integral_value(rounding=stop_rounding) * tick
+        if stop != expected_stop:
+            raise ValueError("STRUCTURAL_STOP_DOES_NOT_MATCH_PULLBACK_AND_ATR")
+        travelled = (max(D(0), entry - day_open) if side == "LONG"
+                     else max(D(0), day_open - entry))
+        adr_remaining = max(D(0), D("0.85") * adr_abs - travelled)
+        forward = ([level - entry for level in obstacles if level > entry]
+                   if side == "LONG" else
+                   [entry - level for level in obstacles if level < entry])
+        available_runway = min(min(forward), adr_remaining) if forward else adr_remaining
+        if available_runway <= 0 or available_runway / one_r < D("2"):
+            raise ValueError("INDEPENDENT_MINIMUM_2R_RUNWAY_FAILED")
+        expected_runway_r = available_runway / one_r
+        if abs(runway_r - expected_runway_r) > D("0.00000001"):
+            raise ValueError("REPORTED_RUNWAY_R_DOES_NOT_MATCH_INDEPENDENT_RECALCULATION")
+        target_distance = abs(target - entry)
+        if target_distance < D("2") * one_r or target_distance > available_runway:
+            raise ValueError("TARGET_OUTSIDE_INDEPENDENT_2R_RUNWAY_BOUNDARY")
         checks["price_and_risk_arithmetic"] = "PASS"
+        checks["independent_2r_runway"] = "PASS"
+        checks["target_within_runway_boundary"] = "PASS"
 
         modules = result.get("module_scores") or {}
         weights = {"adx_momentum": D(25), "dual_relative_strength": D(25),
