@@ -45,10 +45,15 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
     """Return one reusable immutable-by-copy 5m/15m preparation result per feed generation."""
     rows = list(m5 or [])
     latest = str(rows[-1].get("timestamp")) if rows else "NO_5M_CANDLE"
-    # Generation is read from the bundle, so first inspect the cache by symbol/time.
+    fingerprint = tuple(
+        tuple(str(row.get(field)) for field in ("timestamp", "open", "high", "low", "close", "volume"))
+        for row in rows
+    )
+    # A corrected candle with an unchanged timestamp must invalidate the cached
+    # preparation; include the complete input OHLCV sequence in the cache key.
     with _CACHE_LOCK:
         candidates = [(key, value) for key, value in _PREPARED.items()
-                      if key[0] == symbol and key[1] == latest]
+                      if key[0] == symbol and key[1] == latest and key[3] == fingerprint]
         if candidates:
             key, cached = candidates[-1]
             if cached.get("checked_at_epoch") is not None:
@@ -82,6 +87,7 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
         "symbol": symbol,
         "checked_at": observed_at.isoformat(),
         "checked_at_epoch": observed_at.timestamp(),
+        "input_fingerprint": fingerprint,
         "feed_generation": bundle.get("feed_generation"),
         "latest_5m_timestamp": rows[-1].get("timestamp") if rows else None,
         "latest_5m_age_seconds": age,
@@ -105,7 +111,7 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
             bundle.get("current_session_cumulative_volume_reason") or "SESSION_VOLUME_UNAVAILABLE"
         ),
     }
-    key = (symbol, latest, str(bundle.get("feed_generation") or ""))
+    key = (symbol, latest, str(bundle.get("feed_generation") or ""), fingerprint)
     with _CACHE_LOCK:
         _PREPARED[key] = deepcopy(prepared)
         # Bound cache growth while retaining a short recent history.
