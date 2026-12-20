@@ -455,3 +455,13 @@ def test_history_seed_warmup_is_not_reported_as_synchronized():
             rolling._PUBLISH_DIAGNOSTICS.pop(symbol, None)
         else:
             rolling._PUBLISH_DIAGNOSTICS[symbol] = original
+
+
+def test_readiness_does_not_require_diagnostic_ema_or_per_bar_rvol():
+    from types import SimpleNamespace
+    assert rolling._required_indicators_available(SimpleNamespace(
+        ema20=None, relative_volume20=None, atr14=Decimal("1.2"),
+        vwap=Decimal("100.5"), adx14=Decimal("22.0"))) is True
+    assert rolling._required_indicators_available(SimpleNamespace(
+        ema20=Decimal("100"), relative_volume20=Decimal("1.1"),
+        atr14=None, vwap=Decimal("100.5"), adx14=Decimal("22.0"))) is False
