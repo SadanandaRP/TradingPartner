@@ -87,6 +87,8 @@ def _symbol_sync_diagnostics(symbol, processed):
     processed_fifteen = processed.get("latest_15m_timestamp")
     processed_generation = processed.get("feed_generation")
     builder_generation = published.get("feed_generation")
+    processed_candle_generation = processed.get("generation")
+    builder_candle_generation = published.get("builder_candle_generation")
     if str(processed.get("status") or "").upper() == "ERROR":
         sync_status = "ROLLING_WORKER_ERROR"
     elif (str(processed.get("status") or "").upper() == "WARMING"
@@ -94,6 +96,12 @@ def _symbol_sync_diagnostics(symbol, processed):
         sync_status = "HISTORY_SEED_NOT_READY"
     elif builder_generation is not None and processed_generation is not None and int(builder_generation) != int(processed_generation):
         sync_status = "FEED_GENERATION_MISMATCH"
+    elif (builder_candle_generation is not None and processed_candle_generation is not None
+          and int(builder_candle_generation) > int(processed_candle_generation)):
+        sync_status = "PENDING_BUILDER_UPDATE"
+    elif (builder_candle_generation is not None and processed_candle_generation is not None
+          and int(processed_candle_generation) > int(builder_candle_generation)):
+        sync_status = "ROLLING_GENERATION_AHEAD"
     elif builder_five is None:
         sync_status = "WAITING_FOR_BUILDER_5M"
     elif builder_fifteen is None:
@@ -131,6 +139,8 @@ def _symbol_sync_diagnostics(symbol, processed):
         "processed_latest_15m_timestamp": processed_fifteen,
         "builder_feed_generation": builder_generation,
         "processed_feed_generation": processed_generation,
+        "builder_candle_generation": builder_candle_generation,
+        "processed_candle_generation": processed_candle_generation,
         "rolling_queue_status": queued_status,
         "rolling_queue_depth": queue_depth,
         "pending_5m_updates": five_pending,
@@ -204,6 +214,7 @@ def _record_published_updates(payload):
                     latest_fifteen = max(int(latest_fifteen or stamp), stamp)
         _PUBLISH_DIAGNOSTICS[symbol] = {
             "feed_generation": generation,
+            "builder_candle_generation": int(payload.get("generation") or 0),
             "builder_latest_5m_timestamp": latest_five,
             "builder_latest_15m_timestamp": latest_fifteen,
             "last_published_at": payload.get("published_at") or time.time(),
