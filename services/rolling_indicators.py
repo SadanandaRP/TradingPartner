@@ -752,7 +752,12 @@ def _calculate(payload):
     with _LOCK:
         latest_payload = _LATEST_PAYLOADS.get(symbol)
     if latest_payload is not None:
-        payload = _merge_payloads(latest_payload, payload)
+        if int(latest_payload.get("feed_generation") or 0) != int(payload.get("feed_generation") or 0):
+            # The publisher's retained payload is authoritative when a newer
+            # reconnect generation arrived while this older queue item waited.
+            payload = latest_payload
+        else:
+            payload = _merge_payloads(latest_payload, payload)
     with _symbol_lock(symbol):
         return _calculate_unlocked(payload)
 
@@ -805,8 +810,9 @@ def _worker():
                 _STATE["failed_symbols"] += 1
                 _STATE["last_error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
                 if payload is not None:
+                    latest_payload = _LATEST_PAYLOADS.get(symbol) or payload
                     _PENDING_PAYLOADS[symbol] = _merge_payloads(
-                        _PENDING_PAYLOADS.get(symbol), payload,
+                        _PENDING_PAYLOADS.get(symbol), latest_payload,
                     )
                     _RETRY_NOT_BEFORE[symbol] = time.monotonic() + 2.0
             _set_symbol(
