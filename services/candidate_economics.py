@@ -22,7 +22,7 @@ def _execution_prices(entry, stop, target, side, spread_pct, entry_price_is_exec
 
 
 def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantity, side,
-                               spread_pct="0", entry_price_is_executable=False):
+                               spread_pct=None, entry_price_is_executable=False):
     """Calculate net reward/risk after itemised charges and observed-spread slippage."""
     entry, stop, target = (D(str(v)) for v in (entry_price, stop_price, target_price))
     if min(entry, stop, target) <= 0 or not all(v.is_finite() for v in (entry, stop, target)):
