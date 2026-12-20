@@ -17,6 +17,7 @@ from services.fyers_data_socket import strategy_candle_bundle
 _MAX_5M_AGE_SECONDS = 360.0
 _CACHE_LOCK = threading.RLock()
 _PREPARED: dict[tuple[Any, ...], dict[str, Any]] = {}
+_CANDLE_VALIDATION_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _VOLUME_BASELINE_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _CURRENT_FEED_GENERATION: str | None = None
 
@@ -78,7 +79,15 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
                 if age <= 5.0:
                     return deepcopy(cached)
 
-    validation = validate_candles(rows)
+    validation_key = (symbol, fingerprint)
+    with _CACHE_LOCK:
+        validation = deepcopy(_CANDLE_VALIDATION_CACHE.get(validation_key))
+    if validation is None:
+        validation = validate_candles(rows)
+        with _CACHE_LOCK:
+            _CANDLE_VALIDATION_CACHE[validation_key] = deepcopy(validation)
+            while len(_CANDLE_VALIDATION_CACHE) > 2048:
+                _CANDLE_VALIDATION_CACHE.pop(next(iter(_CANDLE_VALIDATION_CACHE)))
     if not validation.get("valid"):
         return {"status": "CANDLE_INVALID", "reason": "FIVE_MINUTE_CANDLE_INTEGRITY_FAILED",
                 "validation": validation, "latest_timestamp": rows[-1].get("timestamp") if rows else None}
