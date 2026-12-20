@@ -184,6 +184,8 @@ def _run_scheduler():
                             if _job_terminal(job):
                                 completed = True
                                 break
+                            if _WINDOW_CLOSED.is_set():
+                                break
                             allowed_now, _ = _research_window()
                             if not allowed_now:
                                 _WINDOW_CLOSED.set()
