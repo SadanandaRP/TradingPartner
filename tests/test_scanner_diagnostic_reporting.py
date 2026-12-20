@@ -87,7 +87,7 @@ def test_scanner_dashboard_renders_volume_stage_and_full_per_symbol_diagnostics(
     assert "watchlist_volume_not_checked" in app_js
     assert "watchlist_volume_verified" in app_js
     assert "watchlist_rvol_passed" in app_js
-    assert '["volume_verification","Watchlist volume"]' in app_js
+    assert '["volume_verification","Session volume verification"]' in app_js
     assert '["rvol","Relative volume"]' in app_js
     assert "watchlist_volume_verification" in app_js
 
@@ -101,11 +101,26 @@ def test_scanner_stage_matrix_shows_ordered_pass_fail_progression_and_stops_afte
     assert 'id="scanner-stage-matrix"' in html
     assert "scanner-stage-matrix-count" in html
     assert "STAGES PASSED" in html
-    assert '["daily_history","Daily history"]' in app_js
-    assert '["independent_validation","Independent validation"]' in app_js
-    assert '["stop_and_runway","Stop / runway"]' in app_js
+    assert '["daily_history","Daily history validation"]' in app_js
+    assert '["independent_validation","Independent data and indicator validation"]' in app_js
+    assert '["stop_and_runway","Structural stop and runway"]' in app_js
+    assert '["trigger_confirmation","Trigger confirmation"]' in app_js
+    assert 'const matrixResult=(d,key)=>d?.stages?.[key]||null;' in app_js
+    assert 'scanner-stage-reason' in app_js
     assert 'if(stopped)return "<td></td>";' in app_js
     assert ".sort((a,b)=>b.passed-a.passed" in app_js
     assert 'ok?"PASSED":"FAILED"' in app_js
     assert "scanner-stage-pill.pass" in css
     assert "scanner-stage-pill.fail" in css
+
+
+def test_backend_publishes_every_setup_substage_used_by_scanner_matrix():
+    root = Path(__file__).resolve().parents[1]
+    strategy = (root / "routers" / "strategy.py").read_text(encoding="utf-8")
+    required = (
+        '"candidate_eligibility"', '"independent_validation"', '"strategy_evaluation"',
+        '"setup_window"', '"impulse"', '"pullback"', '"trigger_confirmation"',
+        '"score_validation"', '"stop_and_runway"', '"strategy_setup"',
+    )
+    for stage_key in required:
+        assert stage_key in strategy
