@@ -318,7 +318,7 @@ def test_strategy_signal_preserves_tick_size_for_executable_entry_contract(monke
     monkeypatch.setattr(engine, "trigger_diagnostic", lambda *args: {"passed": True, "failed_checks": []})
     monkeypatch.setattr(engine, "score_signal", lambda parts: Decimal("90"))
     monkeypatch.setattr(engine, "stop_and_runway_diagnostic", lambda *args: (
-        {"stop": Decimal("101.5"), "one_r": Decimal("1"), "runway": Decimal("3"),
+        {"stop": Decimal("100.5"), "one_r": Decimal("2"), "runway": Decimal("6"),
          "r_available": Decimal("3"), "target": Decimal("102")}, None))
 
     result = engine.evaluate_setup("TEST", bars(60), bars(60), tick_size="0.05",
