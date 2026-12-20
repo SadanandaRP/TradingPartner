@@ -139,7 +139,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         clock_ok = clock.get("status") == "VALID"
         session_ok = bool(
             session.get("calendar_verified") and session.get("is_trading_day")
-            and session.get("entry_window_allowed_by_clock")
+            and session.get("market_open") and session.get("entry_window_allowed_by_clock")
         )
         journal_ok = journal.get("valid") is True
         gates = {
