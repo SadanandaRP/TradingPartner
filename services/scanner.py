@@ -135,10 +135,10 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
                             raise ValueError("BAR_NOT_ALIGNED_TO_5M_SESSION")
                         if time(9, 15) <= clock <= time(15, 25):
                             regular.append(stamp)
-                        elif clock >= time(15, 30):
-                            # Collect all aligned post-close rows first; the
-                            # existing count gate then reports >2 consistently.
+                        elif clock in (time(15, 30), time(15, 35)):
                             excluded_extended.append(stamp)
+                        elif clock > time(15, 25) and len(excluded_extended) >= 2:
+                            raise ValueError("TOO_MANY_EXTENDED_SESSION_BARS")
                         else:
                             raise ValueError("BAR_OUTSIDE_REGULAR_SESSION_NOT_RECOGNIZED_AS_EXTENDED")
                     if len(excluded_extended) > 2:
