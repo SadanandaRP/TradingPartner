@@ -662,7 +662,8 @@ function renderScannerDeepDiagnostics(s){
    if(!ok&&!failed){stopped=true;return "<td></td>";}
    if(ok)passed++;else stopped=true;
    const reason=stage.reason||stage.failure_reason||"";
-   return '<td><span class="scanner-stage-pill '+(ok?"pass":"fail")+'"'+(reason?' title="'+esc(reason)+'"':"")+'>'+(ok?"PASSED":"FAILED")+'</span></td>';
+   return '<td><span class="scanner-stage-pill '+(ok?"pass":"fail")+'"'+(reason?' title="'+esc(reason)+'"':"")+'>'+(ok?"PASSED":"FAILED")+'</span>'+
+    (!ok&&reason?'<small class="scanner-stage-reason">'+esc(reason)+'</small>':"")+'</td>';
   });
   return {d,passed,cells};
  }).sort((a,b)=>b.passed-a.passed||String(a.d.symbol||"").localeCompare(String(b.d.symbol||"")));
