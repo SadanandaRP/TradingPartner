@@ -49,7 +49,7 @@ def fixed_percentage_stop(entry, tick_size, side, stop_pct="2.0"):
 def evaluate_protective_management(
     *, side, entry, initial_stop, current_stop, mark, quantity, tick_size,
     prior_peak_r="0", minimum_improvement_r="0.25",
-    minimum_improvement_abs="0.15", hard_stop_pct="2.0",
+    minimum_improvement_abs="0.15", hard_stop_pct=None,
 ):
     """Calculate peak, cost-aware trailing stop and stop-trigger decisions."""
     if side not in {"LONG", "SHORT"}:
@@ -88,8 +88,11 @@ def evaluate_protective_management(
         stop_friction = round_trip_cost_per_share(
             entry_price=e, exit_price=candidate, quantity=int(quantity), side=side
         )
-    hard_stop = fixed_percentage_stop(e, tick_size, side, hard_stop_pct)
-    candidate = max(candidate, hard_stop) if side == "LONG" else min(candidate, hard_stop)
+    # The strategy's structural stop remains authoritative. A fixed percentage
+    # stop is available only when an explicit policy caller requests one.
+    if hard_stop_pct is not None:
+        hard_stop = fixed_percentage_stop(e, tick_size, side, hard_stop_pct)
+        candidate = max(candidate, hard_stop) if side == "LONG" else min(candidate, hard_stop)
     stop_friction = round_trip_cost_per_share(
         entry_price=e, exit_price=candidate, quantity=int(quantity), side=side
     )
