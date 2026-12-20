@@ -153,6 +153,51 @@ def test_automatic_paper_mode_needs_no_per_trade_owner_or_release_approval(isola
     assert result["max_positions"] == 2
 
 
+def test_automatic_paper_mode_rechecks_final_entry_window_and_journal(isolated_db,monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import services.entry_authority as authority
+    import services.clock_health as clock_health
+    import services.market_session as market_session
+    import core.journal as journal
+    monkeypatch.setattr(authority, "_validated_local_candle_evidence",
+        lambda *args, **kwargs: {"valid": True, "reason": None, "source": "TEST_FIXTURE"})
+    monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
+    monkeypatch.setattr(journal, "verify_chain", lambda: {"valid": True})
+    def session(moment, clock_report=None):
+        local = moment.astimezone(ZoneInfo("Asia/Kolkata"))
+        allowed = (local.hour, local.minute) < (14, 45)
+        return {"status": "OPEN", "calendar_verified": True, "is_trading_day": True,
+                "entry_window_allowed_by_clock": allowed, "session_date": local.date().isoformat()}
+    monkeypatch.setattr(market_session, "market_session_status", session)
+    inside = datetime(2026, 12, 7, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    outside = datetime(2026, 12, 7, 14, 46, tzinfo=ZoneInfo("Asia/Kolkata"))
+    kwargs = {"quote": valid_quote(), "instrument_valid": True,
+              "candles_complete": True, "automatic_paper_mode": True}
+    assert authorize_paper_entry(**kwargs, now=inside)["authorized"] is True
+    blocked = authorize_paper_entry(**kwargs, now=outside)
+    assert blocked["authorized"] is False
+    assert "exchange_session" in blocked["failed_gates"]
+
+
+def test_automatic_paper_mode_blocks_broken_journal(isolated_db,monkeypatch):
+    import services.entry_authority as authority
+    import services.clock_health as clock_health
+    import services.market_session as market_session
+    import core.journal as journal
+    monkeypatch.setattr(authority, "_validated_local_candle_evidence",
+        lambda *args, **kwargs: {"valid": True, "reason": None, "source": "TEST_FIXTURE"})
+    monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
+    monkeypatch.setattr(market_session, "market_session_status", lambda *args, **kwargs: {
+        "status": "OPEN", "calendar_verified": True, "is_trading_day": True,
+        "entry_window_allowed_by_clock": True, "session_date": "2026-12-07"})
+    monkeypatch.setattr(journal, "verify_chain", lambda: {"valid": False, "reason": "HASH_MISMATCH"})
+    result = authorize_paper_entry(quote=valid_quote(), instrument_valid=True,
+        candles_complete=True, automatic_paper_mode=True)
+    assert result["authorized"] is False
+    assert "journal_integrity" in result["failed_gates"]
+
+
 def test_automatic_paper_mode_still_blocks_invalid_market_data(isolated_db):
     quote=valid_quote()
     quote["last_trade_age_seconds"]=30
