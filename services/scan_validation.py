@@ -21,6 +21,63 @@ def _number(value, field):
     return result
 
 
+def evaluate_two_r_outcome(signal, future_candles, *, costs_per_share=0):
+    """Offline +2R-before-initial-stop measurement; same-bar touches stay ambiguous."""
+    side=str(signal.get("side","")).upper()
+    if side not in {"LONG","SHORT"}:raise ValueError("INVALID_SIGNAL_SIDE")
+    entry=_number(signal.get("entry_price",signal.get("entry_reference")),"ENTRY")
+    stop=_number(signal.get("stop_loss"),"STOP")
+    one_r=abs(entry-stop);costs=_number(costs_per_share,"COSTS_PER_SHARE")
+    if one_r<=0 or costs<0:raise ValueError("INVALID_OUTCOME_RISK_OR_COSTS")
+    if (side=="LONG" and stop>=entry) or (side=="SHORT" and stop<=entry):
+        raise ValueError("INITIAL_STOP_ON_WRONG_SIDE")
+    signal_stamp=signal.get("trigger_bar_timestamp",signal.get("signal_timestamp"))
+    target=entry+(D(2)*one_r+costs if side=="LONG" else -(D(2)*one_r+costs))
+    mfe=mae=D(0);outcome="NO_TOUCH";event_timestamp=None;bars_to_event=None
+    eligible=[]
+    for candle in sorted(future_candles or [],key=lambda row:normalize_epoch_seconds(row["timestamp"])):
+        stamp=normalize_epoch_seconds(candle["timestamp"])
+        if signal_stamp is None or stamp>normalize_epoch_seconds(signal_stamp):
+            eligible.append((stamp,candle))
+    for index,(stamp,candle) in enumerate(eligible,start=1):
+        high=_number(candle["high"],"FUTURE_HIGH");low=_number(candle["low"],"FUTURE_LOW")
+        if high<low:raise ValueError("INVALID_FUTURE_CANDLE_RANGE")
+        if side=="LONG":
+            mfe=max(mfe,high-entry-costs);mae=max(mae,entry-low+costs)
+            target_hit,stop_hit=high>=target,low<=stop
+        else:
+            mfe=max(mfe,entry-low-costs);mae=max(mae,high-entry+costs)
+            target_hit,stop_hit=low<=target,high>=stop
+        if target_hit or stop_hit:
+            outcome="AMBIGUOUS_SAME_BAR" if target_hit and stop_hit else ("TWO_R_FIRST" if target_hit else "STOP_FIRST")
+            event_timestamp=stamp;bars_to_event=index;break
+    return {"symbol":signal.get("symbol"),"side":side,"outcome":outcome,
+            "entry_price":str(entry),"initial_stop":str(stop),"two_r_price":str(target),
+            "costs_per_share":str(costs),"mfe_r_net":str(mfe/one_r),
+            "mae_r_cost_inclusive":str(mae/one_r),"event_timestamp":event_timestamp,
+            "bars_to_event":bars_to_event,"entry_time_bucket":signal.get("entry_time_bucket"),
+            "market_regime":signal.get("market_regime")}
+
+
+def summarize_two_r_outcomes(outcomes):
+    """Summarize +2R-first outcomes separately from ambiguous and untouched samples."""
+    rows=list(outcomes or [])
+    def basic(group):
+        counts={key:sum(x.get("outcome")==key for x in group)
+                for key in ("TWO_R_FIRST","STOP_FIRST","AMBIGUOUS_SAME_BAR","NO_TOUCH")}
+        resolved=counts["TWO_R_FIRST"]+counts["STOP_FIRST"]
+        return {"sample_size":len(group),**counts,"resolved_sample_size":resolved,
+                "two_r_first_rate":counts["TWO_R_FIRST"]/resolved if resolved else None,
+                "mean_mfe_r_net":sum(_number(x["mfe_r_net"],"MFE_R") for x in group)/len(group) if group else None,
+                "mean_mae_r_cost_inclusive":sum(_number(x["mae_r_cost_inclusive"],"MAE_R") for x in group)/len(group) if group else None}
+    result=basic(rows)
+    for field in ("symbol","entry_time_bucket","market_regime"):
+        groups={}
+        for row in rows:groups.setdefault(row.get(field) or "UNKNOWN",[]).append(row)
+        result[field+"_breakdown"]={key:basic(group) for key,group in groups.items()}
+    return result
+
+
 def validate_candles(candles, *, interval_seconds=None, require_contiguous=False):
     """Validate candle schema, OHLCV relationships and timestamp ordering."""
     errors = []
@@ -222,9 +279,19 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size):
         atr14 = _number(runway_inputs["atr14"], "ATR14")
         adr_abs = _number(runway_inputs["adr_abs"], "ADR_ABS")
         day_open = _number(runway_inputs["day_open"], "DAY_OPEN")
+        session_high = _number(runway_inputs["session_high"], "SESSION_HIGH")
+        session_low = _number(runway_inputs["session_low"], "SESSION_LOW")
+        spread_raw = runway_inputs.get("spread_pct")
+        spread_pct = D(0) if spread_raw is None else _number(spread_raw, "SPREAD_PCT")
         obstacles = [_number(value, "OBSTACLE") for value in runway_inputs.get("obstacles", [])]
-        if atr14 <= 0 or adr_abs <= 0 or day_open <= 0:
+        if atr14 <= 0 or adr_abs <= 0 or day_open <= 0 or session_high < session_low or spread_pct < 0:
             raise ValueError("RUNWAY_CONSTRAINT_INPUT_INVALID")
+        session_date=epoch_ist_date(current["timestamp"])
+        session_rows=[row for row in candles_5m if epoch_ist_date(row["timestamp"])==session_date]
+        observed_high=max(_number(row["high"],"SESSION_CANDLE_HIGH") for row in session_rows)
+        observed_low=min(_number(row["low"],"SESSION_CANDLE_LOW") for row in session_rows)
+        if session_high != observed_high or session_low != observed_low:
+            raise ValueError("SESSION_RANGE_DOES_NOT_MATCH_COMPLETED_CANDLES")
         raw_stop = (pullback_low - D("0.5") * atr14 if side == "LONG"
                     else pullback_high + D("0.5") * atr14)
         stop_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
@@ -233,10 +300,12 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size):
             raise ValueError("STRUCTURAL_STOP_DOES_NOT_MATCH_PULLBACK_AND_ATR")
         travelled = (max(D(0), entry - day_open) if side == "LONG"
                      else max(D(0), day_open - entry))
-        adr_remaining = max(D(0), D("0.85") * adr_abs - travelled)
-        forward = ([level - entry for level in obstacles if level > entry]
+        session_range_consumed = session_high - session_low
+        adr_remaining = max(D(0), D("0.85") * adr_abs - session_range_consumed)
+        obstacle_buffer = max(tick, entry * spread_pct / D(100))
+        forward = ([max(D(0), level - entry - obstacle_buffer) for level in obstacles if level > entry]
                    if side == "LONG" else
-                   [entry - level for level in obstacles if level < entry])
+                   [max(D(0), entry - level - obstacle_buffer) for level in obstacles if level < entry])
         available_runway = min(min(forward), adr_remaining) if forward else adr_remaining
         if available_runway <= 0 or available_runway / one_r < D("2"):
             raise ValueError("INDEPENDENT_MINIMUM_2R_RUNWAY_FAILED")
@@ -247,6 +316,8 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size):
         if target_distance < D("2") * one_r or target_distance > available_runway:
             raise ValueError("TARGET_OUTSIDE_INDEPENDENT_2R_RUNWAY_BOUNDARY")
         checks["price_and_risk_arithmetic"] = "PASS"
+        checks["session_range_adr_consumption"] = "PASS"
+        checks["spread_adjusted_obstacle_buffer"] = "PASS"
         checks["independent_2r_runway"] = "PASS"
         checks["target_within_runway_boundary"] = "PASS"
 
