@@ -489,8 +489,13 @@ def test_shared_preparation_cache_includes_expected_session_window(monkeypatch):
         "current_5m_volume_verified": True,
     }
     monkeypatch.setattr(preparation, "_PREPARED", {})
+    monkeypatch.setattr(preparation, "_CANDLE_VALIDATION_CACHE", {})
     monkeypatch.setattr(preparation, "_CURRENT_FEED_GENERATION", None)
-    monkeypatch.setattr(preparation, "validate_candles", lambda candles: {"valid": True, "errors": []})
+    validation_calls = []
+    def validate(candles):
+        validation_calls.append(len(candles))
+        return {"valid": True, "errors": []}
+    monkeypatch.setattr(preparation, "validate_candles", validate)
     monkeypatch.setattr(preparation, "_completed", lambda candles, minutes, now: list(candles or []))
     monkeypatch.setattr(preparation, "_freshness", lambda *args, **kwargs: (True, 1.0))
     monkeypatch.setattr(preparation, "strategy_candle_bundle", lambda *args, **kwargs: dict(bundle))
@@ -527,6 +532,7 @@ def test_shared_preparation_cache_includes_expected_session_window(monkeypatch):
     assert cached["time_of_day_rvol"] == 1.25
     assert changed_window["time_of_day_rvol"] == 1.25
     assert calls == [tuple(first_window), tuple(second_window)]
+    assert validation_calls == [1]
 
 
 def test_ranked_candidate_validation_consumes_feed_validation_without_rechecking_candles(monkeypatch):
