@@ -20,6 +20,7 @@ def test_no_page_contains_a_manual_refresh_or_reload_button():
     assert page_ids == {
         "page-overview", "page-markets", "page-scanner", "page-datafeed",
         "page-positions", "page-analytics", "page-system", "page-audit",
+        "page-execution", "page-risk", "page-validation",
     }
     assert len(pages) == len(page_ids)
     for page in pages:
@@ -53,9 +54,9 @@ def test_dashboard_action_groups_use_shared_button_classes():
     assert 'class="dialog-actions"' in html
     assert 'id="confirm-cancel"' in html
     assert 'id="confirm-accept"' in html
-    # Historical-validation and missed-audit controls were retired from this UI.
-    assert 'id="run-historical-validation"' not in html
-    assert 'id="run-missed-audit"' not in html
+    # Research validation and missed-pattern audit remain explicit user actions.
+    assert 'class="button button-primary" id="run-historical-validation"' in html
+    assert 'class="button button-outline" id="run-missed-audit"' in html
 def test_overview_uses_api_configured_equity_universe_count():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
@@ -250,17 +251,20 @@ def test_all_symbol_decision_ledger_shows_compact_pipeline_and_expandable_eviden
     ):
         assert heading in html
     for stage in (
-        "Daily history", "Daily prefilter", "Intraday / price", "Spread",
-        "Opening gap", "Preliminary watchlist", "Watchlist volume",
-        "Relative volume", "Final ranking", "Directional impulses",
-        "Pullbacks in 25–60% range", "Valid triggers", "Independent validation",
+        "Daily history validation", "Daily context calculation",
+        "Intraday feed and quote validation", "Candidate eligibility",
+        "Session volume verification", "Time-of-day RVOL", "Final candidate ranking",
+        "Independent data and indicator validation", "Strategy evaluation execution",
+        "Setup window availability", "Directional impulse", "Pullback retracement",
+        "Trigger confirmation", "Minimum score validation", "Structural stop and runway",
+        "Final strategy setup",
         "Paper entry", "All setup windows and trigger attempts",
         "Risk checks, validation and failures", "Execution, blockers and audit trail",
     ):
         assert stage in js
     assert 'colspan="6"' in js
-    assert "watchlist_volume_not_checked" in js
-    assert "watchlist_volume_verification" in js
+    assert '["volume_verification","Session volume verification"]' in js
+    assert '["rvol","Time-of-day RVOL"]' in js
 
 
 def test_dashboard_refresh_isolates_panel_render_failures_and_missing_optional_elements():
