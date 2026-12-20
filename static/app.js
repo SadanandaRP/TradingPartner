@@ -757,7 +757,7 @@ function renderScannerDeepDiagnostics(s){
     ["Spread",stage.spread_pct==null?null:stage.spread_pct+"%"],["Maximum spread",stage.spread_limit_pct==null?null:stage.spread_limit_pct+"%"],
     ["Opening gap",stage.opening_gap_pct==null?null:stage.opening_gap_pct+"%"],["Maximum opening gap",stage.opening_gap_limit_pct==null?null:stage.opening_gap_limit_pct+"%"],
     ["Price validity check",stage.price_valid===true?"PASS":stage.price_valid===false?"FAIL":null],["Spread check",stage.spread_status],["Opening gap check",stage.opening_gap_status],["Feed sync",stage.feed_sync?.reason]],
-   candidate_eligibility:[["Candidate score",stage.composite_score],["Sector",stage.sector],["Reason",stage.reason]],
+   candidate_eligibility:[["Liquidity score",stage.liquidity_score],["ADR score",stage.adr_score],["Observed price",stage.price],["Sector",stage.sector],["Reason",stage.reason]],
    independent_validation:[["Validation result",stage.status],["Validation details",stage.details],["Reason",stage.reason]],
    strategy_evaluation:[["Evaluation result",stage.result_status],["Execution explanation",stage.outcome_explanation],["Reason",stage.reason]],
    setup_window:[["Windows tested",stage.windows_tested],["Reason",stage.reason]],
