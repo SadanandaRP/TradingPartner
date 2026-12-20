@@ -131,6 +131,8 @@ def snapshot():
     with _LOCK:
         result = dict(_STATE)
         symbols = {key: dict(value) for key, value in _STATE["symbols"].items()}
+        for key in _PUBLISH_DIAGNOSTICS:
+            symbols.setdefault(key, {"symbol": key, "status": "WAITING"})
         result["worker_alive"] = bool(_THREAD and _THREAD.is_alive())
         result["queue_depth"] = _QUEUE.qsize()
         result["pending_symbols"] = len(_PENDING_PAYLOADS)
