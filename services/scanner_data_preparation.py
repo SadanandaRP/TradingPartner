@@ -149,7 +149,7 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
                       (bundle.get("current_session_cumulative_volume_reason") or "CURRENT_SESSION_VOLUME_UNAVAILABLE"),
             "valid_sessions": 0, "required_sessions": 20,
         }
-    local_session_date = observed_at.astimezone(epoch_datetime(rows[-1]["timestamp"]).tzinfo).date()
+    local_session_date = epoch_ist_date(observed_at.timestamp())
     current_session_rows = [
         row for row in rows
         if epoch_ist_date(row["timestamp"]) == local_session_date
