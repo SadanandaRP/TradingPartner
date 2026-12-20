@@ -5,6 +5,7 @@ from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds
 from services.strategy_engine import dec,target_stop_r
+from services.execution_management_policy import round_protective_stop
 from services.paper_risk_config import (get_starting_capital, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT)
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
@@ -172,11 +173,18 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             friction=(_round_trip_cost(entry,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
             net_peak=max(Decimal(0),(move-friction)/one_r)
             p["peak_r"]=max(dec(p["peak_r"]),net_peak)
-            trailing=target_stop_r(p["peak_r"],entry,one_r,p["side"],friction_per_share=friction)
+            trailing=target_stop_r(
+                p["peak_r"],entry,one_r,p["side"],
+                friction_per_share=friction,peak_cap_r=10,
+            )
             if trailing:
-                candidate=dec(trailing["stop_price"]);old=dec(p["stop"])
-                tightened = candidate>old if p["side"]=="LONG" else candidate<old
-                if tightened:
+                candidate=dec(trailing["stop_price"])
+                if p.get("tick_size"):
+                    candidate=round_protective_stop(candidate,p["tick_size"],p["side"])
+                old=dec(p["stop"])
+                improvement=candidate-old if p["side"]=="LONG" else old-candidate
+                minimum_step=max(one_r*Decimal(".25"),Decimal(".15"))
+                tightened = improvement>=minimum_step
                     p["stop"]=str(candidate)
                     # OHLC bars do not reveal whether the favorable or adverse
                     # extreme happened first. Use the conservative ordering:
@@ -298,7 +306,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             position={"symbol":symbol,"side":side,"entry":str(entry),"stop":str(stop),
                 "initial_stop":str(stop),"target":str(target),"one_r":str(abs(entry-stop)),
                 "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
-                "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
+                "qty":qty,"tick_size":signal.get("tick_size"),
+                "entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
                 "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),"risk_budget":str(risk_budget),
                 "estimated_stop_risk":str(cost_inclusive_per_share*qty+fixed)}
             open_trades.append(position)
@@ -343,10 +352,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             friction=favorable_cost
             net_peak=max(Decimal(0),(favorable_move-friction)/one_r)
             position["peak_r"]=net_peak
-            trailing=target_stop_r(net_peak,entry,one_r,side,friction_per_share=friction)
+            trailing=target_stop_r(
+                net_peak,entry,one_r,side,friction_per_share=friction,peak_cap_r=10,
+            )
             if trailing:
                 candidate=dec(trailing["stop_price"])
-                tightens=candidate>stop if side=="LONG" else candidate<stop
+                if position.get("tick_size"):
+                    candidate=round_protective_stop(candidate,position["tick_size"],side)
+                improvement=candidate-stop if side=="LONG" else stop-candidate
+                minimum_step=max(one_r*Decimal(".25"),Decimal(".15"))
+                tightens=improvement>=minimum_step
                 trailing_hit=(entry_bar_low<=candidate if side=="LONG" else entry_bar_high>=candidate)
                 if tightens:
                     position["stop"]=str(candidate)
