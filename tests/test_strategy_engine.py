@@ -141,6 +141,31 @@ def test_aggregate_15m_uses_only_three_real_contiguous_five_minute_bars():
     assert aggregate_15m(rows[:2]) == []
 
 
+def test_strategy_uses_batch_indicators_when_rolling_snapshot_is_not_synchronized(monkeypatch):
+    import services.strategy_engine as engine
+    candles5 = bars(60)
+    candles15 = bars(30)
+    called = []
+    original_ema = engine.ema
+    def tracked_ema(*args, **kwargs):
+        called.append(True)
+        return original_ema(*args, **kwargs)
+    monkeypatch.setattr(engine, "ema", tracked_ema)
+    snapshot = {
+        "status": "READY", "rolling_sync_status": "PENDING_BUILDER_UPDATE",
+        "latest_5m_timestamp": candles5[-1]["timestamp"],
+        "latest_15m_timestamp": candles15[-1]["timestamp"],
+        "feed_generation": 7, "ema20": "999", "atr14": "999",
+        "vwap": "999", "relative_volume20": "999", "adx14": "999",
+    }
+    engine.evaluate_setup(
+        "TEST", candles5, candles15, tick_size=".05", obstacles=["120"],
+        adr_abs="10", day_range="1", indicator_snapshot=snapshot,
+        feed_generation=7,
+    )
+    assert called
+
+
 def test_no_signal_returns_setup_stage_diagnostics():
     candles = bars(60)
     session = bars(10)
