@@ -615,7 +615,7 @@ function renderScannerDeepDiagnostics(s){
  const outcome=d=>d?.outcome||{};
  const setupOf=d=>outcome(d).setup_diagnostics||d?.stages?.strategy_setup?.setup_diagnostics||d?.stages?.final_outcome?.setup_diagnostics||{};
  const matrixStages=[
-  ["daily_history","Daily history"],["daily_prefilter","Daily prefilter"],
+  ["daily_history","Daily history validation"],["daily_prefilter","Daily context calculation"],
   ["intraday_history","Intraday feed and quote validation"],["candidate_eligibility","Candidate eligibility"],
   ["volume_verification","Session volume integrity"],["rvol","Time-of-day RVOL"],
   ["final_ranking","Final candidate ranking"],["independent_validation","Data and indicator validation"],
