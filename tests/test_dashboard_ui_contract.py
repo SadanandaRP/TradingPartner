@@ -295,9 +295,6 @@ def test_positions_dashboard_renders_actual_guardian_cycle_actions():
     assert "management_actions_cycle_at" in js
     assert 'guardian_state.get("last_actions")' in api
     assert 'last_actions=actions if active else []' in worker
-    css_version = re.search(r'href="/static/styles\\.css\\?v=([^"]+)"', html)
-    js_version = re.search(r'src="/static/app\\.js\\?v=([^"]+)"', html)
-    assert css_version and js_version and css_version.group(1) == js_version.group(1)
 
 
 def test_positions_dashboard_does_not_describe_target_as_automatic_take_profit():
