@@ -1,0 +1,95 @@
+from datetime import datetime, timezone
+import time
+
+from services import scanner_data_preparation as prep
+
+
+def _bar(timestamp):
+    return {"timestamp": timestamp, "open": 100, "high": 101,
+            "low": 99, "close": 100, "volume": 1000}
+
+
+def test_shared_preparation_validates_and_returns_per_symbol_bundle(monkeypatch):
+    prep._PREPARED.clear()
+    now = datetime.now(timezone.utc)
+    now_epoch = now.timestamp()
+    m5 = [_bar(now_epoch - 400)]
+    m15 = [_bar(now_epoch - 700)]
+    monkeypatch.setattr(prep, "validate_candles", lambda rows: {"valid": True, "errors": []})
+    calls = []
+    bundle = {
+        "synchronized": True, "feed_generation": "gen-7",
+        "candles_15m": m15,
+        "current_5m_volume_verified": True,
+        "current_5m_volume_unverified_timestamps": [],
+        "current_session_cumulative_volume_valid": True,
+        "current_session_cumulative_volume": 5000,
+        "current_session_cumulative_volume_timestamp": now_epoch,
+        "current_session_cumulative_volume_observation_timestamp": now_epoch,
+        "current_5m_volume_diagnostics": [],
+    }
+
+    def build(symbol, rows, **kwargs):
+        calls.append(symbol)
+        return bundle
+
+    monkeypatch.setattr(prep, "strategy_candle_bundle", build)
+    result = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now)
+
+    assert result["status"] == "READY"
+    assert result["five_minute_fresh"] is True
+    assert result["fifteen_minute_fresh"] is True
+    assert result["volume_provenance_status"] == "VALID"
+    assert result["feed_generation"] == "gen-7"
+    assert calls == ["NSE:RELIANCE-EQ"]
+
+
+def test_preparation_cache_reuses_same_symbol_timestamp_and_generation(monkeypatch):
+    prep._PREPARED.clear()
+    now = datetime.now(timezone.utc)
+    m5 = [_bar(now.timestamp() - 400)]
+    monkeypatch.setattr(prep, "validate_candles", lambda rows: {"valid": True, "errors": []})
+    calls = []
+    bundle = {
+        "synchronized": True, "feed_generation": "gen-cache",
+        "candles_15m": [_bar(now.timestamp() - 700)],
+        "current_5m_volume_verified": True,
+        "current_session_cumulative_volume_valid": True,
+        "current_5m_volume_diagnostics": [],
+    }
+    monkeypatch.setattr(prep, "strategy_candle_bundle",
+                        lambda *args, **kwargs: (calls.append(1) or bundle))
+    first = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now)
+    second = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now)
+
+    assert first["feed_generation"] == second["feed_generation"]
+    assert len(calls) == 1
+
+
+def test_invalid_five_minute_candles_are_rejected_before_sync(monkeypatch):
+    prep._PREPARED.clear()
+    now = datetime.now(timezone.utc)
+    m5 = [_bar(now.timestamp() - 400)]
+    monkeypatch.setattr(prep, "validate_candles",
+                        lambda rows: {"valid": False, "errors": ["BAD_OHLC"]})
+    monkeypatch.setattr(prep, "strategy_candle_bundle",
+                        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not sync")))
+    result = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now)
+    assert result["status"] == "CANDLE_INVALID"
+    assert result["reason"] == "FIVE_MINUTE_CANDLE_INTEGRITY_FAILED"
+
+
+def test_preparation_summary_is_per_symbol_and_never_a_global_gate():
+    rows = {
+        "NSE:RELIANCE-EQ": {
+            "status": "READY", "current_session_cumulative_volume_valid": True,
+            "fifteen_minute_fresh": True,
+        },
+        "NSE:HDFCBANK-EQ": {"status": "STALE", "reason": "COMPLETED_5M_FEED_STALE"},
+    }
+    result = prep.snapshot_status(rows)
+    assert result["status"] == "VALID"
+    assert result["symbols_ready"] == ["NSE:RELIANCE-EQ"]
+    assert result["symbols_with_stage_failures"]["NSE:HDFCBANK-EQ"] == "COMPLETED_5M_FEED_STALE"
+    assert result["global_gate"] is False
+    assert result["entry_authorized"] is False
