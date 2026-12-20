@@ -250,12 +250,12 @@ def test_research_liquidity_score_uses_observed_spread_and_neutral_missing_value
     from decimal import Decimal
     from routers.strategy import _research_liquidity_score
 
-    # Turnover is diagnostic only; observed spread contributes a smooth score.
+    # Liquidity ranking is neutral: spread is scored once by the setup and
+    # execution-cost layers, while turnover remains diagnostic rather than a gate.
     score = _research_liquidity_score("50000000", "0.04")
-    assert score == Decimal("100") / Decimal("1.04")
+    assert score == Decimal("50")
     assert _research_liquidity_score("100000", "0.04") == score
-    # A missing quote must not be replaced with a fabricated spread percentage.
-    assert _research_liquidity_score("100000", None) == Decimal("100")
+    assert _research_liquidity_score("100000", None) == Decimal("50")
 
 
 def test_trailing_session_integrity_reports_exact_rejected_session_counts_and_reasons():
