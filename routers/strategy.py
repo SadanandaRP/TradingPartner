@@ -1297,7 +1297,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "opening_gap_status":"DIAGNOSTIC_ONLY" if "opening_gap_pct" in observation else "NOT_REACHED",
                 "opening_gap_is_rejection_gate":False},
             "candidate_eligibility":_scanner_stage_diagnostic(
-                reached=diagnostic_symbol in daily_item_symbols,
+                reached=bool(observation),
                 passed=selected,
                 reason=None if selected else (reason or "CANDIDATE_NOT_ELIGIBLE"),
                 composite_score=candidate_by_symbol.get(diagnostic_symbol,{}).get("composite_score"),
