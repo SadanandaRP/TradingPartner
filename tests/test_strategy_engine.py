@@ -322,7 +322,7 @@ def test_strategy_signal_preserves_tick_size_for_executable_entry_contract(monke
          "r_available": Decimal("3"), "target": Decimal("102")}, None))
 
     result = engine.evaluate_setup("TEST", bars(60), bars(60), tick_size="0.05",
-        obstacles=["110"], adr_abs="10", day_range="3",
+        obstacles=["110"], adr_abs="10", day_range="3", day_open="100",
         session_candles=session, time_of_day_rvol="2")
 
     assert result["status"] == "SIGNAL"
