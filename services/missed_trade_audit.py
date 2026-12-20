@@ -25,6 +25,8 @@ IST = ZoneInfo("Asia/Kolkata")
 _LOCK = RLock()
 _JOB = {"status": "NOT_RUN", "job_id": None, "started_at": None,
         "completed_at": None, "symbols_total": 0, "symbols_done": 0,
+        "stage": "NOT_RUN", "progress_pct": 0, "history_symbols_done": 0,
+        "replay_symbols_done": 0, "heartbeat_at": None,
         "results": [], "potential_setups": [], "failures": [],
         "scanner_reconciliation": {"status": "NOT_RUN", "scan_cycles_found": 0, "records_found": 0,
                                    "patterns_compared": 0, "counts_by_status": {}},
@@ -324,7 +326,9 @@ def _load_scanner_records(session_date):
 def _run_job(job_id, symbols):
     started = datetime.now(IST).isoformat()
     with _LOCK:
-        _JOB.update({"status": "RUNNING", "job_id": job_id, "started_at": started,
+        _JOB.update({"status": "RUNNING", "stage": "HISTORY_FETCH", "progress_pct": 0,
+                     "history_symbols_done": 0, "replay_symbols_done": 0,
+                     "heartbeat_at": started, "job_id": job_id, "started_at": started,
                      "completed_at": None, "symbols_total": len(symbols),
                      "symbols_done": 0, "results": [], "potential_setups": [],
                      "failures": [], "scanner_reconciliation": {"status": "PENDING", "scan_cycles_found": 0,
@@ -339,6 +343,8 @@ def _run_job(job_id, symbols):
     except Exception as exc:
         with _LOCK:
             _JOB["status"] = "ERROR"
+            _JOB["stage"] = "ERROR"
+            _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
             _JOB["failures"] = [{"reason": str(exc)[:220] or "INSTRUMENT_MASTER_UNAVAILABLE"}]
             _JOB["completed_at"] = datetime.now(IST).isoformat()
         return
@@ -361,7 +367,12 @@ def _run_job(job_id, symbols):
         except Exception as exc:
             with _LOCK:
                 _JOB["failures"].append({"symbol": symbol, "reason": type(exc).__name__})
-                _JOB["symbols_done"] = index + 1
+        finally:
+            with _LOCK:
+                _JOB["history_symbols_done"] = index + 1
+                _JOB["stage"] = "HISTORY_FETCH"
+                _JOB["progress_pct"] = round(50 * (index + 1) / max(1, len(symbols)), 1)
+                _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
         # Preserve the existing FYERS request pacing; parallel workers never
         # issue broker requests.
         if index < len(symbols) - 1:
@@ -369,11 +380,19 @@ def _run_job(job_id, symbols):
 
     if replay_tasks:
         completed_symbols = set()
+        with _LOCK:
+            _JOB["stage"] = "POINT_IN_TIME_REPLAY"
+            _JOB["replay_symbols_done"] = 0
+            _JOB["progress_pct"] = 50.0
+            _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
         def publish_replay(symbol, result):
             with _LOCK:
                 _JOB["results"].append({k: v for k, v in result.items() if k != "potential_setups"})
                 _JOB["potential_setups"].extend(result["potential_setups"])
-                _JOB["symbols_done"] = min(len(symbols), _JOB["symbols_done"] + 1)
+                _JOB["replay_symbols_done"] = min(len(replay_tasks), _JOB["replay_symbols_done"] + 1)
+                _JOB["symbols_done"] = _JOB["replay_symbols_done"]
+                _JOB["progress_pct"] = round(50 + 45 * _JOB["replay_symbols_done"] / max(1, len(replay_tasks)), 1)
+                _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
             completed_symbols.add(symbol)
 
         def record_replay_failure(symbol, exc):
@@ -381,6 +400,10 @@ def _run_job(job_id, symbols):
                 _JOB["failures"].append({"symbol": symbol,
                     "reason": (str(exc)[:220] if isinstance(exc, (MarketDataUnavailable, ValueError, TypeError, KeyError))
                                else type(exc).__name__)})
+                _JOB["replay_symbols_done"] = min(len(replay_tasks), _JOB["replay_symbols_done"] + 1)
+                _JOB["symbols_done"] = _JOB["replay_symbols_done"]
+                _JOB["progress_pct"] = round(50 + 45 * _JOB["replay_symbols_done"] / max(1, len(replay_tasks)), 1)
+                _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
 
         try:
             with ProcessPoolExecutor(max_workers=max(1, worker_count("replay_workers", len(WATCHLIST), len(replay_tasks)))) as pool:
@@ -443,6 +466,9 @@ def _run_job(job_id, symbols):
                      "Exact trigger-bar matches are distinguished from nearby scans and missing historical evidence. Older automatic summaries contain no per-symbol decisions."),
         }
         _JOB["status"] = "COMPLETE" if not _JOB["failures"] else "PARTIAL"
+        _JOB["stage"] = "COMPLETE" if not _JOB["failures"] else "PARTIAL"
+        _JOB["progress_pct"] = 100.0
+        _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
         _JOB["completed_at"] = datetime.now(IST).isoformat()
         audit_payload = {
             "job_id": _JOB["job_id"], "status": _JOB["status"],
@@ -484,7 +510,10 @@ def _start_audit_now():
         if _JOB.get("status") in {"RUNNING", "QUEUED"}:
             return snapshot()
         job_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        _JOB.update({"status": "QUEUED", "job_id": job_id, "started_at": datetime.now(IST).isoformat(),
+        queued_at = datetime.now(IST).isoformat()
+        _JOB.update({"status": "QUEUED", "stage": "QUEUED", "progress_pct": 0,
+                     "history_symbols_done": 0, "replay_symbols_done": 0,
+                     "heartbeat_at": queued_at, "job_id": job_id, "started_at": queued_at,
                      "queued_at": _JOB.get("queued_at"), "completed_at": None,
                      "symbols_total": len(WATCHLIST), "symbols_done": 0,
                      "results": [], "potential_setups": [], "failures": [],
