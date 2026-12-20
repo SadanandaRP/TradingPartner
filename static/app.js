@@ -332,7 +332,7 @@ async function refreshCandleCharts(){
  }catch(e){const status=$('overview-chart-status');if(status)status.textContent='FEED UNAVAILABLE';document.querySelectorAll('.trade-chart-status').forEach(x=>{x.textContent='FEED UNAVAILABLE';x.className='trade-chart-status stale'})}
 }
 function renderMonitor(m,gold){
- markSnapshot('positions','snapshot-positions-freshness',null,'open / closed paper positions');
+ markSnapshot('positions','snapshot-positions-freshness',null,'open paper positions');
  state.monitor=m||{};const positions=Array.isArray(m?.positions)?m.positions:[];
  const currentIds=new Set(positions.map(p=>String(p.position_id||'')).filter(Boolean));
  if(state.monitorSeen){const started=positions.filter(p=>p.position_id&&!state.openPositionIds.has(String(p.position_id)));if(started.length){const p=started[0];const extra=started.length>1?' + '+(started.length-1)+' more':'';tradeStartedAlert(p.symbol,compact(p.quantity)+(started.length>1?' positions opened':' position opened'));}}
