@@ -10,7 +10,7 @@ from datetime import timedelta
 import threading
 from typing import Any
 
-from core.time_utils import candle_is_complete, epoch_datetime
+from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date
 from services.scan_validation import validate_candles
 from services.fyers_data_socket import strategy_candle_bundle
 
@@ -149,6 +149,23 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
                       (bundle.get("current_session_cumulative_volume_reason") or "CURRENT_SESSION_VOLUME_UNAVAILABLE"),
             "valid_sessions": 0, "required_sessions": 20,
         }
+    local_session_date = observed_at.astimezone(epoch_datetime(rows[-1]["timestamp"]).tzinfo).date()
+    current_session_rows = [
+        row for row in rows
+        if epoch_ist_date(row["timestamp"]) == local_session_date
+    ]
+    # The complete 5m series has already passed the same OHLCV/timestamp
+    # validator. Project that result onto the current-session slice instead
+    # of making Scanner run the same validation again.
+    current_session_validation = {
+        "status": "PASS" if current_session_rows and validation.get("valid") is True else "FAIL",
+        "valid": bool(current_session_rows) and validation.get("valid") is True,
+        "candles_checked": len(current_session_rows),
+        "error_count": 0 if validation.get("valid") is True else int(validation.get("error_count") or 0),
+        "errors": [] if current_session_rows and validation.get("valid") is True else (
+            list(validation.get("errors") or []) or [{"reason": "NO_CURRENT_SESSION_CANDLES"}]
+        ),
+    }
     prepared = {
         "status": "READY",
         "symbol": symbol,
@@ -159,6 +176,7 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
         "latest_5m_timestamp": rows[-1].get("timestamp") if rows else None,
         "latest_5m_age_seconds": age,
         "five_minute_validation": validation,
+        "current_session_validation": current_session_validation,
         "five_minute_fresh": fresh,
         "fifteen_minute_candles": m15,
         "fifteen_minute_fresh": m15_fresh,
