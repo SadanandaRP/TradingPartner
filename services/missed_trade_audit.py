@@ -23,6 +23,7 @@ from services.scan_validation import validate_candles
 
 IST = ZoneInfo("Asia/Kolkata")
 _LOCK = RLock()
+_AUDIT_THREAD = None
 _JOB = {"status": "NOT_RUN", "job_id": None, "started_at": None,
         "completed_at": None, "symbols_total": 0, "symbols_done": 0,
         "stage": "NOT_RUN", "progress_pct": 0, "history_symbols_done": 0,
@@ -32,6 +33,10 @@ _JOB = {"status": "NOT_RUN", "job_id": None, "started_at": None,
                                    "patterns_compared": 0, "counts_by_status": {}},
         "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False,
         "parallel_fallback": None}
+
+
+def worker_thread():
+    return _AUDIT_THREAD
 
 
 def snapshot():
@@ -436,18 +441,51 @@ def _run_job(job_id, symbols):
                 _JOB["progress_pct"] = round(50 + 45 * _JOB["replay_symbols_done"] / max(1, len(replay_tasks)), 1)
                 _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
 
+        pool = None
         try:
-            with ProcessPoolExecutor(max_workers=max(1, worker_count("replay_workers", len(WATCHLIST), len(replay_tasks)))) as pool:
-                futures = {pool.submit(_audit_replay_worker, task): task[0] for task in replay_tasks}
-                for future in as_completed(futures):
+            pool = ProcessPoolExecutor(max_workers=max(1, worker_count("replay_workers", len(WATCHLIST), len(replay_tasks))))
+            futures = {pool.submit(_audit_replay_worker, task): task[0] for task in replay_tasks}
+            pending = set(futures)
+            while pending:
+                if _research_window_closed():
+                    # Running CPU jobs must be terminated, not merely cancelled:
+                    # Future.cancel() cannot stop a process that has already begun.
+                    processes = list((getattr(pool, "_processes", None) or {}).values())
+                    for process in processes:
+                        if process.is_alive():
+                            process.terminate()
+                    pool.shutdown(wait=True, cancel_futures=True)
+                    pool = None
+                    _pause_for_market_open()
+                    return
+                done = {future for future in pending if future.done()}
+                if not done:
+                    sleep(0.25)
+                    continue
+                for future in done:
                     symbol = futures[future]
-                    publish_replay(symbol, future.result())
+                    try:
+                        publish_replay(symbol, future.result())
+                    except Exception as replay_exc:
+                        record_replay_failure(symbol, replay_exc)
+                    pending.remove(future)
+            pool.shutdown(wait=True)
+            pool = None
         except Exception as exc:
+            if pool is not None:
+                pool.shutdown(wait=True, cancel_futures=True)
+                pool = None
+            if _research_window_closed():
+                _pause_for_market_open()
+                return
             # Windows spawn restrictions or a broken process pool must not leave
             # the audit stuck in RUNNING. Retry unfinished CPU work in this process.
             with _LOCK:
                 _JOB["parallel_fallback"] = type(exc).__name__
             for task in replay_tasks:
+                if _research_window_closed():
+                    _pause_for_market_open()
+                    return
                 symbol = task[0]
                 if symbol in completed_symbols:
                     continue
@@ -458,6 +496,10 @@ def _run_job(job_id, symbols):
                     with _LOCK:
                         _JOB["symbols_done"] = min(len(symbols), _JOB["symbols_done"] + 1)
                     completed_symbols.add(symbol)
+
+    if _research_window_closed():
+        _pause_for_market_open()
+        return
 
     with _LOCK:
         _JOB["stage"] = "SCANNER_RECONCILIATION"
@@ -540,8 +582,9 @@ def _mark_start_error(message):
 
 
 def _start_audit_now():
+    global _AUDIT_THREAD
     with _LOCK:
-        if _JOB.get("status") in {"RUNNING", "QUEUED"}:
+        if _JOB.get("status") in {"RUNNING", "QUEUED", "QUEUED_FOR_SAFE_WINDOW"}:
             return snapshot()
         job_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         queued_at = datetime.now(IST).isoformat()
@@ -557,6 +600,7 @@ def _start_audit_now():
                      "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False})
     thread = Thread(target=_run_job, args=(job_id, list(WATCHLIST.keys())),
                     name="missed-trade-audit", daemon=True)
+    _AUDIT_THREAD = thread
     thread.start()
     return snapshot()
 
