@@ -2,7 +2,7 @@
 import threading
 import time
 from decimal import Decimal
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from services.market_data import WATCHLIST, MarketDataUnavailable
@@ -39,6 +39,76 @@ def _update(**values):
     with _LOCK:
         _STATE.update(values)
         _STATE["heartbeat_at"] = datetime.now(timezone.utc).isoformat()
+
+
+
+def _five_minute_coverage(rows, *, start_date, end_date, holidays, now):
+    """Compare observed completed 5m bars with NSE session timestamps.
+
+    This is diagnostic only: missing bars are reported, never synthesized, and
+    do not prevent other symbols from replaying.
+    """
+    observed_by_day = {}
+    for row in rows or []:
+        stamp = int(row["timestamp"])
+        local = datetime.fromtimestamp(stamp, IST)
+        observed_by_day.setdefault(local.date(), set()).add(stamp)
+
+    holiday_dates = {str(value) for value in (holidays or [])}
+    now_ist = now.astimezone(IST)
+    sessions = []
+    gap_samples = []
+    expected_total = actual_total = missing_total = 0
+    day = start_date
+    while day <= end_date:
+        if day.weekday() < 5 and day.isoformat() not in holiday_dates:
+            session_open = datetime.combine(day, datetime.min.time(), tzinfo=IST).replace(
+                hour=9, minute=15
+            )
+            session_stamps = []
+            for index in range(75):
+                candle_open = session_open + timedelta(minutes=5 * index)
+                if candle_open + timedelta(minutes=5) <= now_ist:
+                    session_stamps.append(int(candle_open.timestamp()))
+            if session_stamps:
+                observed = observed_by_day.get(day, set())
+                missing = [stamp for stamp in session_stamps if stamp not in observed]
+                expected_count = len(session_stamps)
+                actual_count = sum(stamp in observed for stamp in session_stamps)
+                expected_total += expected_count
+                actual_total += actual_count
+                missing_total += len(missing)
+                sessions.append({
+                    "session_date": day.isoformat(),
+                    "expected_candles": expected_count,
+                    "observed_candles": actual_count,
+                    "missing_candles": len(missing),
+                    "status": "COMPLETE" if not missing else "GAPS_DETECTED",
+                })
+                for stamp in missing:
+                    if len(gap_samples) >= 20:
+                        break
+                    gap_samples.append({
+                        "session_date": day.isoformat(),
+                        "timestamp": stamp,
+                        "timestamp_ist": datetime.fromtimestamp(stamp, IST).isoformat(),
+                    })
+        day += timedelta(days=1)
+
+    return {
+        "status": ("NO_EXPECTED_COMPLETED_BARS" if expected_total == 0 else
+                   "COMPLETE" if missing_total == 0 else "GAPS_DETECTED"),
+        "expected_candles": expected_total,
+        "observed_candles": actual_total,
+        "missing_candles": missing_total,
+        "coverage_pct": (str(Decimal(actual_total) * Decimal(100) / Decimal(expected_total))
+                         if expected_total else None),
+        "sessions_expected": len(sessions),
+        "sessions_with_gaps": sum(item["missing_candles"] > 0 for item in sessions),
+        "sessions": sessions,
+        "gap_samples": gap_samples,
+        "policy": "DIAGNOSTIC_ONLY_NO_SYNTHETIC_CANDLES_OR_GLOBAL_BLOCK",
+    }
 
 
 def _run():
@@ -100,6 +170,19 @@ def _run():
             {symbol: rows for symbol, rows in candles_by_symbol.items() if rows}, nse_holidays
         )
         valid_intraday_symbols = len(candles_by_symbol)
+        history_start_date = local_date - timedelta(days=40)
+        intraday_5m_coverage = {
+            symbol: _five_minute_coverage(
+                candles_by_symbol.get(symbol, []),
+                start_date=history_start_date, end_date=local_date,
+                holidays=nse_holidays, now=now,
+            )
+            for symbol in symbols
+        }
+        coverage_gap_symbols = {
+            symbol: item for symbol, item in intraday_5m_coverage.items()
+            if item["status"] == "GAPS_DETECTED"
+        }
         if valid_intraday_symbols == 0:
             raise RuntimeError("NO_VALID_INTRADAY_HISTORY_FOR_REPLAY: " + str(history_failures["intraday_5m"])[:500])
         _update(stage="INDEX_CONTEXT", progress=72,
@@ -258,6 +341,12 @@ def _run():
                 "symbols_expected": len(symbols),
                 "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
                 "intraday_5m_symbols_loaded": valid_intraday_symbols,
+                "intraday_5m_by_symbol": intraday_5m_coverage,
+                "intraday_5m_gap_symbols": coverage_gap_symbols,
+                "intraday_5m_expected_candles": sum(x["expected_candles"] for x in intraday_5m_coverage.values()),
+                "intraday_5m_observed_candles": sum(x["observed_candles"] for x in intraday_5m_coverage.values()),
+                "intraday_5m_missing_candles": sum(x["missing_candles"] for x in intraday_5m_coverage.values()),
+                "intraday_5m_coverage_status": ("GAPS_DETECTED" if coverage_gap_symbols else "COMPLETE"),
                 "daily_failures": history_failures["daily"],
                 "intraday_5m_failures": history_failures["intraday_5m"],
                 "integrity_diagnostics": history_integrity,
@@ -269,7 +358,8 @@ def _run():
                     item.get("duplicate_rows_collapsed") is not None
                     for group in history_integrity.values() for item in group.values()
                 ),
-                "status": "COMPLETE" if not history_failures["daily"] and not history_failures["intraday_5m"] else "PARTIAL",
+                "status": ("PARTIAL" if history_failures["daily"] or history_failures["intraday_5m"] else
+                           "GAPS_DETECTED" if coverage_gap_symbols else "COMPLETE"),
             },
             "point_in_time_replay": replay,
             "backtest": backtest,
@@ -342,11 +432,18 @@ def _run():
             key: value for key, value in backtest.items()
             if key not in {"trades", "equity_curve"}
         }
-        coverage_partial = bool(history_failures["daily"] or history_failures["intraday_5m"])
+        coverage_partial = bool(history_failures["daily"] or history_failures["intraday_5m"] or coverage_gap_symbols)
         result["research_warning"] += (
             " HISTORY COVERAGE IS PARTIAL: one or more FYERS symbol series failed validation or retrieval; "
             "those symbols were excluded rather than repaired. Review history_coverage before interpreting metrics."
-            if coverage_partial else ""
+            if (history_failures["daily"] or history_failures["intraday_5m"]) else ""
+        )
+        if coverage_gap_symbols:
+            result["research_warning"] += (
+                " 5M CANDLE GAPS DETECTED: missing expected NSE session bars are listed per symbol in "
+                "history_coverage.intraday_5m_by_symbol. Gaps are diagnostic only; no candles were "
+                "synthesized and symbols were not globally blocked."
+            )
         )
         _update(status="PARTIAL" if coverage_partial else "COMPLETE", progress=100,
                 stage="PARTIAL" if coverage_partial else "COMPLETE",
