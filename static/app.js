@@ -28,19 +28,27 @@ const first=(o,keys,fallback=null)=>{for(const k of keys){if(o&&o[k]!==undefined
 const set=(id,v)=>{const el=$(id);if(el)el.textContent=v};
 const cls=v=>Number(v)>0?'positive':Number(v)<0?'negative':'neutral';
 function snapshotClock(value){const d=new Date(value);return Number.isNaN(d.getTime())?'—':d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});}
+function sourceTimestampMs(value){
+ if(value===null||value===undefined||value==='')return null;
+ const numeric=Number(value);
+ if(Number.isFinite(numeric)&&numeric>0)return numeric<1e12?numeric*1000:numeric;
+ const parsed=Date.parse(value);return Number.isFinite(parsed)?parsed:null;
+}
 function markSnapshot(key,elementId,sourceAt=null,detail=''){
- const receivedAt=Date.now();state.snapshotMeta[key]={receivedAt,sourceAt:sourceAt?Date.parse(sourceAt):null,detail};
- const node=$(elementId);if(node){node.textContent='RECEIVED '+snapshotClock(receivedAt)+(sourceAt?' · SOURCE '+snapshotClock(sourceAt):'')+(detail?' · '+detail:'');node.dataset.state='live';node.title='Browser receipt time is shown separately from the source record time.';}
+ const receivedAt=Date.now(),sourceMs=sourceTimestampMs(sourceAt);
+ state.snapshotMeta[key]={receivedAt,sourceAt:sourceMs,detail};
+ const node=$(elementId);if(node){node.textContent='RECEIVED '+snapshotClock(receivedAt)+(sourceMs?' · SOURCE '+snapshotClock(sourceMs):'')+(detail?' · '+detail:'');node.dataset.state='live';node.title='Source-event age and browser receipt age are tracked separately.';}
 }
 function refreshSnapshotAges(){
  const limits={scanner:90000,datafeed:15000,journal:15000,positions:15000,'closed-positions':15000,analytics:90000,excursions:90000,system:90000,markets:15000,execution:90000,risk:15000};
  for(const [key,limit] of Object.entries(limits)){
   const meta=state.snapshotMeta[key];if(!meta)continue;
   const node=$('snapshot-'+key+'-freshness');if(!node)continue;
-  const age=Math.max(0,Math.floor((Date.now()-meta.receivedAt)/1000));
+  const ageBase=meta.sourceAt||meta.receivedAt;
+  const age=Math.max(0,Math.floor((Date.now()-ageBase)/1000));
   const stale=age*1000>limit||meta.unavailable===true;node.dataset.state=stale?'stale':'live';
   const stateLabel=meta.unavailable?'UNAVAILABLE · ':stale?'STALE · ':'LIVE · ';
-  node.textContent=stateLabel+age+'s since received'+(meta.sourceAt?' · SOURCE '+snapshotClock(meta.sourceAt):'')+(meta.detail?' · '+meta.detail:'');
+  node.textContent=stateLabel+age+'s since '+(meta.sourceAt?'source':'received')+(meta.sourceAt?' · SOURCE '+snapshotClock(meta.sourceAt):'')+(meta.detail?' · '+meta.detail:'');
  }
 }
 const sign=v=>Number(v)>0?'+':'';
@@ -988,7 +996,7 @@ function renderGovernancePages(){
  const put=(id,v)=>set(id,v===null||v===undefined||v===''?'—':String(v));
  markSnapshot('risk','snapshot-risk-freshness',null,'local paper ledger risk snapshot');
  put('risk-data-status',r.risk_data_status||'NOT REPORTED');put('risk-equity',money(r.equity));put('risk-active',money(r.active_stop_risk));put('risk-global-remaining',money(r.global_risk_remaining));put('risk-daily-remaining',money(r.daily_loss_remaining));
- const budget=[['Global active stop-risk limit',money(r.global_active_risk_limit)],['Active stop risk',money(r.active_stop_risk)],['Remaining global risk',money(r.global_risk_remaining)],['Daily realized net P&L',money(r.daily_realized_pnl)],['Daily loss limit',money(r.daily_loss_limit)],['Daily loss remaining',money(r.daily_loss_remaining)],['Losing trades today',r.losing_trades_today??'—'],['Open positions',g.positions?.open??'—'],['Maximum positions',g.positions?.capacity??'—'],['Closed positions',g.positions?.closed??'—']];
+ const policy=r.policy||{};const budget=[['Risk per trade',policy.risk_per_trade_pct==null?'—':policy.risk_per_trade_pct+'%'],['Daily loss limit policy',policy.daily_loss_limit_pct==null?'—':policy.daily_loss_limit_pct+'%'],['Maximum losing trades / day',policy.max_daily_losses??'—'],['Global active stop-risk policy',policy.global_active_stop_risk_pct==null?'—':policy.global_active_stop_risk_pct+'%'],['Cash utilization cap',policy.cash_utilization_cap_pct==null?'—':policy.cash_utilization_cap_pct+'%'],['Global active stop-risk limit',money(r.global_active_risk_limit)],['Active stop risk',money(r.active_stop_risk)],['Remaining global risk',money(r.global_risk_remaining)],['Daily realized net P&L',money(r.daily_realized_pnl)],['Daily loss limit',money(r.daily_loss_limit)],['Daily loss remaining',money(r.daily_loss_remaining)],['Losing trades today',r.losing_trades_today??'—'],['Open positions',g.positions?.open??'—'],['Maximum positions',g.positions?.capacity??'—'],['Closed positions',g.positions?.closed??'—']];
  setHtml('risk-budget-details',budget.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join(''));
  const controls=[['Application mode',g.mode||'—'],['Live broker orders',g.live_orders_enabled===false?'DISABLED':'NOT CONFIRMED'],['Kill switch',g.kill_switch||'NOT REPORTED'],['Entry authorization','Per-candidate central authority'],['Risk source',g.source||'—'],['Risk calculation',r.risk_data_status||'NOT REPORTED']];
  setHtml('risk-control-details',controls.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join(''));
