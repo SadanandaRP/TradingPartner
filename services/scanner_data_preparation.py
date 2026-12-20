@@ -117,9 +117,11 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
 def snapshot_status(rows: dict[str, dict]):
     """Summarize per-symbol preparation without making individual symbols a global gate."""
     total = len(rows)
-    ready = [symbol for symbol, row in rows.items() if row.get("status") == "READY"]
-    volume_ready = [symbol for symbol, row in rows.items()
-                    if row.get("status") == "READY" and row.get("current_session_cumulative_volume_valid") is True]
+    ready = [symbol for symbol, row in rows.items()
+             if row.get("status") == "READY"
+             and row.get("current_session_cumulative_volume_valid") is True
+             and row.get("fifteen_minute_fresh") is True]
+    volume_ready = list(ready)
     reasons = {}
     for symbol, row in rows.items():
         if row.get("status") != "READY":
