@@ -15,7 +15,7 @@ def _prepare(monkeypatch, tmp_path, db_name):
     monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
     monkeypatch.setattr(market_session, "market_session_status", lambda *a, **k: {
         "status": "OPEN", "session_date": "2026-12-07", "calendar_verified": True,
-        "is_trading_day": True, "entry_window_allowed_by_clock": True,
+        "is_trading_day": True, "market_open": True, "entry_window_allowed_by_clock": True,
     })
     monkeypatch.setattr(journal, "verify_chain", lambda: {"valid": True})
 
