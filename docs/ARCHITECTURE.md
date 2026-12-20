@@ -131,16 +131,26 @@ Known policy/implementation limitations remain explicit: no verified persistent 
 
 A strategy signal carries the raw structural-stop and runway inputs: pullback
 extremes, ATR(14), the 14-session average daily high-low range, regular-session
-open, and forward obstacle levels. The independent decision validator rebuilds
-the structural stop and available runway from those inputs; it does not trust
-the reported `runway_r` value alone. A candidate must have at least 2.0R of
-available space after the structural stop is established.
+open, current-session high/low, observed spread and forward obstacle levels.
+ADR capacity is 85% of the 14-session average daily high-low range, less the
+actual current-session high-low range already consumed. Directional movement
+from the open remains a diagnostic; it is not substituted for range consumption.
 
-The executable order contract repeats the 2R and target-boundary checks using
-the actual quote-side entry (ask for LONG, bid for SHORT). If the quote-side
-entry consumes the minimum runway or moves the target beyond the nearest
-forward obstacle / remaining ADR budget, paper entry is rejected. It does not
-widen the initial stop or silently relax the target boundary.
+Forward obstacle distance is reduced by a buffer equal to the greater of one
+instrument tick or the observed full bid/ask spread expressed as a price
+distance. Forward levels include previous-session extremes, confirmed
+two-left/two-right pivots from recent completed daily history, the most recent
+fully completed ISO week high/low, and current-session high/low. The current
+ISO week is excluded from weekly levels; incomplete/future daily bars are not
+used.
+
+The independent decision validator rebuilds the structural stop and available
+runway from these inputs. The executable order contract repeats the 2R and
+target-boundary checks using the actual quote-side entry (ask for LONG, bid for
+SHORT), extends the session range if that quote moves beyond signal-time
+high/low, and recalculates the spread buffer from actual bid/ask. Insufficient
+executable room rejects paper entry. The 2R value remains a minimum
+entry-space requirement, not a fixed take-profit.
 
 The 2R value is a minimum entry-space requirement, not a fixed take-profit.
 The existing cost-adjusted protective-stop ladder and uncapped upside remain
