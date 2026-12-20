@@ -132,9 +132,17 @@ def _valid_signal(side="LONG"):
     modules = {"adx_momentum":"100","dual_relative_strength":"100",
                "time_of_day_rvol":"100","golden_retracement":"100",
                "candle_conviction_spread":"100"}
+    session_high=max(Decimal(str(row["high"])) for row in rows)
+    session_low=min(Decimal(str(row["low"])) for row in rows)
     signal = {"status":"SIGNAL","side":side,"trigger_bar_timestamp":rows[-1]["timestamp"],
               "entry_reference":entry,"stop_loss":stop,"target_price":target,
-              "one_r":"1.00","runway_r":"2.00","score":"100","module_scores":modules}
+              "one_r":"1.00","runway_r":"2.45","score":"100","module_scores":modules,
+              "runway_constraints":{
+                  "pullback_low":"107.50" if side=="LONG" else "101.50",
+                  "pullback_high":"108.00" if side=="LONG" else "102.50",
+                  "atr14":"2.00","adr_abs":"20.00","day_open":"100.00",
+                  "session_high":str(session_high),"session_low":str(session_low),
+                  "spread_pct":"0.00","obstacles":["110.00" if side=="LONG" else "100.00"]}}
     return rows, signal
 
 
