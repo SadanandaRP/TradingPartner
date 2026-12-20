@@ -27,6 +27,8 @@ _ROLLING_STATES = {}
 _LATEST_PAYLOADS = {}
 _PUBLISH_DIAGNOSTICS = {}
 _PROCESSING_SYMBOLS = set()
+_RETRY_NOT_BEFORE = {}
+_SYMBOL_LOCKS = {}
 _STATE = {
     "status": "STOPPED",
     "worker_alive": False,
@@ -44,6 +46,11 @@ _STATE = {
 
 def _decimal_text(value):
     return str(value) if value is not None else None
+
+
+def _symbol_lock(symbol):
+    with _LOCK:
+        return _SYMBOL_LOCKS.setdefault(str(symbol), threading.RLock())
 
 
 def _session_gap_diagnostics(rows, interval_seconds):
@@ -128,9 +135,10 @@ def _symbol_sync_diagnostics(symbol, processed):
             processing_lag = round(max(0.0, processed_at - float(published_at)), 3)
         except (TypeError, ValueError, OverflowError):
             processing_lag = None
-    state = _ROLLING_STATES.get(symbol)
-    five_rows = list(state.five_rows_by_timestamp.values()) if state else []
-    fifteen_rows = list(state.fifteen_rows_by_timestamp.values()) if state else []
+    with _symbol_lock(symbol):
+        state = _ROLLING_STATES.get(symbol)
+        five_rows = list(state.five_rows_by_timestamp.values()) if state else []
+        fifteen_rows = list(state.fifteen_rows_by_timestamp.values()) if state else []
     return {
         "rolling_sync_status": sync_status,
         "builder_latest_5m_timestamp": builder_five,
@@ -193,10 +201,13 @@ def _record_published_updates(payload):
         corrected = int(previous.get("corrected_update_count") or 0)
         known_payload = _LATEST_PAYLOADS.get(symbol) or {}
         pending_payload = _PENDING_PAYLOADS.get(symbol) or {}
-        state = _ROLLING_STATES.get(symbol)
+        with _symbol_lock(symbol):
+            state = _ROLLING_STATES.get(symbol)
+            state_five = dict(state.five_rows_by_timestamp) if state else {}
+            state_fifteen = dict(state.fifteen_rows_by_timestamp) if state else {}
         for frame, latest_key, known_rows in (
-            ("five", "builder_latest_5m_timestamp", state.five_rows_by_timestamp if state else {}),
-            ("fifteen", "builder_latest_15m_timestamp", state.fifteen_rows_by_timestamp if state else {}),
+            ("five", "builder_latest_5m_timestamp", state_five),
+            ("fifteen", "builder_latest_15m_timestamp", state_fifteen),
         ):
             known = dict(known_rows)
             for source in (known_payload, pending_payload):
@@ -224,29 +235,44 @@ def _record_published_updates(payload):
 
 
 def _merge_payloads(previous, incoming):
-    """Merge incremental completed-candle updates by timestamp."""
+    """Merge completed updates, retaining this session's candles across reconnects."""
     if not previous:
         return incoming
-    if int(previous.get("feed_generation") or 0) != int(incoming.get("feed_generation") or 0):
-        return incoming
+    previous_generation = int(previous.get("feed_generation") or 0)
+    incoming_generation = int(incoming.get("feed_generation") or 0)
+    if previous_generation != incoming_generation:
+        from core.time_utils import IST
+        incoming_stamps = [
+            int(row["timestamp"])
+            for frame in ("five", "fifteen")
+            for row in incoming.get(frame, ())
+        ]
+        session_day = (
+            epoch_ist_date(max(incoming_stamps))
+            if incoming_stamps else datetime.now(IST).date()
+        )
+        previous_rows = {
+            frame: tuple(row for row in previous.get(frame, ())
+                         if epoch_ist_date(row["timestamp"]) == session_day)
+            for frame in ("five", "fifteen")
+        }
+        incoming_rows = {
+            frame: tuple(row for row in incoming.get(frame, ())
+                         if epoch_ist_date(row["timestamp"]) == session_day)
+            for frame in ("five", "fifteen")
+        }
+    else:
+        previous_rows, incoming_rows = previous, incoming
     merged = dict(previous)
     for frame in ("five", "fifteen"):
-        rows = {
-            int(row["timestamp"]): dict(row)
-            for row in previous.get(frame, ())
-        }
-        rows.update({
-            int(row["timestamp"]): dict(row)
-            for row in incoming.get(frame, ())
-        })
+        rows = {int(row["timestamp"]): dict(row) for row in previous_rows.get(frame, ())}
+        rows.update({int(row["timestamp"]): dict(row) for row in incoming_rows.get(frame, ())})
         merged[frame] = tuple(rows[key] for key in sorted(rows))
     merged["generation"] = max(
         int(previous.get("generation") or 0),
         int(incoming.get("generation") or 0),
     )
-    merged["feed_generation"] = int(
-        incoming.get("feed_generation", previous.get("feed_generation", 0)) or 0
-    )
+    merged["feed_generation"] = incoming_generation
     merged["published_at"] = incoming.get("published_at") or previous.get("published_at")
     return merged
 
@@ -532,7 +558,7 @@ class _RollingState:
         self.fifteen_count += 1
 
 
-def _calculate(payload):
+def _calculate_unlocked(payload):
     symbol = payload["symbol"]
     (historical_five, historical_fifteen), seed_error = _history_seed(symbol)
     if not historical_five or len(historical_fifteen) < 28:
@@ -720,6 +746,17 @@ def _calculate(payload):
     }
 
 
+def _calculate(payload):
+    """Serialize per-symbol mutations and rebuild from all published live rows."""
+    symbol = str(payload["symbol"])
+    with _LOCK:
+        latest_payload = _LATEST_PAYLOADS.get(symbol)
+    if latest_payload is not None:
+        payload = _merge_payloads(latest_payload, payload)
+    with _symbol_lock(symbol):
+        return _calculate_unlocked(payload)
+
+
 def _worker():
     with _LOCK:
         _STATE.update(status="RUNNING", last_error=None)
@@ -733,15 +770,19 @@ def _worker():
                 for pending_symbol in tuple(_PENDING_PAYLOADS):
                     if pending_symbol in _QUEUED_SYMBOLS:
                         continue
+                    if time.monotonic() < _RETRY_NOT_BEFORE.get(pending_symbol, 0):
+                        continue
                     try:
                         _QUEUE.put_nowait(pending_symbol)
                     except queue.Full:
                         break
                     _QUEUED_SYMBOLS.add(pending_symbol)
             continue
+        payload = None
         try:
             with _LOCK:
                 payload = _PENDING_PAYLOADS.pop(symbol, None)
+                _RETRY_NOT_BEFORE.pop(symbol, None)
                 _QUEUED_SYMBOLS.discard(symbol)
                 if payload is not None:
                     _PROCESSING_SYMBOLS.add(symbol)
@@ -763,6 +804,11 @@ def _worker():
             with _LOCK:
                 _STATE["failed_symbols"] += 1
                 _STATE["last_error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+                if payload is not None:
+                    _PENDING_PAYLOADS[symbol] = _merge_payloads(
+                        _PENDING_PAYLOADS.get(symbol), payload,
+                    )
+                    _RETRY_NOT_BEFORE[symbol] = time.monotonic() + 2.0
             _set_symbol(
                 payload.get("symbol", "UNKNOWN"), status="ERROR",
                 last_error=f"{type(exc).__name__}: {str(exc)[:200]}",
@@ -791,6 +837,8 @@ def start_rolling_indicator_worker():
         _PENDING_PAYLOADS.clear()
         _QUEUED_SYMBOLS.clear()
         _PROCESSING_SYMBOLS.clear()
+        _RETRY_NOT_BEFORE.clear()
+        _SYMBOL_LOCKS.clear()
         _STATE.update(
             status="STARTING", published=0, processed=0, dropped=0,
             failed_symbols=0, last_error=None, last_processed_at=None, symbols={},
