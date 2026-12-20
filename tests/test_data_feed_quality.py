@@ -759,3 +759,43 @@ def test_one_minute_source_validity_does_not_require_every_clock_minute():
     assert result["1m"]["symbols_missing_continuous_source"] == []
     assert "missing clock minutes remain diagnostics" in result["1m"]["continuity_definition"]
 
+
+
+def test_data_feed_quality_validates_preparation_stages_per_symbol(monkeypatch):
+    from services import fyers_data_socket, market_data, fyers_history, scanner_data_preparation
+
+    monkeypatch.setattr(market_data, "WATCHLIST", {
+        "RELIANCE": "NSE:RELIANCE-EQ",
+        "HDFCBANK": "NSE:HDFCBANK-EQ",
+    })
+    monkeypatch.setattr(fyers_data_socket, "snapshot", lambda: {"connected": True})
+    monkeypatch.setattr(api, "_build_data_feed_quality", lambda state: {
+        "status": "HEALTHY", "live_feed_status": "HEALTHY",
+        "transport_connected": True, "recovery_required": False,
+        "reconnect_gap_detected": False,
+        "market_session": {"is_closed": False},
+        "entry_authorized": False, "live_orders_enabled": False,
+    })
+    monkeypatch.setattr(fyers_history, "fetch_strategy_history", lambda *a, **k: [])
+    def prepare(symbol, rows, observed_at, **kwargs):
+        if symbol == "NSE:RELIANCE-EQ":
+            return {
+                "status": "READY",
+                "current_session_cumulative_volume_valid": True,
+                "fifteen_minute_fresh": True,
+                "historical_volume_baseline_status": "VALID",
+            }
+        return {"status": "STALE", "reason": "COMPLETED_5M_FEED_STALE"}
+    monkeypatch.setattr(scanner_data_preparation, "prepare_intraday_feed", prepare)
+    monkeypatch.setattr(api, "_DATA_PREPARATION_CACHE", {"checked_at": 0.0, "payload": None})
+
+    result = api.data_feed_quality()
+
+    assert result["status"] == "VALID"
+    assert result["scanner_feed_status"] == "VALID"
+    assert result["scanner_startup_status"] == "READY"
+    assert result["data_preparation"]["symbols_ready"] == ["NSE:RELIANCE-EQ"]
+    assert result["data_preparation"]["symbols_with_stage_failures"]["NSE:HDFCBANK-EQ"] == "COMPLETED_5M_FEED_STALE"
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
