@@ -790,6 +790,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                             "checked_at":prepared.get("checked_at"),"maximum_age_seconds":360}]})
                     symbol_skip_reasons[symbol]="COMPLETED_5M_FEED_STALE"
                     continue
+                if prepared["status"]=="FIFTEEN_MINUTE_STALE":
+                    validation_counts["intraday_stale"]+=1
+                    validation_failures.append({"symbol":symbol,"stage":"FIFTEEN_MINUTE_FRESHNESS",
+                        "details":[{"reason":"COMPLETED_15M_FEED_STALE",
+                            "latest_completed_timestamp":prepared.get("latest_15m_timestamp"),
+                            "latest_completed_age_seconds":prepared.get("latest_15m_age_seconds"),
+                            "maximum_age_seconds":prepared.get("maximum_age_seconds")}]})
+                    symbol_skip_reasons[symbol]="COMPLETED_15M_FEED_STALE"
+                    continue
                 if prepared["status"]=="QUOTE_UNAVAILABLE":
                     quote_issue=prepared["reason"]
                     symbol_skip_reasons[symbol]=quote_issue
