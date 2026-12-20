@@ -1238,7 +1238,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # Publish one explicit stage record for every requested symbol. Values are
     # sourced only from evidence observed during this scan; unreached stages
     # remain NOT_REACHED rather than being represented as zero or passed.
-    preliminary_by_symbol={row["symbol"]:row for row in preliminary_watchlist}
+    candidate_by_symbol={row["symbol"]:row for row in candidates}
     verified_by_symbol={row["symbol"]:row for row in volume_verified_candidates}
     ranked_by_symbol={row["symbol"]:row for row in ranked}
     outcome_by_symbol={row.get("symbol"):row for row in results if row.get("symbol")}
@@ -1257,7 +1257,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         observation=candidate_observations.get(diagnostic_symbol) or {}
         outcome=outcome_by_symbol.get(diagnostic_symbol)
         reason=symbol_skip_reasons.get(diagnostic_symbol) or (outcome or {}).get("reason")
-        selected=diagnostic_symbol in preliminary_by_symbol
+        selected=diagnostic_symbol in candidate_by_symbol
         checked=diagnostic_symbol in volume_checked_symbols
         volume_verified=diagnostic_symbol in volume_verified_symbols
         rvol_passed=diagnostic_symbol in verified_by_symbol
@@ -1292,11 +1292,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "spread_status":"OBSERVED" if observation.get("spread_basis")=="OBSERVED" else ("UNAVAILABLE" if observation else "NOT_REACHED"),
                 "opening_gap_status":"DIAGNOSTIC_ONLY" if "opening_gap_pct" in observation else "NOT_REACHED",
                 "reason":None if ctx else reason},
-            "preliminary_watchlist":{
+            "candidate_eligibility":{
                 "status":"SELECTED" if selected else ("NOT_SELECTED" if diagnostic_symbol in candidate_symbols else "NOT_REACHED"),
-                "composite_score":preliminary_by_symbol.get(diagnostic_symbol,{}).get("composite_score"),
-                "sector":preliminary_by_symbol.get(diagnostic_symbol,{}).get("sector"),
-                "reason":None if selected else (reason or ("NOT_SELECTED_BY_PRELIMINARY_RANKING" if diagnostic_symbol in candidate_symbols else None))},
+                "composite_score":None,
+                "sector":candidate_by_symbol.get(diagnostic_symbol,{}).get("sector"),
+                "reason":None if selected else (reason or ("CANDIDATE_ELIGIBILITY_NOT_MET" if diagnostic_symbol in candidate_symbols else None))},
             "volume_verification":{
                 "status":"VERIFIED" if volume_verified else ("FAILED" if checked else "NOT_REACHED"),
                 "checked":checked,
@@ -1318,15 +1318,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "composite_score":ranked_by_symbol.get(diagnostic_symbol,{}).get("composite_score")},
             "independent_validation":_scanner_stage_diagnostic(
                 reached=is_ranked,
-                passed=diagnostic_symbol in decisions_by_symbol,
+                passed=bool(ranked_validation_by_symbol.get(diagnostic_symbol) and not ranked_validation_by_symbol[diagnostic_symbol].get("error") and len(ctx.get("m15", [])) >= 30 and ranked_validation_by_symbol[diagnostic_symbol].get("today") and ranked_validation_by_symbol[diagnostic_symbol].get("today_validation", {}).get("valid") and ranked_validation_by_symbol[diagnostic_symbol].get("indicator_validation", {}).get("valid")) if ctx else False,
                 reason=next((str(item.get("details")) for item in failures_by_symbol.get(diagnostic_symbol,[])
                              if item.get("stage") in {"INDEPENDENT_VALIDATION","CURRENT_SESSION_CANDLES","INDICATORS"}), reason),
             ),
             "strategy_evaluation":_scanner_stage_diagnostic(
                 reached=diagnostic_symbol in decisions_by_symbol,
-                passed=bool((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result")),
+                passed=bool(diagnostic_symbol in decisions_by_symbol and not (decisions_by_symbol.get(diagnostic_symbol) or {}).get("error") and isinstance((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result"), dict)),
                 reason=(decisions_by_symbol.get(diagnostic_symbol) or {}).get("error"),
-                result_status=((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("status"),
+                result_status=((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("status"), outcome_explanation="PASSED means evaluation executed without error; result_status records SIGNAL or NO_SIGNAL.",
             ),
             "strategy_setup":_scanner_stage_diagnostic(
                 reached=diagnostic_symbol in decisions_by_symbol,
