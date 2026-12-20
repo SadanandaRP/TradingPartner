@@ -16,6 +16,7 @@ _LOCK = threading.RLock()
 _STOP = threading.Event()
 _THREAD = None
 _RUNNING = False
+_WINDOW_CLOSED = threading.Event()
 _ALLOWED = {"historical_validation", "missed_trade_audit"}
 _SAFE_START = (15, 35)
 
@@ -39,11 +40,38 @@ def _write_queue(items):
                    (_QUEUE_KEY, payload))
 
 
+def _research_window(now=None):
+    now = (now or datetime.now(IST)).astimezone(IST)
+    calendar = load_nse_holidays()
+    if not calendar.get("available"):
+        return False, calendar.get("reason") or "NSE_HOLIDAY_CALENDAR_UNAVAILABLE"
+    if not is_nse_trading_day(now.date(), calendar.get("holidays") or set()):
+        return True, "NON_TRADING_DAY"
+    clock = (now.hour, now.minute)
+    if (9, 15) <= clock < _SAFE_START:
+        return False, "NSE_MARKET_HOURS"
+    if clock < (9, 15):
+        return True, "PRE_MARKET_WINDOW"
+    return True, "POST_MARKET_SAFE_WINDOW"
+
+
+def research_window_status():
+    allowed, reason = _research_window()
+    return {"allowed": allowed, "reason": reason, "timezone": "Asia/Kolkata",
+            "market_open": "09:15", "market_close": "15:30", "post_market_start": "15:35",
+            "entry_authorized": False, "live_orders_enabled": False}
+
+
+def should_stop_research():
+    """Workers poll this between bounded units of work and yield at market open."""
+    return _WINDOW_CLOSED.is_set()
+
+
 def queue_snapshot():
     with _LOCK:
         return {"queued_jobs": _read_queue(), "scheduler_running": bool(_THREAD and _THREAD.is_alive()),
-                "active_heavy_research_job": _active_job(), "entry_authorized": False,
-                "live_orders_enabled": False}
+                "active_heavy_research_job": _active_job(), "market_window": research_window_status(),
+                "entry_authorized": False, "live_orders_enabled": False}
 
 
 def _active_job():
@@ -63,6 +91,14 @@ def request(job):
     """Persist a deduplicated request; never launch heavy work in the caller."""
     if job not in _ALLOWED:
         raise ValueError("UNSUPPORTED_RESEARCH_JOB")
+    allowed, reason = _research_window()
+    if not allowed:
+        blocked = "MARKET_HOURS_BLOCKED" if reason == "NSE_MARKET_HOURS" else "RESEARCH_WINDOW_UNAVAILABLE"
+        message = ("Research Validation is disabled during NSE market hours (09:15–15:30 IST)."
+                   if reason == "NSE_MARKET_HOURS" else
+                   "Research cannot start because the verified NSE calendar is unavailable.")
+        return {"status": blocked, "job": job, "reason": reason, "message": message,
+                "entry_authorized": False, "live_orders_enabled": False}
     with _LOCK:
         if _active_job() == job:
             return {"status": "RUNNING", "job": job,
@@ -72,14 +108,14 @@ def request(job):
         existing = next((item for item in items if item.get("job") == job), None)
         if not existing:
             now = datetime.now(IST).isoformat()
-            items.append({"job": job, "queued_at": now, "status": "QUEUED_UNTIL_MARKET_CLOSE"})
+            items.append({"job": job, "queued_at": now, "status": "QUEUED_FOR_SAFE_WINDOW"})
             _write_queue(items)
         else:
             existing["status"] = "QUEUED_UNTIL_MARKET_CLOSE"
             _write_queue(items)
     _publish_queued_state(job)
     return {"status": "QUEUED_UNTIL_MARKET_CLOSE", "job": job,
-            "message": "Research request saved. It will run after the NSE session closes.",
+            "message": "Research request saved. It will run in the next safe research window.",
             "entry_authorized": False, "live_orders_enabled": False}
 
 
@@ -88,8 +124,8 @@ def _publish_queued_state(job):
     if job == "historical_validation":
         from services.historical_validation_worker import _update, snapshot
         if snapshot().get("status") not in {"RUNNING", "QUEUED"}:
-            _update(status="QUEUED_UNTIL_MARKET_CLOSE", stage="WAITING_FOR_MARKET_CLOSE",
-                    detail="Queued; live feed and scanner have priority.",
+            _update(status="QUEUED_UNTIL_MARKET_CLOSE", stage="WAITING_FOR_SAFE_WINDOW",
+                    detail="Queued; research runs only outside NSE market hours.",
                     queued_at=now, entry_authorized=False, live_orders_enabled=False)
     else:
         from services.missed_trade_audit import _set_deferred
@@ -97,15 +133,7 @@ def _publish_queued_state(job):
 
 
 def _market_close_ready(now=None):
-    now = (now or datetime.now(IST)).astimezone(IST)
-    calendar = load_nse_holidays()
-    if not calendar.get("available"):
-        return False, calendar.get("reason") or "NSE_HOLIDAY_CALENDAR_UNAVAILABLE"
-    if not is_nse_trading_day(now.date(), calendar.get("holidays") or set()):
-        return False, "NOT_AN_NSE_TRADING_DAY"
-    if (now.hour, now.minute) < _SAFE_START:
-        return False, "WAITING_FOR_NSE_MARKET_CLOSE"
-    return True, "MARKET_CLOSED_SAFE_WINDOW"
+    return _research_window(now)
 
 
 def _start_job(job):
@@ -132,6 +160,10 @@ def _run_scheduler():
     while not _STOP.is_set():
         try:
             ready, reason = _market_close_ready()
+            if ready:
+                _WINDOW_CLOSED.clear()
+            else:
+                _WINDOW_CLOSED.set()
             if ready and not _RUNNING:
                 with _LOCK:
                     items = _read_queue()
@@ -152,6 +184,9 @@ def _run_scheduler():
                             if _job_terminal(job):
                                 completed = True
                                 break
+                            allowed_now, _ = _research_window()
+                            if not allowed_now:
+                                _WINDOW_CLOSED.set()
                             if _STOP.wait(2):
                                 break
                     except Exception as exc:
@@ -196,6 +231,11 @@ def start_scheduler():
         if _THREAD and _THREAD.is_alive():
             return
         _STOP.clear()
+        allowed, _ = _research_window()
+        if allowed:
+            _WINDOW_CLOSED.clear()
+        else:
+            _WINDOW_CLOSED.set()
         _THREAD = threading.Thread(target=_run_scheduler, name="DeferredResearchScheduler", daemon=True)
         _THREAD.start()
     # Re-publish persisted requests after process restart so status endpoints remain truthful.
