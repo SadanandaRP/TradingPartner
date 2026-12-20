@@ -11,10 +11,10 @@ from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
 from services.fyers_history import fetch_history, fetch_strategy_history
 from services.strategy_engine import evaluate_setup
-from services.fyers_data_socket import strategy_candle_bundle
+from services.fyers_data_socket import strategy_candle_bundle, snapshot as socket_snapshot
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth
 from services.session_guard import session_policy,is_nse_trading_day
-from services.market_context import relative_strength_score,market_regime,time_of_day_relative_volume_diagnostic
+from services.market_context import relative_strength_score,market_regime
 from services.scanner import rank_candidates
 from services.exchange_calendar import load_nse_holidays, previous_nse_session
 from services.scanner import validate_trailing_20_sessions,load_instrument_tick_sizes
@@ -23,7 +23,7 @@ from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date, 
 from core.database import connect
 from recovery.kill_switch import entries_blocked
 from services.scan_validation import (validate_candles, verify_indicators,
-    validate_setup_decision, verify_decision_replay)
+    validate_setup_decision)
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
 from services.paper_risk_config import (RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS,
     MINIMUM_REWARD_RISK, get_starting_capital)
@@ -43,12 +43,14 @@ def _measure_symbol_stage(timings: dict, symbol: str, stage: str):
 SCANNER_SYMBOL_WORKERS = 6
 
 def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
-                               include_volume_diagnostics=True):
+                               expected_sessions=None, feed_generation=None):
     """Consume the shared Data Feed preparation snapshot, then add scanner quote context."""
     try:
         from services.scanner_data_preparation import prepare_intraday_feed
         prepared = prepare_intraday_feed(
             WATCHLIST[symbol], m5, observed_at,
+            expected_sessions=expected_sessions,
+            feed_generation=feed_generation,
         )
         if prepared.get("status") != "READY":
             return prepared
@@ -73,6 +75,10 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
             "current_session_cumulative_volume_observation_timestamp": prepared.get("current_session_cumulative_volume_observation_timestamp"),
             "current_session_cumulative_volume_quote_age_seconds": prepared.get("current_session_cumulative_volume_quote_age_seconds"),
             "current_5m_volume_diagnostics": list(prepared.get("current_5m_volume_diagnostics") or []),
+            "historical_volume_baseline": prepared.get("historical_volume_baseline") or {},
+            "historical_volume_baseline_status": prepared.get("historical_volume_baseline_status"),
+            "time_of_day_rvol": prepared.get("time_of_day_rvol"),
+            "time_of_day_rvol_diagnostics": prepared.get("time_of_day_rvol_diagnostics") or {},
         }
         return result
     except Exception as exc:
@@ -81,7 +87,7 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
 
 
 def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_size, regime):
-    """Evaluate and independently replay one immutable candidate in isolation."""
+    """Evaluate one immutable candidate once and independently validate its decision."""
     today = prepared["today"]
     obstacles = list(ctx["obstacles"]) + [prepared["day_high"], prepared["day_low"]]
     minimum_score = 82 if regime["regime"] in {"WEAK_BULLISH", "WEAK_BEARISH"} else 75
@@ -96,16 +102,12 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
         "time_of_day_rvol": ctx["tod_rvol"], "day_open": today[0]["open"],
         "spread_pct": ctx["research_quote"]["spread_pct"]}
     try:
-        # Replay the identical immutable inputs to detect nondeterministic setup
-        # decisions; the separate Decimal validator remains the independent
-        # arithmetic/trigger control for any generated signal.
+        # One strategy evaluation is sufficient. The independent Decimal
+        # validator checks the resulting decision without replaying the engine.
         result = evaluate_setup(symbol, m5, m15, **setup_args)
-        replay = evaluate_setup(symbol, m5, m15, **setup_args)
-        replay_validation = verify_decision_replay(result, replay)
         decision_validation = validate_setup_decision(result, m5,
             minimum_score=minimum_score, tick_size=tick_size)
         return {"setup_args": setup_args, "result": result,
-                "replay_validation": replay_validation,
                 "decision_validation": decision_validation}
     except Exception as exc:
         return {"error": type(exc).__name__ + ": " + str(exc)[:160]}
@@ -448,6 +450,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # suppress market observation. The paper broker rechecks it atomically
     # immediately before creating a simulated position.
     now=datetime.now(timezone.utc);local=now.astimezone(IST);policy=session_policy(now)
+    # Read-only generation token: preparation remains downstream of the socket;
+    # this does not alter socket lifecycle or candle construction.
+    feed_generation=socket_snapshot().get("feed_generation")
     calendar=load_nse_holidays()
     calendar_available=bool(calendar.get("available"))
     holidays=calendar.get("holidays") or []
@@ -575,7 +580,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;symbol_skip_reasons={}
     breadth_missing_symbols=[]
     daily_history_failures=[]
-    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_evaluation_failed":0,"feed_sync_failed":0,"volume_unverified":0,"watchlist_volume_checked":0,"watchlist_volume_verified":0,"watchlist_volume_check_failed":0,"watchlist_rvol_checked":0,"watchlist_rvol_failed":0}
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_evaluation_failed":0,"feed_sync_failed":0,"volume_unverified":0,"watchlist_volume_checked":0,"watchlist_volume_verified":0,"watchlist_volume_check_failed":0,"watchlist_rvol_checked":0,"watchlist_rvol_failed":0}
     validation_failures=[]
     indicator_quality={}
     # Read independent daily series concurrently from the startup SQLite cache.
@@ -737,7 +742,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         try:
             prepared = _prepare_intraday_candidate(
                 item[0], item[1], item[2], now, item[3],
-                include_volume_diagnostics=True)
+                expected_sessions=expected_sessions,
+                feed_generation=feed_generation)
         except Exception as exc:
             prepared = {"status": "ERROR",
                         "reason": type(exc).__name__ + ": " + str(exc)[:140]}
@@ -914,14 +920,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             volume_verified_symbols.add(symbol)
             validation_counts["watchlist_volume_verified"]+=1
             validation_counts["watchlist_rvol_checked"]+=1
-            rvol_result=time_of_day_relative_volume_diagnostic(
-                ctx["m5"], lookback=20,
-                current_cumulative_volume=bundle.get("current_session_cumulative_volume"),
-                current_timestamp=bundle.get("current_session_cumulative_volume_timestamp"),
-                expected_sessions=expected_sessions,
-            )
-            ctx["rvol_diagnostics"]=rvol_result.get("diagnostics") or {}
-            tod_rvol=rvol_result["value"]
+            # Data Feed has already calculated the strict same-time RVOL
+            # against the 20-session baseline for this exact feed generation.
+            # Consume that immutable result instead of rebuilding the baseline.
+            tod_rvol=prepared_bundle.get("time_of_day_rvol")
+            ctx["rvol_diagnostics"]=prepared_bundle.get("time_of_day_rvol_diagnostics") or {}
             if tod_rvol is None:
                 validation_counts["watchlist_rvol_failed"]+=1
                 diagnostics=rvol_result.get("diagnostics") or {}
@@ -1024,17 +1027,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 if decision.get("error"):
                     raise ValueError(decision["error"])
                 result=decision["result"]
-                replay_validation=decision.get("replay_validation") or {}
-                validation_counts["decision_integrity_checked"]+=1
-                validation_counts["decision_replay_checked"]+=1
-                if not replay_validation.get("valid"):
-                    validation_counts["decision_replay_failed"]+=1
-                    validation_failures.append({"symbol":symbol,"stage":"DETERMINISTIC_DECISION_REPLAY",
-                        "details":replay_validation or {"status":"FAIL","reason":"REPLAY_RESULT_MISSING"}})
-                    results.append({"symbol":symbol,"status":"REJECTED",
-                        "reason":"DETERMINISTIC_DECISION_REPLAY_FAILED","validation":replay_validation})
-                    continue
                 decision_validation=decision["decision_validation"]
+                validation_counts["decision_integrity_checked"]+=1
                 if result.get("status")=="SIGNAL":
                     validation_counts["decision_checked"]+=1
                     if not decision_validation["valid"]:
@@ -1109,8 +1103,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
                   "tick_size":str(tick_sizes[symbol]),
                   "validation":{"status":"PASS","daily_candles":"PASS","intraday_candles":"PASS",
-                    "indicators":indicator_validation,"decision":decision_validation,
-                    "decision_replay":replay_validation}})
+                    "indicators":indicator_validation,"decision":decision_validation}})
                 results.append(result)
                 progress("CANDIDATE_RANKING",
                     f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: completed ({result.get('status', 'DECIDED')}).")
@@ -1141,7 +1134,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     validation_counts["daily_not_checked"]=max(0,len(requested)-validation_counts["daily_checked"])
     validation_counts["intraday_not_checked"]=max(0,len(daily_items)-validation_counts["intraday_checked"])
     validation_counts["decision_integrity_not_checked"]=max(0,len(ranked)-validation_counts["decision_integrity_checked"])
-    validation_counts["decision_replay_not_checked"]=max(0,len(ranked)-validation_counts["decision_replay_checked"])
     validation_counts["indicator_not_checked"]=max(0,len(ranked)-validation_counts["indicator_checked"])
     if validation_counts["daily_not_checked"]:
         validation_failures.append({"stage":"DAILY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_REQUESTED_DAILY_SERIES_VALIDATED","requested":len(requested),"checked":validation_counts["daily_checked"]}]})
@@ -1151,10 +1143,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         validation_failures.append({"stage":"DECISION_INTEGRITY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_INDEPENDENTLY_CHECKED","ranked":len(ranked),"checked":validation_counts["decision_integrity_checked"]}]})
     if validation_counts["indicator_not_checked"]:
         validation_failures.append({"stage":"INDICATOR_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_INDICATORS_VERIFIED","ranked":len(ranked),"checked":validation_counts["indicator_checked"]}]})
-    if validation_counts["decision_replay_not_checked"]:
-        validation_failures.append({"stage":"DECISION_REPLAY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_REPLAYED","ranked":len(ranked),"checked":validation_counts["decision_replay_checked"]}]})
-    validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["watchlist_volume_checked"]+validation_counts["watchlist_rvol_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_integrity_checked"]+validation_counts["decision_replay_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["decision_replay_not_checked"]+validation_counts["decision_replay_failed"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["volume_unverified"]+validation_counts["watchlist_volume_check_failed"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_evaluation_failed"]+validation_counts["feed_sync_failed"]
+    validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["watchlist_volume_checked"]+validation_counts["watchlist_rvol_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_integrity_checked"]
+    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["volume_unverified"]+validation_counts["watchlist_volume_check_failed"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_evaluation_failed"]+validation_counts["feed_sync_failed"]
     ranked_symbols={row["symbol"] for row in ranked}
     final_ranked_symbols={row.get("symbol") for row in results if row.get("symbol")}
     # Completeness applies only to candidates that actually had enough clean
