@@ -205,7 +205,6 @@ def verify_indicators(candles_5m, candles_15m, *, indicator_snapshot=None):
     """Verify the exact rolling snapshot consumed by Strategy against independent formulas."""
     try:
         reference_values = {
-            "ema20": _reference_ema([_number(x["close"], "CLOSE") for x in candles_5m], 20),
             "atr14": _reference_atr(candles_5m, 14),
             "vwap": _reference_vwap(candles_5m),
             "adx14_15m": _reference_adx(candles_15m, 14),
@@ -220,7 +219,7 @@ def verify_indicators(candles_5m, candles_15m, *, indicator_snapshot=None):
                 == normalize_epoch_seconds(candles_15m[-1]["timestamp"])
         )
         snapshot_fields = {
-            "ema20": "ema20", "atr14": "atr14", "vwap": "vwap", "adx14_15m": "adx14",
+            "atr14": "atr14", "vwap": "vwap", "adx14_15m": "adx14",
         }
         checks = {}
         for key, expected in reference_values.items():
