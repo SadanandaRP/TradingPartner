@@ -217,8 +217,9 @@ def test_daily_prefilter_does_not_reject_turnover_adr_or_missing_sector():
 
 def test_scanner_ranking_does_not_apply_a_sector_cap():
     source = inspect.getsource(strategy.scan)
-    assert "rank_candidates(candidates,limit=len(requested))" in source
+    # Volume and RVOL are verified before the only final ranking pass.
     assert "rank_candidates(volume_verified_candidates,limit=len(requested))" in source
+    assert "rank_candidates(candidates,limit=len(requested))" not in source
     assert "sector_cap=5" not in source
 
 
