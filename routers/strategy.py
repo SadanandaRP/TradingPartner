@@ -254,8 +254,7 @@ def _research_quote_context(quote,candles):
     """Use fresh LTP or a completed FYERS candle; never treat fallback as executable."""
     try:
         ready=bool(isinstance(quote,dict) and quote.get("quote_valid")
-                   and quote.get("breadth_valid") and quote.get("breadth_fresh")
-                   and quote.get("spread_pct") is not None)
+                   and quote.get("breadth_valid") and quote.get("breadth_fresh"))
         if ready:
             price=float(quote.get("ltp") or 0)
             opening=float(quote.get("open") or 0)
@@ -273,7 +272,7 @@ def _research_quote_context(quote,candles):
         if spread is not None and (not math.isfinite(spread) or spread<0):
             return None,"INVALID_OBSERVED_SPREAD_PERCENT"
         return ({"price":price,"open":opening,"spread_pct":spread,
-                 "execution_quote_ready":ready,
+                 "execution_quote_ready":bool(ready and spread is not None),
                  "spread_basis":"OBSERVED" if spread is not None else "UNAVAILABLE"}, None)
     except (TypeError,ValueError,OverflowError):
         return None,"INVALID_RESEARCH_PRICE_OPEN_OR_SPREAD"
@@ -818,7 +817,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 sector=precheck["sector"]
                 candidates.append({"symbol":symbol,"sector":sector,"liquidity_score":str(liq),
                   "adr_score":str(adr),"tod_rvol":"0",
-                  "spread_pct":str(spread),"price":str(price)})
+                  "spread_pct":str(spread) if spread is not None else None,"price":str(price)})
                 inputs[symbol]={"daily":daily,"quote":quote,"research_quote":research_quote,"m5":m5,"m15":m15,
                   "tod_rvol":None,"adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
                   "relative_strength":rs,"liquidity":liq,"gap_pct":gap}
