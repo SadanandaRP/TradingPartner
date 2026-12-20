@@ -32,7 +32,7 @@ function markSnapshot(key,elementId,sourceAt=null,detail=''){
  const node=$(elementId);if(node){node.textContent='RECEIVED '+snapshotClock(receivedAt)+(sourceAt?' · SOURCE '+snapshotClock(sourceAt):'')+(detail?' · '+detail:'');node.dataset.state='live';node.title='Browser receipt time is shown separately from the source record time.';}
 }
 function refreshSnapshotAges(){
- const limits={scanner:90000,datafeed:15000,journal:15000,positions:15000,analytics:90000,system:90000,markets:15000};
+ const limits={scanner:90000,datafeed:15000,journal:15000,positions:15000,closedPositions:15000,analytics:90000,excursions:90000,system:90000,markets:15000};
  for(const [key,limit] of Object.entries(limits)){
   const meta=state.snapshotMeta[key];if(!meta)continue;
   const node=$('snapshot-'+key+'-freshness');if(!node)continue;
@@ -389,6 +389,7 @@ function renderAnalytics(a){
  $('analytics-trades-table').innerHTML=(a?.trades||[]).slice().reverse().map(t=>'<tr><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.outcome)+'</td><td class="'+cls(t.net_pnl)+'">'+esc(money(t.net_pnl))+'</td><td>'+esc(t.exit_reason)+'</td><td>'+esc(t.trade_class)+'</td></tr>').join('')||'<tr><td colspan="4" class="empty-cell">No attributed strategy trades.</td></tr>';
 }
 function renderExcursionAnalytics(v){
+ markSnapshot('excursions','snapshot-excursions-freshness',null,'MFE / MAE / realised R');
  const fmtR=x=>x===null||x===undefined?'—':Number(x).toFixed(2)+'R';
  set('excursion-sample-count',(v?.measured_closed_trade_count??0)+' measured / '+(v?.closed_trade_count??0)+' closed');
  set('excursion-mfe',fmtR(v?.average_mfe_r));set('excursion-mae',fmtR(v?.average_mae_r));
@@ -1736,9 +1737,9 @@ async function refreshPositionSnapshot(){
  if(positionRefreshBusy||state.busy||document.hidden)return;
  positionRefreshBusy=true;const generation=++positionRefreshGeneration;
  try{
-  const [monitor,gold]=await Promise.all([api('/api/paper/monitor',{},10000),api('/api/dashboard/gold',{},10000).catch(()=>state.gold)]);
+  const [monitor,goldResult]=await Promise.all([api('/api/paper/monitor',{},10000),api('/api/dashboard/gold',{},10000).then(data=>({ok:true,data})).catch(()=>({ok:false,data:state.gold}))]);
   if(generation!==positionRefreshGeneration||state.busy)return;
-  if(gold)state.gold=asObject(gold);
+  if(goldResult.ok){state.gold=asObject(goldResult.data);markSnapshot('closedPositions','snapshot-closed-positions-freshness',null,'closed paper trades');}
   safeRender('positions',()=>renderMonitor(asObject(monitor),state.gold));
   safeRender('overview status',renderOverviewCommandCenter);
  }catch(error){/* The primary refresh reports service-level failures. */}
@@ -1758,7 +1759,7 @@ async function refreshAll(){
   const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
   if(generation!==refreshGeneration)return;
   const successCount=tasks.filter(t=>t.status==='fulfilled').length;
-  if(val(1)&&journalSeq===panelRequestSeq.journal)state.gold=asObject(val(1));
+  if(val(1)&&journalSeq===panelRequestSeq.journal){state.gold=asObject(val(1));markSnapshot('closedPositions','snapshot-closed-positions-freshness',null,'closed paper trades');}
   if(val(0))safeRender('portfolio',()=>renderDashboard(asObject(val(0))));else showError('Dashboard');
   if(val(2))safeRender('positions',()=>renderMonitor(asObject(val(2)),state.gold));
   if(val(3))safeRender('analytics',()=>renderAnalytics(asObject(val(3))));
