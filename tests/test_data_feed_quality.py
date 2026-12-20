@@ -5,6 +5,7 @@ from routers import api
 
 @pytest.fixture(autouse=True)
 def _default_open_nse_session_for_feed_unit_tests(monkeypatch):
+    monkeypatch.setattr(api, "_DATA_PREPARATION_CACHE", {"checked_at": 0.0, "payload": None})
     monkeypatch.setattr(api, "_nse_feed_session", lambda now_epoch: {
         "status": "OPEN", "market_open": True, "is_closed": False,
         "reason": "Test NSE session is open.", "session_date": "2026-12-09",
