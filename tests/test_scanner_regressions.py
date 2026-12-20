@@ -113,6 +113,7 @@ def _evaluate_with_diagnostic_snapshot(session_rows, adx_value="22"):
     candles_15m = _diagnostic_candles(30, 900, start)
     snapshot = {
         "status": "READY",
+        "rolling_sync_status": "SYNCED",
         "latest_5m_timestamp": candles_5m[-1]["timestamp"],
         "latest_15m_timestamp": candles_15m[-1]["timestamp"],
         "feed_generation": 7,
