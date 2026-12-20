@@ -472,12 +472,19 @@ def _run_job(job_id, symbols):
             pool.shutdown(wait=True)
             pool = None
         except Exception as exc:
+            if _research_window_closed():
+                if pool is not None:
+                    processes = list((getattr(pool, "_processes", None) or {}).values())
+                    for process in processes:
+                        if process.is_alive():
+                            process.terminate()
+                    pool.shutdown(wait=True, cancel_futures=True)
+                    pool = None
+                _pause_for_market_open()
+                return
             if pool is not None:
                 pool.shutdown(wait=True, cancel_futures=True)
                 pool = None
-            if _research_window_closed():
-                _pause_for_market_open()
-                return
             # Windows spawn restrictions or a broken process pool must not leave
             # the audit stuck in RUNNING. Retry unfinished CPU work in this process.
             with _LOCK:
