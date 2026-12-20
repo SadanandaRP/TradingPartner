@@ -1209,7 +1209,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const reason=(prep.symbols_with_stage_failures||{})[symbol]||'ALL PREPARATION STAGES PASSED';
   const finalPass=fiveIntegrity&&fiveFresh&&fifteenSync&&volume&&baseline;
   const cell=(value)=>'<span class="prep-stage '+(value==='PASSED'?'pass':value==='FAILED'?'fail':'neutral')+'">'+value+'</span>';
-  return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+cell(stageText(fiveIntegrity))+'</td><td>'+cell(stageText(fiveFresh))+'</td><td>'+cell(stageText(fifteenSync))+'</td><td>'+cell(stageText(volume))+'</td><td>'+cell(stageText(baseline,!!row.historical_volume_baseline))+'</td><td><b class="prep-result '+(finalPass?'ready':'warn')+'">'+(finalPass?'READY':'NOT READY')+'</b><small>'+escHtml(reason)+'</small></td></tr>';
+  return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+cell(stageText(fiveIntegrity))+'</td><td>'+cell(stageText(fiveFresh))+'</td><td>'+cell(stageText(fifteenSync))+'</td><td>'+cell(stageText(volume))+'</td><td>'+cell(stageText(baseline,!!row.historical_volume_baseline&&row.historical_volume_baseline.status!=='NOT_CHECKED'))+'</td><td><b class="prep-result '+(finalPass?'ready':'warn')+'">'+(finalPass?'READY':'NOT READY')+'</b><small>'+escHtml(reason)+'</small></td></tr>';
  }).join('');
  set('datafeed-preparation-summary',
   prep.status==='MARKET_CLOSED'?'MARKET CLOSED · PREPARATION PAUSED':
