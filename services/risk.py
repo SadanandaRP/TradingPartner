@@ -116,6 +116,11 @@ def _persist_weekly_risk_state(current, starting_equity_candidate, weekly_net_pn
     }
 
 
+def _is_test_or_demo_symbol(symbol):
+    value = str(symbol or "").strip().upper()
+    return value.startswith(("TEST-", "TEST_", "DEMO-", "DEMO_"))
+
+
 def daily_paper_stats(now=None):
     current=(datetime.now(timezone.utc) if now is None else require_aware(now,field="now")).astimezone(IST)
     try:
@@ -129,6 +134,8 @@ def daily_paper_stats(now=None):
                 "weekly_available":False,"weekly_halted":None,"weekly_warning":False}
     selected=[]
     for row in closed_rows:
+        if _is_test_or_demo_symbol(row["symbol"]):
+            continue
         try:
             closed=parse_utc_datetime(row["closed_at"])
             if closed.astimezone(IST).date()==current.date():
@@ -142,7 +149,9 @@ def daily_paper_stats(now=None):
         from services.fyers_data_socket import quote_snapshot
         from services.market_data import canonical_symbol,validate_quote
         for position in open_rows:
-            # Include every open position's executable mark in the daily gate.
+            if _is_test_or_demo_symbol(position["symbol"]):
+                continue
+            # Include every real open position's executable mark in the daily gate.
             # A carried position is abnormal, but excluding it could permit new
             # risk while the existing book is already deeply underwater.
             symbol=canonical_symbol(position["symbol"])
@@ -172,8 +181,7 @@ def daily_paper_stats(now=None):
     weekly_realized=Decimal("0")
     monday=current.date()-timedelta(days=current.weekday())
     for row in closed_rows:
-        symbol=str(row["symbol"] or "").upper()
-        if symbol.startswith(("TEST-","TEST_","DEMO-","DEMO_")):
+        if _is_test_or_demo_symbol(row["symbol"]):
             continue
         try:
             closed=parse_utc_datetime(row["closed_at"])
