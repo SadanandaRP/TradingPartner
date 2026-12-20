@@ -896,7 +896,7 @@ def data_feed_quality():
  state = socket_snapshot()
  payload = _build_data_feed_quality(state)
  now = datetime.now(timezone.utc)
- required = list(WATCHLIST.values()) + ["NSE:NIFTY50-INDEX"]
+ required = list(WATCHLIST.values())
 
  def _prepare_one(symbol):
   started = time.monotonic()
