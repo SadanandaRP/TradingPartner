@@ -402,6 +402,19 @@ def test_publish_diagnostics_count_duplicate_and_corrected_candle_updates():
                 store[symbol] = original
 
 
+def test_session_prefix_requires_every_completed_bar_from_market_open():
+    from datetime import datetime, timedelta
+    from core.time_utils import IST
+    start = datetime.now(IST).replace(hour=9, minute=15, second=0, microsecond=0)
+    full = [
+        {"timestamp": int((start + timedelta(minutes=5 * i)).timestamp()), "complete": True}
+        for i in range(4)
+    ]
+    assert rolling._session_prefix_complete(full, 300, start.date()) is True
+    assert rolling._session_prefix_complete(full[1:], 300, start.date()) is False
+    assert rolling._session_prefix_complete([full[0], full[2], full[3]], 300, start.date()) is False
+
+
 def test_session_gap_diagnostics_report_missing_completed_intervals_only():
     from datetime import datetime, timedelta
     from core.time_utils import IST
