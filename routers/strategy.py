@@ -14,7 +14,8 @@ from services.strategy_engine import evaluate_setup
 from services.fyers_data_socket import strategy_candle_bundle, snapshot as socket_snapshot
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth
 from services.session_guard import session_policy,is_nse_trading_day
-from services.market_context import relative_strength_score,market_regime
+from services.market_context import (relative_strength_score, market_regime,
+    liquidity_score_from_average_turnover)
 from services.scanner import rank_candidates
 from services.exchange_calendar import load_nse_holidays, previous_nse_session
 from services.scanner import load_instrument_tick_sizes
@@ -90,8 +91,7 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
     today = prepared["today"]
     obstacles = list(ctx["obstacles"]) + [prepared["day_high"], prepared["day_low"]]
     minimum_score = 82 if regime["regime"] in {"WEAK_BULLISH", "WEAK_BEARISH"} else 75
-    from services.rolling_indicators import get_indicator_snapshot
-    rolling_snapshot = get_indicator_snapshot(symbol)
+    rolling_snapshot = prepared.get("indicator_snapshot")
     setup_args = {"tick_size": tick_size, "obstacles": obstacles,
         "indicator_snapshot": rolling_snapshot,
         "feed_generation": prepared.get("feed_generation"),
@@ -131,12 +131,18 @@ def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date,
         "status": "FAIL", "valid": False, "candles_checked": len(today),
         "error_count": 1, "errors": [{"reason": "SHARED_CURRENT_SESSION_VALIDATION_MISSING"}],
     }
-    indicator_validation = verify_indicators(m5, m15) if len(m15) >= 30 and today and today_validation["valid"] else None
+    from services.rolling_indicators import get_indicator_snapshot
+    indicator_snapshot = get_indicator_snapshot(symbol)
+    indicator_validation = (
+        verify_indicators(m5, m15, indicator_snapshot=indicator_snapshot)
+        if len(m15) >= 30 and today and today_validation["valid"] else None
+    )
     day_range = (max(float(x["high"]) for x in today) - min(float(x["low"]) for x in today)) if today else None
     day_high = max(float(x["high"]) for x in today) if today else None
     day_low = min(float(x["low"]) for x in today) if today else None
     return {"today": today, "integrity": integrity, "today_validation": today_validation,
-            "indicator_validation": indicator_validation, "day_range": day_range,
+            "indicator_validation": indicator_validation, "indicator_snapshot": indicator_snapshot,
+            "day_range": day_range,
             "day_high": day_high, "day_low": day_low}
 
 def _safe_validate_ranked_candidate_inputs(symbol, m5, m15, local_date,
@@ -316,14 +322,9 @@ def _market_signal_gate(regime):
             "regime": name, "block_reasons": list(dict.fromkeys(reasons))}
 
 
-def _research_liquidity_score(average_turnover,spread_pct):
-    """Return a neutral ranking component; turnover and spread are not extra gates.
-
-    Turnover is retained as a diagnostic. Observed spread is handled once by
-    the strategy's candle/cost scoring and executable-entry economics, so it
-    must not be weighted again in candidate ranking.
-    """
-    return Decimal("50")
+def _research_liquidity_score(average_turnover, spread_pct):
+    """Use the canonical ranking component; this never rejects a candidate."""
+    return liquidity_score_from_average_turnover(average_turnover, spread_pct)
 
 def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None,current_session_date=None):
     """Prepare daily context without arbitrary turnover, ADR or sector rejection."""
