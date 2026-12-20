@@ -162,6 +162,33 @@ def test_adx_rejection_includes_measured_value_and_required_threshold():
     assert details["thresholds"]["minimum_adx_15m"] == "18"
 
 
+def test_single_unrecognized_post_close_bar_keeps_specific_rejection_reason():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from services.scanner import validate_trailing_20_sessions
+
+    ist = ZoneInfo("Asia/Kolkata")
+    days = [(datetime(2026, 1, 1, tzinfo=ist).date() + timedelta(days=i)).isoformat()
+            for i in range(20)]
+    stamps = {}
+    counts = {}
+    for day in days:
+        start = datetime.fromisoformat(day).replace(hour=9, minute=15, tzinfo=ist)
+        stamps[day] = [int((start + timedelta(minutes=5 * i)).timestamp()) for i in range(75)]
+        counts[day] = 75
+    last_day = days[-1]
+    stamps[last_day].append(int(datetime.fromisoformat(last_day).replace(
+        hour=15, minute=40, tzinfo=ist).timestamp()))
+    counts[last_day] += 1
+    result = validate_trailing_20_sessions(
+        sessions=days, bars_by_symbol={"ABC": counts},
+        timestamps_by_symbol={"ABC": stamps}, expected_sessions=days,
+    )
+    assert result["timestamp_errors"]["ABC"][last_day] == (
+        "BAR_OUTSIDE_REGULAR_SESSION_NOT_RECOGNIZED_AS_EXTENDED"
+    )
+
+
 def test_scanner_has_no_arbitrary_share_price_range_filter():
     source = inspect.getsource(strategy.scan)
     assert "150<=price<=3500" not in source
