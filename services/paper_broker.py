@@ -86,7 +86,9 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         if clock_report.get("status") != "VALID":
             raise ValueError("FINAL_ENTRY_CLOCK_NOT_VERIFIED")
         if not (session.get("calendar_verified") and session.get("is_trading_day")
-                and session.get("market_open") and session.get("entry_window_allowed_by_clock")):
+                and session.get("market_open")):
+            raise ValueError("FINAL_NSE_MARKET_SESSION_NOT_OPEN")
+        if not session.get("entry_window_allowed_by_clock"):
             raise ValueError("FINAL_NSE_ENTRY_WINDOW_CLOSED_OR_UNVERIFIED")
         if session_key:
             parts=session_key.split(":")
@@ -131,8 +133,9 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 if final_clock.get("status") != "VALID":
                     raise ValueError("FINAL_ENTRY_CLOCK_NOT_VERIFIED")
                 if not (final_session.get("calendar_verified") and final_session.get("is_trading_day")
-                        and final_session.get("market_open")
-                        and final_session.get("entry_window_allowed_by_clock")):
+                        and final_session.get("market_open")):
+                    raise ValueError("FINAL_NSE_MARKET_SESSION_NOT_OPEN")
+                if not final_session.get("entry_window_allowed_by_clock"):
                     raise ValueError("FINAL_NSE_ENTRY_WINDOW_CLOSED_OR_UNVERIFIED")
             capital_row=db.execute(
                 "SELECT value FROM app_state WHERE key='paper_account_starting_capital'"
