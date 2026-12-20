@@ -352,3 +352,11 @@ def test_strategy_signal_preserves_tick_size_for_executable_entry_contract(monke
         "bid": "102.45", "ask": "102.50",
     })
     assert terms["tick_size"] == "0.05"
+
+
+def test_relative_strength_score_is_mirrored_for_short_direction():
+    from services.strategy_engine import directional_relative_strength_score
+    assert directional_relative_strength_score("80", "LONG") == Decimal("80")
+    assert directional_relative_strength_score("80", "SHORT") == Decimal("20")
+    assert directional_relative_strength_score("50", "LONG") == Decimal("50")
+    assert directional_relative_strength_score("50", "SHORT") == Decimal("50")
