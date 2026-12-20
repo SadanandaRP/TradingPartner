@@ -995,7 +995,7 @@ function renderGovernancePages(){
  setHtml('risk-control-details',controls.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join(''));
  const issues=Array.isArray(r.risk_data_issues)?r.risk_data_issues:[];
  setHtml('risk-data-issues',issues.map(x=>'<div class="detail-row"><span>UNRESOLVED INPUT</span><b>'+esc(x)+'</b></div>').join('')||'<div class="detail-row"><span>STATUS</span><b>'+(r.risk_data_status==='ESTIMATED_FROM_PAPER_LEDGER'?'No calculation issues reported':'No issue list returned; status not verified')+'</b></div>');
- const ds=s.last_scan_diagnostics||s.symbol_diagnostics||{},rows=Object.entries(ds).map(([symbol,d])=>({symbol,d,p:d?.paper_entry||{}})).filter(x=>Object.keys(x.p).length||String(x.d?.outcome?.status||"").toUpperCase()==="SIGNAL");
+ const ds=s.symbol_diagnostics||s.last_scan_diagnostics||{},rows=Object.entries(ds).map(([symbol,d])=>({symbol,d,p:d?.paper_entry||{}})).filter(x=>Object.keys(x.p).length||String(x.d?.outcome?.status||"").toUpperCase()==="SIGNAL");
  const signals=Array.isArray(s.last_signals)?s.last_signals:(Array.isArray(s.signals)?s.signals:[]);
  put('execution-cycle',s.last_scan_cycle_id||'LATEST AVAILABLE CYCLE');put('execution-signals',signals.filter(x=>String(x.status||'').toUpperCase()==='SIGNAL').length);
  put('execution-opened',s.last_paper_entries_opened??rows.filter(x=>x.p.status==='OPENED').length);put('execution-rejected',s.last_paper_entries_rejected??rows.filter(x=>x.p.status==='REJECTED').length);put('execution-not-attempted',rows.filter(x=>x.p.status==='NOT_ATTEMPTED').length);
