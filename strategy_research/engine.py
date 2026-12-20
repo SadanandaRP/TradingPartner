@@ -187,14 +187,25 @@ def run_research(period, progress=None, cancelled=None):
             "intraday_failure": failures["intraday_5m"].get(symbol),
         }
     # Do not present recommendations from tiny samples as statistically supported.
-    recommendations = [{
-        "topic": "Entry-score threshold",
-        "status": "INSUFFICIENT_EVIDENCE" if len(trades) < 30 else "REQUIRES_OUT_OF_SAMPLE_REVIEW",
-        "finding": ("Fewer than 30 closed trades; no threshold change is justified."
-                    if len(trades) < 30 else
-                    "Compare 70/75/80 only on a separate chronological holdout before changing production."),
-        "sample_size": len(trades),
-    }]
+    evidence_status = "INSUFFICIENT_EVIDENCE" if len(trades) < 30 else "REQUIRES_OUT_OF_SAMPLE_REVIEW"
+    evidence_finding = (
+        "Fewer than 30 closed trades; this sample cannot justify a production change."
+        if len(trades) < 30 else
+        "The sample is exploratory only; require a separate chronological holdout and robustness across symbols before changing production."
+    )
+    recommendations = [
+        {"topic": topic, "status": evidence_status, "finding": evidence_finding,
+         "sample_size": len(trades), "automatic_change": False}
+        for topic in (
+            "Entry-score threshold (70 / 75 / 80)",
+            "Entry time windows and rejected-signal timing",
+            "Market-regime performance",
+            "Per-symbol and sector concentration",
+            "Initial stop and trailing-stop lifecycle",
+            "2R runway versus initial-stop outcome",
+            "MFE / MAE / profit giveback and time-in-R",
+        )
+    ]
     result = {
         "status": "COMPLETE",
         "period": period,
@@ -237,7 +248,7 @@ def run_research(period, progress=None, cancelled=None):
         "recommendations": recommendations,
         "methodology": {
             "signal_engine": "Shared evaluate_setup point-in-time replay; this is not a full replay of the latest live scanner preparation/ranking pipeline.",
-            "entry": "Existing historical simulator next-completed-5m-bar execution assumptions.",
+            "entry": "Existing historical simulator next-completed-5m-bar execution assumptions; its configured entry windows are 09:45–11:30 and 13:30–14:45 (the lunch interval is excluded).",
             "exit": "Historical simulator uses target_stop_r() trailing-stop calculations; exact paper-guardian lifecycle equivalence is NOT established.",
             "costs": "Configured historical per-share slippage and statutory charge model; historical bid/ask and market depth are unavailable.",
             "2r": "2R-before-initial-stop is a separate diagnostic, not a fixed take-profit. Slippage-only costs apply; statutory charges are not included.",
