@@ -30,7 +30,17 @@ def liquidity_score(daily, quote, lookback=20):
     turnovers = [dec(row["close"]) * dec(row["volume"]) for row in daily[-lookback:]]
     average_turnover = sum(turnovers, Decimal(0)) / Decimal(len(turnovers))
     return liquidity_score_from_average_turnover(average_turnover)
+def adr_score_from_average_range_pct(average_range_pct):
+    """Canonical 0-100 ADR ranking score from average daily range percentage."""
+    if average_range_pct is None:
+        return None
+    average = dec(average_range_pct)
+    return max(Decimal(0), min(Decimal(100),
+        (average - Decimal("1")) * Decimal(40)))
+
+
 def adr_score(daily,lookback=14):
+    """Compatibility wrapper using the canonical ADR score formula."""
     if len(daily)<lookback:return None
     vals=[]
     for x in daily[-lookback:]:
@@ -38,7 +48,7 @@ def adr_score(daily,lookback=14):
         if close<=0:return None
         vals.append((dec(x["high"])-dec(x["low"]))/close*100)
     avg=sum(vals,Decimal(0))/len(vals)
-    return max(Decimal(0),min(Decimal(100),(avg-Decimal("1"))*Decimal(40)))
+    return adr_score_from_average_range_pct(avg)
 
 from bisect import bisect_right
 from functools import lru_cache
