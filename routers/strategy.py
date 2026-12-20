@@ -1382,7 +1382,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 reached=setup_diagnostics.get("pullbacks_in_range", 0) > 0,
                 passed=setup_diagnostics.get("valid_triggers", 0) > 0,
                 reason=", ".join(_setup_stage_failure_reasons(
-                    setup_diagnostics, "TRIGGER_CONFIRMATION")) or "TRIGGER_CONDITIONS_NOT_MET",
+                    setup_diagnostics, "TRIGGER_CONFIRMATION")) or
+                    ("NO_DIRECTIONAL_TRIGGER_CANDLE" if setup_diagnostics.get("directional_trigger_bars", 0) == 0
+                     else "TRIGGER_CONFIRMATION_CHECKS_FAILED"),
                 directional_trigger_bars=setup_diagnostics.get("directional_trigger_bars", 0),
                 valid_triggers=setup_diagnostics.get("valid_triggers", 0),
                 failed_checks=_setup_stage_failure_reasons(setup_diagnostics, "TRIGGER_CONFIRMATION"),
@@ -1401,7 +1403,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     _setup_stage_failure_reasons(setup_diagnostics, "STOP_AND_RUNWAY") +
                     _setup_stage_failure_reasons(setup_diagnostics, "STOP_DISTANCE") +
                     _setup_stage_failure_reasons(setup_diagnostics, "RUNWAY")
-                ) or (setup_diagnostics.get("failure_reason") or (outcome or {}).get("reason") or decision_result.get("reason")),
+                ) or (setup_diagnostics.get("failure_reason") or
+                    ("STOP_DISTANCE_LIMIT_FAILED" if setup_diagnostics.get("stop_distance_failures", 0) > 0 and setup_diagnostics.get("runway_failures", 0) == 0
+                     else "MINIMUM_RUNWAY_NOT_MET" if setup_diagnostics.get("runway_failures", 0) > 0 and setup_diagnostics.get("stop_distance_failures", 0) == 0
+                     else "STOP_DISTANCE_AND_RUNWAY_CHECKS_FAILED" if setup_diagnostics.get("stop_distance_failures", 0) > 0 and setup_diagnostics.get("runway_failures", 0) > 0
+                     else (outcome or {}).get("reason") or decision_result.get("reason"))),
                 stop_distance_failures=setup_diagnostics.get("stop_distance_failures", 0),
                 runway_failures=setup_diagnostics.get("runway_failures", 0),
                 runway_passes=setup_diagnostics.get("runway_passes", 0),
