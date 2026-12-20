@@ -3696,7 +3696,6 @@ def _on_message(message):
     by on_connect. The callback itself remains enqueue-only and never clears
     reconnect/data-integrity latches.
     """
-    callback_started = time.perf_counter()
     try:
         if _stopping.is_set() or _pipeline_stop.is_set():
             return
@@ -3795,18 +3794,6 @@ def _on_message(message):
         if _CALLBACK_DIAGNOSTICS_LOCK.acquire(blocking=False):
             try:
                 _CALLBACK_DIAGNOSTICS["callback_errors"] += 1
-            finally:
-                _CALLBACK_DIAGNOSTICS_LOCK.release()
-    finally:
-        # Diagnostic-only timing; never wait behind the ingestion/worker locks.
-        duration_ms = max(0.0, (time.perf_counter() - callback_started) * 1000.0)
-        if _CALLBACK_DIAGNOSTICS_LOCK.acquire(blocking=False):
-            try:
-                _CALLBACK_DIAGNOSTICS["callback_duration_ms_last"] = round(duration_ms, 3)
-                _CALLBACK_DIAGNOSTICS["callback_duration_ms_max"] = round(max(
-                    float(_CALLBACK_DIAGNOSTICS.get("callback_duration_ms_max") or 0.0),
-                    duration_ms,
-                ), 3)
             finally:
                 _CALLBACK_DIAGNOSTICS_LOCK.release()
 def _on_error(message):
