@@ -111,6 +111,15 @@ def _symbol_sync_diagnostics(symbol, processed):
                      else "PENDING_UNQUEUED" if pending else "IDLE")
     published_at = published.get("last_published_at")
     pending_age = round(max(0.0, time.time() - float(published_at)), 3) if pending and published_at else None
+    processing_lag = None
+    if published_at and processed.get("updated_at") and not pending:
+        try:
+            processed_at = datetime.fromisoformat(
+                str(processed["updated_at"]).replace("Z", "+00:00")
+            ).timestamp()
+            processing_lag = round(max(0.0, processed_at - float(published_at)), 3)
+        except (TypeError, ValueError, OverflowError):
+            processing_lag = None
     state = _ROLLING_STATES.get(symbol)
     five_rows = list(state.five_rows_by_timestamp.values()) if state else []
     fifteen_rows = list(state.fifteen_rows_by_timestamp.values()) if state else []
@@ -127,6 +136,7 @@ def _symbol_sync_diagnostics(symbol, processed):
         "pending_5m_updates": five_pending,
         "pending_15m_updates": fifteen_pending,
         "pending_age_seconds": pending_age,
+        "processing_lag_seconds": processing_lag,
         "duplicate_update_count": int(published.get("duplicate_update_count") or 0),
         "corrected_update_count": int(published.get("corrected_update_count") or 0),
         "five_minute_gaps": _session_gap_diagnostics(five_rows, 300),
