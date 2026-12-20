@@ -35,6 +35,10 @@ def snapshot():
         return dict(_STATE)
 
 
+def worker_thread():
+    return _THREAD
+
+
 def _update(**values):
     with _LOCK:
         _STATE.update(values)
@@ -127,6 +131,7 @@ def _run():
     try:
         now = datetime.now(timezone.utc)
         local_date = now.astimezone(IST).date()
+        _check_research_window()
         master = load_instrument_tick_sizes()
         if not master.get("valid"):
             raise RuntimeError("VERIFIED_FYERS_INSTRUMENT_MASTER_UNAVAILABLE")
@@ -202,11 +207,13 @@ def _run():
                 detail=("Loading completed NIFTY daily context · excluded "
                         f"{candle_session_diagnostics['excluded_non_session_candles']} "
                         "non-session intraday candles"))
+        _check_research_window()
         index_daily_raw = fetch_history("NSE:NIFTY50-INDEX", "D", 35,
                                         use_cache=True, budget_wait_seconds=65)
         index_daily = [x for x in index_daily_raw if datetime.fromtimestamp(
             int(x["timestamp"]), timezone.utc
         ).astimezone(IST).date() < local_date]
+        _check_research_window()
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
                 detail="Replaying each completed 5-minute candle using prefix-only inputs")
         def replay_progress(info):
@@ -248,6 +255,7 @@ def _run():
         strategy_diagnostics = run_strategy_diagnostics(
             candles_by_symbol, baseline_signals, baseline_result=backtest
         )
+        _check_research_window()
         _check_research_window()
         _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=93,
                 detail="Running score-threshold sensitivity and paper-ledger comparison")
@@ -350,6 +358,7 @@ def _run():
             "warning": "Scanner journal evidence is observational. Missing historical records are UNKNOWN, not proof the scanner failed. Development versions and configuration may differ from the replay.",
         }
         paper_compare = compare_paper_to_backtest(positions(), backtest.get("trades", []))
+        _check_research_window()
         result = {
             "created_at": datetime.now(timezone.utc).isoformat(),
             "universe": symbols,
@@ -428,6 +437,7 @@ def _run():
             result["walk_forward"] = chronological_validation(
                 wf_rows, folds=3, holdout_fraction=".20", embargo_trades=5
             )
+        _check_research_window()
         from core.journal import append_event
         journal = append_event("HISTORICAL_VALIDATION_COMPLETED", {
             "created_at": result["created_at"],
