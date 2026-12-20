@@ -240,13 +240,36 @@ def _research_market_regime(index5, index15, vix_value, vix_intraday_fresh,
             "block_reasons":list(unavailable)}
 
 
-def _daily_context(daily):
-    if len(daily)<20:raise ValueError("At least 20 daily FYERS candles required.")
+def _daily_context(daily, current_session_date=None):
+    """Build completed-session ADR and confirmed forward structure without look-ahead."""
+    if current_session_date is not None:
+        daily=[row for row in daily if epoch_ist_date(row["timestamp"]) < current_session_date]
+    if len(daily)<20:raise ValueError("At least 20 completed daily FYERS candles required.")
     recent=daily[-14:]
     adr_abs=sum(float(x["high"])-float(x["low"]) for x in recent)/len(recent)
     adr_pct=sum((float(x["high"])-float(x["low"]))/float(x["close"])*100 for x in recent)/len(recent)
     previous=daily[-1]
-    return adr_abs,adr_pct,[previous["high"],previous["low"]]
+    obstacles=[float(previous["high"]),float(previous["low"])]
+    start=max(2,len(daily)-42)
+    for index in range(start,len(daily)-2):
+        high=float(daily[index]["high"]);low=float(daily[index]["low"])
+        left=daily[index-2:index];right=daily[index+1:index+3]
+        if all(high>float(x["high"]) for x in left) and all(high>=float(x["high"]) for x in right):
+            obstacles.append(high)
+        if all(low<float(x["low"]) for x in left) and all(low<=float(x["low"]) for x in right):
+            obstacles.append(low)
+    if current_session_date is not None:
+        current_week=current_session_date.isocalendar()[:2];weekly={}
+        for row in daily:
+            week=epoch_ist_date(row["timestamp"]).isocalendar()[:2]
+            if week<current_week:
+                bucket=weekly.setdefault(week,{"high":float(row["high"]),"low":float(row["low"])})
+                bucket["high"]=max(bucket["high"],float(row["high"]))
+                bucket["low"]=min(bucket["low"],float(row["low"]))
+        if weekly:
+            completed=weekly[max(weekly)]
+            obstacles.extend([completed["high"],completed["low"]])
+    return adr_abs,adr_pct,list(dict.fromkeys(obstacles))
 
 def _research_quote_context(quote,candles):
     """Use fresh LTP or a completed FYERS candle; never treat fallback as executable."""
@@ -285,11 +308,11 @@ def _research_liquidity_score(average_turnover,spread_pct):
         raise ValueError("Observed spread must be finite and non-negative.")
     return Decimal(100)/(Decimal(1)+spread)
 
-def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None):
+def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None,current_session_date=None):
     """Prepare daily context without arbitrary turnover, ADR or sector rejection."""
     turnovers=[Decimal(str(row["close"]))*Decimal(str(row["volume"])) for row in daily[-20:]]
     average_turnover=sum(turnovers,Decimal(0))/Decimal(len(turnovers))
-    adr_abs,adr_pct,obstacles=_daily_context(daily)
+    adr_abs,adr_pct,obstacles=_daily_context(daily,current_session_date=current_session_date)
     rs20=relative_strength_score(daily,index_daily,lookback=20)
     rs5=relative_strength_score(daily,index_daily,lookback=5)
     relative_strength_available = rs20 is not None and rs5 is not None
@@ -705,7 +728,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     for symbol,daily in daily_by_symbol.items():
         try:
             with _measure_symbol_stage(symbol_scan_timings,symbol,"daily_prefilter"):
-                precheck,reason=_daily_candidate_prefilter(symbol,daily,index_completed,vix_value)
+                precheck,reason=_daily_candidate_prefilter(symbol,daily,index_completed,vix_value,current_session_date=local.date())
         except Exception as exc:
             precheck,reason=None,type(exc).__name__ + ": " + str(exc)[:140]
         if precheck:
