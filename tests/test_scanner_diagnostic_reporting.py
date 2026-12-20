@@ -90,3 +90,22 @@ def test_scanner_dashboard_renders_volume_stage_and_full_per_symbol_diagnostics(
     assert '["volume_verification","Watchlist volume"]' in app_js
     assert '["rvol","Relative volume"]' in app_js
     assert "watchlist_volume_verification" in app_js
+
+
+def test_scanner_stage_matrix_shows_ordered_pass_fail_progression_and_stops_after_failure():
+    root = Path(__file__).resolve().parents[1]
+    app_js = (root / "static" / "app.js").read_text(encoding="utf-8")
+    html = (root / "static" / "index.html").read_text(encoding="utf-8")
+    css = (root / "static" / "styles.css").read_text(encoding="utf-8")
+
+    assert 'id="scanner-stage-matrix"' in html
+    assert "scanner-stage-matrix-count" in html
+    assert "STAGES PASSED" in html
+    assert '["daily_history","Daily history"]' in app_js
+    assert '["independent_validation","Independent validation"]' in app_js
+    assert '["stop_and_runway","Stop / runway"]' in app_js
+    assert "if(stopped)return \"\";" in app_js
+    assert ".sort((a,b)=>b.passed-a.passed" in app_js
+    assert 'ok?"PASSED":"FAILED"' in app_js
+    assert "scanner-stage-pill.pass" in css
+    assert "scanner-stage-pill.fail" in css
