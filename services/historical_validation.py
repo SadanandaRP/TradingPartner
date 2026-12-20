@@ -338,6 +338,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "timestamp": signal_ts, "entry": result["entry_reference"],
                 "stop": result["stop_loss"], "target": result["target_price"],
                 "score": result.get("score"), "runway_r": result.get("runway_r"),
+                "tick_size": str(tick),
                 "regime_proxy": _classify_daily_regime(_daily_before(index_daily, session_date)),
                 "signal_reason": "POINT_IN_TIME_STRATEGY_ENGINE_REPLAY",
             })
