@@ -49,7 +49,7 @@ def run_research(period, progress=None, cancelled=None):
     now = datetime.now(timezone.utc)
     today = now.astimezone(IST).date()
     # Calendar-day request is deliberately wider than trading-session count.
-    calendar_days = min(365, int(sessions_target * 1.65) + 15)
+    history_request_days = sessions_target
 
     def update(stage, pct, detail):
         if progress:
@@ -85,9 +85,9 @@ def run_research(period, progress=None, cancelled=None):
         update("DAILY_HISTORY", 3 + int(done / total_requests * 45),
                f"Loading daily candles: {symbol}")
         try:
-            rows = fetch_history(symbol, "D", calendar_days, use_cache=True,
+            rows = fetch_history(symbol, "D", history_request_days, use_cache=True,
                                  budget_wait_seconds=65)
-            integrity["daily"][symbol] = history_diagnostics(symbol, "D", calendar_days)
+            integrity["daily"][symbol] = history_diagnostics(symbol, "D", history_request_days)
             daily[symbol] = [
                 row for row in rows
                 if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() < today
@@ -104,9 +104,9 @@ def run_research(period, progress=None, cancelled=None):
         update("INTRADAY_HISTORY", 48 + int(done / total_requests * 38),
                f"Loading completed 5-minute candles: {symbol}")
         try:
-            rows = fetch_history(symbol, "5", calendar_days, use_cache=True,
+            rows = fetch_history(symbol, "5", history_request_days, use_cache=True,
                                  budget_wait_seconds=65)
-            integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", calendar_days)
+            integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", history_request_days)
             intraday[symbol] = [
                 row for row in rows
                 if candle_is_complete(row["timestamp"], 300, now=now)
@@ -151,20 +151,23 @@ def run_research(period, progress=None, cancelled=None):
     trades = backtest.get("trades", [])
     rejected = backtest.get("rejected_signals", [])
     wins = [t for t in trades if Decimal(str(t.get("net_pnl", 0))) > 0]
-    net_rs = [Decimal(str(t.get("realized_net_r", t.get("net_r", 0)))) for t in trades]
-    # Derive R from net P&L and original risk when the simulator exposes quantity/one_r.
-    if not net_rs or all(x == 0 for x in net_rs):
-        net_rs = []
-        for trade in trades:
-            risk = Decimal(str(trade.get("one_r", 0))) * Decimal(str(trade.get("qty", 0)))
-            pnl = Decimal(str(trade.get("net_pnl", 0)))
-            net_rs.append(pnl / risk if risk > 0 else Decimal(0))
-    total_net = sum((Decimal(str(t.get("net_pnl", 0))) for t in trades), Decimal(0))
+    net_rs = [Decimal(str(t.get("realised_r", 0))) for t in trades]
+    total_net = Decimal(str(backtest.get("net_pnl_total", "0")))
     gross_values = [Decimal(str(t.get("gross_pnl", 0))) for t in trades]
     average_r = sum(net_rs, Decimal(0)) / len(net_rs) if net_rs else None
     sorted_r = sorted(net_rs)
     median_r = (sorted_r[len(sorted_r)//2] if len(sorted_r) % 2 else
                 (sorted_r[len(sorted_r)//2-1] + sorted_r[len(sorted_r)//2]) / 2) if sorted_r else None
+    two_r_rows = []
+    for signal in signals:
+        symbol = signal.get("symbol")
+        if symbol in intraday:
+            outcome = evaluate_two_r_outcome(
+                signal, intraday[symbol],
+                costs_per_share=Decimal(str(historical_simulation_kwargs().get("slippage_per_share", "0")))
+            )
+            two_r_rows.append({"symbol": symbol, "signal_timestamp": signal.get("timestamp"), **outcome})
+    two_r_summary = summarize_two_r_outcomes(two_r_rows) if two_r_rows else {"signals_evaluated": 0, "status": "NO_ELIGIBLE_SIGNALS"}
     coverage = {}
     for symbol in symbols:
         rows = intraday.get(symbol, [])
@@ -190,7 +193,7 @@ def run_research(period, progress=None, cancelled=None):
         "status": "COMPLETE",
         "period": period,
         "requested_trading_sessions": sessions_target,
-        "requested_calendar_days": calendar_days,
+        "history_request_days": history_request_days,
         "measurement_start": min((x["first_5m"] for x in coverage.values() if x["first_5m"]), default=None),
         "measurement_end": max((x["last_5m"] for x in coverage.values() if x["last_5m"]), default=None),
         "universe": symbols,
@@ -213,18 +216,21 @@ def run_research(period, progress=None, cancelled=None):
             "average_net_r": str(average_r) if average_r is not None else None,
             "median_net_r": str(median_r) if median_r is not None else None,
             "profit_factor": backtest.get("profit_factor"),
-            "max_drawdown": backtest.get("max_drawdown"),
-            "expectancy_net_r": str(average_r) if average_r is not None else None,
+            "max_drawdown_pct": backtest.get("max_drawdown_pct"),
+            "max_drawdown": backtest.get("max_drawdown_pct"),
+            "expectancy_net_r": backtest.get("expectancy_r"),
         },
         "regimes": _json_safe(regime_breakdown(trades)),
+        "two_r_before_initial_stop": _json_safe(two_r_summary),
+        "two_r_outcomes": _json_safe(two_r_rows),
         "sensitivity": _json_safe(parameter_sensitivity(intraday, daily, master["tick_sizes"], index_daily)),
         "recommendations": recommendations,
         "methodology": {
             "signal_engine": "Shared evaluate_setup point-in-time replay; this is not a full replay of the latest live scanner preparation/ranking pipeline.",
             "entry": "Existing historical simulator next-completed-5m-bar execution assumptions.",
-            "exit": "Existing historical simulator exit model; production paper-guardian trailing-stop equivalence is NOT established by this report.",
+            "exit": "Historical simulator uses target_stop_r() trailing-stop calculations; exact paper-guardian lifecycle equivalence is NOT established.",
             "costs": "Configured historical per-share slippage and statutory charge model; historical bid/ask and market depth are unavailable.",
-            "2r": "2R runway/2R-before-stop is not a substitute for a full production trailing-stop replay.",
+            "2r": "2R-before-initial-stop is a separate diagnostic, not a fixed take-profit. Slippage-only costs apply; statutory charges are not included.",
             "limits": ["No historical point-in-time universe membership", "No historical bid/ask or L2 depth",
                        "No production intraday breadth/VIX/regime hysteresis reconstruction",
                        "No synchronized historical cross-sectional ranking",
