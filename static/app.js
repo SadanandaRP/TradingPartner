@@ -1395,6 +1395,12 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const date=new Date(value);
   return Number.isNaN(date.getTime())?'—':date.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
  };
+ const rollingLag=(builder,processed,interval)=>{
+  if(builder===null||builder===undefined)return 'WAIT';
+  if(processed===null||processed===undefined)return 'NOT PROCESSED';
+  const delta=Number(builder)-Number(processed);
+  return delta<=0?'0 bars':Math.floor(delta/interval)+' bars';
+ };
  const indicatorBody=$('rolling-indicator-table');
  const scannerHistoryRank={READY:0,RUNNING:1,WAITING:2,NOT_STARTED:3,FAILED:4,ERROR:5};
  const orderedRollingUniverse=[...rollingUniverse].sort((left,right)=>{
@@ -1468,6 +1474,13 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    '<td title="'+escHtml(item.latest_5m_timestamp?new Date(Number(item.latest_5m_timestamp)*1000).toLocaleString('en-IN'):'No completed 5m candle')+'">'+indicatorTime(item.latest_5m_timestamp)+'</td>'+
    '<td title="'+escHtml(item.latest_15m_timestamp?new Date(Number(item.latest_15m_timestamp)*1000).toLocaleString('en-IN'):'No completed 15m candle')+'">'+indicatorTime(item.latest_15m_timestamp)+'</td>'+
    '<td>'+indicatorUpdated(item.updated_at)+'</td>'+
+   '<td title="'+escHtml('Builder/rolling comparison · feed generation '+(item.builder_feed_generation??'—')+'/'+(item.processed_feed_generation??'—'))+'"><b>'+escHtml(item.rolling_sync_status||'WAITING')+'</b></td>'+
+   '<td title="'+escHtml('Latest completed candle timestamps published by builder')+'">'+escHtml(indicatorTime(item.builder_latest_5m_timestamp)+' / '+indicatorTime(item.builder_latest_15m_timestamp))+'</td>'+
+   '<td title="'+escHtml('Latest completed candle timestamps incorporated by rolling worker')+'">'+escHtml(indicatorTime(item.processed_latest_5m_timestamp)+' / '+indicatorTime(item.processed_latest_15m_timestamp))+'</td>'+
+   '<td>'+escHtml(rollingLag(item.builder_latest_5m_timestamp,item.processed_latest_5m_timestamp,300)+' / '+rollingLag(item.builder_latest_15m_timestamp,item.processed_latest_15m_timestamp,900))+'</td>'+
+   '<td title="'+escHtml('Pending updates 5m '+(item.pending_5m_updates??0)+' · 15m '+(item.pending_15m_updates??0)+' · queue depth '+(item.rolling_queue_depth??0)+' · pending age '+(item.pending_age_seconds??'—')+'s')+'">'+escHtml((item.rolling_queue_status||'—')+' · '+(item.pending_5m_updates??0)+'/'+(item.pending_15m_updates??0))+'</td>'+
+   '<td title="'+escHtml('5m gaps '+JSON.stringify(item.five_minute_gaps||{})+' · 15m gaps '+JSON.stringify(item.fifteen_minute_gaps||{}))+'">'+escHtml((item.five_minute_gaps?.missing_intervals??'—')+' / '+(item.fifteen_minute_gaps?.missing_intervals??'—'))+'</td>'+
+   '<td title="'+escHtml('Repeated candle updates / corrected candle updates')+'">'+escHtml((item.duplicate_update_count??0)+' / '+(item.corrected_update_count??0))+'</td>'+
    '<td class="rolling-preload-diagnostic" title="'+escHtml([
     'Request '+requestStatus+' @ '+requestStarted,
     'FYERS '+providerStatus+' / code '+providerCode+' / '+requestFailureStage+' / '+requestErrorType,
@@ -1482,7 +1495,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     'Scanner '+scannerStatus+(scannerError?' / '+scannerError:''),
     dailyError?'Daily '+dailyError:''
    ].filter(Boolean).join(' · '))+'">'+escHtml('REQ '+requestStatus+' · FYERS '+providerStatus+'/'+providerCode+' · '+requestFailureStage+' · '+(providerMessage!=='—'?providerMessage:(requestError||'—'))+' · SQL '+persistStatus+'/'+readStatus+' ('+persistedRows+') · SEED '+seedStatus+' · '+validFive+'×5m/'+derivedFifteen+'×15m · '+fetchSeconds+'s/'+readSeconds+'s · IND '+indicatorDiagnosticSummary)+'</td></tr>';
- }).join('')||'<tr><td colspan="14" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
+ }).join('')||'<tr><td colspan="21" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
  const healthBody=$('datafeed-symbol-health');
  const summaryBody=$('datafeed-socket-summary');
  const socketStats=socketRows.reduce((acc,item)=>{
