@@ -111,6 +111,16 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now):
     }
 
 
+class _ResearchWindowClosed(Exception):
+    pass
+
+
+def _check_research_window():
+    from services.deferred_research_scheduler import should_stop_research
+    if should_stop_research():
+        raise _ResearchWindowClosed("NSE_MARKET_OPEN_RESEARCH_PAUSED")
+
+
 def _run():
     _update(status="RUNNING", stage="STARTING", progress=1,
             detail="Preparing verified FYERS history and instrument metadata")
@@ -135,6 +145,7 @@ def _run():
         # A bad provider series quarantines that symbol only; it never gets
         # repaired, rounded, or filled with synthetic candles.
         for symbol in symbols:
+            _check_research_window()
             _update(stage="DAILY_HISTORY", progress=int(completed_requests / expected * 70),
                     detail=f"Loading completed daily history for {symbol}")
             try:
@@ -150,6 +161,7 @@ def _run():
                 daily_by_symbol[symbol] = []
             completed_requests += 1
         for symbol in symbols:
+            _check_research_window()
             _update(stage="INTRADAY_HISTORY", progress=int(completed_requests / expected * 70),
                     detail=f"Loading historical 5-minute candles for {symbol}")
             try:
@@ -185,6 +197,7 @@ def _run():
         }
         if valid_intraday_symbols == 0:
             raise RuntimeError("NO_VALID_INTRADAY_HISTORY_FOR_REPLAY: " + str(history_failures["intraday_5m"])[:500])
+        _check_research_window()
         _update(stage="INDEX_CONTEXT", progress=72,
                 detail=("Loading completed NIFTY daily context · excluded "
                         f"{candle_session_diagnostics['excluded_non_session_candles']} "
@@ -197,6 +210,7 @@ def _run():
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
                 detail="Replaying each completed 5-minute candle using prefix-only inputs")
         def replay_progress(info):
+            _check_research_window()
             done = int(info.get("symbols_completed", 0))
             total = max(1, int(info.get("symbols_total", len(symbols))))
             progress = 78 + int(min(1.0, done / total) * 7)
@@ -223,6 +237,7 @@ def _run():
             "diagnostics": {**replay_at_70["diagnostics"], "signals": len(baseline_signals),
                             "sensitivity_replay_passes": 1},
         }
+        _check_research_window()
         _update(stage="TRADE_SIMULATION", progress=86,
                 detail="Simulating next-bar entries, costs, stop/target and EOD exits")
         backtest = simulate_trades(
@@ -233,9 +248,11 @@ def _run():
         strategy_diagnostics = run_strategy_diagnostics(
             candles_by_symbol, baseline_signals, baseline_result=backtest
         )
+        _check_research_window()
         _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=93,
                 detail="Running score-threshold sensitivity and paper-ledger comparison")
         def sensitivity_progress(info):
+            _check_research_window()
             threshold_index = int(info.get("threshold_index", 1))
             progress = 93 + int(min(1.0, max(0.0, (threshold_index - 1) / 3)) * 5)
             _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=progress,
@@ -452,6 +469,10 @@ def _run():
                 detail=("Historical validation completed with incomplete history coverage"
                         if coverage_partial else "Historical validation completed"),
                 result=result, last_error=None)
+    except _ResearchWindowClosed:
+        _update(status="QUEUED_FOR_SAFE_WINDOW", stage="PAUSED_AT_MARKET_OPEN",
+                completed_at=None, detail="Research paused at NSE market open; it will resume in the next safe window.",
+                entry_authorized=False, live_orders_enabled=False)
     except Exception as exc:
         _update(status="ERROR", stage="ERROR", completed_at=datetime.now(timezone.utc).isoformat(),
                 last_error=f"{type(exc).__name__}: {str(exc)[:240]}",
