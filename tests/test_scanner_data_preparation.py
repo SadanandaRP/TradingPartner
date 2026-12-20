@@ -14,7 +14,7 @@ def test_shared_preparation_validates_and_returns_per_symbol_bundle(monkeypatch)
     now = datetime.now(timezone.utc)
     now_epoch = now.timestamp()
     m5 = [_bar(now_epoch - 400)]
-    m15 = [_bar(now_epoch - 700)]
+    m15 = [_bar(now_epoch - 1200)]
     monkeypatch.setattr(prep, "validate_candles", lambda rows: {"valid": True, "errors": []})
     calls = []
     bundle = {
@@ -52,7 +52,7 @@ def test_preparation_cache_reuses_same_symbol_timestamp_and_generation(monkeypat
     calls = []
     bundle = {
         "synchronized": True, "feed_generation": "gen-cache",
-        "candles_15m": [_bar(now.timestamp() - 700)],
+        "candles_15m": [_bar(now.timestamp() - 1200)],
         "current_5m_volume_verified": True,
         "current_session_cumulative_volume_valid": True,
         "current_5m_volume_diagnostics": [],
