@@ -210,6 +210,19 @@ def _audit_replay_worker(payload):
     return replay_symbol(symbol, daily, intraday, tick_size=tick_size, now=now)
 
 
+def _terminate_replay_pool(pool):
+    """Stop running child processes immediately when the research window closes."""
+    terminate = getattr(pool, "terminate_workers", None)
+    if callable(terminate):
+        terminate()
+        return
+    processes = list((getattr(pool, "_processes", None) or {}).values())
+    for process in processes:
+        if process.is_alive():
+            process.terminate()
+    pool.shutdown(wait=True, cancel_futures=True)
+
+
 def reconcile_scanner_pattern(setup, scan_records):
     """Compare an audit pattern with persisted scanner observations; never infer missing evidence."""
     symbol = str(setup.get("symbol") or "").upper()
@@ -450,11 +463,7 @@ def _run_job(job_id, symbols):
                 if _research_window_closed():
                     # Running CPU jobs must be terminated, not merely cancelled:
                     # Future.cancel() cannot stop a process that has already begun.
-                    processes = list((getattr(pool, "_processes", None) or {}).values())
-                    for process in processes:
-                        if process.is_alive():
-                            process.terminate()
-                    pool.shutdown(wait=True, cancel_futures=True)
+                    _terminate_replay_pool(pool)
                     pool = None
                     _pause_for_market_open()
                     return
@@ -474,11 +483,7 @@ def _run_job(job_id, symbols):
         except Exception as exc:
             if _research_window_closed():
                 if pool is not None:
-                    processes = list((getattr(pool, "_processes", None) or {}).values())
-                    for process in processes:
-                        if process.is_alive():
-                            process.terminate()
-                    pool.shutdown(wait=True, cancel_futures=True)
+                    _terminate_replay_pool(pool)
                     pool = None
                 _pause_for_market_open()
                 return
