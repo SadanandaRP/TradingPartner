@@ -17,9 +17,9 @@ This document records a source-level review of the major execution layers and th
 | Historical preload | `services/scanner_history_preload.py`, `services/fyers_history.py` | Own historical REST requests, validate/persist provider history and supply local cache | Ownership reviewed; quota/auth/restart tests pending |
 | Instrument/calendar context | `services/scanner.py`, `services/exchange_calendar.py` | Instrument metadata/tick-size and NSE calendar context | Source reviewed; boundary tests pending |
 | Rolling indicators | `services/rolling_indicators.py` | Consume completed candle snapshots; calculate 5m EMA20/ATR14/VWAP/RVOL20 and 15m ADX14 | Ownership reviewed; numerical/rebuild tests not verified |
-| Shared data preparation | `services/scanner_data_preparation.py` | Prepare and validate per-symbol completed intraday data for scanner use through a read-only canonical candle-snapshot dependency on `services.fyers_data_socket` | Ownership reviewed; cache/invalidation tests pending |
-| Scanner orchestration | `routers/strategy.py`, `services/scanner.py` | Per-symbol history/context, candidate filtering, volume/RVOL checks, ranking and decision ledger | Source path reviewed; full regression not verified |
-| Independent scan validation | `services/scan_validation.py` and strategy replay path | Validate candle/indicator evidence and deterministic decision integrity | Source path reviewed; failure-path tests pending |
+| Shared data preparation | `services/scanner_data_preparation.py` | Own 5m integrity/freshness, current-session validation, canonical 15m synchronization/freshness, session-volume provenance and same-time 20-session RVOL; cache by feed generation, OHLCV fingerprint and session window | Ownership and cache behavior covered by focused regression tests; full suite pending |
+| Scanner orchestration | `routers/strategy.py`, `services/scanner.py` | Consume prepared intraday snapshot; apply candidate-level volume/RVOL qualification, perform one final ranking pass, evaluate each candidate once and persist research outcomes | Source path reviewed; full regression not verified |
+| Independent scan validation | `services/scan_validation.py` | Validate indicator evidence and signal arithmetic independently; no second runtime strategy replay | Source path reviewed; failure-path tests pending |
 | Strategy evaluation | `services/strategy_engine.py` | Pure research evaluation: setup, score, trigger, stop/target and runway | Boundary reviewed; numerical parity tests pending |
 | Entry policy/authority | `services/execution_policy.py`, `services/entry_authority.py` | Executable order terms, quantity/exposure policy and central final authorization gates | Source reviewed; automatic L1 and explicit non-automatic L2 paths distinguished |
 | Paper broker/risk | `services/paper_broker.py`, `services/risk.py`, `services/paper_risk_config.py` | Final serialized risk checks and local simulated-position persistence | Source reviewed; full transactional regression not verified |
@@ -74,7 +74,7 @@ The latest reported Actions run for `88b0e38e` failed. The available evidence di
 | Historical preload | Authentication timing, REST quota exhaustion, stale/missing history, per-symbol failure isolation and restart cache reset |
 | Rolling indicators | Independent batch parity, warmup, session VWAP reset, corrected-candle rebuild, feed-generation changes and worker error clearing |
 | Shared preparation | Completed-bar-only inputs, freshness, per-symbol cache invalidation and feed-generation changes |
-| Scanner | Exact stage order, per-symbol ledger completeness, independent failures, volume/RVOL decisions, deterministic replay and ranking stability |
+| Scanner | Exact stage order, per-symbol ledger completeness, independent failures, reuse of feed-prepared volume/RVOL, one final ranking pass, single strategy evaluation and independent decision arithmetic |
 | Strategy | Golden fixtures for impulse/pullback/trigger, scoring, stop/target tick rounding and runway calculations |
 | Entry authority | Every gate independently failed/passed, automatic calibration bypass, L2 depth evidence, journal/clock/calendar and candle freshness |
 | Paper broker | Concurrent entry attempts, duplicate symbol, slots, tick alignment, stale quote, session close, daily/weekly/consecutive loss and rollback on transaction failure |
