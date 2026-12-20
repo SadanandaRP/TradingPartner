@@ -1300,7 +1300,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 reached=bool(observation),
                 passed=selected,
                 reason=None if selected else (reason or "CANDIDATE_NOT_ELIGIBLE"),
-                composite_score=candidate_by_symbol.get(diagnostic_symbol,{}).get("composite_score"),
+                liquidity_score=candidate_by_symbol.get(diagnostic_symbol,{}).get("liquidity_score"),
+                adr_score=candidate_by_symbol.get(diagnostic_symbol,{}).get("adr_score"),
+                price=candidate_by_symbol.get(diagnostic_symbol,{}).get("price"),
                 sector=candidate_by_symbol.get(diagnostic_symbol,{}).get("sector"),
             ),
             "volume_verification":{
@@ -1321,7 +1323,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "final_ranking":{
                 "status":"RANKED" if is_ranked else ("NOT_RANKED" if rvol_passed else "NOT_REACHED"),
                 "rank":next((i for i,row in enumerate(ranked,1) if row["symbol"]==diagnostic_symbol),None),
-                "composite_score":ranked_by_symbol.get(diagnostic_symbol,{}).get("composite_score")},
+                "composite_score":ranked_by_symbol.get(diagnostic_symbol,{}).get("composite_score"),
+                "reason":None if is_ranked else (reason or ("RANKING_NOT_COMPLETED" if rvol_passed else "NOT_REACHED"))},
             "independent_validation":_scanner_stage_diagnostic(
                 reached=is_ranked,
                 passed=bool(ranked_validation_by_symbol.get(diagnostic_symbol)
