@@ -63,6 +63,23 @@ For each candidate/trade, preserve the session date, symbol, side, strategy/conf
 
 A complete automated test suite is useful software evidence but cannot prove live-session continuity, provider permissions, realistic fills, profitability or release approval. No CI result is claimed by this document update.
 
+## Historical +2R-before-stop measurement
+
+The point-in-time historical replay now measures each generated signal against
+subsequent completed 5-minute candles. The simulated entry is the next bar open
+with adverse entry slippage, and that execution bar is included in the outcome
+path. The study classifies +2R first, initial stop first, same-bar ambiguous,
+and no-touch outcomes, with symbol, 30-minute entry-time and daily-regime
+breakdowns plus MFE/MAE and bars/time to event.
+
+This is a price-path probability study only: brokerage, taxes, exit slippage,
+portfolio slot/risk rejections and the guardian's trailing-stop exits are not
+included in this +2R outcome rate. Same-bar target/stop touches remain
+ambiguous and are excluded from the resolved win-rate denominator. A signal
+that has insufficient future candles is reported as no-touch; a signal without
+a next execution bar is counted as skipped. Do not interpret this metric as
+net win rate, a guaranteed 2R target, or a take-profit instruction.
+
 ## 2R runway model validation
 
 The runway gate uses the 14 completed-session ADR baseline and subtracts the
