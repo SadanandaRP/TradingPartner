@@ -201,41 +201,48 @@ def _reference_adx(candles, period=14):
     for current_dx in dx_values[period:]:
         adx_value = (adx_value * D(period - 1) + current_dx) / D(period)
     return adx_value
-def verify_indicators(candles_5m, candles_15m):
-    """Compare engine outputs to separately implemented reference formulas."""
-    from services.strategy_engine import ema, atr, vwap, adx, dec
+def verify_indicators(candles_5m, candles_15m, *, indicator_snapshot=None):
+    """Verify the exact rolling snapshot consumed by Strategy against independent formulas."""
     try:
-        closes = [dec(row["close"]) for row in candles_5m]
-        engine_values = {
-            "ema20": ema(closes, 20)[-1],
-            "atr14": atr(candles_5m, 14)[-1],
-            "vwap": vwap(candles_5m)[-1],
-            "adx14_15m": adx(candles_15m, 14)[-1],
-        }
         reference_values = {
             "ema20": _reference_ema([_number(x["close"], "CLOSE") for x in candles_5m], 20),
             "atr14": _reference_atr(candles_5m, 14),
             "vwap": _reference_vwap(candles_5m),
             "adx14_15m": _reference_adx(candles_15m, 14),
         }
+        snapshot = indicator_snapshot if isinstance(indicator_snapshot, dict) else {}
+        synchronized = (
+            snapshot.get("status") == "READY"
+            and snapshot.get("rolling_sync_status") == "SYNCED"
+            and int(snapshot.get("latest_5m_timestamp") or 0)
+                == normalize_epoch_seconds(candles_5m[-1]["timestamp"])
+            and int(snapshot.get("latest_15m_timestamp") or 0)
+                == normalize_epoch_seconds(candles_15m[-1]["timestamp"])
+        )
+        snapshot_fields = {
+            "ema20": "ema20", "atr14": "atr14", "vwap": "vwap", "adx14_15m": "adx14",
+        }
         checks = {}
         for key, expected in reference_values.items():
-            actual = engine_values[key]
+            raw = snapshot.get(snapshot_fields[key]) if synchronized else None
+            actual = _number(raw, key.upper()) if raw is not None else None
             if actual is None or expected is None:
-                checks[key] = {"status": "UNAVAILABLE"}
+                checks[key] = {"status": "UNAVAILABLE",
+                               "reason": "ROLLING_SNAPSHOT_NOT_SYNCHRONIZED" if not synchronized
+                                         else "INDICATOR_VALUE_UNAVAILABLE"}
                 continue
             difference = abs(actual - expected)
             tolerance = max(D("0.00000001"), abs(expected) * D("0.0000000001"))
             checks[key] = {"status": "PASS" if difference <= tolerance else "FAIL",
-                           "engine_value": str(actual), "reference_value": str(expected),
+                           "rolling_value": str(actual), "reference_value": str(expected),
                            "absolute_difference": str(difference)}
         valid = all(check["status"] == "PASS" for check in checks.values())
         return {"status": "PASS" if valid else "FAIL", "valid": valid, "checks": checks,
-                "method": "INDEPENDENT_DECIMAL_REFERENCE"}
+                "method": "ROLLING_SNAPSHOT_VS_INDEPENDENT_DECIMAL_REFERENCE"}
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         return {"status": "FAIL", "valid": False, "checks": {},
                 "failure_reason": str(exc) or "INDICATOR_VALIDATION_FAILED",
-                "method": "INDEPENDENT_DECIMAL_REFERENCE"}
+                "method": "ROLLING_SNAPSHOT_VS_INDEPENDENT_DECIMAL_REFERENCE"}
 
 def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, candles_15m=None):
     """Independently verify the arithmetic and trigger conditions of a SIGNAL."""
