@@ -15,9 +15,12 @@ def test_candidate_preparation_consumes_shared_data_feed_snapshot(monkeypatch):
          "execution_quote_ready": True}, None
     ))
 
-    def prepare(symbol, candles, checked_at):
+    expected_sessions = ["2026-12-17"] * 20
+    def prepare(symbol, candles, checked_at, *, expected_sessions=None, feed_generation=None):
         calls["symbol"] = symbol
         calls["observed_at"] = checked_at
+        calls["expected_sessions"] = expected_sessions
+        calls["feed_generation"] = feed_generation
         return {
             "status": "READY",
             "five_minute_validation": {"valid": True, "errors": []},
@@ -30,20 +33,29 @@ def test_candidate_preparation_consumes_shared_data_feed_snapshot(monkeypatch):
             "current_session_cumulative_volume_timestamp": 123,
             "current_session_cumulative_volume_observation_timestamp": 124,
             "current_5m_volume_diagnostics": [],
+            "historical_volume_baseline": {"status": "VALID"},
+            "historical_volume_baseline_status": "VALID",
+            "time_of_day_rvol": 1.25,
+            "time_of_day_rvol_diagnostics": {"status": "VALID"},
         }
 
     from services import scanner_data_preparation
     monkeypatch.setattr(scanner_data_preparation, "prepare_intraday_feed", prepare)
 
     result = strategy._prepare_intraday_candidate(
-        "RELIANCE", [{"timestamp": 1}], {}, observed_at, observed_at
+        "RELIANCE", [{"timestamp": 1}], {}, observed_at, observed_at,
+        expected_sessions=expected_sessions, feed_generation="generation-1"
     )
 
     assert result["status"] == "READY"
     assert calls["symbol"] == strategy.WATCHLIST["RELIANCE"]
     assert calls["observed_at"] == observed_at
+    assert calls["expected_sessions"] == expected_sessions
+    assert calls["feed_generation"] == "generation-1"
     assert result["feed_generation"] == "generation-1"
     assert result["m15"] == [{"timestamp": 1}]
+    assert result["time_of_day_rvol"] == 1.25
+    assert result["historical_volume_baseline_status"] == "VALID"
 
 
 def test_candidate_evaluation_exception_is_counted_as_validation_failure():
@@ -412,3 +424,101 @@ def test_scanner_diagnostics_do_not_claim_disabled_price_or_gap_filters_failed()
     assert '"price_status":"VALID" if observation.get("price_valid") is True' in source
     assert '"opening_gap_status":"DIAGNOSTIC_ONLY"' in source
     assert "NOT_SELECTED_BY_SECTOR_CAP_OR_PRELIMINARY_RANKING" not in source
+
+
+def test_ranked_candidate_decision_runs_strategy_engine_once(monkeypatch):
+    calls = []
+
+    def evaluate(symbol, m5, m15, **kwargs):
+        calls.append((symbol, kwargs))
+        return {"symbol": symbol, "status": "NO_SIGNAL", "reason": "NO_SETUP"}
+
+    monkeypatch.setattr(strategy, "evaluate_setup", evaluate)
+    from services import rolling_indicators
+    monkeypatch.setattr(rolling_indicators, "get_indicator_snapshot", lambda symbol: {})
+    monkeypatch.setattr(strategy, "validate_setup_decision",
+                        lambda result, candles, **kwargs: {"valid": True})
+
+    prepared = {
+        "today": [{"open": "100"}],
+        "day_high": 102,
+        "day_low": 98,
+        "day_range": 4,
+        "feed_generation": "generation-1",
+    }
+    context = {
+        "obstacles": [],
+        "adr_abs": 5,
+        "relative_strength": 55,
+        "liquidity": 60,
+        "tod_rvol": 1.2,
+        "research_quote": {"spread_pct": 0.04},
+    }
+
+    result = strategy._evaluate_ranked_candidate_decision(
+        "RELIANCE", [{"timestamp": 1}], [{"timestamp": 2}],
+        prepared, context, "0.05", {"regime": "STRONG_BULLISH"},
+    )
+
+    assert len(calls) == 1
+    assert result["result"]["status"] == "NO_SIGNAL"
+    assert result["decision_validation"]["valid"] is True
+    assert "replay_validation" not in result
+
+
+def test_shared_preparation_cache_includes_expected_session_window(monkeypatch):
+    from datetime import timedelta
+    from services import scanner_data_preparation as preparation
+    from services import market_context
+
+    calls = []
+    rows = [{
+        "timestamp": 1797579900,
+        "open": "100", "high": "101", "low": "99", "close": "100.5",
+        "volume": "1000",
+    }]
+    bundle = {
+        "synchronized": True,
+        "feed_generation": "generation-1",
+        "candles_15m": rows,
+        "current_session_cumulative_volume_valid": True,
+        "current_session_cumulative_volume": "10000",
+        "current_session_cumulative_volume_timestamp": rows[0]["timestamp"],
+        "current_5m_volume_verified": True,
+    }
+    monkeypatch.setattr(preparation, "_PREPARED", {})
+    monkeypatch.setattr(preparation, "_CURRENT_FEED_GENERATION", None)
+    monkeypatch.setattr(preparation, "validate_candles", lambda candles: {"valid": True, "errors": []})
+    monkeypatch.setattr(preparation, "_completed", lambda candles, minutes, now: list(candles or []))
+    monkeypatch.setattr(preparation, "_freshness", lambda *args, **kwargs: (True, 1.0))
+    monkeypatch.setattr(preparation, "strategy_candle_bundle", lambda *args, **kwargs: dict(bundle))
+
+    def diagnostic(*args, **kwargs):
+        calls.append(tuple(kwargs.get("expected_sessions") or []))
+        return {"value": 1.25, "diagnostics": {
+            "status": "VALID", "reference_sessions_valid": 20,
+            "reference_sessions_rejected": [],
+        }}
+
+    monkeypatch.setattr(market_context, "time_of_day_relative_volume_diagnostic", diagnostic)
+    observed_at = datetime.fromtimestamp(rows[0]["timestamp"] + 600, timezone.utc)
+    first_window = [f"2026-11-{day:02d}" for day in range(1, 21)]
+    second_window = [f"2026-12-{day:02d}" for day in range(1, 21)]
+
+    first = preparation.prepare_intraday_feed(
+        "NSE:RELIANCE-EQ", rows, observed_at,
+        expected_sessions=first_window, feed_generation="generation-1",
+    )
+    cached = preparation.prepare_intraday_feed(
+        "NSE:RELIANCE-EQ", rows, observed_at + timedelta(seconds=1),
+        expected_sessions=first_window, feed_generation="generation-1",
+    )
+    changed_window = preparation.prepare_intraday_feed(
+        "NSE:RELIANCE-EQ", rows, observed_at + timedelta(seconds=2),
+        expected_sessions=second_window, feed_generation="generation-1",
+    )
+
+    assert first["time_of_day_rvol"] == 1.25
+    assert cached["time_of_day_rvol"] == 1.25
+    assert changed_window["time_of_day_rvol"] == 1.25
+    assert calls == [tuple(first_window), tuple(second_window)]
