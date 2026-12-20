@@ -319,6 +319,18 @@ def _scanner_stage_diagnostic(*, reached, passed=None, reason=None, **details):
     return result
 
 
+def _setup_stage_failure_reasons(diagnostics, stage):
+    """Collect actual rejection reasons recorded for one strategy sub-stage."""
+    reasons = []
+    for window in (diagnostics or {}).get("window_records") or []:
+        if window.get("rejection_stage") == stage and window.get("rejection_reason"):
+            reasons.append(str(window["rejection_reason"]))
+        for attempt in window.get("attempts") or []:
+            if attempt.get("rejection_stage") == stage and attempt.get("rejection_reason"):
+                reasons.append(str(attempt["rejection_reason"]))
+    return list(dict.fromkeys(reasons))
+
+
 def _scan_validation_status(symbol_failures, eligible_outcomes_complete):
     """Per-symbol failures are skips/rejections, not failures of other symbols.
 
@@ -1316,6 +1328,47 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                               or ((((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics") or {}).get("failed_stage"))),
                 setup_diagnostics=((outcome or {}).get("setup_diagnostics")
                                    or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics"))),
+            ),
+            "trigger_confirmation":_scanner_stage_diagnostic(
+                reached=bool((((outcome or {}).get("setup_diagnostics")
+                               or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics"))
+                               or {}).get("directional_trigger_bars", 0)),
+                passed=bool((((outcome or {}).get("setup_diagnostics")
+                              or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics"))
+                              or {}).get("valid_triggers", 0)),
+                reason=", ".join(_setup_stage_failure_reasons(
+                    (outcome or {}).get("setup_diagnostics")
+                    or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics")),
+                    "TRIGGER_CONFIRMATION")) or "TRIGGER_CONDITIONS_NOT_MET",
+                failed_checks=_setup_stage_failure_reasons(
+                    (outcome or {}).get("setup_diagnostics")
+                    or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics")),
+                    "TRIGGER_CONFIRMATION"),
+            ),
+            "score_validation":_scanner_stage_diagnostic(
+                reached=bool((((outcome or {}).get("setup_diagnostics")
+                               or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics"))
+                               or {}).get("valid_triggers", 0)),
+                passed=bool((((outcome or {}).get("setup_diagnostics")
+                              or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics"))
+                              or {}).get("score_passes", 0)),
+                reason="TRIGGER_SCORE_BELOW_MINIMUM",
+            ),
+            "stop_and_runway":_scanner_stage_diagnostic(
+                reached=bool((((outcome or {}).get("setup_diagnostics")
+                               or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics"))
+                               or {}).get("score_passes", 0)),
+                passed=bool((((outcome or {}).get("setup_diagnostics")
+                              or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics"))
+                              or {}).get("runway_passes", 0)),
+                reason=((outcome or {}).get("reason")
+                        or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("reason"))),
+                stop_distance_failures=(((outcome or {}).get("setup_diagnostics")
+                    or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics"))
+                    or {}).get("stop_distance_failures", 0)),
+                runway_failures=(((outcome or {}).get("setup_diagnostics")
+                    or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics"))
+                    or {}).get("runway_failures", 0)),
             ),
             "final_outcome":{
                 "status":(outcome or {}).get("status","DIAGNOSTIC_ONLY"),
