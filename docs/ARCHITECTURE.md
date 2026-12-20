@@ -97,3 +97,31 @@ The trailing-stop levels are intended protection logic, not guaranteed realized 
 - A local SQLite lock is single-host process protection, not distributed fencing or active-active failover.
 - The opt-in candle-recovery coordinator is disabled by default. A reconnect does not imply automatic gap repair.
 - Historical data availability, sample evidence and software tests do not establish profitability, licensing, production readiness or broker reconciliation.
+
+
+## Layer responsibility and current validation status
+
+The executable responsibilities are separated as follows. This is the source-of-truth ownership map; dashboard stage labels are presentation and must not be treated as proof that a stage executed.
+
+1. **Application/lifecycle** — `app.py`, `core/config.py`, process-lock and database modules: enforce local-only/paper-only configuration, initialize durable state, own worker startup/shutdown and serve routers.
+2. **FYERS transport and live candles** — `services/fyers_data_socket.py`: receive read-only quote/depth messages, queue/process updates, maintain quote state and run the sole sequential completed 1m -> 5m -> 15m candle builder. This layer owns current-session candle provenance.
+3. **Historical preload/instrument context** — `services/scanner_history_preload.py`, `services/fyers_history.py`, `services/exchange_calendar.py`: fetch and validate provider history, persist local history, load instrument metadata and calendar context. This is separate from socket candle construction.
+4. **Rolling indicators** — `services/rolling_indicators.py`: consume detached completed-candle snapshots and calculate EMA20, ATR14, VWAP, RVOL20 and ADX14. It does not call FYERS or authorize entries.
+5. **Shared scanner data preparation** — `services/scanner_data_preparation.py`: prepare/validate per-symbol completed intraday data for scanner use. It does not construct candles, reconnect the socket or perform REST fallback.
+6. **Scanner orchestration and research decision** — `routers/strategy.py`, `services/scanner.py`, `services/scan_validation.py`, `services/strategy_engine.py`: gather cached history/context, evaluate symbols, apply candidate filters, rank candidates, independently validate/replay strategy decisions and produce research outcomes. A signal is not entry authorization.
+7. **Paper-entry policy/authority** — `services/execution_policy.py`, `services/entry_authority.py`: calculate executable terms and portfolio exposure, then evaluate central operational, quote, candle, clock/session, journal, kill-switch and risk gates.
+8. **Final paper ledger/risk enforcement** — `services/paper_broker.py`, `services/risk.py`, `services/paper_risk_config.py`: recheck critical constraints in the serialized database transaction and persist only local simulated positions. This is not a broker order adapter.
+9. **Position management** — `services/paper_guardian_worker.py`, `services/paper_guardian.py`, execution-management services: monitor open strategy-managed positions and attempt exits using validated executable-side market data.
+10. **Persistence/governance/diagnostics/UI** — database, journal, kill-switch, API routers and static UI: preserve audit state, expose service health and render per-symbol decisions. These layers report decisions; they must not silently manufacture readiness.
+
+### Automatic paper mode: explicit policy distinction
+
+The automatic paper path in `routers/strategy.py` calls the central authority with `automatic_paper_mode=True`. In `services/entry_authority.py`, this mode explicitly bypasses calibration evidence and paper-release approval and marks the experiment as uncalibrated. It does **not** bypass the other gates: the gate map still requires a valid FYERS source, execution-depth evidence, data quality, candle evidence, clear kill switch, valid exchange session and clock, valid journal, and the Phase-1 operating phase.
+
+The current caller requests its fresh quote with `include_depth=False`, while the central authority's `execution_depth` gate requires `depth_valid=True`, `depth_source=FYERS_DEPTH`, and positive integer bid/ask depth and top quantities. This is a source-level contract that must be reconciled and regression-tested against the actual quote object returned at runtime. Do not document automatic mode as L1-only, and do not remove the L2 gate merely to make entries pass. If depth is supplied from a valid cached socket snapshot despite the request flag, prove that with tests and runtime evidence.
+
+### Current validation boundary
+
+The layer review is a source-level inspection, not an end-to-end runtime certification. The latest reported Actions run for commit `88b0e38e` failed; until its individual failing tests are retrieved and classified and the full required suite passes, the socket/candle, indicator, scanner, entry and guardian layers remain **NOT REGRESSION-VERIFIED**. A documentation update does not change that status.
+
+Known policy/implementation limitations remain explicit: no verified persistent peak-equity/high-water-mark drawdown halt is present; the guardian has no explicit target-hit take-profit close; and the automatic-paper depth contract above needs runtime/test reconciliation. These are not to be represented as implemented controls.
