@@ -319,7 +319,7 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         if impulse_len not in (3, 4, 5) or pullback_len not in (1, 2, 3, 4):
             raise ValueError("INVALID_IMPULSE_PULLBACK_WINDOW_LENGTH")
         start = len(session_rows) - (impulse_len + pullback_len + 1)
-        if start < 0 or not session_rows or session_rows[-1] is not current:
+        if start < 0 or not session_rows or normalize_epoch_seconds(session_rows[-1]["timestamp"]) != normalize_epoch_seconds(current["timestamp"]):
             raise ValueError("SETUP_WINDOW_NOT_IN_CURRENT_SESSION_CANDLES")
         impulse = session_rows[start:start + impulse_len]
         pullback = session_rows[start + impulse_len:-1]
