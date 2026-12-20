@@ -565,5 +565,10 @@ def test_scanner_does_not_recalculate_feed_rvol_or_replay_strategy():
     decision_source = inspect.getsource(strategy._evaluate_ranked_candidate_decision)
 
     assert "time_of_day_relative_volume_diagnostic" not in source
+    assert "prepared_bundle.get(\"feed_sync\")" not in source
+    assert "validate_candles(today" not in inspect.getsource(strategy._validate_ranked_candidate_inputs)
+    assert source.count("rank_candidates(") == 1
+    assert "preliminary_watchlist" not in source
     assert decision_source.count("evaluate_setup(") == 1
     assert "verify_decision_replay" not in decision_source
+    assert "decision_validation_checked" in source
