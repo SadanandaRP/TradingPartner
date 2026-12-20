@@ -62,6 +62,22 @@ def test_cost_inclusive_sizing_and_non_finite_values_fail_closed():
     with pytest.raises(ValueError,match="LONG or SHORT"):
         target_stop_r("2","100","1","SIDEWAYS")
 
+def test_adr_runway_uses_consumed_session_high_low_range_not_net_directional_travel():
+    from services.strategy_engine import stop_and_runway_diagnostic
+    levels, reason = stop_and_runway_diagnostic(
+        "LONG", "100", {"low":"99","high":"100"}, "1", "0.05", ["120"], "10", "8", None)
+    assert levels is None and reason == "MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+
+
+def test_obstacle_buffer_uses_observed_spread_and_one_tick_floor():
+    from services.strategy_engine import stop_and_runway_diagnostic
+    levels, reason = stop_and_runway_diagnostic(
+        "LONG", "100", {"low":"99.5","high":"100"}, "1", "0.05", ["103"], "10", "0", "0.20")
+    assert reason is None
+    assert levels["obstacle_buffer"] == Decimal("0.20")
+    assert levels["runway"] == Decimal("2.80")
+
+
 def test_directional_session_travel_uses_side_and_session_open():
     from services.strategy_engine import directional_session_travel
     assert directional_session_travel("LONG","102","100")==Decimal("2")
@@ -327,8 +343,8 @@ def test_strategy_signal_preserves_tick_size_for_executable_entry_contract(monke
 
     assert result["status"] == "SIGNAL"
     assert result["tick_size"] == "0.05"
-    assert result["runway_constraints"]["travel_basis"] == "DIRECTIONAL_FROM_SESSION_OPEN"
-    assert result["runway_constraints"]["adr_basis"] == "14_SESSION_AVERAGE_HIGH_LOW_RANGE"
+    assert result["runway_constraints"]["travel_basis"] == "DIRECTIONAL_FROM_SESSION_OPEN_DIAGNOSTIC_ONLY"
+    assert result["runway_constraints"]["adr_basis"] == "14_COMPLETED_SESSION_AVERAGE_HIGH_LOW_RANGE_MINUS_CURRENT_SESSION_HIGH_LOW"
     # The exact signal payload must be accepted by the executable order contract.
     from services.execution_contract import build_executable_order_terms
     terms = build_executable_order_terms(result, {
