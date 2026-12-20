@@ -17,6 +17,7 @@ from services.fyers_data_socket import strategy_candle_bundle
 _MAX_5M_AGE_SECONDS = 360.0
 _CACHE_LOCK = threading.RLock()
 _PREPARED: dict[tuple[Any, ...], dict[str, Any]] = {}
+_VOLUME_BASELINE_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _CURRENT_FEED_GENERATION: str | None = None
 
 
@@ -50,6 +51,7 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
         with _CACHE_LOCK:
             if _CURRENT_FEED_GENERATION != generation_key:
                 _PREPARED.clear()
+                _VOLUME_BASELINE_CACHE.clear()
                 _CURRENT_FEED_GENERATION = generation_key
     rows = list(m5 or [])
     latest = str(rows[-1].get("timestamp")) if rows else "NO_5M_CANDLE"
@@ -66,7 +68,7 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
     # preparation; include the complete input OHLCV sequence in the cache key.
     with _CACHE_LOCK:
         candidates = [(key, value) for key, value in _PREPARED.items()
-                      if key[0] == symbol and key[1] == latest and key[3] == fingerprint
+                      if len(key) > 4 and key[0] == symbol and key[1] == latest and key[3] == fingerprint
                       and key[4] == expected_sessions_key
                       and (_CURRENT_FEED_GENERATION is None or key[2] == _CURRENT_FEED_GENERATION)]
         if candidates:
@@ -110,13 +112,28 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
     baseline_check = None
     baseline_diagnostics = {}
     if volume_valid and expected_sessions:
-        from services.market_context import time_of_day_relative_volume_diagnostic
-        baseline_check = time_of_day_relative_volume_diagnostic(
-            rows, lookback=20,
-            current_cumulative_volume=bundle.get("current_session_cumulative_volume"),
-            current_timestamp=bundle.get("current_session_cumulative_volume_timestamp"),
-            expected_sessions=expected_sessions,
+        baseline_key = (
+            symbol,
+            str(bundle.get("feed_generation") or feed_generation or ""),
+            fingerprint,
+            expected_sessions_key,
+            str(bundle.get("current_session_cumulative_volume")),
+            str(bundle.get("current_session_cumulative_volume_timestamp")),
         )
+        with _CACHE_LOCK:
+            baseline_check = deepcopy(_VOLUME_BASELINE_CACHE.get(baseline_key))
+        if baseline_check is None:
+            from services.market_context import time_of_day_relative_volume_diagnostic
+            baseline_check = time_of_day_relative_volume_diagnostic(
+                rows, lookback=20,
+                current_cumulative_volume=bundle.get("current_session_cumulative_volume"),
+                current_timestamp=bundle.get("current_session_cumulative_volume_timestamp"),
+                expected_sessions=expected_sessions,
+            )
+            with _CACHE_LOCK:
+                _VOLUME_BASELINE_CACHE[baseline_key] = deepcopy(baseline_check)
+                while len(_VOLUME_BASELINE_CACHE) > 2048:
+                    _VOLUME_BASELINE_CACHE.pop(next(iter(_VOLUME_BASELINE_CACHE)))
         baseline_diagnostics = baseline_check.get("diagnostics") or {}
         baseline = {
             "status": "VALID" if baseline_diagnostics.get("status") == "VALID" else "INVALID",
