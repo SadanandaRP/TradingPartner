@@ -103,7 +103,7 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
         "relative_strength": str(ctx["relative_strength"]), "liquidity": str(ctx["liquidity"]),
         "minimum_score": minimum_score, "session_candles": today,
         "time_of_day_rvol": ctx["tod_rvol"], "day_open": today[0]["open"],
-        "spread_pct": str(ctx["research_quote"]["spread_pct"])}
+        "spread_pct": ctx["research_quote"]["spread_pct"]}
     try:
         # Replay the identical immutable inputs to detect nondeterministic setup
         # decisions; the separate Decimal validator remains the independent
