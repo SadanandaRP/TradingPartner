@@ -122,6 +122,6 @@ The separate non-automatic authorization path applies the L2 depth gate. The aut
 
 ### Current validation boundary
 
-The layer review is a source-level inspection, not an end-to-end runtime certification. The latest reported Actions run for commit `88b0e38e` failed; until its individual failing tests are retrieved and classified and the full required suite passes, the socket/candle, indicator, scanner, entry and guardian layers remain **NOT REGRESSION-VERIFIED**. A documentation update does not change that status.
+The layer review is a source-level inspection, not an end-to-end runtime certification. The scanner/data-preparation refactor has focused regression coverage, but the full GitHub Actions readiness workflow for the current main commit must pass before scanner behavior is called regression-verified. The socket/candle and rolling-indicator source modules were not modified by this refactor. A documentation update does not change that status.
 
 Known policy/implementation limitations remain explicit: no verified persistent peak-equity/high-water-mark drawdown halt is present; the guardian has no explicit target-hit take-profit close; and the automatic-paper depth contract above needs runtime/test reconciliation. These are not to be represented as implemented controls.
