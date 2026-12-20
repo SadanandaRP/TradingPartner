@@ -5,6 +5,15 @@ import core.database as database
 from core.database import initialize_database
 
 
+def test_unvisited_scanner_stage_has_no_failure_reason():
+    from routers.strategy import _scanner_stage_diagnostic
+    stage = _scanner_stage_diagnostic(
+        reached=False, passed=False, reason="EARLIER_STAGE_FAILED",
+    )
+    assert stage["status"] == "NOT_REACHED"
+    assert stage["reason"] is None
+
+
 def test_signal_proposal_with_invalid_final_quote_is_rejected_without_position(
     tmp_path, monkeypatch
 ):
