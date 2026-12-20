@@ -24,13 +24,16 @@ def test_market_close_gate_allows_after_safe_window_on_trading_day(monkeypatch):
     assert reason == "POST_MARKET_SAFE_WINDOW"
 
 
-def test_market_close_gate_defers_weekends_and_holidays(monkeypatch):
+def test_market_close_gate_allows_weekends_and_holidays(monkeypatch):
     monkeypatch.setattr(scheduler, "load_nse_holidays", lambda: {
         "available": True, "holidays": {"2026-12-10"}, "reason": None
     })
     ready, reason = scheduler._market_close_ready(datetime(2026, 12, 10, 16, 0, tzinfo=IST))
-    assert ready is False
-    assert reason == "NOT_AN_NSE_TRADING_DAY"
+    assert ready is True
+    assert reason == "NON_TRADING_DAY"
+    weekend_ready, weekend_reason = scheduler._market_close_ready(datetime(2026, 12, 12, 10, 0, tzinfo=IST))
+    assert weekend_ready is True
+    assert weekend_reason == "NON_TRADING_DAY"
 
 
 def test_market_close_gate_fails_closed_when_calendar_unavailable(monkeypatch):
