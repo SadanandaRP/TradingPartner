@@ -530,7 +530,6 @@ def test_shared_preparation_cache_includes_expected_session_window(monkeypatch):
 
 
 def test_ranked_candidate_validation_consumes_feed_validation_without_rechecking_candles(monkeypatch):
-    from datetime import date
     from core.time_utils import epoch_datetime
     from routers import strategy as scanner
 
