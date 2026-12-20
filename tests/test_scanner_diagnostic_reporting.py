@@ -122,3 +122,11 @@ def test_backend_publishes_every_setup_substage_used_by_scanner_matrix():
     )
     for stage_key in required:
         assert stage_key in strategy
+
+
+def test_research_diagnostic_tables_cover_safe_queue_states_and_empty_columns():
+    root = Path(__file__).resolve().parents[1]
+    app_js = (root / "static" / "app.js").read_text(encoding="utf-8")
+    assert "'QUEUED_FOR_SAFE_WINDOW'" in app_js
+    assert "'QUEUED_UNTIL_MARKET_CLOSE'" in app_js
+    assert 'colspan="5" class="empty-cell">No sensitivity results.' in app_js
