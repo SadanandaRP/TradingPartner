@@ -124,12 +124,8 @@ def run_research(period, progress=None, cancelled=None):
     })
     evaluation_sessions = available_sessions[-sessions_target:]
     evaluation_start = evaluation_sessions[0] if evaluation_sessions else None
-    if evaluation_start is not None:
-        intraday = {
-            symbol: [row for row in rows
-                     if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() >= evaluation_start]
-            for symbol, rows in intraday.items()
-        }
+    # Keep pre-window candles as indicator/context warm-up. Only score signals
+    # whose trigger timestamps fall inside the selected evaluation window.
     if not any(intraday.values()):
         raise RuntimeError("NO_VALID_INTRADAY_HISTORY_FOR_RESEARCH")
 
@@ -150,7 +146,9 @@ def run_research(period, progress=None, cancelled=None):
         intraday, daily, master["tick_sizes"], index_daily, minimum_score=70
     )
     signals = [row for row in replay.get("signals", [])
-               if Decimal(str(row.get("score", 0))) >= Decimal("75")]
+               if Decimal(str(row.get("score", 0))) >= Decimal("75")
+               and evaluation_start is not None
+               and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() >= evaluation_start]
     replay = {**replay, "signals": signals,
               "diagnostics": {**replay.get("diagnostics", {}), "signals": len(signals),
                               "baseline_score": 75}}
@@ -177,10 +175,13 @@ def run_research(period, progress=None, cancelled=None):
     coverage = {}
     for symbol in symbols:
         rows = intraday.get(symbol, [])
+        evaluation_rows = [row for row in rows if evaluation_start is not None and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() >= evaluation_start]
         coverage[symbol] = {
             "daily_candles": len(daily.get(symbol, [])),
             "five_minute_candles": len(rows),
+            "evaluation_5m_candles": len(evaluation_rows),
             "first_5m": _iso(rows[0]["timestamp"]) if rows else None,
+            "first_evaluation_5m": _iso(evaluation_rows[0]["timestamp"]) if evaluation_rows else None,
             "last_5m": _iso(rows[-1]["timestamp"]) if rows else None,
             "status": "AVAILABLE" if rows and daily.get(symbol) else "INCOMPLETE",
             "daily_failure": failures["daily"].get(symbol),
@@ -215,7 +216,7 @@ def run_research(period, progress=None, cancelled=None):
         "evaluation_session_days": len(evaluation_sessions),
         "evaluation_start_date": evaluation_start.isoformat() if evaluation_start else None,
         "evaluation_end_date": evaluation_sessions[-1].isoformat() if evaluation_sessions else None,
-        "measurement_start": min((x["first_5m"] for x in coverage.values() if x["first_5m"]), default=None),
+        "measurement_start": evaluation_start.isoformat() if evaluation_start else None,
         "measurement_end": max((x["last_5m"] for x in coverage.values() if x["last_5m"]), default=None),
         "universe": symbols,
         "universe_note": "Current configured WATCHLIST is replayed across the entire requested period; historical point-in-time index membership is unavailable.",
