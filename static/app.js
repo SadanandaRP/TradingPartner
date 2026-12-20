@@ -4,15 +4,16 @@ const $=id=>document.getElementById(id);
 const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,historical:null,dataFeedQuality:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set(),snapshotMeta:{}};
 const panelRequestSeq={datafeed:0,journal:0};
 const pages={
- overview:['Portfolio overview',''],
- markets:['Market watch',''],
- scanner:['Strategy scanner',''],
- positions:['Positions',''],
- analytics:['Quant analytics',''],
- system:['System health',''],
-
- datafeed:['Candles',''],
- audit:['Audit journal','']
+ overview:['Portfolio overview','Account and market status'],
+ markets:['Market watch','Live quote and liquidity observations'],
+ datafeed:['Candle infrastructure','Sequential market-data construction and validation'],
+ scanner:['Strategy scanner','Per-symbol research stages and candidate decisions'],
+ execution:['Paper execution','Trigger-to-entry authorization and paper decision evidence'],
+ positions:['Positions','Open exposure and completed paper trades'],
+ analytics:['Quant analytics','Descriptive realized performance and trade-path metrics'],
+ risk:['Risk & controls','Paper risk budgets, account limits and entry-freeze controls'],
+ audit:['Audit journal','Timestamped operational and trading evidence'],
+ system:['System health','Application, worker, broker and isolated REST diagnostics']
 };
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const asObject=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
@@ -32,7 +33,7 @@ function markSnapshot(key,elementId,sourceAt=null,detail=''){
  const node=$(elementId);if(node){node.textContent='RECEIVED '+snapshotClock(receivedAt)+(sourceAt?' · SOURCE '+snapshotClock(sourceAt):'')+(detail?' · '+detail:'');node.dataset.state='live';node.title='Browser receipt time is shown separately from the source record time.';}
 }
 function refreshSnapshotAges(){
- const limits={scanner:90000,datafeed:15000,journal:15000,positions:15000,'closed-positions':15000,analytics:90000,excursions:90000,system:90000,markets:15000};
+ const limits={scanner:90000,datafeed:15000,journal:15000,positions:15000,'closed-positions':15000,analytics:90000,excursions:90000,system:90000,markets:15000,execution:90000,risk:15000};
  for(const [key,limit] of Object.entries(limits)){
   const meta=state.snapshotMeta[key];if(!meta)continue;
   const node=$('snapshot-'+key+'-freshness');if(!node)continue;
@@ -53,7 +54,7 @@ async function api(path,options={},timeout=20000){
  return data;
  }catch(e){if(e.name==='AbortError')throw new Error('Request timed out');throw e}finally{clearTimeout(timer)}
 }
-function navigate(page){if(!pages[page])return;state.page=page;document.body.classList.toggle('overview-active',page==='overview');document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='datafeed')setTimeout(refreshDataFeedQuality,0);if(page==='markets'){setTimeout(startMarketStream,0);}if(['overview','audit'].includes(page))refreshJournalEvents();}
+function navigate(page){if(!pages[page])return;state.page=page;document.body.classList.toggle('overview-active',page==='overview');document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='datafeed')setTimeout(refreshDataFeedQuality,0);if(page==='markets'){setTimeout(startMarketStream,0);}if(['overview','audit','risk','execution'].includes(page))refreshJournalEvents();if(['risk','execution'].includes(page))setTimeout(renderGovernancePages,0);}
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
 function updateLocalClock(){const now=new Date();const timeText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(now);const dateText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'2-digit',month:'short',year:'numeric'}).format(now);set('local-clock-time',timeText+' IST');set('local-clock-date',dateText+' · INDIA');}
@@ -521,7 +522,7 @@ function renderScanner(s){
  }else if(manualResult&&serverScanAt>=manualAt){
   state.scanResult=null;state.scanResultAt=0;
  }
- markSnapshot('scanner','snapshot-scanner-freshness',s?.last_scan_diagnostic_received_at||s?.last_scan_at||null,s?.last_scan_cycle_id?'CYCLE '+s.last_scan_cycle_id:'scanner status');
+ markSnapshot('scanner','snapshot-scanner-freshness',s?.last_scan_at||s?.last_scan_diagnostic_received_at||null,s?.last_scan_cycle_id?'CYCLE '+s.last_scan_cycle_id:'scanner status');
  state.scanner=s||{};
  set('scanner-status',first(s,['last_status','status'],'UNKNOWN'));
  set('scanner-last',time(first(s,['last_scan_at','last_heartbeat_at'])));
@@ -974,11 +975,32 @@ function renderRegimeDiagnostics(r){
 }
 function renderAudit(g,d){
  markSnapshot('journal','snapshot-journal-freshness',null,'event journal');
- const j=d?.journal||{};set('journal-status',first(j,['status','integrity_status','valid'],'—'));set('journal-events',first(j,['event_count','events','total_events'],goldEventCount(g)));set('config-hash',first(g,['config_hash'],d?.config_hash||'—'));set('journal-coverage',g?.event_history_truncated?'Recent 40+':'Available history');
- const events=g?.recent_events||[];
- $('audit-table').innerHTML=events.slice().reverse().map(e=>'<tr><td>'+esc(time(e.created_at))+'</td><td>'+esc(e.event_type)+'</td><td>'+esc(e.symbol||'—')+'</td><td>'+esc(e.position_id||e.seq||'—')+'</td><td>'+esc(e.reason||'—')+'</td></tr>').join('')||'<tr><td colspan="5" class="empty-cell">No journal events returned.</td></tr>';
+ const j=d?.journal||{};set('journal-status',first(j,['status','integrity_status','valid'],'—'));set('journal-events',first(j,['event_count','events','total_events'],goldEventCount(g)));set('config-hash',first(g,['config_hash'],d?.config_hash||'—'));set('journal-coverage',g?.event_history_truncated?'Latest 250 · older records in export':'Latest available records');
+ const events=Array.isArray(g?.recent_events)?g.recent_events:[];
+ const filter=String($('audit-filter')?.value||'').trim().toLowerCase();
+ const visible=events.filter(e=>!filter||JSON.stringify(e).toLowerCase().includes(filter));
+ $('audit-table').innerHTML=visible.map(e=>{const p=e.payload||{},stage=e.stage||p.stage||p.failed_stage||p.completed_stage||'—',status=e.status||p.status||'—',ref=e.position_id||e.scan_cycle_id||e.cycle_id||e.seq||'—';return '<tr><td class="mono">'+esc(e.seq??'—')+'</td><td>'+esc(time(e.created_at))+'</td><td>'+esc(e.event_type)+'</td><td>'+esc(e.symbol||p.symbol||'—')+'</td><td>'+esc(ref)+'</td><td>'+esc(stage)+' · '+esc(status)+'</td><td>'+esc(e.reason||p.reason||p.message||'—')+'</td><td><details><summary>Inspect</summary><pre class="audit-payload">'+esc(JSON.stringify(p,null,2))+'</pre></details></td></tr>';}).join('')||'<tr><td colspan="8" class="empty-cell">No journal events match this filter.</td></tr>';
+ set('audit-history-note',(g?.event_count_total??events.length)+' total events · '+events.length+' loaded · '+(g?.event_history_truncated?'older records available in full JSON export':'returned window complete'));
 }
-function goldEventCount(g){return g?.event_count_returned??'—'}
+function goldEventCount(g){return g?.event_count_total??g?.event_count_returned??'—'}
+function renderGovernancePages(){
+ const g=state.gold||{},r=g.risk||{},s=state.scanner||{};
+ const put=(id,v)=>set(id,v===null||v===undefined||v===''?'—':String(v));
+ markSnapshot('risk','snapshot-risk-freshness',null,'local paper ledger risk snapshot');
+ put('risk-data-status',r.risk_data_status||'NOT REPORTED');put('risk-equity',money(r.equity));put('risk-active',money(r.active_stop_risk));put('risk-global-remaining',money(r.global_risk_remaining));put('risk-daily-remaining',money(r.daily_loss_remaining));
+ const budget=[['Global active stop-risk limit',money(r.global_active_risk_limit)],['Active stop risk',money(r.active_stop_risk)],['Remaining global risk',money(r.global_risk_remaining)],['Daily realized net P&L',money(r.daily_realized_pnl)],['Daily loss limit',money(r.daily_loss_limit)],['Daily loss remaining',money(r.daily_loss_remaining)],['Losing trades today',r.losing_trades_today??'—'],['Open positions',g.positions?.open??'—'],['Maximum positions',g.positions?.capacity??'—'],['Closed positions',g.positions?.closed??'—']];
+ setHtml('risk-budget-details',budget.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join(''));
+ const controls=[['Application mode',g.mode||'—'],['Live broker orders',g.live_orders_enabled===false?'DISABLED':'NOT CONFIRMED'],['Kill switch',g.kill_switch||'NOT REPORTED'],['Entry authorization','Per-candidate central authority'],['Risk source',g.source||'—'],['Risk calculation',r.risk_data_status||'NOT REPORTED']];
+ setHtml('risk-control-details',controls.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join(''));
+ const issues=Array.isArray(r.risk_data_issues)?r.risk_data_issues:[];
+ setHtml('risk-data-issues',issues.map(x=>'<div class="detail-row"><span>UNRESOLVED INPUT</span><b>'+esc(x)+'</b></div>').join('')||'<div class="detail-row"><span>STATUS</span><b>'+(r.risk_data_status==='ESTIMATED_FROM_PAPER_LEDGER'?'No calculation issues reported':'No issue list returned; status not verified')+'</b></div>');
+ const ds=s.last_scan_diagnostics||s.symbol_diagnostics||{},rows=Object.entries(ds).map(([symbol,d])=>({symbol,d,p:d?.paper_entry||{}})).filter(x=>Object.keys(x.p).length);
+ const signals=Array.isArray(s.last_signals)?s.last_signals:(Array.isArray(s.signals)?s.signals:[]);
+ put('execution-cycle',s.last_scan_cycle_id||'LATEST AVAILABLE CYCLE');put('execution-signals',signals.filter(x=>String(x.status||'').toUpperCase()==='SIGNAL').length);
+ put('execution-opened',s.last_paper_entries_opened??rows.filter(x=>x.p.status==='OPENED').length);put('execution-rejected',s.last_paper_entries_rejected??rows.filter(x=>x.p.status==='REJECTED').length);put('execution-not-attempted',rows.filter(x=>x.p.status==='NOT_ATTEMPTED').length);
+ markSnapshot('execution','snapshot-execution-freshness',s.last_scan_at||s.last_scan_diagnostic_received_at||null,'scanner cycle '+(s.last_scan_cycle_id||'—'));
+ setHtml('execution-ledger',rows.map(({symbol,d,p})=>{const o=d?.outcome||{},e=Object.keys(p.checks||{}).length?p.checks:p;return '<tr><td><b>'+esc(symbol)+'</b></td><td>'+esc(o.status||'—')+'</td><td><span class="depth-pill '+(p.status==='OPENED'?'good':p.status==='REJECTED'?'bad':'warn')+'">'+esc(p.status||'—')+'</span></td><td>'+esc(p.failed_stage||p.completed_stage||'—')+'</td><td>'+esc(p.reason||'—')+'</td><td>'+esc(p.position_id||'—')+'</td><td><details><summary>Inspect checks</summary><pre class="audit-payload">'+esc(JSON.stringify(e,null,2))+'</pre></details></td></tr>';}).join('')||'<tr><td colspan="7" class="empty-cell">No paper-entry diagnostics in the latest available scanner snapshot. This does not prove that no candidate was evaluated.</td></tr>');
+}
 let modalResolve=null;
 function confirmAction(title,copy,action){$('confirm-title').textContent=title;$('confirm-copy').textContent=copy;$('confirm-modal').classList.add('open');$('confirm-modal').setAttribute('aria-hidden','false');modalResolve=action;}
 function closeModal(){$('confirm-modal').classList.remove('open');$('confirm-modal').setAttribute('aria-hidden','true');modalResolve=null}
@@ -1627,7 +1649,7 @@ async function refreshDataFeedQuality(){
  const requestSeq=++panelRequestSeq.datafeed;
  let payload;
  try{payload=await api('/api/data-feed/quality',{},10000);}
- catch(error){if(requestSeq===panelRequestSeq.datafeed)set('datafeed-reason','Feed quality request failed: '+error.message);return;}
+ catch(error){if(requestSeq===panelRequestSeq.datafeed){const meta=state.snapshotMeta.datafeed||{receivedAt:Date.now(),sourceAt:null,detail:'feed / candle diagnostics'};meta.unavailable=true;state.snapshotMeta.datafeed=meta;const badge=$('snapshot-datafeed-freshness');if(badge){badge.dataset.state='stale';badge.textContent='UNAVAILABLE · LAST SUCCESSFUL SNAPSHOT RETAINED · '+error.message;}set('datafeed-reason','Feed quality request failed; displayed snapshot is not current: '+error.message);}return;}
  if(requestSeq!==panelRequestSeq.datafeed)return;
  try{renderDataFeedQuality(payload);}
  catch(error){set('datafeed-reason','Candle diagnostics display error: '+error.message);}
@@ -1768,7 +1790,7 @@ async function refreshAll(){
   if(val(4)||val(5)||val(6))safeRender('system health',()=>renderSystem(asObject(val(4)),asObject(val(5)),asObject(val(6))));
   if(val(4)&&val(5)&&val(6))markSnapshot('system','snapshot-system-freshness',null,'health / FYERS / scanner worker');
   if(val(1)&&journalSeq===panelRequestSeq.journal)safeRender('audit journal',()=>renderAudit(state.gold,asObject(val(0))));
-  if(val(6))safeRender('scanner',()=>renderScanner(asObject(val(6))));
+  if(val(6))safeRender('scanner',()=>renderScanner(asObject(val(6))));if(val(1)||val(6))safeRender('risk and paper execution',renderGovernancePages);
   if(val(8))safeRender('excursion analytics',()=>renderExcursionAnalytics(asObject(val(8))));
   safeRender('overview status',renderOverviewCommandCenter);
   if(successCount){
@@ -1785,19 +1807,20 @@ async function refreshAll(){
 
 let journalRefreshBusy=false;
 async function refreshJournalEvents(){
- if(journalRefreshBusy||state.busy||document.hidden||!['overview','audit'].includes(state.page))return;
+ if(journalRefreshBusy||state.busy||document.hidden||!['overview','audit','risk','execution'].includes(state.page))return;
  journalRefreshBusy=true;const requestSeq=++panelRequestSeq.journal;
  try{
   const payload=await api('/api/dashboard/gold',{cache:'no-store'},10000);
   if(requestSeq!==panelRequestSeq.journal)return;
   state.gold=asObject(payload);
   if(state.page==='audit')safeRender('audit journal',()=>renderAudit(state.gold,state.dashboard||{}));
-  if(state.page==='overview')safeRender('overview recent activity',renderOverviewCommandCenter);
+  if(state.page==='overview')safeRender('overview recent activity',renderOverviewCommandCenter);if(['risk','execution'].includes(state.page))safeRender('risk and paper execution',renderGovernancePages);
  }catch(error){
   // Keep the last successful journal snapshot visible; the next poll retries.
  }finally{journalRefreshBusy=false;}
 }
 
+const auditFilter=$('audit-filter');if(auditFilter)auditFilter.addEventListener('input',()=>renderAudit(state.gold,state.dashboard||{}));
 const freshCheckButton=$('datafeed-start-check');
 if(freshCheckButton)freshCheckButton.addEventListener('click',startFreshDataFeedCheck);
 
@@ -1823,7 +1846,7 @@ async function initial(){
  }
  setInterval(()=>{if(!document.hidden)refreshAll()},60000);
  setInterval(refreshSnapshotAges,1000);
- setInterval(()=>{if(!document.hidden&&['overview','audit'].includes(state.page))refreshJournalEvents()},5000);
+ setInterval(()=>{if(!document.hidden&&['overview','audit','risk','execution'].includes(state.page))refreshJournalEvents()},5000);
  
  setInterval(()=>{if(!document.hidden&&state.page==='datafeed')refreshDataFeedQuality()},5000);
  setInterval(()=>{if(!document.hidden&&['overview','positions'].includes(state.page))refreshPositionSnapshot()},5000);
