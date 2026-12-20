@@ -211,8 +211,16 @@ def test_automatic_paper_mode_still_blocks_invalid_market_data(isolated_db):
 
 def test_automatic_paper_mode_does_not_apply_fixed_spread_ceiling(isolated_db,monkeypatch):
     import services.entry_authority as authority
+    import services.clock_health as clock_health
+    import services.market_session as market_session
+    import core.journal as journal
     monkeypatch.setattr(authority, "_validated_local_candle_evidence",
         lambda *args, **kwargs: {"valid": True, "reason": None, "source": "TEST_FIXTURE"})
+    monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
+    monkeypatch.setattr(market_session, "market_session_status", lambda *args, **kwargs: {
+        "status": "OPEN", "calendar_verified": True, "is_trading_day": True,
+        "entry_window_allowed_by_clock": True, "session_date": "2026-12-07"})
+    monkeypatch.setattr(journal, "verify_chain", lambda: {"valid": True})
     quote=valid_quote()
     quote["spread_pct"]="0.25"
     result=authorize_paper_entry(
