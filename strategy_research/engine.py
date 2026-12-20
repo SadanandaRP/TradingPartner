@@ -310,7 +310,7 @@ def run_research(period, progress=None, cancelled=None):
         "methodology": {
             "signal_engine": "Shared evaluate_setup point-in-time replay; this is not a full replay of the latest live scanner preparation/ranking pipeline.",
             "entry": "Research-only next-completed-5m-bar execution; continuous 09:45–14:45 entry window. This does not change live scanner or paper execution windows.",
-            "exit": "Historical simulator uses target_stop_r() trailing-stop calculations; exact paper-guardian lifecycle equivalence is NOT established.",
+            "exit": "OHLC replay applies the 10R trailing-calculation cap, outward tick rounding when verified tick size is available, and the minimum stop-improvement step max(0.25R, ₹0.15). It observes 5-minute bars, not the live 3-second quote/depth loop; stop-specific iterative cost solving, executable bid/ask, verified depth and clock-health behaviour are not reproduced. Exact paper-guardian lifecycle equivalence is NOT established.",
             "costs": "Configured historical per-share slippage and statutory charge model; historical bid/ask and market depth are unavailable.",
             "2r": "2R-before-initial-stop is a separate diagnostic, not a fixed take-profit. Slippage-only costs apply; statutory charges are not included.",
             "limits": ["No historical point-in-time universe membership", "No historical bid/ask or L2 depth",
