@@ -57,11 +57,17 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
         tuple(str(row.get(field)) for field in ("timestamp", "open", "high", "low", "close", "volume"))
         for row in rows
     )
+    # The same candles can produce different readiness results depending on
+    # the exchange-session window used for the 20-session volume baseline.
+    # Include that window in the cache identity so an unchecked baseline can
+    # never be reused as a completed one.
+    expected_sessions_key = tuple(str(day) for day in expected_sessions) if expected_sessions else None
     # A corrected candle with an unchanged timestamp must invalidate the cached
     # preparation; include the complete input OHLCV sequence in the cache key.
     with _CACHE_LOCK:
         candidates = [(key, value) for key, value in _PREPARED.items()
                       if key[0] == symbol and key[1] == latest and key[3] == fingerprint
+                      and key[4] == expected_sessions_key
                       and (_CURRENT_FEED_GENERATION is None or key[2] == _CURRENT_FEED_GENERATION)]
         if candidates:
             key, cached = candidates[-1]
@@ -101,6 +107,8 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
             "feed_sync": bundle,
         }
     volume_valid = bundle.get("current_session_cumulative_volume_valid") is True
+    baseline_check = None
+    baseline_diagnostics = {}
     if volume_valid and expected_sessions:
         from services.market_context import time_of_day_relative_volume_diagnostic
         baseline_check = time_of_day_relative_volume_diagnostic(
@@ -154,8 +162,13 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
         ),
         "historical_volume_baseline": baseline,
         "historical_volume_baseline_status": baseline.get("status"),
+        # Reuse this exact same-time RVOL result in Scanner. Do not recalculate
+        # the 20-session baseline in a second layer.
+        "time_of_day_rvol": baseline_check.get("value") if baseline_check else None,
+        "time_of_day_rvol_diagnostics": baseline_diagnostics,
     }
-    key = (symbol, latest, str(bundle.get("feed_generation") or ""), fingerprint)
+    key = (symbol, latest, str(bundle.get("feed_generation") or ""), fingerprint,
+           expected_sessions_key)
     with _CACHE_LOCK:
         _PREPARED[key] = deepcopy(prepared)
         # Bound cache growth while retaining a short recent history.
