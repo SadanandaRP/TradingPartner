@@ -527,3 +527,38 @@ def test_shared_preparation_cache_includes_expected_session_window(monkeypatch):
     assert cached["time_of_day_rvol"] == 1.25
     assert changed_window["time_of_day_rvol"] == 1.25
     assert calls == [tuple(first_window), tuple(second_window)]
+
+
+def test_ranked_candidate_validation_consumes_feed_validation_without_rechecking_candles(monkeypatch):
+    from datetime import date
+    from core.time_utils import epoch_datetime
+    from routers import strategy as scanner
+
+    stamp = int(datetime(2026, 12, 18, 4, 0, tzinfo=timezone.utc).timestamp())
+    m5 = _diagnostic_candles(1, 300, stamp)
+    monkeypatch.setattr(scanner, "validate_candles",
+                        lambda *args, **kwargs: (_ for _ in ()).throw(
+                            AssertionError("scanner must consume feed validation")))
+    monkeypatch.setattr(scanner, "validate_trailing_20_sessions",
+                        lambda **kwargs: {"valid": True, "missing_expected_sessions": []})
+
+    shared_validation = {
+        "status": "PASS", "valid": True, "candles_checked": 1,
+        "error_count": 0, "errors": [],
+    }
+    result = scanner._validate_ranked_candidate_inputs(
+        "RELIANCE", m5, [], epoch_datetime(stamp).astimezone(scanner.IST).date(),
+        [], shared_validation,
+    )
+
+    assert result["today_validation"] is shared_validation
+    assert result["today_validation"]["valid"] is True
+
+
+def test_scanner_does_not_recalculate_feed_rvol_or_replay_strategy():
+    source = inspect.getsource(strategy.scan)
+    decision_source = inspect.getsource(strategy._evaluate_ranked_candidate_decision)
+
+    assert "time_of_day_relative_volume_diagnostic" not in source
+    assert decision_source.count("evaluate_setup(") == 1
+    assert "verify_decision_replay" not in decision_source
