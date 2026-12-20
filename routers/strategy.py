@@ -717,9 +717,24 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "reason":"BREADTH_OR_CURRENT_SESSION_INDEX_CONTEXT_INCOMPLETE"}
         regime["hysteresis_history"]=[]
     regime["hysteresis"]=confirmation
-    # Market-wide NIFTY/VIX/breadth/depth/queue diagnostics are informational.
-    # A valid symbol setup is evaluated independently; only its own quote,
-    # candles and paper-risk limits can reject its simulated entry.
+    # The approved market policy is a hard signal gate. Only the four directional
+    # regimes may produce a signal; SIDEWAYS, HIGH_VOLATILITY, ABNORMAL_MARKET,
+    # incomplete context and any entries_allowed=False state block all new signals.
+    allowed_signal_regimes={"STRONG_BULLISH","WEAK_BULLISH","STRONG_BEARISH","WEAK_BEARISH"}
+    market_regime_name=str(regime.get("regime") or "ABNORMAL_MARKET").upper()
+    market_gate_allowed=(market_regime_name in allowed_signal_regimes
+                         and regime.get("entries_allowed") is True)
+    if not market_gate_allowed:
+        gate_reasons=list(regime.get("block_reasons") or regime.get("classification_reasons") or [])
+        if market_regime_name not in allowed_signal_regimes:
+            gate_reasons.insert(0,"MARKET_REGIME_NOT_ALLOWED:"+market_regime_name)
+        elif not gate_reasons:
+            gate_reasons=["MARKET_ENTRIES_NOT_ALLOWED"]
+        regime["signal_gate"]={"allowed":False,"reason":"MARKET_REGIME_BLOCKED",
+            "regime":market_regime_name,"block_reasons":list(dict.fromkeys(gate_reasons))}
+    else:
+        regime["signal_gate"]={"allowed":True,"regime":market_regime_name,
+            "minimum_score":82 if market_regime_name in {"WEAK_BULLISH","WEAK_BEARISH"} else 75}
     execution_blockers=[]
     # Reuse immutable scan-wide context instead of rebuilding it for every ranked symbol.
     expected_sessions=_expected_trailing_sessions(expected_previous_session,calendar["holidays"])
@@ -1008,7 +1023,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         prepared=ranked_validation_by_symbol[symbol]
         if prepared.get("error"):
             continue
-        if (len(inputs[symbol]["m15"]) >= 30 and prepared["today"]
+        if (market_gate_allowed and len(inputs[symbol]["m15"]) >= 30 and prepared["today"]
                 and prepared["today_validation"]["valid"] and prepared["indicator_validation"]
                 and prepared["indicator_validation"]["valid"]):
             decision_items.append((symbol, inputs[symbol]["m5"], inputs[symbol]["m15"], prepared,
@@ -1062,6 +1077,14 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     validation_counts["indicator_failed"]+=1
                     validation_failures.append({"symbol":symbol,"stage":"INDICATORS","details":indicator_validation["checks"]})
                     results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_INDICATOR_VALIDATION_FAILED","validation":indicator_validation})
+                    continue
+                if not market_gate_allowed:
+                    gate_detail=regime.get("signal_gate") or {}
+                    results.append({"symbol":symbol,"status":"REJECTED",
+                        "reason":"MARKET_REGIME_BLOCKED",
+                        "market_regime":market_regime_name,
+                        "execution_blockers":list(gate_detail.get("block_reasons") or ["MARKET_ENTRIES_NOT_ALLOWED"]),
+                        "score":None,"entry_authorized":False})
                     continue
                 decision=decisions_by_symbol.get(symbol,{"error":"PARALLEL_DECISION_RESULT_MISSING"})
                 if decision.get("error"):
