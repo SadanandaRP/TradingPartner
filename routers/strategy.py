@@ -1779,8 +1779,8 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             portfolio_risk=policy["risk"]
             paper_context["entry_policy"]={"order_terms":order_terms,"quantity":qty,
                 "economics":executable_economics,"portfolio_risk":portfolio_risk}
-            # Final central authority runs after quote, active-bar, sizing,
-            # concentration, correlation and liquidity checks have been computed.
+            # Final central authority runs after quote and active-bar checks,
+            # cash/participation sizing, stop-risk limits and net reward/risk.
             paper_stage="CENTRAL_ENTRY_AUTHORITY"
             authority=authorize_paper_entry(quote=q,phase="PHASE_1_VALIDATION",
                 instrument_valid=(symbol in WATCHLIST and q.get("fyers_symbol")==WATCHLIST.get(symbol)),
