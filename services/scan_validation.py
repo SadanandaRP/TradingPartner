@@ -237,7 +237,7 @@ def verify_indicators(candles_5m, candles_15m):
                 "failure_reason": str(exc) or "INDICATOR_VALIDATION_FAILED",
                 "method": "INDEPENDENT_DECIMAL_REFERENCE"}
 
-def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size):
+def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, candles_15m=None):
     """Independently verify the arithmetic and trigger conditions of a SIGNAL."""
     if str((result or {}).get("status", "")).upper() != "SIGNAL":
         return {"status": "NOT_APPLICABLE", "valid": True, "checks": {}}
@@ -307,6 +307,52 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size):
         if not trigger_valid:
             raise ValueError("TRIGGER_CANDLE_CONDITIONS_NOT_MET")
         checks["trigger_candle"] = "PASS"
+
+        # Independently reconstruct the selected completed-candle setup window.
+        # Do not trust engine-supplied impulse/pullback labels or retracement.
+        session_date = epoch_ist_date(current["timestamp"])
+        session_rows = [row for row in candles_5m
+                        if epoch_ist_date(row["timestamp"]) == session_date]
+        setup_window = result.get("setup_window") or {}
+        impulse_len = int(setup_window.get("impulse_bars") or 0)
+        pullback_len = int(setup_window.get("pullback_bars") or 0)
+        if impulse_len not in (3, 4, 5) or pullback_len not in (1, 2, 3, 4):
+            raise ValueError("INVALID_IMPULSE_PULLBACK_WINDOW_LENGTH")
+        start = len(session_rows) - (impulse_len + pullback_len + 1)
+        if start < 0 or not session_rows or session_rows[-1] is not current:
+            raise ValueError("SETUP_WINDOW_NOT_IN_CURRENT_SESSION_CANDLES")
+        impulse = session_rows[start:start + impulse_len]
+        pullback = session_rows[start + impulse_len:-1]
+        reconstructed_window = impulse + pullback + [current]
+        stamps = [normalize_epoch_seconds(row["timestamp"]) for row in reconstructed_window]
+        if len(impulse) != impulse_len or len(pullback) != pullback_len or any(
+                right-left != 300 for left, right in zip(stamps, stamps[1:])):
+            raise ValueError("INDEPENDENT_SETUP_WINDOW_GAP_OR_LENGTH_MISMATCH")
+        impulse_open = _number(impulse[0]["open"], "IMPULSE_OPEN")
+        impulse_close = _number(impulse[-1]["close"], "IMPULSE_CLOSE")
+        impulse_high = max(_number(row["high"], "IMPULSE_HIGH") for row in impulse)
+        impulse_low = min(_number(row["low"], "IMPULSE_LOW") for row in impulse)
+        if (side == "LONG" and impulse_close <= impulse_open) or (
+                side == "SHORT" and impulse_close >= impulse_open):
+            raise ValueError("IMPULSE_DIRECTION_DOES_NOT_MATCH_SIGNAL_SIDE")
+        if impulse_high <= impulse_low:
+            raise ValueError("IMPULSE_RANGE_INVALID")
+        if side == "LONG":
+            deepest_pullback = min(_number(row["low"], "PULLBACK_LOW") for row in pullback)
+            retracement = (impulse_high - deepest_pullback) / (impulse_high - impulse_low)
+        else:
+            deepest_pullback = max(_number(row["high"], "PULLBACK_HIGH") for row in pullback)
+            retracement = (deepest_pullback - impulse_low) / (impulse_high - impulse_low)
+        if not D("0.25") <= retracement <= D("0.60"):
+            raise ValueError("INDEPENDENT_PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT")
+        if candles_15m is None or len(candles_15m) < 30:
+            raise ValueError("INDEPENDENT_15M_ADX_INPUT_UNAVAILABLE")
+        adx_value = _reference_adx(candles_15m, 14)
+        if adx_value is None or adx_value < D("18"):
+            raise ValueError("INDEPENDENT_15M_ADX_BELOW_18")
+        checks["impulse_pullback_reconstruction"] = "PASS"
+        checks["independent_15m_adx"] = "PASS"
+
         runway_inputs = result.get("runway_constraints")
         if not isinstance(runway_inputs, dict):
             raise ValueError("RUNWAY_CONSTRAINT_INPUTS_MISSING")
