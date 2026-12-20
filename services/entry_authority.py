@@ -125,6 +125,23 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                         and Decimal(str(quote.get("ask"))) >= Decimal(str(quote.get("bid"))))
         with connect() as db:
             frozen = entries_blocked(db)
+        # Automatic paper execution skips production release/calibration approval,
+        # but it must not skip final time, exchange-calendar or journal-integrity
+        # checks. Re-evaluate these at authorization time, after scanner work.
+        from services.market_session import market_session_status
+        from services.clock_health import get_clock_health
+        from core.journal import verify_chain
+        clock = get_clock_health()
+        session = market_session_status(
+            now or datetime.now(timezone.utc), clock_report=clock,
+        )
+        journal = verify_chain()
+        clock_ok = clock.get("status") == "VALID"
+        session_ok = bool(
+            session.get("calendar_verified") and session.get("is_trading_day")
+            and session.get("entry_window_allowed_by_clock")
+        )
+        journal_ok = journal.get("valid") is True
         gates = {
             "paper_mode": {"passed": True, "status": "PAPER_ONLY"},
             "valid_fyers_quote": {"passed": quote_ok, "status": "VALID" if quote_ok else "INVALID"},
@@ -135,6 +152,19 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                                "evidence": candle_evidence},
             "instrument": {"passed": bool(instrument_valid), "status": "VALID" if instrument_valid else "INVALID"},
             "kill_switch": {"passed": not frozen, "status": "CLEAR" if not frozen else "BLOCKED"},
+            "exchange_session": {
+                "passed": session_ok, "status": session.get("status"),
+                "session_date": session.get("session_date"),
+                "reason": None if session_ok else session.get("reason", "ENTRY_WINDOW_OR_CALENDAR_NOT_VALID"),
+            },
+            "clock_sync": {
+                "passed": clock_ok, "status": clock.get("status"),
+                "reason": None if clock_ok else clock.get("reason", "DUAL_NTP_SYNC_NOT_VERIFIED"),
+            },
+            "journal_integrity": {
+                "passed": journal_ok, "status": "VALID" if journal_ok else "INVALID",
+                "reason": None if journal_ok else journal.get("reason", "JOURNAL_CHAIN_INVALID"),
+            },
         }
         failures = [name for name, gate in gates.items() if not gate["passed"]]
         return {"authorized": not failures,
