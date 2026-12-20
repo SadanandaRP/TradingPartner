@@ -678,9 +678,11 @@ def _calculate_unlocked(payload):
         now_epoch - (latest_fifteen_timestamp + 900)
         if latest_fifteen_timestamp is not None else None
     )
+    # EMA20 and per-bar RVOL are diagnostic fields; the strategy does not
+    # consume them as directional filters. Keep readiness tied to its actual
+    # required indicators only.
     indicators_available = all(value is not None for value in (
-        state.ema20, state.atr14, state.vwap,
-        state.relative_volume20, state.adx14,
+        state.atr14, state.vwap, state.adx14,
     ))
     readiness_reason = None
     if not indicators_available:
