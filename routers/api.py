@@ -890,13 +890,23 @@ def data_feed_quality():
  from services.scanner_data_preparation import prepare_intraday_feed, snapshot_status
  from services.fyers_history import fetch_strategy_history
  from datetime import datetime, timezone
+ from zoneinfo import ZoneInfo
  from concurrent.futures import ThreadPoolExecutor
+ from services.exchange_calendar import load_nse_holidays, previous_nse_session
  import time
 
  state = socket_snapshot()
  payload = _build_data_feed_quality(state)
  now = datetime.now(timezone.utc)
  required = list(WATCHLIST.values())
+ calendar = load_nse_holidays()
+ holidays = calendar.get("holidays", []) if isinstance(calendar, dict) else []
+ cursor = previous_nse_session(now.astimezone(ZoneInfo("Asia/Kolkata")).date(), holidays)
+ expected_sessions = []
+ for _ in range(20):
+  expected_sessions.append(cursor.isoformat())
+  cursor = previous_nse_session(cursor, holidays)
+ expected_sessions.reverse()
 
  def _prepare_one(symbol):
   started = time.monotonic()
@@ -905,7 +915,10 @@ def data_feed_quality():
     symbol, "5", 23, now=now,
     socket_only_current_session=True, require_cached=True,
    )
-   prepared = prepare_intraday_feed(symbol, rows, datetime.now(timezone.utc))
+   prepared = prepare_intraday_feed(
+    symbol, rows, datetime.now(timezone.utc),
+    expected_sessions=expected_sessions,
+   )
    return symbol, prepared, round(time.monotonic()-started, 4)
   except Exception as exc:
    return symbol, {"status":"ERROR","reason":"INTRADAY_HISTORY_UNAVAILABLE:"+type(exc).__name__}, round(time.monotonic()-started,4)
@@ -953,8 +966,8 @@ def data_feed_quality():
    payload["reason"] = "Global transport checks and per-symbol data preparation passed."
    payload["scanner_feed_reason"] = (
     f"{preparation['symbols_prepared']}/{preparation['symbols_expected']} symbols passed "
-    "5m integrity/freshness, canonical 15m synchronization/freshness and current-session "
-    "volume provenance. Other symbols are isolated."
+    "5m integrity/freshness, canonical 15m synchronization/freshness, current-session "
+    "volume provenance and 20-session historical volume baseline. Other symbols are isolated."
    )
   elif transport_valid:
    payload["status"] = "DEGRADED"
