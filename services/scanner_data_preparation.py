@@ -1,0 +1,146 @@
+"""Shared per-symbol intraday feed preparation for Data Feed Quality and scanner.
+
+This module only reads completed history/socket-derived candles and validates them.
+It never creates candles, reconnects the socket, performs REST fallback, or authorizes entries.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import timedelta
+import threading
+from typing import Any
+
+from core.time_utils import candle_is_complete, epoch_datetime
+from services.scan_validation import validate_candles
+from services.fyers_data_socket import strategy_candle_bundle
+
+_MAX_5M_AGE_SECONDS = 360.0
+_CACHE_LOCK = threading.RLock()
+_PREPARED: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+
+def _completed(candles, minutes: int, now):
+    result = []
+    for candle in candles or []:
+        try:
+            if candle_is_complete(candle["timestamp"], minutes * 60, now=now):
+                result.append(candle)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    return result
+
+
+def _freshness(candles, minutes: int, now, max_age_seconds: float):
+    if not candles:
+        return False, None
+    try:
+        end = epoch_datetime(candles[-1]["timestamp"]) + timedelta(minutes=minutes)
+        age = (now.astimezone(end.tzinfo) - end).total_seconds()
+        return 0 <= age <= max_age_seconds, round(age, 2)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False, None
+
+
+def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_seconds=_MAX_5M_AGE_SECONDS):
+    """Return one reusable immutable-by-copy 5m/15m preparation result per feed generation."""
+    rows = list(m5 or [])
+    latest = str(rows[-1].get("timestamp")) if rows else "NO_5M_CANDLE"
+    # Generation is read from the bundle, so first inspect the cache by symbol/time.
+    with _CACHE_LOCK:
+        candidates = [(key, value) for key, value in _PREPARED.items()
+                      if key[0] == symbol and key[1] == latest]
+        if candidates:
+            key, cached = candidates[-1]
+            if cached.get("checked_at_epoch") is not None:
+                age = max(0.0, observed_at.timestamp() - float(cached["checked_at_epoch"]))
+                if age <= 5.0:
+                    return deepcopy(cached)
+
+    validation = validate_candles(rows)
+    if not validation.get("valid"):
+        return {"status": "CANDLE_INVALID", "reason": "FIVE_MINUTE_CANDLE_INTEGRITY_FAILED",
+                "validation": validation, "latest_timestamp": rows[-1].get("timestamp") if rows else None}
+    fresh, age = _freshness(rows, 5, observed_at, max_age_seconds)
+    if not fresh:
+        return {"status": "STALE", "reason": "COMPLETED_5M_FEED_STALE",
+                "latest_timestamp": rows[-1].get("timestamp") if rows else None,
+                "latest_age_seconds": age, "checked_at": observed_at.isoformat()}
+    try:
+        bundle = strategy_candle_bundle(
+            symbol, rows, now=observed_at, include_volume_diagnostics=True
+        )
+    except Exception as exc:
+        return {"status": "ERROR", "reason": "CANONICAL_FEED_SYNC_ERROR:" + type(exc).__name__}
+    if not bundle.get("synchronized"):
+        return {"status": "FEED_SYNC_FAILED", "reason": str(bundle.get("reason") or "UNKNOWN"),
+                "feed_generation": bundle.get("feed_generation"), "feed_sync": bundle}
+    m15 = _completed(bundle.get("candles_15m"), 15, observed_at)
+    m15_fresh, m15_age = _freshness(m15, 15, observed_at, 1200.0)
+    volume_valid = bundle.get("current_session_cumulative_volume_valid") is True
+    prepared = {
+        "status": "READY",
+        "symbol": symbol,
+        "checked_at": observed_at.isoformat(),
+        "checked_at_epoch": observed_at.timestamp(),
+        "feed_generation": bundle.get("feed_generation"),
+        "latest_5m_timestamp": rows[-1].get("timestamp") if rows else None,
+        "latest_5m_age_seconds": age,
+        "five_minute_validation": validation,
+        "five_minute_fresh": fresh,
+        "fifteen_minute_candles": m15,
+        "fifteen_minute_fresh": m15_fresh,
+        "fifteen_minute_age_seconds": m15_age,
+        "feed_sync": bundle,
+        "current_5m_volume_verified": bundle.get("current_5m_volume_verified") is True,
+        "volume_unverified_timestamps": list(bundle.get("current_5m_volume_unverified_timestamps") or []),
+        "current_session_cumulative_volume_valid": volume_valid,
+        "current_session_cumulative_volume_reason": bundle.get("current_session_cumulative_volume_reason"),
+        "current_session_cumulative_volume": bundle.get("current_session_cumulative_volume"),
+        "current_session_cumulative_volume_timestamp": bundle.get("current_session_cumulative_volume_timestamp"),
+        "current_session_cumulative_volume_observation_timestamp": bundle.get("current_session_cumulative_volume_observation_timestamp"),
+        "current_session_cumulative_volume_quote_age_seconds": bundle.get("current_session_cumulative_volume_quote_age_seconds"),
+        "current_5m_volume_diagnostics": list(bundle.get("current_5m_volume_diagnostics") or []),
+        "volume_provenance_status": "VALID" if volume_valid else "INVALID",
+        "volume_provenance_reason": None if volume_valid else (
+            bundle.get("current_session_cumulative_volume_reason") or "SESSION_VOLUME_UNAVAILABLE"
+        ),
+    }
+    key = (symbol, latest, str(bundle.get("feed_generation") or ""))
+    with _CACHE_LOCK:
+        _PREPARED[key] = deepcopy(prepared)
+        # Bound cache growth while retaining a short recent history.
+        while len(_PREPARED) > 512:
+            _PREPARED.pop(next(iter(_PREPARED)))
+    return deepcopy(prepared)
+
+
+def snapshot_status(rows: dict[str, dict]):
+    """Summarize per-symbol preparation without making individual symbols a global gate."""
+    total = len(rows)
+    ready = [symbol for symbol, row in rows.items() if row.get("status") == "READY"]
+    volume_ready = [symbol for symbol, row in rows.items()
+                    if row.get("status") == "READY" and row.get("current_session_cumulative_volume_valid") is True]
+    reasons = {}
+    for symbol, row in rows.items():
+        if row.get("status") != "READY":
+            reason = row.get("reason") or row.get("status") or "PREPARATION_UNAVAILABLE"
+        elif row.get("current_session_cumulative_volume_valid") is not True:
+            reason = row.get("volume_provenance_reason") or "SESSION_VOLUME_UNAVAILABLE"
+        elif row.get("fifteen_minute_fresh") is not True:
+            reason = "COMPLETED_15M_FEED_NOT_FRESH"
+        else:
+            continue
+        reasons[symbol] = str(reason)
+    return {
+        "status": "VALID" if ready else "DEGRADED",
+        "symbols_expected": total,
+        "symbols_prepared": len(ready),
+        "symbols_volume_provenance_valid": len(volume_ready),
+        "symbols_ready": ready,
+        "symbols_with_stage_failures": reasons,
+        "per_symbol": rows,
+        "policy": "PER_SYMBOL_FAILURE_ISOLATION",
+        "global_gate": False,
+        "entry_authorized": False,
+        "live_orders_enabled": False,
+    }
