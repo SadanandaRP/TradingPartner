@@ -927,7 +927,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             ctx["rvol_diagnostics"]=prepared_bundle.get("time_of_day_rvol_diagnostics") or {}
             if tod_rvol is None:
                 validation_counts["watchlist_rvol_failed"]+=1
-                diagnostics=rvol_result.get("diagnostics") or {}
+                diagnostics=ctx["rvol_diagnostics"]
                 diagnostic_reason=str(diagnostics.get("reason") or "UNKNOWN_RVOL_INTEGRITY_FAILURE")
                 symbol_skip_reasons[symbol]="TIME_OF_DAY_RVOL_"+diagnostic_reason
                 validation_counts["rvol_unavailable"]+=1
