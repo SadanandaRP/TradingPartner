@@ -87,7 +87,12 @@ def _symbol_sync_diagnostics(symbol, processed):
     processed_fifteen = processed.get("latest_15m_timestamp")
     processed_generation = processed.get("feed_generation")
     builder_generation = published.get("feed_generation")
-    if builder_generation is not None and processed_generation is not None and int(builder_generation) != int(processed_generation):
+    if str(processed.get("status") or "").upper() == "ERROR":
+        sync_status = "ROLLING_WORKER_ERROR"
+    elif (str(processed.get("status") or "").upper() == "WARMING"
+          and str(processed.get("history_seed_status") or "").upper() != "READY"):
+        sync_status = "HISTORY_SEED_NOT_READY"
+    elif builder_generation is not None and processed_generation is not None and int(builder_generation) != int(processed_generation):
         sync_status = "FEED_GENERATION_MISMATCH"
     elif builder_five is None:
         sync_status = "WAITING_FOR_BUILDER_5M"
