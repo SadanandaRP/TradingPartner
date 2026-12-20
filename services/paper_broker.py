@@ -104,6 +104,14 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         raise ValueError("WEEKLY_RISK_STATE_UNAVAILABLE")
     if weekly_snapshot.get("weekly_halted"):
         raise ValueError("WEEKLY_LOSS_LIMIT_REACHED")
+    final_clock_report = None
+    if require_market_session:
+        # Refresh NTP before acquiring SQLite's write lock; only the quick
+        # exchange-window check is repeated inside the serialized transaction.
+        from services.clock_health import get_clock_health
+        final_clock_report = get_clock_health()
+        if final_clock_report.get("status") != "VALID":
+            raise ValueError("FINAL_ENTRY_CLOCK_NOT_VERIFIED")
     pid="PAPER-"+uuid.uuid4().hex[:10].upper();now=datetime.now(timezone.utc).isoformat()
     # BEGIN IMMEDIATE serializes competing writers so slot/duplicate checks cannot race.
     with connect() as db:
@@ -127,11 +135,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 )
                 if not final_quote_check["entry_eligible"]:
                     raise ValueError("FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID:"+",".join(final_quote_check["entry_rejection_reasons"]))
-                from services.clock_health import get_clock_health
-                final_clock = get_clock_health()
-                final_session=market_session_status(clock_report=final_clock)
-                if final_clock.get("status") != "VALID":
-                    raise ValueError("FINAL_ENTRY_CLOCK_NOT_VERIFIED")
+                final_session=market_session_status(clock_report=final_clock_report)
                 if not (final_session.get("calendar_verified") and final_session.get("is_trading_day")
                         and final_session.get("market_open")):
                     raise ValueError("FINAL_NSE_MARKET_SESSION_NOT_OPEN")
