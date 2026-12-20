@@ -37,8 +37,9 @@ function refreshSnapshotAges(){
   const meta=state.snapshotMeta[key];if(!meta)continue;
   const node=$('snapshot-'+key+'-freshness');if(!node)continue;
   const age=Math.max(0,Math.floor((Date.now()-meta.receivedAt)/1000));
-  const stale=age*1000>limit;node.dataset.state=stale?'stale':'live';
-  node.textContent=(stale?'STALE · ':'LIVE · ')+age+'s since received'+(meta.sourceAt?' · SOURCE '+snapshotClock(meta.sourceAt):'')+(meta.detail?' · '+meta.detail:'');
+  const stale=age*1000>limit||meta.unavailable===true;node.dataset.state=stale?'stale':'live';
+  const stateLabel=meta.unavailable?'UNAVAILABLE · ':stale?'STALE · ':'LIVE · ';
+  node.textContent=stateLabel+age+'s since received'+(meta.sourceAt?' · SOURCE '+snapshotClock(meta.sourceAt):'')+(meta.detail?' · '+meta.detail:'');
  }
 }
 const sign=v=>Number(v)>0?'+':'';
@@ -1045,6 +1046,7 @@ function renderScanResult(r){
 
 function applySocketPayload(payload){
  markSnapshot('markets','snapshot-markets-freshness',null,'FYERS quote stream');
+ state.snapshotMeta.markets.unavailable=payload?.connected!==true;
  const incoming=Array.isArray(payload?.items)?payload.items:[];
  if(payload?.connected&&incoming.length){
   const bySymbol=new Map(state.quotes.map(q=>[q.fyers_symbol||q.symbol,q]));
