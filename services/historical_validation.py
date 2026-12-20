@@ -117,7 +117,14 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     diagnostics = {"symbols_requested": len(candles_by_symbol), "symbols_valid": 0,
                    "bars_evaluated": 0, "signals": 0, "symbols_skipped": {},
                    "candidate_funnel": {"bars_seen": 0, "setup_evaluations": 0,
-                       "setup_status_counts": {}, "rejections_by_stage": {}},
+                       "setup_status_counts": {}, "rejections_by_stage": {},
+                       "setup_failure_counts": {}, "setup_stage_totals": {
+                           "windows_tested": 0, "directional_impulses": 0,
+                           "pullbacks_in_range": 0, "directional_trigger_bars": 0,
+                           "valid_triggers": 0, "score_passes": 0,
+                           "runway_passes": 0, "stop_distance_failures": 0,
+                           "runway_failures": 0, "level_validation_failures": 0,
+                       }},
                    "regime_proxy_method": "POINT_IN_TIME_PRIOR_COMPLETED_DAILY_BARS"}
     from services.market_data import WATCHLIST
     max_symbols = len(WATCHLIST)
@@ -320,6 +327,11 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             funnel["setup_evaluations"] += 1
             setup_status = str(result.get("status") or "UNKNOWN")
             setup_status_counts[setup_status] = setup_status_counts.get(setup_status, 0) + 1
+            setup_detail = result.get("setup_diagnostics") or {}
+            for metric in funnel["setup_stage_totals"]:
+                value = setup_detail.get(metric, 0)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    funnel["setup_stage_totals"][metric] += int(value)
             diagnostics["bars_evaluated"] += 1
             symbol_bars_evaluated += 1
             if progress_callback and (symbol_bars_evaluated == 1 or symbol_bars_evaluated % 25 == 0):
@@ -329,8 +341,17 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "bars_evaluated": diagnostics["bars_evaluated"],
                     "detail": f"Replaying {symbol} ({symbol_index}/{total_symbols}) · {symbol_bars_evaluated} evaluated bars"})
             if result.get("status") != "SIGNAL":
-                reason = str(result.get("reason") or result.get("rejection_reason") or setup_status)
-                reject_stage("SETUP:" + reason)
+                reason = str(
+                    setup_detail.get("failure_reason")
+                    or result.get("reason")
+                    or result.get("rejection_reason")
+                    or setup_status
+                )
+                failed_stage = str(setup_detail.get("failed_stage") or "SETUP")
+                failure_key = failed_stage + ":" + reason
+                failures = funnel["setup_failure_counts"]
+                failures[failure_key] = failures.get(failure_key, 0) + 1
+                reject_stage("SETUP:" + failure_key)
                 continue
             signal_ts = normalize_epoch_seconds(trigger["timestamp"])
             signals.append({
