@@ -736,3 +736,22 @@ def test_history_preload_failure_remains_visible_but_does_not_pause_clean_symbol
     assert result["history_preload_is_global_gate"] is False
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
+
+
+def test_research_decisions_promotes_paper_entry_details_from_symbol_diagnostics():
+    paper = {
+        "status": "REJECTED", "attempted": True,
+        "failed_stage": "ENTRY_POLICY_AND_RISK_CHECKS",
+        "reason": "NET_REWARD_RISK_BELOW_MINIMUM:1.72",
+        "checks": {"entry_policy": {"quantity": 0}},
+    }
+    rows = _research_decisions({
+        "signals": [{"symbol": "AAA", "status": "SIGNAL", "side": "LONG"}],
+        "symbol_diagnostics": {"AAA": {
+            "outcome": {"status": "SIGNAL", "side": "LONG"},
+            "paper_entry": paper,
+        }},
+    })
+    assert rows[0]["status"] == "SIGNAL"
+    assert rows[0]["paper_entry"] == paper
+    assert rows[0]["diagnostics"]["paper_entry"] == paper
