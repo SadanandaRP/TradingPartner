@@ -58,6 +58,51 @@ def test_point_in_time_replay_only_returns_timestamped_research_signals():
     assert all(row["timestamp"] <= _intraday()[-1]["timestamp"] for row in result["signals"])
 
 
+def test_historical_two_r_outcomes_use_next_bar_entry_and_classify_path_events():
+    from services.historical_validation import _historical_two_r_outcomes
+
+    base = int(datetime(2026, 12, 7, 9, 45, tzinfo=IST).timestamp())
+    candles = [
+        {"timestamp": base, "open": "100", "high": "101", "low": "99", "close": "100", "volume": "1000"},
+        {"timestamp": base + 300, "open": "100", "high": "102.20", "low": "99.80", "close": "102", "volume": "1000"},
+        {"timestamp": base + 600, "open": "102", "high": "103", "low": "101", "close": "102.5", "volume": "1000"},
+    ]
+    signals = [{
+        "symbol": "TCS", "side": "LONG", "timestamp": base,
+        "stop": "99", "regime_proxy": "SIDEWAYS_DAILY_PROXY",
+    }]
+    result = _historical_two_r_outcomes({"TCS": candles}, signals, slippage_per_share="0")
+    assert result["signals_evaluated"] == 1
+    assert result["TWO_R_FIRST"] == 1
+    assert result["STOP_FIRST"] == 0
+    assert result["AMBIGUOUS_SAME_BAR"] == 0
+    assert result["NO_TOUCH"] == 0
+    assert result["entry_time_bucket"] == {"09:45-10:15": {
+        "sample_size": 1, "TWO_R_FIRST": 1, "STOP_FIRST": 0,
+        "AMBIGUOUS_SAME_BAR": 0, "NO_TOUCH": 0, "resolved_sample_size": 1,
+        "two_r_first_rate": 1.0, "mean_mfe_r_net": "2.20",
+        "mean_mae_r_cost_inclusive": "0.20"
+    }}
+    assert result["costs_included"] is False
+    assert result["method"] == "NEXT_5M_OPEN_WITH_ADVERSE_ENTRY_SLIPPAGE_PRICE_ONLY"
+
+
+def test_historical_two_r_outcomes_keep_same_bar_touch_ambiguous():
+    from services.historical_validation import _historical_two_r_outcomes
+
+    base = int(datetime(2026, 12, 7, 9, 45, tzinfo=IST).timestamp())
+    candles = [
+        {"timestamp": base, "open": "100", "high": "101", "low": "99", "close": "100", "volume": "1000"},
+        {"timestamp": base + 300, "open": "100", "high": "102.10", "low": "98.90", "close": "100", "volume": "1000"},
+    ]
+    result = _historical_two_r_outcomes(
+        {"TCS": candles}, [{"symbol": "TCS", "side": "LONG", "timestamp": base,
+                           "stop": "99", "regime_proxy": "BULLISH_DAILY_PROXY"}],
+        slippage_per_share="0")
+    assert result["AMBIGUOUS_SAME_BAR"] == 1
+    assert result["two_r_first_rate"] is None
+
+
 def test_regime_breakdown_uses_trade_regime_attribution():
     result = regime_breakdown([
         {"regime_proxy": "BULLISH_DAILY_PROXY", "net_pnl": "100"},
