@@ -81,6 +81,16 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
                 "feed_generation": bundle.get("feed_generation"), "feed_sync": bundle}
     m15 = _completed(bundle.get("candles_15m"), 15, observed_at)
     m15_fresh, m15_age = _freshness(m15, 15, observed_at, 1200.0)
+    if not m15_fresh:
+        return {
+            "status": "FIFTEEN_MINUTE_STALE",
+            "reason": "COMPLETED_15M_FEED_STALE",
+            "feed_generation": bundle.get("feed_generation"),
+            "latest_15m_timestamp": m15[-1].get("timestamp") if m15 else None,
+            "latest_15m_age_seconds": m15_age,
+            "maximum_age_seconds": 1200.0,
+            "feed_sync": bundle,
+        }
     volume_valid = bundle.get("current_session_cumulative_volume_valid") is True
     if volume_valid and expected_sessions:
         from services.market_context import time_of_day_relative_volume_diagnostic
