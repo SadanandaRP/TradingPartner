@@ -124,7 +124,7 @@ def _publish_queued_state(job):
     if job == "historical_validation":
         from services.historical_validation_worker import _update, snapshot
         if snapshot().get("status") not in {"RUNNING", "QUEUED"}:
-            _update(status="QUEUED_UNTIL_MARKET_CLOSE", stage="WAITING_FOR_SAFE_WINDOW",
+            _update(status="QUEUED_FOR_SAFE_WINDOW", stage="WAITING_FOR_SAFE_WINDOW",
                     detail="Queued; research runs only outside NSE market hours.",
                     queued_at=now, entry_authorized=False, live_orders_enabled=False)
     else:
@@ -152,7 +152,7 @@ def _job_terminal(job):
     else:
         from services.missed_trade_audit import snapshot
         status = snapshot().get("status")
-    return status not in {"RUNNING", "QUEUED", "QUEUED_UNTIL_MARKET_CLOSE"}
+    return status not in {"RUNNING", "QUEUED", "QUEUED_FOR_SAFE_WINDOW"}
 
 
 def _run_scheduler():
