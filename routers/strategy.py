@@ -1293,10 +1293,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "opening_gap_status":"DIAGNOSTIC_ONLY" if "opening_gap_pct" in observation else "NOT_REACHED",
                 "reason":None if ctx else reason},
             "candidate_eligibility":{
-                "status":"SELECTED" if selected else ("NOT_SELECTED" if diagnostic_symbol in candidate_symbols else "NOT_REACHED"),
+                "status":"SELECTED" if selected else ("FAILED" if diagnostic_symbol in daily_item_symbols else "NOT_REACHED"),
                 "composite_score":None,
                 "sector":candidate_by_symbol.get(diagnostic_symbol,{}).get("sector"),
-                "reason":None if selected else (reason or ("CANDIDATE_ELIGIBILITY_NOT_MET" if diagnostic_symbol in candidate_symbols else None))},
+                "reason":None if selected else (reason or ("CANDIDATE_NOT_ELIGIBLE" if diagnostic_symbol in daily_item_symbols else None))},
             "volume_verification":{
                 "status":"VERIFIED" if volume_verified else ("FAILED" if checked else "NOT_REACHED"),
                 "checked":checked,
