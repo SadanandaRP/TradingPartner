@@ -282,3 +282,28 @@ def test_independent_runway_validation_rejects_target_beyond_obstacle():
     result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
     assert result["valid"] is False
     assert result["failure_reason"] == "TARGET_OUTSIDE_INDEPENDENT_2R_RUNWAY_BOUNDARY"
+
+
+def test_liquidity_score_uses_turnover_and_requires_observed_spread():
+    from routers.strategy import _research_liquidity_score
+    low_turnover = _research_liquidity_score("10000000", "0.10")
+    high_turnover = _research_liquidity_score("1000000000", "0.10")
+    wider_spread = _research_liquidity_score("100000000", "0.50")
+    tighter_spread = _research_liquidity_score("100000000", "0.10")
+    assert high_turnover > low_turnover
+    assert tighter_spread > wider_spread
+    assert _research_liquidity_score("100000000", None) is None
+
+
+def test_market_regime_gate_allows_only_directional_regimes_with_permission():
+    from routers.strategy import _market_signal_gate
+    for regime in ("STRONG_BULLISH", "WEAK_BULLISH", "STRONG_BEARISH", "WEAK_BEARISH"):
+        decision = _market_signal_gate({"regime": regime, "entries_allowed": True})
+        assert decision["allowed"] is True
+        assert decision["minimum_score"] == (82 if regime.startswith("WEAK_") else 75)
+    for regime in ("SIDEWAYS", "HIGH_VOLATILITY", "ABNORMAL_MARKET"):
+        decision = _market_signal_gate({"regime": regime, "entries_allowed": False})
+        assert decision["allowed"] is False
+        assert decision["reason"] == "MARKET_REGIME_BLOCKED"
+    assert _market_signal_gate({"regime": "STRONG_BULLISH", "entries_allowed": False})["allowed"] is False
+    assert _market_signal_gate({})["allowed"] is False
