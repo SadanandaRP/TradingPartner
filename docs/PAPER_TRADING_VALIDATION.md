@@ -75,3 +75,23 @@ The source review also confirms that a stored strategy target is not an active a
 A peak-equity/high-water-mark drawdown halt remains NOT IMPLEMENTED / NOT VERIFIED. Daily, consecutive-loss and weekly limits are separate controls and do not substitute for it.
 
 The latest reported CI run for commit `88b0e38e` failed. The source review is not a test pass. Record individual failure names and classify them as product defect, stale test contract, environment issue or protected socket/candle regression before changing code. Do not weaken assertions or alter socket/candle construction as a cleanup shortcut.
+
+
+## 2R runway and executable-price contract
+
+A strategy signal carries the raw structural-stop and runway inputs: pullback
+extremes, ATR(14), the 14-session average daily high-low range, regular-session
+open, and forward obstacle levels. The independent decision validator rebuilds
+the structural stop and available runway from those inputs; it does not trust
+the reported `runway_r` value alone. A candidate must have at least 2.0R of
+available space after the structural stop is established.
+
+The executable order contract repeats the 2R and target-boundary checks using
+the actual quote-side entry (ask for LONG, bid for SHORT). If the quote-side
+entry consumes the minimum runway or moves the target beyond the nearest
+forward obstacle / remaining ADR budget, paper entry is rejected. It does not
+widen the initial stop or silently relax the target boundary.
+
+The 2R value is a minimum entry-space requirement, not a fixed take-profit.
+The existing cost-adjusted protective-stop ladder and uncapped upside remain
+unchanged. The 10R value remains only the existing trailing-calculation cap.
