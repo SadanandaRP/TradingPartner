@@ -63,6 +63,25 @@ For each candidate/trade, preserve the session date, symbol, side, strategy/conf
 
 A complete automated test suite is useful software evidence but cannot prove live-session continuity, provider permissions, realistic fills, profitability or release approval. No CI result is claimed by this document update.
 
+## 2R runway model validation
+
+The runway gate uses the 14 completed-session ADR baseline and subtracts the
+current session's full high-low range from 85% of ADR. It separately records
+directional movement from the session open for diagnostics. The nearest
+forward obstacle is buffered by the greater of one tick or the observed full
+spread in price terms. Forward levels include the previous session, confirmed
+recent daily swing pivots, the latest fully completed ISO week and current
+session high/low.
+
+An offline +2R-before-initial-stop evaluator reports target-first, stop-first,
+ambiguous same-candle and untouched outcomes separately, plus MFE/MAE and
+breakdowns by symbol, entry-time bucket and market regime. Same-candle touches
+are not counted as wins. Historical calibration is still required before
+changing the 85% ADR allowance or adding a larger volatility-based obstacle
+buffer. The spread/tick buffer is an execution-aware minimum, not a claim of
+statistically optimal calibration. Use completed future candles, executable
+prices and transaction costs; do not infer profitability from runway pass rate.
+
 
 ## Layer ownership and unresolved contract checks
 
