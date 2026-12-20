@@ -1,0 +1,236 @@
+"""Historical research orchestration; all market inputs are completed FYERS candles."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from core.time_utils import candle_is_complete
+from services.exchange_calendar import load_nse_holidays
+from services.fyers_history import fetch_history, history_diagnostics
+from services.historical_validation import (
+    filter_nse_session_candles, generate_point_in_time_signals,
+    regime_breakdown, parameter_sensitivity,
+)
+from services.backtest import simulate_trades
+from services.paper_risk_config import historical_simulation_kwargs
+from services.scanner import load_instrument_tick_sizes
+from services.market_data import WATCHLIST, MarketDataUnavailable
+
+IST = ZoneInfo("Asia/Kolkata")
+PERIODS = {"1M": 20, "3M": 60, "6M": 120, "1Y": 365}
+
+
+def _iso(epoch):
+    return datetime.fromtimestamp(int(epoch), timezone.utc).astimezone(IST).isoformat()
+
+
+def _json_safe(value):
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+def run_research(period, progress=None, cancelled=None):
+    """Run an isolated point-in-time replay for 1/3/6/12 months.
+
+    The requested number is a trading-session target. FYERS may return less
+    intraday history than requested; coverage is measured and never fabricated.
+    """
+    if period not in PERIODS:
+        raise ValueError("period must be one of 1M, 3M, 6M, 1Y")
+    sessions_target = PERIODS[period]
+    now = datetime.now(timezone.utc)
+    today = now.astimezone(IST).date()
+    # Calendar-day request is deliberately wider than trading-session count.
+    calendar_days = min(365, int(sessions_target * 1.65) + 15)
+
+    def update(stage, pct, detail):
+        if progress:
+            progress({"stage": stage, "progress": pct, "detail": detail})
+
+    def check_cancel():
+        if cancelled and cancelled():
+            raise RuntimeError("RESEARCH_CANCELLED")
+
+    update("PRECHECK", 1, "Checking safe research window and verified instrument metadata")
+    from services.deferred_research_scheduler import should_stop_research
+    if should_stop_research():
+        raise RuntimeError("NSE_MARKET_OPEN_RESEARCH_PAUSED")
+    master = load_instrument_tick_sizes()
+    if not master.get("valid"):
+        raise RuntimeError("VERIFIED_FYERS_INSTRUMENT_MASTER_UNAVAILABLE")
+    calendar = load_nse_holidays()
+    if not calendar.get("available"):
+        raise RuntimeError("VERIFIED_NSE_HOLIDAY_CALENDAR_UNAVAILABLE")
+    holidays = calendar["holidays"]
+
+    symbols = list(WATCHLIST)
+    daily, intraday = {}, {}
+    failures = {"daily": {}, "intraday_5m": {}}
+    integrity = {"daily": {}, "intraday_5m": {}}
+    total_requests = len(symbols) * 2 + 1
+    done = 0
+
+    for symbol in symbols:
+        check_cancel()
+        if should_stop_research():
+            raise RuntimeError("NSE_MARKET_OPEN_RESEARCH_PAUSED")
+        update("DAILY_HISTORY", 3 + int(done / total_requests * 45),
+               f"Loading daily candles: {symbol}")
+        try:
+            rows = fetch_history(symbol, "D", calendar_days, use_cache=True,
+                                 budget_wait_seconds=65)
+            integrity["daily"][symbol] = history_diagnostics(symbol, "D", calendar_days)
+            daily[symbol] = [
+                row for row in rows
+                if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() < today
+            ]
+        except MarketDataUnavailable as exc:
+            failures["daily"][symbol] = str(exc)[:300]
+            daily[symbol] = []
+        done += 1
+
+    for symbol in symbols:
+        check_cancel()
+        if should_stop_research():
+            raise RuntimeError("NSE_MARKET_OPEN_RESEARCH_PAUSED")
+        update("INTRADAY_HISTORY", 48 + int(done / total_requests * 38),
+               f"Loading completed 5-minute candles: {symbol}")
+        try:
+            rows = fetch_history(symbol, "5", calendar_days, use_cache=True,
+                                 budget_wait_seconds=65)
+            integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", calendar_days)
+            intraday[symbol] = [
+                row for row in rows
+                if candle_is_complete(row["timestamp"], 300, now=now)
+            ]
+        except MarketDataUnavailable as exc:
+            failures["intraday_5m"][symbol] = str(exc)[:300]
+            intraday[symbol] = []
+        done += 1
+
+    check_cancel()
+    intraday, session_filter = filter_nse_session_candles(intraday, holidays)
+    if not any(intraday.values()):
+        raise RuntimeError("NO_VALID_INTRADAY_HISTORY_FOR_RESEARCH")
+
+    update("INDEX_CONTEXT", 88, "Loading NIFTY50 completed daily context")
+    try:
+        index_raw = fetch_history("NSE:NIFTY50-INDEX", "D", calendar_days,
+                                  use_cache=True, budget_wait_seconds=65)
+        index_daily = [
+            row for row in index_raw
+            if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() < today
+        ]
+    except MarketDataUnavailable as exc:
+        raise RuntimeError("NIFTY50_DAILY_CONTEXT_UNAVAILABLE: " + str(exc)[:250]) from exc
+
+    check_cancel()
+    update("POINT_IN_TIME_REPLAY", 90, "Evaluating completed candles with prefix-only historical inputs")
+    replay = generate_point_in_time_signals(
+        intraday, daily, master["tick_sizes"], index_daily, minimum_score=70
+    )
+    signals = [row for row in replay.get("signals", [])
+               if Decimal(str(row.get("score", 0))) >= Decimal("75")]
+    replay = {**replay, "signals": signals,
+              "diagnostics": {**replay.get("diagnostics", {}), "signals": len(signals),
+                              "baseline_score": 75}}
+
+    check_cancel()
+    update("TRADE_SIMULATION", 95, "Applying configured paper sizing, costs and historical exit model")
+    backtest = simulate_trades(
+        intraday, signals, **historical_simulation_kwargs(), fixed_cost="0"
+    )
+    trades = backtest.get("trades", [])
+    rejected = backtest.get("rejected_signals", [])
+    wins = [t for t in trades if Decimal(str(t.get("net_pnl", 0))) > 0]
+    net_rs = [Decimal(str(t.get("realized_net_r", t.get("net_r", 0)))) for t in trades]
+    # Derive R from net P&L and original risk when the simulator exposes quantity/one_r.
+    if not net_rs or all(x == 0 for x in net_rs):
+        net_rs = []
+        for trade in trades:
+            risk = Decimal(str(trade.get("one_r", 0))) * Decimal(str(trade.get("qty", 0)))
+            pnl = Decimal(str(trade.get("net_pnl", 0)))
+            net_rs.append(pnl / risk if risk > 0 else Decimal(0))
+    total_net = sum((Decimal(str(t.get("net_pnl", 0))) for t in trades), Decimal(0))
+    gross_values = [Decimal(str(t.get("gross_pnl", 0))) for t in trades]
+    average_r = sum(net_rs, Decimal(0)) / len(net_rs) if net_rs else None
+    sorted_r = sorted(net_rs)
+    median_r = (sorted_r[len(sorted_r)//2] if len(sorted_r) % 2 else
+                (sorted_r[len(sorted_r)//2-1] + sorted_r[len(sorted_r)//2]) / 2) if sorted_r else None
+    coverage = {}
+    for symbol in symbols:
+        rows = intraday.get(symbol, [])
+        coverage[symbol] = {
+            "daily_candles": len(daily.get(symbol, [])),
+            "five_minute_candles": len(rows),
+            "first_5m": _iso(rows[0]["timestamp"]) if rows else None,
+            "last_5m": _iso(rows[-1]["timestamp"]) if rows else None,
+            "status": "AVAILABLE" if rows and daily.get(symbol) else "INCOMPLETE",
+            "daily_failure": failures["daily"].get(symbol),
+            "intraday_failure": failures["intraday_5m"].get(symbol),
+        }
+    # Do not present recommendations from tiny samples as statistically supported.
+    recommendations = [{
+        "topic": "Entry-score threshold",
+        "status": "INSUFFICIENT_EVIDENCE" if len(trades) < 30 else "REQUIRES_OUT_OF_SAMPLE_REVIEW",
+        "finding": ("Fewer than 30 closed trades; no threshold change is justified."
+                    if len(trades) < 30 else
+                    "Compare 70/75/80 only on a separate chronological holdout before changing production."),
+        "sample_size": len(trades),
+    }]
+    result = {
+        "status": "COMPLETE",
+        "period": period,
+        "requested_trading_sessions": sessions_target,
+        "requested_calendar_days": calendar_days,
+        "measurement_start": min((x["first_5m"] for x in coverage.values() if x["first_5m"]), default=None),
+        "measurement_end": max((x["last_5m"] for x in coverage.values() if x["last_5m"]), default=None),
+        "universe": symbols,
+        "universe_note": "Current configured WATCHLIST is replayed across the entire requested period; historical point-in-time index membership is unavailable.",
+        "data": {"coverage_by_symbol": coverage, "history_failures": failures,
+                 "history_integrity": integrity, "session_filter": session_filter,
+                 "nifty_daily_candles": len(index_daily),
+                 "coverage_note": "Provider-returned history may be shorter than requested. No candles are synthesized."},
+        "replay": _json_safe(replay.get("diagnostics", {})),
+        "signals": _json_safe(signals),
+        "trades": _json_safe(trades),
+        "rejected_signals": _json_safe(rejected),
+        "metrics": {
+            "signals": len(signals), "closed_trades": len(trades),
+            "rejected_signals": len(rejected), "wins": len(wins),
+            "losses": len(trades) - len(wins),
+            "win_rate_pct": str(Decimal(len(wins)) * 100 / len(trades)) if trades else None,
+            "net_pnl": str(total_net),
+            "gross_pnl": str(sum(gross_values, Decimal(0))),
+            "average_net_r": str(average_r) if average_r is not None else None,
+            "median_net_r": str(median_r) if median_r is not None else None,
+            "profit_factor": backtest.get("profit_factor"),
+            "max_drawdown": backtest.get("max_drawdown"),
+            "expectancy_net_r": str(average_r) if average_r is not None else None,
+        },
+        "regimes": _json_safe(regime_breakdown(trades)),
+        "sensitivity": _json_safe(parameter_sensitivity(intraday, daily, master["tick_sizes"], index_daily)),
+        "recommendations": recommendations,
+        "methodology": {
+            "signal_engine": "Shared evaluate_setup point-in-time replay; this is not a full replay of the latest live scanner preparation/ranking pipeline.",
+            "entry": "Existing historical simulator next-completed-5m-bar execution assumptions.",
+            "exit": "Existing historical simulator exit model; production paper-guardian trailing-stop equivalence is NOT established by this report.",
+            "costs": "Configured historical per-share slippage and statutory charge model; historical bid/ask and market depth are unavailable.",
+            "2r": "2R runway/2R-before-stop is not a substitute for a full production trailing-stop replay.",
+            "limits": ["No historical point-in-time universe membership", "No historical bid/ask or L2 depth",
+                       "No production intraday breadth/VIX/regime hysteresis reconstruction",
+                       "No synchronized historical cross-sectional ranking",
+                       "No production paper guardian execution replay"],
+        },
+        "generated_at": datetime.now(IST).isoformat(),
+    }
+    update("COMPLETE", 100, "Research completed; see coverage and methodology limitations")
+    return _json_safe(result)
