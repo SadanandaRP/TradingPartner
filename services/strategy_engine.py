@@ -475,11 +475,11 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         )
     )
     if snapshot_matches:
-        e20_value=dec(indicator_snapshot["ema20"])
-        a14_value=dec(indicator_snapshot["atr14"])
-        vw_value=dec(indicator_snapshot["vwap"])
-        rv_value=dec(indicator_snapshot["relative_volume20"])
-        adx_value=dec(indicator_snapshot["adx14"])
+        e20_value=dec(indicator_snapshot["ema20"]) if indicator_snapshot.get("ema20") is not None else None
+        a14_value=dec(indicator_snapshot["atr14"]) if indicator_snapshot.get("atr14") is not None else None
+        vw_value=dec(indicator_snapshot["vwap"]) if indicator_snapshot.get("vwap") is not None else None
+        rv_value=dec(indicator_snapshot["relative_volume20"]) if indicator_snapshot.get("relative_volume20") is not None else None
+        adx_value=dec(indicator_snapshot["adx14"]) if indicator_snapshot.get("adx14") is not None else None
     else:
         e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20)
         adx15=adx(candles_15m,14)
