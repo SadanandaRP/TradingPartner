@@ -338,15 +338,16 @@ def candle_conviction_spread_score(side,candle,spread_pct):
     """Score candle body, close location and executable bid/ask spread."""
     if side not in {"LONG","SHORT"}:raise ValueError("side must be LONG or SHORT")
     o,h,l,cl=[dec(candle[k]) for k in ("open","high","low","close")]
-    spread=dec(spread_pct)
-    if h<=l or spread<0:raise ValueError("invalid trigger candle or spread")
+    spread=None if spread_pct is None else dec(spread_pct)
+    if h<=l or (spread is not None and spread<0):raise ValueError("invalid trigger candle or spread")
     body=min(D(100),abs(cl-o)/(h-l)/D(".75")*100)
     location=(cl-l)/(h-l)
     close_score=((location-D(".70"))/D(".30")*100 if side=="LONG"
                  else (D(".30")-location)/D(".30")*100)
     close_score=max(D(0),min(D(100),close_score))
-    # Smoothly penalize observed execution cost without a fixed 0.08% cutoff.
-    spread_score=D(100)/(D(1)+spread)
+    # Missing spread is unknown; use neutral scoring, not a fabricated quote.
+    # Penalize observed spread smoothly with no arbitrary upper cutoff.
+    spread_score=D(50) if spread is None else D(100)/(D(1)+spread)
     return body*D(".40")+close_score*D(".30")+spread_score*D(".30")
 
 def directional_session_travel(side, entry, day_open):
@@ -439,7 +440,7 @@ def _setup_input_diagnostics(candles_5m, candles_15m, session_rows=None, *,
 
 
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
-                   day_open=None,relative_strength=50,liquidity=50,spread_pct=".08",minimum_score=75,
+                   day_open=None,relative_strength=50,liquidity=50,spread_pct=None,minimum_score=75,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None):
     if len(candles_5m)<40 or len(candles_15m)<30:
         diagnostic = _setup_input_diagnostics(
