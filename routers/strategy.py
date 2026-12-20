@@ -591,7 +591,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;symbol_skip_reasons={}
     breadth_missing_symbols=[]
     daily_history_failures=[]
-    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_evaluation_failed":0,"feed_sync_failed":0,"volume_unverified":0,"watchlist_volume_checked":0,"watchlist_volume_verified":0,"watchlist_volume_check_failed":0,"watchlist_rvol_checked":0,"watchlist_rvol_failed":0}
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_validation_checked":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_evaluation_failed":0,"feed_sync_failed":0,"volume_unverified":0,"watchlist_volume_checked":0,"watchlist_volume_verified":0,"watchlist_volume_check_failed":0,"watchlist_rvol_checked":0,"watchlist_rvol_failed":0}
     validation_failures=[]
     indicator_quality={}
     # Read independent daily series concurrently from the startup SQLite cache.
@@ -1036,7 +1036,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     raise ValueError(decision["error"])
                 result=decision["result"]
                 decision_validation=decision["decision_validation"]
-                validation_counts["decision_integrity_checked"]+=1
+                validation_counts["decision_validation_checked"]+=1
                 if result.get("status")=="SIGNAL":
                     validation_counts["decision_checked"]+=1
                     if not decision_validation["valid"]:
@@ -1141,18 +1141,18 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     validation_counts["breadth_missing"]=max(0,20-breadth_observations)
     validation_counts["daily_not_checked"]=max(0,len(requested)-validation_counts["daily_checked"])
     validation_counts["intraday_not_checked"]=max(0,len(daily_items)-validation_counts["intraday_checked"])
-    validation_counts["decision_integrity_not_checked"]=max(0,len(ranked)-validation_counts["decision_integrity_checked"])
+    validation_counts["decision_validation_not_checked"]=max(0,len(ranked)-validation_counts["decision_validation_checked"])
     validation_counts["indicator_not_checked"]=max(0,len(ranked)-validation_counts["indicator_checked"])
     if validation_counts["daily_not_checked"]:
         validation_failures.append({"stage":"DAILY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_REQUESTED_DAILY_SERIES_VALIDATED","requested":len(requested),"checked":validation_counts["daily_checked"]}]})
     if validation_counts["intraday_not_checked"]:
         validation_failures.append({"stage":"INTRADAY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_DAILY_PREFILTERED_SYMBOLS_CHECKED_INTRADAY","intraday_eligible":len(daily_items),"checked":validation_counts["intraday_checked"]}]})
-    if validation_counts["decision_integrity_not_checked"]:
-        validation_failures.append({"stage":"DECISION_INTEGRITY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_INDEPENDENTLY_CHECKED","ranked":len(ranked),"checked":validation_counts["decision_integrity_checked"]}]})
+    if validation_counts["decision_validation_not_checked"]:
+        validation_failures.append({"stage":"DECISION_VALIDATION_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_DECISION_VALIDATED","ranked":len(ranked),"checked":validation_counts["decision_validation_checked"]}]})
     if validation_counts["indicator_not_checked"]:
         validation_failures.append({"stage":"INDICATOR_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_INDICATORS_VERIFIED","ranked":len(ranked),"checked":validation_counts["indicator_checked"]}]})
-    validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["watchlist_volume_checked"]+validation_counts["watchlist_rvol_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_integrity_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["volume_unverified"]+validation_counts["watchlist_volume_check_failed"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_evaluation_failed"]+validation_counts["feed_sync_failed"]
+    validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["watchlist_volume_checked"]+validation_counts["watchlist_rvol_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_validation_checked"]
+    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_validation_not_checked"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["volume_unverified"]+validation_counts["watchlist_volume_check_failed"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_evaluation_failed"]+validation_counts["feed_sync_failed"]
     ranked_symbols={row["symbol"] for row in ranked}
     final_ranked_symbols={row.get("symbol") for row in results if row.get("symbol")}
     # Completeness applies only to candidates that actually had enough clean
