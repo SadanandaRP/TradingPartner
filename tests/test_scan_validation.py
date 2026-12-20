@@ -100,7 +100,7 @@ def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
               "trigger_bar_timestamp": rows[-1]["timestamp"],
               "entry_reference": "107.50", "stop_loss": "106.50",
               "target_price": "109.50", "one_r": "1.00",
-              "runway_r": "2.50", "score": "100",
+              "runway_r": "2.45", "score": "100",
               "runway_constraints": {"pullback_low": str(pullback_low),
                   "pullback_high": str(pullback_low + Decimal("0.50")), "atr14": str(atr14),
                   "adr_abs": "20.00", "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00",
