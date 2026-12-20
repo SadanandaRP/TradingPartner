@@ -701,7 +701,15 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     "rvol":str(tod_rvol),"rvol_per_bar":str(rv_value),
                     "adx15":str(adx_value)},
                 "risk_checks":{"minimum_score":str(dec(minimum_score)),
-                    "minimum_runway_r":2.0,"trigger_valid":True}})
+                    "minimum_runway_r":2.0,"trigger_valid":True},
+                "runway_constraints":{
+                    "pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),
+                    "atr14":str(a14_value),"adr_abs":str(dec(adr_abs)),
+                    "day_open":str(dec(day_open)) if day_open is not None else None,
+                    "obstacles":[str(x) for x in obstacles],
+                    "travel_basis":"DIRECTIONAL_FROM_SESSION_OPEN",
+                    "adr_basis":"14_SESSION_AVERAGE_HIGH_LOW_RANGE",
+                }})
         diagnostics["window_records"].append(window_record)
     results.sort(key=lambda x:(-D(x["score"]),-D(x["runway_r"]),
         x["setup_window"]["pullback_bars"],x["setup_window"]["impulse_bars"]))
