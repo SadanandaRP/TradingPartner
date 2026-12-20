@@ -10,9 +10,8 @@ from services.exchange_calendar import load_nse_holidays
 from services.fyers_history import fetch_history, history_diagnostics
 from services.historical_validation import (
     filter_nse_session_candles, generate_point_in_time_signals,
-    regime_breakdown, parameter_sensitivity,
+    regime_breakdown, parameter_sensitivity, _historical_two_r_outcomes,
 )
-from services.scan_validation import evaluate_two_r_outcome, summarize_two_r_outcomes
 from services.backtest import simulate_trades
 from services.paper_risk_config import historical_simulation_kwargs
 from services.scanner import load_instrument_tick_sizes
@@ -136,7 +135,7 @@ def run_research(period, progress=None, cancelled=None):
 
     update("INDEX_CONTEXT", 88, "Loading NIFTY50 completed daily context")
     try:
-        index_raw = fetch_history("NSE:NIFTY50-INDEX", "D", calendar_days,
+        index_raw = fetch_history("NSE:NIFTY50-INDEX", "D", history_request_days,
                                   use_cache=True, budget_wait_seconds=65)
         index_daily = [
             row for row in index_raw
@@ -171,16 +170,10 @@ def run_research(period, progress=None, cancelled=None):
     sorted_r = sorted(net_rs)
     median_r = (sorted_r[len(sorted_r)//2] if len(sorted_r) % 2 else
                 (sorted_r[len(sorted_r)//2-1] + sorted_r[len(sorted_r)//2]) / 2) if sorted_r else None
-    two_r_rows = []
-    for signal in signals:
-        symbol = signal.get("symbol")
-        if symbol in intraday:
-            outcome = evaluate_two_r_outcome(
-                signal, intraday[symbol],
-                costs_per_share=Decimal(str(historical_simulation_kwargs().get("slippage_per_share", "0")))
-            )
-            two_r_rows.append({"symbol": symbol, "signal_timestamp": signal.get("timestamp"), **outcome})
-    two_r_summary = summarize_two_r_outcomes(two_r_rows) if two_r_rows else {"signals_evaluated": 0, "status": "NO_ELIGIBLE_SIGNALS"}
+    two_r_summary = _historical_two_r_outcomes(
+        intraday, signals,
+        slippage_per_share=str(historical_simulation_kwargs().get("slippage_per_share", "0"))
+    )
     coverage = {}
     for symbol in symbols:
         rows = intraday.get(symbol, [])
@@ -239,7 +232,7 @@ def run_research(period, progress=None, cancelled=None):
         },
         "regimes": _json_safe(regime_breakdown(trades)),
         "two_r_before_initial_stop": _json_safe(two_r_summary),
-        "two_r_outcomes": _json_safe(two_r_rows),
+        
         "sensitivity": _json_safe(parameter_sensitivity(intraday, daily, master["tick_sizes"], index_daily)),
         "recommendations": recommendations,
         "methodology": {
