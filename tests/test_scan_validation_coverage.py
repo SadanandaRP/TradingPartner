@@ -142,7 +142,7 @@ def _valid_signal(side="LONG"):
                      else Decimal("103.50") - Decimal("0.5") * atr14)
     signal = {"status":"SIGNAL","side":side,"trigger_bar_timestamp":rows[-1]["timestamp"],
               "entry_reference":entry,"stop_loss":stop,"target_price":target,
-              "one_r":"1.00","runway_r":"2.50","score":"100","module_scores":modules,
+              "one_r":"1.00","runway_r":"2.45","score":"100","module_scores":modules,
               "runway_constraints":{
                   "pullback_low":str(pullback_low),
                   "pullback_high":str(pullback_high),
