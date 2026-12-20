@@ -12,7 +12,7 @@ def _daily_rows(volume=600_000):
 def test_daily_prefilter_reuses_daily_features_before_intraday_history(monkeypatch):
     from routers import strategy
 
-    monkeypatch.setattr(strategy, "_daily_context", lambda daily: (4.0, 4.0, [105.0, 95.0]))
+    monkeypatch.setattr(strategy, "_daily_context", lambda daily, current_session_date=None: (4.0, 4.0, [105.0, 95.0]))
     monkeypatch.setattr(strategy, "relative_strength_score",
                         lambda daily, index, lookback: Decimal("60") if lookback == 20 else Decimal("55"))
 
@@ -30,7 +30,7 @@ def test_daily_prefilter_reuses_daily_features_before_intraday_history(monkeypat
 def test_daily_prefilter_keeps_low_turnover_symbols_eligible(monkeypatch):
     from routers import strategy
 
-    monkeypatch.setattr(strategy, "_daily_context", lambda daily: (4.0, 4.0, [105.0, 95.0]))
+    monkeypatch.setattr(strategy, "_daily_context", lambda daily, current_session_date=None: (4.0, 4.0, [105.0, 95.0]))
     context, reason = strategy._daily_candidate_prefilter(
         "RELIANCE", _daily_rows(volume=100_000), [{"close": "100"}] * 21, "12"
     )
@@ -42,7 +42,7 @@ def test_daily_prefilter_keeps_low_turnover_symbols_eligible(monkeypatch):
 def test_daily_prefilter_treats_adr_and_missing_relative_strength_as_diagnostics(monkeypatch):
     from routers import strategy
 
-    monkeypatch.setattr(strategy, "_daily_context", lambda daily: (1.0, 1.0, []))
+    monkeypatch.setattr(strategy, "_daily_context", lambda daily, current_session_date=None: (1.0, 1.0, []))
     context, reason = strategy._daily_candidate_prefilter(
         "RELIANCE", _daily_rows(), [{"close": "100"}] * 21, "12"
     )
@@ -50,7 +50,7 @@ def test_daily_prefilter_treats_adr_and_missing_relative_strength_as_diagnostics
     assert context is not None
     assert context["adr_pct"] == 1.0
 
-    monkeypatch.setattr(strategy, "_daily_context", lambda daily: (4.0, 4.0, []))
+    monkeypatch.setattr(strategy, "_daily_context", lambda daily, current_session_date=None: (4.0, 4.0, []))
     monkeypatch.setattr(strategy, "relative_strength_score", lambda *args, **kwargs: None)
     context, reason = strategy._daily_candidate_prefilter(
         "RELIANCE", _daily_rows(), [{"close": "100"}] * 21, "12"
