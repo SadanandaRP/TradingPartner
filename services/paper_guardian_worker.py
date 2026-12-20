@@ -14,7 +14,7 @@ _state_lock = threading.RLock()
 _state = {
     "status": "STOPPED", "started_at": None, "last_heartbeat_at": None,
     "last_cycle_at": None, "cycles_completed": 0, "last_error": None,
-    "thread_alive": False, "live_orders_enabled": False,
+    "thread_alive": False, "live_orders_enabled": False, "last_actions": [],
 }
 _last_clock_warning = 0.0
 _last_data_warning = 0.0
@@ -149,7 +149,7 @@ def _run():
             with _state_lock:
                 completed = _state["cycles_completed"] + 1
             _update(last_cycle_at=time.time(), cycles_completed=completed,
-                    last_error=None, status="RUNNING")
+                    last_error=None, last_actions=actions if active else [], status="RUNNING")
         except (MarketDataUnavailable, ValueError) as exc:
             _update(last_error=type(exc).__name__, last_cycle_at=time.time())
             if time.monotonic() - _last_data_warning >= 60:
