@@ -44,56 +44,39 @@ SCANNER_SYMBOL_WORKERS = 6
 
 def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
                                include_volume_diagnostics=True):
-    """Prepare immutable per-symbol candle features without mutating scan state."""
+    """Consume the shared Data Feed preparation snapshot, then add scanner quote context."""
     try:
-        validation = validate_candles(m5)
-        if not validation["valid"]:
-            return {"status": "CANDLE_INVALID", "validation": validation}
-        if not _bar_feed_fresh(m5, 5, observed_at, 360):
-            latest = m5[-1] if m5 else {}
-            try:
-                latest_end = epoch_datetime(latest["timestamp"]) + timedelta(minutes=5)
-                latest_age = round((observed_at - latest_end).total_seconds(), 2)
-            except (KeyError, TypeError, ValueError, OverflowError):
-                latest_age = None
-            return {"status": "STALE", "latest_timestamp": latest.get("timestamp"),
-                    "latest_age_seconds": latest_age, "checked_at": observed_at.isoformat()}
+        from services.scanner_data_preparation import prepare_intraday_feed
+        prepared = prepare_intraday_feed(
+            WATCHLIST[symbol], m5, observed_at,
+        )
+        if prepared.get("status") != "READY":
+            return prepared
         research_quote, quote_issue = _research_quote_context(quote, m5)
         if research_quote is None:
-            return {"status": "QUOTE_UNAVAILABLE", "reason": quote_issue}
-        # Use the per-symbol observation time for both aggregation and completion.
-        # History retrieval can finish after scan start; using scan-start time
-        # here would discard a valid completed 15m candle.
-        bundle = strategy_candle_bundle(
-            WATCHLIST[symbol], m5, now=observed_at,
-            include_volume_diagnostics=include_volume_diagnostics)
-        if not bundle.get("synchronized"):
-            return {"status": "FEED_SYNC_FAILED", "reason": bundle.get("reason"),
-                    "feed_generation": bundle.get("feed_generation"),
-                    "feed_sync": bundle}
-        m15 = _completed(bundle["candles_15m"], 15, observed_at)
-        return {
-            "status": "READY", "validation": validation,
-            "research_quote": research_quote, "m15": m15,
-            "feed_generation": bundle.get("feed_generation"),
+            return {"status": "QUOTE_UNAVAILABLE", "reason": quote_issue,
+                    "feed_generation": prepared.get("feed_generation")}
+        bundle = prepared.get("feed_sync") or {}
+        result = {
+            "status": "READY",
+            "validation": prepared.get("five_minute_validation"),
+            "research_quote": research_quote,
+            "m15": prepared.get("fifteen_minute_candles") or [],
+            "feed_generation": prepared.get("feed_generation"),
             "feed_sync": bundle,
-            **({
-                "current_5m_volume_verified": bundle.get("current_5m_volume_verified") is True,
-                "volume_unverified_timestamps": list(
-                    bundle.get("current_5m_volume_unverified_timestamps") or []
-                ),
-                "current_session_cumulative_volume_valid": bundle.get("current_session_cumulative_volume_valid") is True,
-                "current_session_cumulative_volume_reason": bundle.get("current_session_cumulative_volume_reason"),
-                "current_session_cumulative_volume": bundle.get("current_session_cumulative_volume"),
-                "current_session_cumulative_volume_timestamp": bundle.get("current_session_cumulative_volume_timestamp"),
-                "current_session_cumulative_volume_observation_timestamp": bundle.get("current_session_cumulative_volume_observation_timestamp"),
-                "current_session_cumulative_volume_quote_age_seconds": bundle.get("current_session_cumulative_volume_quote_age_seconds"),
-                "current_5m_volume_diagnostics": list(bundle.get("current_5m_volume_diagnostics") or []),
-            } if include_volume_diagnostics else {}),
+            "current_5m_volume_verified": prepared.get("current_5m_volume_verified") is True,
+            "volume_unverified_timestamps": list(prepared.get("volume_unverified_timestamps") or []),
+            "current_session_cumulative_volume_valid": prepared.get("current_session_cumulative_volume_valid") is True,
+            "current_session_cumulative_volume_reason": prepared.get("current_session_cumulative_volume_reason"),
+            "current_session_cumulative_volume": prepared.get("current_session_cumulative_volume"),
+            "current_session_cumulative_volume_timestamp": prepared.get("current_session_cumulative_volume_timestamp"),
+            "current_session_cumulative_volume_observation_timestamp": prepared.get("current_session_cumulative_volume_observation_timestamp"),
+            "current_session_cumulative_volume_quote_age_seconds": prepared.get("current_session_cumulative_volume_quote_age_seconds"),
+            "current_5m_volume_diagnostics": list(prepared.get("current_5m_volume_diagnostics") or []),
         }
+        return result
     except Exception as exc:
         return {"status": "ERROR", "reason": type(exc).__name__ + ": " + str(exc)[:140]}
-
 
 
 
