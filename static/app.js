@@ -38,7 +38,7 @@ function refreshSnapshotAges(){
   const node=$('snapshot-'+key+'-freshness');if(!node)continue;
   const age=Math.max(0,Math.floor((Date.now()-meta.receivedAt)/1000));
   const stale=age*1000>limit;node.dataset.state=stale?'stale':'live';
-  node.textContent=(stale?'STALE · ':'LIVE · ')+age+'s since received'+(meta.detail?' · '+meta.detail:'');
+  node.textContent=(stale?'STALE · ':'LIVE · ')+age+'s since received'+(meta.sourceAt?' · SOURCE '+snapshotClock(meta.sourceAt):'')+(meta.detail?' · '+meta.detail:'');
  }
 }
 const sign=v=>Number(v)>0?'+':'';
@@ -403,7 +403,6 @@ function renderExcursionAnalytics(v){
  }).join('')||'<tr><td colspan="7" class="empty-cell">No excursion samples yet.</td></tr>';
 }
 function renderSystem(h,f,s){
- markSnapshot('system','snapshot-system-freshness',null,'health / FYERS / scanner worker');
  state.health=h||{};state.fyers=f||{};state.scanner=s||{};
  const workers=h?.workers||{},workerScanner=workers.research_scanner||{},guardian=workers.paper_guardian||{};
  set('system-app',first(h,['status'],'UNKNOWN'));set('system-fyers',f?.connected?'CONNECTED':first(f,['connection_state'],'NOT CONNECTED'));set('system-scanner',first(workerScanner,['status'],'UNKNOWN'));set('system-guardian',first(guardian,['status'],'UNKNOWN'));
@@ -622,6 +621,8 @@ function renderScannerDeepDiagnostics(s){
   ["impulse","Impulse"],["pullback","Pullback"],["trigger","Trigger"],
   ["score_validation","Score"],["stop_and_runway","Stop / runway"]
  ];
+ const matrixHead=$("scanner-stage-matrix-head");
+ if(matrixHead)matrixHead.innerHTML='<th>SYMBOL</th><th>STAGES PASSED</th>'+matrixStages.map(([,label])=>'<th>'+esc(label.toUpperCase())+'</th>').join('');
  const matrixResult=(d,key)=>{
   const stages=d?.stages||{},setup=setupOf(d),out=outcome(d);
   if(key==="setup_window"){
@@ -1762,7 +1763,8 @@ async function refreshAll(){
   if(val(5))state.fyers=asObject(val(5));
   if(val(7)&&feedSeq===panelRequestSeq.datafeed){state.dataFeedQuality=asObject(val(7));if(state.page==='datafeed')safeRender('data feed quality',()=>renderDataFeedQuality(asObject(val(7))));}
   if(val(4)||val(5)||val(6))safeRender('system health',()=>renderSystem(asObject(val(4)),asObject(val(5)),asObject(val(6))));
-  if((state.gold||val(0))&&journalSeq===panelRequestSeq.journal)safeRender('audit journal',()=>renderAudit(state.gold,asObject(val(0))));
+  if(val(4)&&val(5)&&val(6))markSnapshot('system','snapshot-system-freshness',null,'health / FYERS / scanner worker');
+  if(val(1)&&journalSeq===panelRequestSeq.journal)safeRender('audit journal',()=>renderAudit(state.gold,asObject(val(0))));
   if(val(6))safeRender('scanner',()=>renderScanner(asObject(val(6))));
   if(val(8))safeRender('excursion analytics',()=>renderExcursionAnalytics(asObject(val(8))));
   safeRender('overview status',renderOverviewCommandCenter);
