@@ -79,7 +79,11 @@ def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
               "trigger_bar_timestamp": rows[-1]["timestamp"],
               "entry_reference": "107.50", "stop_loss": "106.50",
               "target_price": "109.50", "one_r": "1.00",
-              "runway_r": "2.00", "score": "100",
+              "runway_r": "2.50", "score": "100",
+              "runway_constraints": {"pullback_low": "107.50",
+                  "pullback_high": "108.00", "atr14": "2.00",
+                  "adr_abs": "10.00", "day_open": "107.50",
+                  "obstacles": ["110.00"]},
               "module_scores": modules}
     result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
     assert result["valid"] is True
@@ -87,6 +91,8 @@ def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
         "price_and_risk_arithmetic": "PASS",
         "composite_score": "PASS",
         "trigger_candle": "PASS",
+        "independent_2r_runway": "PASS",
+        "target_within_runway_boundary": "PASS",
     }
 
 
@@ -198,3 +204,61 @@ def test_valid_research_quote_without_spread_keeps_ltp_but_is_not_execution_read
     assert context["spread_pct"] is None
     assert context["spread_basis"] == "UNAVAILABLE"
     assert context["execution_quote_ready"] is False
+
+
+def test_independent_runway_validation_rejects_falsified_runway_r():
+    from services.scan_validation import validate_setup_decision, _reference_atr
+    from decimal import Decimal
+    rows = bars(60)
+    rows[-1] = {**rows[-1], "open": "105.50", "high": "108.00",
+                "low": "105.00", "close": "107.50"}
+    atr14 = _reference_atr(rows, 14)
+    pullback_low = Decimal("106.50") + Decimal("0.5") * atr14
+    modules = {key: "100" for key in (
+        "adx_momentum", "dual_relative_strength", "time_of_day_rvol",
+        "golden_retracement", "candle_conviction_spread")}
+    signal = {
+        "status": "SIGNAL", "side": "LONG",
+        "trigger_bar_timestamp": rows[-1]["timestamp"],
+        "entry_reference": "107.50", "stop_loss": "106.50",
+        "target_price": "109.50", "one_r": "1.00", "runway_r": "2.40",
+        "score": "100", "module_scores": modules,
+        "runway_constraints": {
+            "pullback_low": str(pullback_low), "pullback_high": str(pullback_low + Decimal("0.5")),
+            "atr14": str(atr14), "adr_abs": "10.00",
+            "day_open": "107.50", "obstacles": ["110.00"],
+        },
+    }
+    result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
+    assert result["valid"] is False
+    assert result["failure_reason"] == (
+        "REPORTED_RUNWAY_R_DOES_NOT_MATCH_INDEPENDENT_RECALCULATION"
+    )
+
+
+def test_independent_runway_validation_rejects_target_beyond_obstacle():
+    from services.scan_validation import validate_setup_decision, _reference_atr
+    from decimal import Decimal
+    rows = bars(60)
+    rows[-1] = {**rows[-1], "open": "105.50", "high": "108.00",
+                "low": "105.00", "close": "107.50"}
+    atr14 = _reference_atr(rows, 14)
+    pullback_low = Decimal("106.50") + Decimal("0.5") * atr14
+    modules = {key: "100" for key in (
+        "adx_momentum", "dual_relative_strength", "time_of_day_rvol",
+        "golden_retracement", "candle_conviction_spread")}
+    signal = {
+        "status": "SIGNAL", "side": "LONG",
+        "trigger_bar_timestamp": rows[-1]["timestamp"],
+        "entry_reference": "107.50", "stop_loss": "106.50",
+        "target_price": "110.50", "one_r": "1.00", "runway_r": "2.50",
+        "score": "100", "module_scores": modules,
+        "runway_constraints": {
+            "pullback_low": str(pullback_low), "pullback_high": str(pullback_low + Decimal("0.5")),
+            "atr14": str(atr14), "adr_abs": "10.00",
+            "day_open": "107.50", "obstacles": ["110.00"],
+        },
+    }
+    result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
+    assert result["valid"] is False
+    assert result["failure_reason"] == "TARGET_OUTSIDE_INDEPENDENT_2R_RUNWAY_BOUNDARY"
