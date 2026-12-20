@@ -314,7 +314,8 @@ def _scanner_stage_diagnostic(*, reached, passed=None, reason=None, **details):
     status = "NOT_REACHED" if not reached else ("PASSED" if passed else "FAILED")
     result = {"status": status, **details}
     result["reason"] = (
-        None if status in {"PASSED", "NOT_REACHED"}
+        None if status == "PASSED"
+        else "NOT_REACHED" if status == "NOT_REACHED"
         else reason if reason else "STAGE_FAILED_WITHOUT_REASON"
     )
     return result
