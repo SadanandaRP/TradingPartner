@@ -524,9 +524,9 @@ def _run_job(job_id, symbols):
 
 def _set_deferred(queued_at=None):
     with _LOCK:
-        if _JOB.get("status") in {"RUNNING", "QUEUED"}:
+        if _JOB.get("status") in {"RUNNING", "QUEUED", "QUEUED_FOR_SAFE_WINDOW"}:
             return
-        _JOB.update({"status": "QUEUED_UNTIL_MARKET_CLOSE",
+        _JOB.update({"status": "QUEUED_FOR_SAFE_WINDOW",
                      "queued_at": queued_at or datetime.now(IST).isoformat(),
                      "started_at": None, "completed_at": None,
                      "entry_authorized": False, "live_orders_enabled": False})
