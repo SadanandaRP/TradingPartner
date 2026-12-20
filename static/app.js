@@ -476,7 +476,10 @@ function renderMissedAudit(v){
  const outside=setups.filter(x=>x.classification==='OUTSIDE_ENTRY_WINDOW').length;
  const runButton=$('run-missed-audit');if(runButton){runButton.disabled=status==='RUNNING'||status==='QUEUED';runButton.textContent=runButton.disabled?'Audit running…':'Run missed trade audit ↗';}
  set('missed-audit-status',status);
- set('missed-audit-progress',done+' / '+(total||'—'));
+ const historyDone=Number(v?.history_symbols_done)||0,replayDone=Number(v?.replay_symbols_done)||done;
+ const progressPct=status==='COMPLETE'||status==='PARTIAL'?100:Math.max(0,Math.min(100,Number(v?.progress_pct)||0));
+ const phase=String(v?.stage||status).replaceAll('_',' ');
+ set('missed-audit-progress',status==='RUNNING'?phase+' · '+(phase==='HISTORY FETCH'?historyDone:replayDone)+' / '+(phase==='HISTORY FETCH'?total:(v?.replay_symbols_total||total)):done+' / '+(total||'—'));
  set('missed-audit-count',setups.length);
  set('missed-audit-clock-eligible',eligible);
  set('missed-audit-outside-window',outside);
@@ -485,7 +488,7 @@ function renderMissedAudit(v){
  set('missed-audit-progress-state',status);
  set('missed-audit-progress-label',status==='RUNNING'||status==='QUEUED'?'Replaying '+done+' of '+total+' instruments':status==='COMPLETE'?'Replay completed':status==='PARTIAL'?'Replay completed with data gaps':status==='ERROR'?'Audit failed — inspect failure details':'Run the audit to begin replay');
  set('missed-audit-progress-detail',failures.length+' data failures · '+setups.length+' potential patterns');
- const fill=$('missed-audit-progress-fill');if(fill)fill.style.width=(total?Math.min(100,done/total*100):0)+'%';
+ const fill=$('missed-audit-progress-fill');if(fill){fill.style.width=progressPct+'%';fill.classList.toggle('is-active',status==='RUNNING'||status==='QUEUED');fill.classList.toggle('is-complete',status==='COMPLETE'||status==='PARTIAL');fill.classList.toggle('is-error',status==='ERROR');}
  set('missed-audit-result-badge',setups.length+' POTENTIAL PATTERNS');
  const rows=setups.map(x=>'<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.side||'—')+'</td><td>'+esc(time(x.trigger_bar_close))+'</td><td>'+esc(x.score??'—')+'</td><td>'+esc(x.entry_reference??'—')+'</td><td>'+esc(x.stop_loss??'—')+'</td><td>'+esc(x.target_price??'—')+'</td><td>'+esc(x.runway_r??'—')+'</td><td><span class="depth-pill warn">'+esc(x.classification||'UNVERIFIED')+'</span></td></tr>').join('');
  const table=$('missed-audit-table');if(table)table.innerHTML=rows||'<tr><td colspan="9" class="empty-cell">'+(status==='RUNNING'||status==='QUEUED'?'No pattern confirmed yet; replay is still running.':status==='NOT_RUN'?'No audit has run yet. Select “Run missed trade audit” to start the chronological replay.':status==='ERROR'?'Audit failed before completing the replay. Inspect the data coverage failure details below.':status==='PARTIAL'?'No potential patterns confirmed in the symbols that were successfully replayed. Review unavailable symbols below.':'Replay completed: no potential setup patterns met the current research rules.')+'</td></tr>';
@@ -514,7 +517,7 @@ if(missedAuditButton)missedAuditButton.addEventListener('click',async()=>{
   const result=await api('/api/strategy/scan/missed-audit',{method:'POST'},12000);
   renderMissedAudit(result);toast('Missed trade audit queued. Historical replay will run in the background.');
  }catch(error){toast('Could not start missed trade audit: '+error.message);}
- finally{missedAuditButton.disabled=false;missedAuditButton.classList.remove('spinning');}
+ finally{const active=['QUEUED','RUNNING'].includes(String(state.missedAudit?.status||'').toUpperCase());missedAuditButton.disabled=active;missedAuditButton.classList.toggle('spinning',active);}
 });
 function renderScanner(s){
  const serverScanAt=Date.parse(s?.last_scan_at||'')||0;
@@ -1689,7 +1692,8 @@ function renderHistorical(payload){
  set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??'—'));
  set('historical-stage',String(payload?.stage||'Waiting to start').replaceAll('_',' '));
  set('historical-detail',payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.');
- const bar=$('historical-progress-bar');if(bar)bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';
+ const bar=$('historical-progress-bar');if(bar){bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';const active=['QUEUED','RUNNING'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
+ const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING'].includes(String(payload?.status||'').toUpperCase());historicalButton.disabled=active;historicalButton.textContent=active?'Validation running…':'Run historical validation ↗';}
  const result=payload?.result;
  if(!result){if(payload?.last_error)set('historical-warning',payload.last_error);return;}
  const replay=result.point_in_time_replay||{},bt=result.backtest||{},diag=replay.diagnostics||{};
@@ -1758,6 +1762,20 @@ function renderHistorical(payload){
  const rejectText=Object.entries(rejects).map(([k,v])=>k.replaceAll('_',' ')+' '+v).join(' · ');
  set('historical-warning',(payload?.status==='PARTIAL'?'PARTIAL COVERAGE · ':'Completed ')+time(result.created_at)+' · '+String(replay.method||'')+' · '+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
 }
+let scannerProgressBusy=false;
+async function refreshScannerProgress(){
+ if(scannerProgressBusy||state.busy||document.hidden||state.page!=='scanner')return;
+ scannerProgressBusy=true;
+ try{
+  const payload=asObject(await api('/api/strategy/scan/research/status',{cache:'no-store'},8000));
+  if(state.page!=='scanner')return;
+  state.scanner={...(state.scanner||{}),...payload};
+  const status=String(payload.last_status||payload.status||'UNKNOWN').toUpperCase();
+  set('scanner-status',payload.last_status||payload.status||'UNKNOWN');
+  renderScanProgress(payload.scan_progress||null,status,payload.last_reason||payload.last_scan_error_detail||'');
+ }catch(error){set('scan-progress-detail','Scanner progress poll failed; retaining last confirmed stage: '+error.message);}
+ finally{scannerProgressBusy=false;}
+}
 async function refreshHistorical(){
  try{renderHistorical(await api('/api/strategy/historical-validation/status',{},10000));}
  catch(error){set('historical-warning','Historical validation status unavailable: '+error.message);}
@@ -1767,7 +1785,7 @@ if(historicalButton)historicalButton.addEventListener('click',async()=>{
  historicalButton.disabled=true;
  try{const response=await api('/api/strategy/historical-validation/run',{method:'POST'},12000);toast(response.message||'Historical validation queued.');await refreshHistorical();}
  catch(error){toast('Unable to start historical validation: '+error.message);}
- finally{historicalButton.disabled=false;}
+ finally{const active=['QUEUED','RUNNING'].includes(String(state.historical?.status||'').toUpperCase());historicalButton.disabled=active;historicalButton.textContent=active?'Validation running…':'Run historical validation ↗';}
 });
 let positionRefreshBusy=false,positionRefreshGeneration=0;
 async function refreshPositionSnapshot(){
@@ -1860,9 +1878,10 @@ async function initial(){
   return;
  }
  setInterval(()=>{if(!document.hidden)refreshAll()},60000);
+ setInterval(()=>{if(!document.hidden&&state.page==='scanner')refreshScannerProgress()},5000);
  setInterval(refreshSnapshotAges,1000);
  setInterval(()=>{if(!document.hidden&&['overview','audit','risk','execution'].includes(state.page))refreshJournalEvents()},5000);
-  setInterval(()=>{if(!document.hidden&&state.page==='validation'){refreshHistorical();refreshMissedAudit();}},15000);
+  setInterval(()=>{if(!document.hidden&&state.page==='validation'){refreshHistorical();refreshMissedAudit();}},5000);
  
  setInterval(()=>{if(!document.hidden&&state.page==='datafeed')refreshDataFeedQuality()},5000);
  setInterval(()=>{if(!document.hidden&&['overview','positions'].includes(state.page))refreshPositionSnapshot()},5000);
