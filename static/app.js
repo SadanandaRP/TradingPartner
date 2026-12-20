@@ -618,8 +618,9 @@ function renderScannerDeepDiagnostics(s){
     pullback:{reached:impulses>0,passed:pullbacks>0,failedStage:"PULLBACK_RETRACEMENT"},
     trigger:{reached:pullbacks>0,passed:triggers>0,failedStage:"TRIGGER_CONFIRMATION"},
     score_validation:{reached:triggers>0,passed:scores>0,failedStage:"SCORE_VALIDATION"},
-    stop_and_runway:{reached:scores>0,passed:String(out.status||"").toUpperCase()==="SIGNAL"||
-      Number((stages.stop_and_runway||{}).runway_passes||setup.runway_passes||0)>0,
+    stop_and_runway:{reached:scores>0,passed:stages.stop_and_runway?
+      String(stages.stop_and_runway.status||"").toUpperCase()==="PASSED":
+      String(out.status||"").toUpperCase()==="SIGNAL"||Number(setup.runway_passes||0)>0,
       failedStage:"STOP_AND_RUNWAY"}
    }[key];
    if(!derived.reached)return null;
