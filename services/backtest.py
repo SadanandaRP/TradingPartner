@@ -382,8 +382,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     trailing_stop_exits=sum(1 for x in closed if x.get("exit_reason")=="TRAILING_STOP_SAME_BAR")
     target_exits=sum(1 for x in closed if x.get("exit_reason")=="TARGET")
     eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
-    r_values=[dec(x["net_pnl"])/dec(x["estimated_stop_risk"]) for x in closed if dec(x.get("estimated_stop_risk",0))>0]
-    expectancy_r=sum(r_values,Decimal(0))/Decimal(len(r_values)) if r_values else Decimal(0)
+    # R is always normalized to original entry-to-initial-stop cash risk.
+    # estimated_stop_risk includes friction and is a sizing measure, not 1R.
+    r_values=[dec(x["realised_r"]) for x in closed if x.get("realised_r") is not None]
+    expectancy_r=sum(r_values,Decimal(0))/Decimal(len(r_values)) if r_values else None
     gross_pnl_total=sum((dec(x.get("gross_pnl",0)) for x in closed),Decimal(0))
     total_charges=sum((dec(x.get("costs",0)) for x in closed),Decimal(0))
     charge_fields=("brokerage","exchange_transaction_charges","clearing_charges",
@@ -412,13 +414,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "gross_pnl_total":str(gross_pnl_total),"total_charges":str(total_charges),
       "net_pnl_total":str(gross_pnl_total-total_charges),"charge_breakdown_totals":charge_breakdown_totals,
       "unresolved_overnight":unresolved_overnight,"rejected_signals":rejected_signals,"wins":wins,"losses":losses,
-      "win_rate_pct":str(Decimal(wins)/len(closed)*100 if closed else Decimal(0)),
-      "profit_factor":str(gross_profit/gross_loss if gross_loss else Decimal("Infinity") if gross_profit else Decimal(0)),
+      "win_rate_pct":str(Decimal(wins)/len(closed)*100) if closed else None,
+      "profit_factor":(str(gross_profit/gross_loss) if gross_loss else
+                       str(Decimal("Infinity")) if gross_profit else None) if closed else None,
       "average_win_net":str(avg_win),"average_loss_net":str(avg_loss),
-      "expectancy_net_per_trade":str(expectancy),"expectancy_r":str(expectancy_r),
+      "expectancy_net_per_trade":str(expectancy) if closed else None,
+      "expectancy_r":str(expectancy_r) if expectancy_r is not None else None,
       "stop_exits":stop_exits,"trailing_stop_exits":trailing_stop_exits,
       "target_exits":target_exits,"eod_exits":eod_exits,
-      "max_drawdown_pct":str(max_dd),"drawdown_basis":"MARK_TO_MARKET_NET_OF_ESTIMATED_EXIT_CHARGES",
+      "max_drawdown_pct":str(max_dd) if closed else None,
+      "drawdown_basis":"MARK_TO_MARKET_NET_OF_ESTIMATED_EXIT_CHARGES",
       "trades":closed,"equity_curve":equity_curve,
       "signal_diagnostics":{
         "generated":sum(1 for x in signals if x.get("status")=="SIGNAL"),
