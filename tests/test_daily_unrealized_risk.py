@@ -94,7 +94,7 @@ def test_daily_risk_ignores_test_and_demo_positions(monkeypatch):
         {"symbol": "DEMO_GAIN", "net_pnl": "12000", "closed_at": "2026-12-08T04:30:00+00:00"},
     ]
     opened = [{
-        "symbol": "NSE:TEST-EQ", "side": "LONG", "quantity": 10,
+        "symbol": "TEST-EQ", "side": "LONG", "quantity": 10,
         "entry_price": "100", "opened_at": "2026-12-08T04:00:00+00:00",
     }]
     class _RiskDB:
