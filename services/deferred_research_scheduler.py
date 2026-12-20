@@ -80,7 +80,7 @@ def _active_job():
         from services.missed_trade_audit import snapshot as audit_snapshot
         for name, getter in (("historical_validation", historical_snapshot),
                              ("missed_trade_audit", audit_snapshot)):
-            if getter().get("status") in {"RUNNING", "QUEUED"}:
+            if getter().get("status") in {"RUNNING", "QUEUED", "QUEUED_FOR_SAFE_WINDOW"}:
                 return name
     except Exception:
         return None
