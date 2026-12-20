@@ -469,9 +469,10 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                 "detail": f"Simulating threshold {threshold} from cached score results ({threshold_index}/3)"})
         selected = [row for row in base_signals
                     if dec(row.get("score", 0)) >= Decimal(threshold)]
-        backtest = simulate_trades(
-            candles_by_symbol, selected, **historical_simulation_kwargs(),
-            fixed_cost="0", entry_windows=entry_windows)
+        simulation_options = {**historical_simulation_kwargs(), "fixed_cost": "0"}
+        if entry_windows is not None:
+            simulation_options["entry_windows"] = entry_windows
+        backtest = simulate_trades(candles_by_symbol, selected, **simulation_options)
         runs[str(threshold)] = {
             "signals": len(selected),
             "bars_evaluated": replay["diagnostics"]["bars_evaluated"],
