@@ -104,7 +104,7 @@ def test_scanner_stage_matrix_shows_ordered_pass_fail_progression_and_stops_afte
     assert '["daily_history","Daily history"]' in app_js
     assert '["independent_validation","Independent validation"]' in app_js
     assert '["stop_and_runway","Stop / runway"]' in app_js
-    assert "if(stopped)return \"\";" in app_js
+    assert 'if(stopped)return "<td></td>";' in app_js
     assert ".sort((a,b)=>b.passed-a.passed" in app_js
     assert 'ok?"PASSED":"FAILED"' in app_js
     assert "scanner-stage-pill.pass" in css
