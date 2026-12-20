@@ -145,12 +145,18 @@ def run_research(period, progress=None, cancelled=None):
     replay = generate_point_in_time_signals(
         intraday, daily, master["tick_sizes"], index_daily, minimum_score=70
     )
-    signals = [row for row in replay.get("signals", [])
-               if Decimal(str(row.get("score", 0))) >= Decimal("75")
-               and evaluation_start is not None
-               and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() >= evaluation_start]
-    replay = {**replay, "signals": signals,
-              "diagnostics": {**replay.get("diagnostics", {}), "signals": len(signals),
+    evaluation_replay_signals = [
+        row for row in replay.get("signals", [])
+        if evaluation_start is not None
+        and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() >= evaluation_start
+    ]
+    replay_at_70 = {**replay, "signals": evaluation_replay_signals,
+                    "diagnostics": {**replay.get("diagnostics", {}),
+                                    "signals": len(evaluation_replay_signals)}}
+    signals = [row for row in evaluation_replay_signals
+               if Decimal(str(row.get("score", 0))) >= Decimal("75")]
+    replay = {**replay_at_70, "signals": signals,
+              "diagnostics": {**replay_at_70.get("diagnostics", {}), "signals": len(signals),
                               "baseline_score": 75}}
 
     check_cancel()
@@ -245,7 +251,7 @@ def run_research(period, progress=None, cancelled=None):
         "regimes": _json_safe(regime_breakdown(trades)),
         "two_r_before_initial_stop": _json_safe(two_r_summary),
         
-        "sensitivity": _json_safe(parameter_sensitivity(intraday, daily, master["tick_sizes"], index_daily)),
+        "sensitivity": _json_safe(parameter_sensitivity(intraday, daily, master["tick_sizes"], index_daily, replay_at_70=replay_at_70)),
         "execution_diagnostics": _json_safe({
             "open_at_end": backtest.get("open_at_end"),
             "unresolved_overnight": backtest.get("unresolved_overnight"),
