@@ -120,7 +120,7 @@ async def _stop_background_services():
     still_running = [thread.name for thread in threads if thread.is_alive()]
     for name, result in results.items():
         active = []
-        for key in ("worker_alive", "thread_alive", "worker_detached",
+        for key in ("worker_alive", "thread_alive", "worker_detached", "research_workers_alive",
                     "socket_closer_alive", "post_connect_setup_pending"):
             if result.get(key):
                 active.append(key)
