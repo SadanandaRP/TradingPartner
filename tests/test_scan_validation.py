@@ -79,21 +79,38 @@ def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
               "trigger_bar_timestamp": rows[-1]["timestamp"],
               "entry_reference": "107.50", "stop_loss": "106.50",
               "target_price": "109.50", "one_r": "1.00",
-              "runway_r": "2.50", "score": "100",
+              "runway_r": "2.45", "score": "100",
               "runway_constraints": {"pullback_low": "107.50",
                   "pullback_high": "108.00", "atr14": "2.00",
-                  "adr_abs": "10.00", "day_open": "107.50",
+                  "adr_abs": "20.00", "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00",
                   "obstacles": ["110.00"]},
               "module_scores": modules}
     result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
     assert result["valid"] is True
     assert result["checks"] == {
         "price_and_risk_arithmetic": "PASS",
+        "session_range_adr_consumption": "PASS",
+        "spread_adjusted_obstacle_buffer": "PASS",
         "composite_score": "PASS",
         "trigger_candle": "PASS",
         "independent_2r_runway": "PASS",
         "target_within_runway_boundary": "PASS",
     }
+
+
+def test_historical_two_r_outcome_distinguishes_stop_target_and_same_bar_ambiguity():
+    from services.scan_validation import evaluate_two_r_outcome, summarize_two_r_outcomes
+    signal={"symbol":"TEST","side":"LONG","entry_price":"100","stop_loss":"98","trigger_bar_timestamp":100}
+    target=evaluate_two_r_outcome(signal,[{"timestamp":200,"high":"104.10","low":"99.50"}],costs_per_share="0.10")
+    stopped=evaluate_two_r_outcome(signal,[{"timestamp":200,"high":"101","low":"97.90"}],costs_per_share="0.10")
+    ambiguous=evaluate_two_r_outcome(signal,[{"timestamp":200,"high":"105","low":"97"}],costs_per_share="0.10")
+    assert target["outcome"]=="TWO_R_FIRST"
+    assert stopped["outcome"]=="STOP_FIRST"
+    assert ambiguous["outcome"]=="AMBIGUOUS_SAME_BAR"
+    summary=summarize_two_r_outcomes([target,stopped,ambiguous])
+    assert summary["resolved_sample_size"]==2
+    assert summary["two_r_first_rate"]==0.5
+    assert summary["AMBIGUOUS_SAME_BAR"]==1
 
 
 def test_decision_replay_accepts_identical_engine_output():
@@ -225,8 +242,8 @@ def test_independent_runway_validation_rejects_falsified_runway_r():
         "score": "100", "module_scores": modules,
         "runway_constraints": {
             "pullback_low": str(pullback_low), "pullback_high": str(pullback_low + Decimal("0.5")),
-            "atr14": str(atr14), "adr_abs": "10.00",
-            "day_open": "107.50", "obstacles": ["110.00"],
+            "atr14": str(atr14), "adr_abs": "20.00",
+            "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00", "obstacles": ["110.00"],
         },
     }
     result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
@@ -255,8 +272,8 @@ def test_independent_runway_validation_rejects_target_beyond_obstacle():
         "score": "100", "module_scores": modules,
         "runway_constraints": {
             "pullback_low": str(pullback_low), "pullback_high": str(pullback_low + Decimal("0.5")),
-            "atr14": str(atr14), "adr_abs": "10.00",
-            "day_open": "107.50", "obstacles": ["110.00"],
+            "atr14": str(atr14), "adr_abs": "20.00",
+            "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00", "obstacles": ["110.00"],
         },
     }
     result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
