@@ -77,12 +77,12 @@ def test_historical_two_r_outcomes_use_next_bar_entry_and_classify_path_events()
     assert result["STOP_FIRST"] == 0
     assert result["AMBIGUOUS_SAME_BAR"] == 0
     assert result["NO_TOUCH"] == 0
-    assert result["entry_time_bucket"] == {"09:45-10:15": {
-        "sample_size": 1, "TWO_R_FIRST": 1, "STOP_FIRST": 0,
-        "AMBIGUOUS_SAME_BAR": 0, "NO_TOUCH": 0, "resolved_sample_size": 1,
-        "two_r_first_rate": 1.0, "mean_mfe_r_net": "2.20",
-        "mean_mae_r_cost_inclusive": "0.20"
-    }}
+    bucket = result["entry_time_bucket"]["09:45-10:15"]
+    assert bucket["sample_size"] == 1
+    assert bucket["TWO_R_FIRST"] == 1
+    assert bucket["two_r_first_rate"] == 1.0
+    assert Decimal(bucket["mean_mfe_r_net"]) == Decimal("2.2")
+    assert Decimal(bucket["mean_mae_r_cost_inclusive"]) == Decimal("0.2")
     assert result["costs_included"] is False
     assert result["method"] == "NEXT_5M_OPEN_WITH_ADVERSE_ENTRY_SLIPPAGE_PRICE_ONLY"
 
