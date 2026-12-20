@@ -24,6 +24,7 @@ def test_candidate_preparation_consumes_shared_data_feed_snapshot(monkeypatch):
         return {
             "status": "READY",
             "five_minute_validation": {"valid": True, "errors": []},
+            "current_session_validation": {"valid": True, "status": "PASS", "candles_checked": 1},
             "fifteen_minute_candles": [{"timestamp": 1}],
             "feed_generation": "generation-1",
             "feed_sync": {"synchronized": True, "feed_generation": "generation-1"},
@@ -54,6 +55,7 @@ def test_candidate_preparation_consumes_shared_data_feed_snapshot(monkeypatch):
     assert calls["feed_generation"] == "generation-1"
     assert result["feed_generation"] == "generation-1"
     assert result["m15"] == [{"timestamp": 1}]
+    assert result["current_session_validation"]["valid"] is True
     assert result["time_of_day_rvol"] == 1.25
     assert result["historical_volume_baseline_status"] == "VALID"
 
