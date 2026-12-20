@@ -300,13 +300,21 @@ def _research_quote_context(quote,candles):
 
 
 def _research_liquidity_score(average_turnover,spread_pct):
-    """Score observed spread smoothly; missing spread is neutral, never fabricated."""
-    if spread_pct is None:
-        return Decimal(100)
+    """Combine turnover capacity and observed spread; unknown spread is unrankable."""
+    if average_turnover is None or spread_pct is None:
+        return None
+    turnover=Decimal(str(average_turnover))
     spread=Decimal(str(spread_pct))
+    if not turnover.is_finite() or turnover<=0:
+        raise ValueError("Average turnover must be finite and positive.")
     if not spread.is_finite() or spread<0:
         raise ValueError("Observed spread must be finite and non-negative.")
-    return Decimal(100)/(Decimal(1)+spread)
+    # Log scale avoids letting a few very large-cap stocks dominate. ₹100 crore
+    # average daily turnover maps to 100; smaller values scale continuously.
+    turnover_score=min(Decimal(100),max(Decimal(0),
+        Decimal(100)*(Decimal(1)+turnover/Decimal("10000000")).ln()/Decimal(101).ln()))
+    spread_score=Decimal(100)/(Decimal(1)+spread)
+    return (turnover_score+spread_score)/Decimal(2)
 
 def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None,current_session_date=None):
     """Prepare daily context without arbitrary turnover, ADR or sector rejection."""
