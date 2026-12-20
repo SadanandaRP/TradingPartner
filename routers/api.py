@@ -26,6 +26,8 @@ _QUOTE_STREAM_MAX_SECONDS = 3.0
 _DATA_FEED_CHECK_LOCK=threading.Lock()
 _DATA_FEED_CHECK=None
 _DATA_FEED_CHECK_TIMEOUT_SECONDS=60.0
+_DATA_PREPARATION_CACHE_LOCK=threading.Lock()
+_DATA_PREPARATION_CACHE={"checked_at":0.0,"payload":None}
 
 class Trade(BaseModel):
  symbol:str=Field(min_length=1,max_length=40);side:str;quantity:int=Field(ge=1,le=1000);stop_loss:str;target_price:str;strategy_managed:bool=False
@@ -910,12 +912,21 @@ def data_feed_quality():
 
  prepared_rows = {}
  if payload.get("market_session", {}).get("is_closed") is not True:
-  with ThreadPoolExecutor(max_workers=min(4, len(required)) or 1,
-                          thread_name_prefix="tp-feed-preparation") as pool:
-   results = list(pool.map(_prepare_one, required))
-  for symbol, prepared, elapsed in results:
-   prepared_rows[symbol] = {**prepared, "preparation_seconds": elapsed}
-  preparation = snapshot_status(prepared_rows)
+  with _DATA_PREPARATION_CACHE_LOCK:
+   cached_preparation = _DATA_PREPARATION_CACHE.get("payload")
+   cache_age = time.monotonic() - float(_DATA_PREPARATION_CACHE.get("checked_at") or 0.0)
+  if cached_preparation is not None and cache_age <= 5.0:
+   preparation = cached_preparation
+  else:
+   with ThreadPoolExecutor(max_workers=min(4, len(required)) or 1,
+                           thread_name_prefix="tp-feed-preparation") as pool:
+    results = list(pool.map(_prepare_one, required))
+   for symbol, prepared, elapsed in results:
+    prepared_rows[symbol] = {**prepared, "preparation_seconds": elapsed}
+   preparation = snapshot_status(prepared_rows)
+   with _DATA_PREPARATION_CACHE_LOCK:
+    _DATA_PREPARATION_CACHE["checked_at"] = time.monotonic()
+    _DATA_PREPARATION_CACHE["payload"] = preparation
  else:
   preparation = {
    "status":"MARKET_CLOSED","symbols_expected":len(required),
