@@ -455,6 +455,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
     snapshot_matches = bool(
         isinstance(indicator_snapshot, dict)
         and indicator_snapshot.get("status") == "READY"
+        # A timestamp match is insufficient after a same-timestamp correction.
+        # Only consume a rolling snapshot after the builder generation is processed.
+        and indicator_snapshot.get("rolling_sync_status") == "SYNCED"
         and int(indicator_snapshot.get("latest_5m_timestamp") or 0)
             == normalize_epoch_seconds(candles_5m[-1]["timestamp"])
         and int(indicator_snapshot.get("latest_15m_timestamp") or 0)
