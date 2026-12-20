@@ -307,3 +307,28 @@ def test_market_regime_gate_allows_only_directional_regimes_with_permission():
         assert decision["reason"] == "MARKET_REGIME_BLOCKED"
     assert _market_signal_gate({"regime": "STRONG_BULLISH", "entries_allowed": False})["allowed"] is False
     assert _market_signal_gate({})["allowed"] is False
+
+
+def test_independent_validator_rejects_retracement_outside_strategy_band():
+    from services.scan_validation import validate_setup_decision
+    rows = bars(100)
+    rows[-5].update({"open":"100", "high":"101", "low":"99", "close":"100.5"})
+    rows[-4].update({"open":"100.5", "high":"103", "low":"100", "close":"102"})
+    rows[-3].update({"open":"102", "high":"105", "low":"101", "close":"104"})
+    rows[-2].update({"open":"104", "high":"104.5", "low":"101", "close":"102"})
+    rows[-1].update({"open":"102", "high":"108", "low":"101.5", "close":"107.5"})
+    modules = {key: "100" for key in (
+        "adx_momentum", "dual_relative_strength", "time_of_day_rvol",
+        "golden_retracement", "candle_conviction_spread")}
+    signal = {
+        "status": "SIGNAL", "side": "LONG",
+        "trigger_bar_timestamp": rows[-1]["timestamp"],
+        "entry_reference": "107.5", "stop_loss": "105.0",
+        "target_price": "112.5", "one_r": "2.5", "runway_r": "2.5",
+        "score": "100", "module_scores": modules,
+        "setup_window": {"impulse_bars": 3, "pullback_bars": 1},
+    }
+    result = validate_setup_decision(signal, rows, minimum_score=75,
+        tick_size=".05", candles_15m=aggregate_15m(rows))
+    assert result["valid"] is False
+    assert result["failure_reason"] == "INDEPENDENT_PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
