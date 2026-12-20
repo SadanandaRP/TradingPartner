@@ -607,7 +607,7 @@ function renderScannerDeepDiagnostics(s){
  };
  const rows=Object.values(diagnostics).filter(x=>x&&typeof x==="object").sort((a,b)=>auditPriority(a)-auditPriority(b)||String(a.symbol||"").localeCompare(String(b.symbol||"")));
  const stageNames=[
-  ["daily_history","Daily history"],["daily_prefilter","Daily prefilter"],
+  ["daily_history","Daily history validation"],["daily_prefilter","Daily context calculation"],
   ["intraday_history","Intraday / price"],["preliminary_watchlist","Preliminary watchlist"],
   ["volume_verification","Watchlist volume"],["rvol","Relative volume"],
   ["final_ranking","Final ranking"],["final_outcome","Strategy setup"]
@@ -616,12 +616,12 @@ function renderScannerDeepDiagnostics(s){
  const setupOf=d=>outcome(d).setup_diagnostics||d?.stages?.strategy_setup?.setup_diagnostics||d?.stages?.final_outcome?.setup_diagnostics||{};
  const matrixStages=[
   ["daily_history","Daily history"],["daily_prefilter","Daily prefilter"],
-  ["intraday_history","Intraday data"],["preliminary_watchlist","Preliminary selection"],
-  ["volume_verification","Volume verification"],["rvol","Relative volume"],
-  ["final_ranking","Final ranking"],["independent_validation","Independent validation"],
-  ["strategy_evaluation","Strategy evaluation"],["setup_window","Setup window"],
-  ["impulse","Impulse"],["pullback","Pullback"],["trigger","Trigger"],
-  ["score_validation","Score"],["stop_and_runway","Stop / runway"]
+  ["intraday_history","Intraday feed and quote validation"],["candidate_eligibility","Candidate eligibility"],
+  ["volume_verification","Session volume integrity"],["rvol","Time-of-day RVOL"],
+  ["final_ranking","Final candidate ranking"],["independent_validation","Data and indicator validation"],
+  ["strategy_evaluation","Strategy evaluation execution"],["setup_window","Setup window availability"],
+  ["impulse","Directional impulse"],["pullback","Pullback retracement"],["trigger","Trigger confirmation"],
+  ["score_validation","Minimum score validation"],["stop_and_runway","Structural stop and 2R runway"]
  ];
  const matrixHead=$("scanner-stage-matrix-head");
  if(matrixHead)matrixHead.innerHTML='<th>SYMBOL</th><th>STAGES PASSED</th>'+matrixStages.map(([,label])=>'<th>'+esc(label.toUpperCase())+'</th>').join('');
