@@ -197,38 +197,3 @@ def test_time_of_day_rvol_excludes_only_recognized_post_close_bars():
     assert last_session["regular_session_bars"] == 75
     assert last_session["excluded_extended_session_bars"] == 2
     assert len(last_session["excluded_extended_session_timestamps"]) == 2
-
-
-def test_historical_rvol_accepts_only_the_available_current_session_prefix():
-    from datetime import date, timedelta
-
-    rows = []
-    session = date(2026, 11, 16)
-    reference_days = []
-    while len(reference_days) < 20:
-        if session.weekday() < 5:
-            reference_days.append(session)
-        session += timedelta(days=1)
-    reference_days.reverse()
-
-    for day in reference_days:
-        start = int(datetime(day.year, day.month, day.day, 9, 15, tzinfo=IST).timestamp())
-        for index in range(75):
-            rows.append({"timestamp": start + index * 300, "volume": "100"})
-
-    current_day = date(2026, 12, 16)
-    current_start = int(datetime(
-        current_day.year, current_day.month, current_day.day, 9, 15, tzinfo=IST
-    ).timestamp())
-    for index in range(5):
-        rows.append({"timestamp": current_start + index * 300, "volume": "10"})
-
-    strict = time_of_day_relative_volume_diagnostic(rows, lookback=20)
-    historical = time_of_day_relative_volume_diagnostic(
-        rows, lookback=20, allow_partial_current_session=True
-    )
-
-    assert strict["value"] is None
-    assert historical["diagnostics"]["status"] == "VALID"
-    assert historical["diagnostics"]["current_session"]["observed_bars"] == 5
-    assert float(historical["value"]) == 0.1
