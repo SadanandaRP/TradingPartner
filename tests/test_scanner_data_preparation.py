@@ -40,6 +40,8 @@ def test_shared_preparation_validates_and_returns_per_symbol_bundle(monkeypatch)
     assert result["five_minute_fresh"] is True
     assert result["fifteen_minute_fresh"] is True
     assert result["volume_provenance_status"] == "VALID"
+    assert result["current_session_validation"]["valid"] is True
+    assert result["current_session_validation"]["candles_checked"] == 1
     assert result["feed_generation"] == "gen-7"
     assert calls == ["NSE:RELIANCE-EQ"]
 
