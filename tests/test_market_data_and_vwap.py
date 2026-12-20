@@ -35,13 +35,14 @@ def test_quote_validation_accepts_fresh_two_sided_tight_spread():
     assert result["entry_eligible"] is True
     assert result["quality_reasons"] == []
 
-def test_wide_spread_blocks_entry_but_keeps_quote_for_exit_monitoring():
+def test_wide_observed_spread_is_a_cost_input_not_a_hard_entry_gate():
     now = 1796428800
     result = validate_quote(bid=100, ask=101, ltp=100.5, volume=10000,
                             timestamp=now, now=now)
     assert result["quote_valid"] is True
-    assert result["entry_eligible"] is False
-    assert "SPREAD_ABOVE_ENTRY_LIMIT" in result["entry_rejection_reasons"]
+    assert result["entry_eligible"] is True
+    assert result["spread_pct"] > 0.08
+    assert "SPREAD_ABOVE_ENTRY_LIMIT" not in result["entry_rejection_reasons"]
 
 def test_quote_validation_rejects_stale_missing_and_crossed_quotes():
     now = 1796428800
