@@ -4,7 +4,7 @@ This module contains deterministic price/stop/target construction only.
 It never submits orders. Both execution adapters must consume this contract;
 broker-specific fills, partial fills and reconciliation remain adapter duties.
 """
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_CEILING
 
 from services.strategy_engine import round_target_to_tick
 
@@ -44,6 +44,8 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
     tick = _positive(signal.get("tick_size"), "TICK_SIZE")
     if (side == "LONG" and not stop < reference) or (side == "SHORT" and not stop > reference):
         raise ValueError("INITIAL_STOP_ON_WRONG_SIDE")
+    if one_r != abs(reference - stop):
+        raise ValueError("SIGNAL_ONE_R_DOES_NOT_MATCH_INITIAL_STOP")
     target_reference = _positive(signal.get("target_price"), "TARGET_PRICE")
     target_r = abs(target_reference - reference) / one_r
     if target_r < Decimal("2"):
@@ -62,6 +64,15 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
         raise ValueError("EXECUTABLE_RUNWAY_CONSTRAINTS_MISSING")
     adr_abs = _positive(constraints.get("adr_abs"), "ADR_ABS")
     day_open = _positive(constraints.get("day_open"), "DAY_OPEN")
+    atr14 = _positive(constraints.get("atr14"), "ATR14")
+    pullback_low = _positive(constraints.get("pullback_low"), "PULLBACK_LOW")
+    pullback_high = _positive(constraints.get("pullback_high"), "PULLBACK_HIGH")
+    raw_stop = (pullback_low - Decimal("0.5") * atr14 if side == "LONG"
+                else pullback_high + Decimal("0.5") * atr14)
+    stop_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
+    expected_stop = (raw_stop / tick).to_integral_value(rounding=stop_rounding) * tick
+    if stop != expected_stop:
+        raise ValueError("EXECUTABLE_STRUCTURAL_STOP_MISMATCH")
     obstacles = [_positive(value, "OBSTACLE") for value in constraints.get("obstacles", [])]
     travelled = (max(Decimal("0"), entry - day_open) if side == "LONG"
                  else max(Decimal("0"), day_open - entry))
