@@ -64,6 +64,10 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
         raise ValueError("EXECUTABLE_RUNWAY_CONSTRAINTS_MISSING")
     adr_abs = _positive(constraints.get("adr_abs"), "ADR_ABS")
     day_open = _positive(constraints.get("day_open"), "DAY_OPEN")
+    session_high = _positive(constraints.get("session_high"), "SESSION_HIGH")
+    session_low = _positive(constraints.get("session_low"), "SESSION_LOW")
+    if session_high < session_low:
+        raise ValueError("EXECUTABLE_SESSION_RANGE_INVALID")
     atr14 = _positive(constraints.get("atr14"), "ATR14")
     pullback_low = _positive(constraints.get("pullback_low"), "PULLBACK_LOW")
     pullback_high = _positive(constraints.get("pullback_high"), "PULLBACK_HIGH")
@@ -74,12 +78,15 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
     if stop != expected_stop:
         raise ValueError("EXECUTABLE_STRUCTURAL_STOP_MISMATCH")
     obstacles = [_positive(value, "OBSTACLE") for value in constraints.get("obstacles", [])]
-    travelled = (max(Decimal("0"), entry - day_open) if side == "LONG"
-                 else max(Decimal("0"), day_open - entry))
-    adr_remaining = max(Decimal("0"), Decimal("0.85") * adr_abs - travelled)
-    forward = ([level - entry for level in obstacles if level > entry]
+    executable_session_high = max(session_high, entry)
+    executable_session_low = min(session_low, entry)
+    session_range_consumed = executable_session_high - executable_session_low
+    adr_remaining = max(Decimal("0"), Decimal("0.85") * adr_abs - session_range_consumed)
+    spread_pct = (ask - bid) / ((ask + bid) / Decimal("2")) * Decimal("100")
+    obstacle_buffer = max(tick, entry * spread_pct / Decimal("100"))
+    forward = ([max(Decimal("0"), level - entry - obstacle_buffer) for level in obstacles if level > entry]
                if side == "LONG" else
-               [entry - level for level in obstacles if level < entry])
+               [max(Decimal("0"), entry - level - obstacle_buffer) for level in obstacles if level < entry])
     executable_runway = min(min(forward), adr_remaining) if forward else adr_remaining
     if executable_runway < Decimal("2") * actual_one_r:
         raise ValueError("EXECUTABLE_MINIMUM_2R_RUNWAY_NOT_AVAILABLE")
