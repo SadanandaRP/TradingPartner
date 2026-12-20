@@ -310,3 +310,71 @@ def test_relative_strength_missing_history_uses_neutral_score():
     source = inspect.getsource(strategy._daily_candidate_prefilter)
     assert 'relative_strength = (rs20+rs5)/2 if relative_strength_available else Decimal("50")' in source
     assert '"DUAL_RELATIVE_STRENGTH_HISTORY_UNAVAILABLE"' in source
+
+
+def test_scanner_stage_diagnostic_distinguishes_failure_from_not_reached():
+    not_reached = strategy._scanner_stage_diagnostic(
+        reached=False, passed=False, reason="SHOULD_NOT_BE_REPORTED"
+    )
+    failed = strategy._scanner_stage_diagnostic(
+        reached=True, passed=False, reason="COMPLETED_5M_FEED_STALE"
+    )
+    passed = strategy._scanner_stage_diagnostic(reached=True, passed=True)
+
+    assert not_reached == {"status": "NOT_REACHED", "reason": "NOT_REACHED"}
+    assert failed == {"status": "FAILED", "reason": "COMPLETED_5M_FEED_STALE"}
+    assert passed == {"status": "PASSED", "reason": None}
+
+
+def test_setup_stage_diagnostics_keep_actual_rejection_reasons():
+    diagnostics = {
+        "window_records": [
+            {
+                "rejection_stage": "IMPULSE",
+                "rejection_reason": "IMPULSE_NOT_DIRECTIONAL",
+                "attempts": [{
+                    "rejection_stage": "PULLBACK_RETRACEMENT",
+                    "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT",
+                }],
+            },
+            {
+                "attempts": [{
+                    "rejection_stage": "TRIGGER_CONFIRMATION",
+                    "rejection_reason": "TRIGGER_CLOSE_NOT_ABOVE_PREVIOUS_HIGH,BODY_BELOW_50_PERCENT",
+                }],
+            },
+            {
+                "attempts": [{
+                    "rejection_stage": "TRIGGER_CONFIRMATION",
+                    "rejection_reason": "BODY_BELOW_50_PERCENT",
+                }],
+            },
+        ]
+    }
+
+    assert strategy._setup_stage_failure_reasons(diagnostics, "IMPULSE") == [
+        "IMPULSE_NOT_DIRECTIONAL"
+    ]
+    assert strategy._setup_stage_failure_reasons(diagnostics, "PULLBACK_RETRACEMENT") == [
+        "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+    ]
+    assert strategy._setup_stage_failure_reasons(diagnostics, "TRIGGER_CONFIRMATION") == [
+        "TRIGGER_CLOSE_NOT_ABOVE_PREVIOUS_HIGH,BODY_BELOW_50_PERCENT",
+        "BODY_BELOW_50_PERCENT",
+    ]
+
+
+def test_scanner_records_intraday_history_failure_without_generic_candidate_error():
+    source = inspect.getsource(strategy.scan)
+    assert '"INTRADAY_HISTORY_UNAVAILABLE:"' in source
+    assert '"stage":"INTRADAY_HISTORY"' in source
+    assert "INTRADAY_OR_CANDIDATE_EVALUATION_FAILED" not in source.split(
+        "if history_error is not None:", 1
+    )[1].split("validation_counts[\"intraday_checked\"]", 1)[0]
+
+
+def test_scanner_diagnostics_do_not_claim_disabled_price_or_gap_filters_failed():
+    source = inspect.getsource(strategy.scan)
+    assert '"price_status":"VALID" if observation.get("price_valid") is True' in source
+    assert '"opening_gap_status":"DIAGNOSTIC_ONLY"' in source
+    assert "NOT_SELECTED_BY_SECTOR_CAP_OR_PRELIMINARY_RANKING" not in source
