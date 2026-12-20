@@ -100,10 +100,13 @@ def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
 
 def test_historical_two_r_outcome_distinguishes_stop_target_and_same_bar_ambiguity():
     from services.scan_validation import evaluate_two_r_outcome, summarize_two_r_outcomes
-    signal={"symbol":"TEST","side":"LONG","entry_price":"100","stop_loss":"98","trigger_bar_timestamp":100}
-    target=evaluate_two_r_outcome(signal,[{"timestamp":200,"high":"104.10","low":"99.50"}],costs_per_share="0.10")
-    stopped=evaluate_two_r_outcome(signal,[{"timestamp":200,"high":"101","low":"97.90"}],costs_per_share="0.10")
-    ambiguous=evaluate_two_r_outcome(signal,[{"timestamp":200,"high":"105","low":"97"}],costs_per_share="0.10")
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    stamp=int(datetime(2026,12,7,9,15,tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    signal={"symbol":"TEST","side":"LONG","entry_price":"100","stop_loss":"98","trigger_bar_timestamp":stamp}
+    target=evaluate_two_r_outcome(signal,[{"timestamp":stamp+300,"high":"104.10","low":"99.50"}],costs_per_share="0.10")
+    stopped=evaluate_two_r_outcome(signal,[{"timestamp":stamp+300,"high":"101","low":"97.90"}],costs_per_share="0.10")
+    ambiguous=evaluate_two_r_outcome(signal,[{"timestamp":stamp+300,"high":"105","low":"97"}],costs_per_share="0.10")
     assert target["outcome"]=="TWO_R_FIRST"
     assert stopped["outcome"]=="STOP_FIRST"
     assert ambiguous["outcome"]=="AMBIGUOUS_SAME_BAR"
@@ -268,7 +271,7 @@ def test_independent_runway_validation_rejects_target_beyond_obstacle():
         "status": "SIGNAL", "side": "LONG",
         "trigger_bar_timestamp": rows[-1]["timestamp"],
         "entry_reference": "107.50", "stop_loss": "106.50",
-        "target_price": "110.50", "one_r": "1.00", "runway_r": "2.50",
+        "target_price": "110.50", "one_r": "1.00", "runway_r": "2.45",
         "score": "100", "module_scores": modules,
         "runway_constraints": {
             "pullback_low": str(pullback_low), "pullback_high": str(pullback_low + Decimal("0.5")),
