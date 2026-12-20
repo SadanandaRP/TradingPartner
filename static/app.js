@@ -1197,6 +1197,25 @@ function renderDataFeedQuality(payload){
  set('datafeed-15m-symbols',timeframeRows[2].completed+' / '+(expected||'—')+' · '+timeframeRows[2].recent+' · '+timeframeRows[2].continuous);
 set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  set('datafeed-reason','Per-symbol candle gaps remain visible diagnostics. Scanner startup has one global gate: Data Feed Quality must be VALID. Each symbol is assessed independently for research and paper-entry eligibility.');
+ const prep=p.data_preparation||{};
+ const prepRows=prep.per_symbol&&typeof prep.per_symbol==='object'?Object.entries(prep.per_symbol):[];
+ const stageText=(passed,available=true)=>!available?'NOT CHECKED':passed?'PASSED':'FAILED';
+ const prepBody=prepRows.map(([symbol,row])=>{
+  const fiveIntegrity=row.five_minute_validation?.valid===true;
+  const fiveFresh=row.five_minute_fresh===true;
+  const fifteenSync=row.feed_sync?.synchronized===true&&row.fifteen_minute_fresh===true;
+  const volume=row.current_session_cumulative_volume_valid===true;
+  const baseline=row.historical_volume_baseline_status==='VALID';
+  const reason=(prep.symbols_with_stage_failures||{})[symbol]||'ALL PREPARATION STAGES PASSED';
+  const finalPass=fiveIntegrity&&fiveFresh&&fifteenSync&&volume&&baseline;
+  const cell=(value)=>'<span class="prep-stage '+(value==='PASSED'?'pass':value==='FAILED'?'fail':'neutral')+'">'+value+'</span>';
+  return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+cell(stageText(fiveIntegrity))+'</td><td>'+cell(stageText(fiveFresh))+'</td><td>'+cell(stageText(fifteenSync))+'</td><td>'+cell(stageText(volume))+'</td><td>'+cell(stageText(baseline,!!row.historical_volume_baseline))+'</td><td><b class="'+(finalPass?'text-good':'text-warn')+'">'+(finalPass?'READY':escHtml(row.status||'NOT READY'))+'</b><small>'+escHtml(reason)+'</small></td></tr>';
+ }).join('');
+ set('datafeed-preparation-summary',
+  prep.status==='MARKET_CLOSED'?'MARKET CLOSED · PREPARATION PAUSED':
+  Number(prep.symbols_prepared||0)+' / '+Number(prep.symbols_expected||0)+' symbols passed all preparation stages · '+Number(prep.symbols_with_stage_failures?Object.keys(prep.symbols_with_stage_failures).length:0)+' symbols have isolated stage failures');
+ const prepTable=$('datafeed-preparation-table');
+ if(prepTable)prepTable.innerHTML=prepBody||'<tr><td colspan="7" class="empty-cell">No per-symbol preparation results available yet.</td></tr>';
  set('candle-build-mode',String(progress.mode||'SEQUENTIAL'));
  set('candle-build-active',active?((validating?'VALIDATING · ':'BUILDING · ')+active):('LAST SYMBOL · '+(progress.last_symbol||'—')));
  const auditStatus=String(p.candle_missing_symbols_status||'WAITING').replaceAll('_',' ');
