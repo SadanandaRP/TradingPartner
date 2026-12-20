@@ -238,6 +238,10 @@ def read_history_candles(symbol, resolution, start, end):
 def _read_database_history_cache(key, start, end):
     """Read a validated window or assemble it from canonical SQLite candles."""
     global _DATABASE_CACHE_LAST_ERROR
+    # Index intraday context is deliberately short-lived. Do not let SQLite's
+    # durable history cache bypass the same freshness policy as memory/disk.
+    if key[0].endswith("-INDEX") and key[1] in {"5", "15"}:
+        return None
     with _CACHE_LOCK:
         _DATABASE_CACHE_LAST_ERROR = None
     try:
@@ -375,7 +379,12 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     key=(canonical_symbol(symbol),resolution,days,end.isoformat())
     ttl = _CACHE_TTL[resolution] if cache_ttl_seconds is None else max(0.0, float(cache_ttl_seconds))
     if use_cache:
-        cache_ttl = max(ttl, 24 * 60 * 60) if require_cached else ttl
+        # Cache-only means "never dispatch REST", not "ignore freshness".
+        # Index intraday context always retains its explicitly configured short TTL.
+        cache_ttl = (
+            ttl if key[0].endswith("-INDEX") and resolution in {"5", "15"}
+            else max(ttl, 24 * 60 * 60) if require_cached else ttl
+        )
         cached = _cached_history(key, start, end, cache_ttl)
         if cached is not None:
             from services.fyers_rest_telemetry import record_cache_hit
