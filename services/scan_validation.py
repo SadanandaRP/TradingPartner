@@ -358,6 +358,10 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
             raise ValueError("RUNWAY_CONSTRAINT_INPUTS_MISSING")
         pullback_low = _number(runway_inputs["pullback_low"], "PULLBACK_LOW")
         pullback_high = _number(runway_inputs["pullback_high"], "PULLBACK_HIGH")
+        reconstructed_pullback_low = min(_number(row["low"], "PULLBACK_LOW") for row in pullback)
+        reconstructed_pullback_high = max(_number(row["high"], "PULLBACK_HIGH") for row in pullback)
+        if pullback_low != reconstructed_pullback_low or pullback_high != reconstructed_pullback_high:
+            raise ValueError("REPORTED_PULLBACK_EXTREMES_DO_NOT_MATCH_COMPLETED_CANDLES")
         atr14 = _number(runway_inputs["atr14"], "ATR14")
         adr_abs = _number(runway_inputs["adr_abs"], "ADR_ABS")
         day_open = _number(runway_inputs["day_open"], "DAY_OPEN")
