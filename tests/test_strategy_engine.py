@@ -318,7 +318,7 @@ def test_strategy_signal_preserves_tick_size_for_executable_entry_contract(monke
     monkeypatch.setattr(engine, "trigger_diagnostic", lambda *args: {"passed": True, "failed_checks": []})
     monkeypatch.setattr(engine, "score_signal", lambda parts: Decimal("90"))
     monkeypatch.setattr(engine, "stop_and_runway_diagnostic", lambda *args: (
-        {"stop": Decimal("99"), "one_r": Decimal("1"), "runway": Decimal("3"),
+        {"stop": Decimal("101.5"), "one_r": Decimal("1"), "runway": Decimal("3"),
          "r_available": Decimal("3"), "target": Decimal("102")}, None))
 
     result = engine.evaluate_setup("TEST", bars(60), bars(60), tick_size="0.05",
@@ -327,10 +327,12 @@ def test_strategy_signal_preserves_tick_size_for_executable_entry_contract(monke
 
     assert result["status"] == "SIGNAL"
     assert result["tick_size"] == "0.05"
+    assert result["runway_constraints"]["travel_basis"] == "DIRECTIONAL_FROM_SESSION_OPEN"
+    assert result["runway_constraints"]["adr_basis"] == "14_SESSION_AVERAGE_HIGH_LOW_RANGE"
     # The exact signal payload must be accepted by the executable order contract.
     from services.execution_contract import build_executable_order_terms
     terms = build_executable_order_terms(result, {
         "quote_valid": True, "quote_fresh": True, "source": "FYERS",
-        "bid": "102", "ask": "102.05",
+        "bid": "102.45", "ask": "102.50",
     })
     assert terms["tick_size"] == "0.05"
