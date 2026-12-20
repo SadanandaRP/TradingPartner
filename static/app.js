@@ -517,7 +517,7 @@ if(missedAuditButton)missedAuditButton.addEventListener('click',async()=>{
   const result=await api('/api/strategy/scan/missed-audit',{method:'POST'},12000);
   renderMissedAudit(result);toast(result.message||'Missed trade audit request processed.');
  }catch(error){toast('Could not start missed trade audit: '+error.message);}
- finally{try{await refreshMissedAudit();}catch(_error){}const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW'].includes(String(state.missedAudit?.status||'').toUpperCase());const blocked=state.missedAudit?.research_scheduler?.market_window?.allowed===false;missedAuditButton.disabled=active||blocked;missedAuditButton.classList.toggle('spinning',active);}
+ finally{try{await refreshMissedAudit();}catch(_error){}const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(state.missedAudit?.status||'').toUpperCase());const blocked=state.missedAudit?.research_scheduler?.market_window?.allowed===false;missedAuditButton.disabled=active||blocked;missedAuditButton.classList.toggle('spinning',active);}
 });
 function renderScanner(s){
  const serverScanAt=Date.parse(s?.last_scan_at||'')||0;
@@ -1692,8 +1692,8 @@ function renderHistorical(payload){
  set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??'—'));
  set('historical-stage',String(payload?.stage||'Waiting to start').replaceAll('_',' '));
  set('historical-detail',payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.');
- const bar=$('historical-progress-bar');if(bar){bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
- const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Validation running…':windowBlocked?'Research window closed':'Run historical validation ↗';historicalButton.title=windowBlocked?'Research is available after 15:35 IST or on non-trading days.': '';}
+ const bar=$('historical-progress-bar');if(bar){bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
+ const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Validation running…':windowBlocked?'Research window closed':'Run historical validation ↗';historicalButton.title=windowBlocked?'Research is available after 15:35 IST or on non-trading days.': '';}
  const result=payload?.result;
  if(!result){if(payload?.last_error)set('historical-warning',payload.last_error);return;}
  const replay=result.point_in_time_replay||{},bt=result.backtest||{},diag=replay.diagnostics||{};
@@ -1785,7 +1785,7 @@ if(historicalButton)historicalButton.addEventListener('click',async()=>{
  historicalButton.disabled=true;
  try{const response=await api('/api/strategy/historical-validation/run',{method:'POST'},12000);toast(response.message||'Historical validation queued.');await refreshHistorical();}
  catch(error){toast('Unable to start historical validation: '+error.message);}
- finally{try{await refreshHistorical();}catch(_error){}const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW'].includes(String(state.historical?.status||'').toUpperCase());const blocked=state.historical?.research_scheduler?.market_window?.allowed===false;historicalButton.disabled=active||blocked;historicalButton.textContent=active?'Validation running…':blocked?'Research window closed':'Run historical validation ↗';}
+ finally{try{await refreshHistorical();}catch(_error){}const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(state.historical?.status||'').toUpperCase());const blocked=state.historical?.research_scheduler?.market_window?.allowed===false;historicalButton.disabled=active||blocked;historicalButton.textContent=active?'Validation running…':blocked?'Research window closed':'Run historical validation ↗';}
 });
 let positionRefreshBusy=false,positionRefreshGeneration=0;
 async function refreshPositionSnapshot(){
