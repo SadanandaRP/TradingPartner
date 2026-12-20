@@ -428,8 +428,8 @@ function renderSystem(h,f,s){
  const fyersRows=[['Provider',first(f,['provider'],'FYERS')],['Data access',first(f,['data_access'],'READ ONLY')],['Credentials configured',f?.credentials_configured?'Yes':'No'],['SDK installed',f?.sdk_installed?'Yes':'No'],['Token expiry',time(f?.token_expires_at)],['Live orders',f?.live_orders_enabled?'Enabled':'Disabled']];
  $('fyers-details').innerHTML=fyersRows.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');
  const socket=workers.fyers_read_only_socket||{},restWorker=workers.fyers_rest_executor||workers.fyers_rest_worker||{};
- const items=[['Research scanner',workerScanner.status,workerScanner.worker_alive],['Paper guardian',guardian.status,guardian.worker_alive],['FYERS WebSocket',socket.status,socket.connected],['REST executor',restWorker.status,restWorker.worker_alive]];
- const workerHost=$('worker-details');if(workerHost)workerHost.innerHTML=items.map(([name,status,alive])=>'<div class="health-item"><span>'+name+'</span><span class="health-state '+(alive||status==='HEALTHY'?'':statusClass(status))+'"><i></i>'+esc(status||'NOT REPORTED')+'</span></div>').join('');
+ const workerRows=[['Research scanner',workerScanner,'worker_alive'],['Paper guardian',guardian,'worker_alive'],['FYERS WebSocket',socket,'connected'],['REST executor',restWorker,'worker_alive']];
+ const workerHost=$('worker-details');if(workerHost)workerHost.innerHTML=workerRows.map(([name,w,aliveKey])=>{const status=w?.status||'NOT REPORTED',alive=w?.[aliveKey]===true;const detail=[['STARTED',first(w,['started_at','worker_started_at'])],['HEARTBEAT',first(w,['last_heartbeat_at','heartbeat_at'])],['LAST SUCCESS',first(w,['last_success_at','last_completed_at','last_scan_at'])],['QUEUE',first(w,['queue_depth','queue_pending'])],['LAST ERROR',first(w,['last_error','last_exception'])]].filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>k+' '+(k==='LAST ERROR'?String(v):time(v))).join(' · ');return '<div class="health-item"><span>'+esc(name)+(detail?'<small class="table-sub">'+esc(detail)+'</small>':'<small class="table-sub">Lifecycle detail not reported by worker</small>')+'</span><span class="health-state '+(alive||status==='HEALTHY'?'':statusClass(status))+'"><i></i>'+esc(status)+(w?.worker_alive===false?' · NOT ALIVE':'')+'</span></div>';}).join('');
  const rest=state.dataFeedQuality?.fyers_rest_usage||{};
  set('system-rest-date','IST · '+String(rest.date_ist||'TODAY'));set('system-rest-total',rest.storage_status==='UNAVAILABLE'?'UNAVAILABLE':String(rest.rest_requests??'—'));set('system-rest-history',String(rest.history_requests??'—'));set('system-rest-quotes',String(rest.quotes_requests??'—'));set('system-rest-depth',String(rest.depth_requests??'—'));set('system-rest-note',rest.note||'Persisted daily REST totals · retries included · WebSocket traffic excluded. REST activity is isolated from socket reception.');
  const dot=$('sidebar-dot');dot.className='status-dot '+(f?.connected?'':'warn');set('sidebar-connection',f?.connected?'FYERS CONNECTED':'FYERS NOT CONNECTED');set('sidebar-connection-sub',f?.connected?'READ-ONLY FEED ACTIVE':first(f,['next_action'],'Connect to receive market data'));
@@ -989,7 +989,7 @@ function renderRegimeDiagnostics(r){
  blockers.innerHTML='<span>BLOCK REASONS</span><b>'+esc(reasons.length?reasons.map(x=>String(x).replaceAll('_',' ')).join(' · '):(r.entries_allowed?'Directional regime conditions passed':'No detailed reason supplied by engine'))+'</b>';
 }
 function renderAudit(g,d){
- markSnapshot('journal','snapshot-journal-freshness',null,'event journal');
+ markSnapshot('journal','snapshot-journal-freshness',g?.generated_at||null,'event journal');
  const j=d?.journal||{};set('journal-status',first(j,['status','integrity_status','valid'],'—'));set('journal-events',first(j,['event_count','events','total_events'],goldEventCount(g)));set('config-hash',first(g,['config_hash'],d?.config_hash||'—'));set('journal-coverage',g?.event_history_truncated?'Latest 250 · older records in export':'Latest available records');
  const events=Array.isArray(g?.recent_events)?g.recent_events:[];
  const filter=String($('audit-filter')?.value||'').trim().toLowerCase();
@@ -1200,7 +1200,7 @@ function formatAge(value){
  const n=num(value);return n===null?'—':(n<60?n.toFixed(1)+'s':(n/60).toFixed(1)+'m');
 }
 function renderDataFeedQuality(payload){
- markSnapshot('datafeed','snapshot-datafeed-freshness',payload?.generated_at||payload?.observed_at||payload?.snapshot_at||null,'feed / candle diagnostics');
+ markSnapshot('datafeed','snapshot-datafeed-freshness',payload?.observed_at||payload?.snapshot_at||payload?.generated_at||null,'feed / candle diagnostics');
  state.dataFeedQuality=payload||{};
  const p=payload||{};
  const progress=p.candle_construction_progress||{};
