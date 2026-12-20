@@ -464,6 +464,7 @@ function renderScanValidation(v){
 function renderMissedAudit(v){
  state.missedAudit=v||{};
  const status=String(v?.status||'NOT RUN').toUpperCase();
+ const queued=['QUEUED','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(status);
  const configuredEquities=Number(state.dataFeedQuality?.equity_universe_size??state.dashboard?.data_quality?.equity_universe_size??0);
  const reportedTotal=Number(v?.symbols_total);
  const total=Number.isFinite(reportedTotal)&&reportedTotal>0?reportedTotal:configuredEquities;
