@@ -30,7 +30,7 @@ def round_protective_stop(price, tick_size, side):
     return (value / tick).to_integral_value(rounding=rounding) * tick
 
 
-def fixed_percentage_stop(entry, tick_size, side, stop_pct="2.0"):
+def fixed_percentage_stop(entry, tick_size, side, stop_pct):
     if side not in {"LONG", "SHORT"}:
         raise ValueError("side must be LONG or SHORT")
     e, pct = Decimal(str(entry)), Decimal(str(stop_pct))
