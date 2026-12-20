@@ -1227,7 +1227,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  const prepBody=prepRows.map(([symbol,row])=>{
    const fiveIntegrityAvailable=!!row.five_minute_validation;
   const fiveIntegrity=row.five_minute_validation?.valid===true;
-  const fiveFreshAvailable=row.five_minute_fresh!==undefined;
+  const fiveFreshAvailable=row.five_minute_fresh!==undefined||row.status==='STALE';
   const fiveFresh=row.five_minute_fresh===true;
   const fifteenAvailable=!!row.feed_sync||row.status==='FIFTEEN_MINUTE_STALE';
   const fifteenSync=row.feed_sync?.synchronized===true&&row.fifteen_minute_fresh===true;
