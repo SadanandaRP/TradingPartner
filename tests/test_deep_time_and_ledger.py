@@ -326,8 +326,11 @@ def test_final_paper_commit_enforces_cash_utilization_not_l2_depth(tmp_path,monk
         "timestamp":now,"response_received_at":now}
     monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"cash-cap.db")})())
     initialize_database()
+    import services.clock_health as clock_health
+    monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
     monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
         "calendar_verified":True,"is_trading_day":True,"market_open":True,
+        "entry_window_allowed_by_clock":True,
         "session_date":datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()})
     with pytest.raises(ValueError,match="PAPER_CASH_UTILIZATION_CAP_REACHED"):
         open_position("NSE:ABC-EQ","LONG",2000,"99.95","100.00","99.00","102.00",
