@@ -51,7 +51,7 @@ def _research_window(now=None):
     if (9, 15) <= clock < _SAFE_START:
         return False, "NSE_MARKET_HOURS"
     if clock < (9, 15):
-        return True, "PRE_MARKET_WINDOW"
+        return False, "WAITING_FOR_POSTMARKET_OR_NONTRADING_DAY"
     return True, "POST_MARKET_SAFE_WINDOW"
 
 
