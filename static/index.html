@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=scanner-volume-coverage-20261218">
+<link rel="stylesheet" href="/static/styles.css?v=scanner-stage-matrix-20261220">
 </head>
 <body>
 <div class="app-shell">
@@ -125,6 +125,12 @@
     <div class="scanner-error-fact"><span>ERROR MESSAGE</span><b id="scanner-error-message">—</b></div>
     <details class="scanner-error-trace"><summary>Full traceback</summary><pre id="scanner-error-traceback">No traceback captured.</pre></details>
    </article>
+  <article class="panel scanner-stage-matrix-panel">
+   <div class="panel-header"><div><div class="section-kicker">STAGE-BY-STAGE PROGRESSION</div><h3>Per-stock scanner results</h3><p class="scanner-panel-copy">PASSED / FAILED at each evaluated stage. Columns after the first failure are intentionally blank. Stocks passing the most stages appear first.</p></div><span class="mini-badge" id="scanner-stage-matrix-count">WAITING</span></div>
+   <div class="table-scroll scanner-stage-matrix-scroll"><table class="wide-table scanner-stage-matrix-table"><thead><tr>
+    <th>SYMBOL</th><th>STAGES PASSED</th><th>DAILY HISTORY</th><th>DAILY PREFILTER</th><th>INTRADAY DATA</th><th>PRELIMINARY SELECTION</th><th>VOLUME</th><th>RVOL</th><th>FINAL RANKING</th><th>INDEPENDENT VALIDATION</th><th>STRATEGY EVALUATION</th><th>SETUP WINDOW</th><th>IMPULSE</th><th>PULLBACK</th><th>TRIGGER</th><th>SCORE</th><th>STOP / RUNWAY</th>
+   </tr></thead><tbody id="scanner-stage-matrix"><tr><td colspan="17" class="empty-cell">Waiting for the first completed scan.</td></tr></tbody></table></div>
+  </article>
   <article class="panel scanner-master-diagnostics">
    <div class="panel-header"><div><div class="section-kicker">SCAN SUMMARY</div><h3>All-symbol decisions</h3><p class="scanner-panel-copy">One row per symbol. Each column groups distinct evidence; setup attempts and measurements are shown together.</p></div><div class="scanner-ledger-actions"><span class="mini-badge" id="scanner-master-count">WAITING</span><button type="button" class="secondary-button scanner-ledger-copy" id="scanner-ledger-copy">Copy table</button><small id="scanner-ledger-copy-status" aria-live="polite"></small></div></div>
    <div class="table-scroll scanner-master-scroll"><table class="wide-table scanner-master-table"><thead><tr>
@@ -291,6 +297,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=scanner-volume-coverage-20261218" defer></script>
+<script src="/static/app.js?v=scanner-stage-matrix-20261220" defer></script>
 </body>
 </html>
