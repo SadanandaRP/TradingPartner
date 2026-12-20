@@ -346,7 +346,8 @@ def _run():
                 "intraday_5m_expected_candles": sum(x["expected_candles"] for x in intraday_5m_coverage.values()),
                 "intraday_5m_observed_candles": sum(x["observed_candles"] for x in intraday_5m_coverage.values()),
                 "intraday_5m_missing_candles": sum(x["missing_candles"] for x in intraday_5m_coverage.values()),
-                "intraday_5m_coverage_status": ("GAPS_DETECTED" if coverage_gap_symbols else "COMPLETE"),
+                "intraday_5m_coverage_status": ("PARTIAL" if history_failures["intraday_5m"] else
+                                                "GAPS_DETECTED" if coverage_gap_symbols else "COMPLETE"),
                 "daily_failures": history_failures["daily"],
                 "intraday_5m_failures": history_failures["intraday_5m"],
                 "integrity_diagnostics": history_integrity,
@@ -448,7 +449,7 @@ def _run():
         _update(status="PARTIAL" if coverage_partial else "COMPLETE", progress=100,
                 stage="PARTIAL" if coverage_partial else "COMPLETE",
                 completed_at=datetime.now(timezone.utc).isoformat(),
-                detail=("Historical validation completed with quarantined symbol history failures"
+                detail=("Historical validation completed with incomplete history coverage"
                         if coverage_partial else "Historical validation completed"),
                 result=result, last_error=None)
     except Exception as exc:
