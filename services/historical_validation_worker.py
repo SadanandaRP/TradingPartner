@@ -350,6 +350,7 @@ def _run():
                 "daily_failures": history_failures["daily"],
                 "intraday_5m_failures": history_failures["intraday_5m"],
                 "integrity_diagnostics": history_integrity,
+                "intraday_5m_cache_policy": "VALIDATED_MEMORY_DISK_SQLITE_CACHE_FIRST_REST_FALLBACK",
                 "duplicate_rows_collapsed": sum(
                     int(item.get("duplicate_rows_collapsed") or 0)
                     for group in history_integrity.values() for item in group.values()
@@ -444,7 +445,6 @@ def _run():
                 "history_coverage.intraday_5m_by_symbol. Gaps are diagnostic only; no candles were "
                 "synthesized and symbols were not globally blocked."
             )
-        )
         _update(status="PARTIAL" if coverage_partial else "COMPLETE", progress=100,
                 stage="PARTIAL" if coverage_partial else "COMPLETE",
                 completed_at=datetime.now(timezone.utc).isoformat(),
