@@ -1399,7 +1399,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   if(builder===null||builder===undefined)return 'WAIT';
   if(processed===null||processed===undefined)return 'NOT PROCESSED';
   const delta=Number(builder)-Number(processed);
-  return delta<=0?'0 bars':Math.floor(delta/interval)+' bars';
+  return delta<=0?'0 bars':Math.ceil(delta/interval)+' bars';
  };
  const indicatorBody=$('rolling-indicator-table');
  const scannerHistoryRank={READY:0,RUNNING:1,WAITING:2,NOT_STARTED:3,FAILED:4,ERROR:5};
@@ -1478,7 +1478,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    '<td title="'+escHtml('Latest completed candle timestamps published by builder')+'">'+escHtml(indicatorTime(item.builder_latest_5m_timestamp)+' / '+indicatorTime(item.builder_latest_15m_timestamp))+'</td>'+
    '<td title="'+escHtml('Latest completed candle timestamps incorporated by rolling worker')+'">'+escHtml(indicatorTime(item.processed_latest_5m_timestamp)+' / '+indicatorTime(item.processed_latest_15m_timestamp))+'</td>'+
    '<td>'+escHtml(rollingLag(item.builder_latest_5m_timestamp,item.processed_latest_5m_timestamp,300)+' / '+rollingLag(item.builder_latest_15m_timestamp,item.processed_latest_15m_timestamp,900))+'</td>'+
-   '<td title="'+escHtml('Pending updates 5m '+(item.pending_5m_updates??0)+' · 15m '+(item.pending_15m_updates??0)+' · queue depth '+(item.rolling_queue_depth??0)+' · pending age '+(item.pending_age_seconds??'—')+'s')+'">'+escHtml((item.rolling_queue_status||'—')+' · '+(item.pending_5m_updates??0)+'/'+(item.pending_15m_updates??0))+'</td>'+
+   '<td title="'+escHtml('Pending updates 5m '+(item.pending_5m_updates??0)+' · 15m '+(item.pending_15m_updates??0)+' · queue depth '+(item.rolling_queue_depth??0)+' · pending age '+(item.pending_age_seconds??'—')+'s · processing lag '+(item.processing_lag_seconds??'—')+'s')+'">'+escHtml((item.rolling_queue_status||'—')+' · '+(item.pending_5m_updates??0)+'/'+(item.pending_15m_updates??0))+'</td>'+
    '<td title="'+escHtml('5m gaps '+JSON.stringify(item.five_minute_gaps||{})+' · 15m gaps '+JSON.stringify(item.fifteen_minute_gaps||{}))+'">'+escHtml((item.five_minute_gaps?.missing_intervals??'—')+' / '+(item.fifteen_minute_gaps?.missing_intervals??'—'))+'</td>'+
    '<td title="'+escHtml('Repeated candle updates / corrected candle updates')+'">'+escHtml((item.duplicate_update_count??0)+' / '+(item.corrected_update_count??0))+'</td>'+
    '<td class="rolling-preload-diagnostic" title="'+escHtml([
