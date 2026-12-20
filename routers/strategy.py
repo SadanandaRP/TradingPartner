@@ -62,10 +62,10 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
         result = {
             "status": "READY",
             "validation": prepared.get("five_minute_validation"),
+            "current_session_validation": prepared.get("current_session_validation"),
             "research_quote": research_quote,
             "m15": prepared.get("fifteen_minute_candles") or [],
             "feed_generation": prepared.get("feed_generation"),
-            "feed_sync": bundle,
             "current_5m_volume_verified": prepared.get("current_5m_volume_verified") is True,
             "volume_unverified_timestamps": list(prepared.get("volume_unverified_timestamps") or []),
             "current_session_cumulative_volume_valid": prepared.get("current_session_cumulative_volume_valid") is True,
@@ -112,8 +112,9 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
     except Exception as exc:
         return {"error": type(exc).__name__ + ": " + str(exc)[:160]}
 
-def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions):
-    """Run independent, read-only per-symbol history and indicator checks."""
+def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions,
+                                      current_session_validation):
+    """Validate history/indicators while consuming current-session feed validation."""
     today = [x for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date() == local_date]
     completed_days = sorted({epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat()
                              for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date() < local_date})
@@ -127,7 +128,10 @@ def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sess
     integrity = validate_trailing_20_sessions(
         sessions=completed_days, bars_by_symbol={symbol: counts},
         timestamps_by_symbol={symbol: timestamps_by_day}, expected_sessions=expected_sessions)
-    today_validation = validate_candles(today, interval_seconds=300, require_contiguous=False)
+    today_validation = current_session_validation or {
+        "status": "FAIL", "valid": False, "candles_checked": len(today),
+        "error_count": 1, "errors": [{"reason": "SHARED_CURRENT_SESSION_VALIDATION_MISSING"}],
+    }
     indicator_validation = verify_indicators(m5, m15) if len(m15) >= 30 and today and today_validation["valid"] else None
     day_range = (max(float(x["high"]) for x in today) - min(float(x["low"]) for x in today)) if today else None
     day_high = max(float(x["high"]) for x in today) if today else None
@@ -136,10 +140,12 @@ def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sess
             "indicator_validation": indicator_validation, "day_range": day_range,
             "day_high": day_high, "day_low": day_low}
 
-def _safe_validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions):
+def _safe_validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions,
+                                            current_session_validation):
     """Convert an unexpected per-symbol validation exception into an isolated result."""
     try:
-        return _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions)
+        return _validate_ranked_candidate_inputs(
+            symbol, m5, m15, local_date, expected_sessions, current_session_validation)
     except Exception as exc:
         return {"error": type(exc).__name__ + ": " + str(exc)[:180]}
 
@@ -872,7 +878,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "spread_pct":str(spread) if spread is not None else None,"price":str(price)})
                 inputs[symbol]={"daily":daily,"quote":quote,"research_quote":research_quote,"m5":m5,"m15":m15,
                   "tod_rvol":None,"adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
-                  "relative_strength":rs,"liquidity":liq,"gap_pct":gap}
+                  "relative_strength":rs,"liquidity":liq,"gap_pct":gap,
+                "current_session_validation":prepared.get("current_session_validation")}
             except Exception as exc:
                 _record_candidate_evaluation_error(
                     symbol, exc, validation_counts, validation_failures, symbol_skip_reasons)
@@ -898,13 +905,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         observed_at=intraday_observed_at.get(symbol, datetime.now(timezone.utc))
         try:
             prepared_bundle=candidate_preparations.get(symbol, ({}, None))[0]
-            # Reuse the exact synchronized candle bundle produced during
-            # candidate preparation; do not rebuild/resynchronize this symbol.
-            bundle=prepared_bundle.get("feed_sync") or {}
-            if not bundle.get("synchronized"):
-                validation_counts["feed_sync_failed"]+=1
-                symbol_skip_reasons[symbol]="CANONICAL_FEED_SYNC_FAILED:"+str(bundle.get("reason") or "UNKNOWN")
-                continue
+            # Canonical feed synchronization and volume provenance were
+            # evaluated once by Data Feed preparation. Consume those results;
+            # do not repeat the feed-sync check in Scanner.
             if prepared_bundle.get("current_session_cumulative_volume_valid") is not True:
                 validation_counts["volume_unverified"]+=1
                 stamps=list(prepared_bundle.get("volume_unverified_timestamps") or [])
@@ -958,13 +961,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         f"Watchlist volume checks complete: {len(volume_verified_symbols)}/{len(candidates)} volume verified; {len(volume_verified_candidates)} also passed RVOL.")
     ranked=rank_candidates(volume_verified_candidates,limit=len(requested)) if volume_verified_candidates else []
     results=[]
-    ranked_validation_items=[(row["symbol"], inputs[row["symbol"]]["m5"], inputs[row["symbol"]]["m15"])
-        for row in ranked]
+    ranked_validation_items=[(
+        row["symbol"], inputs[row["symbol"]]["m5"], inputs[row["symbol"]]["m15"],
+        inputs[row["symbol"]].get("current_session_validation"),
+    ) for row in ranked]
     with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(ranked_validation_items)) or 1,
                             thread_name_prefix="tp-independent-validation") as pool:
         ranked_validation_results=list(pool.map(
             lambda item: (item[0], _safe_validate_ranked_candidate_inputs(
-                item[0], item[1], item[2], local.date(), expected_sessions)),
+                item[0], item[1], item[2], local.date(), expected_sessions, item[3])),
             ranked_validation_items))
     ranked_validation_by_symbol=dict(ranked_validation_results)
     decision_items=[]
