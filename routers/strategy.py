@@ -15,7 +15,7 @@ from services.fyers_data_socket import strategy_candle_bundle, snapshot as socke
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth
 from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import (relative_strength_score, market_regime,
-    liquidity_score_from_average_turnover)
+    liquidity_score_from_average_turnover, adr_score_from_average_range_pct)
 from services.scanner import rank_candidates
 from services.exchange_calendar import load_nse_holidays, previous_nse_session
 from services.scanner import load_instrument_tick_sizes
@@ -105,7 +105,8 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
         # validator checks the resulting decision without replaying the engine.
         result = evaluate_setup(symbol, m5, m15, **setup_args)
         decision_validation = validate_setup_decision(result, m5,
-            minimum_score=minimum_score, tick_size=tick_size, candles_15m=m15)
+            minimum_score=minimum_score, tick_size=tick_size, candles_15m=m15,
+            reference_indicators=(prepared.get("indicator_validation") or {}).get("reference_values"))
         return {"setup_args": setup_args, "result": result,
                 "decision_validation": decision_validation}
     except Exception as exc:
@@ -344,7 +345,7 @@ def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None,current_s
         "sector":SECTOR_MAP.get(symbol,"UNCLASSIFIED"),
         "sector_classified":symbol in SECTOR_MAP,
         "average_turnover":average_turnover,
-        "adr_score":max(Decimal(0),min(Decimal(100),(Decimal(str(adr_pct))-Decimal("1"))*Decimal(40))),
+        "adr_score":adr_score_from_average_range_pct(adr_pct),
     },None
 
 
