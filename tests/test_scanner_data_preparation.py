@@ -115,3 +115,28 @@ def test_stale_fifteen_minute_feed_is_a_specific_per_symbol_rejection(monkeypatc
     assert result["status"] == "FIFTEEN_MINUTE_STALE"
     assert result["reason"] == "COMPLETED_15M_FEED_STALE"
     assert result["maximum_age_seconds"] == 1200.0
+
+
+def test_feed_generation_change_invalidates_prepared_snapshot_cache(monkeypatch):
+    prep._PREPARED.clear()
+    prep._CURRENT_FEED_GENERATION = None
+    now = datetime.now(timezone.utc)
+    m5 = [_bar(now.timestamp() - 400)]
+    monkeypatch.setattr(prep, "validate_candles", lambda rows: {"valid": True, "errors": []})
+    calls = []
+    def build(*args, **kwargs):
+        calls.append(1)
+        return {
+            "synchronized": True, "feed_generation": str(len(calls)),
+            "candles_15m": [_bar(now.timestamp() - 1200)],
+            "current_session_cumulative_volume_valid": True,
+            "current_5m_volume_diagnostics": [],
+        }
+    monkeypatch.setattr(prep, "strategy_candle_bundle", build)
+
+    first = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now, feed_generation=1)
+    second = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now, feed_generation=2)
+
+    assert first["feed_generation"] == "1"
+    assert second["feed_generation"] == "2"
+    assert len(calls) == 2
