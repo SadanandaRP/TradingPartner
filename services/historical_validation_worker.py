@@ -251,11 +251,12 @@ def _run():
             candles_by_symbol, replay["signals"], **historical_simulation_kwargs(),
             fixed_cost="0",
         )
+        _check_research_window()
         regime = regime_breakdown(backtest.get("trades", []))
+        _check_research_window()
         strategy_diagnostics = run_strategy_diagnostics(
             candles_by_symbol, baseline_signals, baseline_result=backtest
         )
-        _check_research_window()
         _check_research_window()
         _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=93,
                 detail="Running score-threshold sensitivity and paper-ledger comparison")
@@ -287,6 +288,7 @@ def _run():
                 "ORDER BY seq"
             ).fetchall()
         for journal_row in journal_rows:
+            _check_research_window()
             try:
                 payload = json.loads(journal_row["payload"])
             except (TypeError, ValueError):
@@ -295,6 +297,7 @@ def _run():
                                    "created_at": journal_row["created_at"], **payload})
         reconciliation = []
         for trade in trades_for_reconciliation:
+            _check_research_window()
             symbol = str(trade.get("symbol") or "").upper()
             side = str(trade.get("side") or "").upper()
             signal_ts = int(trade.get("signal_timestamp") or 0)
