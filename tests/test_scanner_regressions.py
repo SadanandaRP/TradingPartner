@@ -509,6 +509,9 @@ def test_shared_preparation_cache_includes_expected_session_window(monkeypatch):
         "NSE:RELIANCE-EQ", rows, observed_at,
         expected_sessions=first_window, feed_generation="generation-1",
     )
+    # Force a fresh preparation result while retaining the independent
+    # baseline cache; identical snapshot inputs must not recalculate RVOL.
+    monkeypatch.setattr(preparation, "_PREPARED", {})
     cached = preparation.prepare_intraday_feed(
         "NSE:RELIANCE-EQ", rows, observed_at + timedelta(seconds=1),
         expected_sessions=first_window, feed_generation="generation-1",
