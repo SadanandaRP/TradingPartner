@@ -76,11 +76,19 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
             "status": "READY", "validation": validation,
             "research_quote": research_quote, "m15": m15,
             "feed_generation": bundle.get("feed_generation"),
+            "feed_sync": bundle,
             **({
                 "current_5m_volume_verified": bundle.get("current_5m_volume_verified") is True,
                 "volume_unverified_timestamps": list(
                     bundle.get("current_5m_volume_unverified_timestamps") or []
                 ),
+                "current_session_cumulative_volume_valid": bundle.get("current_session_cumulative_volume_valid") is True,
+                "current_session_cumulative_volume_reason": bundle.get("current_session_cumulative_volume_reason"),
+                "current_session_cumulative_volume": bundle.get("current_session_cumulative_volume"),
+                "current_session_cumulative_volume_timestamp": bundle.get("current_session_cumulative_volume_timestamp"),
+                "current_session_cumulative_volume_observation_timestamp": bundle.get("current_session_cumulative_volume_observation_timestamp"),
+                "current_session_cumulative_volume_quote_age_seconds": bundle.get("current_session_cumulative_volume_quote_age_seconds"),
+                "current_5m_volume_diagnostics": list(bundle.get("current_5m_volume_diagnostics") or []),
             } if include_volume_diagnostics else {}),
         }
     except Exception as exc:
@@ -746,7 +754,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         try:
             prepared = _prepare_intraday_candidate(
                 item[0], item[1], item[2], now, item[3],
-                include_volume_diagnostics=False)
+                include_volume_diagnostics=True)
         except Exception as exc:
             prepared = {"status": "ERROR",
                         "reason": type(exc).__name__ + ": " + str(exc)[:140]}
@@ -851,9 +859,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 if liq is None or adr is None:
                     symbol_skip_reasons[symbol]="LIQUIDITY_OR_ADR_SCORE_UNAVAILABLE"
                     continue
-                # Build a price-only preliminary pool. Volume attribution and
-                # RVOL are deliberately deferred until preliminary ranking has
-                # selected the watchlist; unselected symbols never incur this work.
+                # Keep every otherwise eligible configured candidate. Volume
+                # provenance is already captured in its single canonical bundle;
+                # RVOL is evaluated below before the one final ranking pass.
                 sector=precheck["sector"]
                 candidates.append({"symbol":symbol,"sector":sector,"liquidity_score":str(liq),
                   "adr_score":str(adr),"tod_rvol":"0",
@@ -866,48 +874,49 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     symbol, exc, validation_counts, validation_failures, symbol_skip_reasons)
     performance["candidate_evaluation_seconds"]=round(time.monotonic()-candidate_evaluation_started,3)
     ranking_validation_started=time.monotonic()
-    # Preliminary price-only ranking defines the watchlist. Only these selected
-    # symbols proceed to volume attribution and same-time RVOL verification.
-    preliminary_watchlist=rank_candidates(candidates,limit=len(requested))
+    # Every candidate is already bounded by the requested configured universe.
+    # A preliminary ranking with limit=len(requested) cannot shortlist this pool,
+    # so perform volume/RVOL verification directly and rank only once afterward.
     volume_check_started=time.monotonic()
     volume_checked_symbols=set()
     volume_verified_symbols=set()
     volume_verified_candidates=[]
-    progress("WATCHLIST_VOLUME", 
-        f"Verifying current-session volume only for {len(preliminary_watchlist)} preliminary watchlist candidates; other symbols have no volume gate.")
-    for watch_index, watch_row in enumerate(preliminary_watchlist, start=1):
+    progress("WATCHLIST_VOLUME",
+        f"Verifying current-session volume for {len(candidates)} eligible candidates before final ranking.")
+    for watch_index, watch_row in enumerate(candidates, start=1):
         symbol=watch_row["symbol"]
         volume_checked_symbols.add(symbol)
         validation_counts["watchlist_volume_checked"]+=1
         volume_symbol_started=time.monotonic()
         progress("WATCHLIST_VOLUME",
-            f"Volume verification {watch_index}/{len(preliminary_watchlist)} · {symbol}.")
+            f"Volume verification {watch_index}/{len(candidates)} · {symbol}.")
         ctx=inputs[symbol]
         observed_at=intraday_observed_at.get(symbol, datetime.now(timezone.utc))
         try:
-            bundle=strategy_candle_bundle(
-                WATCHLIST[symbol], ctx["m5"], now=observed_at,
-                include_volume_diagnostics=True)
+            prepared_bundle=candidate_preparations.get(symbol, ({}, None))[0]
+            # Reuse the exact synchronized candle bundle produced during
+            # candidate preparation; do not rebuild/resynchronize this symbol.
+            bundle=prepared_bundle.get("feed_sync") or {}
             if not bundle.get("synchronized"):
                 validation_counts["feed_sync_failed"]+=1
                 symbol_skip_reasons[symbol]="CANONICAL_FEED_SYNC_FAILED:"+str(bundle.get("reason") or "UNKNOWN")
                 continue
-            if bundle.get("current_session_cumulative_volume_valid") is not True:
+            if prepared_bundle.get("current_session_cumulative_volume_valid") is not True:
                 validation_counts["volume_unverified"]+=1
-                stamps=list(bundle.get("current_5m_volume_unverified_timestamps") or [])
-                volume_diagnostics=list(bundle.get("current_5m_volume_diagnostics") or [])
+                stamps=list(prepared_bundle.get("volume_unverified_timestamps") or [])
+                volume_diagnostics=list(prepared_bundle.get("current_5m_volume_diagnostics") or [])
                 volume_reason=str(
-                    bundle.get("current_session_cumulative_volume_reason")
+                    prepared_bundle.get("current_session_cumulative_volume_reason")
                     or "SESSION_VOLUME_UNAVAILABLE"
                 )
                 symbol_skip_reasons[symbol]=volume_reason
                 validation_failures.append({"symbol":symbol,"stage":"WATCHLIST_VOLUME_VERIFICATION",
                     "details":[{"reason":volume_reason,
-                                "five_minute_volume_verified":bundle.get("current_5m_volume_verified") is True,
+                                "five_minute_volume_verified":prepared_bundle.get("current_5m_volume_verified") is True,
                                 "five_minute_volume_unverified_timestamps":stamps,
-                                "session_cumulative_volume":bundle.get("current_session_cumulative_volume"),
-                                "session_cumulative_volume_timestamp":bundle.get("current_session_cumulative_volume_observation_timestamp"),
-                                "session_cumulative_volume_quote_age_seconds":bundle.get("current_session_cumulative_volume_quote_age_seconds"),
+                                "session_cumulative_volume":prepared_bundle.get("current_session_cumulative_volume"),
+                                "session_cumulative_volume_timestamp":prepared_bundle.get("current_session_cumulative_volume_observation_timestamp"),
+                                "session_cumulative_volume_quote_age_seconds":prepared_bundle.get("current_session_cumulative_volume_quote_age_seconds"),
                                 "five_minute_volume_diagnostics":volume_diagnostics}]})
                 continue
             volume_verified_symbols.add(symbol)
@@ -940,12 +949,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         finally:
             symbol_scan_timings.setdefault(symbol, {})["watchlist_volume_verification"] = round(max(0.0,time.monotonic()-volume_symbol_started),4)
     performance["watchlist_volume_verification_seconds"]=round(time.monotonic()-volume_check_started,3)
-    performance["preliminary_watchlist_size"]=len(preliminary_watchlist)
+    performance["preliminary_watchlist_size"]=len(candidates)
     performance["watchlist_volume_checks"]=len(volume_checked_symbols)
     performance["watchlist_volume_verified"]=len(volume_verified_symbols)
     performance["watchlist_rvol_passed"]=len(volume_verified_candidates)
     progress("CANDIDATE_RANKING",
-        f"Watchlist volume checks complete: {len(volume_verified_symbols)}/{len(preliminary_watchlist)} volume verified; {len(volume_verified_candidates)} also passed RVOL.")
+        f"Watchlist volume checks complete: {len(volume_verified_symbols)}/{len(candidates)} volume verified; {len(volume_verified_candidates)} also passed RVOL.")
     ranked=rank_candidates(volume_verified_candidates,limit=len(requested)) if volume_verified_candidates else []
     results=[]
     ranked_validation_items=[(row["symbol"], inputs[row["symbol"]]["m5"], inputs[row["symbol"]]["m15"])
@@ -1417,7 +1426,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "intraday_eligible":len(daily_items),
         "intraday_prefiltered":performance.get("daily_prefiltered_symbols",0),
         "candidate_pool":len(candidates),
-        "preliminary_watchlist":len(preliminary_watchlist),
+        "preliminary_watchlist":len(candidates),
         "preliminary_watchlist_symbols":[row["symbol"] for row in preliminary_watchlist],
         "watchlist_volume_checks":len(volume_checked_symbols),
         "watchlist_volume_not_checked":volume_not_checked,
