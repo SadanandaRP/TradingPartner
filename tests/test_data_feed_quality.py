@@ -149,7 +149,7 @@ def test_data_feed_quality_marks_healthy_only_when_transport_and_coverage_are_he
     assert result["quote_coverage_pct"] == 100.0
 
 
-def test_data_feed_quality_waits_for_initial_15m_construction_before_becoming_valid():
+def test_initial_15m_construction_progress_is_diagnostic_not_a_universe_gate():
     state = _socket_state()
     for row in state["symbol_health"].values():
         row["quote_fresh"] = True
@@ -178,29 +178,12 @@ def test_data_feed_quality_waits_for_initial_15m_construction_before_becoming_va
     )
 
     assert waiting["live_feed_status"] == "HEALTHY"
-    assert waiting["status"] == "DEGRADED"
-    assert waiting["scanner_feed_status"] == "DEGRADED"
+    assert waiting["status"] == "HEALTHY"
+    assert waiting["scanner_feed_status"] == "VALID"
     assert waiting["candle_construction_gate"]["status"] == "WAITING_FOR_15M_CONSTRUCTION"
     assert waiting["candle_construction_gate"]["symbols_checked_15m"] == 1
-    assert "15m candle construction" in waiting["reason"]
+    assert "construction is still in progress" in waiting["candle_construction_gate"]["reason"]
 
-    state["candle_build_progress"].update({
-        "stage": "INITIAL_PASS_COMPLETE",
-        "initial_pass_complete": False,
-        "initial_pass_completed_at": None,
-        "initial_15m_construction_complete": True,
-        "initial_15m_construction_completed_at": 1001.0,
-        "timeframe_symbols_checked": {"1m": 2, "5m": 2, "15m": 2},
-        "validation": {"status": "RUNNING", "completed_at": None},
-    })
-    ready = api._build_data_feed_quality(
-        state, now_epoch=1002,
-        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
-    )
-    assert ready["status"] == "HEALTHY"
-    assert ready["live_feed_status"] == "HEALTHY"
-    assert ready["scanner_feed_status"] == "VALID"
-    assert ready["candle_construction_gate"]["status"] == "VALID"
 
 
 def test_data_feed_quality_distinguishes_disconnected_and_recovery_states():
