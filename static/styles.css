@@ -1353,3 +1353,19 @@ td{color:#b8c4ce}
 #page-risk .detail-row{min-height:34px}
 #page-risk .detail-row b{max-width:62%;text-align:right;overflow-wrap:anywhere}
 @media(max-width:760px){.audit-filter-label{width:100%;align-items:flex-start;flex-direction:column}.audit-filter-label input{width:100%;min-width:0}}
+
+/* Navigation icon identity system */
+.side-nav{display:flex;flex-direction:column;gap:4px;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#52677a transparent}
+.nav-item{gap:11px;min-height:42px}
+.nav-icon{width:29px;height:29px;flex:0 0 29px;border:1px solid rgba(155,181,204,.16);border-radius:8px;background:linear-gradient(145deg,rgba(154,185,214,.12),rgba(70,99,124,.08));color:#a9bfd2;transition:background .18s,border-color .18s,color .18s,transform .18s}
+.nav-icon svg{width:16px;height:16px}
+.nav-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav-item:hover .nav-icon{background:rgba(154,185,214,.18);border-color:rgba(169,198,223,.35);transform:scale(1.04)}
+.nav-item.active .nav-icon{background:linear-gradient(145deg,rgba(154,185,214,.24),rgba(102,139,169,.13));border-color:rgba(169,198,223,.42);color:#d2e4f3;box-shadow:0 2px 8px rgba(8,16,24,.16)}
+@media(max-width:900px){
+ .side-nav{align-items:center;overflow:visible}
+ .nav-caption{display:none}
+ .nav-item{width:48px;min-width:48px;justify-content:center;padding:0}
+ .nav-label{display:none}
+ .nav-icon{width:30px;height:30px;flex-basis:30px}
+}
