@@ -150,14 +150,23 @@ def run_research(period, progress=None, cancelled=None):
         if evaluation_start is not None
         and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() >= evaluation_start
     ]
+    score_threshold_counts = {
+        str(threshold): sum(
+            1 for row in evaluation_replay_signals
+            if Decimal(str(row.get("score", 0))) >= Decimal(str(threshold))
+        )
+        for threshold in (70, 75, 80)
+    }
     replay_at_70 = {**replay, "signals": evaluation_replay_signals,
                     "diagnostics": {**replay.get("diagnostics", {}),
-                                    "signals": len(evaluation_replay_signals)}}
+                                    "signals": len(evaluation_replay_signals),
+                                    "score_threshold_counts": score_threshold_counts}}
     signals = [row for row in evaluation_replay_signals
                if Decimal(str(row.get("score", 0))) >= Decimal("75")]
     replay = {**replay_at_70, "signals": signals,
               "diagnostics": {**replay_at_70.get("diagnostics", {}), "signals": len(signals),
-                              "baseline_score": 75}}
+                              "baseline_score": 75,
+              "score_threshold_counts": score_threshold_counts}}
 
     check_cancel()
     update("TRADE_SIMULATION", 95, "Applying configured paper sizing, costs and historical exit model")
