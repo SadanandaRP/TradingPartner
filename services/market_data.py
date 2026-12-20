@@ -102,7 +102,6 @@ SECTOR_MAP = {symbol: sector for symbol, sector in SECTOR_MAP.items() if symbol 
 
 MAX_QUOTE_AGE_SECONDS = 15
 MAX_FUTURE_CLOCK_SKEW_SECONDS = 0.0
-MAX_ENTRY_SPREAD_PCT = 0.08
 
 # Conservative process-wide FYERS Data API budget shared by history, quotes and depth.
 # The configured local minute cap intentionally remains below the provider's 50/minute Standard limit.
@@ -321,11 +320,12 @@ def quote_is_fresh(timestamp, *, max_age_seconds=MAX_QUOTE_AGE_SECONDS, now=None
 
 def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
                    max_age_seconds=MAX_QUOTE_AGE_SECONDS,
-                   max_spread_pct=MAX_ENTRY_SPREAD_PCT, now=None) -> dict:
+                   now=None) -> dict:
     """Return separate quote usability and new-entry eligibility decisions.
 
-    A wide spread blocks new entries but does not invalidate an otherwise fresh
-    two-sided quote needed to monitor or exit an existing paper position.
+    The observed spread is a cost input, not a hard entry-rejection threshold.
+    Structural validity, freshness, volume and a usable two-sided market remain
+    mandatory for new entries.
     """
     reasons = []
     try:
@@ -367,7 +367,6 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
     elif last_trade_age > max_age_seconds: entry_reasons.append("STALE_LAST_TRADE")
     if volume_value <= 0: entry_reasons.append("ZERO_OR_MISSING_VOLUME")
     if spread_pct is None: entry_reasons.append("SPREAD_UNAVAILABLE")
-    elif spread_pct > max_spread_pct: entry_reasons.append("SPREAD_ABOVE_ENTRY_LIMIT")
     return {
         "quote_valid": quote_valid,
         "entry_eligible": quote_valid and not entry_reasons,
