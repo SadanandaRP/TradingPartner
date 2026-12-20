@@ -1427,7 +1427,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "intraday_prefiltered":performance.get("daily_prefiltered_symbols",0),
         "candidate_pool":len(candidates),
         "preliminary_watchlist":len(candidates),
-        "preliminary_watchlist_symbols":[row["symbol"] for row in preliminary_watchlist],
+        "preliminary_watchlist_symbols":[row["symbol"] for row in candidates],
         "watchlist_volume_checks":len(volume_checked_symbols),
         "watchlist_volume_not_checked":volume_not_checked,
         "watchlist_volume_verified":len(volume_verified_symbols),
