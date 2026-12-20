@@ -112,3 +112,18 @@ def test_trailing_stop_continues_beyond_ten_r_without_fixed_target_exit():
     assert trade["exit_reason"] == "STOP"
     assert Decimal(trade["peak_r"]) > Decimal("10")
     assert Decimal(trade["exit"]) > Decimal("106")
+
+
+def test_no_closed_trades_reports_undefined_performance_metrics():
+    t0 = _epoch(9, 40)
+    result = simulate_trades(
+        {"ABC": [_candle(t0, 100, 100.2, 99.8, 100)]},
+        [],
+        starting_equity="100000",
+    )
+    assert result["closed_trades"] == 0
+    assert result["win_rate_pct"] is None
+    assert result["profit_factor"] is None
+    assert result["expectancy_net_per_trade"] is None
+    assert result["expectancy_r"] is None
+    assert result["max_drawdown_pct"] is None
