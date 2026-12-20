@@ -17,7 +17,7 @@ from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import relative_strength_score,market_regime
 from services.scanner import rank_candidates
 from services.exchange_calendar import load_nse_holidays, previous_nse_session
-from services.scanner import validate_trailing_20_sessions,load_instrument_tick_sizes
+from services.scanner import load_instrument_tick_sizes
 from services.regime_guard import confirm_regime
 from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date, normalize_epoch_seconds
 from core.database import connect
@@ -111,22 +111,22 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
     except Exception as exc:
         return {"error": type(exc).__name__ + ": " + str(exc)[:160]}
 
-def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions,
-                                      current_session_validation):
-    """Validate history/indicators while consuming current-session feed validation."""
+def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date,
+                                      current_session_validation, historical_volume_baseline):
+    """Validate indicators while consuming feed-owned candle and session-baseline results."""
     today = [x for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date() == local_date]
-    completed_days = sorted({epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat()
-                             for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date() < local_date})
-    counts = {}
-    timestamps_by_day = {}
-    for candle in m5:
-        stamp = normalize_epoch_seconds(candle["timestamp"])
-        day = epoch_datetime(stamp).astimezone(IST).date().isoformat()
-        counts[day] = counts.get(day, 0) + 1
-        timestamps_by_day.setdefault(day, []).append(stamp)
-    integrity = validate_trailing_20_sessions(
-        sessions=completed_days, bars_by_symbol={symbol: counts},
-        timestamps_by_symbol={symbol: timestamps_by_day}, expected_sessions=expected_sessions)
+    baseline = historical_volume_baseline or {}
+    # Data Feed already validates all 20 expected reference sessions as part
+    # of the same-time RVOL calculation. Reuse that result rather than running
+    # a second 20-session candle/timestamp audit in Scanner.
+    integrity = {
+        "valid": baseline.get("status") == "VALID",
+        "status": baseline.get("status") or "NOT_CHECKED",
+        "valid_sessions": baseline.get("valid_sessions", 0),
+        "expected_sessions": baseline.get("required_sessions", 20),
+        "rejected_sessions": list(baseline.get("rejected_sessions") or []),
+        "source": "DATA_FEED_SHARED_VOLUME_BASELINE",
+    }
     today_validation = current_session_validation or {
         "status": "FAIL", "valid": False, "candles_checked": len(today),
         "error_count": 1, "errors": [{"reason": "SHARED_CURRENT_SESSION_VALIDATION_MISSING"}],
@@ -139,12 +139,12 @@ def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sess
             "indicator_validation": indicator_validation, "day_range": day_range,
             "day_high": day_high, "day_low": day_low}
 
-def _safe_validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions,
-                                            current_session_validation):
+def _safe_validate_ranked_candidate_inputs(symbol, m5, m15, local_date,
+                                            current_session_validation, historical_volume_baseline):
     """Convert an unexpected per-symbol validation exception into an isolated result."""
     try:
         return _validate_ranked_candidate_inputs(
-            symbol, m5, m15, local_date, expected_sessions, current_session_validation)
+            symbol, m5, m15, local_date, current_session_validation, historical_volume_baseline)
     except Exception as exc:
         return {"error": type(exc).__name__ + ": " + str(exc)[:180]}
 
@@ -878,7 +878,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 inputs[symbol]={"daily":daily,"quote":quote,"research_quote":research_quote,"m5":m5,"m15":m15,
                   "tod_rvol":None,"adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
                   "relative_strength":rs,"liquidity":liq,"gap_pct":gap,
-                "current_session_validation":prepared.get("current_session_validation")}
+                "current_session_validation":prepared.get("current_session_validation"),
+                "historical_volume_baseline":prepared.get("historical_volume_baseline") or {}}
             except Exception as exc:
                 _record_candidate_evaluation_error(
                     symbol, exc, validation_counts, validation_failures, symbol_skip_reasons)
@@ -961,12 +962,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     ranked_validation_items=[(
         row["symbol"], inputs[row["symbol"]]["m5"], inputs[row["symbol"]]["m15"],
         inputs[row["symbol"]].get("current_session_validation"),
+        inputs[row["symbol"]].get("historical_volume_baseline"),
     ) for row in ranked]
     with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(ranked_validation_items)) or 1,
                             thread_name_prefix="tp-independent-validation") as pool:
         ranked_validation_results=list(pool.map(
             lambda item: (item[0], _safe_validate_ranked_candidate_inputs(
-                item[0], item[1], item[2], local.date(), expected_sessions, item[3])),
+                item[0], item[1], item[2], local.date(), item[3], item[4])),
             ranked_validation_items))
     ranked_validation_by_symbol=dict(ranked_validation_results)
     decision_items=[]
@@ -1011,11 +1013,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         "reason":"INSUFFICIENT_REQUIRED_INTRADAY_HISTORY_OR_CURRENT_SESSION_CANDLES",
                         "integrity_diagnostic":integrity});continue
                 if not integrity["valid"]:
-                    # Retain the 20-session audit as diagnostics; it is not a setup eligibility gate.
-                    validation_failures.append({"symbol":symbol,"stage":"TRAILING_20_SESSION_DIAGNOSTIC",
-                        "details":{"missing_expected_sessions":integrity.get("missing_expected_sessions",[]),
-                            "rejected_sessions":integrity.get("rejected_symbols",{}).get(symbol,[]),
-                            "timestamp_errors":integrity.get("timestamp_errors",{}).get(symbol,{})}})
+                    # This is the same feed-owned 20-session baseline result
+                    # used by RVOL; preserve its rejection detail for the ledger.
+                    validation_failures.append({"symbol":symbol,"stage":"DATA_FEED_VOLUME_BASELINE",
+                        "details":integrity})
                 if not today_validation["valid"]:
                     validation_counts["intraday_failed"]+=1
                     validation_failures.append({"symbol":symbol,"stage":"CURRENT_SESSION_CANDLES","details":today_validation["errors"]})
