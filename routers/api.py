@@ -9,7 +9,7 @@ from core.journal import verify_chain,append_event,append_event_in_transaction
 from core.time_utils import parse_utc_datetime
 from recovery.kill_switch import activate
 from services.scanner import load_instrument_tick_sizes
-from services.market_data import fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth,quality_report,validate_quote,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP,WATCHLIST
+from services.market_data import fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth,quality_report,validate_quote,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP,WATCHLIST,_AVAILABLE_WATCHLIST
 import threading
 from services.fyers_connection import get_fyers_client
 from services.paper_broker import open_position,close_position,positions
@@ -609,7 +609,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   },
   "equity_universe_size": len(WATCHLIST),
    "equity_universe_name": "NIFTY 50",
-   "stock_universe": {"configured_equities": len(WATCHLIST), "available_equities": len(__import__("services.market_data", fromlist=["_AVAILABLE_WATCHLIST"])._AVAILABLE_WATCHLIST),
+   "stock_universe": {"configured_equities": len(WATCHLIST), "available_equities": len(_AVAILABLE_WATCHLIST),
     "equity_symbols": list(WATCHLIST.keys()), "index_symbols": ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"],
     "expected_total_subscriptions": len(WATCHLIST) + 2, "configuration_source": "PROJECT_DOTENV_OR_PROCESS_ENV",
     "live_orders_enabled": False, "entry_authorized": False},
