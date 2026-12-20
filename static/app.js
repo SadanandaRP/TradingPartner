@@ -944,7 +944,7 @@ function renderScanProgress(p,scanStatus="UNKNOWN",scanReason=""){
   ["CANDIDATE_RANKING","Candidate ranking and setup checks"],
   ["INTRADAY_HISTORY","Intraday history checks"],
   ["CANDIDATE_EVALUATION","Candidate evaluation"],
-  ["WATCHLIST_VOLUME","Selected-watchlist volume verification"],
+  ["WATCHLIST_VOLUME","Candidate-pool volume verification"],
   ["INDEPENDENT_VALIDATION","Independent signal validation"]
  ];
  const index=stages.findIndex(item=>item[0]===k);
