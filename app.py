@@ -143,14 +143,6 @@ async def _stop_background_services():
     return still_running
 
 
-def _run_shutdown_task(callback, name, logger):
-    try:
-        return callback() or {}
-    except Exception:
-        logger.exception("Background service shutdown failed: %s", name)
-        return {"shutdown_error": "CALLBACK_FAILED"}
-
-
 app = FastAPI(
     title="TradingPartner v21.9",
     version="21.9.0",
