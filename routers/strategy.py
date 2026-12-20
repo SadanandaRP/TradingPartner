@@ -309,6 +309,16 @@ def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None):
     },None
 
 
+def _scanner_stage_diagnostic(*, reached, passed=None, reason=None, **details):
+    """Serialize a stage result without treating an unvisited stage as a failure."""
+    status = "NOT_REACHED" if not reached else ("PASSED" if passed else "FAILED")
+    result = {"status": status, **details}
+    result["reason"] = None if status == "PASSED" else (
+        reason if reason else ("NOT_REACHED" if status == "NOT_REACHED" else "STAGE_FAILED_WITHOUT_REASON")
+    )
+    return result
+
+
 def _scan_validation_status(symbol_failures, eligible_outcomes_complete):
     """Per-symbol failures are skips/rejections, not failures of other symbols.
 
@@ -741,7 +751,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 quote=quote_map.get(symbol)
                 m5,history_error=history_result
                 if history_error is not None:
-                    raise MarketDataUnavailable("Intraday preloaded history unavailable: "+str(history_error)[:200]) from history_error
+                    history_reason = (
+                        "INTRADAY_HISTORY_UNAVAILABLE:"
+                        + type(history_error).__name__ + ": " + str(history_error)[:160]
+                    )
+                    symbol_skip_reasons[symbol] = history_reason
+                    validation_failures.append({"symbol":symbol,"stage":"INTRADAY_HISTORY",
+                        "details":[{"reason":type(history_error).__name__,
+                                    "message":str(history_error)[:180]}]})
+                    continue
                 validation_counts["intraday_checked"]+=1
                 prepared, preparation_seconds = candidate_preparations.get(
                     symbol, ({"status":"ERROR","reason":"CANDIDATE_PREPARATION_MISSING"}, None))
@@ -777,7 +795,15 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         validation_failures.append({"symbol":symbol,"stage":"RESEARCH_QUOTE","details":[{"reason":quote_issue}]})
                     continue
                 if prepared["status"]!="READY":
-                    raise MarketDataUnavailable(prepared.get("reason","CANDIDATE_PREPARATION_FAILED"))
+                    preparation_reason = (
+                        "CANDIDATE_PREPARATION_FAILED:"
+                        + str(prepared.get("reason") or prepared["status"])
+                    )
+                    symbol_skip_reasons[symbol] = preparation_reason
+                    validation_failures.append({"symbol":symbol,"stage":"CANDIDATE_PREPARATION",
+                        "details":[{"reason":prepared.get("reason") or prepared["status"],
+                                    "status":prepared["status"]}]})
+                    continue
                 research_quote=prepared["research_quote"]
                 m15=prepared["m15"]
                 precheck=daily_precheck[symbol]
@@ -1241,19 +1267,19 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "intraday_history":{
                 "status":"PASSED" if observation else ("FAILED" if diagnostic_symbol in daily_item_symbols else "NOT_REACHED"),
                 **observation,
-                "price_range_status":"PASSED" if observation.get("price_range_passed") is True else ("FAILED" if "price_range_passed" in observation else "NOT_REACHED"),
-                "spread_status":"PASSED" if observation.get("spread_passed") is True else ("FAILED" if "spread_passed" in observation else "NOT_REACHED"),
-                "opening_gap_status":"PASSED" if observation.get("opening_gap_passed") is True else ("FAILED" if "opening_gap_passed" in observation else "NOT_REACHED"),
+                "price_status":"VALID" if observation.get("price_valid") is True else ("INVALID" if "price_valid" in observation else "NOT_REACHED"),
+                "spread_status":"OBSERVED" if observation.get("spread_basis")=="OBSERVED" else ("UNAVAILABLE" if observation else "NOT_REACHED"),
+                "opening_gap_status":"DIAGNOSTIC_ONLY" if "opening_gap_pct" in observation else "NOT_REACHED",
                 "reason":None if ctx else reason},
             "preliminary_watchlist":{
                 "status":"SELECTED" if selected else ("NOT_SELECTED" if diagnostic_symbol in candidate_symbols else "NOT_REACHED"),
                 "composite_score":preliminary_by_symbol.get(diagnostic_symbol,{}).get("composite_score"),
                 "sector":preliminary_by_symbol.get(diagnostic_symbol,{}).get("sector"),
-                "reason":None if selected else (reason or ("NOT_SELECTED_BY_SECTOR_CAP_OR_PRELIMINARY_RANKING" if diagnostic_symbol in candidate_symbols else None))},
+                "reason":None if selected else (reason or ("NOT_SELECTED_BY_PRELIMINARY_RANKING" if diagnostic_symbol in candidate_symbols else None))},
             "volume_verification":{
                 "status":"VERIFIED" if volume_verified else ("FAILED" if checked else "NOT_REACHED"),
                 "checked":checked,
-                "unverified_timestamps":next((item.get("details", [{}])[0].get("unverified_timestamps")
+                "unverified_timestamps":next((item.get("details", [{}])[0].get("five_minute_volume_unverified_timestamps")
                     for item in failures_by_symbol.get(diagnostic_symbol,[])
                     if item.get("stage")=="WATCHLIST_VOLUME_VERIFICATION" and item.get("details")),None),
                 "five_minute_volume_diagnostics":next((item.get("details", [{}])[0].get("five_minute_volume_diagnostics")
@@ -1269,6 +1295,28 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "status":"RANKED" if is_ranked else ("NOT_RANKED" if rvol_passed else "NOT_REACHED"),
                 "rank":next((i for i,row in enumerate(ranked,1) if row["symbol"]==diagnostic_symbol),None),
                 "composite_score":ranked_by_symbol.get(diagnostic_symbol,{}).get("composite_score")},
+            "independent_validation":_scanner_stage_diagnostic(
+                reached=is_ranked,
+                passed=diagnostic_symbol in decisions_by_symbol,
+                reason=next((str(item.get("details")) for item in failures_by_symbol.get(diagnostic_symbol,[])
+                             if item.get("stage") in {"INDEPENDENT_VALIDATION","CURRENT_SESSION_CANDLES","INDICATORS"}), reason),
+            ),
+            "strategy_evaluation":_scanner_stage_diagnostic(
+                reached=diagnostic_symbol in decisions_by_symbol,
+                passed=bool((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result")),
+                reason=(decisions_by_symbol.get(diagnostic_symbol) or {}).get("error"),
+                result_status=((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("status"),
+            ),
+            "strategy_setup":_scanner_stage_diagnostic(
+                reached=diagnostic_symbol in decisions_by_symbol,
+                passed=(outcome or {}).get("status") == "SIGNAL",
+                reason=((outcome or {}).get("reason")
+                        or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("reason"))),
+                failed_stage=(((outcome or {}).get("setup_diagnostics") or {}).get("failed_stage")
+                              or ((((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics") or {}).get("failed_stage"))),
+                setup_diagnostics=((outcome or {}).get("setup_diagnostics")
+                                   or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics"))),
+            ),
             "final_outcome":{
                 "status":(outcome or {}).get("status","DIAGNOSTIC_ONLY"),
                 "reason":(outcome or {}).get("reason") or reason,
