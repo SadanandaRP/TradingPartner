@@ -55,6 +55,8 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
         raise ValueError("EXECUTABLE_STOP_DISTANCE_INVALID")
     raw_target = entry + actual_one_r * target_r if side == "LONG" else entry - actual_one_r * target_r
     target = round_target_to_tick(raw_target, tick, side)
+    if abs(target - entry) / actual_one_r < Decimal("2"):
+        raise ValueError("EXECUTABLE_TARGET_ROUNDING_COMPRESSES_BELOW_2R")
     constraints = signal.get("runway_constraints")
     if not isinstance(constraints, dict):
         raise ValueError("EXECUTABLE_RUNWAY_CONSTRAINTS_MISSING")
