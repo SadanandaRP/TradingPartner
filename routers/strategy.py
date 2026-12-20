@@ -625,7 +625,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             # The exchange last-trade timestamp can legitimately be older
             # when a symbol has not traded recently; keep that separate from
             # receive freshness and from executable quote/depth validation.
-            # Candidate and paper-entry gates still require quote_valid + L2.
+            # Automatic paper entry validates a fresh two-sided L1 quote; explicit non-automatic authorization has the separate L2 depth gate.
             breadth_ok = bool(quote and quote.get("breadth_valid") and quote.get("breadth_fresh"))
             if previous_close>0 and live_price>0 and breadth_ok:
                 breadth_observations+=1
