@@ -16,7 +16,7 @@ from services.fyers_data_socket import strategy_candle_bundle
 
 _MAX_5M_AGE_SECONDS = 360.0
 _CACHE_LOCK = threading.RLock()
-_PREPARED: dict[tuple[str, str, str], dict[str, Any]] = {}
+_PREPARED: dict[tuple[Any, ...], dict[str, Any]] = {}
 
 
 def _completed(candles, minutes: int, now):
