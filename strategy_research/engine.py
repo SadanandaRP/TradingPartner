@@ -1,7 +1,7 @@
 """Historical research orchestration; all market inputs are completed FYERS candles."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, time
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -161,8 +161,10 @@ def run_research(period, progress=None, cancelled=None):
 
     check_cancel()
     update("TRADE_SIMULATION", 95, "Applying configured paper sizing, costs and historical exit model")
+    research_entry_windows = ((time(9, 45), time(14, 45)),)
     backtest = simulate_trades(
-        intraday, signals, **historical_simulation_kwargs(), fixed_cost="0"
+        intraday, signals, **historical_simulation_kwargs(), fixed_cost="0",
+        entry_windows=research_entry_windows,
     )
     trades = backtest.get("trades", [])
     rejected = backtest.get("rejected_signals", [])
@@ -179,20 +181,44 @@ def run_research(period, progress=None, cancelled=None):
         slippage_per_share=str(historical_simulation_kwargs().get("slippage_per_share", "0"))
     )
     coverage = {}
+    required_daily_candles = sessions_target + 21
+    incomplete_symbols = []
     for symbol in symbols:
         rows = intraday.get(symbol, [])
-        evaluation_rows = [row for row in rows if evaluation_start is not None and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() >= evaluation_start]
+        evaluation_rows = [
+            row for row in rows
+            if evaluation_start is not None
+            and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() >= evaluation_start
+        ]
+        symbol_sessions = {
+            datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date()
+            for row in evaluation_rows
+        }
+        daily_count = len(daily.get(symbol, []))
+        symbol_complete = (
+            len(symbol_sessions) >= sessions_target
+            and daily_count >= required_daily_candles
+        )
+        if not symbol_complete:
+            incomplete_symbols.append(symbol)
         coverage[symbol] = {
-            "daily_candles": len(daily.get(symbol, [])),
+            "daily_candles": daily_count,
+            "required_daily_candles": required_daily_candles,
             "five_minute_candles": len(rows),
             "evaluation_5m_candles": len(evaluation_rows),
+            "evaluation_sessions": len(symbol_sessions),
+            "required_evaluation_sessions": sessions_target,
             "first_5m": _iso(rows[0]["timestamp"]) if rows else None,
             "first_evaluation_5m": _iso(evaluation_rows[0]["timestamp"]) if evaluation_rows else None,
             "last_5m": _iso(rows[-1]["timestamp"]) if rows else None,
-            "status": "AVAILABLE" if rows and daily.get(symbol) else "INCOMPLETE",
+            "status": "AVAILABLE" if symbol_complete else "PARTIAL",
             "daily_failure": failures["daily"].get(symbol),
             "intraday_failure": failures["intraday_5m"].get(symbol),
         }
+    coverage_complete = (
+        len(evaluation_sessions) >= sessions_target and not incomplete_symbols
+    )
+    report_status = "COMPLETE" if coverage_complete else "PARTIAL"
     # Do not present recommendations from tiny samples as statistically supported.
     evidence_status = "INSUFFICIENT_EVIDENCE" if len(trades) < 30 else "REQUIRES_OUT_OF_SAMPLE_REVIEW"
     evidence_finding = (
@@ -214,7 +240,11 @@ def run_research(period, progress=None, cancelled=None):
         )
     ]
     result = {
-        "status": "COMPLETE",
+        "status": report_status,
+        "coverage_status": report_status,
+        "coverage_complete": coverage_complete,
+        "coverage_shortfall_sessions": max(0, sessions_target - len(evaluation_sessions)),
+        "incomplete_symbols": incomplete_symbols,
         "period": period,
         "requested_trading_sessions": sessions_target,
         "history_request_days": history_request_days,
@@ -229,7 +259,7 @@ def run_research(period, progress=None, cancelled=None):
         "data": {"coverage_by_symbol": coverage, "history_failures": failures,
                  "history_integrity": integrity, "session_filter": session_filter,
                  "nifty_daily_candles": len(index_daily),
-                 "coverage_note": "Provider-returned history may be shorter than requested. No candles are synthesized."},
+                 "coverage_note": "A report is COMPLETE only when every configured symbol has the requested evaluation sessions plus 21 daily warm-up candles. Otherwise status is PARTIAL. Provider-returned history is never padded or synthesized."},
         "replay": _json_safe(replay.get("diagnostics", {})),
         "signals": _json_safe(signals),
         "trades": _json_safe(trades),
@@ -251,7 +281,10 @@ def run_research(period, progress=None, cancelled=None):
         "regimes": _json_safe(regime_breakdown(trades)),
         "two_r_before_initial_stop": _json_safe(two_r_summary),
         
-        "sensitivity": _json_safe(parameter_sensitivity(intraday, daily, master["tick_sizes"], index_daily, replay_at_70=replay_at_70)),
+        "sensitivity": _json_safe(parameter_sensitivity(
+            intraday, daily, master["tick_sizes"], index_daily,
+            replay_at_70=replay_at_70, entry_windows=research_entry_windows,
+        )),
         "execution_diagnostics": _json_safe({
             "open_at_end": backtest.get("open_at_end"),
             "unresolved_overnight": backtest.get("unresolved_overnight"),
@@ -267,7 +300,7 @@ def run_research(period, progress=None, cancelled=None):
         "recommendations": recommendations,
         "methodology": {
             "signal_engine": "Shared evaluate_setup point-in-time replay; this is not a full replay of the latest live scanner preparation/ranking pipeline.",
-            "entry": "Existing historical simulator next-completed-5m-bar execution assumptions; its configured entry windows are 09:45–11:30 and 13:30–14:45 (the lunch interval is excluded).",
+            "entry": "Research-only next-completed-5m-bar execution; continuous 09:45–14:45 entry window. This does not change live scanner or paper execution windows.",
             "exit": "Historical simulator uses target_stop_r() trailing-stop calculations; exact paper-guardian lifecycle equivalence is NOT established.",
             "costs": "Configured historical per-share slippage and statutory charge model; historical bid/ask and market depth are unavailable.",
             "2r": "2R-before-initial-stop is a separate diagnostic, not a fixed take-profit. Slippage-only costs apply; statutory charges are not included.",
