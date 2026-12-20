@@ -6,39 +6,44 @@ from routers import strategy
 from services import strategy_engine
 
 
-def test_candidate_15m_snapshot_uses_per_symbol_observation_time(monkeypatch):
-    scan_started = datetime(2026, 12, 9, 7, 0, tzinfo=timezone.utc)
+def test_candidate_preparation_consumes_shared_data_feed_snapshot(monkeypatch):
     observed_at = datetime(2026, 12, 9, 7, 2, tzinfo=timezone.utc)
     calls = {}
 
-    monkeypatch.setattr(strategy, "validate_candles", lambda rows: {"valid": True, "errors": []})
-    monkeypatch.setattr(strategy, "_bar_feed_fresh", lambda *args: True)
     monkeypatch.setattr(strategy, "_research_quote_context", lambda *args: (
-        {"price": 100, "open": 99, "spread_pct": 0.04, "execution_quote_ready": True}, None
+        {"price": 100, "open": 99, "spread_pct": 0.04,
+         "execution_quote_ready": True}, None
     ))
 
-    def bundle(symbol, candles, *, now, include_volume_diagnostics=True):
-        calls["bundle_now"] = now
-        return {"synchronized": True, "candles_15m": [{"timestamp": 1}]}
+    def prepare(symbol, candles, checked_at):
+        calls["symbol"] = symbol
+        calls["observed_at"] = checked_at
+        return {
+            "status": "READY",
+            "five_minute_validation": {"valid": True, "errors": []},
+            "fifteen_minute_candles": [{"timestamp": 1}],
+            "feed_generation": "generation-1",
+            "feed_sync": {"synchronized": True, "feed_generation": "generation-1"},
+            "current_5m_volume_verified": True,
+            "current_session_cumulative_volume_valid": True,
+            "current_session_cumulative_volume": 1000,
+            "current_session_cumulative_volume_timestamp": 123,
+            "current_session_cumulative_volume_observation_timestamp": 124,
+            "current_5m_volume_diagnostics": [],
+        }
 
-    def completed(candles, minutes, now):
-        calls["completed_now"] = now
-        return candles
-
-    monkeypatch.setattr(strategy, "strategy_candle_bundle", bundle)
-    monkeypatch.setattr(strategy, "_completed", completed)
-    monkeypatch.setattr(strategy, "time_of_day_relative_volume_diagnostic", lambda *a, **k: {
-        "value": 1.2, "diagnostics": {"status": "VALID"}
-    })
+    from services import scanner_data_preparation
+    monkeypatch.setattr(scanner_data_preparation, "prepare_intraday_feed", prepare)
 
     result = strategy._prepare_intraday_candidate(
-        "RELIANCE", [{"timestamp": 1}], {}, scan_started, observed_at
+        "RELIANCE", [{"timestamp": 1}], {}, observed_at, observed_at
     )
 
     assert result["status"] == "READY"
-    assert calls["bundle_now"] == observed_at
-    assert calls["completed_now"] == observed_at
-    assert calls["bundle_now"] != scan_started
+    assert calls["symbol"] == strategy.WATCHLIST["RELIANCE"]
+    assert calls["observed_at"] == observed_at
+    assert result["feed_generation"] == "generation-1"
+    assert result["m15"] == [{"timestamp": 1}]
 
 
 def test_candidate_evaluation_exception_is_counted_as_validation_failure():
