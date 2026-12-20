@@ -94,3 +94,24 @@ def test_preparation_summary_is_per_symbol_and_never_a_global_gate():
     assert result["symbols_with_stage_failures"]["NSE:HDFCBANK-EQ"] == "COMPLETED_5M_FEED_STALE"
     assert result["global_gate"] is False
     assert result["entry_authorized"] is False
+
+
+def test_stale_fifteen_minute_feed_is_a_specific_per_symbol_rejection(monkeypatch):
+    prep._PREPARED.clear()
+    now = datetime.now(timezone.utc)
+    m5 = [_bar(now.timestamp() - 400)]
+    stale_m15 = [_bar(now.timestamp() - 2500)]
+    monkeypatch.setattr(prep, "validate_candles", lambda rows: {"valid": True, "errors": []})
+    monkeypatch.setattr(prep, "strategy_candle_bundle", lambda *args, **kwargs: {
+        "synchronized": True, "feed_generation": "gen-stale-15m",
+        "candles_15m": stale_m15,
+        "current_session_cumulative_volume_valid": True,
+        "current_session_cumulative_volume": 1000,
+        "current_session_cumulative_volume_timestamp": now.timestamp(),
+    })
+
+    result = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now)
+
+    assert result["status"] == "FIFTEEN_MINUTE_STALE"
+    assert result["reason"] == "COMPLETED_15M_FEED_STALE"
+    assert result["maximum_age_seconds"] == 1200.0
