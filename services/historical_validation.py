@@ -116,7 +116,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     signals = []
     diagnostics = {"symbols_requested": len(candles_by_symbol), "symbols_valid": 0,
                    "bars_evaluated": 0, "signals": 0, "symbols_skipped": {},
-                   "regime_proxy": _classify_daily_regime(index_daily)}
+                   "candidate_funnel": {"bars_seen": 0, "setup_evaluations": 0,
+                       "setup_status_counts": {}, "rejections_by_stage": {}},
+                   "regime_proxy_method": "POINT_IN_TIME_PRIOR_COMPLETED_DAILY_BARS"}
     from services.market_data import WATCHLIST
     max_symbols = len(WATCHLIST)
     if len(candles_by_symbol) > max_symbols:
@@ -163,6 +165,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             diagnostics["symbols_valid"] += diag["symbols_valid"]
             diagnostics["bars_evaluated"] += diag["bars_evaluated"]
             diagnostics["symbols_skipped"].update(diag["symbols_skipped"])
+            for key, value in diag.get("candidate_funnel", {}).items():
+                if isinstance(value, dict):
+                    target = diagnostics["candidate_funnel"].setdefault(key, {})
+                    for name, count in value.items():
+                        target[name] = target.get(name, 0) + count
+                else:
+                    diagnostics["candidate_funnel"][key] = diagnostics["candidate_funnel"].get(key, 0) + value
         signals.sort(key=lambda x: (x["timestamp"], x["symbol"]))
         diagnostics["signals"] = len(signals)
         if progress_callback:
@@ -177,7 +186,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "Historical live breadth, India VIX intraday regime, production regime hysteresis and historical portfolio risk observations are not reconstructed.",
                     "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL filters are evaluated point-in-time, but sector-cap ranking is not replayed as a synchronized cross-sectional rank at every historical bar.",
                     "The replay uses the 75-point baseline threshold; production's weak-regime adaptive 82-point threshold is not historically reconstructed.",
-                    "The daily regime label is a simple 20-session NIFTY proxy, not the production intraday regime filter.",
+                    "The per-signal regime label is calculated only from NIFTY daily candles completed before that signal session; it is a simple 20-session proxy, not the production intraday regime filter.",
                 ],
                 "entry_authorized": False, "live_orders_enabled": False}
     for symbol_index, (symbol, raw5) in enumerate(candles_by_symbol.items(), start=1):
@@ -213,9 +222,17 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         active_session = None
         session_high = None
         session_low = None
+        funnel = diagnostics["candidate_funnel"]
+        stage_rejections = funnel["rejections_by_stage"]
+        setup_status_counts = funnel["setup_status_counts"]
+
+        def reject_stage(reason):
+            stage_rejections[reason] = stage_rejections.get(reason, 0) + 1
+
         for i, candle in enumerate(rows):
             trigger = candle
             prefix.append(candle)
+            funnel["bars_seen"] += 1
             session_date = epoch_ist_date(candle["timestamp"])
             if session_date != active_session:
                 active_session = session_date
@@ -233,6 +250,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 if completed_15m:
                     prefix15.extend(completed_15m)
             if i < 40 or len(session_rows) < 5:
+                reject_stage("INSUFFICIENT_5M_WARMUP_OR_SESSION_BARS")
                 continue
             context = session_context[session_date]
             if context is None:
@@ -240,6 +258,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 daily_context = _daily_context(prior_daily, session_date)
                 if daily_context is None:
                     session_context[session_date] = False
+                    reject_stage("DAILY_CONTEXT_UNAVAILABLE")
                     continue
                 adr_abs, obstacles = daily_context
                 index_asof = _daily_before(index_daily, session_date)
@@ -247,6 +266,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 rs5 = relative_strength_score(prior_daily, index_asof, 5)
                 if rs20 is None or rs5 is None:
                     session_context[session_date] = False
+                    reject_stage("RELATIVE_STRENGTH_CONTEXT_UNAVAILABLE")
                     continue
                 adr_pct = sum(((dec(x["high"]) - dec(x["low"])) / dec(x["close"]) * 100
                                for x in prior_daily[-14:]), Decimal(0)) / Decimal(14)
@@ -263,21 +283,29 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 }
                 session_context[session_date] = context
             if context is False:
+                reject_stage("SESSION_CONTEXT_INVALID")
                 continue
             if len(prefix15) < 30:
+                reject_stage("15M_WARMUP_INSUFFICIENT")
                 continue
             current_close = dec(candle["close"])
             day_range = session_high - session_low
             if not Decimal("150") <= current_close <= Decimal("3500"):
+                reject_stage("PRICE_OUT_OF_RANGE")
                 continue
             if context["average_turnover"] < Decimal("50000000"):
+                reject_stage("AVERAGE_TURNOVER_BELOW_FLOOR")
                 continue
             if context["adr_pct"] < Decimal("1.5"):
+                reject_stage("ADR_BELOW_FLOOR")
                 continue
             if context["gap_pct"] > max(Decimal("3.5"), Decimal("2") * context["adr_pct"]):
+                reject_stage("OPENING_GAP_EXCEEDED")
                 continue
-            tod_rvol = time_of_day_relative_volume(prefix, lookback=20)
+            tod_rvol = time_of_day_relative_volume(
+                prefix, lookback=20, allow_partial_current_session=True)
             if tod_rvol is None:
+                reject_stage("TIME_OF_DAY_RVOL_UNAVAILABLE")
                 continue
             spread = Decimal(".08")
             turnover_component = min(Decimal(100), context["average_turnover"] / Decimal("50000000") * 100)
@@ -289,6 +317,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 relative_strength=context["relative_strength"], liquidity=liquidity,
                 spread_pct=str(spread), minimum_score=minimum_score,
                 session_candles=session_rows, time_of_day_rvol=tod_rvol)
+            funnel["setup_evaluations"] += 1
+            setup_status = str(result.get("status") or "UNKNOWN")
+            setup_status_counts[setup_status] = setup_status_counts.get(setup_status, 0) + 1
             diagnostics["bars_evaluated"] += 1
             symbol_bars_evaluated += 1
             if progress_callback and (symbol_bars_evaluated == 1 or symbol_bars_evaluated % 25 == 0):
@@ -298,6 +329,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "bars_evaluated": diagnostics["bars_evaluated"],
                     "detail": f"Replaying {symbol} ({symbol_index}/{total_symbols}) · {symbol_bars_evaluated} evaluated bars"})
             if result.get("status") != "SIGNAL":
+                reason = str(result.get("reason") or result.get("rejection_reason") or setup_status)
+                reject_stage("SETUP:" + reason)
                 continue
             signal_ts = normalize_epoch_seconds(trigger["timestamp"])
             signals.append({
@@ -305,7 +338,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "timestamp": signal_ts, "entry": result["entry_reference"],
                 "stop": result["stop_loss"], "target": result["target_price"],
                 "score": result.get("score"), "runway_r": result.get("runway_r"),
-                "regime_proxy": diagnostics["regime_proxy"],
+                "regime_proxy": _classify_daily_regime(_daily_before(index_daily, session_date)),
                 "signal_reason": "POINT_IN_TIME_STRATEGY_ENGINE_REPLAY",
             })
     signals.sort(key=lambda x: (x["timestamp"], x["symbol"]))
