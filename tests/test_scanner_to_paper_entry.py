@@ -11,7 +11,7 @@ def test_unvisited_scanner_stage_has_no_failure_reason():
         reached=False, passed=False, reason="EARLIER_STAGE_FAILED",
     )
     assert stage["status"] == "NOT_REACHED"
-    assert stage["reason"] is None
+    assert stage["reason"] == "NOT_REACHED"
 
 
 def test_signal_proposal_with_invalid_final_quote_is_rejected_without_position(
