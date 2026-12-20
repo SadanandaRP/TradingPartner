@@ -34,6 +34,32 @@ def isolated_db(tmp_path, monkeypatch):
         "consecutive_losses": 0, "weekly_loss_pct": 0,
     })
 
+def test_paper_broker_rechecks_entry_cutoff_inside_commit(isolated_db, monkeypatch):
+    import time
+    from services.paper_broker import open_position
+    import services.clock_health as clock_health
+    import services.market_session as market_session
+    monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
+    states = iter([
+        {"calendar_verified": True, "is_trading_day": True, "market_open": True,
+         "entry_window_allowed_by_clock": True, "session_date": "2026-12-07"},
+        {"calendar_verified": True, "is_trading_day": True, "market_open": True,
+         "entry_window_allowed_by_clock": False, "session_date": "2026-12-07"},
+    ])
+    monkeypatch.setattr(market_session, "market_session_status",
+        lambda **kwargs: next(states))
+    now = int(time.time())
+    quote = {
+        "source": "FYERS_DATA_SOCKET", "fyers_symbol": "NSE:RELIANCE-EQ",
+        "bid": "100", "ask": "100.05", "ltp": "100.02", "volume": 1000,
+        "timestamp": now, "response_received_at": now,
+    }
+    with pytest.raises(ValueError, match="FINAL_NSE_ENTRY_WINDOW_CLOSED_OR_UNVERIFIED"):
+        open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05",
+            "98", "104", strategy_managed=True, quote_snapshot=quote,
+            require_market_session=True, session_key="paper_entry:2026-12-07:RELIANCE")
+
+
 def test_paper_broker_enforces_hierarchical_kill_switch(isolated_db):
     from core.database import connect
     with connect() as db:
