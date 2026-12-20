@@ -271,6 +271,42 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size):
         if tick <= 0 or any((price / tick) != (price / tick).to_integral_value()
                             for price in (entry, stop, target)):
             raise ValueError("PRICE_NOT_ALIGNED_TO_INSTRUMENT_TICK")
+        modules = result.get("module_scores") or {}
+        weights = {"adx_momentum": D(25), "dual_relative_strength": D(25),
+                   "time_of_day_rvol": D(20), "golden_retracement": D(15),
+                   "candle_conviction_spread": D(15)}
+        if set(modules) != set(weights):
+            raise ValueError("INCOMPLETE_SCORE_COMPONENTS")
+        recomputed = sum((_number(modules[key], key) * weight / D(100)
+                          for key, weight in weights.items()), D(0))
+        score = _number(result["score"], "SCORE")
+        if abs(recomputed - score) > D("0.00000001"):
+            raise ValueError("COMPOSITE_SCORE_MISMATCH")
+        if score < _number(minimum_score, "MINIMUM_SCORE"):
+            raise ValueError("SCORE_BELOW_REQUIRED_MINIMUM")
+        checks["composite_score"] = "PASS"
+
+        atr_value = _reference_atr(candles_5m, 14)
+        vwap_value = _reference_vwap(candles_5m)
+        o = _number(current["open"], "OPEN")
+        high = _number(current["high"], "HIGH")
+        low = _number(current["low"], "LOW")
+        close = _number(current["close"], "CLOSE")
+        previous_high = _number(previous["high"], "PREVIOUS_HIGH")
+        previous_low = _number(previous["low"], "PREVIOUS_LOW")
+        if atr_value is None or atr_value <= 0 or vwap_value is None or high <= low:
+            raise ValueError("TRIGGER_INDICATORS_UNAVAILABLE")
+        body = abs(close - o) / (high - low)
+        location = (close - low) / (high - low)
+        if abs(close - vwap_value) > D("2.20") * atr_value:
+            raise ValueError("TRIGGER_TOO_FAR_FROM_VWAP")
+        if side == "LONG":
+            trigger_valid = close > previous_high and close > o and body >= D(".50") and location >= D(".70")
+        else:
+            trigger_valid = close < previous_low and close < o and body >= D(".50") and location <= D(".30")
+        if not trigger_valid:
+            raise ValueError("TRIGGER_CANDLE_CONDITIONS_NOT_MET")
+        checks["trigger_candle"] = "PASS"
         runway_inputs = result.get("runway_constraints")
         if not isinstance(runway_inputs, dict):
             raise ValueError("RUNWAY_CONSTRAINT_INPUTS_MISSING")
@@ -321,42 +357,6 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size):
         checks["independent_2r_runway"] = "PASS"
         checks["target_within_runway_boundary"] = "PASS"
 
-        modules = result.get("module_scores") or {}
-        weights = {"adx_momentum": D(25), "dual_relative_strength": D(25),
-                   "time_of_day_rvol": D(20), "golden_retracement": D(15),
-                   "candle_conviction_spread": D(15)}
-        if set(modules) != set(weights):
-            raise ValueError("INCOMPLETE_SCORE_COMPONENTS")
-        recomputed = sum((_number(modules[key], key) * weight / D(100)
-                          for key, weight in weights.items()), D(0))
-        score = _number(result["score"], "SCORE")
-        if abs(recomputed - score) > D("0.00000001"):
-            raise ValueError("COMPOSITE_SCORE_MISMATCH")
-        if score < _number(minimum_score, "MINIMUM_SCORE"):
-            raise ValueError("SCORE_BELOW_REQUIRED_MINIMUM")
-        checks["composite_score"] = "PASS"
-
-        atr_value = _reference_atr(candles_5m, 14)
-        vwap_value = _reference_vwap(candles_5m)
-        o = _number(current["open"], "OPEN")
-        high = _number(current["high"], "HIGH")
-        low = _number(current["low"], "LOW")
-        close = _number(current["close"], "CLOSE")
-        previous_high = _number(previous["high"], "PREVIOUS_HIGH")
-        previous_low = _number(previous["low"], "PREVIOUS_LOW")
-        if atr_value is None or atr_value <= 0 or vwap_value is None or high <= low:
-            raise ValueError("TRIGGER_INDICATORS_UNAVAILABLE")
-        body = abs(close - o) / (high - low)
-        location = (close - low) / (high - low)
-        if abs(close - vwap_value) > D("2.20") * atr_value:
-            raise ValueError("TRIGGER_TOO_FAR_FROM_VWAP")
-        if side == "LONG":
-            trigger_valid = close > previous_high and close > o and body >= D(".50") and location >= D(".70")
-        else:
-            trigger_valid = close < previous_low and close < o and body >= D(".50") and location <= D(".30")
-        if not trigger_valid:
-            raise ValueError("TRIGGER_CANDLE_CONDITIONS_NOT_MET")
-        checks["trigger_candle"] = "PASS"
         return {"status": "PASS", "valid": True, "checks": checks,
                 "method": "INDEPENDENT_TRIGGER_SCORE_AND_RISK_ARITHMETIC"}
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
