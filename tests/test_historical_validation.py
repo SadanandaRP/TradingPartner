@@ -77,7 +77,7 @@ def test_historical_two_r_outcomes_use_next_bar_entry_and_classify_path_events()
     assert result["STOP_FIRST"] == 0
     assert result["AMBIGUOUS_SAME_BAR"] == 0
     assert result["NO_TOUCH"] == 0
-    bucket = result["entry_time_bucket"]["09:45-10:15"]
+    bucket = result["entry_time_bucket_breakdown"]["09:45-10:15"]
     assert bucket["sample_size"] == 1
     assert bucket["TWO_R_FIRST"] == 1
     assert bucket["two_r_first_rate"] == 1.0
