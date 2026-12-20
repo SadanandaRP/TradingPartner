@@ -918,6 +918,7 @@ def data_feed_quality():
    prepared = prepare_intraday_feed(
     symbol, rows, datetime.now(timezone.utc),
     expected_sessions=expected_sessions,
+    feed_generation=state.get("feed_generation"),
    )
    return symbol, prepared, round(time.monotonic()-started, 4)
   except Exception as exc:
