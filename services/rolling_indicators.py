@@ -89,8 +89,10 @@ def _symbol_sync_diagnostics(symbol, processed):
     builder_generation = published.get("feed_generation")
     if builder_generation is not None and processed_generation is not None and int(builder_generation) != int(processed_generation):
         sync_status = "FEED_GENERATION_MISMATCH"
-    elif builder_five is None and builder_fifteen is None:
-        sync_status = "WAITING_FOR_BUILDER"
+    elif builder_five is None:
+        sync_status = "WAITING_FOR_BUILDER_5M"
+    elif builder_fifteen is None:
+        sync_status = "WAITING_FOR_BUILDER_15M"
     elif processed_five is None or processed_fifteen is None:
         sync_status = "NOT_PROCESSED"
     elif processed_five == builder_five and processed_fifteen == builder_fifteen:
