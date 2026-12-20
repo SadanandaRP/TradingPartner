@@ -115,10 +115,10 @@ def request(job):
             items.append({"job": job, "queued_at": now, "status": "QUEUED_FOR_SAFE_WINDOW"})
             _write_queue(items)
         else:
-            existing["status"] = "QUEUED_UNTIL_MARKET_CLOSE"
+            existing["status"] = "QUEUED_FOR_SAFE_WINDOW"
             _write_queue(items)
     _publish_queued_state(job)
-    return {"status": "QUEUED_UNTIL_MARKET_CLOSE", "job": job,
+    return {"status": "QUEUED_FOR_SAFE_WINDOW", "job": job,
             "message": "Research request saved. It will run in the next safe research window.",
             "entry_authorized": False, "live_orders_enabled": False}
 
@@ -207,7 +207,7 @@ def _run_scheduler():
                             else:
                                 for queued in remaining:
                                     if queued.get("job") == job:
-                                        queued["status"] = "QUEUED_UNTIL_MARKET_CLOSE"
+                                        queued["status"] = "QUEUED_FOR_SAFE_WINDOW"
                                         queued.pop("started_at", None)
                             _write_queue(remaining)
                         _RUNNING = False
