@@ -136,7 +136,7 @@ def test_automatic_paper_mode_needs_no_per_trade_owner_or_release_approval(isola
     import core.journal as journal
     monkeypatch.setattr(clock_health,"get_clock_health",lambda:{"status":"VALID"})
     monkeypatch.setattr(market_session,"market_session_status",lambda *args,**kwargs:{
-        "status":"OPEN","calendar_verified":True,"is_trading_day":True,
+        "status":"OPEN","calendar_verified":True,"is_trading_day":True,"market_open":True,
         "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
     monkeypatch.setattr(journal,"verify_chain",lambda:{"valid":True})
     result=authorize_paper_entry(
@@ -167,7 +167,7 @@ def test_automatic_paper_mode_rechecks_final_entry_window_and_journal(isolated_d
     def session(moment, clock_report=None):
         local = moment.astimezone(ZoneInfo("Asia/Kolkata"))
         allowed = (local.hour, local.minute) < (14, 45)
-        return {"status": "OPEN", "calendar_verified": True, "is_trading_day": True,
+        return {"status": "OPEN", "calendar_verified": True, "is_trading_day": True, "market_open": True,
                 "entry_window_allowed_by_clock": allowed, "session_date": local.date().isoformat()}
     monkeypatch.setattr(market_session, "market_session_status", session)
     inside = datetime(2026, 12, 7, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
@@ -189,7 +189,7 @@ def test_automatic_paper_mode_blocks_broken_journal(isolated_db,monkeypatch):
         lambda *args, **kwargs: {"valid": True, "reason": None, "source": "TEST_FIXTURE"})
     monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
     monkeypatch.setattr(market_session, "market_session_status", lambda *args, **kwargs: {
-        "status": "OPEN", "calendar_verified": True, "is_trading_day": True,
+        "status": "OPEN", "calendar_verified": True, "is_trading_day": True, "market_open": True,
         "entry_window_allowed_by_clock": True, "session_date": "2026-12-07"})
     monkeypatch.setattr(journal, "verify_chain", lambda: {"valid": False, "reason": "HASH_MISMATCH"})
     result = authorize_paper_entry(quote=valid_quote(), instrument_valid=True,
