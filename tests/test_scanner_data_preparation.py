@@ -84,6 +84,7 @@ def test_preparation_summary_is_per_symbol_and_never_a_global_gate():
         "NSE:RELIANCE-EQ": {
             "status": "READY", "current_session_cumulative_volume_valid": True,
             "fifteen_minute_fresh": True,
+            "historical_volume_baseline_status": "VALID",
         },
         "NSE:HDFCBANK-EQ": {"status": "STALE", "reason": "COMPLETED_5M_FEED_STALE"},
     }
