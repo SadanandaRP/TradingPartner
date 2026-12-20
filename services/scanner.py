@@ -141,8 +141,6 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
                             raise ValueError("TOO_MANY_EXTENDED_SESSION_BARS")
                         else:
                             raise ValueError("BAR_OUTSIDE_REGULAR_SESSION_NOT_RECOGNIZED_AS_EXTENDED")
-                    if len(excluded_extended) > 2:
-                        raise ValueError("TOO_MANY_EXTENDED_SESSION_BARS")
                     raw_count = int(per_session.get(day, 0))
                     if len(stamps) != raw_count:
                         raise ValueError("RAW_BAR_COUNT_MISMATCH")
