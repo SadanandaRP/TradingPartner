@@ -1728,11 +1728,11 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             _record_paper_entry(symbol,{"status":"REJECTED","attempted":False,
                 "failed_stage":paper_stage,"reason":reason,"checks":paper_context})
             continue
-        # One portfolio snapshot per candidate. The broker rechecks all
-        # capacity/risk constraints atomically at commit, so a second read
-        # after the attempt is diagnostic duplication rather than authority.
-        current_positions=positions()
+        # Reuse one portfolio snapshot throughout this candidate's policy
+        # checks. The broker remains the atomic final authority at commit.
+        current_positions=[]
         try:
+            current_positions=positions()
             paper_stage="FRESH_QUOTE_CHECK"
             q=next((x for x in fetch_live_quotes_with_depth([symbol], include_depth=False, allow_rest_fallback=False) if x["symbol"]==symbol),None)
             paper_context["quote"]={
@@ -1830,7 +1830,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             break
     return {"status":"PAPER_RUN_COMPLETE","scan":result,"opened":opened,"rejected":rejected,
         "not_attempted":not_attempted,
-        "open_positions":sum(1 for p in current_positions if p["status"]=="OPEN"),
+        "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
         "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
         "note":"Automatic paper execution after objective gates. No per-trade owner approval; cash-funded sizing; no leverage or broker order routing."}
 
