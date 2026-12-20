@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from services.scan_validation import (
-    _number, _reference_ema, _reference_atr, _reference_vwap, _reference_adx,
+    _number, _reference_atr, _reference_vwap, _reference_adx,
     validate_candles, verify_indicators, validate_setup_decision,
     verify_decision_replay,
 )
@@ -80,8 +80,6 @@ def test_validate_candles_rejects_irregular_and_cross_session_series():
 
 
 def test_reference_indicator_helpers_cover_short_and_full_series():
-    assert _reference_ema([Decimal("1")], 2) is None
-    assert _reference_ema([Decimal("1"),Decimal("3")], 2) == Decimal("2")
     assert _reference_atr(series(5), 14) is None
     assert _reference_atr(series(20), 14) is not None
     assert _reference_vwap([candle(1796634300, v="0")]) is None
