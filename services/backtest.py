@@ -185,6 +185,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 improvement=candidate-old if p["side"]=="LONG" else old-candidate
                 minimum_step=max(one_r*Decimal(".25"),Decimal(".15"))
                 tightened = improvement>=minimum_step
+                if tightened:
                     p["stop"]=str(candidate)
                     # OHLC bars do not reveal whether the favorable or adverse
                     # extreme happened first. Use the conservative ordering:
