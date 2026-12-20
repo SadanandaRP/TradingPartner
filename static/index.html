@@ -152,7 +152,7 @@
    <h2>Candle infrastructure</h2>
    <p>Observed FYERS market stream <span>·</span> deterministic sequential construction <span>·</span> no synthetic bars</p>
   </div>
-  <div class="candles-update-block"><small>LAST SNAPSHOT</small><b id="datafeed-asof">WAITING FOR UPDATE</b><span class="snapshot-freshness" id="snapshot-datafeed-freshness">WAITING FOR FEED SNAPSHOT</span><span id="datafeed-started-at">FEED STARTED · WAITING FOR FYERS CONNECTION</span><span>Auto-refresh · read only</span></div>
+  <div class="candles-update-block"><small>UI RECEIVED</small><b id="datafeed-asof">WAITING FOR UPDATE</b><span class="snapshot-freshness" id="snapshot-datafeed-freshness">WAITING FOR FEED SNAPSHOT</span><span id="datafeed-started-at">FEED STARTED · WAITING FOR FYERS CONNECTION</span><span>Auto-refresh · read only</span></div>
  </div>
 
  <div class="candles-kpi-grid">
@@ -225,10 +225,10 @@
 
  <article class="candles-coverage-panel candles-indicator-panel">
   <div class="candles-section-heading candles-coverage-heading">
-   <div><div class="candles-section-index">03 / LIVE INDICATORS</div><h3>Rolling indicator monitor</h3><p>Latest completed-candle values from the rolling engine. EMA 20, ATR 14, VWAP and Relative Volume 20 use 5-minute candles; ADX 14 uses 15-minute candles.</p></div>
+   <div><div class="candles-section-index">03 / LIVE INDICATORS</div><h3>Rolling indicator monitor</h3><p>Mandatory rolling readiness: ATR 14 and VWAP from completed 5-minute candles, plus ADX 14 from completed 15-minute candles. EMA 20 and Relative Volume 20 are informational only and do not gate readiness.</p></div>
    <div class="candles-indicator-meta"><span class="candles-readonly-tag">SOCKET-DERIVED · READ ONLY</span><b id="rolling-indicator-summary">WAITING FOR SNAPSHOTS</b></div>
   </div>
-  <div class="table-scroll candles-indicator-scroll"><table class="wide-table candles-indicator-table"><thead><tr><th>SYMBOL</th><th>STATE</th><th>SCANNER HISTORY ↑</th><th>ROLLING SEED</th><th>HISTORY</th><th>ADX 14 <small>15M</small></th><th>EMA 20 <small>5M</small></th><th>ATR 14 <small>5M</small></th><th>VWAP <small>5M</small></th><th>RELATIVE VOLUME 20 <small>5M</small></th><th>LATEST 5M</th><th>LATEST 15M</th><th>UPDATED</th><th>ROLLING SYNC</th><th>BUILDER 5M / 15M</th><th>PROCESSED 5M / 15M</th><th>LAG 5M / 15M</th><th>QUEUE</th><th>GAPS 5M / 15M</th><th>DUPLICATES / CORRECTIONS</th><th>PRELOAD DIAGNOSTICS</th></tr></thead><tbody id="rolling-indicator-table"><tr><td colspan="21" class="empty-cell">Waiting for rolling indicator snapshots.</td></tr></tbody></table></div>
+  <div class="table-scroll candles-indicator-scroll"><table class="wide-table candles-indicator-table"><thead><tr><th>SYMBOL</th><th>STATE</th><th>SCANNER HISTORY ↑</th><th>ROLLING SEED</th><th>HISTORY</th><th>ADX 14 <small>15M · REQUIRED</small></th><th>EMA 20 <small>5M · INFO</small></th><th>ATR 14 <small>5M · REQUIRED</small></th><th>VWAP <small>5M · REQUIRED</small></th><th>RELATIVE VOLUME 20 <small>5M · INFO</small></th><th>LATEST 5M</th><th>LATEST 15M</th><th>WORKER UPDATED</th><th>ROLLING SYNC</th><th>BUILDER 5M / 15M</th><th>PROCESSED 5M / 15M</th><th>LAG 5M / 15M</th><th>QUEUE</th><th>GAPS 5M / 15M</th><th>DUPLICATES / CORRECTIONS</th><th>PRELOAD DIAGNOSTICS</th></tr></thead><tbody id="rolling-indicator-table"><tr><td colspan="21" class="empty-cell">Waiting for rolling indicator snapshots.</td></tr></tbody></table></div>
   <div class="candles-coverage-foot"><b>COMPLETED CANDLES ONLY</b><span>Values update when the rolling worker processes new completed candles. The page refreshes the displayed snapshot every 5 seconds; it does not trigger calculations or REST requests.</span></div>
  </article>
 
