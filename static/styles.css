@@ -1336,3 +1336,10 @@ td{color:#b8c4ce}
 .institution-candles .prep-result{font:500 8px 'DM Mono',monospace;letter-spacing:.04em}
 .institution-candles .prep-result.ready{color:#80d5b1}
 .institution-candles .prep-result.warn{color:#d8b979}
+
+
+/* Per-panel snapshot freshness; receipt age is distinct from source event time. */
+.snapshot-freshness{display:inline-block;margin-top:5px;color:#8298ad;font:8px 'DM Mono',monospace;letter-spacing:.045em;line-height:1.5;white-space:normal}
+.snapshot-freshness[data-state="live"]{color:#78c9a7}
+.snapshot-freshness[data-state="stale"]{color:#e0b36f}
+.candles-update-block .snapshot-freshness{max-width:260px}
