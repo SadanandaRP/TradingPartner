@@ -25,6 +25,8 @@ _THREAD = None
 _HISTORY_SEEDS = {}
 _ROLLING_STATES = {}
 _LATEST_PAYLOADS = {}
+_PUBLISH_DIAGNOSTICS = {}
+_PROCESSING_SYMBOLS = set()
 _STATE = {
     "status": "STOPPED",
     "worker_alive": False,
@@ -44,12 +46,101 @@ def _decimal_text(value):
     return str(value) if value is not None else None
 
 
+def _session_gap_diagnostics(rows, interval_seconds):
+    """Report timestamp gaps within today's IST session without filling candles."""
+    from core.time_utils import IST
+    today = datetime.now(IST).date()
+    stamps = sorted({
+        int(row["timestamp"]) for row in rows
+        if row.get("complete") is True
+        and epoch_ist_date(row.get("timestamp")) == today
+    })
+    missing = 0
+    samples = []
+    for previous, current in zip(stamps, stamps[1:]):
+        delta = current - previous
+        if delta > interval_seconds:
+            count = max(1, delta // interval_seconds - 1)
+            missing += count
+            if len(samples) < 10:
+                samples.append({
+                    "previous_timestamp": previous,
+                    "next_timestamp": current,
+                    "missing_intervals": count,
+                })
+    return {"missing_intervals": missing, "gap_samples": samples,
+            "observed_session_candles": len(stamps)}
+
+
+def _symbol_sync_diagnostics(symbol, processed):
+    with _LOCK:
+        published = dict(_PUBLISH_DIAGNOSTICS.get(symbol) or {})
+        pending = _PENDING_PAYLOADS.get(symbol) or {}
+        is_queued = symbol in _QUEUED_SYMBOLS
+        is_processing = symbol in _PROCESSING_SYMBOLS
+        five_pending = len(pending.get("five") or ())
+        fifteen_pending = len(pending.get("fifteen") or ())
+        queue_depth = _QUEUE.qsize()
+    builder_five = published.get("builder_latest_5m_timestamp")
+    builder_fifteen = published.get("builder_latest_15m_timestamp")
+    processed_five = processed.get("latest_5m_timestamp")
+    processed_fifteen = processed.get("latest_15m_timestamp")
+    processed_generation = processed.get("feed_generation")
+    builder_generation = published.get("feed_generation")
+    if builder_generation is not None and processed_generation is not None and int(builder_generation) != int(processed_generation):
+        sync_status = "FEED_GENERATION_MISMATCH"
+    elif builder_five is None and builder_fifteen is None:
+        sync_status = "WAITING_FOR_BUILDER"
+    elif processed_five is None or processed_fifteen is None:
+        sync_status = "NOT_PROCESSED"
+    elif processed_five == builder_five and processed_fifteen == builder_fifteen:
+        sync_status = "SYNCED"
+    elif ((builder_five is not None and processed_five is not None and processed_five > builder_five)
+          or (builder_fifteen is not None and processed_fifteen is not None and processed_fifteen > builder_fifteen)):
+        sync_status = "PROCESSED_AHEAD"
+    else:
+        sync_status = "LAGGING"
+    queued_status = ("PROCESSING" if is_processing else "QUEUED" if is_queued
+                     else "PENDING_UNQUEUED" if pending else "IDLE")
+    published_at = published.get("last_published_at")
+    pending_age = round(max(0.0, time.time() - float(published_at)), 3) if pending and published_at else None
+    state = _ROLLING_STATES.get(symbol)
+    five_rows = list(state.five_rows_by_timestamp.values()) if state else []
+    fifteen_rows = list(state.fifteen_rows_by_timestamp.values()) if state else []
+    return {
+        "rolling_sync_status": sync_status,
+        "builder_latest_5m_timestamp": builder_five,
+        "builder_latest_15m_timestamp": builder_fifteen,
+        "processed_latest_5m_timestamp": processed_five,
+        "processed_latest_15m_timestamp": processed_fifteen,
+        "builder_feed_generation": builder_generation,
+        "processed_feed_generation": processed_generation,
+        "rolling_queue_status": queued_status,
+        "rolling_queue_depth": queue_depth,
+        "pending_5m_updates": five_pending,
+        "pending_15m_updates": fifteen_pending,
+        "pending_age_seconds": pending_age,
+        "duplicate_update_count": int(published.get("duplicate_update_count") or 0),
+        "corrected_update_count": int(published.get("corrected_update_count") or 0),
+        "five_minute_gaps": _session_gap_diagnostics(five_rows, 300),
+        "fifteen_minute_gaps": _session_gap_diagnostics(fifteen_rows, 900),
+    }
+
+
 def snapshot():
     with _LOCK:
         result = dict(_STATE)
-        result["symbols"] = {key: dict(value) for key, value in _STATE["symbols"].items()}
+        symbols = {key: dict(value) for key, value in _STATE["symbols"].items()}
         result["worker_alive"] = bool(_THREAD and _THREAD.is_alive())
-        return result
+        result["queue_depth"] = _QUEUE.qsize()
+        result["pending_symbols"] = len(_PENDING_PAYLOADS)
+        result["queued_symbols"] = len(_QUEUED_SYMBOLS)
+        result["processing_symbols"] = len(_PROCESSING_SYMBOLS)
+    result["symbols"] = {
+        key: {**value, **_symbol_sync_diagnostics(key, value)}
+        for key, value in symbols.items()
+    }
+    return result
 
 
 def _set_symbol(symbol, **values):
@@ -57,6 +148,49 @@ def _set_symbol(symbol, **values):
         row = dict(_STATE["symbols"].get(symbol) or {"symbol": symbol})
         row.update(values)
         _STATE["symbols"][symbol] = row
+
+
+def _record_published_updates(payload):
+    """Track the builder's latest completed timestamps and repeated/corrected updates."""
+    symbol = payload["symbol"]
+    with _LOCK:
+        previous = _PUBLISH_DIAGNOSTICS.get(symbol) or {}
+        generation = int(payload.get("feed_generation") or 0)
+        if previous and int(previous.get("feed_generation") or 0) != generation:
+            previous = {}
+        latest_five = previous.get("builder_latest_5m_timestamp")
+        latest_fifteen = previous.get("builder_latest_15m_timestamp")
+        duplicates = int(previous.get("duplicate_update_count") or 0)
+        corrected = int(previous.get("corrected_update_count") or 0)
+        known_payload = _LATEST_PAYLOADS.get(symbol) or {}
+        pending_payload = _PENDING_PAYLOADS.get(symbol) or {}
+        state = _ROLLING_STATES.get(symbol)
+        for frame, latest_key, known_rows in (
+            ("five", "builder_latest_5m_timestamp", state.five_rows_by_timestamp if state else {}),
+            ("fifteen", "builder_latest_15m_timestamp", state.fifteen_rows_by_timestamp if state else {}),
+        ):
+            known = dict(known_rows)
+            for source in (known_payload, pending_payload):
+                known.update({int(row["timestamp"]): row for row in source.get(frame, ())})
+            for row in payload.get(frame, ()):
+                stamp = int(row["timestamp"])
+                old = known.get(stamp)
+                if old is not None:
+                    duplicates += 1
+                    if dict(old) != dict(row):
+                        corrected += 1
+                if latest_key == "builder_latest_5m_timestamp":
+                    latest_five = max(int(latest_five or stamp), stamp)
+                else:
+                    latest_fifteen = max(int(latest_fifteen or stamp), stamp)
+        _PUBLISH_DIAGNOSTICS[symbol] = {
+            "feed_generation": generation,
+            "builder_latest_5m_timestamp": latest_five,
+            "builder_latest_15m_timestamp": latest_fifteen,
+            "last_published_at": payload.get("published_at") or time.time(),
+            "duplicate_update_count": duplicates,
+            "corrected_update_count": corrected,
+        }
 
 
 def _merge_payloads(previous, incoming):
@@ -125,6 +259,7 @@ def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, gen
     }
     # Keep the latest full snapshot so history completion can trigger initialization
     # even when no new candle arrives at that exact moment.
+    _record_published_updates(payload)
     with _LOCK:
         _LATEST_PAYLOADS[payload["symbol"]] = _merge_payloads(
             _LATEST_PAYLOADS.get(payload["symbol"]), payload,
@@ -149,6 +284,7 @@ def publish_completed_candle_updates(
     }
     if not payload["five"] and not payload["fifteen"]:
         return True
+    _record_published_updates(payload)
     with _LOCK:
         _LATEST_PAYLOADS[payload["symbol"]] = _merge_payloads(
             _LATEST_PAYLOADS.get(payload["symbol"]), payload,
@@ -179,10 +315,13 @@ def notify_history_preload_complete(symbol):
 
 
 def get_indicator_snapshot(symbol):
-    """Return the latest indicator snapshot for one symbol."""
+    """Return the latest indicator snapshot and live synchronization diagnostics."""
+    key = str(symbol)
     with _LOCK:
-        row = _STATE["symbols"].get(str(symbol))
-        return dict(row) if row else None
+        row = _STATE["symbols"].get(key)
+        copied = dict(row) if row else None
+    return ({**copied, **_symbol_sync_diagnostics(key, copied)}
+            if copied else None)
 
 
 def _history_seed(symbol):
@@ -574,6 +713,8 @@ def _worker():
             with _LOCK:
                 payload = _PENDING_PAYLOADS.pop(symbol, None)
                 _QUEUED_SYMBOLS.discard(symbol)
+                if payload is not None:
+                    _PROCESSING_SYMBOLS.add(symbol)
             if payload is None:
                 continue
             with _LOCK:
@@ -600,6 +741,8 @@ def _worker():
                 relative_volume20=None,
             )
         finally:
+            with _LOCK:
+                _PROCESSING_SYMBOLS.discard(symbol)
             _QUEUE.task_done()
     with _LOCK:
         _STATE["status"] = "STOPPED"
@@ -614,8 +757,10 @@ def start_rolling_indicator_worker():
         _HISTORY_SEEDS.clear()
         _ROLLING_STATES.clear()
         _LATEST_PAYLOADS.clear()
+        _PUBLISH_DIAGNOSTICS.clear()
         _PENDING_PAYLOADS.clear()
         _QUEUED_SYMBOLS.clear()
+        _PROCESSING_SYMBOLS.clear()
         _STATE.update(
             status="STARTING", published=0, processed=0, dropped=0,
             failed_symbols=0, last_error=None, last_processed_at=None, symbols={},
