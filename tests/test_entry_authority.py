@@ -219,7 +219,8 @@ def test_automatic_paper_mode_does_not_apply_fixed_spread_ceiling(isolated_db,mo
     monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
     monkeypatch.setattr(market_session, "market_session_status", lambda *args, **kwargs: {
         "status": "OPEN", "calendar_verified": True, "is_trading_day": True,
-        "entry_window_allowed_by_clock": True, "session_date": "2026-12-07"})
+        "market_open": True, "entry_window_allowed_by_clock": True,
+        "session_date": "2026-12-07"})
     monkeypatch.setattr(journal, "verify_chain", lambda: {"valid": True})
     quote=valid_quote()
     quote["spread_pct"]="0.25"
