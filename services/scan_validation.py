@@ -257,6 +257,9 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         if len(candles_5m) < 2:
             raise ValueError("INSUFFICIENT_TRIGGER_CANDLES")
         current, previous = candles_5m[-1], candles_5m[-2]
+        session_date = epoch_ist_date(current["timestamp"])
+        session_rows = [row for row in candles_5m
+                        if epoch_ist_date(row["timestamp"]) == session_date]
         if normalize_epoch_seconds(result["trigger_bar_timestamp"]) != normalize_epoch_seconds(current["timestamp"]):
             raise ValueError("TRIGGER_TIMESTAMP_NOT_LATEST_COMPLETED_BAR")
         entry = _number(result["entry_reference"], "ENTRY")
@@ -319,9 +322,6 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         # Keep compatibility for older standalone callers that predate this contract.
         setup_window = result.get("setup_window")
         if setup_window is not None and candles_15m is not None:
-            session_date = epoch_ist_date(current["timestamp"])
-            session_rows = [row for row in candles_5m
-                            if epoch_ist_date(row["timestamp"]) == session_date]
             setup_window = result.get("setup_window") or {}
             impulse_len = int(setup_window.get("impulse_bars") or 0)
             pullback_len = int(setup_window.get("pullback_bars") or 0)
@@ -346,12 +346,12 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
                 raise ValueError("IMPULSE_DIRECTION_DOES_NOT_MATCH_SIGNAL_SIDE")
             if impulse_high <= impulse_low:
                 raise ValueError("IMPULSE_RANGE_INVALID")
+            reconstructed_pullback_low = min(_number(row["low"], "PULLBACK_LOW") for row in pullback)
+            reconstructed_pullback_high = max(_number(row["high"], "PULLBACK_HIGH") for row in pullback)
             if side == "LONG":
-                deepest_pullback = min(_number(row["low"], "PULLBACK_LOW") for row in pullback)
-                retracement = (impulse_high - deepest_pullback) / (impulse_high - impulse_low)
+                retracement = (impulse_high - reconstructed_pullback_low) / (impulse_high - impulse_low)
             else:
-                deepest_pullback = max(_number(row["high"], "PULLBACK_HIGH") for row in pullback)
-                retracement = (deepest_pullback - impulse_low) / (impulse_high - impulse_low)
+                retracement = (reconstructed_pullback_high - impulse_low) / (impulse_high - impulse_low)
             if not D("0.25") <= retracement <= D("0.60"):
                 raise ValueError("INDEPENDENT_PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT")
             if candles_15m is None or len(candles_15m) < 30:
@@ -368,11 +368,12 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         pullback_low = _number(runway_inputs["pullback_low"], "PULLBACK_LOW")
         pullback_high = _number(runway_inputs["pullback_high"], "PULLBACK_HIGH")
         if setup_window is not None and candles_15m is not None:
-            reconstructed_pullback_low = min(_number(row["low"], "PULLBACK_LOW") for row in pullback)
-            reconstructed_pullback_high = max(_number(row["high"], "PULLBACK_HIGH") for row in pullback)
             if pullback_low != reconstructed_pullback_low or pullback_high != reconstructed_pullback_high:
                 raise ValueError("REPORTED_PULLBACK_EXTREMES_DO_NOT_MATCH_COMPLETED_CANDLES")
         atr14 = _number(runway_inputs["atr14"], "ATR14")
+        atr_tolerance = max(D("0.00000001"), abs(atr_value) * D("0.0000000001"))
+        if abs(atr14 - atr_value) > atr_tolerance:
+            raise ValueError("REPORTED_RUNWAY_ATR_DIFFERS_FROM_INDEPENDENT_ATR")
         adr_abs = _number(runway_inputs["adr_abs"], "ADR_ABS")
         day_open = _number(runway_inputs["day_open"], "DAY_OPEN")
         session_high = _number(runway_inputs["session_high"], "SESSION_HIGH")
@@ -382,8 +383,8 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         obstacles = [_number(value, "OBSTACLE") for value in runway_inputs.get("obstacles", [])]
         if atr14 <= 0 or adr_abs <= 0 or day_open <= 0 or session_high < session_low or spread_pct < 0:
             raise ValueError("RUNWAY_CONSTRAINT_INPUT_INVALID")
-        session_date=epoch_ist_date(current["timestamp"])
-        session_rows=[row for row in candles_5m if epoch_ist_date(row["timestamp"])==session_date]
+        if not session_rows:
+            raise ValueError("CURRENT_SESSION_CANDLES_UNAVAILABLE_FOR_RUNWAY")
         observed_high=max(_number(row["high"],"SESSION_CANDLE_HIGH") for row in session_rows)
         observed_low=min(_number(row["low"],"SESSION_CANDLE_LOW") for row in session_rows)
         if session_high != observed_high or session_low != observed_low:
