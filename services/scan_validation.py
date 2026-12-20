@@ -117,16 +117,6 @@ def validate_candles(candles, *, interval_seconds=None, require_contiguous=False
             "candles_checked": checked, "error_count": len(errors), "errors": samples}
 
 
-def _reference_ema(values, period):
-    if len(values) < period:
-        return None
-    seed = sum(values[:period], D(0)) / D(period)
-    alpha = D(2) / D(period + 1)
-    for value in values[period:]:
-        seed = value * alpha + seed * (D(1) - alpha)
-    return seed
-
-
 def _reference_atr(candles, period=14):
     if len(candles) < period:
         return None
@@ -237,19 +227,23 @@ def verify_indicators(candles_5m, candles_15m, *, indicator_snapshot=None):
                            "absolute_difference": str(difference)}
         valid = all(check["status"] == "PASS" for check in checks.values())
         return {"status": "PASS" if valid else "FAIL", "valid": valid, "checks": checks,
+                "reference_values": {
+                    key: str(value) if value is not None else None
+                    for key, value in reference_values.items()
+                },
                 "method": "ROLLING_SNAPSHOT_VS_INDEPENDENT_DECIMAL_REFERENCE"}
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         return {"status": "FAIL", "valid": False, "checks": {},
                 "failure_reason": str(exc) or "INDICATOR_VALIDATION_FAILED",
                 "method": "ROLLING_SNAPSHOT_VS_INDEPENDENT_DECIMAL_REFERENCE"}
 
-def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, candles_15m=None):
+def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, candles_15m=None,
+                            reference_indicators=None):
     """Independently verify the arithmetic and trigger conditions of a SIGNAL."""
     if str((result or {}).get("status", "")).upper() != "SIGNAL":
         return {"status": "NOT_APPLICABLE", "valid": True, "checks": {}}
     checks = {}
     try:
-        from services.strategy_engine import ema, atr, vwap
         side = str(result.get("side", "")).upper()
         if side not in {"LONG", "SHORT"}:
             raise ValueError("INVALID_SIGNAL_SIDE")
@@ -295,8 +289,20 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
             raise ValueError("SCORE_BELOW_REQUIRED_MINIMUM")
         checks["composite_score"] = "PASS"
 
-        atr_value = _reference_atr(candles_5m, 14)
-        vwap_value = _reference_vwap(candles_5m)
+        # Reuse the independent reference values already calculated for this
+        # exact candidate candle snapshot. Standalone callers retain the safe
+        # local fallback; production scanner avoids a second full calculation.
+        reference_indicators = reference_indicators or {}
+        atr_value = (
+            _number(reference_indicators["atr14"], "REFERENCE_ATR14")
+            if reference_indicators.get("atr14") is not None
+            else _reference_atr(candles_5m, 14)
+        )
+        vwap_value = (
+            _number(reference_indicators["vwap"], "REFERENCE_VWAP")
+            if reference_indicators.get("vwap") is not None
+            else _reference_vwap(candles_5m)
+        )
         o = _number(current["open"], "OPEN")
         high = _number(current["high"], "HIGH")
         low = _number(current["low"], "LOW")
@@ -355,7 +361,11 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
                 raise ValueError("INDEPENDENT_PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT")
             if candles_15m is None or len(candles_15m) < 30:
                 raise ValueError("INDEPENDENT_15M_ADX_INPUT_UNAVAILABLE")
-            adx_value = _reference_adx(candles_15m, 14)
+            adx_value = (
+                _number(reference_indicators["adx14_15m"], "REFERENCE_ADX14_15M")
+                if reference_indicators.get("adx14_15m") is not None
+                else _reference_adx(candles_15m, 14)
+            )
             if adx_value is None or adx_value < D("18"):
                 raise ValueError("INDEPENDENT_15M_ADX_BELOW_18")
             checks["impulse_pullback_reconstruction"] = "PASS"
