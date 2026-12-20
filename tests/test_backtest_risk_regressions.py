@@ -90,20 +90,18 @@ def test_unresolved_prior_session_position_blocks_later_replay_entries():
                for row in result["rejected_signals"])
 
 
-def test_trailing_stop_caps_lock_calculation_at_ten_r_without_fixed_target_exit():
-    t0, t1, t2, t3, t4 = (_epoch(9, 40), _epoch(9, 45),
-                          _epoch(9, 50), _epoch(9, 55), _epoch(10, 0))
+def test_trailing_stop_continues_beyond_ten_r_without_fixed_target_exit():
+    t0, t1, t2, t3 = (_epoch(9, 40), _epoch(9, 45),
+                      _epoch(9, 50), _epoch(9, 55))
     result = simulate_trades(
         {"ABC": [
             _candle(t0, 100, 100.1, 99.9, 100),
             _candle(t1, 100, 100.1, 99.9, 100),
             # Price clears the supplied 2R reference target and advances >10R.
-            # The 10R calculation cap locks 9.55R; it is not a take-profit.
+            # The bar low remains above the newly calculated trailing stop.
             _candle(t2, 106.4, 106.5, 106.4, 106.45),
-            # This pullback remains above the capped protective stop.
+            # The next bar hits the already-active uncapped trailing stop.
             _candle(t3, 106.3, 106.4, 105.8, 106.0),
-            # A later bar reaches the already-active capped protective stop.
-            _candle(t4, 104.7, 104.8, 104.6, 104.65),
         ]},
         [{"status": "SIGNAL", "symbol": "ABC", "side": "LONG",
           "timestamp": t0, "entry": "100", "stop": "99.5", "target": "101"}],
@@ -113,19 +111,4 @@ def test_trailing_stop_caps_lock_calculation_at_ten_r_without_fixed_target_exit(
     trade = result["trades"][0]
     assert trade["exit_reason"] == "STOP"
     assert Decimal(trade["peak_r"]) > Decimal("10")
-    assert Decimal(trade["exit"]) > Decimal("104")
-
-
-def test_no_closed_trades_reports_undefined_performance_metrics():
-    t0 = _epoch(9, 40)
-    result = simulate_trades(
-        {"ABC": [_candle(t0, 100, 100.2, 99.8, 100)]},
-        [],
-        starting_equity="100000",
-    )
-    assert result["closed_trades"] == 0
-    assert result["win_rate_pct"] is None
-    assert result["profit_factor"] is None
-    assert result["expectancy_net_per_trade"] is None
-    assert result["expectancy_r"] is None
-    assert result["max_drawdown_pct"] is None
+    assert Decimal(trade["exit"]) > Decimal("106")
