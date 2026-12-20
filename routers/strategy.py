@@ -884,9 +884,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     symbol, exc, validation_counts, validation_failures, symbol_skip_reasons)
     performance["candidate_evaluation_seconds"]=round(time.monotonic()-candidate_evaluation_started,3)
     ranking_validation_started=time.monotonic()
-    # Every candidate is already bounded by the requested configured universe.
-    # A preliminary ranking with limit=len(requested) cannot shortlist this pool,
-    # so perform volume/RVOL verification directly and rank only once afterward.
+    # The candidate pool is bounded by the configured universe. Apply volume/RVOL
+    # qualification before the single final ranking pass; do not pre-rank or shortlist.
     volume_check_started=time.monotonic()
     volume_checked_symbols=set()
     volume_verified_symbols=set()
@@ -951,7 +950,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         finally:
             symbol_scan_timings.setdefault(symbol, {})["watchlist_volume_verification"] = round(max(0.0,time.monotonic()-volume_symbol_started),4)
     performance["watchlist_volume_verification_seconds"]=round(time.monotonic()-volume_check_started,3)
-    performance["preliminary_watchlist_size"]=len(candidates)
+    performance["candidate_pool_size"]=len(candidates)
     performance["watchlist_volume_checks"]=len(volume_checked_symbols)
     performance["watchlist_volume_verified"]=len(volume_verified_symbols)
     performance["watchlist_rvol_passed"]=len(volume_verified_candidates)
@@ -1471,8 +1470,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "intraday_eligible":len(daily_items),
         "intraday_prefiltered":performance.get("daily_prefiltered_symbols",0),
         "candidate_pool":len(candidates),
-        "preliminary_watchlist":len(candidates),
-        "preliminary_watchlist_symbols":[row["symbol"] for row in candidates],
+        "candidate_pool_size":len(candidates),
+        "candidate_pool_symbols":[row["symbol"] for row in candidates],
         "watchlist_volume_checks":len(volume_checked_symbols),
         "watchlist_volume_not_checked":volume_not_checked,
         "watchlist_volume_verified":len(volume_verified_symbols),
