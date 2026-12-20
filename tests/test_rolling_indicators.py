@@ -149,6 +149,57 @@ def test_feed_generation_change_rebuilds_rolling_state(monkeypatch):
 
 
 
+def test_incremental_payload_preserves_session_rows_across_feed_generation():
+    symbol = "NSE:RECONNECT-SESSION-EQ"
+    first_five = _candles(2, 300, offset=40)
+    first_fifteen = _candles(2, 900, offset=30)
+    next_five = _candles(1, 300, offset=42)
+    merged = rolling._merge_payloads(
+        {"symbol": symbol, "five": tuple(first_five), "fifteen": tuple(first_fifteen),
+         "generation": 10, "feed_generation": 4},
+        {"symbol": symbol, "five": tuple(next_five), "fifteen": (),
+         "generation": 1, "feed_generation": 5},
+    )
+    assert merged["feed_generation"] == 5
+    assert len(merged["five"]) == 3
+    assert len(merged["fifteen"]) == 2
+    assert [row["timestamp"] for row in merged["five"]] == sorted(
+        row["timestamp"] for row in merged["five"]
+    )
+
+
+def test_corrected_live_candle_rebuild_uses_all_published_session_rows(monkeypatch):
+    historical_five = _candles(40, 300)
+    historical_fifteen = _candles(30, 900)
+    live_five = _candles(3, 300, offset=40)
+    live_fifteen = _candles(2, 900, offset=30)
+    symbol = "NSE:ROLLING-CORRECTION-EQ"
+    monkeypatch.setattr(rolling, "_history_seed",
+        lambda requested: ((historical_five, historical_fifteen), None))
+    rolling._ROLLING_STATES.pop(symbol, None)
+    rolling._LATEST_PAYLOADS.pop(symbol, None)
+    first = {"symbol": symbol, "five": tuple(live_five[:2]),
+             "fifteen": tuple(live_fifteen), "generation": 1, "feed_generation": 9}
+    rolling._LATEST_PAYLOADS[symbol] = rolling._merge_payloads(None, first)
+    rolling._calculate(first)
+    corrected = dict(live_five[0])
+    corrected["close"] = str(Decimal(corrected["close"]) + Decimal("1.25"))
+    corrected["high"] = str(max(Decimal(corrected["high"]), Decimal(corrected["close"])))
+    update = {"symbol": symbol, "five": (corrected,), "fifteen": (),
+              "generation": 2, "feed_generation": 9}
+    rolling._LATEST_PAYLOADS[symbol] = rolling._merge_payloads(
+        rolling._LATEST_PAYLOADS[symbol], update,
+    )
+    result = rolling._calculate(update)
+    expected_five = [*historical_five, corrected, *live_five[1:2]]
+    assert result["ema20"] == str(ema([Decimal(row["close"]) for row in expected_five], 20)[-1])
+    assert result["atr14"] == str(atr(expected_five, 14)[-1])
+    assert result["vwap"] == str(vwap(expected_five)[-1])
+    assert result["relative_volume20"] == str(relative_volume(expected_five, 20)[-1])
+    rolling._LATEST_PAYLOADS.pop(symbol, None)
+    rolling._ROLLING_STATES.pop(symbol, None)
+
+
 def test_new_trading_day_reseeds_indicator_state(monkeypatch):
     historical_five = _candles(40, 300)
     historical_fifteen = _candles(30, 900)
