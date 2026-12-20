@@ -629,12 +629,12 @@ function renderScannerDeepDiagnostics(s){
  const matrixRows=rows.map(d=>{
   let stopped=false,passed=0;
   const cells=matrixStages.map(([key])=>{
-   if(stopped)return "";
+   if(stopped)return "<td></td>";
    const stage=matrixResult(d,key),raw=String(stage?.status||"").toUpperCase();
-   if(!stage||["NOT_REACHED","NOT RECORDED",""].includes(raw)){stopped=true;return "";}
+   if(!stage||["NOT_REACHED","NOT RECORDED",""].includes(raw)){stopped=true;return "<td></td>";}
    const ok=["PASSED","PASS","SELECTED","VERIFIED","RANKED"].includes(raw);
    const failed=["FAILED","FAIL","REJECTED","BLOCKED","ERROR","UNAVAILABLE","NOT_SELECTED","NOT_RANKED"].includes(raw);
-   if(!ok&&!failed){stopped=true;return "";}
+   if(!ok&&!failed){stopped=true;return "<td></td>";}
    if(ok)passed++;else stopped=true;
    const reason=stage.reason||stage.failure_reason||"";
    return '<td><span class="scanner-stage-pill '+(ok?"pass":"fail")+'"'+(reason?' title="'+esc(reason)+'"':"")+'>'+(ok?"PASSED":"FAILED")+'</span></td>';
@@ -643,8 +643,7 @@ function renderScannerDeepDiagnostics(s){
  }).sort((a,b)=>b.passed-a.passed||String(a.d.symbol||"").localeCompare(String(b.d.symbol||"")));
  const matrixBody=$("scanner-stage-matrix");
  if(matrixBody)matrixBody.innerHTML=matrixRows.map(({d,passed,cells})=>
-  '<tr><td class="scanner-stage-symbol"><b>'+esc(d.symbol||"—")+'</b></td><td class="scanner-stage-count">'+passed+' / '+matrixStages.length+'</td>'+cells.join("")+
-  matrixStages.slice(cells.length).map(()=>"<td></td>").join("")+'</tr>'
+  '<tr><td class="scanner-stage-symbol"><b>'+esc(d.symbol||"—")+'</b></td><td class="scanner-stage-count">'+passed+' / '+matrixStages.length+'</td>'+cells.join("")+'</tr>'
  ).join("")||'<tr><td colspan="'+(matrixStages.length+2)+'" class="empty-cell">No per-symbol stage diagnostics returned for this scan.</td></tr>';
  const matrixCount=$("scanner-stage-matrix-count");
  if(matrixCount)matrixCount.textContent=matrixRows.length+" SYMBOLS · SORTED BY STAGES PASSED";
@@ -655,7 +654,7 @@ function renderScannerDeepDiagnostics(s){
   ["final_ranking","Final ranking"],["final_outcome","Strategy setup"]
  ];
  const outcome=d=>d?.outcome||{};
- const setupOf=d=>outcome(d).setup_diagnostics||d?.stages?.final_outcome?.setup_diagnostics||{};
+ const setupOf=d=>outcome(d).setup_diagnostics||d?.stages?.strategy_setup?.setup_diagnostics||d?.stages?.final_outcome?.setup_diagnostics||{};
  const human=v=>String(v??"Not recorded").replaceAll("_"," ").replace(/\s+/g," ").trim();
  const scalar=v=>{
   if(v===undefined||v===null||v==="")return "Not recorded";
