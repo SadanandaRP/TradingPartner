@@ -10,13 +10,11 @@ from services.trade_excursion_analytics import update_excursion_state
 from zoneinfo import ZoneInfo
 from core.time_utils import parse_utc_datetime
 IST=ZoneInfo("Asia/Kolkata")
-MAX_LOSS_STOP_PCT=Decimal("2.0")
-
 def round_protective_stop(price,tick_size,side):
     from services.execution_management_policy import round_protective_stop as shared
     return shared(price,tick_size,side)
 
-def fixed_percentage_stop(entry,tick_size,side,stop_pct=MAX_LOSS_STOP_PCT):
+def fixed_percentage_stop(entry,tick_size,side,stop_pct):
     from services.execution_management_policy import fixed_percentage_stop as shared
     return shared(entry,tick_size,side,stop_pct)
 
