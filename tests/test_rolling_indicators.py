@@ -255,6 +255,7 @@ def test_rolling_sync_diagnostics_compare_builder_and_processed_timestamps():
     try:
         rolling._PUBLISH_DIAGNOSTICS[symbol] = {
             "feed_generation": 12,
+            "builder_candle_generation": 7,
             "builder_latest_5m_timestamp": 1_800_000_000,
             "builder_latest_15m_timestamp": 1_800_000_900,
             "duplicate_update_count": 2,
@@ -265,6 +266,7 @@ def test_rolling_sync_diagnostics_compare_builder_and_processed_timestamps():
             "latest_5m_timestamp": 1_800_000_000,
             "latest_15m_timestamp": 1_800_000_900,
             "feed_generation": 12,
+            "generation": 7,
         }
         result = rolling._symbol_sync_diagnostics(symbol, processed)
         assert result["rolling_sync_status"] == "SYNCED"
@@ -278,6 +280,32 @@ def test_rolling_sync_diagnostics_compare_builder_and_processed_timestamps():
         processed["feed_generation"] = 11
         result = rolling._symbol_sync_diagnostics(symbol, processed)
         assert result["rolling_sync_status"] == "FEED_GENERATION_MISMATCH"
+    finally:
+        if original is None:
+            rolling._PUBLISH_DIAGNOSTICS.pop(symbol, None)
+        else:
+            rolling._PUBLISH_DIAGNOSTICS[symbol] = original
+
+
+def test_builder_generation_prevents_false_sync_for_same_timestamp_correction():
+    symbol = "NSE:CORRECTION-SYNC-EQ"
+    original = rolling._PUBLISH_DIAGNOSTICS.get(symbol)
+    try:
+        rolling._PUBLISH_DIAGNOSTICS[symbol] = {
+            "feed_generation": 5,
+            "builder_candle_generation": 22,
+            "builder_latest_5m_timestamp": 1_800_000_000,
+            "builder_latest_15m_timestamp": 1_800_000_900,
+        }
+        result = rolling._symbol_sync_diagnostics(symbol, {
+            "status": "READY",
+            "history_seed_status": "READY",
+            "generation": 21,
+            "feed_generation": 5,
+            "latest_5m_timestamp": 1_800_000_000,
+            "latest_15m_timestamp": 1_800_000_900,
+        })
+        assert result["rolling_sync_status"] == "PENDING_BUILDER_UPDATE"
     finally:
         if original is None:
             rolling._PUBLISH_DIAGNOSTICS.pop(symbol, None)
