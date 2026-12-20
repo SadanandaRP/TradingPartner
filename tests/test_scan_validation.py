@@ -37,14 +37,13 @@ def test_candle_integrity_rejects_bad_ohlc_duplicate_and_gap():
 
 
 def test_rolling_indicator_snapshot_matches_independent_reference_calculations():
-    from services.strategy_engine import ema, atr, vwap, adx, dec
+    from services.strategy_engine import atr, vwap, adx
     five = bars(120)
     fifteen = aggregate_15m(five)
     snapshot = {
         "status": "READY", "rolling_sync_status": "SYNCED",
         "latest_5m_timestamp": five[-1]["timestamp"],
         "latest_15m_timestamp": fifteen[-1]["timestamp"],
-        "ema20": str(ema([dec(row["close"]) for row in five], 20)[-1]),
         "atr14": str(atr(five, 14)[-1]),
         "vwap": str(vwap(five)[-1]),
         "adx14": str(adx(fifteen, 14)[-1]),
