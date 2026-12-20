@@ -544,20 +544,23 @@ def test_ranked_candidate_validation_consumes_feed_validation_without_rechecking
     monkeypatch.setattr(scanner, "validate_candles",
                         lambda *args, **kwargs: (_ for _ in ()).throw(
                             AssertionError("scanner must consume feed validation")))
-    monkeypatch.setattr(scanner, "validate_trailing_20_sessions",
-                        lambda **kwargs: {"valid": True, "missing_expected_sessions": []})
-
     shared_validation = {
         "status": "PASS", "valid": True, "candles_checked": 1,
         "error_count": 0, "errors": [],
     }
+    shared_baseline = {
+        "status": "VALID", "valid_sessions": 20, "required_sessions": 20,
+        "rejected_sessions": [],
+    }
     result = scanner._validate_ranked_candidate_inputs(
         "RELIANCE", m5, [], epoch_datetime(stamp).astimezone(scanner.IST).date(),
-        [], shared_validation,
+        shared_validation, shared_baseline,
     )
 
     assert result["today_validation"] is shared_validation
     assert result["today_validation"]["valid"] is True
+    assert result["integrity"]["source"] == "DATA_FEED_SHARED_VOLUME_BASELINE"
+    assert result["integrity"]["valid"] is True
 
 
 def test_scanner_does_not_recalculate_feed_rvol_or_replay_strategy():
@@ -566,7 +569,9 @@ def test_scanner_does_not_recalculate_feed_rvol_or_replay_strategy():
 
     assert "time_of_day_relative_volume_diagnostic" not in source
     assert "prepared_bundle.get(\"feed_sync\")" not in source
-    assert "validate_candles(today" not in inspect.getsource(strategy._validate_ranked_candidate_inputs)
+    helper_source = inspect.getsource(strategy._validate_ranked_candidate_inputs)
+    assert "validate_candles(today" not in helper_source
+    assert "validate_trailing_20_sessions" not in helper_source
     assert source.count("rank_candidates(") == 1
     assert "preliminary_watchlist" not in source
     assert decision_source.count("evaluate_setup(") == 1
