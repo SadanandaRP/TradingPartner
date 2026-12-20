@@ -356,7 +356,7 @@ function renderMonitor(m,gold){
  $('position-cards').querySelectorAll('.trade-chart-wrap').forEach(w=>{const p=positions.find(x=>String(x.position_id)===w.dataset.chartId);if(p)w._position=p});
  $('position-cards').querySelectorAll('[data-close-position]').forEach(b=>b.addEventListener('click',()=>confirmAction('Close paper position','A fresh validated FYERS bid/ask is required. This closes only the selected simulated position.',async()=>{await api('/api/paper/positions/'+encodeURIComponent(b.dataset.closePosition)+'/close',{method:'POST'});toast('Paper position closed.');await refreshAll();})));
  const closed=gold?.closed_positions||[];
- $('closed-table').innerHTML=closed.slice(-40).reverse().map(p=>'<tr><td>'+esc(p.symbol)+'</td><td>'+esc(p.side)+'</td><td>'+esc(p.quantity)+'</td><td>'+esc(money(p.entry_price))+'</td><td>'+esc(money(p.exit_price))+'</td><td class="'+cls(p.net_pnl)+'">'+esc(money(p.net_pnl))+'</td><td>'+esc(time(p.closed_at))+'</td></tr>').join('')||'<tr><td colspan="7" class="empty-cell">No closed position records.</td></tr>';
+ $('closed-table').innerHTML=closed.slice(-250).reverse().map(p=>{const gross=num(p.gross_pnl),net=num(p.net_pnl),costs=gross!==null&&net!==null?gross-net:null;return '<tr><td>'+esc(p.symbol)+'</td><td>'+esc(p.side)+'</td><td>'+esc(p.quantity)+'</td><td>'+esc(money(p.entry_price))+'</td><td>'+esc(money(p.exit_price))+'</td><td class="'+cls(gross)+'">'+esc(money(gross))+'</td><td>'+esc(money(costs))+'</td><td class="'+cls(net)+'">'+esc(money(net))+'</td><td>'+esc(time(p.opened_at))+'</td><td>'+esc(time(p.closed_at))+'</td></tr>';}).join('')||'<tr><td colspan="10" class="empty-cell">No closed position records.</td></tr>';
 }
 function renderPremarket(p){
  state.premarket=p||{};
