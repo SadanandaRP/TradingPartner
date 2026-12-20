@@ -1292,11 +1292,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 "spread_status":"OBSERVED" if observation.get("spread_basis")=="OBSERVED" else ("UNAVAILABLE" if observation else "NOT_REACHED"),
                 "opening_gap_status":"DIAGNOSTIC_ONLY" if "opening_gap_pct" in observation else "NOT_REACHED",
                 "reason":None if ctx else reason},
-            "candidate_eligibility":{
-                "status":"SELECTED" if selected else ("FAILED" if diagnostic_symbol in daily_item_symbols else "NOT_REACHED"),
-                "composite_score":None,
-                "sector":candidate_by_symbol.get(diagnostic_symbol,{}).get("sector"),
-                "reason":None if selected else (reason or ("CANDIDATE_NOT_ELIGIBLE" if diagnostic_symbol in daily_item_symbols else None))},
+            "candidate_eligibility":_scanner_stage_diagnostic(
+                reached=diagnostic_symbol in daily_item_symbols,
+                passed=selected,
+                reason=None if selected else (reason or "CANDIDATE_NOT_ELIGIBLE"),
+                composite_score=candidate_by_symbol.get(diagnostic_symbol,{}).get("composite_score"),
+                sector=candidate_by_symbol.get(diagnostic_symbol,{}).get("sector"),
+            ),
             "volume_verification":{
                 "status":"VERIFIED" if volume_verified else ("FAILED" if checked else "NOT_REACHED"),
                 "checked":checked,
@@ -1338,25 +1340,54 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 setup_diagnostics=((outcome or {}).get("setup_diagnostics")
                                    or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics"))),
             ),
+            "setup_window":_scanner_stage_diagnostic(
+                reached=diagnostic_symbol in decisions_by_symbol,
+                passed=setup_diagnostics.get("windows_tested", 0) > 0,
+                reason=setup_diagnostics.get("failure_reason") or setup_diagnostics.get("reason") or
+                    "NO_COMPLETE_IMPULSE_PULLBACK_TRIGGER_WINDOW",
+                windows_tested=setup_diagnostics.get("windows_tested", 0),
+            ),
+            "impulse":_scanner_stage_diagnostic(
+                reached=setup_diagnostics.get("windows_tested", 0) > 0,
+                passed=setup_diagnostics.get("directional_impulses", 0) > 0,
+                reason=", ".join(_setup_stage_failure_reasons(setup_diagnostics, "IMPULSE")) or
+                    "NO_VALID_DIRECTIONAL_IMPULSE",
+                directional_impulses=setup_diagnostics.get("directional_impulses", 0),
+            ),
+            "pullback":_scanner_stage_diagnostic(
+                reached=setup_diagnostics.get("directional_impulses", 0) > 0,
+                passed=setup_diagnostics.get("pullbacks_in_range", 0) > 0,
+                reason=", ".join(_setup_stage_failure_reasons(setup_diagnostics, "PULLBACK_RETRACEMENT")) or
+                    "NO_PULLBACK_WITHIN_CONFIGURED_RANGE",
+                pullbacks_in_range=setup_diagnostics.get("pullbacks_in_range", 0),
+            ),
             "trigger_confirmation":_scanner_stage_diagnostic(
-                reached=setup_diagnostics.get("directional_trigger_bars", 0) > 0,
+                reached=setup_diagnostics.get("pullbacks_in_range", 0) > 0,
                 passed=setup_diagnostics.get("valid_triggers", 0) > 0,
                 reason=", ".join(_setup_stage_failure_reasons(
                     setup_diagnostics, "TRIGGER_CONFIRMATION")) or "TRIGGER_CONDITIONS_NOT_MET",
-                failed_checks=_setup_stage_failure_reasons(
-                    setup_diagnostics, "TRIGGER_CONFIRMATION"),
+                directional_trigger_bars=setup_diagnostics.get("directional_trigger_bars", 0),
+                valid_triggers=setup_diagnostics.get("valid_triggers", 0),
+                failed_checks=_setup_stage_failure_reasons(setup_diagnostics, "TRIGGER_CONFIRMATION"),
             ),
             "score_validation":_scanner_stage_diagnostic(
                 reached=setup_diagnostics.get("valid_triggers", 0) > 0,
                 passed=setup_diagnostics.get("score_passes", 0) > 0,
-                reason="TRIGGER_SCORE_BELOW_MINIMUM",
+                reason=", ".join(_setup_stage_failure_reasons(setup_diagnostics, "SCORE_VALIDATION")) or
+                    "TRIGGER_SCORE_BELOW_MINIMUM",
+                score_passes=setup_diagnostics.get("score_passes", 0),
             ),
             "stop_and_runway":_scanner_stage_diagnostic(
                 reached=setup_diagnostics.get("score_passes", 0) > 0,
                 passed=setup_diagnostics.get("runway_passes", 0) > 0,
-                reason=((outcome or {}).get("reason") or decision_result.get("reason")),
+                reason=", ".join(
+                    _setup_stage_failure_reasons(setup_diagnostics, "STOP_AND_RUNWAY") +
+                    _setup_stage_failure_reasons(setup_diagnostics, "STOP_DISTANCE") +
+                    _setup_stage_failure_reasons(setup_diagnostics, "RUNWAY")
+                ) or (setup_diagnostics.get("failure_reason") or (outcome or {}).get("reason") or decision_result.get("reason")),
                 stop_distance_failures=setup_diagnostics.get("stop_distance_failures", 0),
                 runway_failures=setup_diagnostics.get("runway_failures", 0),
+                runway_passes=setup_diagnostics.get("runway_passes", 0),
             ),
             "final_outcome":{
                 "status":(outcome or {}).get("status","DIAGNOSTIC_ONLY"),
