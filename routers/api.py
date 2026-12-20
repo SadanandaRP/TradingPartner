@@ -1560,7 +1560,7 @@ def gold_dashboard_snapshot():
     """Read-only operational snapshot for the enhanced control-centre UI."""
     with connect() as db:
         position_rows=[dict(r) for r in db.execute(
-            "SELECT position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,closed_at,net_pnl,exit_price FROM positions ORDER BY opened_at DESC LIMIT 250"
+            "SELECT position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,closed_at,gross_pnl,net_pnl,exit_price FROM positions ORDER BY opened_at DESC LIMIT 250"
         )]
         event_rows=[dict(r) for r in db.execute(
             "SELECT seq,event_type,payload,created_at FROM journal ORDER BY seq DESC LIMIT 250"
