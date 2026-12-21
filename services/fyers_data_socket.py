@@ -26,6 +26,9 @@ _LOCK = threading.RLock()
 # One global candle-build lock guarantees that only one symbol is aggregated at a time.
 _SYMBOL_EVENT_LOCKS = {symbol: threading.RLock() for symbol in _SYMBOLS}
 _CANDLE_BUILD_LOCK = threading.RLock()
+# Exclusive in-process ownership of live candle state. SDK callbacks remain
+# enqueue-only; queued tick application and candle construction serialize here.
+_SOCKET_CANDLE_OWNERSHIP_LOCK = threading.RLock()
 # Own the complete universe cycle: no second caller may interleave timeframe passes.
 _CANDLE_PASS_LOCK = threading.Lock()
 # Rolling-indicator handoff is isolated from the socket data lock. Only freshly
@@ -673,9 +676,12 @@ def _has_ready_derived_candle_work(symbol: str, now_epoch: float) -> bool:
 
 
 def _finalize_due_candles():
-    """Run one non-overlapping, universe-wide sequential candle cycle."""
-    with _CANDLE_PASS_LOCK:
-        return _finalize_due_candles_locked()
+    """Run one exclusive, non-overlapping sequential candle cycle."""
+    # SDK callbacks only enqueue; queued tick application waits until this
+    # construction cycle has finished publishing its candle state.
+    with _SOCKET_CANDLE_OWNERSHIP_LOCK:
+        with _CANDLE_PASS_LOCK:
+            return _finalize_due_candles_locked()
 
 
 def _finalize_due_candles_locked():
@@ -2349,13 +2355,14 @@ def _update_candles_locked(
 
 
 def handle_message(message):
-    """Process one FYERS event without taking the derived-builder lock.
+    """Apply one queued FYERS event under exclusive candle-state ownership.
 
-    Tick updates serialize on the short-lived shared-data lock. The builder
-    snapshots source rows under that lock and aggregates outside it, allowing
-    live 1m updates to continue while 5m/15m passes run.
+    SDK callbacks remain enqueue-only. Tick application and the sequential
+    candle builder share one ownership lock, preventing concurrent mutation
+    of the active candle cache during a construction pass.
     """
-    return _handle_message_ordered(message)
+    with _SOCKET_CANDLE_OWNERSHIP_LOCK:
+        return _handle_message_ordered(message)
 
 
 def _handle_message_ordered(message):
@@ -3846,10 +3853,12 @@ def _on_close(message):
 
 
 def _reset_active_candle_state_for_startup():
-    """Fence in-flight event processing before clearing a feed generation."""
+    """Fence event processing and candle construction before clearing a generation."""
     with _generation_process_lock:
-        with _CANDLE_BUILD_LOCK:
-            return _reset_active_candle_state_locked()
+        with _SOCKET_CANDLE_OWNERSHIP_LOCK:
+            with _CANDLE_BUILD_LOCK:
+                return _reset_active_candle_state_locked()
+
 
 def _reset_active_candle_state_locked():
     global _ROLLING_FEED_GENERATION
