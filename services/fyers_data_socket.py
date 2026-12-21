@@ -54,6 +54,8 @@ _CANDLE_BUILD_STATE = {
     "cycle_timing": {"started_at": None, "completed_at": None, "duration_ms": None},
     "builder_wakeups": 0, "cycles_started": 0, "cycles_completed": 0,
     "last_builder_wakeup_at": None,
+    "feed_generation_started_at": None,
+    "last_cycle_timing": {"started_at": None, "completed_at": None, "duration_ms": None},
 }
 # Validation is a distinct, universe-wide phase after all 15m construction.
 # Results are published atomically; snapshots only read this completed audit.
@@ -134,6 +136,7 @@ def _classify_missing_minute(minute_stamp, callback_evidence, disconnect_at=None
 
 def _one_minute_session_continuity_diagnostic(
     rows, callback_minute_observations, disconnect_at, now_epoch, *,
+    generation_started_at=None, receipt_minute_observations=None,
     calendar_available=True, holidays=None,
 ):
     """Build read-only 1m coverage diagnostics for elapsed NSE session minutes.
@@ -232,8 +235,25 @@ def _one_minute_session_continuity_diagnostic(
         )
     })
 
-    recent_expected = sorted(expected_stamps)[-30:]
+    # The rolling continuity window starts at the first full minute in the
+    # active socket generation. Minutes before that point cannot be expected
+    # from the cleared in-memory live-candle cache.
+    try:
+        generation_start = float(generation_started_at)
+    except (TypeError, ValueError, OverflowError):
+        generation_start = float(session_open)
+    first_generation_minute = max(
+        session_open, int((generation_start + 59) // 60) * 60,
+    )
+    recent_expected = [
+        stamp for stamp in sorted(expected_stamps)
+        if stamp >= first_generation_minute
+    ][-30:]
     recent_expected_set = set(recent_expected)
+    receipt_evidence = (
+        receipt_minute_observations
+        if isinstance(receipt_minute_observations, dict) else {}
+    )
     recent_missing_set = recent_expected_set - observed_stamps
     recent_classifications = classify_missing(recent_missing_set)
     recent_unconfirmed = sorted(
@@ -318,6 +338,7 @@ def _one_minute_session_continuity_diagnostic(
     for stamp in recent_expected:
         row = rows_by_stamp.get(stamp)
         evidence = callback_evidence.get(stamp) or {}
+        receipt_evidence_for_minute = receipt_evidence.get(stamp) or {}
         recent_minute_diagnostics.append({
             "timestamp": stamp,
             "observed": row is not None,
@@ -334,6 +355,7 @@ def _one_minute_session_continuity_diagnostic(
                 else "ROW_NOT_CREATED"
             ),
             "callback_updates": int(evidence.get("symbol_update_count") or 0),
+            "receipt_callback_updates": int(receipt_evidence_for_minute.get("symbol_update_count") or 0),
             "latest_source_timestamp": evidence.get("latest_source_timestamp"),
             "timestamp_source": evidence.get("timestamp_source"),
         })
@@ -362,6 +384,8 @@ def _one_minute_session_continuity_diagnostic(
         "feed_gap_timestamps": full_classifications["FEED_GAP"][:30],
         "unconfirmed_timestamps": full_unconfirmed[:30],
         "unconfirmed_details": unconfirmed_details[:30],
+        "feed_generation_started_at": generation_start,
+        "first_expected_generation_minute": first_generation_minute,
         "recent_window_start": recent_start,
         "recent_window_end": recent_end,
         "recent_expected_minutes": len(recent_expected),
@@ -792,8 +816,17 @@ def _finalize_due_candles_locked():
         # Do not mark empty passes complete before the socket has produced
         # any completed 1m source data. The scanner remains independent.
         if not due_by_symbol:
+            # No build cycle ran. Clear in-flight timing fields so the UI
+            # cannot present the previous cycle's phase timings as a new pass.
             if initial_pass and _CANDLE_BUILD_STATE.get("initial_pass_started_at") is None:
                 _CANDLE_BUILD_STATE["stage"] = "WAITING_FOR_1M_SOURCE"
+            _CANDLE_BUILD_STATE["cycle_timing"] = {
+                "started_at": None, "completed_at": None, "duration_ms": None,
+            }
+            _CANDLE_BUILD_STATE["phase_timings"] = {
+                key: {"started_at": None, "completed_at": None, "duration_ms": None}
+                for key in ("1m", "5m", "15m", "validation")
+            }
             return
         # REST history bootstrap is deliberately non-blocking. The live
         # sequential passes audit only the canonical observed 1m socket rows;
@@ -858,6 +891,9 @@ def _finalize_due_candles_locked():
             _CANDLE_BUILD_STATE["cycle_timing"].update(
                 completed_at=completed_at,
                 duration_ms=round(max(0.0, time.perf_counter() - cycle_started_perf) * 1000.0, 3),
+            )
+            _CANDLE_BUILD_STATE["last_cycle_timing"] = dict(
+                _CANDLE_BUILD_STATE["cycle_timing"]
             )
 
     phase_started_perf = _start_timing_phase("1m")
@@ -994,6 +1030,9 @@ def _finalize_due_candles_locked():
         _CANDLE_BUILD_STATE["cycles_completed"] = int(
             _CANDLE_BUILD_STATE.get("cycles_completed") or 0
         ) + 1
+        _CANDLE_BUILD_STATE["last_cycle_timing"] = dict(
+            _CANDLE_BUILD_STATE["cycle_timing"]
+        )
         _CANDLE_BUILD_STATE.update(
             active_symbol=None,
             stage=(
@@ -3207,6 +3246,30 @@ def snapshot():
             symbol: {int(stamp): dict(row) for stamp, row in rows.items()}
             for symbol, rows in _CALLBACK_MINUTE_OBSERVATIONS.items()
         }
+    # Keep receipt-minute evidence for trace display, but classify candle
+    # minutes using the exchange/source timestamp carried by each callback.
+    callback_source_minute_observations = {}
+    for symbol, receipt_rows in callback_minute_observations.items():
+        source_rows = {}
+        for receipt_stamp, receipt_row in receipt_rows.items():
+            source_stamp = receipt_row.get("latest_source_timestamp")
+            if source_stamp is None:
+                continue
+            try:
+                source_minute = int(float(source_stamp) // 60) * 60
+            except (TypeError, ValueError, OverflowError):
+                continue
+            target = source_rows.setdefault(source_minute, {
+                "callback_count": 0, "symbol_update_count": 0,
+                "latest_source_timestamp": None, "timestamp_source": None,
+                "receipt_minutes": [],
+            })
+            target["callback_count"] += int(receipt_row.get("callback_count") or 0)
+            target["symbol_update_count"] += int(receipt_row.get("symbol_update_count") or 0)
+            target["receipt_minutes"].append(receipt_stamp)
+            if target["latest_source_timestamp"] is None or float(source_stamp) > float(target["latest_source_timestamp"]):
+                target["latest_source_timestamp"] = source_stamp
+                target["timestamp_source"] = receipt_row.get("timestamp_source")
     with _QUEUE_DIAGNOSTICS_LOCK:
         queue_diagnostics = dict(_queue_diagnostics)
         queue_shard_diagnostics = {key: dict(value) for key, value in _queue_shard_diagnostics.items()}
@@ -3362,9 +3425,11 @@ def snapshot():
             }
         minute_continuity = _one_minute_session_continuity_diagnostic(
             candles.get((symbol, 1), {}).values(),
-            callback_minute_observations.get(symbol, {}),
+            callback_source_minute_observations.get(symbol, {}),
             socket_diagnostics.get("last_disconnect_at"),
             now,
+            generation_started_at=candle_build_state.get("feed_generation_started_at"),
+            receipt_minute_observations=callback_minute_observations.get(symbol, {}),
             calendar_available=bool(nse_calendar.get("available")),
             holidays=nse_calendar.get("holidays") or set(),
         )
@@ -3431,6 +3496,7 @@ def snapshot():
             **dict(candle_build_state),
             "mode": "SEQUENTIAL",
             "worker_count": 1,
+            "worker_alive": bool(_candle_builder_thread and _candle_builder_thread.is_alive()),
             "symbols_total": len(_SYMBOLS),
             "validation": {
                 "status": candle_validation_state.get("status", "PENDING"),
@@ -3982,6 +4048,11 @@ def _reset_active_candle_state_locked():
             between_passes_ms={"1m_to_5m": None, "5m_to_15m": None, "15m_to_validation": None},
             cycle_timing={"started_at": None, "completed_at": None, "duration_ms": None},
             initial_pass_started_at=None, initial_pass_completed_at=None,
+            feed_generation_started_at=time.time(),
+            builder_wakeups=0, cycles_started=0, cycles_completed=0,
+            last_builder_wakeup_at=None,
+            cycle_timing={"started_at": None, "completed_at": None, "duration_ms": None},
+            last_cycle_timing={"started_at": None, "completed_at": None, "duration_ms": None},
         )
         # Only a fresh feed generation with a cleared candle cache may clear
         # a previous reconnect gap. SDK auto-reconnect never calls this path.
