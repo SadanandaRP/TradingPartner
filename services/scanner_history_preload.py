@@ -516,7 +516,10 @@ def _run():
         # shutdown(wait=True) defeats cancellation and can keep application
         # shutdown waiting for every queued symbol. Running tasks are bounded by
         # the REST caller timeout; queued tasks are cancelled immediately.
-        pool.shutdown(wait=not _stop.is_set(), cancel_futures=_stop.is_set())
+        # Wait for the at-most-two active requests to unwind (the REST caller
+        # enforces a 25-second deadline) before releasing the process lock.
+        # Pending, not-yet-started symbol tasks have already been cancelled.
+        pool.shutdown(wait=True, cancel_futures=_stop.is_set())
 
     final = snapshot()
     failed = bool(final["errors"])
