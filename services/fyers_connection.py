@@ -462,7 +462,10 @@ def run_fyers_rest_call(
 
     call_timeout = _REST_CALL_TIMEOUT_SECONDS if timeout is None else max(0.1, float(timeout))
     try:
-        return future.result(timeout=call_timeout)
+        result = future.result(timeout=call_timeout)
+        if _REST_STOPPING.is_set():
+            raise RuntimeError("FYERS REST result discarded because application shutdown has begun.")
+        return result
     except FutureTimeoutError as exc:
         raise TimeoutError(f"FYERS REST {method} request timed out.") from exc
 
