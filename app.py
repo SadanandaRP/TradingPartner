@@ -68,10 +68,9 @@ async def lifespan(app: FastAPI):
 
 
 async def _stop_background_services():
-    """Stop background services concurrently with a bounded shutdown."""
+    """Stop every owned service in order and wait for its bounded stop routine."""
     import logging
     import threading
-    import time
 
     logger = logging.getLogger("tradingpartner.shutdown")
     from services.paper_guardian_worker import stop_guardian_worker
@@ -82,6 +81,8 @@ async def _stop_background_services():
     from services.premarket_intelligence import stop_premarket_worker
     from services.deferred_research_scheduler import stop_scheduler
 
+    # Stop the socket first so no new market events arrive while consumers and
+    # research workers are winding down. Each service owns and reports its join.
     tasks = (
         ("fyers_socket", stop_fyers_data_socket),
         ("rolling_indicators", stop_rolling_indicator_worker),
@@ -91,51 +92,31 @@ async def _stop_background_services():
         ("premarket_intelligence", stop_premarket_worker),
         ("deferred_research_scheduler", stop_scheduler),
     )
-    results = {}
-    result_lock = threading.Lock()
-
-    def run_task(name, callback):
+    still_running = []
+    for name, callback in tasks:
         try:
             result = callback()
             if not isinstance(result, dict):
                 result = {}
         except Exception as exc:
             logger.exception("Background service shutdown failed: %s", name)
-            result = {"shutdown_error": type(exc).__name__}
-        with result_lock:
-            results[name] = result
+            still_running.append(name + ":shutdown_error:" + type(exc).__name__)
+            continue
 
-    threads = []
-    for name, callback in tasks:
-        thread = threading.Thread(
-            target=run_task, args=(name, callback),
-            name=f"TradingPartnerStop-{name}", daemon=True,
-        )
-        threads.append(thread)
-        thread.start()
-
-    # The longest owned stop callback (scheduler + its two research workers)
-    # can legitimately take up to eight seconds. The previous six-second
-    # coordinator deadline abandoned that callback while it was still joining,
-    # producing a false "shutdown left active workers" report and racing process
-    # teardown. Keep the coordinator bounded, but allow every stop callback to
-    # finish within the Uvicorn graceful-shutdown window.
-    deadline = time.monotonic() + 6.0
-    for thread in threads:
-        thread.join(timeout=max(0.0, deadline - time.monotonic()))
-
-    still_running = [thread.name for thread in threads if thread.is_alive()]
-    for name, result in results.items():
         active = []
-        for key in ("worker_alive", "thread_alive", "worker_detached", "research_workers_alive",
-                    "socket_closer_alive", "post_connect_setup_pending"):
-            if result.get(key):
+        for key in ("worker_alive", "thread_alive", "worker_detached",
+                    "research_workers_alive", "socket_closer_alive",
+                    "post_connect_setup_pending"):
+            value = result.get(key)
+            if value is True:
                 active.append(key)
+            elif isinstance(value, list):
+                active.extend(str(item) for item in value)
         active.extend(result.get("pipeline_workers_alive") or [])
         if result.get("shutdown_error"):
             active.append("shutdown_error")
         if active:
-            still_running.append(name + ":" + ";".join(active))
+            still_running.append(name + ":" + ";".join(dict.fromkeys(active)))
 
     active_fyers = [
         thread.name for thread in threading.enumerate()
@@ -147,6 +128,8 @@ async def _stop_background_services():
             "Shutdown left active workers; process lock remains held until process exit: %s",
             ", ".join(still_running),
         )
+    else:
+        logger.info("All TradingPartner background workers stopped cleanly.")
     return still_running
 
 
