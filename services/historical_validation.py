@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from services.strategy_engine import evaluate_setup, aggregate_15m, dec
 from services.market_context import relative_strength_score, time_of_day_relative_volume
-from services.scan_validation import validate_candles
+from services.scan_validation import validate_candles, evaluate_two_r_outcome, summarize_two_r_outcomes
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -346,6 +346,66 @@ def regime_breakdown(trades):
     return result
 
 
+def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share="0.05"):
+    """Measure +2R-before-initial-stop from next-bar simulated entry, independently of portfolio fills.
+
+    Entry is the next completed 5m bar open with adverse entry slippage. The
+    execution bar is included because entry occurs at its open. This is a
+    price-path study, not a take-profit simulation or net profitability claim.
+    """
+    from datetime import timezone
+    slippage = dec(slippage_per_share)
+    outcomes = []
+    skipped = defaultdict(int)
+    for signal in signals:
+        symbol = signal.get("symbol")
+        rows = candles_by_symbol.get(symbol, [])
+        by_stamp = {normalize_epoch_seconds(row["timestamp"]): row for row in rows}
+        try:
+            signal_ts = normalize_epoch_seconds(signal["timestamp"])
+            execution_ts = signal_ts + 300
+            execution_bar = by_stamp.get(execution_ts)
+            if execution_bar is None:
+                skipped["NO_NEXT_BAR_FOR_EXECUTION"] += 1
+                continue
+            side = str(signal.get("side", "")).upper()
+            raw_open = dec(execution_bar["open"])
+            entry = raw_open + slippage if side == "LONG" else raw_open - slippage
+            if entry <= 0:
+                skipped["INVALID_SLIPPAGE_ADJUSTED_ENTRY"] += 1
+                continue
+            local = datetime.fromtimestamp(execution_ts, timezone.utc).astimezone(IST)
+            minute = local.hour * 60 + local.minute - (9 * 60 + 15)
+            bucket_start = 9 * 60 + 15 + max(0, minute // 30) * 30
+            bucket_end = min(bucket_start + 30, 15 * 60 + 30)
+            bucket = f"{bucket_start // 60:02d}:{bucket_start % 60:02d}-{bucket_end // 60:02d}:{bucket_end % 60:02d}"
+            outcome_signal = {
+                "symbol": symbol, "side": side, "entry_price": str(entry),
+                "stop_loss": signal["stop"], "signal_timestamp": signal_ts,
+                "entry_time_bucket": bucket,
+                "market_regime": signal.get("regime_proxy"),
+            }
+            result = evaluate_two_r_outcome(
+                outcome_signal, rows, costs_per_share=0)
+            result["execution_timestamp"] = execution_ts
+            result["entry_slippage_per_share"] = str(slippage)
+            outcomes.append(result)
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            skipped["INVALID_SIGNAL_OR_CANDLE_DATA"] += 1
+    summary = summarize_two_r_outcomes(outcomes)
+    summary["signals_evaluated"] = len(outcomes)
+    summary["signals_skipped"] = sum(skipped.values())
+    summary["skip_reasons"] = dict(skipped)
+    summary["method"] = "NEXT_5M_OPEN_WITH_ADVERSE_ENTRY_SLIPPAGE_PRICE_ONLY"
+    summary["costs_included"] = False
+    summary["warning"] = (
+        "This measures whether price reached +2R before the initial stop; "
+        "it excludes brokerage, taxes, exit slippage and portfolio constraints. "
+        "It is not a net win rate, take-profit execution, or profitability estimate."
+    )
+    return summary
+
+
 def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *,
                           progress_callback=None, replay_at_70=None):
     """Compare 70/75/80 thresholds from one lowest-threshold point-in-time replay.
@@ -387,6 +447,9 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             "win_rate_pct": backtest.get("win_rate_pct"),
             "profit_factor": backtest.get("profit_factor"),
             "max_drawdown_pct": backtest.get("max_drawdown_pct"),
+            "two_r_before_initial_stop": _historical_two_r_outcomes(
+                candles_by_symbol, selected,
+                slippage_per_share=historical_simulation_kwargs().get("slippage_per_share", "0.05")),
         }
     return {"baseline_threshold": "75", "thresholds": runs,
             "replay_passes": 1,
