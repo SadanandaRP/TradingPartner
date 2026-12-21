@@ -304,6 +304,27 @@ def _one_minute_session_continuity_diagnostic(
         detail for detail in unconfirmed_details
         if detail["timestamp"] in recent_expected_set
     ]
+    # Per-minute evidence snapshot: diagnostic only; never changes bucket state.
+    rows_by_stamp = {stamp: row for stamp, row in valid_rows}
+    recent_minute_diagnostics = []
+    for stamp in recent_expected:
+        row = rows_by_stamp.get(stamp)
+        evidence = callback_evidence.get(stamp) or {}
+        recent_minute_diagnostics.append({
+            "timestamp": stamp,
+            "observed": row is not None,
+            "ticks": int(row.get("ticks") or 0) if row else 0,
+            "complete": row.get("complete") is True if row else False,
+            "minute_coverage_valid": row.get("minute_coverage_valid") if row else None,
+            "coverage_reason": (
+                row.get("minute_coverage_reason")
+                or row.get("completion_reason")
+                or ("ROW_NOT_CREATED" if not row else "COVERAGE_REASON_NOT_RECORDED")
+            ),
+            "callback_updates": int(evidence.get("symbol_update_count") or 0),
+            "latest_source_timestamp": evidence.get("latest_source_timestamp"),
+            "timestamp_source": evidence.get("timestamp_source"),
+        })
     recent_row_unconfirmed = sorted(recent_expected_set & unconfirmed_stamps)
     recent_unobserved_unconfirmed = sorted(
         set(recent_classifications["UNCONFIRMED"])
@@ -351,6 +372,7 @@ def _one_minute_session_continuity_diagnostic(
         "recent_unconfirmed_details": recent_unconfirmed_details[:30],
         "recent_forming_timestamps": recent_forming[:30],
         "recent_expected_timestamps": recent_expected,
+        "recent_minute_diagnostics": recent_minute_diagnostics,
         "recent_window_status": (
             "READY" if recent_expected else
             "OUTSIDE_REGULAR_SESSION" if is_trading_day else session_state
