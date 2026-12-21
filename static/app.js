@@ -1062,6 +1062,19 @@ function renderDataFeedQuality(payload){
  set('datafeed-15m-symbols',timeframeRows[2].completed+' / '+(expected||'—')+' · '+timeframeRows[2].recent+' · '+timeframeRows[2].continuous);
 set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  set('datafeed-reason','Per-symbol candle gaps remain visible diagnostics. Scanner startup has one global gate: Data Feed Quality must be VALID. Each symbol is assessed independently for research and paper-entry eligibility.');
+ const prep=p.data_preparation||{};
+ const prepRows=prep.per_symbol&&typeof prep.per_symbol==='object'?Object.entries(prep.per_symbol):[];
+ const prepCell=value=>'<span class="prep-stage '+(value==='PASSED'?'pass':value==='FAILED'?'fail':'neutral')+'">'+escHtml(value||'NOT CHECKED')+'</span>';
+ const prepBody=prepRows.map(([symbol,row])=>{
+  const stages=row.stages||{};
+  const stageValues=['five_minute_integrity','five_minute_freshness','fifteen_minute_sync','session_volume_provenance','historical_volume_baseline'].map(key=>prepCell(stages[key]));
+  const ready=row.status==='READY';
+  return '<tr><td><b>'+escHtml(symbol)+'</b></td>'+stageValues.map(value=>'<td>'+value+'</td>').join('')+'<td><b class="'+(ready?'text-good':'text-warn')+'">'+escHtml(row.status||'DIAGNOSTICS ONLY')+'</b><small>'+escHtml(row.reason||'No additional reason reported')+'</small></td></tr>';
+ }).join('');
+ set('datafeed-preparation-summary',
+  Number(prep.symbols_prepared||0)+' / '+Number(prep.symbols_expected||0)+' symbols passed every exposed stage · volume provenance and 20-session baseline are NOT EXPOSED when unavailable · REST requests '+Number(prep.rest_requests_made||0));
+ const prepTable=$('datafeed-preparation-table');
+ if(prepTable)prepTable.innerHTML=prepBody||'<tr><td colspan="7" class="empty-cell">No read-only preparation diagnostics available.</td></tr>';
  set('candle-build-mode',String(progress.mode||'SEQUENTIAL'));
  set('candle-build-active',active?((validating?'VALIDATING · ':'BUILDING · ')+active):('LAST SYMBOL · '+(progress.last_symbol||'—')));
  const auditStatus=String(p.candle_missing_symbols_status||'WAITING').replaceAll('_',' ');

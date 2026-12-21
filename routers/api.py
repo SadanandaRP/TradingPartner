@@ -922,6 +922,92 @@ def stock_universe_configuration():
   "paper_only": True, "live_orders_enabled": False, "entry_authorized": False}
 
 
+
+def _read_only_data_preparation(payload):
+ """Summarize preparation evidence already present in the feed snapshot.
+
+ Display-only: no history/REST requests, candle mutation, or readiness changes.
+ """
+ import math
+ per_symbol = {}
+ failures = {}
+ prepared = 0
+ for item in payload.get("symbols") or []:
+  symbol = str(item.get("symbol") or "")
+  if not symbol:
+   continue
+  frames = item.get("candles") or {}
+  five = frames.get("5m") or {}
+  fifteen = frames.get("15m") or {}
+  five_quality = five.get("latest_quality") or {}
+  fifteen_quality = fifteen.get("latest_quality") or {}
+
+  def stage(available, passed):
+   return "NOT CHECKED" if not available else ("PASSED" if passed else "FAILED")
+
+  five_integrity_available = all(key in five_quality for key in ("price_quality", "coverage_status", "source_provenance"))
+  five_integrity_passed = (
+   five_quality.get("price_quality") == "VALID"
+   and five_quality.get("coverage_status") == "COMPLETE"
+   and five_quality.get("source_provenance") == "OBSERVED"
+  )
+  try:
+   five_age = float(five.get("latest_completed_age_seconds"))
+   five_fresh_available = math.isfinite(five_age)
+  except (TypeError, ValueError, OverflowError):
+   five_age = None
+   five_fresh_available = False
+  five_fresh_passed = five_fresh_available and 0 <= five_age <= 360.0
+
+  try:
+   fifteen_age = float(fifteen.get("latest_completed_age_seconds"))
+   fifteen_fresh_available = math.isfinite(fifteen_age)
+  except (TypeError, ValueError, OverflowError):
+   fifteen_age = None
+   fifteen_fresh_available = False
+  fifteen_sync_available = all(key in fifteen_quality for key in ("price_quality", "coverage_status", "source_provenance"))
+  fifteen_sync_passed = (
+   fifteen_quality.get("price_quality") == "VALID"
+   and fifteen_quality.get("coverage_status") == "COMPLETE"
+   and fifteen_quality.get("source_provenance") == "OBSERVED"
+   and fifteen_fresh_available and 0 <= fifteen_age <= 1200.0
+  )
+  stages = {
+   "five_minute_integrity": stage(five_integrity_available, five_integrity_passed),
+   "five_minute_freshness": stage(five_fresh_available, five_fresh_passed),
+   "fifteen_minute_sync": stage(fifteen_sync_available and fifteen_fresh_available, fifteen_sync_passed),
+   "session_volume_provenance": "NOT EXPOSED",
+   "historical_volume_baseline": "NOT EXPOSED",
+  }
+  all_passed = all(value == "PASSED" for value in stages.values())
+  if all_passed:
+   prepared += 1
+  failed = [name for name, value in stages.items() if value == "FAILED"]
+  if failed:
+   failures[symbol] = failed
+  per_symbol[symbol] = {
+   "stages": stages,
+   "status": "READY" if all_passed else "DIAGNOSTICS ONLY",
+   "five_minute_age_seconds": five_age,
+   "fifteen_minute_age_seconds": fifteen_age,
+   "reason": (", ".join(failed) if failed else
+              "Volume provenance and 20-session baseline are not exposed by this read-only snapshot."),
+  }
+ return {
+  "status": "READ_ONLY_DIAGNOSTICS",
+  "source": "EXISTING_SOCKET_QUALITY_SNAPSHOT",
+  "symbols_expected": len(per_symbol),
+  "symbols_prepared": prepared,
+  "symbols_with_stage_failures": failures,
+  "per_symbol": per_symbol,
+  "rest_requests_made": 0,
+  "mutates_feed_state": False,
+  "changes_data_feed_quality_gate": False,
+  "entry_authorized": False,
+  "live_orders_enabled": False,
+ }
+
+
 @router.get('/data-feed/quality')
 def data_feed_quality():
  """Inspect feed health and any active fresh-observation run without REST usage."""
@@ -929,6 +1015,7 @@ def data_feed_quality():
  from services.fyers_rest_telemetry import snapshot as rest_usage_snapshot
  state = socket_snapshot()
  payload = _apply_scanner_startup_readiness(_apply_fresh_data_feed_check(_build_data_feed_quality(state), state))
+ payload["data_preparation"] = _read_only_data_preparation(payload)
  payload["fyers_rest_usage"] = rest_usage_snapshot()
  from services.rolling_indicators import snapshot as rolling_indicator_snapshot
  from services.scanner_history_preload import snapshot as rolling_history_preload_snapshot
