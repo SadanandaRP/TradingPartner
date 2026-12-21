@@ -1185,6 +1185,15 @@ function renderDataFeedQuality(payload){
  markSnapshot('datafeed','snapshot-datafeed-freshness',payload?.observed_at||payload?.snapshot_at||payload?.generated_at||null,'feed / candle diagnostics');
  state.dataFeedQuality=payload||{};
  const p=payload||{};
+ const chainSnapshot=$('candle-source-chain-snapshot');
+ if(chainSnapshot){
+  const sourceAt=p.observed_at||p.snapshot_at||p.generated_at||null;
+  const sourceMs=sourceTimestampMs(sourceAt);
+  const receivedAt=new Date().toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+  const sourceTime=sourceMs?new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(sourceMs))+' IST':'SOURCE TIME UNAVAILABLE';
+  chainSnapshot.textContent='SNAPSHOT · '+sourceTime+' · RECEIVED '+receivedAt+' IST';
+  chainSnapshot.title=sourceMs?'Timestamp supplied by the data-feed quality API; received time is when this browser rendered the response.':'The API did not provide observed_at, snapshot_at or generated_at; received time is browser receipt time only.';
+ }
  const progress=p.candle_construction_progress||{};
  const counts=progress.completed_symbols||{};
  const percentages=progress.percentages||{};
