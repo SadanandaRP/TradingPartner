@@ -259,5 +259,5 @@ def stop_premarket_worker():
     with _lock:
         thread = _thread
     if thread and thread.is_alive():
-        thread.join(timeout=3.0)
+        thread.join(timeout=12.0)
     return snapshot()
