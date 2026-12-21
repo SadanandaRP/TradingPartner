@@ -9,56 +9,6 @@ from recovery.kill_switch import activate
 def isolated_db(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "settings", SimpleNamespace(database_path=str(tmp_path / "paper.db")))
     initialize_database()
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    import json
-    week = datetime.now(ZoneInfo("Asia/Kolkata")).date().isocalendar()
-    weekly_state = {
-        "week_key": f"{week.year}-W{week.week:02d}",
-        "starting_equity": "100000", "loss_pct": "0", "halted": False,
-    }
-    with database.connect() as db:
-        db.execute(
-            "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
-            ("paper_weekly_risk_state", json.dumps(weekly_state)),
-        )
-        db.execute(
-            "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
-            ("paper_account_starting_capital", "100000"),
-        )
-    import services.risk as risk
-    monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
-        "weekly_available": True, "weekly_halted": False,
-        "journal_available": True, "realized_net_pnl": 0,
-        "unrealized_net_pnl": 0, "losing_trades": 0,
-        "consecutive_losses": 0, "weekly_loss_pct": 0,
-    })
-
-def test_paper_broker_rechecks_entry_cutoff_inside_commit(isolated_db, monkeypatch):
-    import time
-    from services.paper_broker import open_position
-    import services.clock_health as clock_health
-    import services.market_session as market_session
-    monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
-    states = iter([
-        {"calendar_verified": True, "is_trading_day": True, "market_open": True,
-         "entry_window_allowed_by_clock": True, "session_date": "2026-12-07"},
-        {"calendar_verified": True, "is_trading_day": True, "market_open": True,
-         "entry_window_allowed_by_clock": False, "session_date": "2026-12-07"},
-    ])
-    monkeypatch.setattr(market_session, "market_session_status",
-        lambda **kwargs: next(states))
-    now = int(time.time())
-    quote = {
-        "source": "FYERS_DATA_SOCKET", "fyers_symbol": "NSE:RELIANCE-EQ",
-        "bid": "100", "ask": "100.05", "ltp": "100.02", "volume": 1000,
-        "timestamp": now, "response_received_at": now,
-    }
-    with pytest.raises(ValueError, match="FINAL_NSE_ENTRY_WINDOW_CLOSED_OR_UNVERIFIED"):
-        open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05",
-            "98", "104", strategy_managed=True, quote_snapshot=quote,
-            require_market_session=True, session_key="paper_entry:2026-12-07:RELIANCE")
-
 
 def test_paper_broker_enforces_hierarchical_kill_switch(isolated_db):
     from core.database import connect

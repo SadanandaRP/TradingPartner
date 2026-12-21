@@ -16,8 +16,9 @@ import time
 from services.strategy_engine import adx_wilder_state, atr, ema, relative_volume, vwap
 from core.time_utils import epoch_ist_date
 
-# Unbounded handoff queue: completed updates are never dropped when indicators lag.
-_QUEUE = queue.Queue()
+_QUEUE = queue.Queue(maxsize=256)
+_PENDING_PAYLOADS = {}
+_QUEUED_SYMBOLS = set()
 _LOCK = threading.RLock()
 _STOP = threading.Event()
 _THREAD = None
@@ -87,10 +88,24 @@ def _merge_payloads(previous, incoming):
 
 
 def _enqueue_payload(payload):
-    """Transfer a completed-candle payload without acquiring rolling state locks."""
+    """Coalesce incremental snapshots per symbol without blocking the publisher."""
     if _STOP.is_set():
         return False
-    _QUEUE.put_nowait(payload)
+    symbol = str(payload["symbol"])
+    with _LOCK:
+        _PENDING_PAYLOADS[symbol] = _merge_payloads(
+            _PENDING_PAYLOADS.get(symbol), payload,
+        )
+        if symbol in _QUEUED_SYMBOLS:
+            _STATE["published"] += 1
+            return True
+        try:
+            _QUEUE.put_nowait(symbol)
+        except queue.Full:
+            _STATE["dropped"] += 1
+            return False
+        _QUEUED_SYMBOLS.add(symbol)
+        _STATE["published"] += 1
     return True
 
 
@@ -108,6 +123,12 @@ def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, gen
         "feed_generation": int(feed_generation),
         "published_at": time.time(),
     }
+    # Keep the latest full snapshot so history completion can trigger initialization
+    # even when no new candle arrives at that exact moment.
+    with _LOCK:
+        _LATEST_PAYLOADS[payload["symbol"]] = _merge_payloads(
+            _LATEST_PAYLOADS.get(payload["symbol"]), payload,
+        )
     return _enqueue_payload(payload)
 
 
@@ -128,28 +149,22 @@ def publish_completed_candle_updates(
     }
     if not payload["five"] and not payload["fifteen"]:
         return True
+    with _LOCK:
+        _LATEST_PAYLOADS[payload["symbol"]] = _merge_payloads(
+            _LATEST_PAYLOADS.get(payload["symbol"]), payload,
+        )
     return _enqueue_payload(payload)
 
 
 def notify_history_preload_complete(symbol):
-    """Initialize rolling indicators from history even before a live bar closes."""
+    """Invalidate any prior seed and retry the latest snapshot after preload completes."""
     key = str(symbol)
     with _LOCK:
         _HISTORY_SEEDS.pop(key, None)
         _ROLLING_STATES.pop(key, None)
         payload = _LATEST_PAYLOADS.get(key)
-    if _STOP.is_set():
+    if payload is None or _STOP.is_set():
         return False
-    if payload is None:
-        # A fresh-start preload can finish before the first completed live
-        # candle. Queue an empty live payload so the worker calculates and
-        # publishes historical indicator values immediately. Readiness remains
-        # WARMING until current-session completed candles satisfy its gates.
-        payload = {
-            "symbol": key, "five": (), "fifteen": (),
-            "generation": 0, "feed_generation": 0,
-            "published_at": time.time(),
-        }
     return _enqueue_payload(dict(payload))
 
 
@@ -531,16 +546,26 @@ def _worker():
         _STATE.update(status="RUNNING", last_error=None)
     while not _STOP.is_set():
         try:
-            payload = _QUEUE.get(timeout=0.25)
+            symbol = _QUEUE.get(timeout=0.25)
         except queue.Empty:
+            # Retry any snapshots retained after queue saturation. This makes
+            # overflow recoverable even if that symbol receives no new tick.
+            with _LOCK:
+                for pending_symbol in tuple(_PENDING_PAYLOADS):
+                    if pending_symbol in _QUEUED_SYMBOLS:
+                        continue
+                    try:
+                        _QUEUE.put_nowait(pending_symbol)
+                    except queue.Full:
+                        break
+                    _QUEUED_SYMBOLS.add(pending_symbol)
             continue
         try:
-            symbol = str(payload["symbol"])
             with _LOCK:
-                _STATE["published"] += 1
-                _LATEST_PAYLOADS[symbol] = _merge_payloads(
-                    _LATEST_PAYLOADS.get(symbol), payload,
-                )
+                payload = _PENDING_PAYLOADS.pop(symbol, None)
+                _QUEUED_SYMBOLS.discard(symbol)
+            if payload is None:
+                continue
             with _LOCK:
                 previous = _STATE["symbols"].get(symbol) or {}
             if int(payload.get("generation") or 0) < int(previous.get("generation") or 0):
@@ -579,6 +604,8 @@ def start_rolling_indicator_worker():
         _HISTORY_SEEDS.clear()
         _ROLLING_STATES.clear()
         _LATEST_PAYLOADS.clear()
+        _PENDING_PAYLOADS.clear()
+        _QUEUED_SYMBOLS.clear()
         _STATE.update(
             status="STARTING", published=0, processed=0, dropped=0,
             failed_symbols=0, last_error=None, last_processed_at=None, symbols={},

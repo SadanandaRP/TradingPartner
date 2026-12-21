@@ -15,7 +15,7 @@ def _prepare(monkeypatch, tmp_path, db_name):
     monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
     monkeypatch.setattr(market_session, "market_session_status", lambda *a, **k: {
         "status": "OPEN", "session_date": "2026-12-07", "calendar_verified": True,
-        "is_trading_day": True, "market_open": True, "entry_window_allowed_by_clock": True,
+        "is_trading_day": True, "entry_window_allowed_by_clock": True,
     })
     monkeypatch.setattr(journal, "verify_chain", lambda: {"valid": True})
 
@@ -59,7 +59,6 @@ def test_automatic_paper_mode_does_not_require_l2_depth(tmp_path, monkeypatch):
 
     _prepare(monkeypatch, tmp_path, "automatic-paper-depth.db")
     monkeypatch.setattr(authority, "assess_quality", lambda **kwargs: {"status": "VALID", "reasons": []})
-    monkeypatch.setattr(authority, "_validated_local_candle_evidence", lambda *a, **k: {"valid": True, "reason": None})
     quote = _valid_quote()
     quote.update({"depth_valid": False, "depth_source": None})
     quote.pop("bid_depth_qty")

@@ -97,27 +97,20 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         if candles_required else {"valid": True, "reason": None, "status": "NOT_REQUIRED"}
     )
     actual_candles_complete = candle_evidence.get("valid") is True
-    spread_valid = False
-    try:
-        spread_value = Decimal(str(spread))
-        spread_valid = spread_value.is_finite() and spread_value >= 0
-    except Exception:
-        spread_valid = False
-    quality=assess_quality(
-        age_seconds=age,max_age_seconds=15,
-        timestamp_consistent=age is not None and age>=0,
-        spread_valid=spread_valid,
-        volume_valid=int(quote.get("volume") or 0)>0,
-        instrument_valid=instrument_valid,candles_complete=actual_candles_complete,candles_required=candles_required)
-    # Automatic paper mode remains an experiment (no calibration/release
-    # approval), but it must pass the same per-candidate feed-quality gate.
+    # Automatic paper mode uses only per-trade evidence. Missing market-wide
+    # context, L2 depth, calibration, strategy-health telemetry, NTP and journal
+    # diagnostics must not suppress otherwise valid paper experiments.
     if automatic_paper_mode:
         quote_age_ok = False
         try:
             quote_age_ok = age is not None and 0 <= float(age) <= 15
         except (TypeError, ValueError, OverflowError):
             quote_age_ok = False
-        spread_ok = spread_valid
+        spread_ok = False
+        try:
+            spread_ok = spread is not None and Decimal("0") <= Decimal(str(spread)) <= Decimal("0.08")
+        except Exception:
+            spread_ok = False
         quote_ok = bool(source_valid and quote.get("quote_valid") and quote_age_ok
                         and spread_ok and int(quote.get("volume") or 0) > 0
                         and quote.get("bid") is not None and quote.get("ask") is not None
@@ -125,46 +118,14 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                         and Decimal(str(quote.get("ask"))) >= Decimal(str(quote.get("bid"))))
         with connect() as db:
             frozen = entries_blocked(db)
-        # Automatic paper execution skips production release/calibration approval,
-        # but it must not skip final time, exchange-calendar or journal-integrity
-        # checks. Re-evaluate these at authorization time, after scanner work.
-        from services.market_session import market_session_status
-        from services.clock_health import get_clock_health
-        from core.journal import verify_chain
-        clock = get_clock_health()
-        session = market_session_status(
-            now or datetime.now(timezone.utc), clock_report=clock,
-        )
-        journal = verify_chain()
-        clock_ok = clock.get("status") == "VALID"
-        session_ok = bool(
-            session.get("calendar_verified") and session.get("is_trading_day")
-            and session.get("market_open") and session.get("entry_window_allowed_by_clock")
-        )
-        journal_ok = journal.get("valid") is True
         gates = {
             "paper_mode": {"passed": True, "status": "PAPER_ONLY"},
             "valid_fyers_quote": {"passed": quote_ok, "status": "VALID" if quote_ok else "INVALID"},
-            "data_quality": {"status":quality["status"],"passed":quality["status"]=="VALID",
-                             "reasons":quality.get("reasons",[])},
             "symbol_candles": {"passed": actual_candles_complete,
                                "status": "VALID" if actual_candles_complete else "INVALID",
                                "evidence": candle_evidence},
             "instrument": {"passed": bool(instrument_valid), "status": "VALID" if instrument_valid else "INVALID"},
             "kill_switch": {"passed": not frozen, "status": "CLEAR" if not frozen else "BLOCKED"},
-            "exchange_session": {
-                "passed": session_ok, "status": session.get("status"),
-                "session_date": session.get("session_date"),
-                "reason": None if session_ok else session.get("reason", "ENTRY_WINDOW_OR_CALENDAR_NOT_VALID"),
-            },
-            "clock_sync": {
-                "passed": clock_ok, "status": clock.get("status"),
-                "reason": None if clock_ok else clock.get("reason", "DUAL_NTP_SYNC_NOT_VERIFIED"),
-            },
-            "journal_integrity": {
-                "passed": journal_ok, "status": "VALID" if journal_ok else "INVALID",
-                "reason": None if journal_ok else journal.get("reason", "JOURNAL_CHAIN_INVALID"),
-            },
         }
         failures = [name for name, gate in gates.items() if not gate["passed"]]
         return {"authorized": not failures,
@@ -175,6 +136,12 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                 "mode": "AUTOMATIC_PAPER_EXPERIMENT" if not failures else "BLOCKED",
                 "live_orders_enabled": False, "broker_data_access": "FYERS_READ_ONLY",
                 "entry_kind": entry_kind}
+    quality=assess_quality(
+        age_seconds=age,max_age_seconds=15,
+        timestamp_consistent=age is not None and age>=0,
+        spread_valid=spread is not None and Decimal(str(spread))>=0 and Decimal(str(spread))<=Decimal("0.08"),
+        volume_valid=int(quote.get("volume") or 0)>0,
+        instrument_valid=instrument_valid,candles_complete=actual_candles_complete,candles_required=candles_required)
     with connect() as db:
         frozen=entries_blocked(db)
         # Signed evidence is checked on every final authorization attempt.

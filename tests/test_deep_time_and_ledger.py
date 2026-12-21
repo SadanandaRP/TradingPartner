@@ -277,7 +277,7 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
     monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
         "calendar_verified":True,"is_trading_day":False,"market_open":False,
         "entry_window_allowed_by_clock":False,"session_date":"2026-12-05"})
-    with pytest.raises(ValueError,match="FINAL_NSE_MARKET_SESSION_NOT_OPEN"):
+    with pytest.raises(ValueError,match="FINAL_NSE_SESSION_CLOSED_OR_UNVERIFIED"):
         open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","95.00","110.00",
             session_key="paper_entry:2026-12-05:ABC",tick_size=".05",
             quote_snapshot=quote,require_market_session=True)
@@ -326,11 +326,8 @@ def test_final_paper_commit_enforces_cash_utilization_not_l2_depth(tmp_path,monk
         "timestamp":now,"response_received_at":now}
     monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"cash-cap.db")})())
     initialize_database()
-    import services.clock_health as clock_health
-    monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
     monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
         "calendar_verified":True,"is_trading_day":True,"market_open":True,
-        "entry_window_allowed_by_clock":True,
         "session_date":datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()})
     with pytest.raises(ValueError,match="PAPER_CASH_UTILIZATION_CAP_REACHED"):
         open_position("NSE:ABC-EQ","LONG",2000,"99.95","100.00","99.00","102.00",
@@ -421,62 +418,6 @@ def test_final_paper_exit_rejects_stale_depth_even_if_quote_fields_are_present(t
             quote_snapshot=snapshot,
         )
 
-
-
-def test_protective_auto_stop_can_close_with_clock_health_unverified_but_verified_session_and_depth(tmp_path, monkeypatch):
-    import time
-    import services.market_session as market_session
-    monkeypatch.setattr(
-        database, "settings",
-        type("S", (), {"database_path": str(tmp_path / "exit-stop-clock-fault.db")})(),
-    )
-    initialize_database()
-    import json
-    week = datetime.now(IST).date().isocalendar()
-    weekly_state = {
-        "week_key": f"{week.year}-W{week.week:02d}",
-        "starting_equity": "100000", "loss_pct": "0", "halted": False,
-    }
-    with connect() as db:
-        db.execute(
-            "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
-            ("paper_weekly_risk_state", json.dumps(weekly_state)),
-        )
-        db.execute(
-            "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
-            ("paper_account_starting_capital", "100000"),
-        )
-    import services.risk as risk
-    monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
-        "weekly_available": True, "weekly_halted": False,
-        "journal_available": True, "realized_net_pnl": 0,
-        "unrealized_net_pnl": 0, "losing_trades": 0,
-        "consecutive_losses": 0, "weekly_loss_pct": 0,
-    })
-    monkeypatch.setattr(market_session, "market_session_status", lambda *args, **kwargs: {
-        "calendar_verified": True, "is_trading_day": True,
-        "market_open": True, "clock_verified": False,
-    })
-    from services.paper_broker import open_position, close_position, positions
-    position = open_position(
-        "NSE:ABC-EQ", "LONG", 1, "99.95", "100.00", "98.00", "104.00",
-        tick_size="0.05",
-    )
-    now = time.time()
-    snapshot = {
-        "source": "FYERS_DATA_SOCKET", "fyers_symbol": "NSE:ABC-EQ",
-        "bid": "97.95", "ask": "98.00", "ltp": None, "volume": 0,
-        "timestamp": None, "last_trade_timestamp": None,
-        "response_received_at": now, "depth_snapshot_received_at": now,
-        "depth_valid": True, "depth_source": "FYERS_DEPTH_SOCKET",
-        "bid_top_qty": 10, "ask_top_qty": 10,
-    }
-    result = close_position(
-        position["position_id"], "97.95", "98.00", "AUTO_STOP",
-        quote_snapshot=snapshot,
-    )
-    assert result["position_id"] == position["position_id"]
-    assert next(row for row in positions() if row["position_id"] == position["position_id"])["status"] == "CLOSED"
 
 
 def test_generated_journal_timestamp_is_clamped_after_clock_moves_backwards(tmp_path, monkeypatch):

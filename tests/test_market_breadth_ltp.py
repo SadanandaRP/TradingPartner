@@ -30,7 +30,6 @@ def test_fresh_socket_ltp_counts_for_breadth_without_bid_ask(monkeypatch):
         lambda **kwargs: {
             "quote_valid": False,
             "quote_fresh": True,
-            "entry_eligible": False,
             "spread_pct": None,
             "last_trade_age_seconds": 0.1,
             "snapshot_age_seconds": 0.1,

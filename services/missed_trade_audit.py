@@ -23,20 +23,13 @@ from services.scan_validation import validate_candles
 
 IST = ZoneInfo("Asia/Kolkata")
 _LOCK = RLock()
-_AUDIT_THREAD = None
 _JOB = {"status": "NOT_RUN", "job_id": None, "started_at": None,
         "completed_at": None, "symbols_total": 0, "symbols_done": 0,
-        "stage": "NOT_RUN", "progress_pct": 0, "history_symbols_done": 0,
-        "replay_symbols_done": 0, "replay_symbols_total": 0, "heartbeat_at": None,
         "results": [], "potential_setups": [], "failures": [],
         "scanner_reconciliation": {"status": "NOT_RUN", "scan_cycles_found": 0, "records_found": 0,
                                    "patterns_compared": 0, "counts_by_status": {}},
         "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False,
         "parallel_fallback": None}
-
-
-def worker_thread():
-    return _AUDIT_THREAD
 
 
 def snapshot():
@@ -210,19 +203,6 @@ def _audit_replay_worker(payload):
     return replay_symbol(symbol, daily, intraday, tick_size=tick_size, now=now)
 
 
-def _terminate_replay_pool(pool):
-    """Stop running child processes immediately when the research window closes."""
-    terminate = getattr(pool, "terminate_workers", None)
-    if callable(terminate):
-        terminate()
-        return
-    processes = list((getattr(pool, "_processes", None) or {}).values())
-    for process in processes:
-        if process.is_alive():
-            process.terminate()
-    pool.shutdown(wait=True, cancel_futures=True)
-
-
 def reconcile_scanner_pattern(setup, scan_records):
     """Compare an audit pattern with persisted scanner observations; never infer missing evidence."""
     symbol = str(setup.get("symbol") or "").upper()
@@ -341,25 +321,10 @@ def _load_scanner_records(session_date):
     return records
 
 
-def _research_window_closed():
-    from services.deferred_research_scheduler import should_stop_research
-    return should_stop_research()
-
-
-def _pause_for_market_open():
-    with _LOCK:
-        _JOB.update({"status": "QUEUED_FOR_SAFE_WINDOW", "stage": "PAUSED_AT_MARKET_OPEN",
-                     "heartbeat_at": datetime.now(IST).isoformat(),
-                     "detail": "Research paused at NSE market open; it will resume in the next safe window.",
-                     "entry_authorized": False, "live_orders_enabled": False})
-
-
 def _run_job(job_id, symbols):
     started = datetime.now(IST).isoformat()
     with _LOCK:
-        _JOB.update({"status": "RUNNING", "stage": "HISTORY_FETCH", "progress_pct": 0,
-                     "history_symbols_done": 0, "replay_symbols_done": 0,
-                     "heartbeat_at": started, "job_id": job_id, "started_at": started,
+        _JOB.update({"status": "RUNNING", "job_id": job_id, "started_at": started,
                      "completed_at": None, "symbols_total": len(symbols),
                      "symbols_done": 0, "results": [], "potential_setups": [],
                      "failures": [], "scanner_reconciliation": {"status": "PENDING", "scan_cycles_found": 0,
@@ -374,8 +339,6 @@ def _run_job(job_id, symbols):
     except Exception as exc:
         with _LOCK:
             _JOB["status"] = "ERROR"
-            _JOB["stage"] = "ERROR"
-            _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
             _JOB["failures"] = [{"reason": str(exc)[:220] or "INSTRUMENT_MASTER_UNAVAILABLE"}]
             _JOB["completed_at"] = datetime.now(IST).isoformat()
         return
@@ -384,9 +347,6 @@ def _run_job(job_id, symbols):
     # independent CPU replay stage is parallelized after validated inputs
     # have been collected.
     for index, symbol in enumerate(symbols):
-        if _research_window_closed():
-            _pause_for_market_open()
-            return
         try:
             if symbol not in master.get("tick_sizes", {}):
                 raise ValueError("INSTRUMENT_TICK_SIZE_MISSING")
@@ -401,47 +361,19 @@ def _run_job(job_id, symbols):
         except Exception as exc:
             with _LOCK:
                 _JOB["failures"].append({"symbol": symbol, "reason": type(exc).__name__})
-        finally:
-            with _LOCK:
-                _JOB["history_symbols_done"] = index + 1
-                _JOB["stage"] = "HISTORY_FETCH"
-                _JOB["progress_pct"] = round(50 * (index + 1) / max(1, len(symbols)), 1)
-                _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
+                _JOB["symbols_done"] = index + 1
         # Preserve the existing FYERS request pacing; parallel workers never
         # issue broker requests.
         if index < len(symbols) - 1:
-            from services.deferred_research_scheduler import should_stop_research
-            if should_stop_research():
-                _pause_for_market_open()
-                return
-            # Preserve the established pacing while remaining responsive to the
-            # scheduler's market-open stop signal.
-            for _ in range(51):
-                if should_stop_research():
-                    _pause_for_market_open()
-                    return
-                sleep(0.1)
-
-    if _research_window_closed():
-        _pause_for_market_open()
-        return
+            sleep(5.1)
 
     if replay_tasks:
         completed_symbols = set()
-        with _LOCK:
-            _JOB["stage"] = "POINT_IN_TIME_REPLAY"
-            _JOB["replay_symbols_done"] = 0
-            _JOB["replay_symbols_total"] = len(replay_tasks)
-            _JOB["progress_pct"] = 50.0
-            _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
         def publish_replay(symbol, result):
             with _LOCK:
                 _JOB["results"].append({k: v for k, v in result.items() if k != "potential_setups"})
                 _JOB["potential_setups"].extend(result["potential_setups"])
-                _JOB["replay_symbols_done"] = min(len(replay_tasks), _JOB["replay_symbols_done"] + 1)
-                _JOB["symbols_done"] = _JOB["replay_symbols_done"]
-                _JOB["progress_pct"] = round(50 + 45 * _JOB["replay_symbols_done"] / max(1, len(replay_tasks)), 1)
-                _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
+                _JOB["symbols_done"] = min(len(symbols), _JOB["symbols_done"] + 1)
             completed_symbols.add(symbol)
 
         def record_replay_failure(symbol, exc):
@@ -449,55 +381,19 @@ def _run_job(job_id, symbols):
                 _JOB["failures"].append({"symbol": symbol,
                     "reason": (str(exc)[:220] if isinstance(exc, (MarketDataUnavailable, ValueError, TypeError, KeyError))
                                else type(exc).__name__)})
-                _JOB["replay_symbols_done"] = min(len(replay_tasks), _JOB["replay_symbols_done"] + 1)
-                _JOB["symbols_done"] = _JOB["replay_symbols_done"]
-                _JOB["progress_pct"] = round(50 + 45 * _JOB["replay_symbols_done"] / max(1, len(replay_tasks)), 1)
-                _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
 
-        pool = None
         try:
-            pool = ProcessPoolExecutor(max_workers=max(1, worker_count("replay_workers", len(WATCHLIST), len(replay_tasks))))
-            futures = {pool.submit(_audit_replay_worker, task): task[0] for task in replay_tasks}
-            pending = set(futures)
-            while pending:
-                if _research_window_closed():
-                    # Running CPU jobs must be terminated, not merely cancelled:
-                    # Future.cancel() cannot stop a process that has already begun.
-                    _terminate_replay_pool(pool)
-                    pool = None
-                    _pause_for_market_open()
-                    return
-                done = {future for future in pending if future.done()}
-                if not done:
-                    sleep(0.25)
-                    continue
-                for future in done:
+            with ProcessPoolExecutor(max_workers=max(1, worker_count("replay_workers", len(WATCHLIST), len(replay_tasks)))) as pool:
+                futures = {pool.submit(_audit_replay_worker, task): task[0] for task in replay_tasks}
+                for future in as_completed(futures):
                     symbol = futures[future]
-                    try:
-                        publish_replay(symbol, future.result())
-                    except Exception as replay_exc:
-                        record_replay_failure(symbol, replay_exc)
-                    pending.remove(future)
-            pool.shutdown(wait=True)
-            pool = None
+                    publish_replay(symbol, future.result())
         except Exception as exc:
-            if _research_window_closed():
-                if pool is not None:
-                    _terminate_replay_pool(pool)
-                    pool = None
-                _pause_for_market_open()
-                return
-            if pool is not None:
-                pool.shutdown(wait=True, cancel_futures=True)
-                pool = None
             # Windows spawn restrictions or a broken process pool must not leave
             # the audit stuck in RUNNING. Retry unfinished CPU work in this process.
             with _LOCK:
                 _JOB["parallel_fallback"] = type(exc).__name__
             for task in replay_tasks:
-                if _research_window_closed():
-                    _pause_for_market_open()
-                    return
                 symbol = task[0]
                 if symbol in completed_symbols:
                     continue
@@ -509,14 +405,7 @@ def _run_job(job_id, symbols):
                         _JOB["symbols_done"] = min(len(symbols), _JOB["symbols_done"] + 1)
                     completed_symbols.add(symbol)
 
-    if _research_window_closed():
-        _pause_for_market_open()
-        return
-
     with _LOCK:
-        _JOB["stage"] = "SCANNER_RECONCILIATION"
-        _JOB["progress_pct"] = max(float(_JOB.get("progress_pct") or 0), 96.0)
-        _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
         # Process completion order is nondeterministic; publish a stable symbol/time order.
         _JOB["results"].sort(key=lambda row: str(row.get("symbol") or ""))
         _JOB["potential_setups"].sort(key=lambda row: (
@@ -554,9 +443,6 @@ def _run_job(job_id, symbols):
                      "Exact trigger-bar matches are distinguished from nearby scans and missing historical evidence. Older automatic summaries contain no per-symbol decisions."),
         }
         _JOB["status"] = "COMPLETE" if not _JOB["failures"] else "PARTIAL"
-        _JOB["stage"] = "COMPLETE" if not _JOB["failures"] else "PARTIAL"
-        _JOB["progress_pct"] = 100.0
-        _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
         _JOB["completed_at"] = datetime.now(IST).isoformat()
         audit_payload = {
             "job_id": _JOB["job_id"], "status": _JOB["status"],
@@ -578,9 +464,9 @@ def _run_job(job_id, symbols):
 
 def _set_deferred(queued_at=None):
     with _LOCK:
-        if _JOB.get("status") in {"RUNNING", "QUEUED", "QUEUED_FOR_SAFE_WINDOW"}:
+        if _JOB.get("status") in {"RUNNING", "QUEUED"}:
             return
-        _JOB.update({"status": "QUEUED_FOR_SAFE_WINDOW",
+        _JOB.update({"status": "QUEUED_UNTIL_MARKET_CLOSE",
                      "queued_at": queued_at or datetime.now(IST).isoformat(),
                      "started_at": None, "completed_at": None,
                      "entry_authorized": False, "live_orders_enabled": False})
@@ -594,15 +480,11 @@ def _mark_start_error(message):
 
 
 def _start_audit_now():
-    global _AUDIT_THREAD
     with _LOCK:
-        if _JOB.get("status") in {"RUNNING", "QUEUED", "QUEUED_FOR_SAFE_WINDOW"}:
+        if _JOB.get("status") in {"RUNNING", "QUEUED"}:
             return snapshot()
         job_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        queued_at = datetime.now(IST).isoformat()
-        _JOB.update({"status": "QUEUED", "stage": "QUEUED", "progress_pct": 0,
-                     "history_symbols_done": 0, "replay_symbols_done": 0,
-                     "heartbeat_at": queued_at, "job_id": job_id, "started_at": queued_at,
+        _JOB.update({"status": "QUEUED", "job_id": job_id, "started_at": datetime.now(IST).isoformat(),
                      "queued_at": _JOB.get("queued_at"), "completed_at": None,
                      "symbols_total": len(WATCHLIST), "symbols_done": 0,
                      "results": [], "potential_setups": [], "failures": [],
@@ -612,7 +494,6 @@ def _start_audit_now():
                      "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False})
     thread = Thread(target=_run_job, args=(job_id, list(WATCHLIST.keys())),
                     name="missed-trade-audit", daemon=True)
-    _AUDIT_THREAD = thread
     thread.start()
     return snapshot()
 

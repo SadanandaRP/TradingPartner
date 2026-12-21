@@ -314,7 +314,9 @@ def fyers_quotes(
     ):
         raise HTTPException(status_code=400, detail="Provide 1–25 NSE symbols, comma-separated.")
     try:
-        from services.market_data import record_fyers_rate_limit
+        from services.market_data import assert_fyers_rest_available, record_fyers_rate_limit, _wait_for_depth_rate_slot
+        assert_fyers_rest_available()
+        _wait_for_depth_rate_slot()
         result = run_fyers_rest_call("quotes", {"symbols": ",".join(requested)})
         if not isinstance(result, dict) or result.get("s") != "ok":
             record_fyers_rate_limit(result)
@@ -375,27 +377,15 @@ def _invoke_fyers_rest(method, args, kwargs):
     return getattr(client, method)(*args, **kwargs)
 
 
-def run_fyers_rest_call(
-    method: str, *args, timeout: float | None = None,
-    rate_limit_wait_seconds: float = 1.5, **kwargs,
-):
-    """Dispatch a read-only FYERS REST request through the shared REST budget.
+def run_fyers_rest_call(method: str, *args, timeout: float | None = None, **kwargs):
+    """Dispatch a read-only FYERS REST request through a bounded REST-only pool.
 
-    All SDK REST methods pass through one process-wide request scheduler before
-    entering the bounded REST-only pool. The scheduler is deliberately separate
-    from the FYERS WebSocket object, callbacks, locks and reconnect lifecycle.
+    At most two SDK requests execute concurrently and at most four are in flight.
+    Timeouts and worker saturation fail the REST caller; neither touches the
+    WebSocket object, its callbacks, its locks, nor its reconnect lifecycle.
     """
     if method not in _REST_METHODS:
         raise ValueError("Unsupported FYERS REST method.")
-    # Import lazily to avoid the market_data <-> connection module import cycle.
-    from services.market_data import (
-        wait_for_fyers_rest_available, _wait_for_depth_rate_slot,
-    )
-    wait_budget = max(0.0, float(rate_limit_wait_seconds))
-    wait_deadline = time.monotonic() + wait_budget
-    wait_for_fyers_rest_available(max_wait_seconds=wait_budget)
-    remaining_budget = max(0.0, wait_deadline - time.monotonic())
-    _wait_for_depth_rate_slot(max_wait_seconds=remaining_budget)
     wait_seconds = max(0.0, min(1.0, float(timeout or _REST_CALL_TIMEOUT_SECONDS) / 10.0))
     if not _REST_IN_FLIGHT.acquire(timeout=wait_seconds):
         raise TimeoutError("FYERS REST worker capacity is temporarily exhausted.")

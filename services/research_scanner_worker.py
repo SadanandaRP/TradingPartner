@@ -104,54 +104,42 @@ def _save_budget(day, count, last_epoch, quota_paused=False):
 
 def _research_decisions(result):
     """Merge final decisions with complete per-symbol stage diagnostics."""
-    def roster_key(value):
-        key = str(value or "").strip().upper()
-        if key.startswith("NSE:") and key.endswith("-EQ"):
-            return key[4:-3]
-        return key
-
     rows = result.get("signals") or []
     decisions_by_symbol = {
-        roster_key(row.get("symbol")): dict(row)
+        str(row.get("symbol")): dict(row)
         for row in rows if isinstance(row, dict) and row.get("symbol")
     }
     diagnostics = result.get("symbol_diagnostics") or {}
     for symbol, diagnostic in diagnostics.items():
         if not isinstance(diagnostic, dict):
             continue
-        key = roster_key(symbol)
-        existing = decisions_by_symbol.get(key, {})
+        existing = decisions_by_symbol.get(str(symbol), {})
         outcome = diagnostic.get("outcome") or {}
         merged = {**outcome, **existing}
-        merged["symbol"] = existing.get("symbol") or str(symbol)
+        merged["symbol"] = str(symbol)
         merged["diagnostics"] = diagnostic
-        # Promote execution details onto the decision row for downstream consumers.
-        paper_entry = diagnostic.get("paper_entry") or existing.get("paper_entry")
-        if isinstance(paper_entry, dict):
-            merged["paper_entry"] = dict(paper_entry)
-        decisions_by_symbol[key] = merged
+        decisions_by_symbol[str(symbol)] = merged
     coverage = result.get("scan_coverage") or {}
     requested_symbols = list(coverage.get("requested_symbols") or [])
     skip_reasons = coverage.get("symbol_skip_reasons") or {}
 
     # Coverage payloads from older/partial scan paths may omit requested_symbols.
-    # When a universe size is known, reconstruct the full configured roster;
-    # sparse skip-reason keys must not silently truncate the symbol ledger.
+    # Preserve every explicit skip key rather than silently dropping those symbols.
+    if not requested_symbols:
+        requested_symbols = list(skip_reasons)
     if not requested_symbols and result.get("universe_requested"):
         try:
             from services.market_data import WATCHLIST
             requested_symbols = list(WATCHLIST)
         except Exception:
             requested_symbols = []
-    if not requested_symbols:
-        requested_symbols = list(skip_reasons)
 
     for symbol in requested_symbols:
-        key = roster_key(symbol)
+        key = str(symbol)
         if key not in decisions_by_symbol:
-            reason = skip_reasons.get(symbol) or skip_reasons.get(key) or skip_reasons.get(str(symbol))
+            reason = skip_reasons.get(symbol) or skip_reasons.get(key)
             decisions_by_symbol[key] = {
-                "symbol": str(symbol),
+                "symbol": key,
                 "status": "SKIPPED" if reason else "DIAGNOSTIC_ONLY",
                 "reason": reason or "NO_PER_SYMBOL_OUTCOME_RETURNED_BY_SCAN",
                 "source": "SCANNER_COVERAGE_DIAGNOSTIC",
@@ -315,7 +303,6 @@ def _run_scan():
             "scanner_decision_count": len(all_decisions),
             "scanner_outcomes": [{"symbol": row.get("symbol"), "status": row.get("status"),
                 "reason": row.get("reason"), "trigger_bar_timestamp": row.get("trigger_bar_timestamp"),
-                "paper_entry": row.get("paper_entry"),
                 "diagnostics": row.get("diagnostics")}
                 for row in all_decisions],
             "market_data_audit": feed_audit,

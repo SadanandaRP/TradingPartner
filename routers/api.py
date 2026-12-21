@@ -9,7 +9,7 @@ from core.journal import verify_chain,append_event,append_event_in_transaction
 from core.time_utils import parse_utc_datetime
 from recovery.kill_switch import activate
 from services.scanner import load_instrument_tick_sizes
-from services.market_data import fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth,quality_report,validate_quote,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP,WATCHLIST,_AVAILABLE_WATCHLIST
+from services.market_data import fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth,quality_report,validate_quote,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP,WATCHLIST
 import threading
 from services.fyers_connection import get_fyers_client
 from services.paper_broker import open_position,close_position,positions
@@ -26,28 +26,6 @@ _QUOTE_STREAM_MAX_SECONDS = 3.0
 _DATA_FEED_CHECK_LOCK=threading.Lock()
 _DATA_FEED_CHECK=None
 _DATA_FEED_CHECK_TIMEOUT_SECONDS=60.0
-_DATA_PREPARATION_CACHE_LOCK=threading.Lock()
-_DATA_PREPARATION_CACHE={"checked_at":0.0,"feed_generation":None,"payload":None}
-
-
-def _cached_preparation_for_generation(feed_generation, now_monotonic):
- """Return only a recent preparation snapshot from the current socket generation."""
- with _DATA_PREPARATION_CACHE_LOCK:
-  cached = _DATA_PREPARATION_CACHE.get("payload")
-  cached_generation = _DATA_PREPARATION_CACHE.get("feed_generation")
-  age = now_monotonic - float(_DATA_PREPARATION_CACHE.get("checked_at") or 0.0)
-  if cached is not None and cached_generation == feed_generation and 0.0 <= age <= 5.0:
-   return cached
- return None
-
-
-def _estimate_position_exit_costs(entry, mark, quantity, side):
- """Use the ledger's published NSE intraday charge model for monitor estimates."""
- from services.trading_costs import calculate_equity_intraday_charges
- return Decimal(calculate_equity_intraday_charges(
-  entry_price=entry, exit_price=mark, quantity=quantity, side=side
- )["total_charges"])
-
 
 class Trade(BaseModel):
  symbol:str=Field(min_length=1,max_length=40);side:str;quantity:int=Field(ge=1,le=1000);stop_loss:str;target_price:str;strategy_managed:bool=False
@@ -343,7 +321,6 @@ def _candle_quality_coverage(symbol_rows, expected_symbols, scanner_audit=None):
 def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=None):
  """Report transport, quote and scanner-ready feed health from socket cache only."""
  import time
- from datetime import datetime, timezone
  from monitoring.market_data_audit import audit_socket_feed
  from services.market_data import WATCHLIST
 
@@ -467,16 +444,25 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
                    ("Global feed checks pass. Per-symbol candle and trade gaps remain candidate-level diagnostics."
                     if scanner_audit.get("status") == "VALID"
                     else "Global feed checks are not valid: " + (", ".join(scanner_issues) or "transport/recovery validation failed") + "."))
- # Initial universe-wide candle-construction progress is diagnostic only.
- # Per-symbol prepared-data readiness is evaluated by the shared preparation
- # service in data_feed_quality(); one missing symbol never blocks clean peers.
+ # Global quality stays degraded until the initial sequential 1m -> 5m ->
+ # 15m construction pass has processed every configured symbol.
+ # Transport health remains separately visible to distinguish the two states.
  candle_construction_ready = candle_build_progress.get("initial_15m_construction_complete") is True
  fifteen_minute_symbols_missing = list(candle_build_progress.get("initial_15m_symbols_missing") or [])
  candle_construction_reason = (
-  "Initial sequential 15m construction pass completed."
+  "Every required instrument has a complete socket-derived 15m candle."
   if candle_construction_ready else
-  "Initial sequential 15m construction is still in progress; per-symbol readiness is evaluated independently."
+  ("Waiting for usable socket-derived 15m candles: " + ", ".join(fifteen_minute_symbols_missing[:8])
+   + (f" and {len(fifteen_minute_symbols_missing) - 8} more" if len(fifteen_minute_symbols_missing) > 8 else "")
+   if fifteen_minute_symbols_missing else
+   "Waiting for the initial universe-wide 15m candle construction pass to complete.")
  )
+ if not market_closed and scanner_audit.get("status") == "VALID" and not candle_construction_ready:
+  scanner_status = "DEGRADED"
+  scanner_reason = candle_construction_reason
+ if not market_closed and status == "HEALTHY" and not candle_construction_ready:
+  status = "DEGRADED"
+  reason = "FYERS transport is healthy, but Data Feed Quality is waiting for usable 15m candles. " + candle_construction_reason
  rows = []
  for symbol, item in sorted(symbols.items()):
   frames = item.get("candles") or {}
@@ -512,7 +498,6 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   })
  candle_quality_coverage = _candle_quality_coverage(symbols, scanner_symbols, scanner_audit)
  return {
-  "observed_at": socket_state.get("snapshot_at") or datetime.fromtimestamp(now, timezone.utc).isoformat(),
   "status": status,
   "reason": reason,
   "transport_status": socket_state.get("status") or "UNKNOWN",
@@ -631,7 +616,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   },
   "equity_universe_size": len(WATCHLIST),
    "equity_universe_name": "NIFTY 50",
-   "stock_universe": {"configured_equities": len(WATCHLIST), "available_equities": len(_AVAILABLE_WATCHLIST),
+   "stock_universe": {"configured_equities": len(WATCHLIST), "available_equities": 50,
     "equity_symbols": list(WATCHLIST.keys()), "index_symbols": ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"],
     "expected_total_subscriptions": len(WATCHLIST) + 2, "configuration_source": "PROJECT_DOTENV_OR_PROCESS_ENV",
     "live_orders_enabled": False, "entry_authorized": False},
@@ -906,107 +891,16 @@ def data_feed_quality():
  """Inspect feed health and any active fresh-observation run without REST usage."""
  from services.fyers_data_socket import snapshot as socket_snapshot
  from services.fyers_rest_telemetry import snapshot as rest_usage_snapshot
- from services.scanner_history_preload import snapshot as rolling_history_preload_snapshot
- from services.rolling_indicators import snapshot as rolling_indicator_snapshot
- from services.market_data import WATCHLIST
- from services.scanner_data_preparation import prepare_intraday_feed, snapshot_status
- from services.fyers_history import fetch_strategy_history
- from datetime import datetime, timezone
- from zoneinfo import ZoneInfo
- from concurrent.futures import ThreadPoolExecutor
- from services.exchange_calendar import load_nse_holidays, previous_nse_session
- import time
-
  state = socket_snapshot()
- payload = _build_data_feed_quality(state)
- now = datetime.now(timezone.utc)
- required = list(WATCHLIST.values())
- calendar = load_nse_holidays()
- holidays = calendar.get("holidays", []) if isinstance(calendar, dict) else []
- cursor = previous_nse_session(now.astimezone(ZoneInfo("Asia/Kolkata")).date(), holidays)
- expected_sessions = []
- for _ in range(20):
-  expected_sessions.append(cursor.isoformat())
-  cursor = previous_nse_session(cursor, holidays)
- expected_sessions.reverse()
-
- def _prepare_one(symbol):
-  started = time.monotonic()
-  try:
-   rows = fetch_strategy_history(
-    symbol, "5", 23, now=now,
-    socket_only_current_session=True, require_cached=True,
-   )
-   prepared = prepare_intraday_feed(
-    symbol, rows, datetime.now(timezone.utc),
-    expected_sessions=expected_sessions,
-    feed_generation=state.get("feed_generation"),
-   )
-   return symbol, prepared, round(time.monotonic()-started, 4)
-  except Exception as exc:
-   return symbol, {"status":"ERROR","reason":"INTRADAY_HISTORY_UNAVAILABLE:"+type(exc).__name__}, round(time.monotonic()-started,4)
-
- prepared_rows = {}
- if payload.get("market_session", {}).get("is_closed") is not True:
-  current_generation = state.get("feed_generation")
-  cached_preparation = _cached_preparation_for_generation(current_generation, time.monotonic())
-  if cached_preparation is not None:
-   preparation = cached_preparation
-  else:
-   with ThreadPoolExecutor(max_workers=min(4, len(required)) or 1,
-                           thread_name_prefix="tp-feed-preparation") as pool:
-    results = list(pool.map(_prepare_one, required))
-   for symbol, prepared, elapsed in results:
-    prepared_rows[symbol] = {**prepared, "preparation_seconds": elapsed}
-   preparation = snapshot_status(prepared_rows)
-   with _DATA_PREPARATION_CACHE_LOCK:
-    _DATA_PREPARATION_CACHE["checked_at"] = time.monotonic()
-    _DATA_PREPARATION_CACHE["feed_generation"] = current_generation
-    _DATA_PREPARATION_CACHE["payload"] = preparation
- else:
-  preparation = {
-   "status":"MARKET_CLOSED","symbols_expected":len(required),
-   "symbols_prepared":0,"symbols_volume_provenance_valid":0,
-   "symbols_ready":[],"symbols_with_stage_failures":{},
-   "per_symbol":{},"policy":"PER_SYMBOL_FAILURE_ISOLATION",
-   "global_gate":False,"entry_authorized":False,"live_orders_enabled":False,
-  }
-
- # Data Feed Quality is valid only after the new preparation stages have
- # actually run and at least one symbol has passed 5m integrity/freshness,
- # canonical 15m synchronization/freshness and current-session volume provenance.
- # Other symbols remain visible as isolated failures and do not become global blockers.
- if payload.get("market_session", {}).get("is_closed") is not True:
-  transport_valid = (
-   payload.get("live_feed_status") in {"HEALTHY","VALID"}
-   and payload.get("transport_connected") is True
-   and payload.get("recovery_required") is not True
-   and payload.get("reconnect_gap_detected") is not True
-  )
-  if transport_valid and preparation.get("status") == "VALID":
-   payload["status"] = "VALID"
-   payload["scanner_feed_status"] = "VALID"
-   payload["reason"] = "Global transport checks and per-symbol data preparation passed."
-   payload["scanner_feed_reason"] = (
-    f"{preparation['symbols_prepared']}/{preparation['symbols_expected']} symbols passed "
-    "5m integrity/freshness, canonical 15m synchronization/freshness, current-session "
-    "volume provenance and 20-session historical volume baseline. Other symbols are isolated."
-   )
-  elif transport_valid:
-   payload["status"] = "DEGRADED"
-   payload["scanner_feed_status"] = "DEGRADED"
-   payload["reason"] = "Transport checks pass, but no symbol has completed all required data-preparation stages."
-   payload["scanner_feed_reason"] = payload["reason"]
-
- payload["data_preparation"] = preparation
- payload = _apply_scanner_startup_readiness(
-  _apply_fresh_data_feed_check(payload, state)
- )
+ payload = _apply_scanner_startup_readiness(_apply_fresh_data_feed_check(_build_data_feed_quality(state), state))
  payload["fyers_rest_usage"] = rest_usage_snapshot()
+ from services.rolling_indicators import snapshot as rolling_indicator_snapshot
+ from services.scanner_history_preload import snapshot as rolling_history_preload_snapshot
  payload["rolling_indicators"] = rolling_indicator_snapshot()
  payload["rolling_history_preload"] = rolling_history_preload_snapshot()
  payload["rolling_indicator_universe"] = list(WATCHLIST.values()) + ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"]
  return payload
+
 
 @router.get('/dashboard')
 def dashboard():
@@ -1041,9 +935,7 @@ def paper_trade_monitor():
  from services.fyers_data_socket import candle_snapshot, snapshot as socket_snapshot
  stream_state=socket_snapshot()
  stream_connected=bool(stream_state.get("connected") and not stream_state.get("recovery_required"))
- from services.paper_guardian_worker import snapshot as guardian_snapshot
- guardian_state=guardian_snapshot()
- management_actions=guardian_state.get("last_actions") or []
+ management_actions=[]
  opened=[p for p in positions() if p['status']=='OPEN']
  result=[]
  for p in opened:
@@ -1080,7 +972,7 @@ def paper_trade_monitor():
   side=p['side']; qty=int(p['quantity']); entry=Decimal(str(p['entry_price']))
   mark=Decimal(str(q['bid'] if side=='LONG' else q['ask']))
   gross=(mark-entry)*qty if side=='LONG' else (entry-mark)*qty
-  costs=_estimate_position_exit_costs(entry,mark,qty,side)
+  costs=(entry+mark)*qty*Decimal('0.0005')+Decimal('40')
   risk=abs(entry-Decimal(str(p.get('initial_stop_loss') or p['stop_loss'])))
   move=(mark-entry) if side=='LONG' else (entry-mark)
   progress=float(move/risk*Decimal('100')) if risk else 0.0
@@ -1102,9 +994,6 @@ def paper_trade_monitor():
  return {'source':source,'data_access':'READ_ONLY','refresh_interval_seconds':5,
          'positions':result,'unavailable_positions':unavailable,
          'management_actions':management_actions,
-         'management_actions_cycle_at':guardian_state.get("last_cycle_at"),
-         'management_actions_cycles_completed':guardian_state.get("cycles_completed",0),
-         'management_actions_worker_status':guardian_state.get("status","STOPPED"),
          'chart_feed':{'source':'FYERS_WEBSOCKET','interval':'1m',
           'connected':stream_connected,'recovery_required':bool(stream_state.get("recovery_required")),
           'live_orders_enabled':False}}
@@ -1587,12 +1476,11 @@ def gold_dashboard_snapshot():
     """Read-only operational snapshot for the enhanced control-centre UI."""
     with connect() as db:
         position_rows=[dict(r) for r in db.execute(
-            "SELECT position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,closed_at,gross_pnl,net_pnl,exit_price FROM positions ORDER BY opened_at DESC LIMIT 250"
+            "SELECT position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,closed_at,net_pnl,exit_price FROM positions ORDER BY opened_at DESC LIMIT 250"
         )]
         event_rows=[dict(r) for r in db.execute(
-            "SELECT seq,event_type,payload,created_at FROM journal ORDER BY seq DESC LIMIT 250"
+            "SELECT seq,event_type,payload,created_at FROM journal ORDER BY seq DESC LIMIT 40"
         )]
-        event_count_total=int(db.execute("SELECT COUNT(*) FROM journal").fetchone()[0])
         state_rows={r["key"]:r["value"] for r in db.execute(
             "SELECT key,value FROM app_state WHERE key IN ('kill_switch')"
         )}
@@ -1602,15 +1490,11 @@ def gold_dashboard_snapshot():
         except (TypeError,ValueError): payload={"payload_unavailable":True}
         events.append({"seq":row.get("seq"),"event_type":row.get("event_type"),
             "created_at":row.get("created_at"),"symbol":payload.get("symbol"),
-            "position_id":payload.get("position_id"),"scan_cycle_id":payload.get("scan_cycle_id") or payload.get("cycle_id"),
-            "stage":payload.get("stage") or payload.get("failed_stage") or payload.get("completed_stage"),
-            "status":payload.get("status"),"reason":payload.get("reason") or payload.get("message"),
-            "payload":payload})
+            "position_id":payload.get("position_id"),"reason":payload.get("reason") or payload.get("message")})
     open_rows=[p for p in position_rows if p.get("status")=="OPEN"]
     closed_rows=[p for p in position_rows if p.get("status")=="CLOSED"]
     from services.risk import daily_paper_stats,active_position_stop_risk
-    from services.paper_risk_config import (DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT,
-        MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, RISK_PER_TRADE_PCT, CASH_UTILIZATION_CAP)
+    from services.paper_risk_config import DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT
     risk_positions=positions()
     active_risk,risk_issues=active_position_stop_risk(risk_positions)
     daily=daily_paper_stats()
@@ -1652,20 +1536,15 @@ def gold_dashboard_snapshot():
         "losing_trades_today":daily.get("losing_trades"),
         "risk_data_status":"INSUFFICIENT_DATA" if risk_data_issues or not daily.get("journal_available") else "ESTIMATED_FROM_PAPER_LEDGER",
         "risk_data_issues":list(dict.fromkeys(risk_data_issues)),
-        "policy":{"risk_per_trade_pct":str(RISK_PER_TRADE_PCT),"daily_loss_limit_pct":str(DAILY_LOSS_LIMIT_PCT),
-            "max_daily_losses":MAX_DAILY_LOSSES,"max_open_positions":MAX_OPEN_POSITIONS,
-            "global_active_stop_risk_pct":str(GLOBAL_ACTIVE_STOP_RISK_PCT),
-            "cash_utilization_cap_pct":str(CASH_UTILIZATION_CAP*Decimal("100"))},
         "note":"Risk budgets use the configured paper limits and local paper ledger; they are not broker margin or live account risk."
     }
     return {"mode":"LOCAL_DEV_ONLY / PAPER","live_orders_enabled":False,
-        "kill_switch":"ON" if state_rows.get("kill_switch")=="ON" else "OFF",
-        "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":MAX_OPEN_POSITIONS},
+        "kill_switch":"ON" if state_rows.get("kill_switch")=="ON" else "NOT_REPORTED",
+        "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":2},
         "risk":risk_snapshot,
         "closed_positions":list(reversed([p for p in closed_rows if not is_test_or_demo_trade(p)])),"recent_events":list(reversed(events)),
-        "event_count_returned":len(events),"event_count_total":event_count_total,"event_history_truncated":event_count_total>len(events),
-        "source":"LOCAL_SQLITE_LEDGER_AND_HASH_CHAIN_JOURNAL",
-        "generated_at":datetime.now(timezone.utc).isoformat()}
+        "event_count_returned":len(events),"event_history_truncated":len(events)>=40,
+        "source":"LOCAL_SQLITE_LEDGER_AND_HASH_CHAIN_JOURNAL"}
 
 @router.get('/health')
 def health():return system_health()

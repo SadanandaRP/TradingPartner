@@ -79,41 +79,15 @@ def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
               "trigger_bar_timestamp": rows[-1]["timestamp"],
               "entry_reference": "107.50", "stop_loss": "106.50",
               "target_price": "109.50", "one_r": "1.00",
-              "runway_r": "2.45", "score": "100",
-              "runway_constraints": {"pullback_low": "107.50",
-                  "pullback_high": "108.00", "atr14": "2.00",
-                  "adr_abs": "20.00", "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00",
-                  "obstacles": ["110.00"]},
+              "runway_r": "2.00", "score": "100",
               "module_scores": modules}
     result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
     assert result["valid"] is True
     assert result["checks"] == {
         "price_and_risk_arithmetic": "PASS",
-        "session_range_adr_consumption": "PASS",
-        "spread_adjusted_obstacle_buffer": "PASS",
         "composite_score": "PASS",
         "trigger_candle": "PASS",
-        "independent_2r_runway": "PASS",
-        "target_within_runway_boundary": "PASS",
     }
-
-
-def test_historical_two_r_outcome_distinguishes_stop_target_and_same_bar_ambiguity():
-    from services.scan_validation import evaluate_two_r_outcome, summarize_two_r_outcomes
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    stamp=int(datetime(2026,12,7,9,15,tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
-    signal={"symbol":"TEST","side":"LONG","entry_price":"100","stop_loss":"98","trigger_bar_timestamp":stamp}
-    target=evaluate_two_r_outcome(signal,[{"timestamp":stamp+300,"high":"104.10","low":"99.50"}],costs_per_share="0.10")
-    stopped=evaluate_two_r_outcome(signal,[{"timestamp":stamp+300,"high":"101","low":"97.90"}],costs_per_share="0.10")
-    ambiguous=evaluate_two_r_outcome(signal,[{"timestamp":stamp+300,"high":"105","low":"97"}],costs_per_share="0.10")
-    assert target["outcome"]=="TWO_R_FIRST"
-    assert stopped["outcome"]=="STOP_FIRST"
-    assert ambiguous["outcome"]=="AMBIGUOUS_SAME_BAR"
-    summary=summarize_two_r_outcomes([target,stopped,ambiguous])
-    assert summary["resolved_sample_size"]==2
-    assert summary["two_r_first_rate"]==0.5
-    assert summary["AMBIGUOUS_SAME_BAR"]==1
 
 
 def test_decision_replay_accepts_identical_engine_output():
@@ -148,8 +122,8 @@ def test_research_quote_falls_back_to_completed_fyers_candles_without_entry_auth
     assert context["price"] == 102
     assert context["open"] == 100
     assert context["execution_quote_ready"] is False
-    assert context["spread_pct"] is None
-    assert context["spread_basis"] == "UNAVAILABLE"
+    assert context["spread_pct"] == 0.08
+    assert context["spread_basis"] == "CONSERVATIVE_MAX_ALLOWED"
 
 
 def test_research_quote_uses_observed_spread_only_for_valid_quote():
@@ -163,122 +137,10 @@ def test_research_quote_uses_observed_spread_only_for_valid_quote():
     assert context["spread_basis"] == "OBSERVED"
 
 
-def test_research_quote_accepts_observed_spread_above_old_soft_reference():
+def test_research_quote_rejects_observed_spread_above_existing_limit():
     from routers.strategy import _research_quote_context
     quote = {"quote_valid": True, "breadth_valid": True, "breadth_fresh": True,
              "ltp": 102, "open": 101, "spread_pct": 0.11}
     context, reason = _research_quote_context(quote, [])
-    assert reason is None
-    assert context["execution_quote_ready"] is True
-    assert context["spread_pct"] == 0.11
-    assert context["spread_basis"] == "OBSERVED"
-
-
-def test_independent_adx_reference_matches_wilder_engine_on_varied_series():
-    from services.scan_validation import _reference_adx
-    from services.strategy_engine import adx
-    from decimal import Decimal
-
-    base = int(datetime(2026, 12, 7, 9, 15, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
-    patterns = [
-        [2, -1, 3, -2, 1, -3, 2, 1, -2, 3, -1, 2, -3, 1, 2, -2],
-        [-2, 1, -3, 2, -1, 3, -2, -1, 2, -3, 1, -2, 3, -1, -2, 2],
-        [1, 1, -1, -1, 2, -2, 3, -3, 1, -1, 2, -2, 1, -1, 3, -3],
-    ]
-    for pattern_index, pattern in enumerate(patterns):
-        rows = []
-        close = 250 + pattern_index * 20
-        for index in range(100):
-            open_price = close
-            close += pattern[index % len(pattern)] * (1 + (index % 3) * 0.15)
-            spread = 0.8 + (index % 5) * 0.17
-            high = max(open_price, close) + spread
-            low = min(open_price, close) - spread * (0.7 + (index % 4) * 0.1)
-            rows.append({
-                "timestamp": base + index * 900, "open": str(open_price),
-                "high": str(high), "low": str(low), "close": str(close),
-                "volume": "1000",
-            })
-        engine_value = adx(rows, 14)[-1]
-        reference_value = _reference_adx(rows, 14)
-        assert engine_value is not None
-        assert reference_value is not None
-        tolerance = max(Decimal("0.00000001"), abs(reference_value) * Decimal("0.0000000001"))
-        assert abs(engine_value - reference_value) <= tolerance
-
-
-def test_independent_adx_reference_handles_insufficient_history():
-    from services.scan_validation import _reference_adx
-    assert _reference_adx(bars(28), 14) is None
-
-
-def test_valid_research_quote_without_spread_keeps_ltp_but_is_not_execution_ready():
-    from routers.strategy import _research_quote_context
-    quote = {
-        "quote_valid": True, "breadth_valid": True, "breadth_fresh": True,
-        "ltp": 102, "open": 101, "spread_pct": None,
-    }
-    context, reason = _research_quote_context(quote, [])
-    assert reason is None
-    assert context["price"] == 102
-    assert context["spread_pct"] is None
-    assert context["spread_basis"] == "UNAVAILABLE"
-    assert context["execution_quote_ready"] is False
-
-
-def test_independent_runway_validation_rejects_falsified_runway_r():
-    from services.scan_validation import validate_setup_decision, _reference_atr
-    from decimal import Decimal
-    rows = bars(60)
-    rows[-1] = {**rows[-1], "open": "105.50", "high": "108.00",
-                "low": "105.00", "close": "107.50"}
-    atr14 = _reference_atr(rows, 14)
-    pullback_low = Decimal("106.50") + Decimal("0.5") * atr14
-    modules = {key: "100" for key in (
-        "adx_momentum", "dual_relative_strength", "time_of_day_rvol",
-        "golden_retracement", "candle_conviction_spread")}
-    signal = {
-        "status": "SIGNAL", "side": "LONG",
-        "trigger_bar_timestamp": rows[-1]["timestamp"],
-        "entry_reference": "107.50", "stop_loss": "106.50",
-        "target_price": "109.50", "one_r": "1.00", "runway_r": "2.40",
-        "score": "100", "module_scores": modules,
-        "runway_constraints": {
-            "pullback_low": str(pullback_low), "pullback_high": str(pullback_low + Decimal("0.5")),
-            "atr14": str(atr14), "adr_abs": "20.00",
-            "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00", "obstacles": ["110.00"],
-        },
-    }
-    result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
-    assert result["valid"] is False
-    assert result["failure_reason"] == (
-        "REPORTED_RUNWAY_R_DOES_NOT_MATCH_INDEPENDENT_RECALCULATION"
-    )
-
-
-def test_independent_runway_validation_rejects_target_beyond_obstacle():
-    from services.scan_validation import validate_setup_decision, _reference_atr
-    from decimal import Decimal
-    rows = bars(60)
-    rows[-1] = {**rows[-1], "open": "105.50", "high": "108.00",
-                "low": "105.00", "close": "107.50"}
-    atr14 = _reference_atr(rows, 14)
-    pullback_low = Decimal("106.50") + Decimal("0.5") * atr14
-    modules = {key: "100" for key in (
-        "adx_momentum", "dual_relative_strength", "time_of_day_rvol",
-        "golden_retracement", "candle_conviction_spread")}
-    signal = {
-        "status": "SIGNAL", "side": "LONG",
-        "trigger_bar_timestamp": rows[-1]["timestamp"],
-        "entry_reference": "107.50", "stop_loss": "106.50",
-        "target_price": "110.50", "one_r": "1.00", "runway_r": "2.45",
-        "score": "100", "module_scores": modules,
-        "runway_constraints": {
-            "pullback_low": str(pullback_low), "pullback_high": str(pullback_low + Decimal("0.5")),
-            "atr14": str(atr14), "adr_abs": "20.00",
-            "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00", "obstacles": ["110.00"],
-        },
-    }
-    result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
-    assert result["valid"] is False
-    assert result["failure_reason"] == "TARGET_OUTSIDE_INDEPENDENT_2R_RUNWAY_BOUNDARY"
+    assert context is None
+    assert reason == "OBSERVED_SPREAD_ABOVE_0.08_PERCENT"

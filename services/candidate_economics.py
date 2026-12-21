@@ -7,12 +7,9 @@ D = Decimal
 
 
 def _execution_prices(entry, stop, target, side, spread_pct, entry_price_is_executable):
-    # Missing observed spread is unknown; zero is only an arithmetic placeholder
-    # for research estimates and is explicitly reported as unknown.
-    # Executable paper entries always supply a measured two-sided spread.
-    spread = D("0") if spread_pct is None else D(str(spread_pct))
-    if not spread.is_finite() or spread < 0:
-        raise ValueError("Spread percentage must be finite and non-negative")
+    spread = D(str(spread_pct))
+    if not spread.is_finite() or spread < 0 or spread > D("1"):
+        raise ValueError("Spread percentage must be finite and between 0 and 1")
     half_spread = entry * spread / D(200)
     entry_slip = D(0) if entry_price_is_executable else half_spread
     exit_slip = half_spread
@@ -22,7 +19,7 @@ def _execution_prices(entry, stop, target, side, spread_pct, entry_price_is_exec
 
 
 def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantity, side,
-                               spread_pct=None, entry_price_is_executable=False):
+                               spread_pct="0", entry_price_is_executable=False):
     """Calculate net reward/risk after itemised charges and observed-spread slippage."""
     entry, stop, target = (D(str(v)) for v in (entry_price, stop_price, target_price))
     if min(entry, stop, target) <= 0 or not all(v.is_finite() for v in (entry, stop, target)):
@@ -46,8 +43,7 @@ def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantit
     slippage_rupees = (entry_slip + exit_slip) * quantity
     return {"quantity":quantity, "gross_reward_rupees":str(gross_reward), "gross_risk_rupees":str(gross_risk),
         "stop_exit_charges_rupees":stop_costs["total_charges"], "target_exit_charges_rupees":target_costs["total_charges"],
-        "slippage_allowance_rupees":str(slippage_rupees), "spread_pct_assumption":str(D(str(spread_pct))) if spread_pct is not None else None,
-        "spread_observed":spread_pct is not None,
+        "slippage_allowance_rupees":str(slippage_rupees), "spread_pct_assumption":str(D(str(spread_pct))),
         "entry_fill_price":str(entry_fill), "stop_fill_price":str(stop_fill), "target_fill_price":str(target_fill),
         "net_reward_rupees":str(net_reward), "net_risk_rupees":str(net_risk),
         "gross_reward_risk":str(gross_reward/gross_risk) if gross_risk else "0",
@@ -58,7 +54,7 @@ def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantit
 
 def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="2.00",
                            available_funds=None, participation_cap_pct=None, bar_volume=None,
-                           spread_pct=None, entry_price_is_executable=False):
+                           spread_pct="0", entry_price_is_executable=False):
     """Size using Phase-1 risk budget, available cash and volume participation."""
     eq, entry, stop = (D(str(v)) for v in (equity, entry_price, stop_price))
     if min(eq, entry, stop) <= 0 or not all(v.is_finite() for v in (eq, entry, stop)):

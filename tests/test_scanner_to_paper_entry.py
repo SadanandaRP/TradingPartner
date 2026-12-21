@@ -5,15 +5,6 @@ import core.database as database
 from core.database import initialize_database
 
 
-def test_unvisited_scanner_stage_has_no_failure_reason():
-    from routers.strategy import _scanner_stage_diagnostic
-    stage = _scanner_stage_diagnostic(
-        reached=False, passed=False, reason="EARLIER_STAGE_FAILED",
-    )
-    assert stage["status"] == "NOT_REACHED"
-    assert stage["reason"] == "NOT_REACHED"
-
-
 def test_signal_proposal_with_invalid_final_quote_is_rejected_without_position(
     tmp_path, monkeypatch
 ):
@@ -52,7 +43,7 @@ def test_signal_proposal_with_invalid_final_quote_is_rejected_without_position(
     assert result["status"] == "PAPER_RUN_COMPLETE"
     assert result["opened"] == []
     assert result["rejected"]
-    assert result["rejected"][0]["reason"] == "FRESH_SYMBOL_QUOTE_REQUIRED:STALE_QUOTE"
+    assert "FYERS_ENTRY_QUALITY_BLOCKED" in result["rejected"][0]["reason"]
     assert positions() == []
     assert result["live_orders_enabled"] is False
 

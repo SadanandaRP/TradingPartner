@@ -12,7 +12,7 @@ def test_market_close_gate_blocks_before_safe_window(monkeypatch):
     })
     ready, reason = scheduler._market_close_ready(datetime(2026, 12, 10, 15, 34, tzinfo=IST))
     assert ready is False
-    assert reason == "NSE_MARKET_HOURS"
+    assert reason == "WAITING_FOR_NSE_MARKET_CLOSE"
 
 
 def test_market_close_gate_allows_after_safe_window_on_trading_day(monkeypatch):
@@ -21,19 +21,16 @@ def test_market_close_gate_allows_after_safe_window_on_trading_day(monkeypatch):
     })
     ready, reason = scheduler._market_close_ready(datetime(2026, 12, 10, 15, 35, tzinfo=IST))
     assert ready is True
-    assert reason == "POST_MARKET_SAFE_WINDOW"
+    assert reason == "MARKET_CLOSED_SAFE_WINDOW"
 
 
-def test_market_close_gate_allows_weekends_and_holidays(monkeypatch):
+def test_market_close_gate_defers_weekends_and_holidays(monkeypatch):
     monkeypatch.setattr(scheduler, "load_nse_holidays", lambda: {
         "available": True, "holidays": {"2026-12-10"}, "reason": None
     })
     ready, reason = scheduler._market_close_ready(datetime(2026, 12, 10, 16, 0, tzinfo=IST))
-    assert ready is True
-    assert reason == "NON_TRADING_DAY"
-    weekend_ready, weekend_reason = scheduler._market_close_ready(datetime(2026, 12, 12, 10, 0, tzinfo=IST))
-    assert weekend_ready is True
-    assert weekend_reason == "NON_TRADING_DAY"
+    assert ready is False
+    assert reason == "NOT_AN_NSE_TRADING_DAY"
 
 
 def test_market_close_gate_fails_closed_when_calendar_unavailable(monkeypatch):
@@ -49,22 +46,22 @@ def test_historical_validation_entrypoint_only_queues(monkeypatch):
     from services import historical_validation_worker as worker
     calls = []
     monkeypatch.setattr(scheduler, "request", lambda job: calls.append(job) or {
-        "status": "QUEUED_FOR_SAFE_WINDOW", "job": job
+        "status": "QUEUED_UNTIL_MARKET_CLOSE", "job": job
     })
     result = worker.start()
     assert calls == ["historical_validation"]
-    assert result["status"] == "QUEUED_FOR_SAFE_WINDOW"
+    assert result["status"] == "QUEUED_UNTIL_MARKET_CLOSE"
 
 
 def test_missed_trade_audit_entrypoint_only_queues(monkeypatch):
     from services import missed_trade_audit as audit
     calls = []
     monkeypatch.setattr(scheduler, "request", lambda job: calls.append(job) or {
-        "status": "QUEUED_FOR_SAFE_WINDOW", "job": job
+        "status": "QUEUED_UNTIL_MARKET_CLOSE", "job": job
     })
     result = audit.start_audit()
     assert calls == ["missed_trade_audit"]
-    assert result["status"] == "QUEUED_FOR_SAFE_WINDOW"
+    assert result["status"] == "QUEUED_UNTIL_MARKET_CLOSE"
 
 
 def test_deferred_requests_are_persisted_and_deduplicated(tmp_path, monkeypatch):
@@ -84,11 +81,11 @@ def test_deferred_requests_are_persisted_and_deduplicated(tmp_path, monkeypatch)
     second = scheduler.request("historical_validation")
 
     snapshot = scheduler.queue_snapshot()
-    assert first["status"] == "QUEUED_FOR_SAFE_WINDOW"
-    assert second["status"] == "QUEUED_FOR_SAFE_WINDOW"
+    assert first["status"] == "QUEUED_UNTIL_MARKET_CLOSE"
+    assert second["status"] == "QUEUED_UNTIL_MARKET_CLOSE"
     assert len(snapshot["queued_jobs"]) == 1
     assert snapshot["queued_jobs"][0]["job"] == "historical_validation"
-    assert snapshot["queued_jobs"][0]["status"] == "QUEUED_FOR_SAFE_WINDOW"
+    assert snapshot["queued_jobs"][0]["status"] == "QUEUED_UNTIL_MARKET_CLOSE"
     assert snapshot["entry_authorized"] is False
     assert snapshot["live_orders_enabled"] is False
 
@@ -103,7 +100,7 @@ def test_deferred_scheduler_rejects_unsupported_job_names():
 def test_deferred_job_is_not_terminal_while_queued_or_running(monkeypatch):
     from services import historical_validation_worker as worker
 
-    monkeypatch.setattr(worker, "snapshot", lambda: {"status": "QUEUED_FOR_SAFE_WINDOW"})
+    monkeypatch.setattr(worker, "snapshot", lambda: {"status": "QUEUED_UNTIL_MARKET_CLOSE"})
     assert scheduler._job_terminal("historical_validation") is False
     monkeypatch.setattr(worker, "snapshot", lambda: {"status": "RUNNING"})
     assert scheduler._job_terminal("historical_validation") is False

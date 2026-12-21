@@ -5,25 +5,24 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import time
 import threading
-import math
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
 from services.fyers_history import fetch_history, fetch_strategy_history
 from services.strategy_engine import evaluate_setup
-from services.fyers_data_socket import strategy_candle_bundle, snapshot as socket_snapshot
+from services.fyers_data_socket import strategy_candle_bundle
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth
 from services.session_guard import session_policy,is_nse_trading_day
-from services.market_context import relative_strength_score,market_regime
+from services.market_context import relative_strength_score,market_regime,time_of_day_relative_volume_diagnostic
 from services.scanner import rank_candidates
 from services.exchange_calendar import load_nse_holidays, previous_nse_session
-from services.scanner import load_instrument_tick_sizes
+from services.scanner import validate_trailing_20_sessions,load_instrument_tick_sizes
 from services.regime_guard import confirm_regime
 from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date, normalize_epoch_seconds
 from core.database import connect
 from recovery.kill_switch import entries_blocked
 from services.scan_validation import (validate_candles, verify_indicators,
-    validate_setup_decision)
+    validate_setup_decision, verify_decision_replay)
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
 from services.paper_risk_config import (RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS,
     MINIMUM_REWARD_RISK, get_starting_capital)
@@ -43,50 +42,54 @@ def _measure_symbol_stage(timings: dict, symbol: str, stage: str):
 SCANNER_SYMBOL_WORKERS = 6
 
 def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
-                               expected_sessions=None, feed_generation=None):
-    """Consume the shared Data Feed preparation snapshot, then add scanner quote context."""
+                               include_volume_diagnostics=True):
+    """Prepare immutable per-symbol candle features without mutating scan state."""
     try:
-        from services.scanner_data_preparation import prepare_intraday_feed
-        prepared = prepare_intraday_feed(
-            WATCHLIST[symbol], m5, observed_at,
-            expected_sessions=expected_sessions,
-            feed_generation=feed_generation,
-        )
-        if prepared.get("status") != "READY":
-            return prepared
+        validation = validate_candles(m5)
+        if not validation["valid"]:
+            return {"status": "CANDLE_INVALID", "validation": validation}
+        if not _bar_feed_fresh(m5, 5, observed_at, 360):
+            latest = m5[-1] if m5 else {}
+            try:
+                latest_end = epoch_datetime(latest["timestamp"]) + timedelta(minutes=5)
+                latest_age = round((observed_at - latest_end).total_seconds(), 2)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                latest_age = None
+            return {"status": "STALE", "latest_timestamp": latest.get("timestamp"),
+                    "latest_age_seconds": latest_age, "checked_at": observed_at.isoformat()}
         research_quote, quote_issue = _research_quote_context(quote, m5)
         if research_quote is None:
-            return {"status": "QUOTE_UNAVAILABLE", "reason": quote_issue,
-                    "feed_generation": prepared.get("feed_generation")}
-        result = {
-            "status": "READY",
-            "validation": prepared.get("five_minute_validation"),
-            "current_session_validation": prepared.get("current_session_validation"),
-            "research_quote": research_quote,
-            "m15": prepared.get("fifteen_minute_candles") or [],
-            "feed_generation": prepared.get("feed_generation"),
-            "current_5m_volume_verified": prepared.get("current_5m_volume_verified") is True,
-            "volume_unverified_timestamps": list(prepared.get("volume_unverified_timestamps") or []),
-            "current_session_cumulative_volume_valid": prepared.get("current_session_cumulative_volume_valid") is True,
-            "current_session_cumulative_volume_reason": prepared.get("current_session_cumulative_volume_reason"),
-            "current_session_cumulative_volume": prepared.get("current_session_cumulative_volume"),
-            "current_session_cumulative_volume_timestamp": prepared.get("current_session_cumulative_volume_timestamp"),
-            "current_session_cumulative_volume_observation_timestamp": prepared.get("current_session_cumulative_volume_observation_timestamp"),
-            "current_session_cumulative_volume_quote_age_seconds": prepared.get("current_session_cumulative_volume_quote_age_seconds"),
-            "current_5m_volume_diagnostics": list(prepared.get("current_5m_volume_diagnostics") or []),
-            "historical_volume_baseline": prepared.get("historical_volume_baseline") or {},
-            "historical_volume_baseline_status": prepared.get("historical_volume_baseline_status"),
-            "time_of_day_rvol": prepared.get("time_of_day_rvol"),
-            "time_of_day_rvol_diagnostics": prepared.get("time_of_day_rvol_diagnostics") or {},
+            return {"status": "QUOTE_UNAVAILABLE", "reason": quote_issue}
+        # Use the per-symbol observation time for both aggregation and completion.
+        # History retrieval can finish after scan start; using scan-start time
+        # here would discard a valid completed 15m candle.
+        bundle = strategy_candle_bundle(
+            WATCHLIST[symbol], m5, now=observed_at,
+            include_volume_diagnostics=include_volume_diagnostics)
+        if not bundle.get("synchronized"):
+            return {"status": "FEED_SYNC_FAILED", "reason": bundle.get("reason"),
+                    "feed_generation": bundle.get("feed_generation"),
+                    "feed_sync": bundle}
+        m15 = _completed(bundle["candles_15m"], 15, observed_at)
+        return {
+            "status": "READY", "validation": validation,
+            "research_quote": research_quote, "m15": m15,
+            "feed_generation": bundle.get("feed_generation"),
+            **({
+                "current_5m_volume_verified": bundle.get("current_5m_volume_verified") is True,
+                "volume_unverified_timestamps": list(
+                    bundle.get("current_5m_volume_unverified_timestamps") or []
+                ),
+            } if include_volume_diagnostics else {}),
         }
-        return result
     except Exception as exc:
         return {"status": "ERROR", "reason": type(exc).__name__ + ": " + str(exc)[:140]}
 
 
 
+
 def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_size, regime):
-    """Evaluate one immutable candidate once and independently validate its decision."""
+    """Evaluate and independently replay one immutable candidate in isolation."""
     today = prepared["today"]
     obstacles = list(ctx["obstacles"]) + [prepared["day_high"], prepared["day_low"]]
     minimum_score = 82 if regime["regime"] in {"WEAK_BULLISH", "WEAK_BEARISH"} else 75
@@ -99,39 +102,39 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
         "relative_strength": str(ctx["relative_strength"]), "liquidity": str(ctx["liquidity"]),
         "minimum_score": minimum_score, "session_candles": today,
         "time_of_day_rvol": ctx["tod_rvol"], "day_open": today[0]["open"],
-        "spread_pct": ctx["research_quote"]["spread_pct"]}
+        "spread_pct": str(ctx["research_quote"]["spread_pct"])}
     try:
-        # One strategy evaluation is sufficient. The independent Decimal
-        # validator checks the resulting decision without replaying the engine.
+        # Replay the identical immutable inputs to detect nondeterministic setup
+        # decisions; the separate Decimal validator remains the independent
+        # arithmetic/trigger control for any generated signal.
         result = evaluate_setup(symbol, m5, m15, **setup_args)
+        replay = evaluate_setup(symbol, m5, m15, **setup_args)
+        replay_validation = verify_decision_replay(result, replay)
         decision_validation = validate_setup_decision(result, m5,
             minimum_score=minimum_score, tick_size=tick_size)
         return {"setup_args": setup_args, "result": result,
+                "replay_validation": replay_validation,
                 "decision_validation": decision_validation}
     except Exception as exc:
         return {"error": type(exc).__name__ + ": " + str(exc)[:160]}
 
-def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date,
-                                      current_session_validation, historical_volume_baseline):
-    """Validate indicators while consuming feed-owned candle and session-baseline results."""
+def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions):
+    """Run independent, read-only per-symbol history and indicator checks."""
     today = [x for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date() == local_date]
-    baseline = historical_volume_baseline or {}
-    # Data Feed already validates all 20 expected reference sessions as part
-    # of the same-time RVOL calculation. Reuse that result rather than running
-    # a second 20-session candle/timestamp audit in Scanner.
-    integrity = {
-        "valid": baseline.get("status") == "VALID",
-        "status": baseline.get("status") or "NOT_CHECKED",
-        "valid_sessions": baseline.get("valid_sessions", 0),
-        "expected_sessions": baseline.get("required_sessions", 20),
-        "rejected_sessions": list(baseline.get("rejected_sessions") or []),
-        "source": "DATA_FEED_SHARED_VOLUME_BASELINE",
-    }
-    today_validation = current_session_validation or {
-        "status": "FAIL", "valid": False, "candles_checked": len(today),
-        "error_count": 1, "errors": [{"reason": "SHARED_CURRENT_SESSION_VALIDATION_MISSING"}],
-    }
-    indicator_validation = verify_indicators(m5, m15) if len(m15) >= 30 and today and today_validation["valid"] else None
+    completed_days = sorted({epoch_datetime(x["timestamp"]).astimezone(IST).date().isoformat()
+                             for x in m5 if epoch_datetime(x["timestamp"]).astimezone(IST).date() < local_date})
+    counts = {}
+    timestamps_by_day = {}
+    for candle in m5:
+        stamp = normalize_epoch_seconds(candle["timestamp"])
+        day = epoch_datetime(stamp).astimezone(IST).date().isoformat()
+        counts[day] = counts.get(day, 0) + 1
+        timestamps_by_day.setdefault(day, []).append(stamp)
+    integrity = validate_trailing_20_sessions(
+        sessions=completed_days, bars_by_symbol={symbol: counts},
+        timestamps_by_symbol={symbol: timestamps_by_day}, expected_sessions=expected_sessions)
+    today_validation = validate_candles(today, interval_seconds=300, require_contiguous=True)
+    indicator_validation = verify_indicators(m5, m15) if len(m15) >= 30 and today and integrity["valid"] and today_validation["valid"] else None
     day_range = (max(float(x["high"]) for x in today) - min(float(x["low"]) for x in today)) if today else None
     day_high = max(float(x["high"]) for x in today) if today else None
     day_low = min(float(x["low"]) for x in today) if today else None
@@ -139,12 +142,10 @@ def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date,
             "indicator_validation": indicator_validation, "day_range": day_range,
             "day_high": day_high, "day_low": day_low}
 
-def _safe_validate_ranked_candidate_inputs(symbol, m5, m15, local_date,
-                                            current_session_validation, historical_volume_baseline):
+def _safe_validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions):
     """Convert an unexpected per-symbol validation exception into an isolated result."""
     try:
-        return _validate_ranked_candidate_inputs(
-            symbol, m5, m15, local_date, current_session_validation, historical_volume_baseline)
+        return _validate_ranked_candidate_inputs(symbol, m5, m15, local_date, expected_sessions)
     except Exception as exc:
         return {"error": type(exc).__name__ + ": " + str(exc)[:180]}
 
@@ -240,42 +241,20 @@ def _research_market_regime(index5, index15, vix_value, vix_intraday_fresh,
             "block_reasons":list(unavailable)}
 
 
-def _daily_context(daily, current_session_date=None):
-    """Build completed-session ADR and confirmed forward structure without look-ahead."""
-    if current_session_date is not None:
-        daily=[row for row in daily if epoch_ist_date(row["timestamp"]) < current_session_date]
-    if len(daily)<20:raise ValueError("At least 20 completed daily FYERS candles required.")
+def _daily_context(daily):
+    if len(daily)<20:raise ValueError("At least 20 daily FYERS candles required.")
     recent=daily[-14:]
     adr_abs=sum(float(x["high"])-float(x["low"]) for x in recent)/len(recent)
     adr_pct=sum((float(x["high"])-float(x["low"]))/float(x["close"])*100 for x in recent)/len(recent)
     previous=daily[-1]
-    obstacles=[float(previous["high"]),float(previous["low"])]
-    start=max(2,len(daily)-42)
-    for index in range(start,len(daily)-2):
-        high=float(daily[index]["high"]);low=float(daily[index]["low"])
-        left=daily[index-2:index];right=daily[index+1:index+3]
-        if all(high>float(x["high"]) for x in left) and all(high>=float(x["high"]) for x in right):
-            obstacles.append(high)
-        if all(low<float(x["low"]) for x in left) and all(low<=float(x["low"]) for x in right):
-            obstacles.append(low)
-    if current_session_date is not None:
-        current_week=current_session_date.isocalendar()[:2];weekly={}
-        for row in daily:
-            week=epoch_ist_date(row["timestamp"]).isocalendar()[:2]
-            if week<current_week:
-                bucket=weekly.setdefault(week,{"high":float(row["high"]),"low":float(row["low"])})
-                bucket["high"]=max(bucket["high"],float(row["high"]))
-                bucket["low"]=min(bucket["low"],float(row["low"]))
-        if weekly:
-            completed=weekly[max(weekly)]
-            obstacles.extend([completed["high"],completed["low"]])
-    return adr_abs,adr_pct,list(dict.fromkeys(obstacles))
+    return adr_abs,adr_pct,[previous["high"],previous["low"]]
 
 def _research_quote_context(quote,candles):
     """Use fresh LTP or a completed FYERS candle; never treat fallback as executable."""
     try:
         ready=bool(isinstance(quote,dict) and quote.get("quote_valid")
-                   and quote.get("breadth_valid") and quote.get("breadth_fresh"))
+                   and quote.get("breadth_valid") and quote.get("breadth_fresh")
+                   and quote.get("spread_pct") is not None)
         if ready:
             price=float(quote.get("ltp") or 0)
             opening=float(quote.get("open") or 0)
@@ -286,72 +265,55 @@ def _research_quote_context(quote,candles):
                 return None,"NO_CURRENT_SESSION_COMPLETED_CANDLE_FOR_RESEARCH"
             price=float(today[-1]["close"])
             opening=float(today[0]["open"])
-        if not math.isfinite(price) or not math.isfinite(opening) or price<=0 or opening<=0:
-            return None,"POSITIVE_FINITE_RESEARCH_PRICE_OR_SESSION_OPEN_REQUIRED"
+        if price<=0 or opening<=0:
+            return None,"POSITIVE_RESEARCH_PRICE_OR_SESSION_OPEN_UNAVAILABLE"
         raw_spread=quote.get("spread_pct") if ready else None
-        spread=float(raw_spread) if raw_spread is not None else None
-        if spread is not None and (not math.isfinite(spread) or spread<0):
-            return None,"INVALID_OBSERVED_SPREAD_PERCENT"
-        return ({"price":price,"open":opening,"spread_pct":spread,
-                 "execution_quote_ready":bool(ready and spread is not None),
-                 "spread_basis":"OBSERVED" if spread is not None else "UNAVAILABLE"}, None)
+        spread=float(raw_spread) if raw_spread is not None else 0.08
+        if spread<0 or spread>0.08:
+            return None,"OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
+        return ({"price":price,"open":opening,"spread_pct":spread if ready else 0.08,
+                 "execution_quote_ready":ready,
+                 "spread_basis":"OBSERVED" if ready else "CONSERVATIVE_MAX_ALLOWED"}, None)
     except (TypeError,ValueError,OverflowError):
         return None,"INVALID_RESEARCH_PRICE_OPEN_OR_SPREAD"
 
 
 def _research_liquidity_score(average_turnover,spread_pct):
-    """Score observed spread smoothly; missing spread is neutral, never fabricated."""
-    if spread_pct is None:
-        return Decimal(100)
+    """Score spread against the already-prepared 20-session turnover average."""
+    average=Decimal(str(average_turnover))
     spread=Decimal(str(spread_pct))
-    if not spread.is_finite() or spread<0:
-        raise ValueError("Observed spread must be finite and non-negative.")
-    return Decimal(100)/(Decimal(1)+spread)
+    turnover_component=min(Decimal(100),average/Decimal("50000000")*100)
+    spread_component=max(Decimal(0),Decimal(100)-spread/Decimal(".08")*100)
+    return turnover_component*Decimal(".70")+spread_component*Decimal(".30")
 
-def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None,current_session_date=None):
-    """Prepare daily context without arbitrary turnover, ADR or sector rejection."""
+def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value):
+    """Reject daily-ineligible symbols before spending time/quota on 5m history."""
+    if symbol not in SECTOR_MAP:
+        return None,"SECTOR_CLASSIFICATION_MISSING"
     turnovers=[Decimal(str(row["close"]))*Decimal(str(row["volume"])) for row in daily[-20:]]
     average_turnover=sum(turnovers,Decimal(0))/Decimal(len(turnovers))
-    adr_abs,adr_pct,obstacles=_daily_context(daily,current_session_date=current_session_date)
+    if average_turnover<Decimal("50000000"):
+        return None,"AVERAGE_DAILY_TURNOVER_BELOW_5_CRORE"
+    adr_abs,adr_pct,obstacles=_daily_context(daily)
+    adr_floor=Decimal("1.2") if Decimal(str(vix_value))<Decimal("11.5") else Decimal("1.5")
+    if Decimal(str(adr_pct))<adr_floor:
+        return None,"AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR"
     rs20=relative_strength_score(daily,index_daily,lookback=20)
     rs5=relative_strength_score(daily,index_daily,lookback=5)
     relative_strength_available = rs20 is not None and rs5 is not None
-    # Missing shared NIFTY daily history is neutral for ranking, not a candidate gate.
+    # Missing shared NIFTY daily history must not erase otherwise-clean stock
+    # research. Use a neutral score only for ranking; the strategy can still
+    # evaluate the symbol's own clean setup without a market-wide RS gate.
     relative_strength = (rs20+rs5)/2 if relative_strength_available else Decimal("50")
     return {
         "adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
         "relative_strength":relative_strength,
         "relative_strength_available":relative_strength_available,
         "relative_strength_reason":None if relative_strength_available else "DUAL_RELATIVE_STRENGTH_HISTORY_UNAVAILABLE",
-        "sector":SECTOR_MAP.get(symbol,"UNCLASSIFIED"),
-        "sector_classified":symbol in SECTOR_MAP,
+        "sector":SECTOR_MAP[symbol],
         "average_turnover":average_turnover,
         "adr_score":max(Decimal(0),min(Decimal(100),(Decimal(str(adr_pct))-Decimal("1"))*Decimal(40))),
     },None
-
-
-def _scanner_stage_diagnostic(*, reached, passed=None, reason=None, **details):
-    """Serialize a stage result without treating an unvisited stage as a failure."""
-    status = "NOT_REACHED" if not reached else ("PASSED" if passed else "FAILED")
-    result = {"status": status, **details}
-    result["reason"] = (
-        None if status == "PASSED"
-        else "NOT_REACHED" if status == "NOT_REACHED"
-        else reason if reason else "STAGE_FAILED_WITHOUT_REASON"
-    )
-    return result
-
-
-def _setup_stage_failure_reasons(diagnostics, stage):
-    """Collect actual rejection reasons recorded for one strategy sub-stage."""
-    reasons = []
-    for window in (diagnostics or {}).get("window_records") or []:
-        if window.get("rejection_stage") == stage and window.get("rejection_reason"):
-            reasons.append(str(window["rejection_reason"]))
-        for attempt in window.get("attempts") or []:
-            if attempt.get("rejection_stage") == stage and attempt.get("rejection_reason"):
-                reasons.append(str(attempt["rejection_reason"]))
-    return list(dict.fromkeys(reasons))
 
 
 def _scan_validation_status(symbol_failures, eligible_outcomes_complete):
@@ -395,12 +357,6 @@ def _apply_breadth_coverage_blocker(regime, breadth_observations, requested_coun
         "block_reasons": list(reasons),
     })
     return regime
-
-def _scanner_history_preload_snapshot():
-    """Return startup history-preload diagnostics without dispatching provider requests."""
-    from services.scanner_history_preload import snapshot
-    return snapshot()
-
 
 def _validated_scan_symbols(symbols: str) -> list[str]:
     """Validate against the actual configured universe, including its full default set."""
@@ -478,15 +434,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # suppress market observation. The paper broker rechecks it atomically
     # immediately before creating a simulated position.
     now=datetime.now(timezone.utc);local=now.astimezone(IST);policy=session_policy(now)
-    # Read-only generation token: preparation remains downstream of the socket;
-    # this does not alter socket lifecycle or candle construction.
-    try:
-        feed_state=socket_snapshot()
-        feed_generation=feed_state.get("feed_generation") if isinstance(feed_state,dict) else None
-    except Exception:
-        # Generation is a cache-coherence hint, not scanner authority. The
-        # canonical bundle still supplies its own generation and sync status.
-        feed_generation=None
     calendar=load_nse_holidays()
     calendar_available=bool(calendar.get("available"))
     holidays=calendar.get("holidays") or []
@@ -614,7 +561,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     daily_by_symbol={};breadth_up=breadth_down=breadth_observations=0;symbol_skip_reasons={}
     breadth_missing_symbols=[]
     daily_history_failures=[]
-    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_validation_checked":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_evaluation_failed":0,"feed_sync_failed":0,"volume_unverified":0,"watchlist_volume_checked":0,"watchlist_volume_verified":0,"watchlist_volume_check_failed":0,"watchlist_rvol_checked":0,"watchlist_rvol_failed":0}
+    validation_counts={"daily_checked":0,"daily_failed":0,"intraday_checked":0,"intraday_failed":0,"intraday_stale":0,"history_integrity_failed":0,"indicator_checked":0,"indicator_failed":0,"decision_checked":0,"decision_failed":0,"decision_integrity_checked":0,"decision_replay_checked":0,"decision_replay_failed":0,"rvol_unavailable":0,"research_quote_unavailable":0,"daily_prefilter_data_failed":0,"candidate_evaluation_failed":0,"feed_sync_failed":0,"volume_unverified":0,"watchlist_volume_checked":0,"watchlist_volume_verified":0,"watchlist_volume_check_failed":0,"watchlist_rvol_checked":0,"watchlist_rvol_failed":0}
     validation_failures=[]
     indicator_quality={}
     # Read independent daily series concurrently from the startup SQLite cache.
@@ -664,7 +611,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             # The exchange last-trade timestamp can legitimately be older
             # when a symbol has not traded recently; keep that separate from
             # receive freshness and from executable quote/depth validation.
-            # Automatic paper entry validates a fresh two-sided L1 quote; explicit non-automatic authorization has the separate L2 depth gate.
+            # Candidate and paper-entry gates still require quote_valid + L2.
             breadth_ok = bool(quote and quote.get("breadth_valid") and quote.get("breadth_fresh"))
             if previous_close>0 and live_price>0 and breadth_ok:
                 breadth_observations+=1
@@ -728,14 +675,16 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     for symbol,daily in daily_by_symbol.items():
         try:
             with _measure_symbol_stage(symbol_scan_timings,symbol,"daily_prefilter"):
-                precheck,reason=_daily_candidate_prefilter(symbol,daily,index_completed,vix_value,current_session_date=local.date())
+                precheck,reason=_daily_candidate_prefilter(symbol,daily,index_completed,vix_value)
         except Exception as exc:
             precheck,reason=None,type(exc).__name__ + ": " + str(exc)[:140]
-        if precheck:
-            daily_precheck[symbol]=precheck
         if reason:
             symbol_skip_reasons[symbol]=reason
+            if reason in {"RELATIVE_STRENGTH_HISTORY_UNAVAILABLE","SECTOR_CLASSIFICATION_MISSING"}:
+                validation_counts["daily_prefilter_data_failed"]+=1
+                validation_failures.append({"symbol":symbol,"stage":"DAILY_PREFILTER","details":[{"reason":reason}]})
             continue
+        daily_precheck[symbol]=precheck
         daily_items.append((symbol,daily))
     performance["daily_prefilter_seconds"]=round(time.monotonic()-daily_prefilter_started,3)
     performance["daily_prefiltered_symbols"]=len(daily_by_symbol)-len(daily_items)
@@ -776,8 +725,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         try:
             prepared = _prepare_intraday_candidate(
                 item[0], item[1], item[2], now, item[3],
-                expected_sessions=expected_sessions,
-                feed_generation=feed_generation)
+                include_volume_diagnostics=False)
         except Exception as exc:
             prepared = {"status": "ERROR",
                         "reason": type(exc).__name__ + ": " + str(exc)[:140]}
@@ -796,15 +744,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 quote=quote_map.get(symbol)
                 m5,history_error=history_result
                 if history_error is not None:
-                    history_reason = (
-                        "INTRADAY_HISTORY_UNAVAILABLE:"
-                        + type(history_error).__name__ + ": " + str(history_error)[:160]
-                    )
-                    symbol_skip_reasons[symbol] = history_reason
-                    validation_failures.append({"symbol":symbol,"stage":"INTRADAY_HISTORY",
-                        "details":[{"reason":type(history_error).__name__,
-                                    "message":str(history_error)[:180]}]})
-                    continue
+                    raise MarketDataUnavailable("Intraday preloaded history unavailable: "+str(history_error)[:200]) from history_error
                 validation_counts["intraday_checked"]+=1
                 prepared, preparation_seconds = candidate_preparations.get(
                     symbol, ({"status":"ERROR","reason":"CANDIDATE_PREPARATION_MISSING"}, None))
@@ -830,15 +770,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                             "checked_at":prepared.get("checked_at"),"maximum_age_seconds":360}]})
                     symbol_skip_reasons[symbol]="COMPLETED_5M_FEED_STALE"
                     continue
-                if prepared["status"]=="FIFTEEN_MINUTE_STALE":
-                    validation_counts["intraday_stale"]+=1
-                    validation_failures.append({"symbol":symbol,"stage":"FIFTEEN_MINUTE_FRESHNESS",
-                        "details":[{"reason":"COMPLETED_15M_FEED_STALE",
-                            "latest_completed_timestamp":prepared.get("latest_15m_timestamp"),
-                            "latest_completed_age_seconds":prepared.get("latest_15m_age_seconds"),
-                            "maximum_age_seconds":prepared.get("maximum_age_seconds")}]})
-                    symbol_skip_reasons[symbol]="COMPLETED_15M_FEED_STALE"
-                    continue
                 if prepared["status"]=="QUOTE_UNAVAILABLE":
                     quote_issue=prepared["reason"]
                     symbol_skip_reasons[symbol]=quote_issue
@@ -849,15 +780,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                         validation_failures.append({"symbol":symbol,"stage":"RESEARCH_QUOTE","details":[{"reason":quote_issue}]})
                     continue
                 if prepared["status"]!="READY":
-                    preparation_reason = (
-                        "CANDIDATE_PREPARATION_FAILED:"
-                        + str(prepared.get("reason") or prepared["status"])
-                    )
-                    symbol_skip_reasons[symbol] = preparation_reason
-                    validation_failures.append({"symbol":symbol,"stage":"CANDIDATE_PREPARATION",
-                        "details":[{"reason":prepared.get("reason") or prepared["status"],
-                                    "status":prepared["status"]}]})
-                    continue
+                    raise MarketDataUnavailable(prepared.get("reason","CANDIDATE_PREPARATION_FAILED"))
                 research_quote=prepared["research_quote"]
                 m15=prepared["m15"]
                 precheck=daily_precheck[symbol]
@@ -872,92 +795,99 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "five_minute_candles":len(m5),"fifteen_minute_candles":len(m15),
                   "latest_five_minute_timestamp":m5[-1].get("timestamp") if m5 else None,
                   "latest_fifteen_minute_timestamp":m15[-1].get("timestamp") if m15 else None,
-                  "research_price":price,"price_valid":math.isfinite(price) and price>0,
-                  "spread_pct":spread,"spread_basis":research_quote["spread_basis"],
-                  "opening_gap_pct":gap,
-                  "spread_valid":spread is None or (math.isfinite(spread) and spread>=0),
-                  "opening_gap_restriction_enabled":False,
-                  "opening_gap_pct_is_diagnostic_only":True,
+                  "research_price":price,"spread_pct":spread,
+                  "spread_basis":research_quote["spread_basis"],"opening_gap_pct":gap,
+                  "price_range_passed":150<=price<=3500,"spread_passed":spread<=.08,
+                  "opening_gap_passed":gap<=max(3.5,2*adr_pct),
                   "average_turnover":str(precheck["average_turnover"]),
                   "adr_pct":str(adr_pct)}
-                # Spread and opening gap remain visible diagnostics. Neither is
-                # a standalone rejection: observed spread is charged in sizing
-                # and net-RR economics; setup/runway validation decides the gap.
-                if spread is not None and (not math.isfinite(spread) or spread<0):
-                    symbol_skip_reasons[symbol]="INVALID_OBSERVED_SPREAD_PERCENT"
+                if not 150<=price<=3500:
+                    symbol_skip_reasons[symbol]="PRICE_OUTSIDE_CONFIGURED_UNIVERSE_RANGE"
+                    continue
+                if spread>.08:
+                    symbol_skip_reasons[symbol]="OBSERVED_SPREAD_ABOVE_0.08_PERCENT"
+                    continue
+                if gap>max(3.5,2*adr_pct):
+                    symbol_skip_reasons[symbol]="OPENING_GAP_EXCEEDS_CONFIGURED_LIMIT"
                     continue
                 rs=precheck["relative_strength"]
                 liq=_research_liquidity_score(precheck["average_turnover"],spread);adr=precheck["adr_score"]
                 if liq is None or adr is None:
                     symbol_skip_reasons[symbol]="LIQUIDITY_OR_ADR_SCORE_UNAVAILABLE"
                     continue
-                # Keep every otherwise eligible configured candidate. Volume
-                # provenance is already captured in its single canonical bundle;
-                # RVOL is evaluated below before the one final ranking pass.
+                # Build a price-only preliminary pool. Volume attribution and
+                # RVOL are deliberately deferred until preliminary ranking has
+                # selected the watchlist; unselected symbols never incur this work.
                 sector=precheck["sector"]
                 candidates.append({"symbol":symbol,"sector":sector,"liquidity_score":str(liq),
                   "adr_score":str(adr),"tod_rvol":"0",
-                  "spread_pct":str(spread) if spread is not None else None,"price":str(price)})
+                  "spread_pct":str(spread),"price":str(price)})
                 inputs[symbol]={"daily":daily,"quote":quote,"research_quote":research_quote,"m5":m5,"m15":m15,
                   "tod_rvol":None,"adr_abs":adr_abs,"adr_pct":adr_pct,"obstacles":obstacles,
-                  "relative_strength":rs,"liquidity":liq,"gap_pct":gap,
-                "current_session_validation":prepared.get("current_session_validation"),
-                "historical_volume_baseline":prepared.get("historical_volume_baseline") or {}}
+                  "relative_strength":rs,"liquidity":liq,"gap_pct":gap}
             except Exception as exc:
                 _record_candidate_evaluation_error(
                     symbol, exc, validation_counts, validation_failures, symbol_skip_reasons)
     performance["candidate_evaluation_seconds"]=round(time.monotonic()-candidate_evaluation_started,3)
     ranking_validation_started=time.monotonic()
-    # The candidate pool is bounded by the configured universe. Apply volume/RVOL
-    # qualification before the single final ranking pass; do not pre-rank or shortlist.
+    # Preliminary price-only ranking defines the watchlist. Only these selected
+    # symbols proceed to volume attribution and same-time RVOL verification.
+    preliminary_watchlist=rank_candidates(candidates,sector_cap=5,limit=len(requested))
     volume_check_started=time.monotonic()
     volume_checked_symbols=set()
     volume_verified_symbols=set()
     volume_verified_candidates=[]
-    progress("WATCHLIST_VOLUME",
-        f"Verifying current-session volume for {len(candidates)} eligible candidates before final ranking.")
-    for watch_index, watch_row in enumerate(candidates, start=1):
+    progress("WATCHLIST_VOLUME", 
+        f"Verifying current-session volume only for {len(preliminary_watchlist)} preliminary watchlist candidates; other symbols have no volume gate.")
+    for watch_index, watch_row in enumerate(preliminary_watchlist, start=1):
         symbol=watch_row["symbol"]
         volume_checked_symbols.add(symbol)
         validation_counts["watchlist_volume_checked"]+=1
         volume_symbol_started=time.monotonic()
         progress("WATCHLIST_VOLUME",
-            f"Volume verification {watch_index}/{len(candidates)} · {symbol}.")
+            f"Volume verification {watch_index}/{len(preliminary_watchlist)} · {symbol}.")
         ctx=inputs[symbol]
+        observed_at=intraday_observed_at.get(symbol, datetime.now(timezone.utc))
         try:
-            prepared_bundle=candidate_preparations.get(symbol, ({}, None))[0]
-            # Canonical feed synchronization and volume provenance were
-            # evaluated once by Data Feed preparation. Consume those results;
-            # do not repeat the feed-sync check in Scanner.
-            if prepared_bundle.get("current_session_cumulative_volume_valid") is not True:
+            bundle=strategy_candle_bundle(
+                WATCHLIST[symbol], ctx["m5"], now=observed_at,
+                include_volume_diagnostics=True)
+            if not bundle.get("synchronized"):
+                validation_counts["feed_sync_failed"]+=1
+                symbol_skip_reasons[symbol]="CANONICAL_FEED_SYNC_FAILED:"+str(bundle.get("reason") or "UNKNOWN")
+                continue
+            if bundle.get("current_session_cumulative_volume_valid") is not True:
                 validation_counts["volume_unverified"]+=1
-                stamps=list(prepared_bundle.get("volume_unverified_timestamps") or [])
-                volume_diagnostics=list(prepared_bundle.get("current_5m_volume_diagnostics") or [])
+                stamps=list(bundle.get("current_5m_volume_unverified_timestamps") or [])
+                volume_diagnostics=list(bundle.get("current_5m_volume_diagnostics") or [])
                 volume_reason=str(
-                    prepared_bundle.get("current_session_cumulative_volume_reason")
+                    bundle.get("current_session_cumulative_volume_reason")
                     or "SESSION_VOLUME_UNAVAILABLE"
                 )
                 symbol_skip_reasons[symbol]=volume_reason
                 validation_failures.append({"symbol":symbol,"stage":"WATCHLIST_VOLUME_VERIFICATION",
                     "details":[{"reason":volume_reason,
-                                "five_minute_volume_verified":prepared_bundle.get("current_5m_volume_verified") is True,
+                                "five_minute_volume_verified":bundle.get("current_5m_volume_verified") is True,
                                 "five_minute_volume_unverified_timestamps":stamps,
-                                "session_cumulative_volume":prepared_bundle.get("current_session_cumulative_volume"),
-                                "session_cumulative_volume_timestamp":prepared_bundle.get("current_session_cumulative_volume_observation_timestamp"),
-                                "session_cumulative_volume_quote_age_seconds":prepared_bundle.get("current_session_cumulative_volume_quote_age_seconds"),
+                                "session_cumulative_volume":bundle.get("current_session_cumulative_volume"),
+                                "session_cumulative_volume_timestamp":bundle.get("current_session_cumulative_volume_observation_timestamp"),
+                                "session_cumulative_volume_quote_age_seconds":bundle.get("current_session_cumulative_volume_quote_age_seconds"),
                                 "five_minute_volume_diagnostics":volume_diagnostics}]})
                 continue
             volume_verified_symbols.add(symbol)
             validation_counts["watchlist_volume_verified"]+=1
             validation_counts["watchlist_rvol_checked"]+=1
-            # Data Feed has already calculated the strict same-time RVOL
-            # against the 20-session baseline for this exact feed generation.
-            # Consume that immutable result instead of rebuilding the baseline.
-            tod_rvol=prepared_bundle.get("time_of_day_rvol")
-            ctx["rvol_diagnostics"]=prepared_bundle.get("time_of_day_rvol_diagnostics") or {}
+            rvol_result=time_of_day_relative_volume_diagnostic(
+                ctx["m5"], lookback=20,
+                current_cumulative_volume=bundle.get("current_session_cumulative_volume"),
+                current_timestamp=bundle.get("current_session_cumulative_volume_timestamp"),
+                expected_sessions=expected_sessions,
+            )
+            ctx["rvol_diagnostics"]=rvol_result.get("diagnostics") or {}
+            tod_rvol=rvol_result["value"]
             if tod_rvol is None:
                 validation_counts["watchlist_rvol_failed"]+=1
-                diagnostics=ctx["rvol_diagnostics"]
+                diagnostics=rvol_result.get("diagnostics") or {}
                 diagnostic_reason=str(diagnostics.get("reason") or "UNKNOWN_RVOL_INTEGRITY_FAILURE")
                 symbol_skip_reasons[symbol]="TIME_OF_DAY_RVOL_"+diagnostic_reason
                 validation_counts["rvol_unavailable"]+=1
@@ -974,24 +904,21 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         finally:
             symbol_scan_timings.setdefault(symbol, {})["watchlist_volume_verification"] = round(max(0.0,time.monotonic()-volume_symbol_started),4)
     performance["watchlist_volume_verification_seconds"]=round(time.monotonic()-volume_check_started,3)
-    performance["candidate_pool_size"]=len(candidates)
+    performance["preliminary_watchlist_size"]=len(preliminary_watchlist)
     performance["watchlist_volume_checks"]=len(volume_checked_symbols)
     performance["watchlist_volume_verified"]=len(volume_verified_symbols)
     performance["watchlist_rvol_passed"]=len(volume_verified_candidates)
     progress("CANDIDATE_RANKING",
-        f"Watchlist volume checks complete: {len(volume_verified_symbols)}/{len(candidates)} volume verified; {len(volume_verified_candidates)} also passed RVOL.")
-    ranked=rank_candidates(volume_verified_candidates,limit=len(requested)) if volume_verified_candidates else []
+        f"Watchlist volume checks complete: {len(volume_verified_symbols)}/{len(preliminary_watchlist)} volume verified; {len(volume_verified_candidates)} also passed RVOL.")
+    ranked=rank_candidates(volume_verified_candidates,sector_cap=5,limit=len(requested)) if volume_verified_candidates else []
     results=[]
-    ranked_validation_items=[(
-        row["symbol"], inputs[row["symbol"]]["m5"], inputs[row["symbol"]]["m15"],
-        inputs[row["symbol"]].get("current_session_validation"),
-        inputs[row["symbol"]].get("historical_volume_baseline"),
-    ) for row in ranked]
+    ranked_validation_items=[(row["symbol"], inputs[row["symbol"]]["m5"], inputs[row["symbol"]]["m15"])
+        for row in ranked]
     with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(ranked_validation_items)) or 1,
                             thread_name_prefix="tp-independent-validation") as pool:
         ranked_validation_results=list(pool.map(
             lambda item: (item[0], _safe_validate_ranked_candidate_inputs(
-                item[0], item[1], item[2], local.date(), item[3], item[4])),
+                item[0], item[1], item[2], local.date(), expected_sessions)),
             ranked_validation_items))
     ranked_validation_by_symbol=dict(ranked_validation_results)
     decision_items=[]
@@ -1000,7 +927,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         prepared=ranked_validation_by_symbol[symbol]
         if prepared.get("error"):
             continue
-        if (len(inputs[symbol]["m15"]) >= 30 and prepared["today"]
+        if (len(inputs[symbol]["m15"]) >= 30 and prepared["today"] and prepared["integrity"]["valid"]
                 and prepared["today_validation"]["valid"] and prepared["indicator_validation"]
                 and prepared["indicator_validation"]["valid"]):
             decision_items.append((symbol, inputs[symbol]["m5"], inputs[symbol]["m15"], prepared,
@@ -1016,7 +943,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             ctx=inputs[symbol]
             precheck=daily_precheck.get(symbol,{})
             progress("CANDIDATE_RANKING",
-                f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: checking required history, current-session candles and indicators.")
+                f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: checking completed candles and 20-session integrity.")
             try:
                 m5=ctx["m5"]
                 m15=ctx["m15"]
@@ -1031,15 +958,14 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 today=prepared_validation["today"]
                 integrity=prepared_validation["integrity"]
                 today_validation=prepared_validation["today_validation"]
-                if len(m15)<30 or not today:
-                    results.append({"symbol":symbol,"status":"REJECTED",
-                        "reason":"INSUFFICIENT_REQUIRED_INTRADAY_HISTORY_OR_CURRENT_SESSION_CANDLES",
-                        "integrity_diagnostic":integrity});continue
-                if not integrity["valid"]:
-                    # This is the same feed-owned 20-session baseline result
-                    # used by RVOL; preserve its rejection detail for the ledger.
-                    validation_failures.append({"symbol":symbol,"stage":"DATA_FEED_VOLUME_BASELINE",
-                        "details":integrity})
+                if len(m15)<30 or not today or not integrity["valid"]:
+                    if not integrity["valid"]:
+                        validation_counts["history_integrity_failed"]+=1
+                        validation_failures.append({"symbol":symbol,"stage":"TRAILING_20_SESSION_INTEGRITY",
+                            "details":{"missing_expected_sessions":integrity.get("missing_expected_sessions",[]),
+                                "rejected_sessions":integrity.get("rejected_symbols",{}).get(symbol,[]),
+                                "timestamp_errors":integrity.get("timestamp_errors",{}).get(symbol,{})}})
+                    results.append({"symbol":symbol,"status":"REJECTED","reason":"HISTORICAL_20_SESSION_INTEGRITY_FAILED","integrity":integrity});continue
                 if not today_validation["valid"]:
                     validation_counts["intraday_failed"]+=1
                     validation_failures.append({"symbol":symbol,"stage":"CURRENT_SESSION_CANDLES","details":today_validation["errors"]})
@@ -1059,8 +985,17 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 if decision.get("error"):
                     raise ValueError(decision["error"])
                 result=decision["result"]
+                replay_validation=decision.get("replay_validation") or {}
+                validation_counts["decision_integrity_checked"]+=1
+                validation_counts["decision_replay_checked"]+=1
+                if not replay_validation.get("valid"):
+                    validation_counts["decision_replay_failed"]+=1
+                    validation_failures.append({"symbol":symbol,"stage":"DETERMINISTIC_DECISION_REPLAY",
+                        "details":replay_validation or {"status":"FAIL","reason":"REPLAY_RESULT_MISSING"}})
+                    results.append({"symbol":symbol,"status":"REJECTED",
+                        "reason":"DETERMINISTIC_DECISION_REPLAY_FAILED","validation":replay_validation})
+                    continue
                 decision_validation=decision["decision_validation"]
-                validation_counts["decision_validation_checked"]+=1
                 if result.get("status")=="SIGNAL":
                     validation_counts["decision_checked"]+=1
                     if not decision_validation["valid"]:
@@ -1079,8 +1014,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                             "reason":"Setup retained for research because its trigger bar closed outside the entry window.",
                             "execution_blockers":blockers,"score":result.get("score"),
                             "module_scores":result.get("module_scores",{}),"indicators":result.get("indicators",{}),
-                            "risk_checks":result.get("risk_checks",{}),"setup_diagnostics":result.get("setup_diagnostics",{}),
-                            "trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
+                            "risk_checks":result.get("risk_checks",{}),"trigger_bar_timestamp":result.get("trigger_bar_timestamp"),
                             "entry_reference":result.get("entry_reference"),"stop_loss":result.get("stop_loss"),
                             "target_price":result.get("target_price"),"one_r":result.get("one_r"),
                             "runway_r":result.get("runway_r")}
@@ -1093,8 +1027,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                             "reason": "PAPER_CAPITAL_NOT_CONFIGURED",
                             "execution_blockers": ["PAPER_CAPITAL_NOT_CONFIGURED"],
                             "score": result.get("score"), "module_scores": result.get("module_scores", {}),
-                            "indicators": result.get("indicators", {}), "risk_checks": result.get("risk_checks", {}),
-                            "setup_diagnostics": result.get("setup_diagnostics", {}),
                             "trigger_bar_timestamp": result.get("trigger_bar_timestamp")}
                     else:
                         estimate = size_quantity_for_risk(
@@ -1116,16 +1048,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                                 result = {"symbol":symbol, "side":result["side"], "status":"REJECTED",
                                     "reason":"NET_REWARD_RISK_BELOW_PHASE_1_MINIMUM",
                                     "cost_economics":result["cost_economics"], "score":result.get("score"),
-                                    "module_scores":result.get("module_scores",{}),"indicators":result.get("indicators",{}),
-                                    "risk_checks":result.get("risk_checks",{}),"setup_diagnostics":result.get("setup_diagnostics",{}),
                                     "trigger_bar_timestamp":result.get("trigger_bar_timestamp")}
                         elif result.get("status") == "SIGNAL":
                             result = {"symbol":symbol, "side":result.get("side"), "status":"REJECTED",
-                                "reason":"COST_INCLUSIVE_RISK_SIZING_RETURNED_ZERO", "cost_economics":estimate,
-                                "score":result.get("score"),"module_scores":result.get("module_scores",{}),
-                                "indicators":result.get("indicators",{}),"risk_checks":result.get("risk_checks",{}),
-                                "setup_diagnostics":result.get("setup_diagnostics",{}),
-                                "trigger_bar_timestamp":result.get("trigger_bar_timestamp")}
+                                "reason":"COST_INCLUSIVE_RISK_SIZING_RETURNED_ZERO", "cost_economics":estimate}
                 result.update({"scan_observed_bar_timestamp":m5[-1]["timestamp"] if m5 else None,
                   "research_spread_basis":ctx["research_quote"]["spread_basis"],
                   "execution_quote_ready":ctx["research_quote"]["execution_quote_ready"],
@@ -1135,7 +1061,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                   "composite_universe_score":row["composite_score"],"opening_gap_pct":str(ctx["gap_pct"]),
                   "tick_size":str(tick_sizes[symbol]),
                   "validation":{"status":"PASS","daily_candles":"PASS","intraday_candles":"PASS",
-                    "indicators":indicator_validation,"decision":decision_validation}})
+                    "indicators":indicator_validation,"decision":decision_validation,
+                    "decision_replay":replay_validation}})
                 results.append(result)
                 progress("CANDIDATE_RANKING",
                     f"Independent validation {candidate_index}/{len(ranked)} · {symbol}: completed ({result.get('status', 'DECIDED')}).")
@@ -1165,18 +1092,21 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     validation_counts["breadth_missing"]=max(0,20-breadth_observations)
     validation_counts["daily_not_checked"]=max(0,len(requested)-validation_counts["daily_checked"])
     validation_counts["intraday_not_checked"]=max(0,len(daily_items)-validation_counts["intraday_checked"])
-    validation_counts["decision_validation_not_checked"]=max(0,len(ranked)-validation_counts["decision_validation_checked"])
+    validation_counts["decision_integrity_not_checked"]=max(0,len(ranked)-validation_counts["decision_integrity_checked"])
+    validation_counts["decision_replay_not_checked"]=max(0,len(ranked)-validation_counts["decision_replay_checked"])
     validation_counts["indicator_not_checked"]=max(0,len(ranked)-validation_counts["indicator_checked"])
     if validation_counts["daily_not_checked"]:
         validation_failures.append({"stage":"DAILY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_REQUESTED_DAILY_SERIES_VALIDATED","requested":len(requested),"checked":validation_counts["daily_checked"]}]})
     if validation_counts["intraday_not_checked"]:
         validation_failures.append({"stage":"INTRADAY_HISTORY_COVERAGE","details":[{"reason":"NOT_ALL_DAILY_PREFILTERED_SYMBOLS_CHECKED_INTRADAY","intraday_eligible":len(daily_items),"checked":validation_counts["intraday_checked"]}]})
-    if validation_counts["decision_validation_not_checked"]:
-        validation_failures.append({"stage":"DECISION_VALIDATION_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_DECISION_VALIDATED","ranked":len(ranked),"checked":validation_counts["decision_validation_checked"]}]})
+    if validation_counts["decision_integrity_not_checked"]:
+        validation_failures.append({"stage":"DECISION_INTEGRITY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_INDEPENDENTLY_CHECKED","ranked":len(ranked),"checked":validation_counts["decision_integrity_checked"]}]})
     if validation_counts["indicator_not_checked"]:
         validation_failures.append({"stage":"INDICATOR_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_INDICATORS_VERIFIED","ranked":len(ranked),"checked":validation_counts["indicator_checked"]}]})
-    validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["watchlist_volume_checked"]+validation_counts["watchlist_rvol_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_validation_checked"]
-    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_validation_not_checked"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["volume_unverified"]+validation_counts["watchlist_volume_check_failed"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_evaluation_failed"]+validation_counts["feed_sync_failed"]
+    if validation_counts["decision_replay_not_checked"]:
+        validation_failures.append({"stage":"DECISION_REPLAY_COVERAGE","details":[{"reason":"NOT_ALL_RANKED_CANDIDATES_REPLAYED","ranked":len(ranked),"checked":validation_counts["decision_replay_checked"]}]})
+    validation_total=validation_counts["daily_checked"]+validation_counts["intraday_checked"]+validation_counts["watchlist_volume_checked"]+validation_counts["watchlist_rvol_checked"]+validation_counts["indicator_checked"]+validation_counts["decision_checked"]+validation_counts["decision_integrity_checked"]+validation_counts["decision_replay_checked"]
+    validation_failed=validation_counts["daily_failed"]+validation_counts["daily_not_checked"]+validation_counts["intraday_failed"]+validation_counts["intraday_stale"]+validation_counts["intraday_not_checked"]+validation_counts["history_integrity_failed"]+validation_counts["indicator_failed"]+validation_counts["decision_failed"]+validation_counts["decision_integrity_not_checked"]+validation_counts["decision_replay_not_checked"]+validation_counts["decision_replay_failed"]+validation_counts["indicator_not_checked"]+validation_counts["rvol_unavailable"]+validation_counts["volume_unverified"]+validation_counts["watchlist_volume_check_failed"]+validation_counts["research_quote_unavailable"]+validation_counts["daily_prefilter_data_failed"]+validation_counts["candidate_evaluation_failed"]+validation_counts["feed_sync_failed"]
     ranked_symbols={row["symbol"] for row in ranked}
     final_ranked_symbols={row.get("symbol") for row in results if row.get("symbol")}
     # Completeness applies only to candidates that actually had enough clean
@@ -1260,7 +1190,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # Publish one explicit stage record for every requested symbol. Values are
     # sourced only from evidence observed during this scan; unreached stages
     # remain NOT_REACHED rather than being represented as zero or passed.
-    candidate_by_symbol={row["symbol"]:row for row in candidates}
+    preliminary_by_symbol={row["symbol"]:row for row in preliminary_watchlist}
     verified_by_symbol={row["symbol"]:row for row in volume_verified_candidates}
     ranked_by_symbol={row["symbol"]:row for row in ranked}
     outcome_by_symbol={row.get("symbol"):row for row in results if row.get("symbol")}
@@ -1279,17 +1209,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         observation=candidate_observations.get(diagnostic_symbol) or {}
         outcome=outcome_by_symbol.get(diagnostic_symbol)
         reason=symbol_skip_reasons.get(diagnostic_symbol) or (outcome or {}).get("reason")
-        selected=diagnostic_symbol in candidate_by_symbol
+        selected=diagnostic_symbol in preliminary_by_symbol
         checked=diagnostic_symbol in volume_checked_symbols
         volume_verified=diagnostic_symbol in volume_verified_symbols
         rvol_passed=diagnostic_symbol in verified_by_symbol
         is_ranked=diagnostic_symbol in ranked_by_symbol
-        decision_result = (decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}
-        setup_diagnostics = (
-            (outcome or {}).get("setup_diagnostics")
-            or decision_result.get("setup_diagnostics")
-            or {}
-        )
         stage_records={
             "daily_history":{
                 "status":"PASSED" if daily_rows else ("FAILED" if reason else "NOT_REACHED"),
@@ -1299,38 +1223,23 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "daily_prefilter":{
                 "status":"PASSED" if diagnostic_symbol in daily_item_symbols else
                     ("FAILED" if daily_rows else "NOT_REACHED"),
-                "average_turnover":str((daily_precheck.get(diagnostic_symbol) or {}).get("average_turnover"))
-                    if (daily_precheck.get(diagnostic_symbol) or {}).get("average_turnover") is not None else None,
-                "minimum_average_turnover":None,"turnover_hard_floor_enabled":False,
-                "average_daily_range":(daily_precheck.get(diagnostic_symbol) or {}).get("adr_abs"),
-                "average_daily_range_pct":(daily_precheck.get(diagnostic_symbol) or {}).get("adr_pct"),
-                "volatility_floor_pct":None,"volatility_filter_enabled":False,
-                "sector_classified":(daily_precheck.get(diagnostic_symbol) or {}).get("sector_classified"),
                 "reason":None if diagnostic_symbol in daily_item_symbols else reason},
             "intraday_history":{
-                **_scanner_stage_diagnostic(
-                    reached=diagnostic_symbol in daily_item_symbols,
-                    passed=bool(observation and observation.get("price_valid") is True and observation.get("spread_valid") is True),
-                    reason=reason or ("INTRADAY_OBSERVATION_OR_PRICE_VALIDATION_FAILED" if diagnostic_symbol in daily_item_symbols else None),
-                ),
+                "status":"PASSED" if observation else ("FAILED" if diagnostic_symbol in daily_item_symbols else "NOT_REACHED"),
                 **observation,
-                "price_status":"VALID" if observation.get("price_valid") is True else ("INVALID" if "price_valid" in observation else "NOT_REACHED"),
-                "spread_status":"OBSERVED" if observation.get("spread_basis")=="OBSERVED" else ("UNAVAILABLE" if observation else "NOT_REACHED"),
-                "opening_gap_status":"DIAGNOSTIC_ONLY" if "opening_gap_pct" in observation else "NOT_REACHED",
-                "opening_gap_is_rejection_gate":False},
-            "candidate_eligibility":_scanner_stage_diagnostic(
-                reached=bool(observation),
-                passed=selected,
-                reason=None if selected else (reason or "CANDIDATE_NOT_ELIGIBLE"),
-                liquidity_score=candidate_by_symbol.get(diagnostic_symbol,{}).get("liquidity_score"),
-                adr_score=candidate_by_symbol.get(diagnostic_symbol,{}).get("adr_score"),
-                price=candidate_by_symbol.get(diagnostic_symbol,{}).get("price"),
-                sector=candidate_by_symbol.get(diagnostic_symbol,{}).get("sector"),
-            ),
+                "price_range_status":"PASSED" if observation.get("price_range_passed") is True else ("FAILED" if "price_range_passed" in observation else "NOT_REACHED"),
+                "spread_status":"PASSED" if observation.get("spread_passed") is True else ("FAILED" if "spread_passed" in observation else "NOT_REACHED"),
+                "opening_gap_status":"PASSED" if observation.get("opening_gap_passed") is True else ("FAILED" if "opening_gap_passed" in observation else "NOT_REACHED"),
+                "reason":None if ctx else reason},
+            "preliminary_watchlist":{
+                "status":"SELECTED" if selected else ("NOT_SELECTED" if diagnostic_symbol in candidate_symbols else "NOT_REACHED"),
+                "composite_score":preliminary_by_symbol.get(diagnostic_symbol,{}).get("composite_score"),
+                "sector":preliminary_by_symbol.get(diagnostic_symbol,{}).get("sector"),
+                "reason":None if selected else (reason or ("NOT_SELECTED_BY_SECTOR_CAP_OR_PRELIMINARY_RANKING" if diagnostic_symbol in candidate_symbols else None))},
             "volume_verification":{
                 "status":"VERIFIED" if volume_verified else ("FAILED" if checked else "NOT_REACHED"),
                 "checked":checked,
-                "unverified_timestamps":next((item.get("details", [{}])[0].get("five_minute_volume_unverified_timestamps")
+                "unverified_timestamps":next((item.get("details", [{}])[0].get("unverified_timestamps")
                     for item in failures_by_symbol.get(diagnostic_symbol,[])
                     if item.get("stage")=="WATCHLIST_VOLUME_VERIFICATION" and item.get("details")),None),
                 "five_minute_volume_diagnostics":next((item.get("details", [{}])[0].get("five_minute_volume_diagnostics")
@@ -1345,95 +1254,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "final_ranking":{
                 "status":"RANKED" if is_ranked else ("NOT_RANKED" if rvol_passed else "NOT_REACHED"),
                 "rank":next((i for i,row in enumerate(ranked,1) if row["symbol"]==diagnostic_symbol),None),
-                "composite_score":ranked_by_symbol.get(diagnostic_symbol,{}).get("composite_score"),
-                "reason":None if is_ranked else (reason or ("RANKING_NOT_COMPLETED" if rvol_passed else "NOT_REACHED"))},
-            "independent_validation":_scanner_stage_diagnostic(
-                reached=is_ranked,
-                passed=bool(ranked_validation_by_symbol.get(diagnostic_symbol)
-                    and not ranked_validation_by_symbol[diagnostic_symbol].get("error")
-                    and len(ctx.get("m15", [])) >= 30
-                    and ranked_validation_by_symbol[diagnostic_symbol].get("today")
-                    and ranked_validation_by_symbol[diagnostic_symbol].get("today_validation", {}).get("valid")
-                    and ranked_validation_by_symbol[diagnostic_symbol].get("indicator_validation", {}).get("valid")) if ctx else False,
-                reason=next((str(item.get("details")) for item in failures_by_symbol.get(diagnostic_symbol,[])
-                             if item.get("stage") in {"INDEPENDENT_VALIDATION","CURRENT_SESSION_CANDLES","INDICATORS"}),
-                            (ranked_validation_by_symbol.get(diagnostic_symbol) or {}).get("error") or reason),
-                required_15m_candles=30,
-                observed_15m_candles=len(ctx.get("m15", [])) if ctx else None,
-                current_session_validation=(ranked_validation_by_symbol.get(diagnostic_symbol) or {}).get("today_validation"),
-                indicator_validation=(ranked_validation_by_symbol.get(diagnostic_symbol) or {}).get("indicator_validation"),
-            ),
-            "strategy_evaluation":_scanner_stage_diagnostic(
-                reached=diagnostic_symbol in decisions_by_symbol,
-                passed=bool(diagnostic_symbol in decisions_by_symbol and not (decisions_by_symbol.get(diagnostic_symbol) or {}).get("error") and isinstance((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result"), dict)),
-                reason=(decisions_by_symbol.get(diagnostic_symbol) or {}).get("error"),
-                result_status=((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("status"), outcome_explanation="PASSED means evaluation executed without error; result_status records SIGNAL or NO_SIGNAL.",
-            ),
-            "strategy_setup":_scanner_stage_diagnostic(
-                reached=diagnostic_symbol in decisions_by_symbol,
-                passed=(outcome or {}).get("status") == "SIGNAL",
-                reason=((outcome or {}).get("reason")
-                        or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("reason"))),
-                failed_stage=(((outcome or {}).get("setup_diagnostics") or {}).get("failed_stage")
-                              or ((((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics") or {}).get("failed_stage"))),
-                setup_diagnostics=((outcome or {}).get("setup_diagnostics")
-                                   or (((decisions_by_symbol.get(diagnostic_symbol) or {}).get("result") or {}).get("setup_diagnostics"))),
-            ),
-            "setup_window":_scanner_stage_diagnostic(
-                reached=diagnostic_symbol in decisions_by_symbol,
-                passed=setup_diagnostics.get("windows_tested", 0) > 0,
-                reason=setup_diagnostics.get("failure_reason") or setup_diagnostics.get("reason") or
-                    "NO_COMPLETE_IMPULSE_PULLBACK_TRIGGER_WINDOW",
-                windows_tested=setup_diagnostics.get("windows_tested", 0),
-            ),
-            "impulse":_scanner_stage_diagnostic(
-                reached=setup_diagnostics.get("windows_tested", 0) > 0,
-                passed=setup_diagnostics.get("directional_impulses", 0) > 0,
-                reason=", ".join(_setup_stage_failure_reasons(setup_diagnostics, "IMPULSE")) or
-                    "NO_VALID_DIRECTIONAL_IMPULSE",
-                directional_impulses=setup_diagnostics.get("directional_impulses", 0),
-            ),
-            "pullback":_scanner_stage_diagnostic(
-                reached=setup_diagnostics.get("directional_impulses", 0) > 0,
-                passed=setup_diagnostics.get("pullbacks_in_range", 0) > 0,
-                reason=", ".join(_setup_stage_failure_reasons(setup_diagnostics, "PULLBACK_RETRACEMENT")) or
-                    "NO_PULLBACK_WITHIN_CONFIGURED_RANGE",
-                pullbacks_in_range=setup_diagnostics.get("pullbacks_in_range", 0),
-            ),
-            "trigger_confirmation":_scanner_stage_diagnostic(
-                reached=setup_diagnostics.get("pullbacks_in_range", 0) > 0,
-                passed=setup_diagnostics.get("valid_triggers", 0) > 0,
-                reason=", ".join(_setup_stage_failure_reasons(
-                    setup_diagnostics, "TRIGGER_CONFIRMATION")) or
-                    ("NO_DIRECTIONAL_TRIGGER_CANDLE" if setup_diagnostics.get("directional_trigger_bars", 0) == 0
-                     else "TRIGGER_CONFIRMATION_CHECKS_FAILED"),
-                directional_trigger_bars=setup_diagnostics.get("directional_trigger_bars", 0),
-                valid_triggers=setup_diagnostics.get("valid_triggers", 0),
-                failed_checks=_setup_stage_failure_reasons(setup_diagnostics, "TRIGGER_CONFIRMATION"),
-            ),
-            "score_validation":_scanner_stage_diagnostic(
-                reached=setup_diagnostics.get("valid_triggers", 0) > 0,
-                passed=setup_diagnostics.get("score_passes", 0) > 0,
-                reason=", ".join(_setup_stage_failure_reasons(setup_diagnostics, "SCORE_VALIDATION")) or
-                    "TRIGGER_SCORE_BELOW_MINIMUM",
-                score_passes=setup_diagnostics.get("score_passes", 0),
-            ),
-            "stop_and_runway":_scanner_stage_diagnostic(
-                reached=setup_diagnostics.get("score_passes", 0) > 0,
-                passed=setup_diagnostics.get("runway_passes", 0) > 0,
-                reason=", ".join(
-                    _setup_stage_failure_reasons(setup_diagnostics, "STOP_AND_RUNWAY") +
-                    _setup_stage_failure_reasons(setup_diagnostics, "STOP_DISTANCE") +
-                    _setup_stage_failure_reasons(setup_diagnostics, "RUNWAY")
-                ) or (setup_diagnostics.get("failure_reason") or
-                    ("STOP_DISTANCE_LIMIT_FAILED" if setup_diagnostics.get("stop_distance_failures", 0) > 0 and setup_diagnostics.get("runway_failures", 0) == 0
-                     else "MINIMUM_RUNWAY_NOT_MET" if setup_diagnostics.get("runway_failures", 0) > 0 and setup_diagnostics.get("stop_distance_failures", 0) == 0
-                     else "STOP_DISTANCE_AND_RUNWAY_CHECKS_FAILED" if setup_diagnostics.get("stop_distance_failures", 0) > 0 and setup_diagnostics.get("runway_failures", 0) > 0
-                     else (outcome or {}).get("reason") or decision_result.get("reason"))),
-                stop_distance_failures=setup_diagnostics.get("stop_distance_failures", 0),
-                runway_failures=setup_diagnostics.get("runway_failures", 0),
-                runway_passes=setup_diagnostics.get("runway_passes", 0),
-            ),
+                "composite_score":ranked_by_symbol.get(diagnostic_symbol,{}).get("composite_score")},
             "final_outcome":{
                 "status":(outcome or {}).get("status","DIAGNOSTIC_ONLY"),
                 "reason":(outcome or {}).get("reason") or reason,
@@ -1459,7 +1280,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     feed_sync_failures=validation_counts["feed_sync_failed"]
     feed_sync_checks=sum(1 for item in candidate_preparations.values()
                          if item[0].get("status") in {"READY","FEED_SYNC_FAILED"})
-    preload_state = _scanner_history_preload_snapshot()
     return {"status":"RESEARCH_ONLY","source":"FYERS_HYBRID_CANONICAL_FEED_AND_QUOTES",
       "data_feed":{"model":"STARTUP_FYERS_REST_HISTORY_PRELOAD_PLUS_WEBSOCKET_CANONICAL_1M_DERIVED_5M_15M",
         "scanner_candle_source":"PRELOADED_SQLITE_PRIOR_SESSION_HISTORY_PLUS_CANONICAL_LOCAL_CURRENT_SESSION_CANDLES",
@@ -1494,8 +1314,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "intraday_eligible":len(daily_items),
         "intraday_prefiltered":performance.get("daily_prefiltered_symbols",0),
         "candidate_pool":len(candidates),
-        "candidate_pool_size":len(candidates),
-        "candidate_pool_symbols":[row["symbol"] for row in candidates],
+        "preliminary_watchlist":len(preliminary_watchlist),
+        "preliminary_watchlist_symbols":[row["symbol"] for row in preliminary_watchlist],
         "watchlist_volume_checks":len(volume_checked_symbols),
         "watchlist_volume_not_checked":volume_not_checked,
         "watchlist_volume_verified":len(volume_verified_symbols),
@@ -1511,7 +1331,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         "skip_reasons":{key:sum(1 for value in symbol_skip_reasons.values() if value==key)
             for key in sorted(set(symbol_skip_reasons.values()))}},
       "watchlist_only_count":sum(1 for row in results if row.get("status")=="WATCHLIST_ONLY"),
-      "sector_cap":None,"sector_cap_enabled":False,"entry_authorized":False,"live_orders_enabled":False,
+      "sector_cap":5,"entry_authorized":False,"live_orders_enabled":False,
       "margin_and_mis_leverage":"NOT_VERIFIED","exchange_calendar":calendar.get("path"),"exchange_calendar_available":calendar_available,"instrument_master":master["path"],"signals":results,
       "warning":"Scanner uses live FYERS data and point-in-time filters. It remains research-only until margin/leverage, holiday calendar, costs and validation gates are independently verified."}
 
@@ -1673,65 +1493,36 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     if not result.get("signals"):
         return {"status":"NO_ENTRIES","reason":"NO_VALID_RESEARCH_SIGNALS",
             "scan":result,"opened":[]}
-    opened=[];rejected=[];not_attempted=[]
-    symbol_diagnostics=result.setdefault("symbol_diagnostics",{})
-    def _record_paper_entry(symbol, details):
-        item=symbol_diagnostics.setdefault(symbol,{"symbol":symbol,"stages":{},
-            "outcome":{"status":"DIAGNOSTIC_ONLY","reason":"PAPER_ENTRY_DECISION"}})
-        item["paper_entry"]=details
+    opened=[];rejected=[]
     equity=Decimal(paper_performance()["balance"])
-    scan_signals=result.get("signals",[])
-    for signal_index,signal in enumerate(scan_signals):
+    for signal in result.get("signals",[]):
         if signal.get("status")!="SIGNAL":
             append_event("STRATEGY_SCAN_DECISION",{"symbol":signal.get("symbol"),"status":signal.get("status"),
                 "reason":signal.get("reason","NO_SIGNAL"),"source":"FYERS","mode":"PAPER"})
             continue
         symbol=signal["symbol"];side=signal["side"]
-        paper_stage="ONE_ENTRY_PER_DAY_CHECK"
-        paper_context={}
         with connect() as db:
             key="paper_entry:"+datetime.now(IST).date().isoformat()+":"+symbol
             prior=db.execute("SELECT value FROM app_state WHERE key=?",(key,)).fetchone()
         if prior:
-            reason="ONE_ENTRY_PER_SYMBOL_PER_DAY"
-            rejected.append({"symbol":symbol,"reason":reason})
-            _record_paper_entry(symbol,{"status":"REJECTED","attempted":False,
-                "failed_stage":paper_stage,"reason":reason,"checks":paper_context})
-            continue
+            rejected.append({"symbol":symbol,"reason":"ONE_ENTRY_PER_SYMBOL_PER_DAY"});continue
         try:
-            paper_stage="FRESH_QUOTE_CHECK"
             q=next((x for x in fetch_live_quotes_with_depth([symbol], include_depth=False, allow_rest_fallback=False) if x["symbol"]==symbol),None)
-            paper_context["quote"]={
-                "available":q is not None,"valid":bool(q and q.get("quote_valid")),
-                "fresh":bool(q and q.get("quote_fresh")),"bid":(q or {}).get("bid"),
-                "ask":(q or {}).get("ask"),"spread_pct":(q or {}).get("spread_pct"),
-                "quality_reasons":(q or {}).get("quality_reasons",[])}
             if not q or not q.get("quote_valid") or not q.get("quote_fresh"):
-                reasons=(q or {}).get("entry_rejection_reasons") or (q or {}).get("quality_reasons",[])
+                reasons=(q or {}).get("quality_reasons",[])
                 raise ValueError("FRESH_SYMBOL_QUOTE_REQUIRED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
             if not q.get("bid") or not q.get("ask") or Decimal(str(q["bid"])) <= 0 or Decimal(str(q["ask"])) < Decimal(str(q["bid"])):
                 raise ValueError("VALID_TWO_SIDED_SYMBOL_QUOTE_REQUIRED")
-            try:
-                observed_spread = Decimal(str(q.get("spread_pct")))
-            except Exception:
-                raise ValueError("VALID_OBSERVED_SPREAD_REQUIRED")
-            if not observed_spread.is_finite() or observed_spread < 0:
-                raise ValueError("VALID_OBSERVED_SPREAD_REQUIRED")
+            if q.get("spread_pct") is None or Decimal(str(q["spread_pct"])) > Decimal("0.08"):
+                raise ValueError("SYMBOL_SPREAD_ABOVE_PAPER_LIMIT")
             from services.entry_authority import authorize_paper_entry
             from services.portfolio_observations import current_5m_bar_observation
-            paper_stage="LATEST_COMPLETED_CANDLE_CHECK"
             active_bar=current_5m_bar_observation(symbol)
-            paper_context["active_5m_bar"]={k:active_bar.get(k) for k in ("bar_start","latest_completed_timestamp","source","complete")}
             if normalize_epoch_seconds(signal["trigger_bar_timestamp"])!=active_bar["bar_start"]-300:
                 raise ValueError("STALE_SIGNAL_TRIGGER_BAR_NOT_LAST_COMPLETED_CANDLE")
-            paper_stage="OPEN_POSITION_CHECK"
             current_positions=positions()
-            paper_context["portfolio"]={"open_positions":sum(1 for p in current_positions if p["status"]=="OPEN"),
-                "maximum_open_positions":MAX_OPEN_POSITIONS,
-                "same_symbol_open":any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions)}
-            if paper_context["portfolio"]["same_symbol_open"]:
+            if any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions):
                 raise ValueError("SYMBOL_ALREADY_HAS_OPEN_POSITION")
-            paper_stage="ENTRY_POLICY_AND_RISK_CHECKS"
             from services.execution_policy import evaluate_entry_policy
             policy=evaluate_entry_policy(
                 signal=signal,quote=q,equity=equity,positions=current_positions,
@@ -1747,23 +1538,16 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             qty=policy["quantity"]
             executable_economics=policy["economics"]
             portfolio_risk=policy["risk"]
-            paper_context["entry_policy"]={"order_terms":order_terms,"quantity":qty,
-                "economics":executable_economics,"portfolio_risk":portfolio_risk}
             # Final central authority runs after quote, active-bar, sizing,
             # concentration, correlation and liquidity checks have been computed.
-            paper_stage="CENTRAL_ENTRY_AUTHORITY"
             authority=authorize_paper_entry(quote=q,phase="PHASE_1_VALIDATION",
-                instrument_valid=(symbol in WATCHLIST and q.get("fyers_symbol")==WATCHLIST.get(symbol)),
-                candles_complete=True,
+                instrument_valid=True,candles_complete=True,
                 expected_trigger_bar_timestamp=signal["trigger_bar_timestamp"],
                 automatic_paper_mode=True)
-            paper_context["entry_authority"]={"authorized":authority.get("authorized"),
-                "mode":authority.get("mode"),"failed_gates":authority.get("failed_gates",[])}
             if not authority["authorized"]:
                 raise ValueError("ENTRY_AUTHORITY_BLOCKED:"+",".join(authority["failed_gates"]))
             if authority.get("mode")!="AUTOMATIC_PAPER_EXPERIMENT":
                 raise ValueError("AUTOMATIC_PAPER_MODE_NOT_CONFIRMED")
-            paper_stage="PAPER_POSITION_OPEN"
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key,tick_size=str(tick_size),
                 quote_snapshot=q,require_market_session=True,max_open_positions=MAX_OPEN_POSITIONS,
@@ -1772,30 +1556,14 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                     "runway_r":signal.get("runway_r"),"cost_economics":executable_economics,
                     "portfolio_risk":portfolio_risk,"execution_contract":order_terms})
             opened.append(position)
-            _record_paper_entry(symbol,{"status":"OPENED","attempted":True,
-                "completed_stage":paper_stage,"checks":paper_context,
-                "position_id":position.get("position_id") if isinstance(position,dict) else None,
-                "quantity":qty,"entry_price":str(entry),"stop_loss":str(stop),"target_price":str(target)})
         except Exception as exc:
             reason=str(exc)
             append_event("STRATEGY_SCAN_DECISION",{"symbol":symbol,"status":"ENTRY_REJECTED",
                 "reason":reason,"score":signal.get("score"),"module_scores":signal.get("module_scores",{}),
                 "source":"FYERS","mode":"PAPER"})
             rejected.append({"symbol":symbol,"reason":reason})
-            _record_paper_entry(symbol,{"status":"REJECTED","attempted":True,
-                "failed_stage":paper_stage,"reason":reason,"checks":paper_context})
-        if sum(1 for p in positions() if p['status']=='OPEN')>=MAX_OPEN_POSITIONS:
-            for pending in scan_signals[signal_index+1:]:
-                if pending.get("status")=="SIGNAL":
-                    pending_symbol=pending.get("symbol")
-                    reason="MAX_OPEN_POSITIONS_REACHED_BEFORE_PAPER_ENTRY_CHECK"
-                    not_attempted.append({"symbol":pending_symbol,"reason":reason})
-                    _record_paper_entry(pending_symbol,{"status":"NOT_ATTEMPTED","attempted":False,
-                        "failed_stage":"PORTFOLIO_CAPACITY","reason":reason,
-                        "checks":{"maximum_open_positions":MAX_OPEN_POSITIONS}})
-            break
+        if sum(1 for p in positions() if p['status']=='OPEN')>=MAX_OPEN_POSITIONS:break
     return {"status":"PAPER_RUN_COMPLETE","scan":result,"opened":opened,"rejected":rejected,
-        "not_attempted":not_attempted,
         "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
         "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
         "note":"Automatic paper execution after objective gates. No per-trade owner approval; cash-funded sizing; no leverage or broker order routing."}

@@ -102,9 +102,10 @@ SECTOR_MAP = {symbol: sector for symbol, sector in SECTOR_MAP.items() if symbol 
 
 MAX_QUOTE_AGE_SECONDS = 15
 MAX_FUTURE_CLOCK_SKEW_SECONDS = 0.0
+MAX_ENTRY_SPREAD_PCT = 0.08
 
-# Conservative process-wide FYERS Data API budget shared by history, quotes and depth.
-# The configured local minute cap intentionally remains below the provider's 50/minute Standard limit.
+# Conservative shared FYERS Standard REST budget: 4 requests/second and 12/minute.
+# 12/minute leaves headroom below the 5,000/day Standard-plan ceiling.
 _DEPTH_RATE_LOCK = threading.Lock()
 _DEPTH_REQUEST_TIMES = deque()
 _DEPTH_WINDOW_SECONDS = 60.0
@@ -158,63 +159,29 @@ _REST_COOLDOWN_UNTIL = 0.0
 
 
 def record_fyers_rate_limit(response) -> None:
-    """Apply a cooldown that matches the provider's stated rate-limit window.
-
-    FYERS uses -360 for per-second, per-minute and per-day limits. The code
-    alone therefore must never be treated as proof of daily quota exhaustion.
-    """
+    """Apply provider-directed backoff without retrying a rate-limited request."""
     global _REST_COOLDOWN_UNTIL
     if not isinstance(response, dict):
         return
-    raw_code = response.get("code")
-    try:
-        code = int(raw_code)
-    except (TypeError, ValueError, OverflowError):
-        code = raw_code
+    code = response.get("code")
     message = str(response.get("message") or response.get("msg") or response.get("error") or "")
     text = message.lower()
     now = time.time()
-
-    # Only an explicit daily-quota message may pause REST until the next IST day.
-    daily_limit = any(token in text for token in (
-        "requests/day", "requests per day", "per-day limit", "daily api quota",
-        "daily quota", "daily limit", "limit for the day", "blocked for the rest of the day",
-    ))
-    if daily_limit:
+    if code == -360 or "requests/day" in text or "daily api quota" in text:
         from datetime import datetime, timedelta
         from zoneinfo import ZoneInfo
         ist = ZoneInfo("Asia/Kolkata")
-        next_day = datetime.now(ist).date() + timedelta(days=1)
+        next_day = (datetime.now(ist).date() + timedelta(days=1))
         until = datetime.combine(next_day, datetime.min.time(), tzinfo=ist).timestamp()
-    else:
-        rate_limited = code in (-360, -429, 429) or any(
-            token in text for token in ("rate limit", "too many requests", "requests/second",
-                                        "requests per second", "per-second", "requests/minute",
-                                        "requests per minute", "per-minute", "429")
-        )
-        if not rate_limited:
-            return
-
-        retry_after = (
-            response.get("retry_after") or response.get("Retry-After")
-            or response.get("x_retry_after_ms") or response.get("X-Retry-After-Ms")
-        )
+    elif code in (-429, 429) or "429" in text or "rate limit" in text or "too many requests" in text:
+        retry_after = response.get("retry_after") or response.get("Retry-After")
         try:
-            delay = float(retry_after)
-            if "x_retry_after_ms" in response or "X-Retry-After-Ms" in response:
-                delay /= 1000.0
-            delay = max(1.0, min(300.0, delay))
+            delay = max(1.0, min(300.0, float(retry_after)))
         except (TypeError, ValueError, OverflowError):
-            if any(token in text for token in ("per-second", "requests/second", "requests per second")):
-                delay = 2.0
-            elif any(token in text for token in ("per-minute", "requests/minute", "requests per minute")):
-                delay = 60.0
-            else:
-                # Unknown -360/-429 window: brief conservative backoff, never a
-                # fabricated until-midnight block.
-                delay = 5.0
+            delay = 60.0
         until = now + delay
-
+    else:
+        return
     with _REST_COOLDOWN_LOCK:
         _REST_COOLDOWN_UNTIL = max(_REST_COOLDOWN_UNTIL, until)
 
@@ -227,30 +194,6 @@ def assert_fyers_rest_available() -> None:
             "FYERS REST requests are paused by the local rate-limit guard "
             f"for another {int(remaining) + 1} seconds."
         )
-
-def wait_for_fyers_rest_available(*, max_wait_seconds: float = 1.5) -> None:
-    """Wait for a short provider-directed cooldown within the caller's budget.
-
-    A temporary -360/-429 backoff must delay the next REST call, not mark every
-    remaining preload symbol failed. Daily-quota pauses remain effectively
-    non-recoverable within this bounded wait and fail closed.
-    """
-    deadline = time.monotonic() + max(0.0, float(max_wait_seconds))
-    while True:
-        with _REST_COOLDOWN_LOCK:
-            remaining = _REST_COOLDOWN_UNTIL - time.time()
-        if remaining <= 0:
-            return
-        budget = deadline - time.monotonic()
-        # Long cooldowns are daily-quota or extended provider blocks. Do not
-        # make every symbol worker sleep for the same long interval.
-        if remaining > 300 or budget <= 0 or remaining > budget:
-            raise MarketDataUnavailable(
-                "FYERS REST request deferred: provider cooldown remains active "
-                f"for {int(remaining) + 1} seconds; available wait budget "
-                f"{max(0, int(budget))} seconds."
-            )
-        time.sleep(min(remaining, budget))
 
 
 def fyers_rest_budget_snapshot() -> dict:
@@ -320,12 +263,11 @@ def quote_is_fresh(timestamp, *, max_age_seconds=MAX_QUOTE_AGE_SECONDS, now=None
 
 def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
                    max_age_seconds=MAX_QUOTE_AGE_SECONDS,
-                   now=None) -> dict:
+                   max_spread_pct=MAX_ENTRY_SPREAD_PCT, now=None) -> dict:
     """Return separate quote usability and new-entry eligibility decisions.
 
-    The observed spread is a cost input, not a hard entry-rejection threshold.
-    Structural validity, freshness, volume and a usable two-sided market remain
-    mandatory for new entries.
+    A wide spread blocks new entries but does not invalidate an otherwise fresh
+    two-sided quote needed to monitor or exit an existing paper position.
     """
     reasons = []
     try:
@@ -367,6 +309,7 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
     elif last_trade_age > max_age_seconds: entry_reasons.append("STALE_LAST_TRADE")
     if volume_value <= 0: entry_reasons.append("ZERO_OR_MISSING_VOLUME")
     if spread_pct is None: entry_reasons.append("SPREAD_UNAVAILABLE")
+    elif spread_pct > max_spread_pct: entry_reasons.append("SPREAD_ABOVE_ENTRY_LIMIT")
     return {
         "quote_valid": quote_valid,
         "entry_eligible": quote_valid and not entry_reasons,
@@ -452,6 +395,8 @@ def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
         return []
     if len(requested) > 50:
         raise ValueError("A maximum of 50 symbols can be requested by the FYERS Standard Quotes API.")
+    assert_fyers_rest_available()
+    _wait_for_depth_rate_slot()
     request_started_at = datetime.now(timezone.utc).timestamp()
     request_started_monotonic = time.monotonic()
     request_event_id = None
@@ -566,6 +511,8 @@ def _fetch_live_depth_uncached(symbol: str) -> dict:
     or quote substitution is permitted.
     """
     requested = canonical_symbol(symbol)
+    assert_fyers_rest_available()
+    _wait_for_depth_rate_slot()
     started = time.monotonic()
     from services.fyers_rest_telemetry import record_request, record_outcome
     request_id = record_request("depth")
@@ -997,8 +944,7 @@ def quality_report(quotes: list[dict] | None = None, *, expected_symbols: Iterab
         "quotes_api_last_trade_timestamp_available": False,
         "depth_api_ltt_required_for_freshness": True,
         "max_last_trade_age_seconds_for_entry": MAX_QUOTE_AGE_SECONDS,
-        "max_entry_spread_pct": None,
-        "spread_rejection_limit_enabled": False,
+        "max_entry_spread_pct": MAX_ENTRY_SPREAD_PCT,
         "per_symbol": per_symbol,
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "entry_authorized": False,

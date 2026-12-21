@@ -2,7 +2,7 @@
 import threading
 import time
 from decimal import Decimal
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from services.market_data import WATCHLIST, MarketDataUnavailable
@@ -35,94 +35,10 @@ def snapshot():
         return dict(_STATE)
 
 
-def worker_thread():
-    return _THREAD
-
-
 def _update(**values):
     with _LOCK:
         _STATE.update(values)
         _STATE["heartbeat_at"] = datetime.now(timezone.utc).isoformat()
-
-
-
-def _five_minute_coverage(rows, *, start_date, end_date, holidays, now):
-    """Compare observed completed 5m bars with NSE session timestamps.
-
-    This is diagnostic only: missing bars are reported, never synthesized, and
-    do not prevent other symbols from replaying.
-    """
-    observed_by_day = {}
-    for row in rows or []:
-        stamp = int(row["timestamp"])
-        local = datetime.fromtimestamp(stamp, IST)
-        observed_by_day.setdefault(local.date(), set()).add(stamp)
-
-    holiday_dates = {str(value) for value in (holidays or [])}
-    now_ist = now.astimezone(IST)
-    sessions = []
-    gap_samples = []
-    expected_total = actual_total = missing_total = 0
-    day = start_date
-    while day <= end_date:
-        if day.weekday() < 5 and day.isoformat() not in holiday_dates:
-            session_open = datetime.combine(day, datetime.min.time(), tzinfo=IST).replace(
-                hour=9, minute=15
-            )
-            session_stamps = []
-            for index in range(75):
-                candle_open = session_open + timedelta(minutes=5 * index)
-                if candle_open + timedelta(minutes=5) <= now_ist:
-                    session_stamps.append(int(candle_open.timestamp()))
-            if session_stamps:
-                observed = observed_by_day.get(day, set())
-                missing = [stamp for stamp in session_stamps if stamp not in observed]
-                expected_count = len(session_stamps)
-                actual_count = sum(stamp in observed for stamp in session_stamps)
-                expected_total += expected_count
-                actual_total += actual_count
-                missing_total += len(missing)
-                sessions.append({
-                    "session_date": day.isoformat(),
-                    "expected_candles": expected_count,
-                    "observed_candles": actual_count,
-                    "missing_candles": len(missing),
-                    "status": "COMPLETE" if not missing else "GAPS_DETECTED",
-                })
-                for stamp in missing:
-                    if len(gap_samples) >= 20:
-                        break
-                    gap_samples.append({
-                        "session_date": day.isoformat(),
-                        "timestamp": stamp,
-                        "timestamp_ist": datetime.fromtimestamp(stamp, IST).isoformat(),
-                    })
-        day += timedelta(days=1)
-
-    return {
-        "status": ("NO_EXPECTED_COMPLETED_BARS" if expected_total == 0 else
-                   "COMPLETE" if missing_total == 0 else "GAPS_DETECTED"),
-        "expected_candles": expected_total,
-        "observed_candles": actual_total,
-        "missing_candles": missing_total,
-        "coverage_pct": (str(Decimal(actual_total) * Decimal(100) / Decimal(expected_total))
-                         if expected_total else None),
-        "sessions_expected": len(sessions),
-        "sessions_with_gaps": sum(item["missing_candles"] > 0 for item in sessions),
-        "sessions": sessions,
-        "gap_samples": gap_samples,
-        "policy": "DIAGNOSTIC_ONLY_NO_SYNTHETIC_CANDLES_OR_GLOBAL_BLOCK",
-    }
-
-
-class _ResearchWindowClosed(Exception):
-    pass
-
-
-def _check_research_window():
-    from services.deferred_research_scheduler import should_stop_research
-    if should_stop_research():
-        raise _ResearchWindowClosed("NSE_MARKET_OPEN_RESEARCH_PAUSED")
 
 
 def _run():
@@ -131,7 +47,6 @@ def _run():
     try:
         now = datetime.now(timezone.utc)
         local_date = now.astimezone(IST).date()
-        _check_research_window()
         master = load_instrument_tick_sizes()
         if not master.get("valid"):
             raise RuntimeError("VERIFIED_FYERS_INSTRUMENT_MASTER_UNAVAILABLE")
@@ -150,7 +65,6 @@ def _run():
         # A bad provider series quarantines that symbol only; it never gets
         # repaired, rounded, or filled with synthetic candles.
         for symbol in symbols:
-            _check_research_window()
             _update(stage="DAILY_HISTORY", progress=int(completed_requests / expected * 70),
                     detail=f"Loading completed daily history for {symbol}")
             try:
@@ -166,7 +80,6 @@ def _run():
                 daily_by_symbol[symbol] = []
             completed_requests += 1
         for symbol in symbols:
-            _check_research_window()
             _update(stage="INTRADAY_HISTORY", progress=int(completed_requests / expected * 70),
                     detail=f"Loading historical 5-minute candles for {symbol}")
             try:
@@ -187,37 +100,20 @@ def _run():
             {symbol: rows for symbol, rows in candles_by_symbol.items() if rows}, nse_holidays
         )
         valid_intraday_symbols = len(candles_by_symbol)
-        history_start_date = local_date - timedelta(days=40)
-        intraday_5m_coverage = {
-            symbol: _five_minute_coverage(
-                candles_by_symbol.get(symbol, []),
-                start_date=history_start_date, end_date=local_date,
-                holidays=nse_holidays, now=now,
-            )
-            for symbol in symbols
-        }
-        coverage_gap_symbols = {
-            symbol: item for symbol, item in intraday_5m_coverage.items()
-            if item["status"] == "GAPS_DETECTED"
-        }
         if valid_intraday_symbols == 0:
             raise RuntimeError("NO_VALID_INTRADAY_HISTORY_FOR_REPLAY: " + str(history_failures["intraday_5m"])[:500])
-        _check_research_window()
         _update(stage="INDEX_CONTEXT", progress=72,
                 detail=("Loading completed NIFTY daily context · excluded "
                         f"{candle_session_diagnostics['excluded_non_session_candles']} "
                         "non-session intraday candles"))
-        _check_research_window()
         index_daily_raw = fetch_history("NSE:NIFTY50-INDEX", "D", 35,
                                         use_cache=True, budget_wait_seconds=65)
         index_daily = [x for x in index_daily_raw if datetime.fromtimestamp(
             int(x["timestamp"]), timezone.utc
         ).astimezone(IST).date() < local_date]
-        _check_research_window()
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
                 detail="Replaying each completed 5-minute candle using prefix-only inputs")
         def replay_progress(info):
-            _check_research_window()
             done = int(info.get("symbols_completed", 0))
             total = max(1, int(info.get("symbols_total", len(symbols))))
             progress = 78 + int(min(1.0, done / total) * 7)
@@ -244,24 +140,19 @@ def _run():
             "diagnostics": {**replay_at_70["diagnostics"], "signals": len(baseline_signals),
                             "sensitivity_replay_passes": 1},
         }
-        _check_research_window()
         _update(stage="TRADE_SIMULATION", progress=86,
                 detail="Simulating next-bar entries, costs, stop/target and EOD exits")
         backtest = simulate_trades(
             candles_by_symbol, replay["signals"], **historical_simulation_kwargs(),
             fixed_cost="0",
         )
-        _check_research_window()
         regime = regime_breakdown(backtest.get("trades", []))
-        _check_research_window()
         strategy_diagnostics = run_strategy_diagnostics(
             candles_by_symbol, baseline_signals, baseline_result=backtest
         )
-        _check_research_window()
         _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=93,
                 detail="Running score-threshold sensitivity and paper-ledger comparison")
         def sensitivity_progress(info):
-            _check_research_window()
             threshold_index = int(info.get("threshold_index", 1))
             progress = 93 + int(min(1.0, max(0.0, (threshold_index - 1) / 3)) * 5)
             _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=progress,
@@ -288,7 +179,6 @@ def _run():
                 "ORDER BY seq"
             ).fetchall()
         for journal_row in journal_rows:
-            _check_research_window()
             try:
                 payload = json.loads(journal_row["payload"])
             except (TypeError, ValueError):
@@ -297,7 +187,6 @@ def _run():
                                    "created_at": journal_row["created_at"], **payload})
         reconciliation = []
         for trade in trades_for_reconciliation:
-            _check_research_window()
             symbol = str(trade.get("symbol") or "").upper()
             side = str(trade.get("side") or "").upper()
             signal_ts = int(trade.get("signal_timestamp") or 0)
@@ -361,7 +250,6 @@ def _run():
             "warning": "Scanner journal evidence is observational. Missing historical records are UNKNOWN, not proof the scanner failed. Development versions and configuration may differ from the replay.",
         }
         paper_compare = compare_paper_to_backtest(positions(), backtest.get("trades", []))
-        _check_research_window()
         result = {
             "created_at": datetime.now(timezone.utc).isoformat(),
             "universe": symbols,
@@ -370,17 +258,9 @@ def _run():
                 "symbols_expected": len(symbols),
                 "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
                 "intraday_5m_symbols_loaded": valid_intraday_symbols,
-                "intraday_5m_by_symbol": intraday_5m_coverage,
-                "intraday_5m_gap_symbols": coverage_gap_symbols,
-                "intraday_5m_expected_candles": sum(x["expected_candles"] for x in intraday_5m_coverage.values()),
-                "intraday_5m_observed_candles": sum(x["observed_candles"] for x in intraday_5m_coverage.values()),
-                "intraday_5m_missing_candles": sum(x["missing_candles"] for x in intraday_5m_coverage.values()),
-                "intraday_5m_coverage_status": ("PARTIAL" if history_failures["intraday_5m"] else
-                                                "GAPS_DETECTED" if coverage_gap_symbols else "COMPLETE"),
                 "daily_failures": history_failures["daily"],
                 "intraday_5m_failures": history_failures["intraday_5m"],
                 "integrity_diagnostics": history_integrity,
-                "intraday_5m_cache_policy": "VALIDATED_MEMORY_DISK_SQLITE_CACHE_FIRST_REST_FALLBACK",
                 "duplicate_rows_collapsed": sum(
                     int(item.get("duplicate_rows_collapsed") or 0)
                     for group in history_integrity.values() for item in group.values()
@@ -389,8 +269,7 @@ def _run():
                     item.get("duplicate_rows_collapsed") is not None
                     for group in history_integrity.values() for item in group.values()
                 ),
-                "status": ("PARTIAL" if history_failures["daily"] or history_failures["intraday_5m"] else
-                           "GAPS_DETECTED" if coverage_gap_symbols else "COMPLETE"),
+                "status": "COMPLETE" if not history_failures["daily"] and not history_failures["intraday_5m"] else "PARTIAL",
             },
             "point_in_time_replay": replay,
             "backtest": backtest,
@@ -440,7 +319,6 @@ def _run():
             result["walk_forward"] = chronological_validation(
                 wf_rows, folds=3, holdout_fraction=".20", embargo_trades=5
             )
-        _check_research_window()
         from core.journal import append_event
         journal = append_event("HISTORICAL_VALIDATION_COMPLETED", {
             "created_at": result["created_at"],
@@ -464,28 +342,18 @@ def _run():
             key: value for key, value in backtest.items()
             if key not in {"trades", "equity_curve"}
         }
-        coverage_partial = bool(history_failures["daily"] or history_failures["intraday_5m"] or coverage_gap_symbols)
+        coverage_partial = bool(history_failures["daily"] or history_failures["intraday_5m"])
         result["research_warning"] += (
             " HISTORY COVERAGE IS PARTIAL: one or more FYERS symbol series failed validation or retrieval; "
             "those symbols were excluded rather than repaired. Review history_coverage before interpreting metrics."
-            if (history_failures["daily"] or history_failures["intraday_5m"]) else ""
+            if coverage_partial else ""
         )
-        if coverage_gap_symbols:
-            result["research_warning"] += (
-                " 5M CANDLE GAPS DETECTED: missing expected NSE session bars are listed per symbol in "
-                "history_coverage.intraday_5m_by_symbol. Gaps are diagnostic only; no candles were "
-                "synthesized and symbols were not globally blocked."
-            )
         _update(status="PARTIAL" if coverage_partial else "COMPLETE", progress=100,
                 stage="PARTIAL" if coverage_partial else "COMPLETE",
                 completed_at=datetime.now(timezone.utc).isoformat(),
-                detail=("Historical validation completed with incomplete history coverage"
+                detail=("Historical validation completed with quarantined symbol history failures"
                         if coverage_partial else "Historical validation completed"),
                 result=result, last_error=None)
-    except _ResearchWindowClosed:
-        _update(status="QUEUED_FOR_SAFE_WINDOW", stage="PAUSED_AT_MARKET_OPEN",
-                completed_at=None, detail="Research paused at NSE market open; it will resume in the next safe window.",
-                entry_authorized=False, live_orders_enabled=False)
     except Exception as exc:
         _update(status="ERROR", stage="ERROR", completed_at=datetime.now(timezone.utc).isoformat(),
                 last_error=f"{type(exc).__name__}: {str(exc)[:240]}",

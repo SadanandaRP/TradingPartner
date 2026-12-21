@@ -22,24 +22,6 @@ def test_shared_protective_policy_does_not_widen_existing_stop():
 
 
 
-def test_structural_stop_is_not_tightened_by_an_implicit_two_percent_cap():
-    result = evaluate_protective_management(
-        side="LONG", entry="100", initial_stop="95", current_stop="95",
-        mark="100", quantity=10, tick_size="0.05",
-    )
-    assert result["candidate_stop"] == Decimal("95")
-    assert result["improves"] is False
-
-
-def test_structural_stop_is_not_tightened_by_an_implicit_two_percent_cap():
-    result = evaluate_protective_management(
-        side="LONG", entry="100", initial_stop="95", current_stop="95",
-        mark="100", quantity=10, tick_size="0.05",
-    )
-    assert result["candidate_stop"] == Decimal("95")
-    assert result["improves"] is False
-
-
 def test_small_quantity_profit_lock_uses_itemised_costs_not_flat_brokerage_cap():
     result = evaluate_protective_management(
         side="LONG", entry="100", initial_stop="98", current_stop="98",

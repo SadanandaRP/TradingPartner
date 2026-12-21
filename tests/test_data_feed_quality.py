@@ -5,7 +5,6 @@ from routers import api
 
 @pytest.fixture(autouse=True)
 def _default_open_nse_session_for_feed_unit_tests(monkeypatch):
-    monkeypatch.setattr(api, "_DATA_PREPARATION_CACHE", {"checked_at": 0.0, "payload": None})
     monkeypatch.setattr(api, "_nse_feed_session", lambda now_epoch: {
         "status": "OPEN", "market_open": True, "is_closed": False,
         "reason": "Test NSE session is open.", "session_date": "2026-12-09",
@@ -150,7 +149,7 @@ def test_data_feed_quality_marks_healthy_only_when_transport_and_coverage_are_he
     assert result["quote_coverage_pct"] == 100.0
 
 
-def test_initial_15m_construction_progress_is_diagnostic_not_a_universe_gate():
+def test_data_feed_quality_waits_for_initial_15m_construction_before_becoming_valid():
     state = _socket_state()
     for row in state["symbol_health"].values():
         row["quote_fresh"] = True
@@ -179,12 +178,29 @@ def test_initial_15m_construction_progress_is_diagnostic_not_a_universe_gate():
     )
 
     assert waiting["live_feed_status"] == "HEALTHY"
-    assert waiting["status"] == "HEALTHY"
-    assert waiting["scanner_feed_status"] == "VALID"
+    assert waiting["status"] == "DEGRADED"
+    assert waiting["scanner_feed_status"] == "DEGRADED"
     assert waiting["candle_construction_gate"]["status"] == "WAITING_FOR_15M_CONSTRUCTION"
     assert waiting["candle_construction_gate"]["symbols_checked_15m"] == 1
-    assert "construction is still in progress" in waiting["candle_construction_gate"]["reason"]
+    assert "15m candle construction" in waiting["reason"]
 
+    state["candle_build_progress"].update({
+        "stage": "INITIAL_PASS_COMPLETE",
+        "initial_pass_complete": False,
+        "initial_pass_completed_at": None,
+        "initial_15m_construction_complete": True,
+        "initial_15m_construction_completed_at": 1001.0,
+        "timeframe_symbols_checked": {"1m": 2, "5m": 2, "15m": 2},
+        "validation": {"status": "RUNNING", "completed_at": None},
+    })
+    ready = api._build_data_feed_quality(
+        state, now_epoch=1002,
+        expected_symbols=["NSE:RELIANCE-EQ", "NSE:HDFCBANK-EQ"],
+    )
+    assert ready["status"] == "HEALTHY"
+    assert ready["live_feed_status"] == "HEALTHY"
+    assert ready["scanner_feed_status"] == "VALID"
+    assert ready["candle_construction_gate"]["status"] == "VALID"
 
 
 def test_data_feed_quality_distinguishes_disconnected_and_recovery_states():
@@ -759,44 +775,4 @@ def test_one_minute_source_validity_does_not_require_every_clock_minute():
     assert result["1m"]["symbols_with_continuous_source"] == 1
     assert result["1m"]["symbols_missing_continuous_source"] == []
     assert "missing clock minutes remain diagnostics" in result["1m"]["continuity_definition"]
-
-
-
-def test_data_feed_quality_validates_preparation_stages_per_symbol(monkeypatch):
-    from services import fyers_data_socket, market_data, fyers_history, scanner_data_preparation
-
-    monkeypatch.setattr(market_data, "WATCHLIST", {
-        "RELIANCE": "NSE:RELIANCE-EQ",
-        "HDFCBANK": "NSE:HDFCBANK-EQ",
-    })
-    monkeypatch.setattr(fyers_data_socket, "snapshot", lambda: {"connected": True})
-    monkeypatch.setattr(api, "_build_data_feed_quality", lambda state: {
-        "status": "HEALTHY", "live_feed_status": "HEALTHY",
-        "transport_connected": True, "recovery_required": False,
-        "reconnect_gap_detected": False,
-        "market_session": {"is_closed": False},
-        "entry_authorized": False, "live_orders_enabled": False,
-    })
-    monkeypatch.setattr(fyers_history, "fetch_strategy_history", lambda *a, **k: [])
-    def prepare(symbol, rows, observed_at, **kwargs):
-        if symbol == "NSE:RELIANCE-EQ":
-            return {
-                "status": "READY",
-                "current_session_cumulative_volume_valid": True,
-                "fifteen_minute_fresh": True,
-                "historical_volume_baseline_status": "VALID",
-            }
-        return {"status": "STALE", "reason": "COMPLETED_5M_FEED_STALE"}
-    monkeypatch.setattr(scanner_data_preparation, "prepare_intraday_feed", prepare)
-    monkeypatch.setattr(api, "_DATA_PREPARATION_CACHE", {"checked_at": 0.0, "payload": None})
-
-    result = api.data_feed_quality()
-
-    assert result["status"] == "VALID"
-    assert result["scanner_feed_status"] == "VALID"
-    assert result["scanner_startup_status"] == "READY"
-    assert result["data_preparation"]["symbols_ready"] == ["NSE:RELIANCE-EQ"]
-    assert result["data_preparation"]["symbols_with_stage_failures"]["NSE:HDFCBANK-EQ"] == "COMPLETED_5M_FEED_STALE"
-    assert result["entry_authorized"] is False
-    assert result["live_orders_enabled"] is False
 

@@ -3,7 +3,7 @@
 These checks do not generate signals or authorize entries. Any failed check
 is a hard research rejection; final paper-entry gates remain independent.
 """
-from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_CEILING
+from decimal import Decimal, InvalidOperation
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
 
 D = Decimal
@@ -18,63 +18,6 @@ def _number(value, field):
         raise ValueError(f"{field}_NOT_NUMERIC")
     if not result.is_finite():
         raise ValueError(f"{field}_NOT_FINITE")
-    return result
-
-
-def evaluate_two_r_outcome(signal, future_candles, *, costs_per_share=0):
-    """Offline +2R-before-initial-stop measurement; same-bar touches stay ambiguous."""
-    side=str(signal.get("side","")).upper()
-    if side not in {"LONG","SHORT"}:raise ValueError("INVALID_SIGNAL_SIDE")
-    entry=_number(signal.get("entry_price",signal.get("entry_reference")),"ENTRY")
-    stop=_number(signal.get("stop_loss"),"STOP")
-    one_r=abs(entry-stop);costs=_number(costs_per_share,"COSTS_PER_SHARE")
-    if one_r<=0 or costs<0:raise ValueError("INVALID_OUTCOME_RISK_OR_COSTS")
-    if (side=="LONG" and stop>=entry) or (side=="SHORT" and stop<=entry):
-        raise ValueError("INITIAL_STOP_ON_WRONG_SIDE")
-    signal_stamp=signal.get("trigger_bar_timestamp",signal.get("signal_timestamp"))
-    target=entry+(D(2)*one_r+costs if side=="LONG" else -(D(2)*one_r+costs))
-    mfe=mae=D(0);outcome="NO_TOUCH";event_timestamp=None;bars_to_event=None
-    eligible=[]
-    for candle in sorted(future_candles or [],key=lambda row:normalize_epoch_seconds(row["timestamp"])):
-        stamp=normalize_epoch_seconds(candle["timestamp"])
-        if signal_stamp is None or stamp>normalize_epoch_seconds(signal_stamp):
-            eligible.append((stamp,candle))
-    for index,(stamp,candle) in enumerate(eligible,start=1):
-        high=_number(candle["high"],"FUTURE_HIGH");low=_number(candle["low"],"FUTURE_LOW")
-        if high<low:raise ValueError("INVALID_FUTURE_CANDLE_RANGE")
-        if side=="LONG":
-            mfe=max(mfe,high-entry-costs);mae=max(mae,entry-low+costs)
-            target_hit,stop_hit=high>=target,low<=stop
-        else:
-            mfe=max(mfe,entry-low-costs);mae=max(mae,high-entry+costs)
-            target_hit,stop_hit=low<=target,high>=stop
-        if target_hit or stop_hit:
-            outcome="AMBIGUOUS_SAME_BAR" if target_hit and stop_hit else ("TWO_R_FIRST" if target_hit else "STOP_FIRST")
-            event_timestamp=stamp;bars_to_event=index;break
-    return {"symbol":signal.get("symbol"),"side":side,"outcome":outcome,
-            "entry_price":str(entry),"initial_stop":str(stop),"two_r_price":str(target),
-            "costs_per_share":str(costs),"mfe_r_net":str(mfe/one_r),
-            "mae_r_cost_inclusive":str(mae/one_r),"event_timestamp":event_timestamp,
-            "bars_to_event":bars_to_event,"entry_time_bucket":signal.get("entry_time_bucket"),
-            "market_regime":signal.get("market_regime")}
-
-
-def summarize_two_r_outcomes(outcomes):
-    """Summarize +2R-first outcomes separately from ambiguous and untouched samples."""
-    rows=list(outcomes or [])
-    def basic(group):
-        counts={key:sum(x.get("outcome")==key for x in group)
-                for key in ("TWO_R_FIRST","STOP_FIRST","AMBIGUOUS_SAME_BAR","NO_TOUCH")}
-        resolved=counts["TWO_R_FIRST"]+counts["STOP_FIRST"]
-        return {"sample_size":len(group),**counts,"resolved_sample_size":resolved,
-                "two_r_first_rate":counts["TWO_R_FIRST"]/resolved if resolved else None,
-                "mean_mfe_r_net":sum(_number(x["mfe_r_net"],"MFE_R") for x in group)/len(group) if group else None,
-                "mean_mae_r_cost_inclusive":sum(_number(x["mae_r_cost_inclusive"],"MAE_R") for x in group)/len(group) if group else None}
-    result=basic(rows)
-    for field in ("symbol","entry_time_bucket","market_regime"):
-        groups={}
-        for row in rows:groups.setdefault(row.get(field) or "UNKNOWN",[]).append(row)
-        result[field+"_breakdown"]={key:basic(group) for key,group in groups.items()}
     return result
 
 
@@ -160,47 +103,32 @@ def _reference_vwap(candles):
 
 
 def _reference_adx(candles, period=14):
-    """Independent Wilder ADX reference using recursive smoothed DM/TR sums."""
-    if period < 1 or len(candles) < period * 2 + 1:
+    if len(candles) < period * 2 + 1:
         return None
+    true_ranges = []
+    plus, minus = [], []
+    for i, candle in enumerate(candles):
+        high, low = _number(candle["high"], "HIGH"), _number(candle["low"], "LOW")
+        previous_close = _number(candles[i - 1]["close"], "CLOSE") if i else _number(candle["close"], "CLOSE")
+        true_ranges.append(max(high-low, abs(high-previous_close), abs(low-previous_close)))
+        if i:
+            up = high - _number(candles[i-1]["high"], "HIGH")
+            down = _number(candles[i-1]["low"], "LOW") - low
+            plus.append(max(up, D(0)) if up > down and up > 0 else D(0))
+            minus.append(max(down, D(0)) if down > up and down > 0 else D(0))
+    dx = []
+    for i in range(period - 1, len(plus)):
+        start = i - period + 1
+        tr = sum(true_ranges[start + 1:i + 2], D(0))
+        p = sum(plus[start:i + 1], D(0))
+        m = sum(minus[start:i + 1], D(0))
+        dx.append(D(0) if tr == 0 or p + m == 0 else abs(p - m) / (p + m) * D(100))
+    value = sum(dx[:period], D(0)) / D(period)
+    for current in dx[period:]:
+        value = (value * D(period - 1) + current) / D(period)
+    return value
 
-    directional = []
-    for index in range(1, len(candles)):
-        current, previous = candles[index], candles[index - 1]
-        high = _number(current["high"], "HIGH")
-        low = _number(current["low"], "LOW")
-        previous_high = _number(previous["high"], "HIGH")
-        previous_low = _number(previous["low"], "LOW")
-        previous_close = _number(previous["close"], "CLOSE")
-        upward = high - previous_high
-        downward = previous_low - low
-        plus_dm = upward if upward > downward and upward > 0 else D(0)
-        minus_dm = downward if downward > upward and downward > 0 else D(0)
-        true_range = max(high - low, abs(high - previous_close),
-                         abs(low - previous_close))
-        directional.append((plus_dm, minus_dm, true_range))
 
-    smoothed_plus = sum((row[0] for row in directional[:period]), D(0))
-    smoothed_minus = sum((row[1] for row in directional[:period]), D(0))
-    smoothed_tr = sum((row[2] for row in directional[:period]), D(0))
-    dx_values = []
-    for index, (plus_dm, minus_dm, true_range) in enumerate(directional):
-        if index >= period:
-            smoothed_plus = smoothed_plus - smoothed_plus / D(period) + plus_dm
-            smoothed_minus = smoothed_minus - smoothed_minus / D(period) + minus_dm
-            smoothed_tr = smoothed_tr - smoothed_tr / D(period) + true_range
-        # Wilder's first DX is available only after the initial period of DM/TR.
-        if index < period - 1:
-            continue
-        denominator = smoothed_plus + smoothed_minus
-        dx_values.append(
-            D(0) if smoothed_tr == 0 or denominator == 0
-            else abs(smoothed_plus - smoothed_minus) / denominator * D(100)
-        )
-    adx_value = sum(dx_values[:period], D(0)) / D(period)
-    for current_dx in dx_values[period:]:
-        adx_value = (adx_value * D(period - 1) + current_dx) / D(period)
-    return adx_value
 def verify_indicators(candles_5m, candles_15m):
     """Compare engine outputs to separately implemented reference formulas."""
     from services.strategy_engine import ema, atr, vwap, adx, dec
@@ -271,6 +199,8 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size):
         if tick <= 0 or any((price / tick) != (price / tick).to_integral_value()
                             for price in (entry, stop, target)):
             raise ValueError("PRICE_NOT_ALIGNED_TO_INSTRUMENT_TICK")
+        checks["price_and_risk_arithmetic"] = "PASS"
+
         modules = result.get("module_scores") or {}
         weights = {"adx_momentum": D(25), "dual_relative_strength": D(25),
                    "time_of_day_rvol": D(20), "golden_retracement": D(15),
@@ -307,56 +237,6 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size):
         if not trigger_valid:
             raise ValueError("TRIGGER_CANDLE_CONDITIONS_NOT_MET")
         checks["trigger_candle"] = "PASS"
-        runway_inputs = result.get("runway_constraints")
-        if not isinstance(runway_inputs, dict):
-            raise ValueError("RUNWAY_CONSTRAINT_INPUTS_MISSING")
-        pullback_low = _number(runway_inputs["pullback_low"], "PULLBACK_LOW")
-        pullback_high = _number(runway_inputs["pullback_high"], "PULLBACK_HIGH")
-        atr14 = _number(runway_inputs["atr14"], "ATR14")
-        adr_abs = _number(runway_inputs["adr_abs"], "ADR_ABS")
-        day_open = _number(runway_inputs["day_open"], "DAY_OPEN")
-        session_high = _number(runway_inputs["session_high"], "SESSION_HIGH")
-        session_low = _number(runway_inputs["session_low"], "SESSION_LOW")
-        spread_raw = runway_inputs.get("spread_pct")
-        spread_pct = D(0) if spread_raw is None else _number(spread_raw, "SPREAD_PCT")
-        obstacles = [_number(value, "OBSTACLE") for value in runway_inputs.get("obstacles", [])]
-        if atr14 <= 0 or adr_abs <= 0 or day_open <= 0 or session_high < session_low or spread_pct < 0:
-            raise ValueError("RUNWAY_CONSTRAINT_INPUT_INVALID")
-        session_date=epoch_ist_date(current["timestamp"])
-        session_rows=[row for row in candles_5m if epoch_ist_date(row["timestamp"])==session_date]
-        observed_high=max(_number(row["high"],"SESSION_CANDLE_HIGH") for row in session_rows)
-        observed_low=min(_number(row["low"],"SESSION_CANDLE_LOW") for row in session_rows)
-        if session_high != observed_high or session_low != observed_low:
-            raise ValueError("SESSION_RANGE_DOES_NOT_MATCH_COMPLETED_CANDLES")
-        raw_stop = (pullback_low - D("0.5") * atr14 if side == "LONG"
-                    else pullback_high + D("0.5") * atr14)
-        stop_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
-        expected_stop = (raw_stop / tick).to_integral_value(rounding=stop_rounding) * tick
-        if stop != expected_stop:
-            raise ValueError("STRUCTURAL_STOP_DOES_NOT_MATCH_PULLBACK_AND_ATR")
-        travelled = (max(D(0), entry - day_open) if side == "LONG"
-                     else max(D(0), day_open - entry))
-        session_range_consumed = session_high - session_low
-        adr_remaining = max(D(0), D("0.85") * adr_abs - session_range_consumed)
-        obstacle_buffer = max(tick, entry * spread_pct / D(100))
-        forward = ([max(D(0), level - entry - obstacle_buffer) for level in obstacles if level > entry]
-                   if side == "LONG" else
-                   [max(D(0), entry - level - obstacle_buffer) for level in obstacles if level < entry])
-        available_runway = min(min(forward), adr_remaining) if forward else adr_remaining
-        if available_runway <= 0 or available_runway / one_r < D("2"):
-            raise ValueError("INDEPENDENT_MINIMUM_2R_RUNWAY_FAILED")
-        expected_runway_r = available_runway / one_r
-        if abs(runway_r - expected_runway_r) > D("0.00000001"):
-            raise ValueError("REPORTED_RUNWAY_R_DOES_NOT_MATCH_INDEPENDENT_RECALCULATION")
-        target_distance = abs(target - entry)
-        if target_distance < D("2") * one_r or target_distance > available_runway:
-            raise ValueError("TARGET_OUTSIDE_INDEPENDENT_2R_RUNWAY_BOUNDARY")
-        checks["price_and_risk_arithmetic"] = "PASS"
-        checks["session_range_adr_consumption"] = "PASS"
-        checks["spread_adjusted_obstacle_buffer"] = "PASS"
-        checks["independent_2r_runway"] = "PASS"
-        checks["target_within_runway_boundary"] = "PASS"
-
         return {"status": "PASS", "valid": True, "checks": checks,
                 "method": "INDEPENDENT_TRIGGER_SCORE_AND_RISK_ARITHMETIC"}
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
