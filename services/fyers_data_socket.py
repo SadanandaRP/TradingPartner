@@ -692,7 +692,9 @@ def _finalize_completed_one_minute_bars(now_epoch: float | None = None) -> int:
                     row.get("source") == "FYERS_SOCKET_1M"
                     and row.get("complete") is not True
                     and row.get("minute_coverage_valid") is True
-                    and int(row.get("timestamp") or 0) + 60 <= now
+                    # Keep the minute mutable through the 15s late-tick
+                    # acceptance window, with a 1s finalization margin.
+                    and int(row.get("timestamp") or 0) + 76 <= now
                 ):
                     row["complete"] = True
                     row["completion_reason"] = "INTERVAL_CLOSED_AND_SOURCE_COVERAGE_VALID"
@@ -2494,7 +2496,7 @@ def _update_candles_locked(
         )
         bar["volume"] += bar_delta
         bar["complete"] = bool(
-            time.time() >= start + 60 and bar["minute_coverage_valid"]
+            time.time() >= start + 76 and bar["minute_coverage_valid"]
         )
         if len(current) > 1200:
             for old in sorted(current)[:-1000]:
