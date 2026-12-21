@@ -259,5 +259,9 @@ def stop_premarket_worker():
     with _lock:
         thread = _thread
     if thread and thread.is_alive():
-        thread.join(timeout=8.0)
+        # A pre-market cycle can be inside one synchronous FYERS history call.
+        # The REST caller has a 25-second deadline, so an 8-second join reports
+        # a false shutdown timeout while that bounded request is unwinding.
+        # Match the preload worker's grace period before reporting it alive.
+        thread.join(timeout=30.0)
     return snapshot()
