@@ -990,12 +990,18 @@ def _validate_completed_candles(symbols, *, now_epoch):
         )
         with _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK:
             _CANDLE_CONSTRUCTION_DIAGNOSTICS.clear()
-        candle_copy = {
-            (symbol, minutes): [
-                dict(row) for row in _candles.get((symbol, minutes), {}).values()
-            ]
+        # Capture only stable row references under the live-ingestion lock.
+        # The expensive per-row dictionary copies happen after releasing it.
+        candle_refs = {
+            (symbol, minutes): tuple(
+                _candles.get((symbol, minutes), {}).values()
+            )
             for symbol in symbols for minutes in (1, 5, 15)
         }
+    candle_copy = {
+        key: [dict(row) for row in rows]
+        for key, rows in candle_refs.items()
+    }
 
     results = {}
     checked = {"1m": 0, "5m": 0, "15m": 0}
