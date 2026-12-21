@@ -681,12 +681,12 @@ def _has_ready_derived_candle_work(symbol: str, now_epoch: float) -> bool:
 
 
 def _finalize_due_candles():
-    """Run one exclusive, non-overlapping sequential candle cycle."""
-    # SDK callbacks only enqueue; queued tick application waits until this
-    # construction cycle has finished publishing its candle state.
-    with _SOCKET_CANDLE_OWNERSHIP_LOCK:
-        with _CANDLE_PASS_LOCK:
-            return _finalize_due_candles_locked()
+    """Run one non-overlapping sequential candle cycle without blocking tick ingestion."""
+    # Serialize builder cycles, but do not take the tick-worker ownership lock.
+    # Live 1m updates use the short _LOCK-protected mutation path and must keep
+    # progressing while this worker snapshots/builds derived 5m and 15m bars.
+    with _CANDLE_PASS_LOCK:
+        return _finalize_due_candles_locked()
 
 
 def _finalize_due_candles_locked():
