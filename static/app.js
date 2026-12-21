@@ -1355,85 +1355,71 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.recent+' / '+(expected||'—')+'</td><td>'+row.continuous+' / '+(expected||'—')+'</td><td>'+row.feedValid+' / '+(row.feedRequired||'—')+'</td><td>'+gapCell+'</td></tr>';
  }).join('')||'<tr><td colspan="6">No candle quality snapshot has been published yet. Waiting for the next completed build and validation cycle.</td></tr>';
 
- const chainTimeList=(values)=>Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—';
+ const chainTimeList=values=>Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—';
  const chainRows=Array.isArray(p.feed_diagnostics?.candles?.per_symbol_candle_diagnostics)?p.feed_diagnostics.candles.per_symbol_candle_diagnostics:[];
- const chainCell=value=>'<span class="candles-chain-value">'+escHtml(value||'—')+'</span>';
- const chainBody=(tf)=>{
-  const body=$('candle-chain-'+tf);if(!body)return;
-  const rows=symbols.map(item=>{
+ const progressBody=$('candle-source-chain-progress');
+ if(progressBody){
+  const rows=[];
+  const formatList=values=>Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—';
+  symbols.forEach(item=>{
    const symbol=String(item.symbol||'—');
-   const candle=item.candles?.[tf]||{};
-   const diag=candle.construction_diagnostic||{};
-   const audit=chainRows.find(entry=>entry.symbol===symbol)?.[tf]||{};
-   const constituents=Array.isArray(audit.constituents)?audit.constituents:[];
-   const constituentTimes=constituents.map(source=>fmtTime(source.timestamp)).filter(value=>value!=='—');
-   const expectedSources=Number(diag.expected_source_count)||(tf==='5m'?5:tf==='15m'?3:0);
-   const observed=diag.observed_source_count!==null && diag.observed_source_count!==undefined && Number.isFinite(Number(diag.observed_source_count))?Number(diag.observed_source_count):null;
-   const count=expectedSources?(observed===null?'—':String(observed))+'/'+expectedSources:(observed===null?'—':String(observed));
-   if(tf==='15m' && diag.required_for_scanner===false){
-    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>N/R</td><td>N/R</td><td>N/R</td><td>Not required for scanner</td><td>NOT REQUIRED · INDIAVIX IS 5M-ONLY</td></tr>';
-   }
-   const missing=chainTimeList(diag.missing_source_timestamps);
-   const unconfirmed=chainTimeList(diag.unconfirmed_source_timestamps);
-   const forming=chainTimeList(diag.forming_source_timestamps);
-   const pending=chainTimeList(diag.pending_source_timestamps);
-   const auditReason=(audit.reasons||[]).join(', ');
-   const bucket=diag.latest_closed_bucket||{};
-   // An active bucket is incomplete until its close; ignore stale audit reasons.
-   const isBuilding=diag.status==='WAITING';
-   const buildState=isBuilding
-    ? 'BUILDING · '+(diag.reason||'WAITING_FOR_BUCKET_CLOSE')
-    : bucket.status
-     ? bucket.status+(bucket.reason?' · '+bucket.reason:'')
-     : diag.status==='BLOCKED' || diag.status==='READY'
-      ? diag.status+(diag.reason?' · '+diag.reason:'')
-      : auditReason||diag.reason||diag.status||candle.status||'No rejection reason reported';
-   if(tf==='1m'){
-    const socket=socketRows.find(entry=>entry.symbol===symbol)||{};
-    const pipe=socket.candle_pipeline||{};
-    const continuity=socket.local_1m_session_continuity||{};
-    const last=pipe.last_exchange_timestamp||diag.latest_source_timestamp||null;
-    const status=(continuity.status||'UNVERIFIED')+' · '+(diag.reason||diag.status||candle.status||'Source capture active');
-    const recentExpected=Number(continuity.recent_expected_minutes||0);
-    const recentCompleted=Number(continuity.recent_completed_minutes||0);
-    const recentForming=Number(continuity.recent_forming_minutes||0);
-    const recentUnconfirmed=Number(continuity.recent_unconfirmed_minutes||0);
-    const recentMissing=Number(continuity.recent_missing_minutes||0);
-    const recentFeedGaps=Number(continuity.recent_feed_gap_minutes||0);
-    const recentObserved=Number(continuity.recent_observed_minutes||0);
-    const range=continuity.recent_window_start&&continuity.recent_window_end
-      ? fmtTime(continuity.recent_window_start)+' – '+fmtTime(continuity.recent_window_end)
-      : (continuity.recent_window_status||'No closed session minutes');
-    const unconfirmedReasons=Object.fromEntries((continuity.recent_unconfirmed_details||[]).map(item=>[item.timestamp,item.reason||'UNCONFIRMED']));
-    const unconfirmedLine=Array.isArray(continuity.recent_unconfirmed_timestamps)&&continuity.recent_unconfirmed_timestamps.length
-      ?continuity.recent_unconfirmed_timestamps.map(stamp=>fmtTime(stamp)+' '+(unconfirmedReasons[stamp]||'NO_COMPLETED_SOURCE_ROW_OR_INSUFFICIENT_CALLBACK_EVIDENCE')).join(', ')
-      :'—';
-    const detailTimes=[
-      ['Completed',continuity.recent_completed_timestamps],
-      ['Unconfirmed',unconfirmedLine],
-      ['Missing / no trade',continuity.recent_missing_timestamps],
-      ['Feed gap',continuity.recent_feed_gap_timestamps],
-      ['Forming',continuity.recent_forming_timestamps]
-    ].map(([label,values])=>label+': '+(typeof values==='string'?values:Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—')).join('\\n');
-    const recentRowUnconfirmed=Number(continuity.recent_row_unconfirmed_minutes||0);
-    const recentUnobserved=Number(continuity.recent_unobserved_unconfirmed_minutes||0);
-    const coverage='Last closed minutes '+recentObserved+'/'+recentExpected+' observed · completed '+recentCompleted+' · unconfirmed '+recentUnconfirmed+' (rows '+recentRowUnconfirmed+', no row '+recentUnobserved+') · no-trade '+recentMissing+' · feed gaps '+recentFeedGaps+' · forming '+recentForming+' · '+range;
-    const bars=Number(pipe.one_minute_bars_created||0)+' created';
-    const barTitle='Recent window status: '+(continuity.recent_status||continuity.status||'—')+'\\nFull-session status: '+(continuity.session_status||'—')+'\\nCompleted session minutes: '+Number(continuity.completed_minutes||0)+' / '+Number(continuity.expected_minutes_from_open||0)+'\\nUnconfirmed elapsed minutes: '+Number(continuity.unconfirmed_minutes||0)+'\\nRaw callbacks: '+Number(socket.raw_callback_count||0)+'\\nLast callback: '+fmtTime(socket.last_raw_callback_at)+'\\nLast rejection: '+(pipe.last_rejection_reason||'None reported')+'\\n'+detailTimes;
-    const reason=status+(continuity.session_reason?' · '+continuity.session_reason:'');
-    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td title="'+escHtml(barTitle)+'">'+escHtml(bars)+'</td><td>'+escHtml(fmtTime(last))+'</td><td title="Accepted socket updates / rejected socket updates">'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</td><td title="'+escHtml(detailTimes)+'">'+chainCell(reason+' · '+coverage)+'</td></tr>';
-   }
-   const activeSourceTimes=Array.isArray(diag.observed_source_timestamps)?diag.observed_source_timestamps:diag.source_timestamps;
-   const sourceTimes=chainTimeList(activeSourceTimes);
-   const missingText=diag.diagnostic_available===false?'Awaiting source-chain diagnostic':['Missing: '+missing,'Unconfirmed: '+unconfirmed,'Forming: '+forming,'Pending close: '+pending].filter(value=>!value.endsWith('—')).join(' · ')||'None reported';
-   const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?Number(diag.consecutive_completed_source_count):'—';
-   const completion=diag.latest_closed_bucket?.status||diag.status||candle.status||'NOT VERIFIED';
-   const resultText=isBuilding?buildState:(completion+' · '+buildState);
-   return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+escHtml(count)+'</td><td>'+escHtml(consecutive)+'</td><td>'+chainCell(sourceTimes)+'</td><td>'+chainCell(missingText)+'</td><td>'+chainCell(resultText)+'</td></tr>';
-  }).join('');
-  body.innerHTML=rows||'<tr><td colspan="'+(tf==='1m'?5:6)+'" class="empty-cell">No symbol diagnostics returned.</td></tr>';
- };
- ['1m','5m','15m'].forEach(chainBody);
+   const socketRow=socketRows.find(entry=>entry.symbol===symbol)||{};
+   const continuity=socketRow.local_1m_session_continuity||{};
+   const pipe=socketRow.candle_pipeline||{};
+   const expected1m=Number(continuity.recent_expected_minutes||0);
+   const completed1m=Number(continuity.recent_completed_minutes||0);
+   const unconfirmed1m=Array.isArray(continuity.recent_unconfirmed_timestamps)?continuity.recent_unconfirmed_timestamps:[];
+   const noTrade1m=Array.isArray(continuity.recent_no_trade_timestamps)?continuity.recent_no_trade_timestamps:[];
+   const feedGap1m=Array.isArray(continuity.recent_feed_gap_timestamps)?continuity.recent_feed_gap_timestamps:[];
+   const missing1m=[...new Set([...unconfirmed1m,...noTrade1m,...feedGap1m])].sort((a,b)=>Number(a)-Number(b));
+   const unconfirmedDetails=Array.isArray(continuity.recent_unconfirmed_details)?continuity.recent_unconfirmed_details:[];
+   const detailByStamp=Object.fromEntries(unconfirmedDetails.map(detail=>[String(detail.timestamp),detail.reason||'UNCONFIRMED']));
+   const missing1mText=[
+    unconfirmed1m.length?'Unconfirmed: '+formatList(unconfirmed1m):'',
+    noTrade1m.length?'No trade: '+formatList(noTrade1m):'',
+    feedGap1m.length?'Feed gap: '+formatList(feedGap1m):''
+   ].filter(Boolean).join(' · ')||'—';
+   const forming1m=formatList(continuity.recent_forming_timestamps);
+   let reason1m=continuity.status==='VALID'
+    ?'All elapsed minutes in the displayed window are completed.'
+    :continuity.status==='DEGRADED'
+     ?'Unconfirmed '+unconfirmed1m.length+' · no-trade '+noTrade1m.length+' · feed gaps '+feedGap1m.length
+     :continuity.session_reason||continuity.status||'Waiting for FYERS tick evidence';
+   if(forming1m!=='—')reason1m+=' · Forming: '+forming1m;
+   const unconfirmedTooltip=unconfirmed1m.map(stamp=>fmtTime(stamp)+' '+(detailByStamp[String(stamp)]||'UNCONFIRMED')).join('\n');
+   rows.push('<tr><td><b>1m</b></td><td><b>'+escHtml(symbol)+'</b></td><td>'+completed1m+'/'+expected1m+' completed</td><td>FYERS ticks · '+expected1m+' elapsed minutes</td><td title="'+escHtml(unconfirmedTooltip)+'">'+escHtml(missing1mText)+'</td><td><span class="candles-chain-status">'+escHtml(continuity.status||'WAITING')+'</span></td><td>'+escHtml(reason1m)+'</td></tr>');
+
+   ['5m','15m'].forEach(tf=>{
+    const candle=item.candles?.[tf]||{};
+    const diag=candle.construction_diagnostic||{};
+    const audit=chainRows.find(entry=>entry.symbol===symbol)?.[tf]||{};
+    if(tf==='15m'&&diag.required_for_scanner===false){
+     rows.push('<tr><td><b>15m</b></td><td><b>'+escHtml(symbol)+'</b></td><td>—</td><td>3 completed 5m candles</td><td>—</td><td><span class="candles-chain-status">NOT REQUIRED</span></td><td>Index is 5m-only.</td></tr>');
+     return;
+    }
+    const expected=Number(diag.expected_source_count)||(tf==='5m'?5:3);
+    const observed=Number.isFinite(Number(diag.observed_source_count))?Number(diag.observed_source_count):0;
+    const missing=Array.isArray(diag.missing_source_timestamps)?diag.missing_source_timestamps:[];
+    const unconfirmed=Array.isArray(diag.unconfirmed_source_timestamps)?diag.unconfirmed_source_timestamps:[];
+    const forming=Array.isArray(diag.forming_source_timestamps)?diag.forming_source_timestamps:[];
+    const pending=Array.isArray(diag.pending_source_timestamps)?diag.pending_source_timestamps:[];
+    const missingParts=[
+     missing.length?'Missing: '+formatList(missing):'',
+     unconfirmed.length?'Unconfirmed: '+formatList(unconfirmed):'',
+     pending.length?'Pending close: '+formatList(pending):'',
+     forming.length?'Forming: '+formatList(forming):''
+    ].filter(Boolean);
+    const missingText=diag.diagnostic_available===false?'Awaiting source-chain diagnostic':missingParts.join(' · ')||'—';
+    const status=String(diag.status||'WAITING');
+    const reason=String(diag.reason||((audit.reasons||[]).join(', '))||'No build reason reported');
+    const sourceTimes=formatList(diag.observed_source_timestamps||diag.source_timestamps);
+    const expectedText=tf==='5m'?'5 completed 1m candles':'3 completed 5m candles';
+    const detailTitle='Observed source times: '+sourceTimes;
+    rows.push('<tr><td><b>'+escHtml(tf)+'</b></td><td><b>'+escHtml(symbol)+'</b></td><td>'+observed+'/'+expected+' completed</td><td>'+expectedText+'</td><td title="'+escHtml(detailTitle)+'">'+escHtml(missingText)+'</td><td><span class="candles-chain-status">'+escHtml(status)+'</span></td><td>'+escHtml(reason)+'</td></tr>');
+   });
+  });
+  progressBody.innerHTML=rows.join('')||'<tr><td colspan="7" class="empty-cell">No source-chain diagnostics returned.</td></tr>';
+ }
 
  const transportGrid=$('datafeed-transport-health');
  if(transportGrid){
