@@ -1586,6 +1586,10 @@ def _derived_candle_diagnostic(
         }
     expected = list(range(bucket, bucket + target_interval, source_interval))
     present = grouped[bucket]
+    # Count source rows actually present independently from whether they
+    # have closed and passed source validation. This keeps progress visible
+    # while a 15m bucket is still being formed.
+    observed = [stamp for stamp in expected if stamp in present]
     completed = [
         stamp for stamp in expected
         if stamp in present
@@ -1673,14 +1677,14 @@ def _derived_candle_diagnostic(
         "status": status, "reason": reason,
         "source_timeframe": source_name,
         "expected_source_count": expected_count,
-        "observed_source_count": len(completed),
+        "observed_source_count": len(observed),
         "completed_source_count": len(completed),
         "forming_source_timestamps": forming,
         "pending_source_timestamps": pending,
         "missing_source_timestamps": missing,
-        # "Observed" in the table means completed, usable source bars;
-        # incomplete-but-present rows are listed separately below.
-        "observed_source_timestamps": completed,
+        # Observed includes every source row present in this bucket;
+        # completed is the independently validated subset.
+        "observed_source_timestamps": observed,
         "completed_source_timestamps": completed,
         "unconfirmed_source_timestamps": unconfirmed,
         "unconfirmed_source_diagnostics": unconfirmed_diagnostics,
