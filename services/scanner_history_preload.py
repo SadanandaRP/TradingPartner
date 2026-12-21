@@ -478,25 +478,45 @@ def _run():
                        intraday_status="WAITING", error=None)
     completed = 0
     ready_count = 0
-    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="tp-startup-history") as pool:
-        futures = {
-            pool.submit(_preload_symbol, symbol, equity=True, local_date=local_date): symbol
-            for symbol in equities
-        }
-        for future in as_completed(futures):
-            symbol = futures[future]
-            try:
-                _, ready, _ = future.result()
-            except Exception as exc:
-                ready = False
-                detail = _error_text(exc)
-                _symbol_update(symbol, status="FAILED", error=detail)
-                with _lock:
-                    _state["errors"].append(f"{symbol}: {detail}")
-            completed += 1
-            ready_count += int(ready)
-            _set(completed_equities=completed, ready_equities=ready_count,
-                 failed_equities=completed-ready_count)
+    pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tp-startup-history")
+    futures = {
+        pool.submit(_preload_symbol, symbol, equity=True, local_date=local_date): symbol
+        for symbol in equities
+    }
+    try:
+        pending = set(futures)
+        while pending:
+            if _stop.is_set():
+                for future in pending:
+                    future.cancel()
+                _set(status="STOPPED", completed_at=datetime.now(timezone.utc).isoformat(),
+                     duration_seconds=round(time.monotonic() - started, 3))
+                return
+            done = {future for future in pending if future.done()}
+            if not done:
+                _stop.wait(0.1)
+                continue
+            for future in done:
+                pending.remove(future)
+                symbol = futures[future]
+                try:
+                    _, ready, _ = future.result()
+                except Exception as exc:
+                    ready = False
+                    detail = _error_text(exc)
+                    _symbol_update(symbol, status="FAILED", error=detail)
+                    with _lock:
+                        _state["errors"].append(f"{symbol}: {detail}")
+                completed += 1
+                ready_count += int(ready)
+                _set(completed_equities=completed, ready_equities=ready_count,
+                     failed_equities=completed-ready_count)
+    finally:
+        # Do not use the executor context manager here: its implicit
+        # shutdown(wait=True) defeats cancellation and can keep application
+        # shutdown waiting for every queued symbol. Running tasks are bounded by
+        # the REST caller timeout; queued tasks are cancelled immediately.
+        pool.shutdown(wait=not _stop.is_set(), cancel_futures=_stop.is_set())
 
     final = snapshot()
     failed = bool(final["errors"])
