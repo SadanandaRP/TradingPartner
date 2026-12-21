@@ -4050,7 +4050,6 @@ def _reset_active_candle_state_locked():
             last_pass_failed_symbols={"1m": [], "5m": [], "15m": []},
             phase_timings={key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
             between_passes_ms={"1m_to_5m": None, "5m_to_15m": None, "15m_to_validation": None},
-            cycle_timing={"started_at": None, "completed_at": None, "duration_ms": None},
             initial_pass_started_at=None, initial_pass_completed_at=None,
             feed_generation_started_at=time.time(),
             builder_wakeups=0, cycles_started=0, cycles_completed=0,
