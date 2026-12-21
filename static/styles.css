@@ -1370,3 +1370,12 @@ td{color:#b8c4ce}
  .nav-label{display:none}
  .nav-icon{width:30px;height:30px;flex-basis:30px}
 }
+
+
+.candles-chain-progress-table{min-width:1120px}
+.candles-chain-progress-table th{color:#9aaabd;font-size:9px;letter-spacing:.06em;white-space:nowrap}
+.candles-chain-progress-table td{color:#c0ccda;font-size:10px;line-height:1.55;vertical-align:top}
+.candles-chain-progress-table td b{color:#d7e1eb;font-weight:600}
+.candles-chain-progress-table td:nth-child(5),.candles-chain-progress-table td:nth-child(7){max-width:340px;white-space:normal;overflow-wrap:anywhere}
+.candles-chain-status{display:inline-block;padding:2px 6px;border:1px solid var(--candle-line);border-radius:5px;color:#cbd8e5;font-size:9px;white-space:nowrap}
+@media(max-width:700px){.candles-chain-progress-table{min-width:1000px}.candles-source-chain-panel{padding:14px}}
