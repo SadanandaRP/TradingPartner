@@ -109,42 +109,6 @@ def _socket_dashboard_quote_snapshot():
  })
  return rows,quality
 
-def _socket_market_index_snapshot():
- """Expose already-subscribed NIFTY and India VIX ticks for dashboard context."""
- import time
- from services.fyers_data_socket import quote_snapshot, snapshot as socket_snapshot
-
- stream = socket_snapshot()
- connected = bool(stream.get("connected") and not stream.get("recovery_required"))
- now = time.time()
- instruments = (
-  ("NIFTY 50", "NSE:NIFTY50-INDEX"),
-  ("INDIA VIX", "NSE:INDIAVIX-INDEX"),
- )
- rows = []
- for label, symbol in instruments:
-  quote = quote_snapshot(symbol, max_age_seconds=86400.0) if connected else None
-  if not quote:
-   rows.append({
-    "symbol": label, "fyers_symbol": symbol, "ltp": None,
-    "change": None, "change_pct": None, "quote_fresh": False,
-    "socket_live": False, "source": "FYERS_DATA_SOCKET",
-   })
-   continue
-  received_at = float(quote.get("received_at") or now)
-  age = max(0.0, now - received_at)
-  rows.append({
-   "symbol": label, "fyers_symbol": symbol,
-   "ltp": quote.get("ltp"), "change": quote.get("change"),
-   "change_pct": quote.get("change_pct"),
-   "received_at": received_at, "quote_age_seconds": round(age, 2),
-   "quote_fresh": bool(age <= 15.0 and float(quote.get("ltp") or 0) > 0),
-   "socket_live": bool(age <= 15.0 and float(quote.get("ltp") or 0) > 0),
-   "source": "FYERS_DATA_SOCKET",
-  })
- return rows
-
-
 def _dashboard_quote_snapshot():
  """Return informational quote rows; rotating L2 checks run independently."""
  if _scanner_priority_active():
@@ -941,10 +905,9 @@ def data_feed_quality():
 @router.get('/dashboard')
 def dashboard():
  quotes,data_quality=_dashboard_quote_snapshot()
- market_indices=_socket_market_index_snapshot()
  intelligence=market_intelligence_snapshot()
  regime=intelligence.get("regime",{"regime":"UNKNOWN","entries_allowed":False,"reason":"MARKET_INTELLIGENCE_UNAVAILABLE"})
- return {'mode':'LOCAL_DEV_ONLY / PAPER','live_orders_enabled':False,'quotes':quotes,'market_indices':market_indices,'data_quality':data_quality,'positions':positions(),'performance':paper_performance(),'regime':regime,'market_session':intelligence.get("market_session"),'market_intelligence_source':intelligence.get("source"),'entry_authorized':False,'health':system_health(quotes),'journal':verify_chain(),'config_hash':canonical_hash(DEFAULT_PARAMETERS)}
+ return {'mode':'LOCAL_DEV_ONLY / PAPER','live_orders_enabled':False,'quotes':quotes,'data_quality':data_quality,'positions':positions(),'performance':paper_performance(),'regime':regime,'market_session':intelligence.get("market_session"),'market_intelligence_source':intelligence.get("source"),'entry_authorized':False,'health':system_health(quotes),'journal':verify_chain(),'config_hash':canonical_hash(DEFAULT_PARAMETERS)}
 
 @router.get('/paper/monitor')
 def paper_trade_monitor():

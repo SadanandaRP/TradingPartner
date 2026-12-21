@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from services.strategy_engine import evaluate_setup, aggregate_15m, dec
 from services.market_context import relative_strength_score, time_of_day_relative_volume
-from services.scan_validation import validate_candles, evaluate_two_r_outcome, summarize_two_r_outcomes
+from services.scan_validation import validate_candles
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
 
 IST = ZoneInfo("Asia/Kolkata")

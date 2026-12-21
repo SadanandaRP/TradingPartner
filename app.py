@@ -14,7 +14,6 @@ from routers.strategy import router as strategy_router
 from routers.market import router as market_router
 from services.fyers_connection import router as fyers_router
 from routers.premarket import router as premarket_router
-from strategy_research.router import router as strategy_research_router
 
 BASE = Path(__file__).resolve().parent
 STATIC_DIR = BASE / "static"
@@ -184,30 +183,15 @@ app.include_router(
     prefix="/api",
     tags=["Pre-market Intelligence"],
 )
-app.include_router(
-    strategy_research_router,
-    prefix="/api/strategy-research",
-    tags=["Strategy Research & Enhancement"],
-)
 
 # Keep the dashboard assets available from /static/*.
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-app.mount("/strategy-research/assets", StaticFiles(directory=BASE / "strategy_research"), name="strategy-research-assets")
 
 
 @app.get("/", include_in_schema=False)
 def home():
     """Send the browser to the canonical dashboard page."""
     return RedirectResponse(url="/dashboard", status_code=307)
-
-
-@app.get("/strategy-research", include_in_schema=False)
-def strategy_research_page():
-    from fastapi import HTTPException
-    page = BASE / "strategy_research" / "page.html"
-    if not page.is_file():
-        raise HTTPException(status_code=503, detail="Strategy Research page is missing.")
-    return FileResponse(page, media_type="text/html")
 
 
 @app.get("/dashboard", include_in_schema=False)

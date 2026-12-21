@@ -135,9 +135,7 @@ function renderOverviewCommandCenter(){
  const sessionShort=/CLOSED|POST_SESSION/.test(sessionRaw)?'CLOSED':/PRE/.test(sessionRaw)?'PRE-MARKET':/OPEN|REGULAR/.test(sessionRaw)?'OPEN':sessionRaw.replaceAll('_',' ');set('overview-session-value',sessionShort);
  set('overview-session-detail',sessionShort==='CLOSED'?'Market closed':sessionShort==='OPEN'?'Market open':sessionShort);
  const quotes=Array.isArray(state.quotes)?state.quotes:[];
- const marketIndices=Array.isArray(d.market_indices)?d.market_indices:[];
- const contextQuotes=quotes.concat(marketIndices);
- const findQuote=(terms)=>contextQuotes.find(q=>{const key=String(q.fyers_symbol||q.symbol||q.display_symbol||'').toUpperCase().replaceAll(':','');return terms.some(t=>key.includes(t));});
+ const findQuote=(terms)=>quotes.find(q=>{const key=String(q.fyers_symbol||q.symbol||q.display_symbol||'').toUpperCase().replaceAll(':','');return terms.some(t=>key.includes(t));});
  const nifty=findQuote(['NIFTY50','NIFTY 50']),vix=findQuote(['INDIAVIX','INDIA VIX']);
  const quoteValue=q=>q?money(first(q,['ltp','last_price','price'])):'—';
  const quoteChange=q=>{const v=num(first(q,['change_pct','change_percent','percent_change','chp']));return v===null?'—':(v>0?'+':'')+v.toFixed(2)+'%';};

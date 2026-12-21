@@ -420,6 +420,8 @@ def scan_endpoint(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_lengt
 
 
 def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
+    from services.scanner_history_preload import snapshot as history_preload_snapshot
+    preload_state = history_preload_snapshot()
     def progress(stage, detail):
         try:
             from services.research_scanner_worker import update_scan_progress
