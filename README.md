@@ -83,3 +83,8 @@ A peak-to-trough equity drawdown/high-water-mark halt is **not currently verifie
 The app includes local paper journaling, market-sample capture, session evidence, research utilities and release-gate tracking. These are not equivalent to independently validated performance, broker reconciliation or production readiness. All 22 release gates remain NOT_EVIDENCED until the required real evidence and independent reviews exist. Live orders remain disabled.
 
 See [Architecture](docs/ARCHITECTURE.md), [Strategy engine](docs/STRATEGY_ENGINE.md), [Scanner policy](docs/SCANNER_POLICY.md), [Paper validation](docs/PAPER_TRADING_VALIDATION.md), and [Release gates](docs/RELEASE_GATES.md).
+
+
+## Architecture and validation status
+
+See [Layer validation and ownership map](docs/LAYER_VALIDATION_2026-12-20.md) for the source-reviewed responsibilities, verified boundaries and unresolved integration contracts. It is a source audit, not proof of runtime correctness; the latest reported CI run failed and the required regression suite must pass before end-to-end validation can be claimed.
