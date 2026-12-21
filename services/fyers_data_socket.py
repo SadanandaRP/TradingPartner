@@ -641,7 +641,10 @@ def _candle_builder_worker(pipeline_generation):
     ):
         _candle_builder_wakeup.wait(timeout=0.25)
         _candle_builder_wakeup.clear()
-        if _pipeline_stop.is_set():
+        if (
+            pipeline_generation != _pipeline_worker_generation
+            or _pipeline_stop.is_set()
+        ):
             return
         with _LOCK:
             _CANDLE_BUILD_STATE["builder_wakeups"] = int(
