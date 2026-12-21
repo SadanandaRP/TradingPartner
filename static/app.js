@@ -1422,11 +1422,34 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
       ?continuity.recent_unconfirmed_details.map(x=>fmtTime(x.timestamp)+' ('+String(x.reason||'unconfirmed')+')').join(', ')
       :stampList(continuity.recent_unconfirmed_timestamps))
    ].join(' | ');
-   const detailLines=[minuteDetail,explainSource('5m current',stageDiagnostics['5m']),
+   const pipeline=socketRow.candle_pipeline||{};
+   const callbackAt=socketRow.last_raw_callback_at;
+   const eventAt=socketRow.last_event_age_seconds;
+   const rejectionReasons=pipeline.rejections_by_reason&&Object.keys(pipeline.rejections_by_reason).length
+    ?Object.entries(pipeline.rejections_by_reason).map(([reason,count])=>reason+'='+count).join(', '):'none';
+   const messageTypes=pipeline.messages_by_type&&Object.keys(pipeline.messages_by_type).length
+    ?Object.entries(pipeline.messages_by_type).map(([type,count])=>type+'='+count).join(', '):'none';
+   const callbackDetail='CALLBACK · raw '+Number(socketRow.raw_callback_count||0)+
+    ' · last '+(callbackAt?fmtTime(callbackAt):'—')+
+    ' · type '+String(socketRow.last_raw_callback_message_type||socketRow.last_message_type||'—');
+   const tickDetail='TICK PIPELINE · accepted '+Number(pipeline.accepted_trade_updates||0)+
+    ' · rejected '+Number(pipeline.rejected_trade_updates||0)+
+    ' · 1m bars created '+Number(pipeline.one_minute_bars_created||0)+
+    ' · last exchange '+(pipeline.last_exchange_timestamp?fmtTime(pipeline.last_exchange_timestamp):'—')+
+    ' · last event '+String(pipeline.last_event||'—')+
+    ' · rejection reasons '+rejectionReasons+
+    ' · message types '+messageTypes;
+   const detailLines=[
+    minuteDetail,
+    callbackDetail,
+    tickDetail,
+    explainSource('5m current',stageDiagnostics['5m']),
     explainSource('5m latest closed',stageDiagnostics['5m']?.latest_closed_bucket),
     explainSource('15m current',stageDiagnostics['15m']),
-    explainSource('15m latest closed',stageDiagnostics['15m']?.latest_closed_bucket)].join(' || ');
-   const detail='<details class="candles-chain-detail"><summary>trace</summary><div>'+escHtml(detailLines)+'</div></details>';
+    explainSource('15m latest closed',stageDiagnostics['15m']?.latest_closed_bucket)
+   ];
+   const detail='<details class="candles-chain-detail"><summary>trace · 1m continuity, raw callbacks, accepted/rejected ticks and source timestamps</summary><div>'+
+    detailLines.map(line=>'<p>'+escHtml(line)+'</p>').join('')+'</div></details>';
    rows.push('<tr><td><b>'+escHtml(symbol)+'</b>'+detail+'</td><td>'+oneMinute+'/'+oneMinuteExpected+'</td><td>'+fiveMinute+'</td><td>'+fifteenMinute+'</td><td><span class="candles-chain-status '+overall.toLowerCase()+'">'+overall+'</span></td></tr>');
   });
   progressBody.innerHTML=rows.join('')||'<tr><td colspan="5" class="empty-cell">No source-chain diagnostics returned.</td></tr>';
