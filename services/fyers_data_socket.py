@@ -284,9 +284,15 @@ def _one_minute_session_continuity_diagnostic(
     unconfirmed_details = []
     for stamp in full_unconfirmed:
         row = elapsed_row_by_stamp.get(stamp)
-        evidence = callback_evidence.get(stamp) or {}
+        # Defensive: diagnostic inputs can contain stale/malformed cache values.
+        # Never let a non-dict row abort application startup.
+        if not isinstance(row, dict):
+            row = None
+        evidence = callback_evidence.get(stamp)
+        if not isinstance(evidence, dict):
+            evidence = {}
         callback_count = int(evidence.get("symbol_update_count") or 0)
-        if row:
+        if row is not None:
             reason = (
                 row.get("minute_coverage_reason")
                 or row.get("completion_reason")
@@ -299,7 +305,7 @@ def _one_minute_session_continuity_diagnostic(
         unconfirmed_details.append({
             "timestamp": stamp,
             "reason": reason,
-            "minute_coverage_valid": row.get("minute_coverage_valid") if row else None,
+            "minute_coverage_valid": row.get("minute_coverage_valid") if row is not None else None,
             "callback_updates": callback_count,
         })
     recent_unconfirmed_details = [
