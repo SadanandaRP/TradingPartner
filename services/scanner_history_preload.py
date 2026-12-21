@@ -575,7 +575,7 @@ def stop_history_preload_worker():
     with _lifecycle_lock:
         thread = _thread
     if thread and thread.is_alive():
-        thread.join(timeout=12.0)
+        thread.join(timeout=2.0)
     result = snapshot()
     result["worker_alive"] = bool(thread and thread.is_alive())
     return result
