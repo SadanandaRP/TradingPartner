@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=dashboard-refresh-guard-20261217">
+<link rel="stylesheet" href="/static/styles.css?v=restore-candle-source-chain-20261221">
 </head>
 <body>
 <div class="app-shell">
@@ -226,6 +226,18 @@
  </article>
 
  
+
+ <article class="candles-coverage-panel candles-source-chain-panel">
+  <div class="candles-section-heading">
+   <div><div class="candles-section-index">03 / SOURCE-CHAIN DIAGNOSTICS</div><h3>Why each candle did or did not build</h3><p>Inspect the exact source timestamps, source counts, completion state and reported blocker for each symbol.</p></div>
+   <span class="candles-readonly-tag">PER SYMBOL · LIVE</span>
+  </div>
+  <div class="candles-chain-stack">
+   <details class="candles-chain-details"><summary><b>1-minute · FYERS tick source</b><span>Exchange time · accepted/rejected socket updates · completed, unconfirmed, no-trade and feed-gap counts across the last 30 elapsed session minutes; current forming minute shown separately; hover the status for exact minute timestamps and unconfirmed-source reasons</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>1M BARS CREATED</th><th>LAST EXCHANGE TIME</th><th>ACCEPTED / REJECTED</th><th>STATUS / REASON</th></tr></thead><tbody id="candle-chain-1m"><tr><td colspan="5" class="empty-cell">Waiting for 1m source diagnostics.</td></tr></tbody></table></div></details>
+   <details class="candles-chain-details" open><summary><b>5-minute · 5 × completed 1m</b><span>Expected timestamps · observed sources · missing / pending sources</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>SOURCES</th><th>CONSECUTIVE</th><th>OBSERVED SOURCE TIMES</th><th>MISSING / PENDING</th><th>BUILD RESULT</th></tr></thead><tbody id="candle-chain-5m"><tr><td colspan="6" class="empty-cell">Waiting for 5m source-chain diagnostics.</td></tr></tbody></table></div></details>
+   <details class="candles-chain-details"><summary><b>15-minute · 3 × completed 5m</b><span>Expected timestamps · observed sources · missing / pending sources</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>SOURCES</th><th>CONSECUTIVE</th><th>OBSERVED SOURCE TIMES</th><th>MISSING / PENDING</th><th>BUILD RESULT</th></tr></thead><tbody id="candle-chain-15m"><tr><td colspan="6" class="empty-cell">Waiting for 15m source-chain diagnostics.</td></tr></tbody></table></div></details>
+  </div>
+ </article>
 
  <div class="candles-secondary-grid">
   <details class="candles-disclosure candles-timing-details">
