@@ -575,7 +575,11 @@ def stop_history_preload_worker():
     with _lifecycle_lock:
         thread = _thread
     if thread and thread.is_alive():
-        thread.join(timeout=8.0)
+        # Each in-progress preload symbol makes at most one synchronous FYERS
+        # history call before checking _stop again. The REST caller has a
+        # 25-second hard caller deadline; allow that call to unwind so the
+        # nested ThreadPoolExecutor's non-daemon workers are joined as well.
+        thread.join(timeout=30.0)
     result = snapshot()
     result["worker_alive"] = bool(thread and thread.is_alive())
     return result
