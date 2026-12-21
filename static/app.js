@@ -416,6 +416,8 @@ function renderScanValidation(v){
   ['Stale intraday feeds',counts.intraday_stale??0],
   ['Ranked candidates / replayed',String(counts.ranked_candidates??0)+' / '+String(counts.decision_replay_checked??0)],
   ['Replay failures / not checked',String(counts.decision_replay_failed??0)+' / '+String(counts.decision_replay_not_checked??0)],
+  ['Replay excluded: history / incomplete inputs',String(counts.decision_replay_excluded_history_integrity??0)+' / '+String(counts.decision_replay_excluded_incomplete_intraday??0)],
+  ['Replay excluded: indicators / unexpected omissions',String(counts.decision_replay_excluded_indicator??0)+' / '+String(counts.decision_replay_unexpected_not_checked??0)],
   ['Signal arithmetic checks / failures',String(counts.decision_checked??0)+' / '+String(counts.decision_failed??0)],
   ['Failure samples',v.failure_count??0]
  ];
@@ -424,7 +426,23 @@ function renderScanValidation(v){
  badge.textContent=status;
  badge.classList.toggle('badge-green',status==='PASS');
  badge.classList.toggle('badge-amber',status==='DEGRADED');
- const samples=Array.isArray(v.failure_samples)?v.failure_samples.slice(0,3).map(x=>String(x.symbol||'')+' '+String(x.stage||'')+' '+String(x.details?.failure_reason||x.details?.[0]?.reason||'')).join(' | '):'';
+ const summarizeFailure=x=>{
+  const d=x.details||{};
+  const rejected=Array.isArray(d.rejected_sessions)?d.rejected_sessions:[];
+  const missing=Array.isArray(d.missing_expected_sessions)?d.missing_expected_sessions:[];
+  const reasons=d.rejected_session_reasons||{};
+  const counts=d.session_bar_counts||{};
+  const low=Object.entries(counts).filter(([,n])=>Number(n)<72).slice(0,2).map(([day,n])=>day+': '+n+'/72 bars');
+  const reasonDays=Object.entries(reasons).slice(0,2).map(([day,why])=>day+': '+why);
+  const reason=d.reason||d.failure_reason||d[0]?.reason||'';
+  const parts=[reason];
+  if(rejected.length)parts.push(rejected.length+' rejected sessions ('+rejected.slice(0,2).join(', ')+')');
+  else if(missing.length)parts.push('missing sessions: '+missing.slice(0,2).join(', '));
+  if(low.length)parts.push(low.join(', '));
+  if(reasonDays.length)parts.push(reasonDays.join(', '));
+  return String(x.symbol||'')+' '+String(x.stage||'')+(parts.filter(Boolean).length?' — '+parts.filter(Boolean).join('; '):'');
+ };
+ const samples=Array.isArray(v.failure_samples)?v.failure_samples.slice(0,4).map(summarizeFailure).join(' | '):'';
  foot.textContent=(v.method||'Validation')+' · '+(v.checks_performed??0)+' checks · '+(v.failure_count??0)+' failures'+(samples?' · '+samples:'')+' · Research only; no entry authority.';
 }
 function renderMissedAudit(v){
@@ -751,9 +769,11 @@ function renderScanProgress(p,scanStatus="UNKNOWN",scanReason=""){
   ["MARKET_REGIME","Market regime calculation"],
   ["CANDIDATE_RANKING","Candidate ranking and setup checks"],
   ["INTRADAY_HISTORY","Intraday history checks"],
+  ["CANDIDATE_PREPARATION","Candidate data preparation"],
   ["CANDIDATE_EVALUATION","Candidate evaluation"],
   ["WATCHLIST_VOLUME","Selected-watchlist volume verification"],
-  ["INDEPENDENT_VALIDATION","Independent signal validation"]
+  ["INDEPENDENT_VALIDATION","Independent signal validation"],
+  ["FINAL_DECISIONS","Final research decisions"]
  ];
  const index=stages.findIndex(item=>item[0]===k);
  const terminal=k==="COMPLETE"||k==="ERROR";
