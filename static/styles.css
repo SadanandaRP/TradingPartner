@@ -1392,3 +1392,8 @@ td{color:#b8c4ce}
 .candles-chain-status.degraded{color:#e4a0a0;border-color:rgba(220,130,130,.24);background:rgba(220,130,130,.06)}
 
 .candles-chain-snapshot{margin:0 0 8px;color:var(--muted,#8b96a8);font:10px 'DM Mono',monospace;letter-spacing:.045em;text-align:right}
+
+.candles-chain-worker{margin:0 0 10px;color:var(--muted,#8b96a8);font:10px/1.6 'DM Mono',monospace;letter-spacing:.025em;overflow-wrap:anywhere}
+.candles-chain-detail{margin-top:4px;max-width:260px;color:var(--muted,#8b96a8);font:9px/1.5 'DM Mono',monospace}
+.candles-chain-detail summary{cursor:pointer;color:var(--accent,#91a4bc);list-style-position:inside}
+.candles-chain-detail>div{position:relative;z-index:1;min-width:280px;max-width:min(640px,75vw);max-height:260px;overflow:auto;white-space:normal;overflow-wrap:anywhere;padding:8px;margin-top:4px;border:1px solid var(--border,rgba(140,150,170,.2));border-radius:6px;background:var(--panel,#111923)}
