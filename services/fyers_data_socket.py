@@ -91,6 +91,9 @@ _last_volume_timestamp: dict[str, int] = {}
 # attribution can be ambiguous across minute boundaries even when the complete
 # 5m bucket is provable from observations contained within that 5m interval.
 _five_minute_volume_buckets: dict[tuple[str, int], dict] = {}
+# Per-symbol timestamp index avoids scanning the entire multi-symbol volume
+# cache while holding the hot 1m ingestion lock.
+_five_minute_volume_bucket_stamps: dict[str, set[int]] = {}
 # A mid-session counter reset invalidates cumulative-session RVOL until next day.
 _session_volume_counter_integrity: dict[str, dict] = {}
 _last_trade_timestamp: dict[str, int] = {}
@@ -2293,13 +2296,17 @@ def _update_candles_locked(
             bucket = int(stamp) - (int(stamp) % 300)
             state_key = (symbol, bucket)
             if state_key not in _five_minute_volume_buckets:
-                # Prune only when a new 5m bucket is created, never on every
-                # socket tick. Keep the hot ingestion path constant-time.
-                symbol_buckets = [
-                    key[1] for key in _five_minute_volume_buckets if key[0] == symbol
-                ]
+                # Prune from a per-symbol index. Scanning the global tuple-key
+                # dictionary here made a new 5m bucket O(all symbols' history)
+                # while the shared 1m candle lock was held.
+                symbol_buckets = _five_minute_volume_bucket_stamps.setdefault(
+                    symbol, set(),
+                )
                 if len(symbol_buckets) >= 1000:
-                    _five_minute_volume_buckets.pop((symbol, min(symbol_buckets)), None)
+                    oldest_bucket = min(symbol_buckets)
+                    _five_minute_volume_buckets.pop((symbol, oldest_bucket), None)
+                    symbol_buckets.discard(oldest_bucket)
+                symbol_buckets.add(bucket)
             _five_minute_volume_buckets[state_key] = _socket_five_minute_volume_observation_state(
                 _five_minute_volume_buckets.get(state_key), previous_total,
                 previous_stamp, previous_date, volume_total, stamp, session_date,
