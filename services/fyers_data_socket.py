@@ -99,6 +99,12 @@ _last_observation_timestamp: dict[str, int] = {}
 _candle_trace = {
     "messages_by_type": {}, "accepted_ticks": 0, "rejected_ticks": 0,
     "rejections_by_reason": {}, "bars_created": 0, "last_event_at": None,
+    "processing": {
+        "messages": 0, "last_duration_ms": 0.0, "max_duration_ms": 0.0,
+        "last_lock_wait_ms": 0.0, "max_lock_wait_ms": 0.0,
+        "last_lock_hold_ms": 0.0, "max_lock_hold_ms": 0.0,
+        "symbols": {},
+    },
     "symbols": {},
 }
 # Bounded transport/callback diagnostics. Provider payloads are never retained.
@@ -2462,14 +2468,52 @@ def _update_candles_locked(
 
 
 def handle_message(message):
-    """Apply one queued FYERS event under exclusive candle-state ownership.
+    """Apply one queued FYERS event and record lock/processing latency.
 
-    SDK callbacks remain enqueue-only. Tick application and the sequential
-    candle builder share one ownership lock, preventing concurrent mutation
-    of the active candle cache during a construction pass.
+    The measurements are diagnostic only. They do not alter tick eligibility,
+    ordering, candle state, or the sequential derived-candle builder.
     """
-    with _SOCKET_CANDLE_OWNERSHIP_LOCK:
-        return _handle_message_ordered(message)
+    started = time.perf_counter()
+    _SOCKET_CANDLE_OWNERSHIP_LOCK.acquire()
+    acquired = time.perf_counter()
+    try:
+        result = _handle_message_ordered(message)
+    finally:
+        finished = time.perf_counter()
+        _SOCKET_CANDLE_OWNERSHIP_LOCK.release()
+
+        wait_ms = max(0.0, (acquired - started) * 1000.0)
+        hold_ms = max(0.0, (finished - acquired) * 1000.0)
+        duration_ms = max(0.0, (finished - started) * 1000.0)
+        symbol = (
+            message.get("symbol")
+            if isinstance(message, dict) and isinstance(message.get("symbol"), str)
+            else "UNKNOWN"
+        )
+        with _LOCK:
+            processing = _candle_trace.setdefault("processing", {})
+            processing["messages"] = int(processing.get("messages") or 0) + 1
+            processing["last_duration_ms"] = round(duration_ms, 3)
+            processing["max_duration_ms"] = round(
+                max(float(processing.get("max_duration_ms") or 0.0), duration_ms), 3
+            )
+            processing["last_lock_wait_ms"] = round(wait_ms, 3)
+            processing["max_lock_wait_ms"] = round(
+                max(float(processing.get("max_lock_wait_ms") or 0.0), wait_ms), 3
+            )
+            processing["last_lock_hold_ms"] = round(hold_ms, 3)
+            processing["max_lock_hold_ms"] = round(
+                max(float(processing.get("max_lock_hold_ms") or 0.0), hold_ms), 3
+            )
+            symbol_row = processing.setdefault("symbols", {}).setdefault(
+                symbol, {"messages": 0, "last_duration_ms": 0.0, "max_duration_ms": 0.0}
+            )
+            symbol_row["messages"] = int(symbol_row.get("messages") or 0) + 1
+            symbol_row["last_duration_ms"] = round(duration_ms, 3)
+            symbol_row["max_duration_ms"] = round(
+                max(float(symbol_row.get("max_duration_ms") or 0.0), duration_ms), 3
+            )
+    return result
 
 
 def _handle_message_ordered(message):
