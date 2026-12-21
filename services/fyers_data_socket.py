@@ -606,60 +606,67 @@ def _finalize_completed_one_minute_bars(now_epoch: float | None = None) -> int:
 
 
 def _has_ready_derived_candle_work(symbol: str, now_epoch: float) -> bool:
-    """Detect retryable derived work using a short lock-held scalar snapshot.
+    """Detect closed, source-complete 5m/15m buckets still needing publication.
 
-    Grouping and completeness checks run after releasing the global socket
-    data lock so retry diagnostics cannot hold up quote/tick ingestion.
-    This is only a retry trigger; canonical candle validity is unchanged.
+    This is a retry trigger, not a relaxation of candle validity. It lets the
+    250ms builder clock retry a derived bucket if a prior sequential pass was
+    interrupted or its output was not published, without waiting for another
+    1m boundary or another market tick.
     """
     with _LOCK:
-        minute_rows = tuple(
-            (
-                int(stamp), row.get("source"),
-                row.get("complete") is True,
-                row.get("minute_coverage_valid") is True,
-            )
-            for stamp, row in _candles.get((symbol, 1), {}).items()
+        minute_rows = [
+            dict(row) for row in _candles.get((symbol, 1), {}).values()
             if row.get("source") == "FYERS_SOCKET_1M"
-        )
-        five_rows = tuple(
-            (int(stamp), row.get("complete") is True)
+        ]
+        five_rows = {
+            int(stamp): dict(row)
             for stamp, row in _candles.get((symbol, 5), {}).items()
-        )
-        fifteen_complete = {
-            int(stamp) for stamp, row in _candles.get((symbol, 15), {}).items()
-            if row.get("complete") is True
         }
+        fifteen_rows = dict(_candles.get((symbol, 15), {}))
 
     minute_groups = {}
-    for stamp, _source, complete, coverage_valid in minute_rows:
+    for row in minute_rows:
+        try:
+            stamp = int(row["timestamp"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
         bucket = stamp - (stamp % 300)
-        minute_groups.setdefault(bucket, {})[stamp] = (complete, coverage_valid)
+        minute_groups.setdefault(bucket, {})[stamp] = row
 
-    completed_five = {stamp for stamp, complete in five_rows if complete}
     for bucket, constituents in minute_groups.items():
-        expected = range(bucket, bucket + 300, 60)
+        expected = list(range(bucket, bucket + 300, 60))
         if (
             bucket + 300 <= now_epoch
             and all(stamp in constituents for stamp in expected)
-            and all(constituents[stamp] == (True, True) for stamp in expected)
-            and bucket not in completed_five
+            and all(
+                constituents[stamp].get("complete") is True
+                and constituents[stamp].get("minute_coverage_valid") is True
+                for stamp in expected
+            )
+            and not (
+                isinstance(five_rows.get(bucket), dict)
+                and five_rows[bucket].get("complete") is True
+            )
         ):
             return True
 
-    five_groups = {}
-    for stamp, complete in five_rows:
-        if stamp % 300 or not complete:
+    fifteen_groups = {}
+    for stamp, row in five_rows.items():
+        if stamp % 300:
             continue
         bucket = stamp - (stamp % 900)
-        five_groups.setdefault(bucket, set()).add(stamp)
+        fifteen_groups.setdefault(bucket, {})[stamp] = row
 
-    for bucket, constituents in five_groups.items():
-        expected = (bucket, bucket + 300, bucket + 600)
+    for bucket, constituents in fifteen_groups.items():
+        expected = [bucket, bucket + 300, bucket + 600]
         if (
             bucket + 900 <= now_epoch
             and all(stamp in constituents for stamp in expected)
-            and bucket not in fifteen_complete
+            and all(constituents[stamp].get("complete") is True for stamp in expected)
+            and not (
+                isinstance(fifteen_rows.get(bucket), dict)
+                and fifteen_rows[bucket].get("complete") is True
+            )
         ):
             return True
     return False
@@ -688,7 +695,6 @@ def _finalize_due_candles_locked():
     # The worker wakes on its short timer. Close elapsed 1m source bars here,
     # even when no later FYERS tick arrives for that symbol/minute.
     _finalize_completed_one_minute_bars(now_epoch)
-    retry_candidates = []
     with _LOCK:
         initial_pass = not bool(_CANDLE_BUILD_STATE.get("initial_pass_complete"))
         due_by_symbol = {}
@@ -714,20 +720,18 @@ def _finalize_due_candles_locked():
                     or latest_completed > _last_finalized_minute_boundary.get(symbol, 0)
                 )
             )
-            if new_minute_boundary:
-                due_by_symbol[symbol] = latest_completed
-            elif retry_scan_due:
-                retry_candidates.append(
-                    (symbol, _last_finalized_minute_boundary.get(symbol, 0))
+            derived_work_ready = bool(
+                retry_scan_due
+                and not new_minute_boundary
+                and _has_ready_derived_candle_work(symbol, now_epoch)
+            )
+            if new_minute_boundary or derived_work_ready:
+                due_by_symbol[symbol] = (
+                    latest_completed
+                    if latest_completed is not None
+                    else _last_finalized_minute_boundary.get(symbol, 0)
                 )
 
-    # Retry scans can group candle timestamps, but must never do so while
-    # holding _LOCK: live quote and 1m tick updates use that same lock.
-    for symbol, previous_boundary in retry_candidates:
-        if _has_ready_derived_candle_work(symbol, now_epoch):
-            due_by_symbol[symbol] = previous_boundary
-
-    with _LOCK:
         # Do not mark empty passes complete before the socket has produced
         # any completed 1m source data. The scanner remains independent.
         if not due_by_symbol:
@@ -990,18 +994,12 @@ def _validate_completed_candles(symbols, *, now_epoch):
         )
         with _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK:
             _CANDLE_CONSTRUCTION_DIAGNOSTICS.clear()
-        # Capture only stable row references under the live-ingestion lock.
-        # The expensive per-row dictionary copies happen after releasing it.
-        candle_refs = {
-            (symbol, minutes): tuple(
-                _candles.get((symbol, minutes), {}).values()
-            )
+        candle_copy = {
+            (symbol, minutes): [
+                dict(row) for row in _candles.get((symbol, minutes), {}).values()
+            ]
             for symbol in symbols for minutes in (1, 5, 15)
         }
-    candle_copy = {
-        key: [dict(row) for row in rows]
-        for key, rows in candle_refs.items()
-    }
 
     results = {}
     checked = {"1m": 0, "5m": 0, "15m": 0}
