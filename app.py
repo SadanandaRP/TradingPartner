@@ -114,7 +114,13 @@ async def _stop_background_services():
         threads.append(thread)
         thread.start()
 
-    deadline = time.monotonic() + 6.0
+    # The longest owned stop callback (scheduler + its two research workers)
+    # can legitimately take up to eight seconds. The previous six-second
+    # coordinator deadline abandoned that callback while it was still joining,
+    # producing a false "shutdown left active workers" report and racing process
+    # teardown. Keep the coordinator bounded, but allow every stop callback to
+    # finish within the Uvicorn graceful-shutdown window.
+    deadline = time.monotonic() + 12.0
     for thread in threads:
         thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
