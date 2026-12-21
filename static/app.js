@@ -1481,6 +1481,9 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const cycleDuration=cycle.duration_ms===null||cycle.duration_ms===undefined?'—':Number(cycle.duration_ms).toFixed(1)+'ms';
   workerSummary.textContent='BUILDER '+String(build.stage||'UNKNOWN')+
    (build.active_symbol?' · ACTIVE '+build.active_symbol:'')+
+   ' · WAKEUPS '+Number(build.builder_wakeups||0)+
+   ' · CYCLES '+Number(build.cycles_completed||0)+' / '+Number(build.cycles_started||0)+
+   ' · LAST WAKE '+(build.last_builder_wakeup_at?snapshotClock(build.last_builder_wakeup_at*1000):'—')+
    ' · CYCLE '+(cycle.started_at?snapshotClock(cycle.started_at*1000):'—')+
    ' → '+(cycle.completed_at?snapshotClock(cycle.completed_at*1000):'RUNNING / NOT RECORDED')+
    ' · DURATION '+cycleDuration+' · PHASES '+phaseText+
