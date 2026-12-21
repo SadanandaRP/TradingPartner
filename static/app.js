@@ -1355,70 +1355,35 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.recent+' / '+(expected||'—')+'</td><td>'+row.continuous+' / '+(expected||'—')+'</td><td>'+row.feedValid+' / '+(row.feedRequired||'—')+'</td><td>'+gapCell+'</td></tr>';
  }).join('')||'<tr><td colspan="6">No candle quality snapshot has been published yet. Waiting for the next completed build and validation cycle.</td></tr>';
 
- const chainTimeList=values=>Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—';
  const chainRows=Array.isArray(p.feed_diagnostics?.candles?.per_symbol_candle_diagnostics)?p.feed_diagnostics.candles.per_symbol_candle_diagnostics:[];
  const progressBody=$('candle-source-chain-progress');
  if(progressBody){
   const rows=[];
-  const formatList=values=>Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—';
+  const statusOf=diag=>String(diag?.status||'WAITING').toUpperCase();
   symbols.forEach(item=>{
    const symbol=String(item.symbol||'—');
    const socketRow=socketRows.find(entry=>entry.symbol===symbol)||{};
    const continuity=socketRow.local_1m_session_continuity||{};
-   const pipe=socketRow.candle_pipeline||{};
-   const expected1m=Number(continuity.recent_expected_minutes||0);
-   const completed1m=Number(continuity.recent_completed_minutes||0);
-   const unconfirmed1m=Array.isArray(continuity.recent_unconfirmed_timestamps)?continuity.recent_unconfirmed_timestamps:[];
-   const noTrade1m=Array.isArray(continuity.recent_no_trade_timestamps)?continuity.recent_no_trade_timestamps:[];
-   const feedGap1m=Array.isArray(continuity.recent_feed_gap_timestamps)?continuity.recent_feed_gap_timestamps:[];
-   const missing1m=[...new Set([...unconfirmed1m,...noTrade1m,...feedGap1m])].sort((a,b)=>Number(a)-Number(b));
-   const unconfirmedDetails=Array.isArray(continuity.recent_unconfirmed_details)?continuity.recent_unconfirmed_details:[];
-   const detailByStamp=Object.fromEntries(unconfirmedDetails.map(detail=>[String(detail.timestamp),detail.reason||'UNCONFIRMED']));
-   const missing1mText=[
-    unconfirmed1m.length?'Unconfirmed: '+formatList(unconfirmed1m):'',
-    noTrade1m.length?'No trade: '+formatList(noTrade1m):'',
-    feedGap1m.length?'Feed gap: '+formatList(feedGap1m):''
-   ].filter(Boolean).join(' · ')||'—';
-   const forming1m=formatList(continuity.recent_forming_timestamps);
-   let reason1m=continuity.status==='VALID'
-    ?'All elapsed minutes in the displayed window are completed.'
-    :continuity.status==='DEGRADED'
-     ?'Unconfirmed '+unconfirmed1m.length+' · no-trade '+noTrade1m.length+' · feed gaps '+feedGap1m.length
-     :continuity.session_reason||continuity.status||'Waiting for FYERS tick evidence';
-   if(forming1m!=='—')reason1m+=' · Forming: '+forming1m;
-   const unconfirmedTooltip=unconfirmed1m.map(stamp=>fmtTime(stamp)+' '+(detailByStamp[String(stamp)]||'UNCONFIRMED')).join('\n');
-   rows.push('<tr><td><b>1m</b></td><td><b>'+escHtml(symbol)+'</b></td><td>'+completed1m+'/'+expected1m+' completed</td><td>FYERS ticks · '+expected1m+' elapsed minutes</td><td title="'+escHtml(unconfirmedTooltip)+'">'+escHtml(missing1mText)+'</td><td><span class="candles-chain-status">'+escHtml(continuity.status||'WAITING')+'</span></td><td>'+escHtml(reason1m)+'</td></tr>');
-
-   ['5m','15m'].forEach(tf=>{
-    const candle=item.candles?.[tf]||{};
-    const diag=candle.construction_diagnostic||{};
-    const audit=chainRows.find(entry=>entry.symbol===symbol)?.[tf]||{};
-    if(tf==='15m'&&diag.required_for_scanner===false){
-     rows.push('<tr><td><b>15m</b></td><td><b>'+escHtml(symbol)+'</b></td><td>—</td><td>3 completed 5m candles</td><td>—</td><td><span class="candles-chain-status">NOT REQUIRED</span></td><td>Index is 5m-only.</td></tr>');
-     return;
-    }
+   const oneMinute=Number(continuity.recent_completed_minutes||0);
+   const oneMinuteExpected=Number(continuity.recent_expected_minutes||0);
+   const stages=[];
+   const stageValue=tf=>{
+    const diag=item.candles?.[tf]?.construction_diagnostic||{};
+    if(tf==='15m'&&diag.required_for_scanner===false)return '—';
     const expected=Number(diag.expected_source_count)||(tf==='5m'?5:3);
     const observed=Number.isFinite(Number(diag.observed_source_count))?Number(diag.observed_source_count):0;
-    const missing=Array.isArray(diag.missing_source_timestamps)?diag.missing_source_timestamps:[];
-    const unconfirmed=Array.isArray(diag.unconfirmed_source_timestamps)?diag.unconfirmed_source_timestamps:[];
-    const forming=Array.isArray(diag.forming_source_timestamps)?diag.forming_source_timestamps:[];
-    const pending=Array.isArray(diag.pending_source_timestamps)?diag.pending_source_timestamps:[];
-    const missingParts=[
-     missing.length?'Missing: '+formatList(missing):'',
-     unconfirmed.length?'Unconfirmed: '+formatList(unconfirmed):'',
-     pending.length?'Pending close: '+formatList(pending):'',
-     forming.length?'Forming: '+formatList(forming):''
-    ].filter(Boolean);
-    const missingText=diag.diagnostic_available===false?'Awaiting source-chain diagnostic':missingParts.join(' · ')||'—';
-    const status=String(diag.status||'WAITING');
-    const reason=String(diag.reason||((audit.reasons||[]).join(', '))||'No build reason reported');
-    const sourceTimes=formatList(diag.observed_source_timestamps||diag.source_timestamps);
-    const expectedText=tf==='5m'?'5 completed 1m candles':'3 completed 5m candles';
-    const detailTitle='Observed source times: '+sourceTimes;
-    rows.push('<tr><td><b>'+escHtml(tf)+'</b></td><td><b>'+escHtml(symbol)+'</b></td><td>'+observed+'/'+expected+' completed</td><td>'+expectedText+'</td><td title="'+escHtml(detailTitle)+'">'+escHtml(missingText)+'</td><td><span class="candles-chain-status">'+escHtml(status)+'</span></td><td>'+escHtml(reason)+'</td></tr>');
-   });
+    stages.push({status:statusOf(diag),complete:observed>=expected});
+    return observed+'/'+expected;
+   };
+   const fiveMinute=stageValue('5m');
+   const fifteenMinute=stageValue('15m');
+   const continuityStatus=String(continuity.status||'WAITING').toUpperCase();
+   const degraded=continuityStatus==='DEGRADED'||stages.some(stage=>['DEGRADED','BLOCKED','ERROR','FAILED'].includes(stage.status));
+   const ready=!degraded&&oneMinuteExpected>0&&oneMinute>=oneMinuteExpected&&stages.every(stage=>stage.complete&&['READY','VALID','COMPLETED','COMPLETE'].includes(stage.status));
+   const overall=degraded?'DEGRADED':ready?'READY':'BUILDING';
+   rows.push('<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+oneMinute+'/'+oneMinuteExpected+'</td><td>'+fiveMinute+'</td><td>'+fifteenMinute+'</td><td><span class="candles-chain-status '+overall.toLowerCase()+'">'+overall+'</span></td></tr>');
   });
-  progressBody.innerHTML=rows.join('')||'<tr><td colspan="7" class="empty-cell">No source-chain diagnostics returned.</td></tr>';
+  progressBody.innerHTML=rows.join('')||'<tr><td colspan="5" class="empty-cell">No source-chain diagnostics returned.</td></tr>';
  }
 
  const transportGrid=$('datafeed-transport-health');
