@@ -57,11 +57,29 @@ async def lifespan(app: FastAPI):
         start_scheduler()
         yield
     finally:
+        # Close the REST admission gate before stopping service workers. This
+        # prevents shutdown callbacks or late worker iterations from submitting
+        # fresh FYERS HTTP requests while the process is winding down.
+        try:
+            from services.fyers_connection import begin_fyers_rest_shutdown
+            rest_shutdown = begin_fyers_rest_shutdown()
+            if rest_shutdown.get("active_workers"):
+                import logging
+                logging.getLogger("tradingpartner.shutdown").warning(
+                    "FYERS REST calls still active at shutdown start: %s",
+                    ", ".join(rest_shutdown["active_workers"]),
+                )
+        except Exception:
+            import logging
+            logging.getLogger("tradingpartner.shutdown").exception(
+                "Could not close FYERS REST admission gate."
+            )
         still_running = []
         if workers_may_have_started:
             still_running = await _stop_background_services()
-        # If a worker did not stop, retain the OS lock until this process exits.
-        # A second process must never reset the DB while an old daemon worker writes.
+        # An active daemon REST SDK call cannot write application state and
+        # cannot hold the interpreter open. Non-daemon service workers must
+        # stop before releasing the database/process lock.
         if not still_running:
             process_lock.release()
             _RUNTIME_PROCESS_LOCK = None
@@ -120,9 +138,26 @@ async def _stop_background_services():
 
     active_fyers = [
         thread.name for thread in threading.enumerate()
-        if thread.is_alive() and thread.name.startswith("TradingPartnerFyers")
+        if thread.is_alive()
+        and thread.name.startswith("TradingPartnerFyers")
+        and not thread.daemon
     ]
-    still_running.extend(name for name in active_fyers if name not in still_running)
+    # Daemon REST SDK calls may be uninterruptible inside third-party network
+    # code. They are deliberately excluded from the process-lock gate: they
+    # cannot hold process exit open and cannot mutate local application state.
+    if active_fyers:
+        still_running.extend(name for name in active_fyers if name not in still_running)
+    abandoned_rest = [
+        thread.name for thread in threading.enumerate()
+        if thread.is_alive()
+        and thread.name.startswith("TradingPartnerFyersRESTDaemon_")
+        and thread.daemon
+    ]
+    if abandoned_rest:
+        logger.warning(
+            "FYERS REST SDK calls abandoned at process shutdown (daemon workers): %s",
+            ", ".join(abandoned_rest),
+        )
     if still_running:
         logger.error(
             "Shutdown left active workers; process lock remains held until process exit: %s",
