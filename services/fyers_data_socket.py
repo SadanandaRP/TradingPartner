@@ -5,7 +5,6 @@ require the existing REST depth, risk, session, instrument and release gates.
 """
 from __future__ import annotations
 
-import hashlib
 import logging
 import math
 import os
@@ -3944,9 +3943,8 @@ def _acquire_socket_process_lock() -> bool:
     global _SOCKET_PROCESS_LOCK_HANDLE
     if _SOCKET_PROCESS_LOCK_HANDLE is not None:
         return True
-    checkout = os.path.realpath(os.path.join(os.path.dirname(__file__), os.pardir))
-    lock_key = hashlib.sha256(checkout.lower().encode("utf-8")).hexdigest()[:16]
-    lock_path = os.path.join(tempfile.gettempdir(), f"tradingpartner_fyers_{lock_key}.lock")
+    # One machine/user-wide lock: a second checkout or app process is also refused.
+    lock_path = os.path.join(tempfile.gettempdir(), "tradingpartner_fyers_socket.lock")
     handle = open(lock_path, "a+b")
     try:
         if os.name == "nt":
