@@ -1131,21 +1131,7 @@ td{color:#b8c4ce}
 .institution-candles .candles-title-block p,.institution-candles .candles-section-heading p{color:#9aaabd;font-size:11px;line-height:1.65}
 .institution-candles .candles-section-heading h3{color:#d9e3ed;font-size:16px}
 .institution-candles .candles-kpi-card small,.institution-candles .candles-stage-foot,.institution-candles .candles-execution-cell small{color:#9aaabd}
-.candles-source-chain-panel{padding:19px 20px}
-.candles-chain-stack{display:grid;gap:9px}
-.candles-chain-details{border:1px solid var(--candle-line);border-radius:8px;background:rgba(255,255,255,.012);overflow:hidden}
-.candles-chain-details>summary{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 15px;cursor:pointer;list-style:none}
-.candles-chain-details>summary::-webkit-details-marker{display:none}
-.candles-chain-details>summary b{font-size:12px;font-weight:600;color:#d4dfeb}
-.candles-chain-details>summary span{font-size:10px;color:#9aaabd;text-align:right}
-.candles-chain-details[open]>summary{border-bottom:1px solid var(--candle-line)}
-.candles-chain-table{min-width:850px}
-.candles-chain-table th{color:#9aaabd;font-size:9px;letter-spacing:.06em}
-.candles-chain-table td{color:#c0ccda;font-size:10px;line-height:1.6;vertical-align:top}
-.candles-chain-table td b{color:#d7e1eb;font-weight:600}
-.candles-chain-value{display:inline-block;max-width:380px;white-space:normal;overflow-wrap:anywhere;color:#aebdcd}
 .institution-candles .candles-readonly-tag{color:#a8b7c7}
-@media(max-width:700px){.candles-chain-details>summary{align-items:flex-start;flex-direction:column;gap:4px}.candles-chain-details>summary span{text-align:left}.candles-source-chain-panel{padding:14px}}
 
 
 /* Strategy master diagnostic ledger */
@@ -1260,3 +1246,17 @@ td{color:#b8c4ce}
 .institution-candles .prep-stage.pass{border-color:rgba(80,190,140,.2);background:rgba(80,190,140,.08);color:#80d5b1}
 .institution-candles .prep-stage.fail{border-color:rgba(220,100,100,.2);background:rgba(220,100,100,.08);color:#e4a0a0}
 .institution-candles .prep-stage.neutral{color:#d8b979}
+
+
+/* Read-only scanner stage progression matrix */
+.scanner-stage-matrix-scroll{max-height:520px;overflow:auto}
+.scanner-stage-matrix-table{min-width:1320px;font-size:10px}
+.scanner-stage-matrix-table th{position:sticky;top:0;z-index:2;white-space:nowrap;background:var(--panel,#111820);font:9px 'DM Mono',monospace;letter-spacing:.035em}
+.scanner-stage-matrix-table td{white-space:nowrap;padding:8px 9px}
+.scanner-stage-matrix-table .scanner-stage-symbol{position:sticky;left:0;z-index:1;background:var(--panel,#111820);font-weight:700}
+.scanner-stage-matrix-table .scanner-stage-count{font:10px 'DM Mono',monospace;color:#c5d5e4}
+.scanner-stage-pill{display:inline-flex;align-items:center;justify-content:center;min-width:54px;padding:3px 6px;border:1px solid;border-radius:4px;font:8px 'DM Mono',monospace;letter-spacing:.04em}
+.scanner-stage-pill.pass{color:#8ed8b2;border-color:rgba(80,190,135,.28);background:rgba(50,150,100,.09)}
+.scanner-stage-pill.fail{color:#f0a0a0;border-color:rgba(220,100,100,.3);background:rgba(180,65,65,.09)}
+.scanner-stage-pill.pending{color:#d8b979;border-color:rgba(200,170,100,.2);background:rgba(180,145,70,.06)}
+.scanner-stage-reason{display:block;max-width:190px;margin-top:5px;color:#d99b9b;font:8px/1.4 'DM Mono',monospace;white-space:normal;overflow-wrap:anywhere}

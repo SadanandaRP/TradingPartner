@@ -126,6 +126,10 @@
     <div class="scanner-error-fact"><span>ERROR MESSAGE</span><b id="scanner-error-message">—</b></div>
     <details class="scanner-error-trace"><summary>Full traceback</summary><pre id="scanner-error-traceback">No traceback captured.</pre></details>
    </article>
+  <article class="panel scanner-stage-matrix-panel">
+   <div class="panel-header"><div><div class="section-kicker">STAGE-BY-STAGE PROGRESSION</div><h3>Per-stock scanner results</h3><p class="scanner-panel-copy">Recorded results for each evaluated stage. Stages not reached remain blank; this table is diagnostic only and does not change scanner or entry decisions.</p></div><span class="mini-badge" id="scanner-stage-matrix-count">WAITING</span></div>
+   <div class="table-scroll scanner-stage-matrix-scroll"><table class="wide-table scanner-stage-matrix-table"><thead><tr><th>SYMBOL</th><th>STAGES PASSED</th><th>DAILY HISTORY</th><th>DAILY CONTEXT</th><th>INTRADAY DATA</th><th>PRELIMINARY SELECTION</th><th>VOLUME</th><th>RVOL</th><th>FINAL RANKING</th><th>FINAL OUTCOME</th></tr></thead><tbody id="scanner-stage-matrix"><tr><td colspan="10" class="empty-cell">Waiting for the first completed scan.</td></tr></tbody></table></div>
+  </article>
   <article class="panel scanner-master-diagnostics">
    <div class="panel-header"><div><div class="section-kicker">COMPLETE SCAN TRACE</div><h3>All-symbol decision ledger</h3><p class="scanner-panel-copy">One row per symbol. Follow the numbered flow from history and candle checks through setup, risk and paper execution. Open evidence only when you need the full audit detail.</p></div><span class="mini-badge" id="scanner-master-count">WAITING</span></div>
    <div class="table-scroll scanner-master-scroll"><table class="wide-table scanner-master-table"><thead><tr>
@@ -221,17 +225,7 @@
   <div class="candles-coverage-foot"><b>COMPLETED CANDLES ONLY</b><span>Values update when the rolling worker processes new completed candles. The page refreshes the displayed snapshot every 5 seconds; it does not trigger calculations or REST requests.</span></div>
  </article>
 
- <article class="candles-coverage-panel candles-source-chain-panel">
-  <div class="candles-section-heading">
-   <div><div class="candles-section-index">03 / SOURCE-CHAIN DIAGNOSTICS</div><h3>Why each candle did or did not build</h3><p>Inspect the exact source timestamps, source counts, completion state and reported blocker for each symbol.</p></div>
-   <span class="candles-readonly-tag">PER SYMBOL · LIVE</span>
-  </div>
-  <div class="candles-chain-stack">
-   <details class="candles-chain-details"><summary><b>1-minute · FYERS tick source</b><span>Exchange time · accepted/rejected socket updates · completed, unconfirmed, no-trade and feed-gap counts across the last 30 elapsed session minutes; current forming minute shown separately; hover the status for exact minute timestamps and unconfirmed-source reasons</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>1M BARS CREATED</th><th>LAST EXCHANGE TIME</th><th>ACCEPTED / REJECTED</th><th>STATUS / REASON</th></tr></thead><tbody id="candle-chain-1m"><tr><td colspan="5" class="empty-cell">Waiting for 1m source diagnostics.</td></tr></tbody></table></div></details>
-   <details class="candles-chain-details" open><summary><b>5-minute · 5 × completed 1m</b><span>Expected timestamps · observed sources · missing / pending sources</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>SOURCES</th><th>CONSECUTIVE</th><th>OBSERVED SOURCE TIMES</th><th>MISSING / PENDING</th><th>BUILD RESULT</th></tr></thead><tbody id="candle-chain-5m"><tr><td colspan="6" class="empty-cell">Waiting for 5m source-chain diagnostics.</td></tr></tbody></table></div></details>
-   <details class="candles-chain-details"><summary><b>15-minute · 3 × completed 5m</b><span>Expected timestamps · observed sources · missing / pending sources</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>SOURCES</th><th>CONSECUTIVE</th><th>OBSERVED SOURCE TIMES</th><th>MISSING / PENDING</th><th>BUILD RESULT</th></tr></thead><tbody id="candle-chain-15m"><tr><td colspan="6" class="empty-cell">Waiting for 15m source-chain diagnostics.</td></tr></tbody></table></div></details>
-  </div>
- </article>
+ 
 
  <div class="candles-secondary-grid">
   <details class="candles-disclosure candles-timing-details">
@@ -306,6 +300,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=dashboard-index-snapshot-20261221-r1" defer></script>
+<script src="/static/app.js?v=scanner-stage-matrix-readonly-20261221" defer></script>
 </body>
 </html>

@@ -655,6 +655,39 @@ function renderScannerDeepDiagnostics(s){
   Number(outcome(b).score||0)-Number(outcome(a).score||0)||
   Number(outcome(b).setup_diagnostics?.valid_triggers||0)-Number(outcome(a).setup_diagnostics?.valid_triggers||0)||
   String(a.symbol||"").localeCompare(String(b.symbol||"")));
+ const matrixStages=[
+  ["daily_history","Daily history"],["daily_prefilter","Daily context"],
+  ["intraday_history","Intraday data"],["preliminary_watchlist","Preliminary selection"],
+  ["volume_verification","Volume"],["rvol","RVOL"],["final_ranking","Final ranking"]
+ ];
+ const matrixRows=rows.map(d=>{
+  const stages=d.stages||{},outcome=d.outcome||{};
+  let stopped=false,passed=0;
+  const cells=matrixStages.map(([key])=>{
+   if(stopped)return "<td></td>";
+   const record=stages[key]||{},raw=String(record.status||"").toUpperCase();
+   if(!raw||["NOT_REACHED","NOT CHECKED","NOT_RECORDED"].includes(raw)){stopped=true;return "<td></td>";}
+   const ok=["PASSED","PASS","SELECTED","VERIFIED","RANKED","READY","VALID","COMPLETE"].includes(raw);
+   const failed=["FAILED","FAIL","REJECTED","BLOCKED","NOT_SELECTED","NOT_RANKED","ERROR","UNAVAILABLE"].includes(raw);
+   if(!ok&&!failed){stopped=true;return "<td></td>";}
+   if(ok)passed++;else stopped=true;
+   const reason=record.reason||record.failure_reason||"";
+   return '<td><span class="scanner-stage-pill '+(ok?"pass":"fail")+'"'+(reason?' title="'+esc(reason)+'"':"")+'>'+(ok?"PASSED":"FAILED")+'</span>'+
+    (!ok&&reason?'<small class="scanner-stage-reason">'+esc(reason)+'</small>':"")+'</td>';
+  });
+  const outcomeStatus=String(outcome.status||"DIAGNOSTIC_ONLY").toUpperCase();
+  const outcomeClass=["SIGNAL","WATCHLIST_ONLY","PAPER_ENTRY_OPENED"].includes(outcomeStatus)?"pass":
+   ["REJECTED","SKIPPED","DATA_REJECTED","BLOCKED"].includes(outcomeStatus)?"fail":"pending";
+  return {d,passed,cells,outcomeStatus,outcomeClass};
+ }).sort((a,b)=>b.passed-a.passed||String(a.d.symbol||"").localeCompare(String(b.d.symbol||"")));
+ const matrixBody=$("scanner-stage-matrix");
+ if(matrixBody)matrixBody.innerHTML=matrixRows.map(({d,passed,cells,outcomeStatus,outcomeClass})=>
+  '<tr><td class="scanner-stage-symbol"><b>'+esc(d.symbol||"—")+'</b></td><td class="scanner-stage-count">'+passed+' / '+matrixStages.length+'</td>'+
+  cells.join("")+'<td><span class="scanner-stage-pill '+outcomeClass+'">'+esc(outcomeStatus.replaceAll("_"," "))+'</span></td></tr>'
+ ).join("")||'<tr><td colspan="10" class="empty-cell">No per-symbol stage diagnostics returned for this scan.</td></tr>';
+ const matrixCount=$("scanner-stage-matrix-count");
+ if(matrixCount)matrixCount.textContent=matrixRows.length+" SYMBOLS · SORTED BY STAGES PASSED";
+
  const table=rows.map(d=>{
   const stages=d.stages||{},o=outcome(d),setup=o.setup_diagnostics||{};
   const daily=stages.daily_history||{},prefilter=stages.daily_prefilter||{};
