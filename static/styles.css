@@ -1131,6 +1131,22 @@ td{color:#b8c4ce}
 .institution-candles .candles-title-block p,.institution-candles .candles-section-heading p{color:#9aaabd;font-size:11px;line-height:1.65}
 .institution-candles .candles-section-heading h3{color:#d9e3ed;font-size:16px}
 .institution-candles .candles-kpi-card small,.institution-candles .candles-stage-foot,.institution-candles .candles-execution-cell small{color:#9aaabd}
+.candles-source-chain-panel{padding:19px 20px}
+.candles-chain-stack{display:grid;gap:9px}
+.candles-chain-details{border:1px solid var(--candle-line);border-radius:8px;background:rgba(255,255,255,.012);overflow:hidden}
+.candles-chain-details>summary{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 15px;cursor:pointer;list-style:none}
+.candles-chain-details>summary::-webkit-details-marker{display:none}
+.candles-chain-details>summary b{font-size:12px;font-weight:600;color:#d4dfeb}
+.candles-chain-details>summary span{font-size:10px;color:#9aaabd;text-align:right}
+.candles-chain-details[open]>summary{border-bottom:1px solid var(--candle-line)}
+.candles-chain-table{min-width:850px}
+.candles-chain-table th{color:#9aaabd;font-size:9px;letter-spacing:.06em}
+.candles-chain-table td{color:#c0ccda;font-size:10px;line-height:1.6;vertical-align:top}
+.candles-chain-table td b{color:#d7e1eb;font-weight:600}
+.candles-chain-value{display:inline-block;max-width:380px;white-space:normal;overflow-wrap:anywhere;color:#aebdcd}
+.institution-candles .candles-readonly-tag{color:#a8b7c7}
+@media(max-width:700px){.candles-chain-details>summary{align-items:flex-start;flex-direction:column;gap:4px}.candles-chain-details>summary span{text-align:left}.candles-source-chain-panel{padding:14px}}
+
 .institution-candles .candles-readonly-tag{color:#a8b7c7}
 
 
