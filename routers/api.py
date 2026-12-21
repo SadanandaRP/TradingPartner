@@ -512,7 +512,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   })
  candle_quality_coverage = _candle_quality_coverage(symbols, scanner_symbols, scanner_audit)
  return {
-  "observed_at": datetime.fromtimestamp(now, timezone.utc).isoformat(),
+  "observed_at": socket_state.get("snapshot_at") or datetime.fromtimestamp(now, timezone.utc).isoformat(),
   "status": status,
   "reason": reason,
   "transport_status": socket_state.get("status") or "UNKNOWN",
