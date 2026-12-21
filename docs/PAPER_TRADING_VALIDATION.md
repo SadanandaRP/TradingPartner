@@ -29,7 +29,7 @@ This plan validates the local paper workflow. It does not enable broker orders, 
 | Startup and restart | Confirm the process lock is acquired; previous ephemeral history cache is cleared; positions, journal, risk state and operator settings remain; fresh preload status/errors are recorded per symbol. |
 | FYERS and candle pipeline | Confirm read-only socket connection, fresh quote/depth, completed-candle timestamps and strict 1m -> 5m -> 15m ordering. Verify no synthetic candles and no scanner history REST dispatch. |
 | Rolling indicators | Compare rolling outputs with batch calculations over the same completed candle set; verify EMA20, ATR14, VWAP, RVOL20 and Wilder ADX14; check warmup, correction rebuild, feed-generation changes and ERROR value clearing. |
-| Scanner | Verify 300-second cadence, single-flight ownership, per-symbol diagnostics and complete all-symbol decision ledger. Missing one symbol must not silently drop other symbols or the missing symbol's ledger row. |
+| Scanner | Verify 300-second cadence, single-flight ownership, per-symbol diagnostics and complete all-symbol decision ledger. Confirm scanner consumes Data Feed's candle/session-volume/RVOL preparation without repeating those calculations, performs one final ranking pass and evaluates each ranked candidate once. Missing one symbol must not silently drop other symbols or the missing symbol's ledger row. |
 | Paper-entry authority | Trace signal -> final quote/depth -> session/clock/instrument -> kill switch/journal -> daily/consecutive/weekly risk, slots and duplicate checks -> persisted paper position. Confirm rejected candidates record explicit reasons. |
 | Weekly risk circuit breaker | Verify the ISO-week baseline is persisted, 5% warning is journaled without reducing sizing, 8% loss latches the entry halt, open-position marks include costs, restart preserves the halt, new ISO week resets it, and guardian exits remain active. |
 | Guardian and exits | Verify initial stop and target are persisted; exercise long/short executable-side stop triggers, each profit-lock threshold, hard-stop behavior, tick rounding, cooldown, EOD/prior-session exits, stale/missing quote and depth, SQLite contention and one-position failure while other positions remain managed. Explicitly verify that TP is not represented as an automatic exit until its trigger exists. |
@@ -55,10 +55,79 @@ The previous review missed weekly loss protection because it focused on per-trad
 
 ## Automatic paper-entry policy
 
-Automatic paper mode is an unattended local research experiment, not a calibrated production release. The scanner may create a local simulated position only after all final operational, data-quality, session, journal, kill-switch and risk gates pass. It does not require per-trade owner confirmation, but it must not bypass objective gates. It does not authorize broker orders.
+Automatic paper mode is an unattended local research experiment, not a calibrated production release. Its final authorization requires a fresh, valid two-sided L1 quote plus operational, data-quality, candle, session/clock, journal, kill-switch and risk gates. It does not require L2 depth or per-trade owner confirmation, and it does not authorize broker orders. The separate non-automatic authorization path retains its L2 depth requirement.
 
 ## Evidence requirements
 
 For each candidate/trade, preserve the session date, symbol, side, strategy/config identity, signal candle timestamp, quote/depth timestamps, decision and rejection reasons, quantity, stops/targets, simulated fill assumptions, itemized costs, gross/net P&L, R, MAE/MFE, exit reason and journal identity. Never record tokens or secrets.
 
 A complete automated test suite is useful software evidence but cannot prove live-session continuity, provider permissions, realistic fills, profitability or release approval. No CI result is claimed by this document update.
+
+## Historical +2R-before-stop measurement
+
+The point-in-time historical replay now measures each generated signal against
+subsequent completed 5-minute candles. The simulated entry is the next bar open
+with adverse entry slippage, and that execution bar is included in the outcome
+path. The study classifies +2R first, initial stop first, same-bar ambiguous,
+and no-touch outcomes, with symbol, 30-minute entry-time and daily-regime
+breakdowns plus MFE/MAE and bars/time to event.
+
+This is a price-path probability study only: brokerage, taxes, exit slippage,
+portfolio slot/risk rejections and the guardian's trailing-stop exits are not
+included in this +2R outcome rate. Same-bar target/stop touches remain
+ambiguous and are excluded from the resolved win-rate denominator. A signal
+that has insufficient future candles is reported as no-touch; a signal without
+a next execution bar is counted as skipped. Do not interpret this metric as
+net win rate, a guaranteed 2R target, or a take-profit instruction.
+
+## 2R runway model validation
+
+The runway gate uses the 14 completed-session ADR baseline and subtracts the
+current session's full high-low range from 85% of ADR. It separately records
+directional movement from the session open for diagnostics. The nearest
+forward obstacle is buffered by the greater of one tick or the observed full
+spread in price terms. Forward levels include the previous session, confirmed
+recent daily swing pivots, the latest fully completed ISO week and current
+session high/low.
+
+An offline +2R-before-initial-stop evaluator reports target-first, stop-first,
+ambiguous same-candle and untouched outcomes separately, plus MFE/MAE and
+breakdowns by symbol, entry-time bucket and market regime. Same-candle touches
+are not counted as wins. Historical calibration is still required before
+changing the 85% ADR allowance or adding a larger volatility-based obstacle
+buffer. The spread/tick buffer is an execution-aware minimum, not a claim of
+statistically optimal calibration. Use completed future candles, executable
+prices and transaction costs; do not infer profitability from runway pass rate.
+
+
+## Layer ownership and unresolved contract checks
+
+Use `docs/LAYER_VALIDATION_2026-12-20.md` as the current source-review snapshot and `docs/ARCHITECTURE.md` as the enduring layer ownership map.
+
+Automatic paper mode is explicitly an uncalibrated research experiment. The automatic branch bypasses calibration evidence and release approval only; it still evaluates its other operational and risk gates. Source inspection confirms that this branch requires a fresh, valid two-sided L1 quote and does not require L2 depth. The L2 depth gate belongs to the separate non-automatic authorization path. Keep the branch distinction covered by regression tests.
+
+The source review also confirms that a stored strategy target is not an active automatic take-profit trigger. The guardian currently relies on protective-stop and time-based exit paths. Keep target-hit behavior marked NOT IMPLEMENTED until an explicit close path and long/short regression tests exist.
+
+A peak-equity/high-water-mark drawdown halt remains NOT IMPLEMENTED / NOT VERIFIED. Daily, consecutive-loss and weekly limits are separate controls and do not substitute for it.
+
+The latest reported CI run for commit `88b0e38e` failed. The source review is not a test pass. Record individual failure names and classify them as product defect, stale test contract, environment issue or protected socket/candle regression before changing code. Do not weaken assertions or alter socket/candle construction as a cleanup shortcut.
+
+
+## 2R runway and executable-price contract
+
+A strategy signal carries the raw structural-stop and runway inputs: pullback
+extremes, ATR(14), the 14-session average daily high-low range, regular-session
+open, and forward obstacle levels. The independent decision validator rebuilds
+the structural stop and available runway from those inputs; it does not trust
+the reported `runway_r` value alone. A candidate must have at least 2.0R of
+available space after the structural stop is established.
+
+The executable order contract repeats the 2R and target-boundary checks using
+the actual quote-side entry (ask for LONG, bid for SHORT). If the quote-side
+entry consumes the minimum runway or moves the target beyond the nearest
+forward obstacle / remaining ADR budget, paper entry is rejected. It does not
+widen the initial stop or silently relax the target boundary.
+
+The 2R value is a minimum entry-space requirement, not a fixed take-profit.
+The existing cost-adjusted protective-stop ladder and uncapped upside remain
+unchanged. The 10R value remains only the existing trailing-calculation cap.
