@@ -152,10 +152,12 @@ def _symbol_sync_diagnostics(symbol, processed):
             processing_lag = round(max(0.0, processed_at - float(published_at)), 3)
         except (TypeError, ValueError, OverflowError):
             processing_lag = None
-    with _symbol_lock(symbol):
-        state = _ROLLING_STATES.get(symbol)
-        five_rows = list(state.five_rows_by_timestamp.values()) if state else []
-        fifteen_rows = list(state.fifteen_rows_by_timestamp.values()) if state else []
+    five_gaps = processed.get("five_minute_gaps") or {
+        "missing_intervals": 0, "gap_samples": [], "observed_session_candles": 0,
+    }
+    fifteen_gaps = processed.get("fifteen_minute_gaps") or {
+        "missing_intervals": 0, "gap_samples": [], "observed_session_candles": 0,
+    }
     return {
         "rolling_sync_status": sync_status,
         "builder_latest_5m_timestamp": builder_five,
@@ -174,8 +176,8 @@ def _symbol_sync_diagnostics(symbol, processed):
         "processing_lag_seconds": processing_lag,
         "duplicate_update_count": int(published.get("duplicate_update_count") or 0),
         "corrected_update_count": int(published.get("corrected_update_count") or 0),
-        "five_minute_gaps": _session_gap_diagnostics(five_rows, 300),
-        "fifteen_minute_gaps": _session_gap_diagnostics(fifteen_rows, 900),
+        "five_minute_gaps": five_gaps,
+        "fifteen_minute_gaps": fifteen_gaps,
     }
 
 
@@ -205,37 +207,35 @@ def _set_symbol(symbol, **values):
 
 
 def _record_published_updates(payload):
-    """Track the builder's latest completed timestamps and repeated/corrected updates."""
+    """Record incremental publication diagnostics in O(number of incoming rows)."""
     symbol = payload["symbol"]
+    generation = int(payload.get("feed_generation") or 0)
     with _LOCK:
         previous = _PUBLISH_DIAGNOSTICS.get(symbol) or {}
-        generation = int(payload.get("feed_generation") or 0)
-        if previous and int(previous.get("feed_generation") or 0) != generation:
+        if int(previous.get("feed_generation") or 0) != generation:
             previous = {}
         latest_five = previous.get("builder_latest_5m_timestamp")
         latest_fifteen = previous.get("builder_latest_15m_timestamp")
         duplicates = int(previous.get("duplicate_update_count") or 0)
         corrected = int(previous.get("corrected_update_count") or 0)
-        known_payload = _LATEST_PAYLOADS.get(symbol) or {}
-        pending_payload = _PENDING_PAYLOADS.get(symbol) or {}
-        with _symbol_lock(symbol):
-            state = _ROLLING_STATES.get(symbol)
-            state_five = dict(state.five_rows_by_timestamp) if state else {}
-            state_fifteen = dict(state.fifteen_rows_by_timestamp) if state else {}
-        for frame, latest_key, known_rows in (
-            ("five", "builder_latest_5m_timestamp", state_five),
-            ("fifteen", "builder_latest_15m_timestamp", state_fifteen),
+        fingerprints = {
+            frame: dict((previous.get("row_fingerprints") or {}).get(frame) or {})
+            for frame in ("five", "fifteen")
+        }
+        for frame, latest_key in (
+            ("five", "builder_latest_5m_timestamp"),
+            ("fifteen", "builder_latest_15m_timestamp"),
         ):
-            known = dict(known_rows)
-            for source in (known_payload, pending_payload):
-                known.update({int(row["timestamp"]): row for row in source.get(frame, ())})
+            known = fingerprints[frame]
             for row in payload.get(frame, ()):
                 stamp = int(row["timestamp"])
+                current = dict(row)
                 old = known.get(stamp)
                 if old is not None:
                     duplicates += 1
-                    if dict(old) != dict(row):
+                    if old != current:
                         corrected += 1
+                known[stamp] = current
                 if latest_key == "builder_latest_5m_timestamp":
                     latest_five = max(int(latest_five or stamp), stamp)
                 else:
@@ -248,6 +248,7 @@ def _record_published_updates(payload):
             "last_published_at": payload.get("published_at") or time.time(),
             "duplicate_update_count": duplicates,
             "corrected_update_count": corrected,
+            "row_fingerprints": fingerprints,
         }
 
 
@@ -318,8 +319,6 @@ def _enqueue_payload(payload):
 
 def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, generation, feed_generation=0):
     """Queue detached, completed canonical candle rows without waiting for the worker."""
-    if _STOP.is_set():
-        return False
     payload = {
         "symbol": str(symbol),
         "five": tuple(dict(row) for row in five_minute_rows
@@ -345,8 +344,6 @@ def publish_completed_candle_updates(
     symbol, *, five_rows=(), fifteen_rows=(), generation=0, feed_generation=0,
 ):
     """Non-blocking incremental handoff of builder-produced completed candles."""
-    if _STOP.is_set():
-        return False
     payload = {
         "symbol": str(symbol),
         "five": tuple(dict(row) for row in five_rows if row.get("complete") is True),
@@ -705,6 +702,10 @@ def _calculate_unlocked(payload):
     # readiness thresholds remain unchanged.
     five_rows = [state.five_rows_by_timestamp[key]
                  for key in sorted(state.five_rows_by_timestamp)]
+    fifteen_rows = [state.fifteen_rows_by_timestamp[key]
+                    for key in sorted(state.fifteen_rows_by_timestamp)]
+    five_minute_gaps = _session_gap_diagnostics(five_rows, 300)
+    fifteen_minute_gaps = _session_gap_diagnostics(fifteen_rows, 900)
     latest_five = five_rows[-1] if five_rows else None
     previous_twenty = five_rows[-21:-1] if len(five_rows) >= 21 else []
     baseline_volume = (
@@ -761,6 +762,8 @@ def _calculate_unlocked(payload):
         "fifteen_minute_count": state.fifteen_count,
         "latest_5m_timestamp": latest_five_timestamp,
         "latest_15m_timestamp": latest_fifteen_timestamp,
+        "five_minute_gaps": five_minute_gaps,
+        "fifteen_minute_gaps": fifteen_minute_gaps,
         "ema20": _decimal_text(state.ema20),
         "atr14": _decimal_text(state.atr14),
         "vwap": _decimal_text(state.vwap),
