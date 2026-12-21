@@ -218,10 +218,12 @@ def _record_published_updates(payload):
         latest_fifteen = previous.get("builder_latest_15m_timestamp")
         duplicates = int(previous.get("duplicate_update_count") or 0)
         corrected = int(previous.get("corrected_update_count") or 0)
-        fingerprints = {
-            frame: dict((previous.get("row_fingerprints") or {}).get(frame) or {})
-            for frame in ("five", "fifteen")
-        }
+        fingerprints = previous.get("row_fingerprints")
+        if fingerprints is None:
+            fingerprints = {"five": {}, "fifteen": {}}
+        else:
+            fingerprints.setdefault("five", {})
+            fingerprints.setdefault("fifteen", {})
         for frame, latest_key in (
             ("five", "builder_latest_5m_timestamp"),
             ("fifteen", "builder_latest_15m_timestamp"),
