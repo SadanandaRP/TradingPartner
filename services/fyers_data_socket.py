@@ -56,6 +56,7 @@ _CANDLE_BUILD_STATE = {
     "last_builder_wakeup_at": None,
     "feed_generation_started_at": None,
     "last_cycle_timing": {"started_at": None, "completed_at": None, "duration_ms": None},
+    "last_phase_timings": {key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
 }
 # Validation is a distinct, universe-wide phase after all 15m construction.
 # Results are published atomically; snapshots only read this completed audit.
@@ -136,7 +137,7 @@ def _classify_missing_minute(minute_stamp, callback_evidence, disconnect_at=None
 
 def _one_minute_session_continuity_diagnostic(
     rows, callback_minute_observations, disconnect_at, now_epoch, *,
-    generation_started_at=None, receipt_minute_observations=None,
+    generation_started_at=None, source_minute_observations=None,
     calendar_available=True, holidays=None,
 ):
     """Build read-only 1m coverage diagnostics for elapsed NSE session minutes.
@@ -209,6 +210,7 @@ def _one_minute_session_continuity_diagnostic(
     )
     missing_stamps = expected_stamps - observed_stamps
     callback_evidence = callback_minute_observations if isinstance(callback_minute_observations, dict) else {}
+    source_evidence = source_minute_observations if isinstance(source_minute_observations, dict) else {}
 
     def classify_missing(stamps):
         result = {"NO_TRADE": [], "FEED_GAP": [], "UNCONFIRMED": []}
@@ -250,10 +252,6 @@ def _one_minute_session_continuity_diagnostic(
         if stamp >= first_generation_minute
     ][-30:]
     recent_expected_set = set(recent_expected)
-    receipt_evidence = (
-        receipt_minute_observations
-        if isinstance(receipt_minute_observations, dict) else {}
-    )
     recent_missing_set = recent_expected_set - observed_stamps
     recent_classifications = classify_missing(recent_missing_set)
     recent_unconfirmed = sorted(
@@ -337,8 +335,8 @@ def _one_minute_session_continuity_diagnostic(
     recent_minute_diagnostics = []
     for stamp in recent_expected:
         row = rows_by_stamp.get(stamp)
-        evidence = callback_evidence.get(stamp) or {}
-        receipt_evidence_for_minute = receipt_evidence.get(stamp) or {}
+        evidence = source_evidence.get(stamp) or {}
+        receipt_evidence_for_minute = callback_evidence.get(stamp) or {}
         recent_minute_diagnostics.append({
             "timestamp": stamp,
             "observed": row is not None,
@@ -895,6 +893,10 @@ def _finalize_due_candles_locked():
             _CANDLE_BUILD_STATE["last_cycle_timing"] = dict(
                 _CANDLE_BUILD_STATE["cycle_timing"]
             )
+            _CANDLE_BUILD_STATE["last_phase_timings"] = {
+                key: dict(value)
+                for key, value in _CANDLE_BUILD_STATE["phase_timings"].items()
+            }
 
     phase_started_perf = _start_timing_phase("1m")
     # PASS 1: audit every symbol's canonical completed 1m source.
@@ -1033,6 +1035,10 @@ def _finalize_due_candles_locked():
         _CANDLE_BUILD_STATE["last_cycle_timing"] = dict(
             _CANDLE_BUILD_STATE["cycle_timing"]
         )
+        _CANDLE_BUILD_STATE["last_phase_timings"] = {
+            key: dict(value)
+            for key, value in _CANDLE_BUILD_STATE["phase_timings"].items()
+        }
         _CANDLE_BUILD_STATE.update(
             active_symbol=None,
             stage=(
@@ -3429,7 +3435,7 @@ def snapshot():
             socket_diagnostics.get("last_disconnect_at"),
             now,
             generation_started_at=candle_build_state.get("feed_generation_started_at"),
-            receipt_minute_observations=callback_minute_observations.get(symbol, {}),
+            source_minute_observations=callback_source_minute_observations.get(symbol, {}),
             calendar_available=bool(nse_calendar.get("available")),
             holidays=nse_calendar.get("holidays") or set(),
         )
@@ -4053,6 +4059,7 @@ def _reset_active_candle_state_locked():
             last_builder_wakeup_at=None,
             cycle_timing={"started_at": None, "completed_at": None, "duration_ms": None},
             last_cycle_timing={"started_at": None, "completed_at": None, "duration_ms": None},
+            last_phase_timings={key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
         )
         # Only a fresh feed generation with a cleared candle cache may clear
         # a previous reconnect gap. SDK auto-reconnect never calls this path.
