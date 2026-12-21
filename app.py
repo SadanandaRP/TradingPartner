@@ -120,7 +120,7 @@ async def _stop_background_services():
     # producing a false "shutdown left active workers" report and racing process
     # teardown. Keep the coordinator bounded, but allow every stop callback to
     # finish within the Uvicorn graceful-shutdown window.
-    deadline = time.monotonic() + 12.0
+    deadline = time.monotonic() + 16.0
     for thread in threads:
         thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
