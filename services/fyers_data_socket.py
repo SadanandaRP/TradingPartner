@@ -3359,6 +3359,7 @@ def snapshot():
         }
     return {
         **state_snapshot,
+        "snapshot_at": now,
         "symbols_seen": len(quotes),
         "fresh_symbols": sum(1 for item in symbol_health.values() if item["quote_fresh"]),
         "symbol_health": symbol_health,
