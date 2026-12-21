@@ -52,6 +52,8 @@ _CANDLE_BUILD_STATE = {
     "phase_timings": {key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
     "between_passes_ms": {"1m_to_5m": None, "5m_to_15m": None, "15m_to_validation": None},
     "cycle_timing": {"started_at": None, "completed_at": None, "duration_ms": None},
+    "builder_wakeups": 0, "cycles_started": 0, "cycles_completed": 0,
+    "last_builder_wakeup_at": None,
 }
 # Validation is a distinct, universe-wide phase after all 15m construction.
 # Results are published atomically; snapshots only read this completed audit.
@@ -592,9 +594,16 @@ def _candle_builder_worker():
         _candle_builder_wakeup.clear()
         if _pipeline_stop.is_set():
             return
+        with _LOCK:
+            _CANDLE_BUILD_STATE["builder_wakeups"] = int(
+                _CANDLE_BUILD_STATE.get("builder_wakeups") or 0
+            ) + 1
+            _CANDLE_BUILD_STATE["last_builder_wakeup_at"] = time.time()
         try:
             _finalize_due_candles()
         except Exception:
+            with _LOCK:
+                _CANDLE_BUILD_STATE["last_error"] = "CANDLE_BUILDER_WORKER_EXCEPTION"
             _logger.exception("Sequential FYERS candle pass failed.")
 
 def _message_queue_for_symbol(symbol):
@@ -808,6 +817,9 @@ def _finalize_due_candles_locked():
     cycle_started_perf = time.perf_counter()
     cycle_started_at = time.time()
     with _LOCK:
+        _CANDLE_BUILD_STATE["cycles_started"] = int(
+            _CANDLE_BUILD_STATE.get("cycles_started") or 0
+        ) + 1
         _CANDLE_BUILD_STATE["cycle_timing"] = {
             "started_at": cycle_started_at, "completed_at": None, "duration_ms": None,
         }
@@ -969,6 +981,9 @@ def _finalize_due_candles_locked():
             completed_at=completed_at,
             duration_ms=round(max(0.0, time.perf_counter() - cycle_started_perf) * 1000.0, 3),
         )
+        _CANDLE_BUILD_STATE["cycles_completed"] = int(
+            _CANDLE_BUILD_STATE.get("cycles_completed") or 0
+        ) + 1
         _CANDLE_BUILD_STATE.update(
             active_symbol=None,
             stage=(
