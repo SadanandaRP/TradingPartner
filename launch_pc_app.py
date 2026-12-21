@@ -1,6 +1,5 @@
 import os
 import socket
-import signal
 import subprocess
 import sys
 import time
@@ -62,9 +61,6 @@ def main():
             "2",
         ],
         cwd=ROOT,
-        # Isolate Uvicorn from the parent's console Ctrl+C. The launcher owns
-        # shutdown and forwards one deliberate interrupt after catching it.
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
     )
     try:
         wait_for_server(process)
@@ -79,24 +75,14 @@ def main():
         webbrowser.open(target)
         process.wait()
     except KeyboardInterrupt:
-        # The server runs in its own Windows process group, so the console
-        # interrupt reaches this launcher only. Windows disables CTRL+C for a
-        # newly-created process group, so use CTRL+BREAK to reach Uvicorn's
-        # normal signal handler and run FastAPI lifespan shutdown.
-        if process.poll() is None:
-            try:
-                if os.name == "nt":
-                    process.send_signal(signal.CTRL_BREAK_EVENT)
-                else:
-                    process.send_signal(signal.SIGINT)
-            except (OSError, ProcessLookupError):
-                pass
+        # Ctrl+C is delivered to console child processes as well. Let Uvicorn
+        # handle it and run FastAPI shutdown hooks instead of killing it.
         try:
-            process.wait(timeout=35)
+            process.wait(timeout=30)
         except subprocess.TimeoutExpired:
-            print("Graceful shutdown exceeded 35 seconds; forcing server termination.")
+            print("Graceful shutdown exceeded 30 seconds; forcing server termination.")
             process.kill()
-            process.wait(timeout=5)
+            process.wait(timeout=3)
     except Exception:
         if process.poll() is None:
             # Startup failures are exceptional; do not leave a child server behind.
