@@ -1412,8 +1412,17 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const degraded=continuityStatus==='DEGRADED'||stages.some(stage=>['DEGRADED','BLOCKED','ERROR','FAILED'].includes(stage.status));
    const ready=!degraded&&oneMinuteExpected>0&&oneMinute>=oneMinuteExpected&&stages.every(stage=>stage.complete&&['READY','VALID','COMPLETED','COMPLETE'].includes(stage.status));
    const overall=degraded?'DEGRADED':ready?'READY':'BUILDING';
+   const minuteRows=Array.isArray(continuity.recent_minute_diagnostics)?continuity.recent_minute_diagnostics:[];
    const minuteDetail=[
-    '1m recent expected: '+stampList(continuity.recent_expected_timestamps),
+    '1m per-minute buckets: '+(minuteRows.length?minuteRows.map(x=>
+      fmtTime(x.timestamp)+' '+(x.observed?'ROW':'NO_ROW')+
+      ' ticks='+Number(x.ticks||0)+
+      ' complete='+Boolean(x.complete)+
+      ' coverage='+String(x.minute_coverage_valid===true?'VALID':x.minute_coverage_valid===false?'INVALID':'N/A')+
+      ' reason='+String(x.coverage_reason||'—')+
+      ' callbacks='+Number(x.callback_updates||0)+
+      (x.latest_source_timestamp?' source='+fmtTime(x.latest_source_timestamp):'')
+    ).join(' ; '):'not supplied'),
     '1m completed: '+stampList(continuity.recent_completed_timestamps),
     '1m forming: '+stampList(continuity.recent_forming_timestamps),
     '1m no-trade: '+stampList(continuity.recent_no_trade_timestamps),
@@ -1462,14 +1471,26 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const latestProcessed=shards.map(x=>Number(x.last_processed_at)||0).filter(x=>x>0).sort((a,b)=>b-a)[0]||null;
   const cycle=build.cycle_timing||{};
   const workerErrors=Number(queue.worker_errors||0);
+  const maxPending=shards.reduce((value,item)=>Math.max(value,Number(item.max_pending)||0),0);
+  const maxQueueAge=Number(queue.max_queue_age_ms||0);
+  const phases=build.phase_timings||{};
+  const phaseText=['1m','5m','15m','validation'].map(name=>{
+   const phase=phases[name]||{};
+   return name+' '+(phase.duration_ms===null||phase.duration_ms===undefined?'—':Number(phase.duration_ms).toFixed(1)+'ms');
+  }).join(' / ');
+  const cycleDuration=cycle.duration_ms===null||cycle.duration_ms===undefined?'—':Number(cycle.duration_ms).toFixed(1)+'ms';
   workerSummary.textContent='BUILDER '+String(build.stage||'UNKNOWN')+
    (build.active_symbol?' · ACTIVE '+build.active_symbol:'')+
    ' · CYCLE '+(cycle.started_at?snapshotClock(cycle.started_at*1000):'—')+
    ' → '+(cycle.completed_at?snapshotClock(cycle.completed_at*1000):'RUNNING / NOT RECORDED')+
+   ' · DURATION '+cycleDuration+' · PHASES '+phaseText+
    ' · TICKS '+Number(queue.processed||0)+' / '+Number(queue.enqueued||0)+
-   ' · PENDING '+Number(queue.pending||0)+' · ERRORS '+workerErrors+
+   ' · PENDING '+Number(queue.pending||0)+' / '+Number(queue.capacity||0)+
+   ' · MAX PENDING '+maxPending+' · QUEUE AGE '+(queue.last_queue_age_ms===null?'—':Number(queue.last_queue_age_ms).toFixed(1)+'ms')+
+   ' · MAX AGE '+maxQueueAge.toFixed(1)+'ms · OVERFLOW '+Number(queue.overflow_count||0)+
+   ' · DROPPED '+Number(queue.dropped_after_overflow||0)+' · ERRORS '+workerErrors+
    ' · LAST TICK '+(latestProcessed?snapshotClock(latestProcessed*1000):'—');
-  workerSummary.title='Queue counters are FYERS message-worker diagnostics. Cycle timing belongs to the sequential candle builder; they are separate workers.';
+  workerSummary.title='FYERS price-queue counters and candle-builder cycle timings are separate. Queue age is measured from callback enqueue to worker dequeue; cumulative counters reset on app restart.';
  }
 
  const transportGrid=$('datafeed-transport-health');
