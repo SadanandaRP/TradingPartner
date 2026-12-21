@@ -3599,6 +3599,7 @@ def _subscribe_feed_symbols(socket, symbols, data_type):
 
 _POST_CONNECT_SETUP_GUARD = threading.Lock()
 _POST_CONNECT_SETUP_PENDING = False
+_POST_CONNECT_SETUP_THREAD = None
 
 
 def _post_connect_setup(socket):
@@ -3660,7 +3661,7 @@ def _post_connect_setup(socket):
 
 def _schedule_post_connect_setup(socket):
     """Coalesce SDK connect/message callbacks into one asynchronous recovery."""
-    global _POST_CONNECT_SETUP_PENDING
+    global _POST_CONNECT_SETUP_PENDING, _POST_CONNECT_SETUP_THREAD
     if socket is None or _stopping.is_set():
         return False
     with _POST_CONNECT_SETUP_GUARD:
@@ -3669,17 +3670,22 @@ def _schedule_post_connect_setup(socket):
         _POST_CONNECT_SETUP_PENDING = True
 
     def run():
-        global _POST_CONNECT_SETUP_PENDING
+        global _POST_CONNECT_SETUP_PENDING, _POST_CONNECT_SETUP_THREAD
         try:
             _post_connect_setup(socket)
         finally:
             with _POST_CONNECT_SETUP_GUARD:
                 _POST_CONNECT_SETUP_PENDING = False
+                if _POST_CONNECT_SETUP_THREAD is threading.current_thread():
+                    _POST_CONNECT_SETUP_THREAD = None
 
     try:
-        threading.Thread(
+        worker = threading.Thread(
             target=run, name="TradingPartnerFyersPostConnectSetup", daemon=True,
-        ).start()
+        )
+        with _POST_CONNECT_SETUP_GUARD:
+            _POST_CONNECT_SETUP_THREAD = worker
+        worker.start()
         return True
     except Exception:
         with _POST_CONNECT_SETUP_GUARD:
@@ -4084,17 +4090,13 @@ def _stop_fyers_data_socket():
         )
         if thread is not None and thread is not threading.current_thread()
     ]
-    owned.extend(
-        thread for thread in threading.enumerate()
-        if thread.is_alive()
-        and thread.name.startswith("TradingPartnerFyers")
-        # REST daemon calls are isolated from socket/pipeline ownership. They
-        # are intentionally not joined or reported as socket workers here.
-        and not thread.name.startswith("TradingPartnerFyersRESTDaemon_")
-        and thread is not closer
-        and thread not in owned
-        and thread is not threading.current_thread()
-    )
+    # The post-connect setup worker is socket-owned and tracked explicitly.
+    # Do not enumerate every FYERS-prefixed thread here: REST/SDK workers are
+    # separate resources and must not be misreported as socket pipeline workers.
+    with _POST_CONNECT_SETUP_GUARD:
+        setup_worker = _POST_CONNECT_SETUP_THREAD
+    if setup_worker is not None and setup_worker is not threading.current_thread():
+        owned.append(setup_worker)
     for thread in owned:
         if thread.is_alive():
             thread.join(timeout=max(0.0, deadline - time.monotonic()))
@@ -4111,6 +4113,7 @@ def _stop_fyers_data_socket():
         "worker_detached": bool(worker and worker.is_alive()),
         "socket_closer_alive": bool(closer and closer.is_alive() and not closer.daemon),
         "socket_close_request_detached": bool(closer and closer.is_alive() and closer.daemon),
+        "post_connect_setup_pending": bool(setup_worker and setup_worker.is_alive()),
         "pipeline_workers_alive": active,
     }
 
