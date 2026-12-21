@@ -117,16 +117,12 @@ _DEPTH_CACHE_TTL_SECONDS = 35.0
 _DEPTH_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 _DEPTH_ERROR_CACHE_TTL_SECONDS = 5.0
 
-def _wait_for_depth_rate_slot(*, max_wait_seconds: float = 1.5) -> None:
-    """Acquire a shared FYERS REST slot without stalling request handlers.
-
-    The previous implementation could sleep for the full 60-second quota
-    window. The dashboard browser aborts after 15 seconds, leaving the server
-    thread blocked and making every refresh appear broken. Wait briefly for
-    normal spacing, then fail closed with a clear rate-budget diagnostic.
-    """
+def _wait_for_depth_rate_slot(*, max_wait_seconds: float = 1.5, stop_event=None) -> None:
+    """Acquire a shared FYERS REST slot, interruptibly during application shutdown."""
     deadline = time.monotonic() + max(0.0, float(max_wait_seconds))
     while True:
+        if stop_event is not None and stop_event.is_set():
+            raise MarketDataUnavailable("FYERS REST wait cancelled during application shutdown.")
         with _DEPTH_RATE_LOCK:
             now = time.monotonic()
             while _DEPTH_REQUEST_TIMES and now - _DEPTH_REQUEST_TIMES[0] >= _DEPTH_WINDOW_SECONDS:
@@ -148,7 +144,12 @@ def _wait_for_depth_rate_slot(*, max_wait_seconds: float = 1.5) -> None:
                     "FYERS REST request skipped: the local request budget is occupied. "
                     "The dashboard will retry on its next refresh; entry checks remain blocked."
                 )
-        time.sleep(min(wait_for, remaining))
+        wait_seconds = min(wait_for, remaining)
+        if stop_event is not None:
+            if stop_event.wait(wait_seconds):
+                raise MarketDataUnavailable("FYERS REST wait cancelled during application shutdown.")
+        else:
+            time.sleep(wait_seconds)
 
 class MarketDataUnavailable(RuntimeError):
     pass
@@ -228,29 +229,29 @@ def assert_fyers_rest_available() -> None:
             f"for another {int(remaining) + 1} seconds."
         )
 
-def wait_for_fyers_rest_available(*, max_wait_seconds: float = 1.5) -> None:
-    """Wait for a short provider-directed cooldown within the caller's budget.
-
-    A temporary -360/-429 backoff must delay the next REST call, not mark every
-    remaining preload symbol failed. Daily-quota pauses remain effectively
-    non-recoverable within this bounded wait and fail closed.
-    """
+def wait_for_fyers_rest_available(*, max_wait_seconds: float = 1.5, stop_event=None) -> None:
+    """Wait for provider cooldown, returning promptly when shutdown is requested."""
     deadline = time.monotonic() + max(0.0, float(max_wait_seconds))
     while True:
+        if stop_event is not None and stop_event.is_set():
+            raise MarketDataUnavailable("FYERS REST wait cancelled during application shutdown.")
         with _REST_COOLDOWN_LOCK:
             remaining = _REST_COOLDOWN_UNTIL - time.time()
         if remaining <= 0:
             return
         budget = deadline - time.monotonic()
-        # Long cooldowns are daily-quota or extended provider blocks. Do not
-        # make every symbol worker sleep for the same long interval.
         if remaining > 300 or budget <= 0 or remaining > budget:
             raise MarketDataUnavailable(
                 "FYERS REST request deferred: provider cooldown remains active "
                 f"for {int(remaining) + 1} seconds; available wait budget "
                 f"{max(0, int(budget))} seconds."
             )
-        time.sleep(min(remaining, budget))
+        wait_seconds = min(remaining, budget)
+        if stop_event is not None:
+            if stop_event.wait(wait_seconds):
+                raise MarketDataUnavailable("FYERS REST wait cancelled during application shutdown.")
+        else:
+            time.sleep(wait_seconds)
 
 
 def fyers_rest_budget_snapshot() -> dict:
