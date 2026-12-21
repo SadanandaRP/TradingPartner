@@ -1067,7 +1067,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  const prepCell=value=>'<span class="prep-stage '+(value==='PASSED'?'pass':value==='FAILED'?'fail':'neutral')+'">'+escHtml(value||'NOT CHECKED')+'</span>';
  const prepBody=prepRows.map(([symbol,row])=>{
   const stages=row.stages||{};
-  const stageValues=['five_minute_integrity','five_minute_freshness','fifteen_minute_sync','session_volume_provenance','historical_volume_baseline'].map(key=>prepCell(stages[key]));
+  const stageValues=['five_minute_integrity','five_minute_freshness','fifteen_minute_source_freshness','session_volume_provenance','historical_volume_baseline'].map(key=>prepCell(stages[key]));
   const ready=row.status==='READY';
   return '<tr><td><b>'+escHtml(symbol)+'</b></td>'+stageValues.map(value=>'<td>'+value+'</td>').join('')+'<td><b class="'+(ready?'text-good':'text-warn')+'">'+escHtml(row.status||'DIAGNOSTICS ONLY')+'</b><small>'+escHtml(row.reason||'No additional reason reported')+'</small></td></tr>';
  }).join('');

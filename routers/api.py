@@ -975,7 +975,7 @@ def _read_only_data_preparation(payload):
   stages = {
    "five_minute_integrity": stage(five_integrity_available, five_integrity_passed),
    "five_minute_freshness": stage(five_fresh_available, five_fresh_passed),
-   "fifteen_minute_sync": stage(fifteen_sync_available and fifteen_fresh_available, fifteen_sync_passed),
+   "fifteen_minute_source_freshness": stage(fifteen_sync_available and fifteen_fresh_available, fifteen_sync_passed),
    "session_volume_provenance": "NOT EXPOSED",
    "historical_volume_baseline": "NOT EXPOSED",
   }
