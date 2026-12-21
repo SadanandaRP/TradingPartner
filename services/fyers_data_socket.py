@@ -500,6 +500,7 @@ _SYMBOL_QUEUE_INDEX = {
     for index, symbol in enumerate(_SYMBOLS)
 }
 _pipeline_stop = threading.Event()
+_pipeline_worker_generation = 0
 _candle_builder_wakeup = threading.Event()
 _generation_process_lock = threading.RLock()
 _message_worker_threads = {}
@@ -544,10 +545,13 @@ def _apply_price_queue_overflow():
     _QUEUE_OVERFLOW_EVENT.clear()
 
 
-def _message_queue_worker(message_queue, shard_index):
+def _message_queue_worker(message_queue, shard_index, pipeline_generation):
     """Consume price/index events only; keep SDK callbacks and candle builds isolated."""
     shard_key = str(shard_index)
-    while not _pipeline_stop.is_set():
+    while (
+        pipeline_generation == _pipeline_worker_generation
+        and not _pipeline_stop.is_set()
+    ):
         try:
             queued_at, generation, message = message_queue.get(timeout=0.25)
         except queue.Empty:
@@ -587,9 +591,12 @@ def _message_queue_worker(message_queue, shard_index):
             message_queue.task_done()
 
 
-def _depth_message_queue_worker():
+def _depth_message_queue_worker(pipeline_generation):
     """Process depth updates independently so depth bursts cannot starve price ticks."""
-    while not _pipeline_stop.is_set():
+    while (
+        pipeline_generation == _pipeline_worker_generation
+        and not _pipeline_stop.is_set()
+    ):
         try:
             queued_at, generation, message = _DEPTH_MESSAGE_QUEUE.get(timeout=0.25)
         except queue.Empty:
@@ -626,9 +633,12 @@ def _depth_message_queue_worker():
                 _DEPTH_QUEUE_OVERFLOW_EVENT.clear()
 
 
-def _candle_builder_worker():
+def _candle_builder_worker(pipeline_generation):
     """Run the sole sequential 1m -> 5m -> 15m candle builder."""
-    while not _pipeline_stop.is_set():
+    while (
+        pipeline_generation == _pipeline_worker_generation
+        and not _pipeline_stop.is_set()
+    ):
         _candle_builder_wakeup.wait(timeout=0.25)
         _candle_builder_wakeup.clear()
         if _pipeline_stop.is_set():
@@ -1239,9 +1249,12 @@ def _validate_completed_candles(symbols, *, now_epoch):
         raise
 
 
-def _pipeline_watchdog_worker():
+def _pipeline_watchdog_worker(pipeline_generation):
     """Restart failed local pipeline workers without touching the socket."""
-    while not _pipeline_stop.wait(1.0):
+    while (
+        pipeline_generation == _pipeline_worker_generation
+        and not _pipeline_stop.wait(1.0)
+    ):
         try:
             _ensure_pipeline_workers(from_watchdog=True)
         except Exception:
@@ -1251,43 +1264,72 @@ def _pipeline_watchdog_worker():
 def _ensure_pipeline_workers(*, from_watchdog=False):
     """Start sharded workers; watchdog restarts are forbidden during shutdown."""
     global _message_worker_threads, _candle_builder_thread, _DEPTH_QUEUE_WORKER
-    global _pipeline_watchdog_thread
+    global _pipeline_watchdog_thread, _pipeline_worker_generation
     with _lifecycle_lock:
         if from_watchdog and (_stopping.is_set() or _pipeline_stop.is_set()):
             return
+        # A previous shutdown can leave workers briefly alive while they are
+        # exiting. Give the next socket generation its own token so those old
+        # threads cannot resume when the shared stop event is cleared.
+        if _pipeline_stop.is_set():
+            _pipeline_worker_generation += 1
         _pipeline_stop.clear()
+        generation = _pipeline_worker_generation
         for shard_index, message_queue in enumerate(_MESSAGE_QUEUES):
             worker = _message_worker_threads.get(shard_index)
-            if worker is None or not worker.is_alive():
+            if (
+                worker is None
+                or not worker.is_alive()
+                or getattr(worker, "_pipeline_generation", None) != generation
+            ):
                 worker = threading.Thread(
                     target=_message_queue_worker,
-                    args=(message_queue, shard_index),
+                    args=(message_queue, shard_index, generation),
                     name=f"TradingPartnerFyersEventWorker-{shard_index}",
                     daemon=True,
                 )
+                worker._pipeline_generation = generation
                 _message_worker_threads[shard_index] = worker
                 worker.start()
-        if _DEPTH_QUEUE_WORKER is None or not _DEPTH_QUEUE_WORKER.is_alive():
+        if (
+            _DEPTH_QUEUE_WORKER is None
+            or not _DEPTH_QUEUE_WORKER.is_alive()
+            or getattr(_DEPTH_QUEUE_WORKER, "_pipeline_generation", None) != generation
+        ):
             _DEPTH_QUEUE_WORKER = threading.Thread(
                 target=_depth_message_queue_worker,
+                args=(generation,),
                 name="TradingPartnerFyersDepthEventWorker",
                 daemon=True,
             )
+            _DEPTH_QUEUE_WORKER._pipeline_generation = generation
             _DEPTH_QUEUE_WORKER.start()
-        if _candle_builder_thread is None or not _candle_builder_thread.is_alive():
+        if (
+            _candle_builder_thread is None
+            or not _candle_builder_thread.is_alive()
+            or getattr(_candle_builder_thread, "_pipeline_generation", None) != generation
+        ):
             _candle_builder_wakeup.set()
             _candle_builder_thread = threading.Thread(
                 target=_candle_builder_worker,
+                args=(generation,),
                 name="TradingPartnerFyersSequentialCandleBuilder",
                 daemon=True,
             )
+            _candle_builder_thread._pipeline_generation = generation
             _candle_builder_thread.start()
-        if _pipeline_watchdog_thread is None or not _pipeline_watchdog_thread.is_alive():
+        if (
+            _pipeline_watchdog_thread is None
+            or not _pipeline_watchdog_thread.is_alive()
+            or getattr(_pipeline_watchdog_thread, "_pipeline_generation", None) != generation
+        ):
             _pipeline_watchdog_thread = threading.Thread(
                 target=_pipeline_watchdog_worker,
+                args=(generation,),
                 name="TradingPartnerFyersPipelineWatchdog",
                 daemon=True,
             )
+            _pipeline_watchdog_thread._pipeline_generation = generation
             _pipeline_watchdog_thread.start()
 
 
