@@ -109,11 +109,16 @@ _socket_diagnostics = {
 def _classify_missing_minute(minute_stamp, callback_evidence, disconnect_at=None):
     """Classify a missing minute only from evidence attributable to that minute."""
     evidence = callback_evidence if isinstance(callback_evidence, dict) else {}
-    trade_stamp = evidence.get("latest_trade_timestamp")
+    # Callback evidence is grouped by local receipt minute. Compare the
+    # exchange/source timestamp separately so delayed updates are not mistaken
+    # for activity in the receipt minute. Older snapshots retain the legacy key.
+    source_stamp = evidence.get(
+        "latest_source_timestamp", evidence.get("latest_trade_timestamp")
+    )
     if (
         int(evidence.get("symbol_update_count") or 0) > 0
-        and trade_stamp is not None
-        and int(trade_stamp) < int(minute_stamp)
+        and source_stamp is not None
+        and int(source_stamp) < int(minute_stamp)
     ):
         return "NO_TRADE"
     try:
@@ -3780,22 +3785,46 @@ def _on_message(message):
                     callback_at = time.time()
                     row["last_callback_at"] = callback_at
                     row["last_message_type"] = payload.get("type")
-                    minute_start = int(callback_at // 60) * 60
+                    # Keep receipt-time attribution separate from the
+                    # exchange/source timestamp. Equity uses last_traded_time;
+                    # index ("if") updates expose exch_feed_time instead.
+                    receipt_minute_start = int(callback_at // 60) * 60
                     observations = _CALLBACK_MINUTE_OBSERVATIONS.setdefault(symbol, {})
-                    minute_row = observations.setdefault(minute_start, {
+                    minute_row = observations.setdefault(receipt_minute_start, {
                         "callback_count": 0, "symbol_update_count": 0,
                         "latest_trade_timestamp": None,
+                        "latest_source_timestamp": None,
+                        "timestamp_source": None,
                     })
                     minute_row["callback_count"] += 1
                     if payload.get("type") in {"sf", "if"}:
                         minute_row["symbol_update_count"] += 1
-                        trade_stamp = _epoch(payload.get("last_traded_time"))
-                        if trade_stamp is not None:
-                            previous_stamp = minute_row.get("latest_trade_timestamp")
-                            minute_row["latest_trade_timestamp"] = (
-                                trade_stamp if previous_stamp is None
-                                else max(int(previous_stamp), int(trade_stamp))
+                        source_value = (
+                            payload.get("last_traded_time")
+                            if payload.get("type") == "sf"
+                            else payload.get("exch_feed_time")
+                        )
+                        source_stamp = _epoch(source_value)
+                        if source_stamp is not None:
+                            previous_source = minute_row.get("latest_source_timestamp")
+                            minute_row["latest_source_timestamp"] = (
+                                source_stamp if previous_source is None
+                                else max(int(previous_source), int(source_stamp))
                             )
+                            minute_row["timestamp_source"] = (
+                                "EXCHANGE_LAST_TRADE_TIME"
+                                if payload.get("type") == "sf"
+                                else "EXCHANGE_FEED_TIME"
+                            )
+                            if payload.get("type") == "sf":
+                                minute_row["latest_trade_timestamp"] = (
+                                    source_stamp
+                                    if minute_row.get("latest_trade_timestamp") is None
+                                    else max(
+                                        int(minute_row["latest_trade_timestamp"]),
+                                        int(source_stamp),
+                                    )
+                                )
                     for old_minute in sorted(observations)[:-180]:
                         observations.pop(old_minute, None)
             finally:
