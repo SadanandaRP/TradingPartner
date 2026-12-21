@@ -256,12 +256,10 @@ def test_gap_earlier_in_session_does_not_reject_contiguous_latest_setup_window()
 
 
 
-def test_liquidity_ranking_is_neutral_and_does_not_duplicate_spread_or_turnover():
-    low_turnover = strategy._research_liquidity_score("1000000", "0.02")
-    high_turnover = strategy._research_liquidity_score("500000000", "0.50")
-    missing_spread = strategy._research_liquidity_score("1000000", None)
-    assert low_turnover < high_turnover
-    assert low_turnover == missing_spread
+def test_turnover_is_not_a_fixed_rupee_liquidity_score_gate():
+    low = strategy._research_liquidity_score("1000000", "0.02")
+    high = strategy._research_liquidity_score("500000000", "0.02")
+    assert low == high
 
 
 def test_rank_candidates_can_select_more_than_five_from_one_sector():
@@ -307,11 +305,11 @@ def test_legacy_screen_does_not_reject_spread_or_opening_gap():
     assert reasons == []
 
 
-def test_candidate_ranking_does_not_score_spread_a_second_time():
+def test_spread_scoring_degrades_smoothly_above_old_point_zero_eight_reference():
     low = strategy._research_liquidity_score("0", "0.08")
     medium = strategy._research_liquidity_score("0", "0.12")
     high = strategy._research_liquidity_score("0", "0.30")
-    assert low == medium == high
+    assert low > medium > high > 0
 
 
 def test_trigger_spread_score_has_no_fixed_point_zero_eight_cutoff():
@@ -333,10 +331,10 @@ def test_research_quote_accepts_finite_spread_above_one_percent():
     assert result["spread_pct"] == 1.25
 
 
-def test_missing_or_wide_spread_does_not_create_a_candidate_ranking_gate():
-    missing = strategy._research_liquidity_score("0", None)
-    wide = strategy._research_liquidity_score("0", "1.25")
-    assert missing == wide
+def test_research_liquidity_score_remains_smooth_above_one_percent():
+    low = strategy._research_liquidity_score("0", "0.8")
+    high = strategy._research_liquidity_score("0", "1.25")
+    assert low > high > 0
 
 
 def test_intraday_history_integrity_is_diagnostic_not_candidate_gate():

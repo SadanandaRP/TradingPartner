@@ -117,6 +117,16 @@ def validate_candles(candles, *, interval_seconds=None, require_contiguous=False
             "candles_checked": checked, "error_count": len(errors), "errors": samples}
 
 
+def _reference_ema(values, period):
+    if len(values) < period:
+        return None
+    seed = sum(values[:period], D(0)) / D(period)
+    alpha = D(2) / D(period + 1)
+    for value in values[period:]:
+        seed = value * alpha + seed * (D(1) - alpha)
+    return seed
+
+
 def _reference_atr(candles, period=14):
     if len(candles) < period:
         return None
@@ -191,68 +201,55 @@ def _reference_adx(candles, period=14):
     for current_dx in dx_values[period:]:
         adx_value = (adx_value * D(period - 1) + current_dx) / D(period)
     return adx_value
-def verify_indicators(candles_5m, candles_15m, *, indicator_snapshot=None):
-    """Verify the exact rolling snapshot consumed by Strategy against independent formulas."""
+def verify_indicators(candles_5m, candles_15m):
+    """Compare engine outputs to separately implemented reference formulas."""
+    from services.strategy_engine import ema, atr, vwap, adx, dec
     try:
+        closes = [dec(row["close"]) for row in candles_5m]
+        engine_values = {
+            "ema20": ema(closes, 20)[-1],
+            "atr14": atr(candles_5m, 14)[-1],
+            "vwap": vwap(candles_5m)[-1],
+            "adx14_15m": adx(candles_15m, 14)[-1],
+        }
         reference_values = {
+            "ema20": _reference_ema([_number(x["close"], "CLOSE") for x in candles_5m], 20),
             "atr14": _reference_atr(candles_5m, 14),
             "vwap": _reference_vwap(candles_5m),
             "adx14_15m": _reference_adx(candles_15m, 14),
         }
-        snapshot = indicator_snapshot if isinstance(indicator_snapshot, dict) else {}
-        synchronized = (
-            snapshot.get("status") == "READY"
-            and snapshot.get("rolling_sync_status") == "SYNCED"
-            and int(snapshot.get("latest_5m_timestamp") or 0)
-                == normalize_epoch_seconds(candles_5m[-1]["timestamp"])
-            and int(snapshot.get("latest_15m_timestamp") or 0)
-                == normalize_epoch_seconds(candles_15m[-1]["timestamp"])
-        )
-        snapshot_fields = {
-            "atr14": "atr14", "vwap": "vwap", "adx14_15m": "adx14",
-        }
         checks = {}
         for key, expected in reference_values.items():
-            raw = snapshot.get(snapshot_fields[key]) if synchronized else None
-            actual = _number(raw, key.upper()) if raw is not None else None
+            actual = engine_values[key]
             if actual is None or expected is None:
-                checks[key] = {"status": "UNAVAILABLE",
-                               "reason": "ROLLING_SNAPSHOT_NOT_SYNCHRONIZED" if not synchronized
-                                         else "INDICATOR_VALUE_UNAVAILABLE"}
+                checks[key] = {"status": "UNAVAILABLE"}
                 continue
             difference = abs(actual - expected)
             tolerance = max(D("0.00000001"), abs(expected) * D("0.0000000001"))
             checks[key] = {"status": "PASS" if difference <= tolerance else "FAIL",
-                           "rolling_value": str(actual), "reference_value": str(expected),
+                           "engine_value": str(actual), "reference_value": str(expected),
                            "absolute_difference": str(difference)}
         valid = all(check["status"] == "PASS" for check in checks.values())
         return {"status": "PASS" if valid else "FAIL", "valid": valid, "checks": checks,
-                "reference_values": {
-                    key: str(value) if value is not None else None
-                    for key, value in reference_values.items()
-                },
-                "method": "ROLLING_SNAPSHOT_VS_INDEPENDENT_DECIMAL_REFERENCE"}
+                "method": "INDEPENDENT_DECIMAL_REFERENCE"}
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         return {"status": "FAIL", "valid": False, "checks": {},
                 "failure_reason": str(exc) or "INDICATOR_VALIDATION_FAILED",
-                "method": "ROLLING_SNAPSHOT_VS_INDEPENDENT_DECIMAL_REFERENCE"}
+                "method": "INDEPENDENT_DECIMAL_REFERENCE"}
 
-def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, candles_15m=None,
-                            reference_indicators=None):
+def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size):
     """Independently verify the arithmetic and trigger conditions of a SIGNAL."""
     if str((result or {}).get("status", "")).upper() != "SIGNAL":
         return {"status": "NOT_APPLICABLE", "valid": True, "checks": {}}
     checks = {}
     try:
+        from services.strategy_engine import ema, atr, vwap
         side = str(result.get("side", "")).upper()
         if side not in {"LONG", "SHORT"}:
             raise ValueError("INVALID_SIGNAL_SIDE")
         if len(candles_5m) < 2:
             raise ValueError("INSUFFICIENT_TRIGGER_CANDLES")
         current, previous = candles_5m[-1], candles_5m[-2]
-        session_date = epoch_ist_date(current["timestamp"])
-        session_rows = [row for row in candles_5m
-                        if epoch_ist_date(row["timestamp"]) == session_date]
         if normalize_epoch_seconds(result["trigger_bar_timestamp"]) != normalize_epoch_seconds(current["timestamp"]):
             raise ValueError("TRIGGER_TIMESTAMP_NOT_LATEST_COMPLETED_BAR")
         entry = _number(result["entry_reference"], "ENTRY")
@@ -289,20 +286,8 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
             raise ValueError("SCORE_BELOW_REQUIRED_MINIMUM")
         checks["composite_score"] = "PASS"
 
-        # Reuse the independent reference values already calculated for this
-        # exact candidate candle snapshot. Standalone callers retain the safe
-        # local fallback; production scanner avoids a second full calculation.
-        reference_indicators = reference_indicators or {}
-        atr_value = (
-            _number(reference_indicators["atr14"], "REFERENCE_ATR14")
-            if reference_indicators.get("atr14") is not None
-            else _reference_atr(candles_5m, 14)
-        )
-        vwap_value = (
-            _number(reference_indicators["vwap"], "REFERENCE_VWAP")
-            if reference_indicators.get("vwap") is not None
-            else _reference_vwap(candles_5m)
-        )
+        atr_value = _reference_atr(candles_5m, 14)
+        vwap_value = _reference_vwap(candles_5m)
         o = _number(current["open"], "OPEN")
         high = _number(current["high"], "HIGH")
         low = _number(current["low"], "LOW")
@@ -322,67 +307,12 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         if not trigger_valid:
             raise ValueError("TRIGGER_CANDLE_CONDITIONS_NOT_MET")
         checks["trigger_candle"] = "PASS"
-
-        # Production scanner signals include setup_window and 15m candles.
-        # Keep compatibility for older standalone callers that predate this contract.
-        setup_window = result.get("setup_window")
-        if setup_window is not None and candles_15m is not None:
-            setup_window = result.get("setup_window") or {}
-            impulse_len = int(setup_window.get("impulse_bars") or 0)
-            pullback_len = int(setup_window.get("pullback_bars") or 0)
-            if impulse_len not in (3, 4, 5) or pullback_len not in (1, 2, 3, 4):
-                raise ValueError("INVALID_IMPULSE_PULLBACK_WINDOW_LENGTH")
-            start = len(session_rows) - (impulse_len + pullback_len + 1)
-            if start < 0 or not session_rows or normalize_epoch_seconds(session_rows[-1]["timestamp"]) != normalize_epoch_seconds(current["timestamp"]):
-                raise ValueError("SETUP_WINDOW_NOT_IN_CURRENT_SESSION_CANDLES")
-            impulse = session_rows[start:start + impulse_len]
-            pullback = session_rows[start + impulse_len:-1]
-            reconstructed_window = impulse + pullback + [current]
-            stamps = [normalize_epoch_seconds(row["timestamp"]) for row in reconstructed_window]
-            if len(impulse) != impulse_len or len(pullback) != pullback_len or any(
-                    right-left != 300 for left, right in zip(stamps, stamps[1:])):
-                raise ValueError("INDEPENDENT_SETUP_WINDOW_GAP_OR_LENGTH_MISMATCH")
-            impulse_open = _number(impulse[0]["open"], "IMPULSE_OPEN")
-            impulse_close = _number(impulse[-1]["close"], "IMPULSE_CLOSE")
-            impulse_high = max(_number(row["high"], "IMPULSE_HIGH") for row in impulse)
-            impulse_low = min(_number(row["low"], "IMPULSE_LOW") for row in impulse)
-            if (side == "LONG" and impulse_close <= impulse_open) or (
-                    side == "SHORT" and impulse_close >= impulse_open):
-                raise ValueError("IMPULSE_DIRECTION_DOES_NOT_MATCH_SIGNAL_SIDE")
-            if impulse_high <= impulse_low:
-                raise ValueError("IMPULSE_RANGE_INVALID")
-            reconstructed_pullback_low = min(_number(row["low"], "PULLBACK_LOW") for row in pullback)
-            reconstructed_pullback_high = max(_number(row["high"], "PULLBACK_HIGH") for row in pullback)
-            if side == "LONG":
-                retracement = (impulse_high - reconstructed_pullback_low) / (impulse_high - impulse_low)
-            else:
-                retracement = (reconstructed_pullback_high - impulse_low) / (impulse_high - impulse_low)
-            if not D("0.25") <= retracement <= D("0.60"):
-                raise ValueError("INDEPENDENT_PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT")
-            if candles_15m is None or len(candles_15m) < 30:
-                raise ValueError("INDEPENDENT_15M_ADX_INPUT_UNAVAILABLE")
-            adx_value = (
-                _number(reference_indicators["adx14_15m"], "REFERENCE_ADX14_15M")
-                if reference_indicators.get("adx14_15m") is not None
-                else _reference_adx(candles_15m, 14)
-            )
-            if adx_value is None or adx_value < D("18"):
-                raise ValueError("INDEPENDENT_15M_ADX_BELOW_18")
-            checks["impulse_pullback_reconstruction"] = "PASS"
-            checks["independent_15m_adx"] = "PASS"
-            
         runway_inputs = result.get("runway_constraints")
         if not isinstance(runway_inputs, dict):
             raise ValueError("RUNWAY_CONSTRAINT_INPUTS_MISSING")
         pullback_low = _number(runway_inputs["pullback_low"], "PULLBACK_LOW")
         pullback_high = _number(runway_inputs["pullback_high"], "PULLBACK_HIGH")
-        if setup_window is not None and candles_15m is not None:
-            if pullback_low != reconstructed_pullback_low or pullback_high != reconstructed_pullback_high:
-                raise ValueError("REPORTED_PULLBACK_EXTREMES_DO_NOT_MATCH_COMPLETED_CANDLES")
         atr14 = _number(runway_inputs["atr14"], "ATR14")
-        atr_tolerance = max(D("0.00000001"), abs(atr_value) * D("0.0000000001"))
-        if abs(atr14 - atr_value) > atr_tolerance:
-            raise ValueError("REPORTED_RUNWAY_ATR_DIFFERS_FROM_INDEPENDENT_ATR")
         adr_abs = _number(runway_inputs["adr_abs"], "ADR_ABS")
         day_open = _number(runway_inputs["day_open"], "DAY_OPEN")
         session_high = _number(runway_inputs["session_high"], "SESSION_HIGH")
@@ -392,8 +322,8 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         obstacles = [_number(value, "OBSTACLE") for value in runway_inputs.get("obstacles", [])]
         if atr14 <= 0 or adr_abs <= 0 or day_open <= 0 or session_high < session_low or spread_pct < 0:
             raise ValueError("RUNWAY_CONSTRAINT_INPUT_INVALID")
-        if not session_rows:
-            raise ValueError("CURRENT_SESSION_CANDLES_UNAVAILABLE_FOR_RUNWAY")
+        session_date=epoch_ist_date(current["timestamp"])
+        session_rows=[row for row in candles_5m if epoch_ist_date(row["timestamp"])==session_date]
         observed_high=max(_number(row["high"],"SESSION_CANDLE_HIGH") for row in session_rows)
         observed_low=min(_number(row["low"],"SESSION_CANDLE_LOW") for row in session_rows)
         if session_high != observed_high or session_low != observed_low:

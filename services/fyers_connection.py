@@ -6,7 +6,7 @@ written to disk, returned to the browser, or included in logs.
 from __future__ import annotations
 
 import os
-from concurrent.futures import Future, TimeoutError as FutureTimeoutError
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 import secrets
 import threading
 import time
@@ -21,17 +21,12 @@ from fastapi.responses import RedirectResponse
 
 router = APIRouter()
 
-# REST is isolated from the FYERS WebSocket SDK thread. FYERS SDK calls can
-# occasionally block inside synchronous network I/O beyond the caller timeout.
-# Use at most two daemon workers so an uninterruptible SDK call cannot keep the
-# whole application process alive after Uvicorn has completed shutdown.
-_REST_IN_FLIGHT = threading.BoundedSemaphore(2)
+# REST is isolated from the FYERS WebSocket SDK thread. Each bounded REST
+# worker owns its own synchronous FyersModel client instance.
+_REST_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="TradingPartnerFyersREST")
+_REST_IN_FLIGHT = threading.BoundedSemaphore(4)
 _REST_THREAD_LOCAL = threading.local()
 _REST_CALL_TIMEOUT_SECONDS = 25.0
-_REST_STOPPING = threading.Event()
-_REST_ACTIVE_LOCK = threading.Lock()
-_REST_ACTIVE_THREADS = set()
-_REST_THREAD_SEQUENCE = 0
 _REST_METHODS = frozenset({"history", "quotes", "depth"})
 _lock = threading.RLock()
 _pending_state: str | None = None
@@ -380,92 +375,41 @@ def _invoke_fyers_rest(method, args, kwargs):
     return getattr(client, method)(*args, **kwargs)
 
 
-def _run_rest_future(future, method, args, kwargs):
-    """Run one SDK call on a daemon thread and release its bounded slot on exit."""
-    if not future.set_running_or_notify_cancel():
-        _REST_IN_FLIGHT.release()
-        return
-    try:
-        result = _invoke_fyers_rest(method, args, kwargs)
-    except BaseException as exc:
-        future.set_exception(exc)
-    else:
-        future.set_result(result)
-    finally:
-        with _REST_ACTIVE_LOCK:
-            _REST_ACTIVE_THREADS.discard(threading.current_thread())
-        _REST_IN_FLIGHT.release()
-
-
-def begin_fyers_rest_shutdown():
-    """Reject new REST work before service workers begin their shutdown."""
-    _REST_STOPPING.set()
-    with _REST_ACTIVE_LOCK:
-        active = sorted(thread.name for thread in _REST_ACTIVE_THREADS if thread.is_alive())
-    return {"stopping": True, "active_workers": active}
-
-
 def run_fyers_rest_call(
     method: str, *args, timeout: float | None = None,
     rate_limit_wait_seconds: float = 1.5, **kwargs,
 ):
     """Dispatch a read-only FYERS REST request through the shared REST budget.
 
-    Calls remain separate from the WebSocket lifecycle. The SDK has synchronous
-    network paths that may outlive a caller timeout; daemon workers ensure such
-    a call cannot prevent process exit. Shutdown rejects new work and waits for
-    normal service callers to unwind; any still-blocked SDK call dies with the
-    process rather than holding the next application launch hostage.
+    All SDK REST methods pass through one process-wide request scheduler before
+    entering the bounded REST-only pool. The scheduler is deliberately separate
+    from the FYERS WebSocket object, callbacks, locks and reconnect lifecycle.
     """
-    global _REST_THREAD_SEQUENCE
     if method not in _REST_METHODS:
         raise ValueError("Unsupported FYERS REST method.")
-    if _REST_STOPPING.is_set():
-        raise RuntimeError("FYERS REST is stopping with the application.")
-
     # Import lazily to avoid the market_data <-> connection module import cycle.
     from services.market_data import (
         wait_for_fyers_rest_available, _wait_for_depth_rate_slot,
     )
     wait_budget = max(0.0, float(rate_limit_wait_seconds))
     wait_deadline = time.monotonic() + wait_budget
-    wait_for_fyers_rest_available(max_wait_seconds=wait_budget, stop_event=_REST_STOPPING)
+    wait_for_fyers_rest_available(max_wait_seconds=wait_budget)
     remaining_budget = max(0.0, wait_deadline - time.monotonic())
-    _wait_for_depth_rate_slot(max_wait_seconds=remaining_budget, stop_event=_REST_STOPPING)
-    if _REST_STOPPING.is_set():
-        raise RuntimeError("FYERS REST is stopping with the application.")
-
+    _wait_for_depth_rate_slot(max_wait_seconds=remaining_budget)
     wait_seconds = max(0.0, min(1.0, float(timeout or _REST_CALL_TIMEOUT_SECONDS) / 10.0))
     if not _REST_IN_FLIGHT.acquire(timeout=wait_seconds):
         raise TimeoutError("FYERS REST worker capacity is temporarily exhausted.")
-    future = Future()
-    with _REST_ACTIVE_LOCK:
-        if _REST_STOPPING.is_set():
-            _REST_IN_FLIGHT.release()
-            raise RuntimeError("FYERS REST is stopping with the application.")
-        sequence = _REST_THREAD_SEQUENCE
-        _REST_THREAD_SEQUENCE += 1
-        worker = threading.Thread(
-            target=_run_rest_future,
-            args=(future, method, args, kwargs),
-            name=f"TradingPartnerFyersRESTDaemon_{sequence}",
-            daemon=True,
-        )
-        _REST_ACTIVE_THREADS.add(worker)
     try:
-        worker.start()
+        future = _REST_EXECUTOR.submit(_invoke_fyers_rest, method, args, kwargs)
     except Exception:
-        with _REST_ACTIVE_LOCK:
-            _REST_ACTIVE_THREADS.discard(worker)
         _REST_IN_FLIGHT.release()
         raise
-
+    # Release capacity only when the underlying SDK call really exits. A caller
+    # timeout cannot create an unbounded backlog of abandoned REST operations.
+    future.add_done_callback(lambda _future: _REST_IN_FLIGHT.release())
     call_timeout = _REST_CALL_TIMEOUT_SECONDS if timeout is None else max(0.1, float(timeout))
     try:
-        result = future.result(timeout=call_timeout)
-        if _REST_STOPPING.is_set():
-            raise RuntimeError("FYERS REST result discarded because application shutdown has begun.")
-        return result
+        return future.result(timeout=call_timeout)
     except FutureTimeoutError as exc:
         raise TimeoutError(f"FYERS REST {method} request timed out.") from exc
 

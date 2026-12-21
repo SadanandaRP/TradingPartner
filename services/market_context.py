@@ -15,32 +15,16 @@ def relative_strength_score(stock_daily,index_daily,lookback=20):
     excess=sr-ir
     return max(Decimal(0),min(Decimal(100),Decimal(50)+excess*Decimal(8)))
 
-def liquidity_score_from_average_turnover(average_turnover, spread_pct=None):
-    """Canonical turnover-only 0-100 ranking component; spread is scored elsewhere."""
-    turnover = dec(average_turnover)
-    if turnover < 0:
-        raise ValueError("average_turnover must be non-negative")
-    return min(Decimal(100), turnover / Decimal("50000000") * 100)
-
-
-def liquidity_score(daily, quote, lookback=20):
-    """Compatibility wrapper around the canonical turnover-only component."""
-    if len(daily) < lookback:
-        return None
-    turnovers = [dec(row["close"]) * dec(row["volume"]) for row in daily[-lookback:]]
-    average_turnover = sum(turnovers, Decimal(0)) / Decimal(len(turnovers))
-    return liquidity_score_from_average_turnover(average_turnover)
-def adr_score_from_average_range_pct(average_range_pct):
-    """Canonical 0-100 ADR ranking score from average daily range percentage."""
-    if average_range_pct is None:
-        return None
-    average = dec(average_range_pct)
-    return max(Decimal(0), min(Decimal(100),
-        (average - Decimal("1")) * Decimal(40)))
-
+def liquidity_score(daily,quote,lookback=20):
+    if len(daily)<lookback or not quote.get("quote_valid"):return None
+    turnovers=[dec(x["close"])*dec(x["volume"]) for x in daily[-lookback:]]
+    avg=sum(turnovers,Decimal(0))/len(turnovers)
+    spread=dec(quote["spread_pct"]) if quote.get("spread_pct") is not None else Decimal(100)
+    turnover_component=min(Decimal(100),avg/Decimal("50000000")*100)
+    spread_component=max(Decimal(0),Decimal(100)-spread/Decimal(".08")*100)
+    return turnover_component*Decimal(".70")+spread_component*Decimal(".30")
 
 def adr_score(daily,lookback=14):
-    """Compatibility wrapper using the canonical ADR score formula."""
     if len(daily)<lookback:return None
     vals=[]
     for x in daily[-lookback:]:
@@ -48,7 +32,7 @@ def adr_score(daily,lookback=14):
         if close<=0:return None
         vals.append((dec(x["high"])-dec(x["low"]))/close*100)
     avg=sum(vals,Decimal(0))/len(vals)
-    return adr_score_from_average_range_pct(avg)
+    return max(Decimal(0),min(Decimal(100),(avg-Decimal("1"))*Decimal(40)))
 
 from bisect import bisect_right
 from functools import lru_cache

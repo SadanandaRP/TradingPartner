@@ -60,7 +60,7 @@ The guardian measures peak R after estimated round-trip trading costs and mainta
 | 3R and above | Peak R − 0.45R, with a minimum lock of 2.15R |
 
 Further safeguards:
-- The active guardian does not apply a fixed-percentage hard stop; the structural initial stop remains authoritative. The shared helper supports an optional hard stop only when a caller explicitly supplies `hard_stop_pct`.
+- A hard 2% adverse-price stop is applied in addition to the profit-lock calculation.
 - Stop prices are rounded conservatively to the instrument tick.
 - A stop is only raised when the improvement is at least the greater of 0.25R or ₹0.15.
 - Stop updates have a minimum three-second cooldown.

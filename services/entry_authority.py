@@ -97,52 +97,32 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
         if candles_required else {"valid": True, "reason": None, "status": "NOT_REQUIRED"}
     )
     actual_candles_complete = candle_evidence.get("valid") is True
-
-    # Parse quote fields once. Both the quality report and final automatic-paper
-    # quote gate consume these same normalized values, avoiding divergent checks.
-    age_value = None
+    spread_valid = False
     try:
-        parsed_age = Decimal(str(age))
-        if parsed_age.is_finite():
-            age_value = parsed_age
+        spread_value = Decimal(str(spread))
+        spread_valid = spread_value.is_finite() and spread_value >= 0
     except Exception:
-        pass
-    spread_value = None
-    try:
-        parsed_spread = Decimal(str(spread))
-        if parsed_spread.is_finite() and parsed_spread >= 0:
-            spread_value = parsed_spread
-    except Exception:
-        pass
-    spread_valid = spread_value is not None
-    volume_valid = False
-    try:
-        parsed_volume = Decimal(str(quote.get("volume") or 0))
-        volume_valid = parsed_volume.is_finite() and parsed_volume > 0
-    except Exception:
-        pass
-    bid_ask_valid = False
-    try:
-        bid_value = Decimal(str(quote.get("bid")))
-        ask_value = Decimal(str(quote.get("ask")))
-        bid_ask_valid = (
-            bid_value.is_finite() and ask_value.is_finite()
-            and bid_value > 0 and ask_value >= bid_value
-        )
-    except Exception:
-        pass
-    quote_age_ok = age_value is not None and Decimal(0) <= age_value <= Decimal(15)
+        spread_valid = False
     quality=assess_quality(
-        age_seconds=age_value,max_age_seconds=15,
-        timestamp_consistent=age_value is not None and age_value >= 0,
+        age_seconds=age,max_age_seconds=15,
+        timestamp_consistent=age is not None and age>=0,
         spread_valid=spread_valid,
-        volume_valid=volume_valid,
+        volume_valid=int(quote.get("volume") or 0)>0,
         instrument_valid=instrument_valid,candles_complete=actual_candles_complete,candles_required=candles_required)
     # Automatic paper mode remains an experiment (no calibration/release
     # approval), but it must pass the same per-candidate feed-quality gate.
     if automatic_paper_mode:
+        quote_age_ok = False
+        try:
+            quote_age_ok = age is not None and 0 <= float(age) <= 15
+        except (TypeError, ValueError, OverflowError):
+            quote_age_ok = False
+        spread_ok = spread_valid
         quote_ok = bool(source_valid and quote.get("quote_valid") and quote_age_ok
-                        and spread_valid and volume_valid and bid_ask_valid)
+                        and spread_ok and int(quote.get("volume") or 0) > 0
+                        and quote.get("bid") is not None and quote.get("ask") is not None
+                        and Decimal(str(quote.get("bid"))) > 0
+                        and Decimal(str(quote.get("ask"))) >= Decimal(str(quote.get("bid"))))
         with connect() as db:
             frozen = entries_blocked(db)
         # Automatic paper execution skips production release/calibration approval,

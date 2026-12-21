@@ -57,38 +57,21 @@ async def lifespan(app: FastAPI):
         start_scheduler()
         yield
     finally:
-        # Close the REST admission gate before stopping service workers. This
-        # prevents shutdown callbacks or late worker iterations from submitting
-        # fresh FYERS HTTP requests while the process is winding down.
-        try:
-            from services.fyers_connection import begin_fyers_rest_shutdown
-            rest_shutdown = begin_fyers_rest_shutdown()
-            if rest_shutdown.get("active_workers"):
-                import logging
-                logging.getLogger("tradingpartner.shutdown").warning(
-                    "FYERS REST calls still active at shutdown start: %s",
-                    ", ".join(rest_shutdown["active_workers"]),
-                )
-        except Exception:
-            import logging
-            logging.getLogger("tradingpartner.shutdown").exception(
-                "Could not close FYERS REST admission gate."
-            )
         still_running = []
         if workers_may_have_started:
             still_running = await _stop_background_services()
-        # An active daemon REST SDK call cannot write application state and
-        # cannot hold the interpreter open. Non-daemon service workers must
-        # stop before releasing the database/process lock.
+        # If a worker did not stop, retain the OS lock until this process exits.
+        # A second process must never reset the DB while an old daemon worker writes.
         if not still_running:
             process_lock.release()
             _RUNTIME_PROCESS_LOCK = None
 
 
 async def _stop_background_services():
-    """Stop every owned service in order and wait for its bounded stop routine."""
+    """Stop background services concurrently with a bounded shutdown."""
     import logging
     import threading
+    import time
 
     logger = logging.getLogger("tradingpartner.shutdown")
     from services.paper_guardian_worker import stop_guardian_worker
@@ -99,8 +82,6 @@ async def _stop_background_services():
     from services.premarket_intelligence import stop_premarket_worker
     from services.deferred_research_scheduler import stop_scheduler
 
-    # Stop the socket first so no new market events arrive while consumers and
-    # research workers are winding down. Each service owns and reports its join.
     tasks = (
         ("fyers_socket", stop_fyers_data_socket),
         ("rolling_indicators", stop_rolling_indicator_worker),
@@ -110,61 +91,56 @@ async def _stop_background_services():
         ("premarket_intelligence", stop_premarket_worker),
         ("deferred_research_scheduler", stop_scheduler),
     )
-    still_running = []
-    for name, callback in tasks:
+    results = {}
+    result_lock = threading.Lock()
+
+    def run_task(name, callback):
         try:
             result = callback()
             if not isinstance(result, dict):
                 result = {}
         except Exception as exc:
             logger.exception("Background service shutdown failed: %s", name)
-            still_running.append(name + ":shutdown_error:" + type(exc).__name__)
-            continue
+            result = {"shutdown_error": type(exc).__name__}
+        with result_lock:
+            results[name] = result
 
+    threads = []
+    for name, callback in tasks:
+        thread = threading.Thread(
+            target=run_task, args=(name, callback),
+            name=f"TradingPartnerStop-{name}", daemon=True,
+        )
+        threads.append(thread)
+        thread.start()
+
+    deadline = time.monotonic() + 6.0
+    for thread in threads:
+        thread.join(timeout=max(0.0, deadline - time.monotonic()))
+
+    still_running = [thread.name for thread in threads if thread.is_alive()]
+    for name, result in results.items():
         active = []
-        for key in ("worker_alive", "thread_alive", "worker_detached",
-                    "research_workers_alive", "socket_closer_alive",
-                    "post_connect_setup_pending"):
-            value = result.get(key)
-            if value is True:
+        for key in ("worker_alive", "thread_alive", "worker_detached", "research_workers_alive",
+                    "socket_closer_alive", "post_connect_setup_pending"):
+            if result.get(key):
                 active.append(key)
-            elif isinstance(value, list):
-                active.extend(str(item) for item in value)
         active.extend(result.get("pipeline_workers_alive") or [])
         if result.get("shutdown_error"):
             active.append("shutdown_error")
         if active:
-            still_running.append(name + ":" + ";".join(dict.fromkeys(active)))
+            still_running.append(name + ":" + ";".join(active))
 
     active_fyers = [
         thread.name for thread in threading.enumerate()
-        if thread.is_alive()
-        and thread.name.startswith("TradingPartnerFyers")
-        and not thread.daemon
+        if thread.is_alive() and thread.name.startswith("TradingPartnerFyers")
     ]
-    # Daemon REST SDK calls may be uninterruptible inside third-party network
-    # code. They are deliberately excluded from the process-lock gate: they
-    # cannot hold process exit open and cannot mutate local application state.
-    if active_fyers:
-        still_running.extend(name for name in active_fyers if name not in still_running)
-    abandoned_rest = [
-        thread.name for thread in threading.enumerate()
-        if thread.is_alive()
-        and thread.name.startswith("TradingPartnerFyersRESTDaemon_")
-        and thread.daemon
-    ]
-    if abandoned_rest:
-        logger.warning(
-            "FYERS REST SDK calls abandoned at process shutdown (daemon workers): %s",
-            ", ".join(abandoned_rest),
-        )
+    still_running.extend(name for name in active_fyers if name not in still_running)
     if still_running:
         logger.error(
             "Shutdown left active workers; process lock remains held until process exit: %s",
             ", ".join(still_running),
         )
-    else:
-        logger.info("All TradingPartner background workers stopped cleanly.")
     return still_running
 
 

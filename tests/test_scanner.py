@@ -246,15 +246,16 @@ def test_daily_prefilter_prepares_reusable_turnover_and_adr_features():
     assert features["relative_strength"] == 50
 
 
-def test_research_liquidity_score_uses_turnover_and_does_not_rescore_spread():
+def test_research_liquidity_score_uses_observed_spread_and_neutral_missing_value():
     from decimal import Decimal
     from routers.strategy import _research_liquidity_score
 
+    # Turnover is diagnostic only; observed spread contributes a smooth score.
     score = _research_liquidity_score("50000000", "0.04")
-    assert score == Decimal("100")
-    low_turnover = _research_liquidity_score("100000", "0.04")
-    assert low_turnover < score
-    assert _research_liquidity_score("100000", None) == low_turnover
+    assert score == Decimal("100") / Decimal("1.04")
+    assert _research_liquidity_score("100000", "0.04") == score
+    # A missing quote must not be replaced with a fabricated spread percentage.
+    assert _research_liquidity_score("100000", None) == Decimal("100")
 
 
 def test_trailing_session_integrity_reports_exact_rejected_session_counts_and_reasons():

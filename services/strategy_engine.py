@@ -336,17 +336,6 @@ def score_signal(parts):
         total+=v*D(w)/100
     return total
 
-def directional_relative_strength_score(relative_strength, side):
-    """Reward NIFTY-relative outperformance for longs and underperformance for shorts."""
-    value=dec(relative_strength)
-    if not D(0) <= value <= D(100):
-        raise ValueError("relative_strength must be between 0 and 100")
-    normalized_side=str(side).upper()
-    if normalized_side not in {"LONG", "SHORT"}:
-        raise ValueError("side must be LONG or SHORT")
-    return value if normalized_side == "LONG" else D(100)-value
-
-
 def adx_momentum_score(adx_value):
     """Map directional ADX strength to a bounded 0–100 score component."""
     value=dec(adx_value)
@@ -486,11 +475,11 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         )
     )
     if snapshot_matches:
-        e20_value=dec(indicator_snapshot["ema20"]) if indicator_snapshot.get("ema20") is not None else None
-        a14_value=dec(indicator_snapshot["atr14"]) if indicator_snapshot.get("atr14") is not None else None
-        vw_value=dec(indicator_snapshot["vwap"]) if indicator_snapshot.get("vwap") is not None else None
-        rv_value=dec(indicator_snapshot["relative_volume20"]) if indicator_snapshot.get("relative_volume20") is not None else None
-        adx_value=dec(indicator_snapshot["adx14"]) if indicator_snapshot.get("adx14") is not None else None
+        e20_value=dec(indicator_snapshot["ema20"])
+        a14_value=dec(indicator_snapshot["atr14"])
+        vw_value=dec(indicator_snapshot["vwap"])
+        rv_value=dec(indicator_snapshot["relative_volume20"])
+        adx_value=dec(indicator_snapshot["adx14"])
     else:
         e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20)
         adx15=adx(candles_15m,14)
@@ -505,9 +494,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         "time_of_day_rvol": str(time_of_day_rvol) if time_of_day_rvol is not None else None,
     }
     session_rows=list(session_candles) if session_candles is not None else list(candles_5m)
-    # EMA20 and per-bar RVOL are diagnostic/readiness outputs, not directional
-    # entry filters in the approved strategy. ATR, VWAP and 15m ADX are required.
-    if None in (a14_value,vw_value,adx_value):
+    if None in (e20_value,a14_value,vw_value,rv_value,adx_value):
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="INDICATOR_VALIDATION", reason="INDICATOR_WARMUP",
@@ -668,9 +655,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             attempt["trigger_valid"]=True
             diagnostics["valid_triggers"] += 1
             adx_score=adx_momentum_score(adx_value)
-            # Relative strength is directional: reward outperformance for longs
-            # and underperformance versus NIFTY for shorts on the same 0..100 scale.
-            dual_rs_score=directional_relative_strength_score(relative_strength,side)
+            dual_rs_score=dec(relative_strength)
             rvol_score=min(D(100),tod_rvol/D("1.3")*100)
             pull_score=max(D(0),100-abs(retrace-D(".425"))*400)
             candle_score=candle_conviction_spread_score(side,c,spread_pct)

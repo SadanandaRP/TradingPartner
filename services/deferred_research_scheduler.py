@@ -18,9 +18,7 @@ _THREAD = None
 _RUNNING = False
 _WINDOW_CLOSED = threading.Event()
 _ALLOWED = {"historical_validation", "missed_trade_audit"}
-_SAFE_START = (16, 5)
-_MARKET_ACTIVITY_START = (9, 0)
-_LAST_WINDOW_WARNING_REASON = None
+_SAFE_START = (15, 35)
 
 
 def _read_queue():
@@ -54,9 +52,9 @@ def _research_window(now=None):
     if not is_nse_trading_day(now.date(), calendar.get("holidays") or set()):
         return True, "NON_TRADING_DAY"
     clock = (now.hour, now.minute)
-    if _MARKET_ACTIVITY_START <= clock < _SAFE_START:
+    if (9, 15) <= clock < _SAFE_START:
         return False, "NSE_MARKET_HOURS"
-    if clock < _MARKET_ACTIVITY_START:
+    if clock < (9, 15):
         return False, "WAITING_FOR_POSTMARKET_OR_NONTRADING_DAY"
     return True, "POST_MARKET_SAFE_WINDOW"
 
@@ -64,9 +62,7 @@ def _research_window(now=None):
 def research_window_status():
     allowed, reason = _research_window()
     return {"allowed": allowed, "reason": reason, "timezone": "Asia/Kolkata",
-            "market_activity_start": "09:00", "market_open": "09:15",
-            "market_close": "15:30", "post_close_end": "16:00",
-            "post_market_start": "16:05",
+            "market_open": "09:15", "market_close": "15:30", "post_market_start": "15:35",
             "entry_authorized": False, "live_orders_enabled": False}
 
 
@@ -100,14 +96,17 @@ def request(job):
     if job not in _ALLOWED:
         raise ValueError("UNSUPPORTED_RESEARCH_JOB")
     allowed, reason = _research_window()
+    if not allowed:
+        blocked = "MARKET_HOURS_BLOCKED" if reason == "NSE_MARKET_HOURS" else "RESEARCH_WINDOW_UNAVAILABLE"
+        message = ("Research Validation is disabled during the NSE session and the 5-minute post-close safety buffer (09:15–15:35 IST)."
+                   if reason == "NSE_MARKET_HOURS" else
+                   "Research cannot start because the verified NSE calendar is unavailable.")
+        return {"status": blocked, "job": job, "reason": reason, "message": message,
+                "entry_authorized": False, "live_orders_enabled": False}
     with _LOCK:
         if _active_job() == job:
-            queued = not allowed or any(item.get("job") == job for item in _read_queue())
-            return {"status": "QUEUED_FOR_SAFE_WINDOW" if queued else "RUNNING", "job": job,
-                    "reason": reason if not allowed else None,
-                    "message": ("This research request is already queued; no duplicate was added."
-                                if queued else
-                                "This research job is already active; no duplicate was queued."),
+            return {"status": "RUNNING", "job": job,
+                    "message": "This research job is already active; no duplicate was queued.",
                     "entry_authorized": False, "live_orders_enabled": False}
         items = _read_queue()
         existing = next((item for item in items if item.get("job") == job), None)
@@ -119,11 +118,8 @@ def request(job):
             existing["status"] = "QUEUED_FOR_SAFE_WINDOW"
             _write_queue(items)
     _publish_queued_state(job)
-    return {"status": "QUEUED_FOR_SAFE_WINDOW", "job": job, "reason": reason,
-            "message": ("Research request saved. It will run after the NSE cash-market sessions and "
-                        "the 5-minute post-close safety buffer (16:05 IST)."
-                        if allowed is False and reason == "NSE_MARKET_HOURS" else
-                        "Research request saved. It will run when the verified NSE calendar confirms a safe window."),
+    return {"status": "QUEUED_FOR_SAFE_WINDOW", "job": job,
+            "message": "Research request saved. It will run in the next safe research window.",
             "entry_authorized": False, "live_orders_enabled": False}
 
 
@@ -164,13 +160,12 @@ def _job_terminal(job):
 
 
 def _run_scheduler():
-    global _RUNNING, _LAST_WINDOW_WARNING_REASON
+    global _RUNNING
     while not _STOP.is_set():
         try:
             ready, reason = _market_close_ready()
             if ready:
                 _WINDOW_CLOSED.clear()
-                _LAST_WINDOW_WARNING_REASON = None
             else:
                 _WINDOW_CLOSED.set()
             if ready and not _RUNNING:
@@ -218,14 +213,10 @@ def _run_scheduler():
                         _RUNNING = False
             else:
                 if reason not in {"WAITING_FOR_POSTMARKET_OR_NONTRADING_DAY", "NON_TRADING_DAY"}:
-                    if reason != _LAST_WINDOW_WARNING_REASON:
-                        import logging
-                        logging.getLogger("tradingpartner.research").warning(
-                            "Deferred research scheduler window closed: %s", reason
-                        )
-                        _LAST_WINDOW_WARNING_REASON = reason
-                else:
-                    _LAST_WINDOW_WARNING_REASON = None
+                    import logging
+                    logging.getLogger("tradingpartner.research").warning(
+                        "Deferred research scheduler window closed: %s", reason
+                    )
         except Exception:
             # Fail closed: keep queued work persisted and retry on the next poll.
             import logging

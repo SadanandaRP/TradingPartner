@@ -121,8 +121,7 @@ def manage_strategy_positions(quotes_by_symbol):
                 timestamp_error=True
                 prior_session=False
             eod_freeze=(now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time())
-            # The shared protective-management policy already evaluated this exact mark/current-stop pair.
-            stop_hit=management["stop_hit"]
+            stop_hit=mark<=stop if side=="LONG" else mark>=stop
             candidate=management["candidate_stop"]
             improves=management["improves"]
             tightened_stop_hit=management["tightened_stop_hit"]
@@ -136,7 +135,7 @@ def manage_strategy_positions(quotes_by_symbol):
                 actions.append({"position_id":p["position_id"],"action":"CLOSED","reason":reason,"result":result})
                 continue
             previous_peak=Decimal(p["peak_r"] or "0")
-            improvement=management["improvement"]
+            improvement=(candidate-stop) if side=="LONG" else (stop-candidate)
             cooldown_ok=True
             if p.get("last_managed_at"):
                 try:

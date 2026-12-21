@@ -478,48 +478,25 @@ def _run():
                        intraday_status="WAITING", error=None)
     completed = 0
     ready_count = 0
-    pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tp-startup-history")
-    futures = {
-        pool.submit(_preload_symbol, symbol, equity=True, local_date=local_date): symbol
-        for symbol in equities
-    }
-    try:
-        pending = set(futures)
-        while pending:
-            if _stop.is_set():
-                for future in pending:
-                    future.cancel()
-                _set(status="STOPPED", completed_at=datetime.now(timezone.utc).isoformat(),
-                     duration_seconds=round(time.monotonic() - started, 3))
-                return
-            done = {future for future in pending if future.done()}
-            if not done:
-                _stop.wait(0.1)
-                continue
-            for future in done:
-                pending.remove(future)
-                symbol = futures[future]
-                try:
-                    _, ready, _ = future.result()
-                except Exception as exc:
-                    ready = False
-                    detail = _error_text(exc)
-                    _symbol_update(symbol, status="FAILED", error=detail)
-                    with _lock:
-                        _state["errors"].append(f"{symbol}: {detail}")
-                completed += 1
-                ready_count += int(ready)
-                _set(completed_equities=completed, ready_equities=ready_count,
-                     failed_equities=completed-ready_count)
-    finally:
-        # Do not use the executor context manager here: its implicit
-        # shutdown(wait=True) defeats cancellation and can keep application
-        # shutdown waiting for every queued symbol. Running tasks are bounded by
-        # the REST caller timeout; queued tasks are cancelled immediately.
-        # Wait for the at-most-two active requests to unwind (the REST caller
-        # enforces a 25-second deadline) before releasing the process lock.
-        # Pending, not-yet-started symbol tasks have already been cancelled.
-        pool.shutdown(wait=True, cancel_futures=_stop.is_set())
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="tp-startup-history") as pool:
+        futures = {
+            pool.submit(_preload_symbol, symbol, equity=True, local_date=local_date): symbol
+            for symbol in equities
+        }
+        for future in as_completed(futures):
+            symbol = futures[future]
+            try:
+                _, ready, _ = future.result()
+            except Exception as exc:
+                ready = False
+                detail = _error_text(exc)
+                _symbol_update(symbol, status="FAILED", error=detail)
+                with _lock:
+                    _state["errors"].append(f"{symbol}: {detail}")
+            completed += 1
+            ready_count += int(ready)
+            _set(completed_equities=completed, ready_equities=ready_count,
+                 failed_equities=completed-ready_count)
 
     final = snapshot()
     failed = bool(final["errors"])
@@ -598,11 +575,7 @@ def stop_history_preload_worker():
     with _lifecycle_lock:
         thread = _thread
     if thread and thread.is_alive():
-        # Each in-progress preload symbol makes at most one synchronous FYERS
-        # history call before checking _stop again. The REST caller has a
-        # 25-second hard caller deadline; allow that call to unwind so the
-        # nested ThreadPoolExecutor's non-daemon workers are joined as well.
-        thread.join(timeout=30.0)
+        thread.join(timeout=2.0)
     result = snapshot()
     result["worker_alive"] = bool(thread and thread.is_alive())
     return result

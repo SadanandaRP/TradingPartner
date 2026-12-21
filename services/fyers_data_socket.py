@@ -3599,7 +3599,6 @@ def _subscribe_feed_symbols(socket, symbols, data_type):
 
 _POST_CONNECT_SETUP_GUARD = threading.Lock()
 _POST_CONNECT_SETUP_PENDING = False
-_POST_CONNECT_SETUP_THREAD = None
 
 
 def _post_connect_setup(socket):
@@ -3661,7 +3660,7 @@ def _post_connect_setup(socket):
 
 def _schedule_post_connect_setup(socket):
     """Coalesce SDK connect/message callbacks into one asynchronous recovery."""
-    global _POST_CONNECT_SETUP_PENDING, _POST_CONNECT_SETUP_THREAD
+    global _POST_CONNECT_SETUP_PENDING
     if socket is None or _stopping.is_set():
         return False
     with _POST_CONNECT_SETUP_GUARD:
@@ -3670,22 +3669,17 @@ def _schedule_post_connect_setup(socket):
         _POST_CONNECT_SETUP_PENDING = True
 
     def run():
-        global _POST_CONNECT_SETUP_PENDING, _POST_CONNECT_SETUP_THREAD
+        global _POST_CONNECT_SETUP_PENDING
         try:
             _post_connect_setup(socket)
         finally:
             with _POST_CONNECT_SETUP_GUARD:
                 _POST_CONNECT_SETUP_PENDING = False
-                if _POST_CONNECT_SETUP_THREAD is threading.current_thread():
-                    _POST_CONNECT_SETUP_THREAD = None
 
     try:
-        worker = threading.Thread(
+        threading.Thread(
             target=run, name="TradingPartnerFyersPostConnectSetup", daemon=True,
-        )
-        with _POST_CONNECT_SETUP_GUARD:
-            _POST_CONNECT_SETUP_THREAD = worker
-        worker.start()
+        ).start()
         return True
     except Exception:
         with _POST_CONNECT_SETUP_GUARD:
@@ -4030,30 +4024,39 @@ def _start_fyers_data_socket():
 
 
 def _stop_fyers_data_socket():
-    """Request SDK disconnect and join all owned feed/pipeline threads boundedly."""
+    """Stop the read-only socket without waiting on SDK, callback, or worker threads.
+
+    FYERS' SDK close_connection() and its connect worker can block indefinitely
+    on Windows. Shutdown therefore only signals cancellation, detaches daemon
+    threads, and dispatches SDK close on a daemon helper. No thread join or
+    unbounded lock acquisition is allowed on the application shutdown path.
+    """
     global _socket, _thread
     _stopping.set()
     _recovery_cancel.set()
     _pipeline_stop.set()
-    _candle_builder_wakeup.set()
     _clear_message_queue()
 
-    acquired = _LOCK.acquire(timeout=0.5)
+    # Do not let a callback holding the data lock stall FastAPI shutdown.
+    acquired = _LOCK.acquire(timeout=0.05)
     try:
         socket, worker = _socket, _thread
         _socket = None
         _thread = None
         if acquired:
             _quotes.clear()
+            # Keep the process-local candle cache across an in-process reconnect.
             _last_day_volume.clear()
             _last_volume_date.clear()
             _last_volume_timestamp.clear()
             _last_trade_timestamp.clear()
             _last_observation_timestamp.clear()
-            _state.update(status="STOPPING", connected=False, symbols_seen=0,
+            _state.update(status="STOPPED", connected=False, symbols_seen=0,
                           recovery_required=False)
         else:
-            _state["status"] = "STOPPING"
+            # Best-effort scalar status only; leave shared collections for the
+            # callback holding the lock rather than mutating them concurrently.
+            _state["status"] = "STOPPED"
             _state["connected"] = False
             _state["recovery_required"] = False
     finally:
@@ -4066,56 +4069,27 @@ def _stop_fyers_data_socket():
                 socket.close_connection()
             except Exception:
                 _logger.warning("FYERS Data Socket close request failed.")
-        closer = threading.Thread(
+        threading.Thread(
             target=request_socket_close,
             name="TradingPartnerFyersSocketCloser",
             daemon=True,
-        )
-        closer.start()
-    else:
-        closer = None
+        ).start()
 
-    # The stop event makes queue workers and the watchdog exit promptly. Join
-    # every owned FYERS thread against one deadline rather than abandoning them
-    # immediately after requesting socket close.
-    deadline = time.monotonic() + 8.0
-    # Socket close is a best-effort SDK request on a daemon thread. Some
-    # FYERS SDK versions never return from close_connection(); it must not hold
-    # the database lock or prevent a clean application restart. Join the actual
-    # socket and candle/pipeline workers, but detach this close-request thread.
-    owned = [
-        thread for thread in (
-            [worker, _DEPTH_QUEUE_WORKER, _candle_builder_thread,
-             _pipeline_watchdog_thread, *_message_worker_threads.values()]
-        )
-        if thread is not None and thread is not threading.current_thread()
+    if worker and worker.is_alive():
+        worker.join(timeout=0.25)
+    active = [
+        thread.name for thread in threading.enumerate()
+        if thread.is_alive()
+        and thread.name.startswith("TradingPartnerFyers")
     ]
-    # The post-connect setup worker is socket-owned and tracked explicitly.
-    # Do not enumerate every FYERS-prefixed thread here: REST/SDK workers are
-    # separate resources and must not be misreported as socket pipeline workers.
-    with _POST_CONNECT_SETUP_GUARD:
-        setup_worker = _POST_CONNECT_SETUP_THREAD
-    if setup_worker is not None and setup_worker is not threading.current_thread():
-        owned.append(setup_worker)
-    for thread in owned:
-        if thread.is_alive():
-            thread.join(timeout=max(0.0, deadline - time.monotonic()))
-
-    active = [thread.name for thread in owned if thread.is_alive()]
-    with _LOCK:
-        _state["status"] = "STOPPING" if active else "STOPPED"
-    if active:
-        _logger.error("FYERS shutdown timed out; active workers: %s", ", ".join(active))
-    else:
-        _logger.info("FYERS socket and candle pipeline workers stopped cleanly.")
+    if worker and worker.is_alive():
+        _logger.info("FYERS Data Socket worker remains active after bounded shutdown.")
     return {
         "status": "STOPPING" if active else "STOPPED",
         "worker_detached": bool(worker and worker.is_alive()),
-        "socket_closer_alive": bool(closer and closer.is_alive() and not closer.daemon),
-        "socket_close_request_detached": bool(closer and closer.is_alive() and closer.daemon),
-        "post_connect_setup_pending": bool(setup_worker and setup_worker.is_alive()),
         "pipeline_workers_alive": active,
     }
+
 
 
 def start_fyers_data_socket():

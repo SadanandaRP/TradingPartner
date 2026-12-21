@@ -44,11 +44,6 @@ _STATE = {
 }
 
 
-def _required_indicators_available(state):
-    """Only ATR, VWAP and 15m ADX are active strategy readiness requirements."""
-    return all(value is not None for value in (state.atr14, state.vwap, state.adx14))
-
-
 def _decimal_text(value):
     return str(value) if value is not None else None
 
@@ -683,8 +678,10 @@ def _calculate_unlocked(payload):
         now_epoch - (latest_fifteen_timestamp + 900)
         if latest_fifteen_timestamp is not None else None
     )
-    # EMA20 and per-bar RVOL remain diagnostic-only, not strategy gates.
-    indicators_available = _required_indicators_available(state)
+    indicators_available = all(value is not None for value in (
+        state.ema20, state.atr14, state.vwap,
+        state.relative_volume20, state.adx14,
+    ))
     readiness_reason = None
     if not indicators_available:
         readiness_reason = "INDICATOR_WARMUP_INCOMPLETE"

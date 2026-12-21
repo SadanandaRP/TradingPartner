@@ -54,9 +54,9 @@ def main():
             "--port",
             "8501",
             # Do not let idle dashboard/API connections hold Ctrl+C shutdown
-            # open indefinitely. Active requests get up to forty-five seconds.
+            # open indefinitely. Active requests get at most five seconds.
             "--timeout-graceful-shutdown",
-            "75",
+            "5",
             "--timeout-keep-alive",
             "2",
         ],
@@ -78,9 +78,9 @@ def main():
         # Ctrl+C is delivered to console child processes as well. Let Uvicorn
         # handle it and run FastAPI shutdown hooks instead of killing it.
         try:
-            process.wait(timeout=85)
+            process.wait(timeout=12)
         except subprocess.TimeoutExpired:
-            print("Graceful shutdown exceeded 85 seconds; forcing server termination.")
+            print("Graceful shutdown timed out; forcing server termination.")
             process.kill()
             process.wait(timeout=3)
     except Exception:

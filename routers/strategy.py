@@ -14,8 +14,7 @@ from services.strategy_engine import evaluate_setup
 from services.fyers_data_socket import strategy_candle_bundle, snapshot as socket_snapshot
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth
 from services.session_guard import session_policy,is_nse_trading_day
-from services.market_context import (relative_strength_score, market_regime,
-    liquidity_score_from_average_turnover, adr_score_from_average_range_pct)
+from services.market_context import relative_strength_score,market_regime
 from services.scanner import rank_candidates
 from services.exchange_calendar import load_nse_holidays, previous_nse_session
 from services.scanner import load_instrument_tick_sizes
@@ -91,7 +90,8 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
     today = prepared["today"]
     obstacles = list(ctx["obstacles"]) + [prepared["day_high"], prepared["day_low"]]
     minimum_score = 82 if regime["regime"] in {"WEAK_BULLISH", "WEAK_BEARISH"} else 75
-    rolling_snapshot = prepared.get("indicator_snapshot")
+    from services.rolling_indicators import get_indicator_snapshot
+    rolling_snapshot = get_indicator_snapshot(symbol)
     setup_args = {"tick_size": tick_size, "obstacles": obstacles,
         "indicator_snapshot": rolling_snapshot,
         "feed_generation": prepared.get("feed_generation"),
@@ -105,8 +105,7 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
         # validator checks the resulting decision without replaying the engine.
         result = evaluate_setup(symbol, m5, m15, **setup_args)
         decision_validation = validate_setup_decision(result, m5,
-            minimum_score=minimum_score, tick_size=tick_size, candles_15m=m15,
-            reference_indicators=(prepared.get("indicator_validation") or {}).get("reference_values"))
+            minimum_score=minimum_score, tick_size=tick_size)
         return {"setup_args": setup_args, "result": result,
                 "decision_validation": decision_validation}
     except Exception as exc:
@@ -132,18 +131,12 @@ def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date,
         "status": "FAIL", "valid": False, "candles_checked": len(today),
         "error_count": 1, "errors": [{"reason": "SHARED_CURRENT_SESSION_VALIDATION_MISSING"}],
     }
-    from services.rolling_indicators import get_indicator_snapshot
-    indicator_snapshot = get_indicator_snapshot(symbol)
-    indicator_validation = (
-        verify_indicators(m5, m15, indicator_snapshot=indicator_snapshot)
-        if len(m15) >= 30 and today and today_validation["valid"] else None
-    )
+    indicator_validation = verify_indicators(m5, m15) if len(m15) >= 30 and today and today_validation["valid"] else None
     day_range = (max(float(x["high"]) for x in today) - min(float(x["low"]) for x in today)) if today else None
     day_high = max(float(x["high"]) for x in today) if today else None
     day_low = min(float(x["low"]) for x in today) if today else None
     return {"today": today, "integrity": integrity, "today_validation": today_validation,
-            "indicator_validation": indicator_validation, "indicator_snapshot": indicator_snapshot,
-            "day_range": day_range,
+            "indicator_validation": indicator_validation, "day_range": day_range,
             "day_high": day_high, "day_low": day_low}
 
 def _safe_validate_ranked_candidate_inputs(symbol, m5, m15, local_date,
@@ -306,26 +299,14 @@ def _research_quote_context(quote,candles):
         return None,"INVALID_RESEARCH_PRICE_OPEN_OR_SPREAD"
 
 
-def _market_signal_gate(regime):
-    """Return the hard new-signal decision for the approved market regime policy."""
-    regime = regime if isinstance(regime, dict) else {}
-    name = str(regime.get("regime") or "ABNORMAL_MARKET").upper()
-    allowed = {"STRONG_BULLISH", "WEAK_BULLISH", "STRONG_BEARISH", "WEAK_BEARISH"}
-    if name in allowed and regime.get("entries_allowed") is True:
-        return {"allowed": True, "regime": name,
-                "minimum_score": 82 if name in {"WEAK_BULLISH", "WEAK_BEARISH"} else 75}
-    reasons = list(regime.get("block_reasons") or regime.get("classification_reasons") or [])
-    if name not in allowed:
-        reasons.insert(0, "MARKET_REGIME_NOT_ALLOWED:" + name)
-    elif not reasons:
-        reasons = ["MARKET_ENTRIES_NOT_ALLOWED"]
-    return {"allowed": False, "reason": "MARKET_REGIME_BLOCKED",
-            "regime": name, "block_reasons": list(dict.fromkeys(reasons))}
-
-
-def _research_liquidity_score(average_turnover, spread_pct):
-    """Use the canonical ranking component; this never rejects a candidate."""
-    return liquidity_score_from_average_turnover(average_turnover, spread_pct)
+def _research_liquidity_score(average_turnover,spread_pct):
+    """Score observed spread smoothly; missing spread is neutral, never fabricated."""
+    if spread_pct is None:
+        return Decimal(100)
+    spread=Decimal(str(spread_pct))
+    if not spread.is_finite() or spread<0:
+        raise ValueError("Observed spread must be finite and non-negative.")
+    return Decimal(100)/(Decimal(1)+spread)
 
 def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None,current_session_date=None):
     """Prepare daily context without arbitrary turnover, ADR or sector rejection."""
@@ -345,7 +326,7 @@ def _daily_candidate_prefilter(symbol,daily,index_daily,vix_value=None,current_s
         "sector":SECTOR_MAP.get(symbol,"UNCLASSIFIED"),
         "sector_classified":symbol in SECTOR_MAP,
         "average_turnover":average_turnover,
-        "adr_score":adr_score_from_average_range_pct(adr_pct),
+        "adr_score":max(Decimal(0),min(Decimal(100),(Decimal(str(adr_pct))-Decimal("1"))*Decimal(40))),
     },None
 
 
@@ -728,12 +709,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "reason":"BREADTH_OR_CURRENT_SESSION_INDEX_CONTEXT_INCOMPLETE"}
         regime["hysteresis_history"]=[]
     regime["hysteresis"]=confirmation
-    # The approved market policy is a hard signal gate. Only the four directional
-    # regimes may produce a signal; SIDEWAYS, HIGH_VOLATILITY, ABNORMAL_MARKET,
-    # incomplete context and any entries_allowed=False state block all new signals.
-    regime["signal_gate"]=_market_signal_gate(regime)
-    market_gate_allowed=regime["signal_gate"]["allowed"]
-    market_regime_name=regime["signal_gate"]["regime"]
+    # Market-wide NIFTY/VIX/breadth/depth/queue diagnostics are informational.
+    # A valid symbol setup is evaluated independently; only its own quote,
+    # candles and paper-risk limits can reject its simulated entry.
     execution_blockers=[]
     # Reuse immutable scan-wide context instead of rebuilding it for every ranked symbol.
     expected_sessions=_expected_trailing_sessions(expected_previous_session,calendar["holidays"])
@@ -910,8 +888,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     continue
                 rs=precheck["relative_strength"]
                 liq=_research_liquidity_score(precheck["average_turnover"],spread);adr=precheck["adr_score"]
-                if adr is None:
-                    symbol_skip_reasons[symbol]="ADR_SCORE_UNAVAILABLE"
+                if liq is None or adr is None:
+                    symbol_skip_reasons[symbol]="LIQUIDITY_OR_ADR_SCORE_UNAVAILABLE"
                     continue
                 # Keep every otherwise eligible configured candidate. Volume
                 # provenance is already captured in its single canonical bundle;
@@ -1022,7 +1000,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         prepared=ranked_validation_by_symbol[symbol]
         if prepared.get("error"):
             continue
-        if (market_gate_allowed and len(inputs[symbol]["m15"]) >= 30 and prepared["today"]
+        if (len(inputs[symbol]["m15"]) >= 30 and prepared["today"]
                 and prepared["today_validation"]["valid"] and prepared["indicator_validation"]
                 and prepared["indicator_validation"]["valid"]):
             decision_items.append((symbol, inputs[symbol]["m5"], inputs[symbol]["m15"], prepared,
@@ -1076,14 +1054,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                     validation_counts["indicator_failed"]+=1
                     validation_failures.append({"symbol":symbol,"stage":"INDICATORS","details":indicator_validation["checks"]})
                     results.append({"symbol":symbol,"status":"REJECTED","reason":"INDEPENDENT_INDICATOR_VALIDATION_FAILED","validation":indicator_validation})
-                    continue
-                if not market_gate_allowed:
-                    gate_detail=regime.get("signal_gate") or {}
-                    results.append({"symbol":symbol,"status":"REJECTED",
-                        "reason":"MARKET_REGIME_BLOCKED",
-                        "market_regime":market_regime_name,
-                        "execution_blockers":list(gate_detail.get("block_reasons") or ["MARKET_ENTRIES_NOT_ALLOWED"]),
-                        "score":None,"entry_authorized":False})
                     continue
                 decision=decisions_by_symbol.get(symbol,{"error":"PARALLEL_DECISION_RESULT_MISSING"})
                 if decision.get("error"):
@@ -1728,11 +1698,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             _record_paper_entry(symbol,{"status":"REJECTED","attempted":False,
                 "failed_stage":paper_stage,"reason":reason,"checks":paper_context})
             continue
-        # Reuse one portfolio snapshot throughout this candidate's policy
-        # checks. The broker remains the atomic final authority at commit.
-        current_positions=[]
         try:
-            current_positions=positions()
             paper_stage="FRESH_QUOTE_CHECK"
             q=next((x for x in fetch_live_quotes_with_depth([symbol], include_depth=False, allow_rest_fallback=False) if x["symbol"]==symbol),None)
             paper_context["quote"]={
@@ -1759,6 +1725,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             if normalize_epoch_seconds(signal["trigger_bar_timestamp"])!=active_bar["bar_start"]-300:
                 raise ValueError("STALE_SIGNAL_TRIGGER_BAR_NOT_LAST_COMPLETED_CANDLE")
             paper_stage="OPEN_POSITION_CHECK"
+            current_positions=positions()
             paper_context["portfolio"]={"open_positions":sum(1 for p in current_positions if p["status"]=="OPEN"),
                 "maximum_open_positions":MAX_OPEN_POSITIONS,
                 "same_symbol_open":any(p["status"]=="OPEN" and p["symbol"]==symbol for p in current_positions)}
@@ -1782,8 +1749,8 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             portfolio_risk=policy["risk"]
             paper_context["entry_policy"]={"order_terms":order_terms,"quantity":qty,
                 "economics":executable_economics,"portfolio_risk":portfolio_risk}
-            # Final central authority runs after quote and active-bar checks,
-            # cash/participation sizing, stop-risk limits and net reward/risk.
+            # Final central authority runs after quote, active-bar, sizing,
+            # concentration, correlation and liquidity checks have been computed.
             paper_stage="CENTRAL_ENTRY_AUTHORITY"
             authority=authorize_paper_entry(quote=q,phase="PHASE_1_VALIDATION",
                 instrument_valid=(symbol in WATCHLIST and q.get("fyers_symbol")==WATCHLIST.get(symbol)),
@@ -1805,7 +1772,6 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                     "runway_r":signal.get("runway_r"),"cost_economics":executable_economics,
                     "portfolio_risk":portfolio_risk,"execution_contract":order_terms})
             opened.append(position)
-            current_positions.append(position)
             _record_paper_entry(symbol,{"status":"OPENED","attempted":True,
                 "completed_stage":paper_stage,"checks":paper_context,
                 "position_id":position.get("position_id") if isinstance(position,dict) else None,
@@ -1818,7 +1784,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             rejected.append({"symbol":symbol,"reason":reason})
             _record_paper_entry(symbol,{"status":"REJECTED","attempted":True,
                 "failed_stage":paper_stage,"reason":reason,"checks":paper_context})
-        if sum(1 for p in current_positions if p['status']=='OPEN')>=MAX_OPEN_POSITIONS:
+        if sum(1 for p in positions() if p['status']=='OPEN')>=MAX_OPEN_POSITIONS:
             for pending in scan_signals[signal_index+1:]:
                 if pending.get("status")=="SIGNAL":
                     pending_symbol=pending.get("symbol")

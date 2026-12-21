@@ -15,20 +15,11 @@ def test_market_close_gate_blocks_before_safe_window(monkeypatch):
     assert reason == "NSE_MARKET_HOURS"
 
 
-def test_market_close_gate_blocks_during_post_close_session(monkeypatch):
+def test_market_close_gate_allows_after_safe_window_on_trading_day(monkeypatch):
     monkeypatch.setattr(scheduler, "load_nse_holidays", lambda: {
         "available": True, "holidays": set(), "reason": None
     })
-    ready, reason = scheduler._market_close_ready(datetime(2026, 12, 10, 16, 4, tzinfo=IST))
-    assert ready is False
-    assert reason == "NSE_MARKET_HOURS"
-
-
-def test_market_close_gate_allows_after_post_close_buffer(monkeypatch):
-    monkeypatch.setattr(scheduler, "load_nse_holidays", lambda: {
-        "available": True, "holidays": set(), "reason": None
-    })
-    ready, reason = scheduler._market_close_ready(datetime(2026, 12, 10, 16, 5, tzinfo=IST))
+    ready, reason = scheduler._market_close_ready(datetime(2026, 12, 10, 15, 35, tzinfo=IST))
     assert ready is True
     assert reason == "POST_MARKET_SAFE_WINDOW"
 
@@ -88,7 +79,6 @@ def test_deferred_requests_are_persisted_and_deduplicated(tmp_path, monkeypatch)
     initialize_database()
     monkeypatch.setattr(scheduler, "_active_job", lambda: None)
     monkeypatch.setattr(scheduler, "_publish_queued_state", lambda job: None)
-    monkeypatch.setattr(scheduler, "_research_window", lambda: (False, "NSE_MARKET_HOURS"))
 
     first = scheduler.request("historical_validation")
     second = scheduler.request("historical_validation")
@@ -119,29 +109,3 @@ def test_deferred_job_is_not_terminal_while_queued_or_running(monkeypatch):
     assert scheduler._job_terminal("historical_validation") is False
     monkeypatch.setattr(worker, "snapshot", lambda: {"status": "COMPLETE"})
     assert scheduler._job_terminal("historical_validation") is True
-
-
-
-def test_deferred_request_is_persisted_when_calendar_is_unavailable(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    import core.database as database
-    from core.database import initialize_database
-
-    monkeypatch.setattr(
-        database, "settings",
-        SimpleNamespace(database_path=str(tmp_path / "deferred-calendar-unavailable.db")),
-    )
-    initialize_database()
-    monkeypatch.setattr(scheduler, "_active_job", lambda: None)
-    monkeypatch.setattr(scheduler, "_publish_queued_state", lambda job: None)
-    monkeypatch.setattr(
-        scheduler, "_research_window",
-        lambda: (False, "NSE_HOLIDAY_CALENDAR_STALE"),
-    )
-
-    result = scheduler.request("missed_trade_audit")
-    snapshot = scheduler.queue_snapshot()
-
-    assert result["status"] == "QUEUED_FOR_SAFE_WINDOW"
-    assert result["reason"] == "NSE_HOLIDAY_CALENDAR_STALE"
-    assert [item["job"] for item in snapshot["queued_jobs"]] == ["missed_trade_audit"]
