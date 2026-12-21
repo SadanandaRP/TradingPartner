@@ -1366,6 +1366,20 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
 
  const chainRows=Array.isArray(p.feed_diagnostics?.candles?.per_symbol_candle_diagnostics)?p.feed_diagnostics.candles.per_symbol_candle_diagnostics:[];
  const progressBody=$('candle-source-chain-progress');
+ const stampList=values=>(Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—');
+ const explainSource=(label,diag)=>{
+  if(!diag||typeof diag!=='object')return label+': unavailable';
+  const observed=stampList(diag.observed_source_timestamps);
+  const completed=stampList(diag.completed_source_timestamps);
+  const missing=stampList(diag.missing_source_timestamps);
+  const forming=stampList(diag.forming_source_timestamps);
+  const pending=stampList(diag.pending_source_timestamps);
+  const unconfirmed=Array.isArray(diag.unconfirmed_source_diagnostics)&&diag.unconfirmed_source_diagnostics.length
+   ?diag.unconfirmed_source_diagnostics.map(x=>fmtTime(x.timestamp)+' ('+String(x.reason||'unconfirmed')+')').join(', '):'—';
+  return label+' · '+String(diag.status||'UNKNOWN')+(diag.reason?' · '+diag.reason:'')+
+   ' | observed: '+observed+' | completed: '+completed+' | missing: '+missing+
+   ' | unconfirmed: '+unconfirmed+' | forming: '+forming+' | pending close: '+pending;
+ };
  if(progressBody){
   const rows=[];
   const statusOf=diag=>String(diag?.status||'WAITING').toUpperCase();
@@ -1376,8 +1390,10 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const oneMinute=Number(continuity.recent_completed_minutes||0);
    const oneMinuteExpected=Number(continuity.recent_expected_minutes||0);
    const stages=[];
+   const stageDiagnostics={};
    const stageValue=tf=>{
     const diag=item.candles?.[tf]?.construction_diagnostic||{};
+    stageDiagnostics[tf]=diag;
     if(tf==='15m'&&diag.required_for_scanner===false)return '—';
     const expected=Number(diag.expected_source_count)||(tf==='5m'?5:3);
     const closed=diag.latest_closed_bucket&&typeof diag.latest_closed_bucket==='object'?diag.latest_closed_bucket:null;
@@ -1396,9 +1412,41 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const degraded=continuityStatus==='DEGRADED'||stages.some(stage=>['DEGRADED','BLOCKED','ERROR','FAILED'].includes(stage.status));
    const ready=!degraded&&oneMinuteExpected>0&&oneMinute>=oneMinuteExpected&&stages.every(stage=>stage.complete&&['READY','VALID','COMPLETED','COMPLETE'].includes(stage.status));
    const overall=degraded?'DEGRADED':ready?'READY':'BUILDING';
-   rows.push('<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+oneMinute+'/'+oneMinuteExpected+'</td><td>'+fiveMinute+'</td><td>'+fifteenMinute+'</td><td><span class="candles-chain-status '+overall.toLowerCase()+'">'+overall+'</span></td></tr>');
+   const minuteDetail=[
+    '1m recent expected: '+stampList(continuity.recent_expected_timestamps),
+    '1m completed: '+stampList(continuity.recent_completed_timestamps),
+    '1m forming: '+stampList(continuity.recent_forming_timestamps),
+    '1m no-trade: '+stampList(continuity.recent_no_trade_timestamps),
+    '1m feed-gap: '+stampList(continuity.recent_feed_gap_timestamps),
+    '1m unconfirmed: '+(Array.isArray(continuity.recent_unconfirmed_details)&&continuity.recent_unconfirmed_details.length
+      ?continuity.recent_unconfirmed_details.map(x=>fmtTime(x.timestamp)+' ('+String(x.reason||'unconfirmed')+')').join(', ')
+      :stampList(continuity.recent_unconfirmed_timestamps))
+   ].join(' | ');
+   const detailLines=[minuteDetail,explainSource('5m current',stageDiagnostics['5m']),
+    explainSource('5m latest closed',stageDiagnostics['5m']?.latest_closed_bucket),
+    explainSource('15m current',stageDiagnostics['15m']),
+    explainSource('15m latest closed',stageDiagnostics['15m']?.latest_closed_bucket)].join(' || ');
+   const detail='<details class="candles-chain-detail"><summary>trace</summary><div>'+escHtml(detailLines)+'</div></details>';
+   rows.push('<tr><td><b>'+escHtml(symbol)+'</b>'+detail+'</td><td>'+oneMinute+'/'+oneMinuteExpected+'</td><td>'+fiveMinute+'</td><td>'+fifteenMinute+'</td><td><span class="candles-chain-status '+overall.toLowerCase()+'">'+overall+'</span></td></tr>');
   });
   progressBody.innerHTML=rows.join('')||'<tr><td colspan="5" class="empty-cell">No source-chain diagnostics returned.</td></tr>';
+ }
+ const workerSummary=$('candle-source-chain-worker');
+ if(workerSummary){
+  const build=progress||{};
+  const queue=p.feed_diagnostics?.message_queue||{};
+  const shards=Object.values(queue.shards||{});
+  const latestProcessed=shards.map(x=>Number(x.last_processed_at)||0).filter(x=>x>0).sort((a,b)=>b-a)[0]||null;
+  const cycle=build.cycle_timing||{};
+  const workerErrors=Number(queue.worker_errors||0);
+  workerSummary.textContent='BUILDER '+String(build.stage||'UNKNOWN')+
+   (build.active_symbol?' · ACTIVE '+build.active_symbol:'')+
+   ' · CYCLE '+(cycle.started_at?snapshotClock(cycle.started_at*1000):'—')+
+   ' → '+(cycle.completed_at?snapshotClock(cycle.completed_at*1000):'RUNNING / NOT RECORDED')+
+   ' · TICKS '+Number(queue.processed||0)+' / '+Number(queue.enqueued||0)+
+   ' · PENDING '+Number(queue.pending||0)+' · ERRORS '+workerErrors+
+   ' · LAST TICK '+(latestProcessed?snapshotClock(latestProcessed*1000):'—');
+  workerSummary.title='Queue counters are FYERS message-worker diagnostics. Cycle timing belongs to the sequential candle builder; they are separate workers.';
  }
 
  const transportGrid=$('datafeed-transport-health');
