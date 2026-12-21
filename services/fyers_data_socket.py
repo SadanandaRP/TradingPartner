@@ -197,7 +197,7 @@ def _one_minute_session_continuity_diagnostic(
             valid_rows.append((stamp, row))
 
     elapsed_rows = [
-        (stamp, row) for stamp, row in valid_rows if stamp + 60 <= now
+        (stamp, row) for stamp, row in valid_rows if stamp + 76 <= now
     ]
     observed_stamps = {stamp for stamp, _ in elapsed_rows}
     completed_stamps = {
@@ -205,8 +205,10 @@ def _one_minute_session_continuity_diagnostic(
     }
     unconfirmed_stamps = observed_stamps - completed_stamps
 
+    # A 16s close grace matches the live builder's late-tick acceptance
+    # window; do not report the just-ended minute as missing/unconfirmed yet.
     latest_closed_minute = min(
-        int(now // 60) * 60 - 60,
+        int((now - 76) // 60) * 60,
         session_close - 60,
     )
     expected_stamps = (
