@@ -480,6 +480,7 @@ _CALLBACK_DIAGNOSTICS = {
 }
 # Bounded raw callback evidence; diagnostic only, never used to create candles.
 _CALLBACK_MINUTE_OBSERVATIONS = {}
+_CALLBACK_SOURCE_MINUTE_OBSERVATIONS = {}
 _QUEUE_OVERFLOW_EVENT = threading.Event()
 _DEPTH_QUEUE_OVERFLOW_EVENT = threading.Event()
 _DEPTH_QUEUE_DIAGNOSTICS = {
@@ -3252,30 +3253,10 @@ def snapshot():
             symbol: {int(stamp): dict(row) for stamp, row in rows.items()}
             for symbol, rows in _CALLBACK_MINUTE_OBSERVATIONS.items()
         }
-    # Keep receipt-minute evidence for trace display, but classify candle
-    # minutes using the exchange/source timestamp carried by each callback.
-    callback_source_minute_observations = {}
-    for symbol, receipt_rows in callback_minute_observations.items():
-        source_rows = {}
-        for receipt_stamp, receipt_row in receipt_rows.items():
-            source_stamp = receipt_row.get("latest_source_timestamp")
-            if source_stamp is None:
-                continue
-            try:
-                source_minute = int(float(source_stamp) // 60) * 60
-            except (TypeError, ValueError, OverflowError):
-                continue
-            target = source_rows.setdefault(source_minute, {
-                "callback_count": 0, "symbol_update_count": 0,
-                "latest_source_timestamp": None, "timestamp_source": None,
-                "receipt_minutes": [],
-            })
-            target["callback_count"] += int(receipt_row.get("callback_count") or 0)
-            target["symbol_update_count"] += int(receipt_row.get("symbol_update_count") or 0)
-            target["receipt_minutes"].append(receipt_stamp)
-            if target["latest_source_timestamp"] is None or float(source_stamp) > float(target["latest_source_timestamp"]):
-                target["latest_source_timestamp"] = source_stamp
-                target["timestamp_source"] = receipt_row.get("timestamp_source")
+        callback_source_minute_observations = {
+            symbol: {int(stamp): dict(row) for stamp, row in rows.items()}
+            for symbol, rows in _CALLBACK_SOURCE_MINUTE_OBSERVATIONS.items()
+        }
     with _QUEUE_DIAGNOSTICS_LOCK:
         queue_diagnostics = dict(_queue_diagnostics)
         queue_shard_diagnostics = {key: dict(value) for key, value in _queue_shard_diagnostics.items()}
@@ -3782,6 +3763,7 @@ def _post_connect_setup(socket):
                     symbol_callbacks={},
                 )
                 _CALLBACK_MINUTE_OBSERVATIONS.clear()
+                _CALLBACK_SOURCE_MINUTE_OBSERVATIONS.clear()
             _state.update(status="BOOTSTRAPPING", connected=True,
                           recovery_required=True, last_error=None)
         _subscribe_feed_symbols(socket, _SYMBOLS, "SymbolUpdate")
@@ -3936,6 +3918,22 @@ def _on_message(message):
                                 if payload.get("type") == "sf"
                                 else "EXCHANGE_FEED_TIME"
                             )
+                            source_minute_start = int(source_stamp // 60) * 60
+                            source_observations = _CALLBACK_SOURCE_MINUTE_OBSERVATIONS.setdefault(symbol, {})
+                            source_minute_row = source_observations.setdefault(source_minute_start, {
+                                "callback_count": 0, "symbol_update_count": 0,
+                                "latest_source_timestamp": None, "timestamp_source": None,
+                            })
+                            source_minute_row["callback_count"] += 1
+                            source_minute_row["symbol_update_count"] += 1
+                            source_minute_row["latest_source_timestamp"] = (
+                                source_stamp
+                                if source_minute_row.get("latest_source_timestamp") is None
+                                else max(int(source_minute_row["latest_source_timestamp"]), int(source_stamp))
+                            )
+                            source_minute_row["timestamp_source"] = minute_row["timestamp_source"]
+                            for old_source_minute in sorted(source_observations)[:-180]:
+                                source_observations.pop(old_source_minute, None)
                             if payload.get("type") == "sf":
                                 minute_row["latest_trade_timestamp"] = (
                                     source_stamp
