@@ -4073,9 +4073,13 @@ def _stop_fyers_data_socket():
     # every owned FYERS thread against one deadline rather than abandoning them
     # immediately after requesting socket close.
     deadline = time.monotonic() + 8.0
+    # Socket close is a best-effort SDK request on a daemon thread. Some
+    # FYERS SDK versions never return from close_connection(); it must not hold
+    # the database lock or prevent a clean application restart. Join the actual
+    # socket and candle/pipeline workers, but detach this close-request thread.
     owned = [
         thread for thread in (
-            [worker, closer, _DEPTH_QUEUE_WORKER, _candle_builder_thread,
+            [worker, _DEPTH_QUEUE_WORKER, _candle_builder_thread,
              _pipeline_watchdog_thread, *_message_worker_threads.values()]
         )
         if thread is not None and thread is not threading.current_thread()
@@ -4104,7 +4108,8 @@ def _stop_fyers_data_socket():
     return {
         "status": "STOPPING" if active else "STOPPED",
         "worker_detached": bool(worker and worker.is_alive()),
-        "socket_closer_alive": bool(closer and closer.is_alive()),
+        "socket_closer_alive": bool(closer and closer.is_alive() and not closer.daemon),
+        "socket_close_request_detached": bool(closer and closer.is_alive() and closer.daemon),
         "pipeline_workers_alive": active,
     }
 
