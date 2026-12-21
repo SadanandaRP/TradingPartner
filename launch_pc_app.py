@@ -80,12 +80,13 @@ def main():
         process.wait()
     except KeyboardInterrupt:
         # The server runs in its own Windows process group, so the console
-        # interrupt reaches this launcher only. Forward exactly one SIGINT to
-        # Uvicorn so its normal signal handler runs FastAPI lifespan shutdown.
+        # interrupt reaches this launcher only. Windows disables CTRL+C for a
+        # newly-created process group, so use CTRL+BREAK to reach Uvicorn's
+        # normal signal handler and run FastAPI lifespan shutdown.
         if process.poll() is None:
             try:
                 if os.name == "nt":
-                    process.send_signal(signal.CTRL_C_EVENT)
+                    process.send_signal(signal.CTRL_BREAK_EVENT)
                 else:
                     process.send_signal(signal.SIGINT)
             except (OSError, ProcessLookupError):
