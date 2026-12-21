@@ -291,12 +291,12 @@ def _nse_feed_session(now_epoch):
 
 
 def _candle_quality_coverage(symbol_rows, expected_symbols, scanner_audit=None):
- """Separate candle presence, freshness and verified source continuity."""
+ """Report independent candle presence, price, provenance and freshness dimensions."""
  thresholds = {"1m": 120.0, "5m": 360.0, "15m": 1200.0}
  result = {}
  for timeframe, max_age in thresholds.items():
-  available, recent, continuous = [], [], []
-  missing_reasons = {}
+  available, price_valid, source_valid, recent, continuous = [], [], [], [], []
+  missing_reasons, quality_reasons = {}, {}
   audit = scanner_audit if isinstance(scanner_audit, dict) else {}
   if timeframe == "1m":
    feed_valid_symbols = set(audit.get("symbols_with_live_local_1m_candle_records") or [])
@@ -314,66 +314,51 @@ def _candle_quality_coverage(symbol_rows, expected_symbols, scanner_audit=None):
     available.append(symbol)
    quality = frame.get("latest_quality") or {}
    age = frame.get("latest_completed_age_seconds")
-   observed_complete = (
-    quality.get("price_quality") == "VALID"
-    and quality.get("coverage_status") == "COMPLETE"
-    and quality.get("source_provenance") == "OBSERVED"
-   )
-   if (observed_complete and quality.get("freshness") == "FRESH"
-       and isinstance(age, (int, float)) and 0 <= age <= max_age):
-    recent.append(symbol)
-
+   has_price = quality.get("price_quality") == "VALID"
+   has_source = quality.get("coverage_status") == "COMPLETE" and quality.get("source_provenance") == "OBSERVED"
+   if has_price: price_valid.append(symbol)
+   if has_source: source_valid.append(symbol)
+   is_fresh = quality.get("freshness") == "FRESH" and isinstance(age, (int, float)) and not isinstance(age, bool) and 0 <= age <= max_age
+   if has_price and has_source and is_fresh: recent.append(symbol)
    if timeframe == "1m":
     continuity = item.get("local_1m_session_continuity") or {}
     completed = int(continuity.get("completed_minutes") or frame.get("completed_candles") or 0)
-    # A quiet clock minute is not a failed 1m source candle. Judge the latest
-    # completed candle on its own observed source, price quality and freshness;
-    # retain missing-minute counts as diagnostics rather than a continuity gate.
-    is_continuous = (
-     observed_complete and quality.get("freshness") == "FRESH"
-     and isinstance(age, (int, float)) and 0 <= age <= max_age
-    )
-    reason = (
-     "NO_OBSERVED_1M_CANDLES" if completed == 0 else
-     "LATEST_1M_CANDLE_NOT_SOURCE_VALID" if not is_continuous else
-     "RECENT_1M_CANDLE_SOURCE_VALID_GAPS_DIAGNOSTIC_ONLY"
-    )
+    is_continuous = has_price and has_source and is_fresh
+    reason = "NO_OBSERVED_1M_CANDLES" if completed == 0 else "LATEST_1M_CANDLE_NOT_SOURCE_VALID" if not is_continuous else "RECENT_1M_CANDLE_SOURCE_VALID_GAPS_DIAGNOSTIC_ONLY"
    else:
     diagnostic = frame.get("construction_diagnostic") or {}
-    is_continuous = observed_complete
-    reason = (
-     diagnostic.get("reason")
-     or (quality.get("reasons") or [None])[0]
-     or ("SOURCE_CHAIN_VALID" if is_continuous else "SOURCE_CHAIN_NOT_VERIFIED")
-    )
-   if is_continuous:
-    continuous.append(symbol)
-   else:
-    missing_reasons[symbol] = str(reason)
-
+    is_continuous = has_price and has_source
+    reason = diagnostic.get("reason") or (quality.get("reasons") or [None])[0] or ("SOURCE_CHAIN_VALID" if is_continuous else "SOURCE_CHAIN_NOT_VERIFIED")
+   if is_continuous: continuous.append(symbol)
+   else: missing_reasons[symbol] = str(reason)
+   if not (has_price and has_source and is_fresh):
+    quality_reasons[symbol] = {
+     "price": quality.get("price_quality") or "UNKNOWN",
+     "source": quality.get("source_provenance") or "UNKNOWN",
+     "coverage": quality.get("coverage_status") or "UNKNOWN",
+     "freshness": quality.get("freshness") or "UNKNOWN",
+     "age_seconds": age,
+     "reasons": list(quality.get("reasons") or []),
+     "construction_reason": (frame.get("construction_diagnostic") or {}).get("reason"),
+    }
   result[timeframe] = {
    "symbols_with_any_completed_candle": len(available),
+   "symbols_with_price_valid_candle": len(price_valid),
+   "symbols_with_source_valid_candle": len(source_valid),
    "symbols_with_recent_valid_candle": len(recent),
    "symbols_with_continuous_source": len(continuous),
    "symbols_with_feed_valid_candle": len(feed_valid_symbols),
    "feed_valid_required_symbols": feed_required_count,
-   "symbols_missing_feed_valid_candle": [
-    s for s in expected_symbols
-    if (timeframe != "15m" or s != "NSE:INDIAVIX-INDEX") and s not in feed_valid_symbols
-   ],
+   "symbols_missing_feed_valid_candle": [s for s in expected_symbols if (timeframe != "15m" or s != "NSE:INDIAVIX-INDEX") and s not in feed_valid_symbols],
    "symbols_missing_recent_valid_candle": [s for s in expected_symbols if s not in recent],
    "symbols_missing_continuous_source": [s for s in expected_symbols if s not in continuous],
    "symbols_missing_continuous_source_reasons": missing_reasons,
+   "symbols_with_quality_exceptions": quality_reasons,
    "symbols_with_any_completed_candle_list": available,
    "window_max_age_seconds": max_age,
-   "continuity_definition": (
-    "The latest completed 1m candle is fresh, price-valid and observed; missing clock minutes remain diagnostics and do not invalidate that candle."
-    if timeframe == "1m" else
-    "Latest completed candle has exact, complete, observed source constituents."
-   ),
+   "continuity_definition": "Price validity, source provenance and freshness are independent. Missing clock minutes remain diagnostics and do not invalidate an otherwise valid latest 1m candle." if timeframe == "1m" else "Price validity, complete observed source provenance and freshness are reported independently; source-chain diagnostics explain missing derived bars.",
   }
  return result
-
 
 def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=None):
  """Report transport, quote and scanner-ready feed health from socket cache only."""
