@@ -2671,6 +2671,10 @@ def _handle_message_ordered(message):
         "change": message.get("ch"), "change_pct": message.get("chp"),
         "source": "FYERS_DATA_SOCKET",
     }
+    should_update_candles = bool(
+        (is_index and timestamp_source == "EXCHANGE_FEED_TIME")
+        or (not is_index and 0 <= received_at - traded_at <= 15)
+    )
     with _LOCK:
         previous_trade = _last_trade_timestamp.get(symbol)
         if traded_at is not None and previous_trade is not None and traded_at < previous_trade:
@@ -2682,13 +2686,12 @@ def _handle_message_ordered(message):
                 _trace_candle(symbol, "rejected", "OUT_OF_ORDER_INDEX_OBSERVATION", stamp=observation_at)
                 return False
             _last_observation_timestamp[symbol] = observation_at
-        if traded_at is not None:
+        # Only candle-eligible equity trades advance the ordering watermark.
+        # A delayed (>15s) quote must not make a later-arriving, still-fresh
+        # exchange trade look out of order and suppress its 1m candle update.
+        if traded_at is not None and should_update_candles:
             _last_trade_timestamp[symbol] = traded_at
         _quotes[symbol] = quote
-        should_update_candles = bool(
-            (is_index and timestamp_source == "EXCHANGE_FEED_TIME")
-            or (not is_index and 0 <= received_at - traded_at <= 15)
-        )
         quote["candle_eligible"] = should_update_candles
         quote["candle_skip_reason"] = (
             None if should_update_candles
