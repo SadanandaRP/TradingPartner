@@ -1420,7 +1420,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
       ' complete='+Boolean(x.complete)+
       ' coverage='+String(x.minute_coverage_valid===true?'VALID':x.minute_coverage_valid===false?'INVALID':'N/A')+
       ' reason='+String(x.coverage_reason||'—')+
-      ' callbacks='+Number(x.callback_updates||0)+
+      ' receipt-minute callbacks='+Number(x.callback_updates||0)+
       (x.latest_source_timestamp?' source='+fmtTime(x.latest_source_timestamp):'')
     ).join(' ; '):'not supplied'),
     '1m completed: '+stampList(continuity.recent_completed_timestamps),
@@ -1488,7 +1488,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    ' · PENDING '+Number(queue.pending||0)+' / '+Number(queue.capacity||0)+
    ' · MAX PENDING '+maxPending+' · QUEUE AGE '+(queue.last_queue_age_ms===null?'—':Number(queue.last_queue_age_ms).toFixed(1)+'ms')+
    ' · MAX AGE '+maxQueueAge.toFixed(1)+'ms · OVERFLOW '+Number(queue.overflow_count||0)+
-   ' · DROPPED '+Number(queue.dropped_after_overflow||0)+' · ERRORS '+workerErrors+
+   ' · OVERFLOW LATCHED '+Boolean(queue.overflow_latched)+' · ERRORS '+workerErrors+
    ' · LAST TICK '+(latestProcessed?snapshotClock(latestProcessed*1000):'—');
   workerSummary.title='FYERS price-queue counters and candle-builder cycle timings are separate. Queue age is measured from callback enqueue to worker dequeue; cumulative counters reset on app restart.';
  }
