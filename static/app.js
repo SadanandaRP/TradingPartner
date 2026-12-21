@@ -1216,7 +1216,7 @@ function renderDataFeedQuality(payload){
   const missingRecent=Array.isArray(m.symbols_missing_recent_valid_candle)?m.symbols_missing_recent_valid_candle:[];
   const missingContinuity=Array.isArray(m.symbols_missing_continuous_source)?m.symbols_missing_continuous_source:[];
   const missing=[...new Set([...missingBase,...missingRecent,...missingContinuity])];
-  return {tf,completed:Number(m.symbols_with_any_completed_candle??Math.max(0,expected-missingBase.length)),recent:Number(m.symbols_with_recent_valid_candle||0),continuous:Number(m.symbols_with_continuous_source||0),feedValid:Number(m.symbols_with_feed_valid_candle||0),feedRequired:Number(m.feed_valid_required_symbols??expected),missing,m};
+  return {tf,completed:Number(m.symbols_with_any_completed_candle??Math.max(0,expected-missingBase.length)),priceValid:Number(m.symbols_with_price_valid_candle??m.symbols_with_recent_valid_candle??0),sourceValid:Number(m.symbols_with_source_valid_candle??m.symbols_with_continuous_source??0),recent:Number(m.symbols_with_recent_valid_candle||0),continuous:Number(m.symbols_with_continuous_source||0),feedValid:Number(m.symbols_with_feed_valid_candle||0),feedRequired:Number(m.feed_valid_required_symbols??expected),missing,m};
  });
  const transport=String(transportDiag.status||p.transport_status||'UNKNOWN').replaceAll('_',' ');
  const qualityStatus=String(p.status||p.live_feed_status||'UNKNOWN');
@@ -1244,7 +1244,7 @@ function renderDataFeedQuality(payload){
  set('datafeed-5m-symbols',timeframeRows[1].completed+' / '+(expected||'—')+' · '+timeframeRows[1].recent+' · '+timeframeRows[1].continuous);
  set('datafeed-15m-symbols',timeframeRows[2].completed+' / '+(expected||'—')+' · '+timeframeRows[2].recent+' · '+timeframeRows[2].continuous);
 set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
- set('datafeed-reason','Per-symbol candle gaps remain visible diagnostics. Scanner startup has one global gate: Data Feed Quality must be VALID. Each symbol is assessed independently for research and paper-entry eligibility.');
+ set('datafeed-reason','VALIDATION '+validationStatus+' · '+(validation.last_error||'Price validity, source provenance and freshness are independent counts. Expand symbol exceptions for exact quality states and rejection reasons. Gaps remain informational; no candles are synthesized.'));
  const prep=p.data_preparation||{};
  const prepRows=prep.per_symbol&&typeof prep.per_symbol==='object'?Object.entries(prep.per_symbol):[];
  const stageText=(passed,available=true)=>!available?'NOT CHECKED':passed?'PASSED':'FAILED';
@@ -1335,14 +1335,17 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  const qualityBody=$('datafeed-symbols');
  if(qualityBody)qualityBody.innerHTML=timeframeRows.map(row=>{
   const reasonMap=row.m.symbols_missing_continuous_source_reasons||{};
+  const qualityMap=row.m.symbols_with_quality_exceptions||{};
   const feedMissing=Array.isArray(row.m.symbols_missing_feed_valid_candle)?row.m.symbols_missing_feed_valid_candle:[];
-  const issueSymbols=[...new Set([...row.missing,...feedMissing])];
+  const issueSymbols=[...new Set([...row.missing,...feedMissing,...Object.keys(qualityMap)])];
   const auditRows=Array.isArray(p.feed_diagnostics?.candles?.per_symbol_candle_diagnostics)?p.feed_diagnostics.candles.per_symbol_candle_diagnostics:[];
   const entries=issueSymbols.map(symbol=>{
    const item=symbols.find(entry=>entry.symbol===symbol);
    const diag=item?.candles?.[row.tf]?.construction_diagnostic||{};
    const symbolAudit=auditRows.find(entry=>entry.symbol===symbol)?.[row.tf]||{};
-   const reason=(symbolAudit.reasons||[]).join(', ')||diag.reason||diag.status||reasonMap[symbol]||'SOURCE_NOT_VERIFIED';
+   const quality=qualityMap[symbol]||{};
+    const qualityText=quality.price||quality.source||quality.freshness?'PRICE '+(quality.price||'UNKNOWN')+' · SOURCE '+(quality.source||'UNKNOWN')+' · COVERAGE '+(quality.coverage||'UNKNOWN')+' · FRESHNESS '+(quality.freshness||'UNKNOWN')+(quality.age_seconds!==null&&quality.age_seconds!==undefined?' · age '+Number(quality.age_seconds).toFixed(1)+'s'):'';
+    const reason=[(symbolAudit.reasons||[]).join(', ')||diag.reason||diag.status||reasonMap[symbol]||'SOURCE_NOT_VERIFIED',qualityText,(quality.reasons||[]).join(', '),quality.construction_reason].filter(Boolean).join(' · ');
    const observed=Number.isFinite(Number(diag.observed_source_count))?' · source '+Number(diag.observed_source_count)+'/'+Number(diag.expected_source_count||0):'';
    const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?' · consecutive '+Number(diag.consecutive_completed_source_count):'';
    const missing=Array.isArray(diag.missing_source_timestamps)&&diag.missing_source_timestamps.length?' · missing '+diag.missing_source_timestamps.map(fmtTime).join(', '):'';
@@ -1354,7 +1357,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    return '<li><b>'+escHtml(symbol)+'</b><span>'+escHtml(reason+observed+consecutive+missing+forming+pending+closedText+constituents)+'</span></li>';
   });
   const gapCell=entries.length?'<details class="candle-gap-details"><summary>'+entries.length+' symbols · inspect exact reasons</summary><ul>'+entries.join('')+'</ul></details>':'<span class="candle-no-gaps">No reported gaps</span>';
-  return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.recent+' / '+(expected||'—')+'</td><td>'+row.continuous+' / '+(expected||'—')+'</td><td>'+row.feedValid+' / '+(row.feedRequired||'—')+'</td><td>'+gapCell+'</td></tr>';
+  return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.priceValid+' / '+(expected||'—')+'</td><td>'+row.sourceValid+' / '+(expected||'—')+'</td><td>'+row.feedValid+' / '+(row.feedRequired||'—')+'</td><td>'+gapCell+'</td></tr>';
  }).join('')||'<tr><td colspan="6">No candle quality snapshot has been published yet. Waiting for the next completed build and validation cycle.</td></tr>';
 
  const chainTimeList=(values)=>Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—';
