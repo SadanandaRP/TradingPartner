@@ -3431,7 +3431,7 @@ def snapshot():
             }
         minute_continuity = _one_minute_session_continuity_diagnostic(
             candles.get((symbol, 1), {}).values(),
-            callback_source_minute_observations.get(symbol, {}),
+            callback_minute_observations.get(symbol, {}),
             socket_diagnostics.get("last_disconnect_at"),
             now,
             generation_started_at=candle_build_state.get("feed_generation_started_at"),
