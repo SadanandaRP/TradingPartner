@@ -1398,13 +1398,16 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     const expected=Number(diag.expected_source_count)||(tf==='5m'?5:3);
     const closed=diag.latest_closed_bucket&&typeof diag.latest_closed_bucket==='object'?diag.latest_closed_bucket:null;
     const closedObserved=closed&&Number.isFinite(Number(closed.observed_source_count))?Number(closed.observed_source_count):null;
-    const closedExpected=closed&&Number.isFinite(Number(closed.expected_source_count))?Number(closed.expected_source_count):expected;
-    const currentObserved=Number.isFinite(Number(diag.observed_source_count))?Number(diag.observed_source_count):0;
-    const stageStatus=statusOf(closed||diag);
-    stages.push({status:stageStatus,complete:closedObserved!==null?closedObserved>=closedExpected:currentObserved>=expected});
-    const closedText=closedObserved===null?'closed —':('closed '+closedObserved+'/'+closedExpected);
-    const currentText='now '+currentObserved+'/'+expected;
-    return closedText+' · '+currentText;
+     const closedCompleted=closed&&Number.isFinite(Number(closed.completed_source_count))?Number(closed.completed_source_count):null;
+     const closedExpected=closed&&Number.isFinite(Number(closed.expected_source_count))?Number(closed.expected_source_count):expected;
+     const currentObserved=Number.isFinite(Number(diag.observed_source_count))?Number(diag.observed_source_count):0;
+     const currentCompleted=Number.isFinite(Number(diag.completed_source_count))?Number(diag.completed_source_count):0;
+     const stageStatus=statusOf(closed||diag);
+     const closedReady=closedCompleted!==null?closedCompleted>=closedExpected:closedObserved!==null?closedObserved>=closedExpected:false;
+     stages.push({status:stageStatus,complete:closed?closedReady:currentCompleted>=expected});
+     const closedText=closedCompleted===null?'closed —':('closed '+closedCompleted+'/'+closedExpected+' (obs '+(closedObserved??0)+')');
+     const currentText='now '+currentCompleted+'/'+expected+' (obs '+currentObserved+')';
+     return closedText+' · '+currentText;
    };
    const fiveMinute=stageValue('5m');
    const fifteenMinute=stageValue('15m');
@@ -1420,7 +1423,8 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
       ' complete='+Boolean(x.complete)+
       ' coverage='+String(x.minute_coverage_valid===true?'VALID':x.minute_coverage_valid===false?'INVALID':'N/A')+
       ' reason='+String(x.coverage_reason||'—')+
-      ' receipt-minute callbacks='+Number(x.callback_updates||0)+
+      ' source-minute callbacks='+Number(x.callback_updates||0)+
+       ' receipt-minute callbacks='+Number(x.receipt_callback_updates||0)+
       (x.latest_source_timestamp?' source='+fmtTime(x.latest_source_timestamp):'')
     ).join(' ; '):'not supplied'),
     '1m completed: '+stampList(continuity.recent_completed_timestamps),
@@ -1469,23 +1473,28 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const queue=p.feed_diagnostics?.message_queue||{};
   const shards=Object.values(queue.shards||{});
   const latestProcessed=shards.map(x=>Number(x.last_processed_at)||0).filter(x=>x>0).sort((a,b)=>b-a)[0]||null;
-  const cycle=build.cycle_timing||{};
+  const activeCycle=build.cycle_timing||{};
+  const lastCycle=build.last_cycle_timing||{};
+  const cycle=activeCycle.started_at&&!activeCycle.completed_at?activeCycle:lastCycle;
+  const workerAlive=build.worker_alive===true;
   const workerErrors=Number(queue.worker_errors||0);
   const maxPending=shards.reduce((value,item)=>Math.max(value,Number(item.max_pending)||0),0);
   const maxQueueAge=Number(queue.max_queue_age_ms||0);
-  const phases=build.phase_timings||{};
+  const phases=(activeCycle.started_at&&!activeCycle.completed_at)
+   ?(build.phase_timings||{}):(build.last_phase_timings||{});
   const phaseText=['1m','5m','15m','validation'].map(name=>{
    const phase=phases[name]||{};
    return name+' '+(phase.duration_ms===null||phase.duration_ms===undefined?'—':Number(phase.duration_ms).toFixed(1)+'ms');
   }).join(' / ');
   const cycleDuration=cycle.duration_ms===null||cycle.duration_ms===undefined?'—':Number(cycle.duration_ms).toFixed(1)+'ms';
   workerSummary.textContent='BUILDER '+String(build.stage||'UNKNOWN')+
+   ' · THREAD '+(workerAlive?'ALIVE':'STOPPED / UNKNOWN')+
    (build.active_symbol?' · ACTIVE '+build.active_symbol:'')+
    ' · WAKEUPS '+Number(build.builder_wakeups||0)+
    ' · CYCLES '+Number(build.cycles_completed||0)+' / '+Number(build.cycles_started||0)+
    ' · LAST WAKE '+(build.last_builder_wakeup_at?snapshotClock(build.last_builder_wakeup_at*1000):'—')+
-   ' · CYCLE '+(cycle.started_at?snapshotClock(cycle.started_at*1000):'—')+
-   ' → '+(cycle.completed_at?snapshotClock(cycle.completed_at*1000):'RUNNING / NOT RECORDED')+
+   ' · LAST CYCLE '+(cycle.started_at?snapshotClock(cycle.started_at*1000):'—')+
+   ' → '+(cycle.completed_at?snapshotClock(cycle.completed_at*1000):activeCycle.started_at?'RUNNING':'—')+
    ' · DURATION '+cycleDuration+' · PHASES '+phaseText+
    ' · TICKS '+Number(queue.processed||0)+' / '+Number(queue.enqueued||0)+
    ' · PENDING '+Number(queue.pending||0)+' / '+Number(queue.capacity||0)+
@@ -1493,7 +1502,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    ' · MAX AGE '+maxQueueAge.toFixed(1)+'ms · OVERFLOW '+Number(queue.overflow_count||0)+
    ' · OVERFLOW LATCHED '+Boolean(queue.overflow_latched)+' · ERRORS '+workerErrors+
    ' · LAST TICK '+(latestProcessed?snapshotClock(latestProcessed*1000):'—');
-  workerSummary.title='FYERS price-queue counters and candle-builder cycle timings are separate. Queue age is measured from callback enqueue to worker dequeue; cumulative counters reset on app restart.';
+workerSummary.title='FYERS price-queue counters and candle-builder cycle timings are separate. Queue age is measured from callback enqueue to worker dequeue; cumulative counters reset on app restart.';
  }
 
  const transportGrid=$('datafeed-transport-health');
