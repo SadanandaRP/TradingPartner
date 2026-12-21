@@ -5,9 +5,12 @@ require the existing REST depth, risk, session, instrument and release gates.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
+import os
 import queue
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -66,6 +69,9 @@ _CANDLE_CONSTRUCTION_DIAGNOSTICS: dict[str, dict[str, dict]] = {}
 _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK = threading.RLock()
 # Serialize start/stop transitions; the data lock remains dedicated to snapshots.
 _lifecycle_lock = threading.RLock()
+# OS-level exclusive ownership prevents a second app process from opening a
+# competing FYERS socket for this checkout. The OS releases it on process exit.
+_SOCKET_PROCESS_LOCK_HANDLE = None
 _socket = None
 _thread = None
 _quotes: dict[str, dict] = {}
@@ -3933,6 +3939,55 @@ def _begin_reconnect_generation_if_needed() -> bool:
     return True
 
 
+def _acquire_socket_process_lock() -> bool:
+    """Acquire the checkout-scoped OS lock before creating the FYERS socket."""
+    global _SOCKET_PROCESS_LOCK_HANDLE
+    if _SOCKET_PROCESS_LOCK_HANDLE is not None:
+        return True
+    checkout = os.path.realpath(os.path.join(os.path.dirname(__file__), os.pardir))
+    lock_key = hashlib.sha256(checkout.lower().encode("utf-8")).hexdigest()[:16]
+    lock_path = os.path.join(tempfile.gettempdir(), f"tradingpartner_fyers_{lock_key}.lock")
+    handle = open(lock_path, "a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"0")
+                handle.flush()
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (OSError, ImportError):
+        handle.close()
+        return False
+    _SOCKET_PROCESS_LOCK_HANDLE = handle
+    return True
+
+
+def _release_socket_process_lock() -> None:
+    """Release process ownership only after the SDK connect worker exits."""
+    global _SOCKET_PROCESS_LOCK_HANDLE
+    handle = _SOCKET_PROCESS_LOCK_HANDLE
+    if handle is None:
+        return
+    _SOCKET_PROCESS_LOCK_HANDLE = None
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except (OSError, ImportError):
+        _logger.warning("FYERS socket process lock release reported an OS error.")
+    finally:
+        handle.close()
+
+
 def _start_fyers_data_socket():
     """Start one SDK-managed socket thread after OAuth has supplied a token."""
     global _socket, _thread
@@ -3944,6 +3999,14 @@ def _start_fyers_data_socket():
     if not token:
         with _LOCK:
             _state.update(status="WAITING_FOR_FYERS_AUTH", connected=False)
+        return snapshot()
+    if not _acquire_socket_process_lock():
+        with _LOCK:
+            _state.update(
+                status="SOCKET_OWNER_LOCKED", connected=False,
+                last_error="ANOTHER_PROCESS_OWNS_FYERS_SOCKET",
+            )
+        _logger.error("FYERS socket start refused: another process owns this checkout socket lock.")
         return snapshot()
     # Every app/socket start begins a new live-candle generation. Disk rows
     # remain untouched, but only newly observed socket ticks can build local bars.
@@ -4000,23 +4063,26 @@ def _start_fyers_data_socket():
         )
         def run():
             try:
-                socket.connect()
-            except Exception as exc:
-                if not _stopping.is_set():
-                    with _LOCK:
-                        _state.update(status="ERROR", connected=False,
-                                      recovery_required=True, reconnect_gap_detected=True,
-                                      last_error=type(exc).__name__)
-                    _logger.error("FYERS Data Socket connection failed (%s).", type(exc).__name__)
-            else:
-                # Some SDK/network failure paths can return without delivering
-                # on_close. Never leave a dead connect worker advertised as live.
-                if not _stopping.is_set():
-                    with _LOCK:
-                        if _socket is socket and _state.get("connected"):
-                            _state.update(status="DISCONNECTED", connected=False,
+                try:
+                    socket.connect()
+                except Exception as exc:
+                    if not _stopping.is_set():
+                        with _LOCK:
+                            _state.update(status="ERROR", connected=False,
                                           recovery_required=True, reconnect_gap_detected=True,
-                                          last_error="FYERS_SOCKET_WORKER_EXITED")
+                                          last_error=type(exc).__name__)
+                        _logger.error("FYERS Data Socket connection failed (%s).", type(exc).__name__)
+                else:
+                    # Some SDK/network failure paths can return without delivering
+                    # on_close. Never leave a dead connect worker advertised as live.
+                    if not _stopping.is_set():
+                        with _LOCK:
+                            if _socket is socket and _state.get("connected"):
+                                _state.update(status="DISCONNECTED", connected=False,
+                                              recovery_required=True, reconnect_gap_detected=True,
+                                              last_error="FYERS_SOCKET_WORKER_EXITED")
+            finally:
+                _release_socket_process_lock()
         worker = threading.Thread(target=run, name="TradingPartnerFyersDataSocket", daemon=True)
         _recovery_cancel.clear()
         _stopping.clear()
@@ -4026,6 +4092,7 @@ def _start_fyers_data_socket():
             _state.update(status="CONNECTING", connected=False, started_at=datetime.now(timezone.utc).isoformat())
         worker.start()
     except Exception as exc:
+        _release_socket_process_lock()
         with _LOCK:
             _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
         _logger.error("FYERS Data Socket initialization failed (%s).", type(exc).__name__)
