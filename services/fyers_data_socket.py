@@ -325,9 +325,13 @@ def _one_minute_session_continuity_diagnostic(
             "complete": row.get("complete") is True if row else False,
             "minute_coverage_valid": row.get("minute_coverage_valid") if row else None,
             "coverage_reason": (
-                row.get("minute_coverage_reason")
-                or row.get("completion_reason")
-                or ("ROW_NOT_CREATED" if not row else "COVERAGE_REASON_NOT_RECORDED")
+                (
+                    row.get("minute_coverage_reason")
+                    or row.get("completion_reason")
+                    or "COVERAGE_REASON_NOT_RECORDED"
+                )
+                if isinstance(row, dict)
+                else "ROW_NOT_CREATED"
             ),
             "callback_updates": int(evidence.get("symbol_update_count") or 0),
             "latest_source_timestamp": evidence.get("latest_source_timestamp"),
