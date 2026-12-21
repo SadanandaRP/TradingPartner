@@ -343,6 +343,7 @@ def _candle_quality_coverage(symbol_rows, expected_symbols, scanner_audit=None):
 def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=None):
  """Report transport, quote and scanner-ready feed health from socket cache only."""
  import time
+ from datetime import datetime, timezone
  from monitoring.market_data_audit import audit_socket_feed
  from services.market_data import WATCHLIST
 
@@ -511,6 +512,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   })
  candle_quality_coverage = _candle_quality_coverage(symbols, scanner_symbols, scanner_audit)
  return {
+  "observed_at": datetime.fromtimestamp(now, timezone.utc).isoformat(),
   "status": status,
   "reason": reason,
   "transport_status": socket_state.get("status") or "UNKNOWN",
