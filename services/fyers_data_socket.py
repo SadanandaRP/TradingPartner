@@ -3464,10 +3464,16 @@ def snapshot():
             calendar_available=bool(nse_calendar.get("available")),
             holidays=nse_calendar.get("holidays") or set(),
         )
+        processing_trace = (
+            (_candle_trace.get("processing") or {}).get("symbols") or {}
+        ).get(symbol, {})
         symbol_health[symbol] = {
             "local_1m_session_continuity": minute_continuity,
             "candle_trace": trace,
             "candle_pipeline": {
+                "processing_messages": int(processing_trace.get("messages") or 0),
+                "processing_last_duration_ms": processing_trace.get("last_duration_ms"),
+                "processing_max_duration_ms": processing_trace.get("max_duration_ms"),
                 "messages_by_type": dict(trace.get("messages_by_type") or {}),
                 "accepted_trade_updates": int(trace.get("accepted_ticks") or 0),
                 "rejected_trade_updates": int(trace.get("rejected_ticks") or 0),
