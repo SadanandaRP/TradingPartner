@@ -1390,3 +1390,5 @@ td{color:#b8c4ce}
 .candles-chain-status.ready{color:#80d5b1;border-color:rgba(88,199,160,.28);background:rgba(88,199,160,.07)}
 .candles-chain-status.building{color:#d8b979;border-color:rgba(216,185,121,.25);background:rgba(216,185,121,.06)}
 .candles-chain-status.degraded{color:#e4a0a0;border-color:rgba(220,130,130,.24);background:rgba(220,130,130,.06)}
+
+.candles-chain-snapshot{margin:0 0 8px;color:var(--muted,#8b96a8);font:10px 'DM Mono',monospace;letter-spacing:.045em;text-align:right}
