@@ -429,9 +429,9 @@ def run_fyers_rest_call(
     )
     wait_budget = max(0.0, float(rate_limit_wait_seconds))
     wait_deadline = time.monotonic() + wait_budget
-    wait_for_fyers_rest_available(max_wait_seconds=wait_budget)
+    wait_for_fyers_rest_available(max_wait_seconds=wait_budget, stop_event=_REST_STOPPING)
     remaining_budget = max(0.0, wait_deadline - time.monotonic())
-    _wait_for_depth_rate_slot(max_wait_seconds=remaining_budget)
+    _wait_for_depth_rate_slot(max_wait_seconds=remaining_budget, stop_event=_REST_STOPPING)
     if _REST_STOPPING.is_set():
         raise RuntimeError("FYERS REST is stopping with the application.")
 
