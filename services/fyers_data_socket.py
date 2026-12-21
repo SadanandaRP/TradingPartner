@@ -4084,6 +4084,9 @@ def _stop_fyers_data_socket():
         thread for thread in threading.enumerate()
         if thread.is_alive()
         and thread.name.startswith("TradingPartnerFyers")
+        # REST daemon calls are isolated from socket/pipeline ownership. They
+        # are intentionally not joined or reported as socket workers here.
+        and not thread.name.startswith("TradingPartnerFyersRESTDaemon_")
         and thread not in owned
         and thread is not threading.current_thread()
     )
