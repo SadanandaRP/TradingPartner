@@ -7,9 +7,7 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 import queue
-import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -28,9 +26,6 @@ _LOCK = threading.RLock()
 # One global candle-build lock guarantees that only one symbol is aggregated at a time.
 _SYMBOL_EVENT_LOCKS = {symbol: threading.RLock() for symbol in _SYMBOLS}
 _CANDLE_BUILD_LOCK = threading.RLock()
-# Exclusive in-process ownership of live candle state. SDK callbacks remain
-# enqueue-only; queued tick application and candle construction serialize here.
-_SOCKET_CANDLE_OWNERSHIP_LOCK = threading.RLock()
 # Own the complete universe cycle: no second caller may interleave timeframe passes.
 _CANDLE_PASS_LOCK = threading.Lock()
 # Rolling-indicator handoff is isolated from the socket data lock. Only freshly
@@ -52,11 +47,6 @@ _CANDLE_BUILD_STATE = {
     "phase_timings": {key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
     "between_passes_ms": {"1m_to_5m": None, "5m_to_15m": None, "15m_to_validation": None},
     "cycle_timing": {"started_at": None, "completed_at": None, "duration_ms": None},
-    "builder_wakeups": 0, "cycles_started": 0, "cycles_completed": 0,
-    "last_builder_wakeup_at": None,
-    "feed_generation_started_at": None,
-    "last_cycle_timing": {"started_at": None, "completed_at": None, "duration_ms": None},
-    "last_phase_timings": {key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
 }
 # Validation is a distinct, universe-wide phase after all 15m construction.
 # Results are published atomically; snapshots only read this completed audit.
@@ -73,9 +63,6 @@ _CANDLE_CONSTRUCTION_DIAGNOSTICS: dict[str, dict[str, dict]] = {}
 _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK = threading.RLock()
 # Serialize start/stop transitions; the data lock remains dedicated to snapshots.
 _lifecycle_lock = threading.RLock()
-# OS-level exclusive ownership prevents a second app process from opening a
-# competing FYERS socket for this checkout. The OS releases it on process exit.
-_SOCKET_PROCESS_LOCK_HANDLE = None
 _socket = None
 _thread = None
 _quotes: dict[str, dict] = {}
@@ -91,9 +78,6 @@ _last_volume_timestamp: dict[str, int] = {}
 # attribution can be ambiguous across minute boundaries even when the complete
 # 5m bucket is provable from observations contained within that 5m interval.
 _five_minute_volume_buckets: dict[tuple[str, int], dict] = {}
-# Per-symbol timestamp index avoids scanning the entire multi-symbol volume
-# cache while holding the hot 1m ingestion lock.
-_five_minute_volume_bucket_stamps: dict[str, set[int]] = {}
 # A mid-session counter reset invalidates cumulative-session RVOL until next day.
 _session_volume_counter_integrity: dict[str, dict] = {}
 _last_trade_timestamp: dict[str, int] = {}
@@ -102,12 +86,6 @@ _last_observation_timestamp: dict[str, int] = {}
 _candle_trace = {
     "messages_by_type": {}, "accepted_ticks": 0, "rejected_ticks": 0,
     "rejections_by_reason": {}, "bars_created": 0, "last_event_at": None,
-    "processing": {
-        "messages": 0, "last_duration_ms": 0.0, "max_duration_ms": 0.0,
-        "last_lock_wait_ms": 0.0, "max_lock_wait_ms": 0.0,
-        "last_lock_hold_ms": 0.0, "max_lock_hold_ms": 0.0,
-        "symbols": {},
-    },
     "symbols": {},
 }
 # Bounded transport/callback diagnostics. Provider payloads are never retained.
@@ -123,16 +101,11 @@ _socket_diagnostics = {
 def _classify_missing_minute(minute_stamp, callback_evidence, disconnect_at=None):
     """Classify a missing minute only from evidence attributable to that minute."""
     evidence = callback_evidence if isinstance(callback_evidence, dict) else {}
-    # Callback evidence is grouped by local receipt minute. Compare the
-    # exchange/source timestamp separately so delayed updates are not mistaken
-    # for activity in the receipt minute. Older snapshots retain the legacy key.
-    source_stamp = evidence.get(
-        "latest_source_timestamp", evidence.get("latest_trade_timestamp")
-    )
+    trade_stamp = evidence.get("latest_trade_timestamp")
     if (
         int(evidence.get("symbol_update_count") or 0) > 0
-        and source_stamp is not None
-        and int(source_stamp) < int(minute_stamp)
+        and trade_stamp is not None
+        and int(trade_stamp) < int(minute_stamp)
     ):
         return "NO_TRADE"
     try:
@@ -146,7 +119,6 @@ def _classify_missing_minute(minute_stamp, callback_evidence, disconnect_at=None
 
 def _one_minute_session_continuity_diagnostic(
     rows, callback_minute_observations, disconnect_at, now_epoch, *,
-    generation_started_at=None, source_minute_observations=None,
     calendar_available=True, holidays=None,
 ):
     """Build read-only 1m coverage diagnostics for elapsed NSE session minutes.
@@ -200,7 +172,7 @@ def _one_minute_session_continuity_diagnostic(
             valid_rows.append((stamp, row))
 
     elapsed_rows = [
-        (stamp, row) for stamp, row in valid_rows if stamp + 76 <= now
+        (stamp, row) for stamp, row in valid_rows if stamp + 60 <= now
     ]
     observed_stamps = {stamp for stamp, _ in elapsed_rows}
     completed_stamps = {
@@ -208,10 +180,8 @@ def _one_minute_session_continuity_diagnostic(
     }
     unconfirmed_stamps = observed_stamps - completed_stamps
 
-    # A 16s close grace matches the live builder's late-tick acceptance
-    # window; do not report the just-ended minute as missing/unconfirmed yet.
     latest_closed_minute = min(
-        int((now - 76) // 60) * 60,
+        int(now // 60) * 60 - 60,
         session_close - 60,
     )
     expected_stamps = (
@@ -221,7 +191,6 @@ def _one_minute_session_continuity_diagnostic(
     )
     missing_stamps = expected_stamps - observed_stamps
     callback_evidence = callback_minute_observations if isinstance(callback_minute_observations, dict) else {}
-    source_evidence = source_minute_observations if isinstance(source_minute_observations, dict) else {}
 
     def classify_missing(stamps):
         result = {"NO_TRADE": [], "FEED_GAP": [], "UNCONFIRMED": []}
@@ -248,20 +217,7 @@ def _one_minute_session_continuity_diagnostic(
         )
     })
 
-    # The rolling continuity window starts at the first full minute in the
-    # active socket generation. Minutes before that point cannot be expected
-    # from the cleared in-memory live-candle cache.
-    try:
-        generation_start = float(generation_started_at)
-    except (TypeError, ValueError, OverflowError):
-        generation_start = float(session_open)
-    first_generation_minute = max(
-        session_open, int((generation_start + 59) // 60) * 60,
-    )
-    recent_expected = [
-        stamp for stamp in sorted(expected_stamps)
-        if stamp >= first_generation_minute
-    ][-30:]
+    recent_expected = sorted(expected_stamps)[-30:]
     recent_expected_set = set(recent_expected)
     recent_missing_set = recent_expected_set - observed_stamps
     recent_classifications = classify_missing(recent_missing_set)
@@ -313,15 +269,9 @@ def _one_minute_session_continuity_diagnostic(
     unconfirmed_details = []
     for stamp in full_unconfirmed:
         row = elapsed_row_by_stamp.get(stamp)
-        # Defensive: diagnostic inputs can contain stale/malformed cache values.
-        # Never let a non-dict row abort application startup.
-        if not isinstance(row, dict):
-            row = None
-        evidence = callback_evidence.get(stamp)
-        if not isinstance(evidence, dict):
-            evidence = {}
+        evidence = callback_evidence.get(stamp) or {}
         callback_count = int(evidence.get("symbol_update_count") or 0)
-        if row is not None:
+        if row:
             reason = (
                 row.get("minute_coverage_reason")
                 or row.get("completion_reason")
@@ -334,40 +284,13 @@ def _one_minute_session_continuity_diagnostic(
         unconfirmed_details.append({
             "timestamp": stamp,
             "reason": reason,
-            "minute_coverage_valid": row.get("minute_coverage_valid") if row is not None else None,
+            "minute_coverage_valid": row.get("minute_coverage_valid") if row else None,
             "callback_updates": callback_count,
         })
     recent_unconfirmed_details = [
         detail for detail in unconfirmed_details
         if detail["timestamp"] in recent_expected_set
     ]
-    # Per-minute evidence snapshot: diagnostic only; never changes bucket state.
-    rows_by_stamp = {stamp: row for stamp, row in valid_rows}
-    recent_minute_diagnostics = []
-    for stamp in recent_expected:
-        row = rows_by_stamp.get(stamp)
-        evidence = source_evidence.get(stamp) or {}
-        receipt_evidence_for_minute = callback_evidence.get(stamp) or {}
-        recent_minute_diagnostics.append({
-            "timestamp": stamp,
-            "observed": row is not None,
-            "ticks": int(row.get("ticks") or 0) if row else 0,
-            "complete": row.get("complete") is True if row else False,
-            "minute_coverage_valid": row.get("minute_coverage_valid") if row else None,
-            "coverage_reason": (
-                (
-                    row.get("minute_coverage_reason")
-                    or row.get("completion_reason")
-                    or "COVERAGE_REASON_NOT_RECORDED"
-                )
-                if isinstance(row, dict)
-                else "ROW_NOT_CREATED"
-            ),
-            "callback_updates": int(evidence.get("symbol_update_count") or 0),
-            "receipt_callback_updates": int(receipt_evidence_for_minute.get("symbol_update_count") or 0),
-            "latest_source_timestamp": evidence.get("latest_source_timestamp"),
-            "timestamp_source": evidence.get("timestamp_source"),
-        })
     recent_row_unconfirmed = sorted(recent_expected_set & unconfirmed_stamps)
     recent_unobserved_unconfirmed = sorted(
         set(recent_classifications["UNCONFIRMED"])
@@ -393,8 +316,6 @@ def _one_minute_session_continuity_diagnostic(
         "feed_gap_timestamps": full_classifications["FEED_GAP"][:30],
         "unconfirmed_timestamps": full_unconfirmed[:30],
         "unconfirmed_details": unconfirmed_details[:30],
-        "feed_generation_started_at": generation_start,
-        "first_expected_generation_minute": first_generation_minute,
         "recent_window_start": recent_start,
         "recent_window_end": recent_end,
         "recent_expected_minutes": len(recent_expected),
@@ -417,7 +338,6 @@ def _one_minute_session_continuity_diagnostic(
         "recent_unconfirmed_details": recent_unconfirmed_details[:30],
         "recent_forming_timestamps": recent_forming[:30],
         "recent_expected_timestamps": recent_expected,
-        "recent_minute_diagnostics": recent_minute_diagnostics,
         "recent_window_status": (
             "READY" if recent_expected else
             "OUTSIDE_REGULAR_SESSION" if is_trading_day else session_state
@@ -491,7 +411,6 @@ _CALLBACK_DIAGNOSTICS = {
 }
 # Bounded raw callback evidence; diagnostic only, never used to create candles.
 _CALLBACK_MINUTE_OBSERVATIONS = {}
-_CALLBACK_SOURCE_MINUTE_OBSERVATIONS = {}
 _QUEUE_OVERFLOW_EVENT = threading.Event()
 _DEPTH_QUEUE_OVERFLOW_EVENT = threading.Event()
 _DEPTH_QUEUE_DIAGNOSTICS = {
@@ -505,7 +424,6 @@ _SYMBOL_QUEUE_INDEX = {
     for index, symbol in enumerate(_SYMBOLS)
 }
 _pipeline_stop = threading.Event()
-_pipeline_worker_generation = 0
 _candle_builder_wakeup = threading.Event()
 _generation_process_lock = threading.RLock()
 _message_worker_threads = {}
@@ -538,7 +456,7 @@ def _apply_price_queue_overflow():
         first_overflow = not _queue_diagnostics.get("overflow_latched")
         if first_overflow:
             _queue_diagnostics["overflow_count"] += 1
-        _queue_diagnostics["overflow_latched"] = True
+            _queue_diagnostics["overflow_latched"] = True
     if first_overflow:
         _invalidate_active_five_minute_volume_buckets("LOCAL_QUEUE_DATA_GAP")
         with _LOCK:
@@ -550,13 +468,10 @@ def _apply_price_queue_overflow():
     _QUEUE_OVERFLOW_EVENT.clear()
 
 
-def _message_queue_worker(message_queue, shard_index, pipeline_generation):
+def _message_queue_worker(message_queue, shard_index):
     """Consume price/index events only; keep SDK callbacks and candle builds isolated."""
     shard_key = str(shard_index)
-    while (
-        pipeline_generation == _pipeline_worker_generation
-        and not _pipeline_stop.is_set()
-    ):
+    while not _pipeline_stop.is_set():
         try:
             queued_at, generation, message = message_queue.get(timeout=0.25)
         except queue.Empty:
@@ -596,12 +511,9 @@ def _message_queue_worker(message_queue, shard_index, pipeline_generation):
             message_queue.task_done()
 
 
-def _depth_message_queue_worker(pipeline_generation):
+def _depth_message_queue_worker():
     """Process depth updates independently so depth bursts cannot starve price ticks."""
-    while (
-        pipeline_generation == _pipeline_worker_generation
-        and not _pipeline_stop.is_set()
-    ):
+    while not _pipeline_stop.is_set():
         try:
             queued_at, generation, message = _DEPTH_MESSAGE_QUEUE.get(timeout=0.25)
         except queue.Empty:
@@ -638,29 +550,16 @@ def _depth_message_queue_worker(pipeline_generation):
                 _DEPTH_QUEUE_OVERFLOW_EVENT.clear()
 
 
-def _candle_builder_worker(pipeline_generation):
+def _candle_builder_worker():
     """Run the sole sequential 1m -> 5m -> 15m candle builder."""
-    while (
-        pipeline_generation == _pipeline_worker_generation
-        and not _pipeline_stop.is_set()
-    ):
+    while not _pipeline_stop.is_set():
         _candle_builder_wakeup.wait(timeout=0.25)
         _candle_builder_wakeup.clear()
-        if (
-            pipeline_generation != _pipeline_worker_generation
-            or _pipeline_stop.is_set()
-        ):
+        if _pipeline_stop.is_set():
             return
-        with _LOCK:
-            _CANDLE_BUILD_STATE["builder_wakeups"] = int(
-                _CANDLE_BUILD_STATE.get("builder_wakeups") or 0
-            ) + 1
-            _CANDLE_BUILD_STATE["last_builder_wakeup_at"] = time.time()
         try:
             _finalize_due_candles()
         except Exception:
-            with _LOCK:
-                _CANDLE_BUILD_STATE["last_error"] = "CANDLE_BUILDER_WORKER_EXCEPTION"
             _logger.exception("Sequential FYERS candle pass failed.")
 
 def _message_queue_for_symbol(symbol):
@@ -697,9 +596,7 @@ def _finalize_completed_one_minute_bars(now_epoch: float | None = None) -> int:
                     row.get("source") == "FYERS_SOCKET_1M"
                     and row.get("complete") is not True
                     and row.get("minute_coverage_valid") is True
-                    # Keep the minute mutable through the 15s late-tick
-                    # acceptance window, with a 1s finalization margin.
-                    and int(row.get("timestamp") or 0) + 76 <= now
+                    and int(row.get("timestamp") or 0) + 60 <= now
                 ):
                     row["complete"] = True
                     row["completion_reason"] = "INTERVAL_CLOSED_AND_SOURCE_COVERAGE_VALID"
@@ -776,10 +673,7 @@ def _has_ready_derived_candle_work(symbol: str, now_epoch: float) -> bool:
 
 
 def _finalize_due_candles():
-    """Run one non-overlapping sequential candle cycle without blocking tick ingestion."""
-    # Serialize builder cycles, but do not take the tick-worker ownership lock.
-    # Live 1m updates use the short _LOCK-protected mutation path and must keep
-    # progressing while this worker snapshots/builds derived 5m and 15m bars.
+    """Run one non-overlapping, universe-wide sequential candle cycle."""
     with _CANDLE_PASS_LOCK:
         return _finalize_due_candles_locked()
 
@@ -841,17 +735,8 @@ def _finalize_due_candles_locked():
         # Do not mark empty passes complete before the socket has produced
         # any completed 1m source data. The scanner remains independent.
         if not due_by_symbol:
-            # No build cycle ran. Clear in-flight timing fields so the UI
-            # cannot present the previous cycle's phase timings as a new pass.
             if initial_pass and _CANDLE_BUILD_STATE.get("initial_pass_started_at") is None:
                 _CANDLE_BUILD_STATE["stage"] = "WAITING_FOR_1M_SOURCE"
-            _CANDLE_BUILD_STATE["cycle_timing"] = {
-                "started_at": None, "completed_at": None, "duration_ms": None,
-            }
-            _CANDLE_BUILD_STATE["phase_timings"] = {
-                key: {"started_at": None, "completed_at": None, "duration_ms": None}
-                for key in ("1m", "5m", "15m", "validation")
-            }
             return
         # REST history bootstrap is deliberately non-blocking. The live
         # sequential passes audit only the canonical observed 1m socket rows;
@@ -885,9 +770,6 @@ def _finalize_due_candles_locked():
     cycle_started_perf = time.perf_counter()
     cycle_started_at = time.time()
     with _LOCK:
-        _CANDLE_BUILD_STATE["cycles_started"] = int(
-            _CANDLE_BUILD_STATE.get("cycles_started") or 0
-        ) + 1
         _CANDLE_BUILD_STATE["cycle_timing"] = {
             "started_at": cycle_started_at, "completed_at": None, "duration_ms": None,
         }
@@ -917,13 +799,6 @@ def _finalize_due_candles_locked():
                 completed_at=completed_at,
                 duration_ms=round(max(0.0, time.perf_counter() - cycle_started_perf) * 1000.0, 3),
             )
-            _CANDLE_BUILD_STATE["last_cycle_timing"] = dict(
-                _CANDLE_BUILD_STATE["cycle_timing"]
-            )
-            _CANDLE_BUILD_STATE["last_phase_timings"] = {
-                key: dict(value)
-                for key, value in _CANDLE_BUILD_STATE["phase_timings"].items()
-            }
 
     phase_started_perf = _start_timing_phase("1m")
     # PASS 1: audit every symbol's canonical completed 1m source.
@@ -1056,16 +931,6 @@ def _finalize_due_candles_locked():
             completed_at=completed_at,
             duration_ms=round(max(0.0, time.perf_counter() - cycle_started_perf) * 1000.0, 3),
         )
-        _CANDLE_BUILD_STATE["cycles_completed"] = int(
-            _CANDLE_BUILD_STATE.get("cycles_completed") or 0
-        ) + 1
-        _CANDLE_BUILD_STATE["last_cycle_timing"] = dict(
-            _CANDLE_BUILD_STATE["cycle_timing"]
-        )
-        _CANDLE_BUILD_STATE["last_phase_timings"] = {
-            key: dict(value)
-            for key, value in _CANDLE_BUILD_STATE["phase_timings"].items()
-        }
         _CANDLE_BUILD_STATE.update(
             active_symbol=None,
             stage=(
@@ -1259,12 +1124,9 @@ def _validate_completed_candles(symbols, *, now_epoch):
         raise
 
 
-def _pipeline_watchdog_worker(pipeline_generation):
+def _pipeline_watchdog_worker():
     """Restart failed local pipeline workers without touching the socket."""
-    while (
-        pipeline_generation == _pipeline_worker_generation
-        and not _pipeline_stop.wait(1.0)
-    ):
+    while not _pipeline_stop.wait(1.0):
         try:
             _ensure_pipeline_workers(from_watchdog=True)
         except Exception:
@@ -1274,72 +1136,43 @@ def _pipeline_watchdog_worker(pipeline_generation):
 def _ensure_pipeline_workers(*, from_watchdog=False):
     """Start sharded workers; watchdog restarts are forbidden during shutdown."""
     global _message_worker_threads, _candle_builder_thread, _DEPTH_QUEUE_WORKER
-    global _pipeline_watchdog_thread, _pipeline_worker_generation
+    global _pipeline_watchdog_thread
     with _lifecycle_lock:
         if from_watchdog and (_stopping.is_set() or _pipeline_stop.is_set()):
             return
-        # A previous shutdown can leave workers briefly alive while they are
-        # exiting. Give the next socket generation its own token so those old
-        # threads cannot resume when the shared stop event is cleared.
-        if _pipeline_stop.is_set():
-            _pipeline_worker_generation += 1
         _pipeline_stop.clear()
-        generation = _pipeline_worker_generation
         for shard_index, message_queue in enumerate(_MESSAGE_QUEUES):
             worker = _message_worker_threads.get(shard_index)
-            if (
-                worker is None
-                or not worker.is_alive()
-                or getattr(worker, "_pipeline_generation", None) != generation
-            ):
+            if worker is None or not worker.is_alive():
                 worker = threading.Thread(
                     target=_message_queue_worker,
-                    args=(message_queue, shard_index, generation),
+                    args=(message_queue, shard_index),
                     name=f"TradingPartnerFyersEventWorker-{shard_index}",
                     daemon=True,
                 )
-                worker._pipeline_generation = generation
                 _message_worker_threads[shard_index] = worker
                 worker.start()
-        if (
-            _DEPTH_QUEUE_WORKER is None
-            or not _DEPTH_QUEUE_WORKER.is_alive()
-            or getattr(_DEPTH_QUEUE_WORKER, "_pipeline_generation", None) != generation
-        ):
+        if _DEPTH_QUEUE_WORKER is None or not _DEPTH_QUEUE_WORKER.is_alive():
             _DEPTH_QUEUE_WORKER = threading.Thread(
                 target=_depth_message_queue_worker,
-                args=(generation,),
                 name="TradingPartnerFyersDepthEventWorker",
                 daemon=True,
             )
-            _DEPTH_QUEUE_WORKER._pipeline_generation = generation
             _DEPTH_QUEUE_WORKER.start()
-        if (
-            _candle_builder_thread is None
-            or not _candle_builder_thread.is_alive()
-            or getattr(_candle_builder_thread, "_pipeline_generation", None) != generation
-        ):
+        if _candle_builder_thread is None or not _candle_builder_thread.is_alive():
             _candle_builder_wakeup.set()
             _candle_builder_thread = threading.Thread(
                 target=_candle_builder_worker,
-                args=(generation,),
                 name="TradingPartnerFyersSequentialCandleBuilder",
                 daemon=True,
             )
-            _candle_builder_thread._pipeline_generation = generation
             _candle_builder_thread.start()
-        if (
-            _pipeline_watchdog_thread is None
-            or not _pipeline_watchdog_thread.is_alive()
-            or getattr(_pipeline_watchdog_thread, "_pipeline_generation", None) != generation
-        ):
+        if _pipeline_watchdog_thread is None or not _pipeline_watchdog_thread.is_alive():
             _pipeline_watchdog_thread = threading.Thread(
                 target=_pipeline_watchdog_worker,
-                args=(generation,),
                 name="TradingPartnerFyersPipelineWatchdog",
                 daemon=True,
             )
-            _pipeline_watchdog_thread._pipeline_generation = generation
             _pipeline_watchdog_thread.start()
 
 
@@ -1742,10 +1575,6 @@ def _derived_candle_diagnostic(
         }
     expected = list(range(bucket, bucket + target_interval, source_interval))
     present = grouped[bucket]
-    # Count source rows actually present independently from whether they
-    # have closed and passed source validation. This keeps progress visible
-    # while a 15m bucket is still being formed.
-    observed = [stamp for stamp in expected if stamp in present]
     completed = [
         stamp for stamp in expected
         if stamp in present
@@ -1833,14 +1662,14 @@ def _derived_candle_diagnostic(
         "status": status, "reason": reason,
         "source_timeframe": source_name,
         "expected_source_count": expected_count,
-        "observed_source_count": len(observed),
+        "observed_source_count": len(completed),
         "completed_source_count": len(completed),
         "forming_source_timestamps": forming,
         "pending_source_timestamps": pending,
         "missing_source_timestamps": missing,
-        # Observed includes every source row present in this bucket;
-        # completed is the independently validated subset.
-        "observed_source_timestamps": observed,
+        # "Observed" in the table means completed, usable source bars;
+        # incomplete-but-present rows are listed separately below.
+        "observed_source_timestamps": completed,
         "completed_source_timestamps": completed,
         "unconfirmed_source_timestamps": unconfirmed,
         "unconfirmed_source_diagnostics": unconfirmed_diagnostics,
@@ -2296,17 +2125,13 @@ def _update_candles_locked(
             bucket = int(stamp) - (int(stamp) % 300)
             state_key = (symbol, bucket)
             if state_key not in _five_minute_volume_buckets:
-                # Prune from a per-symbol index. Scanning the global tuple-key
-                # dictionary here made a new 5m bucket O(all symbols' history)
-                # while the shared 1m candle lock was held.
-                symbol_buckets = _five_minute_volume_bucket_stamps.setdefault(
-                    symbol, set(),
-                )
+                # Prune only when a new 5m bucket is created, never on every
+                # socket tick. Keep the hot ingestion path constant-time.
+                symbol_buckets = [
+                    key[1] for key in _five_minute_volume_buckets if key[0] == symbol
+                ]
                 if len(symbol_buckets) >= 1000:
-                    oldest_bucket = min(symbol_buckets)
-                    _five_minute_volume_buckets.pop((symbol, oldest_bucket), None)
-                    symbol_buckets.discard(oldest_bucket)
-                symbol_buckets.add(bucket)
+                    _five_minute_volume_buckets.pop((symbol, min(symbol_buckets)), None)
             _five_minute_volume_buckets[state_key] = _socket_five_minute_volume_observation_state(
                 _five_minute_volume_buckets.get(state_key), previous_total,
                 previous_stamp, previous_date, volume_total, stamp, session_date,
@@ -2505,7 +2330,7 @@ def _update_candles_locked(
         )
         bar["volume"] += bar_delta
         bar["complete"] = bool(
-            time.time() >= start + 76 and bar["minute_coverage_valid"]
+            time.time() >= start + 60 and bar["minute_coverage_valid"]
         )
         if len(current) > 1200:
             for old in sorted(current)[:-1000]:
@@ -2524,52 +2349,13 @@ def _update_candles_locked(
 
 
 def handle_message(message):
-    """Apply one queued FYERS event and record lock/processing latency.
+    """Process one FYERS event without taking the derived-builder lock.
 
-    The measurements are diagnostic only. They do not alter tick eligibility,
-    ordering, candle state, or the sequential derived-candle builder.
+    Tick updates serialize on the short-lived shared-data lock. The builder
+    snapshots source rows under that lock and aggregates outside it, allowing
+    live 1m updates to continue while 5m/15m passes run.
     """
-    started = time.perf_counter()
-    _SOCKET_CANDLE_OWNERSHIP_LOCK.acquire()
-    acquired = time.perf_counter()
-    try:
-        result = _handle_message_ordered(message)
-    finally:
-        finished = time.perf_counter()
-        _SOCKET_CANDLE_OWNERSHIP_LOCK.release()
-
-        wait_ms = max(0.0, (acquired - started) * 1000.0)
-        hold_ms = max(0.0, (finished - acquired) * 1000.0)
-        duration_ms = max(0.0, (finished - started) * 1000.0)
-        symbol = (
-            message.get("symbol")
-            if isinstance(message, dict) and isinstance(message.get("symbol"), str)
-            else "UNKNOWN"
-        )
-        with _LOCK:
-            processing = _candle_trace.setdefault("processing", {})
-            processing["messages"] = int(processing.get("messages") or 0) + 1
-            processing["last_duration_ms"] = round(duration_ms, 3)
-            processing["max_duration_ms"] = round(
-                max(float(processing.get("max_duration_ms") or 0.0), duration_ms), 3
-            )
-            processing["last_lock_wait_ms"] = round(wait_ms, 3)
-            processing["max_lock_wait_ms"] = round(
-                max(float(processing.get("max_lock_wait_ms") or 0.0), wait_ms), 3
-            )
-            processing["last_lock_hold_ms"] = round(hold_ms, 3)
-            processing["max_lock_hold_ms"] = round(
-                max(float(processing.get("max_lock_hold_ms") or 0.0), hold_ms), 3
-            )
-            symbol_row = processing.setdefault("symbols", {}).setdefault(
-                symbol, {"messages": 0, "last_duration_ms": 0.0, "max_duration_ms": 0.0}
-            )
-            symbol_row["messages"] = int(symbol_row.get("messages") or 0) + 1
-            symbol_row["last_duration_ms"] = round(duration_ms, 3)
-            symbol_row["max_duration_ms"] = round(
-                max(float(symbol_row.get("max_duration_ms") or 0.0), duration_ms), 3
-            )
-    return result
+    return _handle_message_ordered(message)
 
 
 def _handle_message_ordered(message):
@@ -2682,10 +2468,6 @@ def _handle_message_ordered(message):
         "change": message.get("ch"), "change_pct": message.get("chp"),
         "source": "FYERS_DATA_SOCKET",
     }
-    should_update_candles = bool(
-        (is_index and timestamp_source == "EXCHANGE_FEED_TIME")
-        or (not is_index and 0 <= received_at - traded_at <= 15)
-    )
     with _LOCK:
         previous_trade = _last_trade_timestamp.get(symbol)
         if traded_at is not None and previous_trade is not None and traded_at < previous_trade:
@@ -2697,12 +2479,13 @@ def _handle_message_ordered(message):
                 _trace_candle(symbol, "rejected", "OUT_OF_ORDER_INDEX_OBSERVATION", stamp=observation_at)
                 return False
             _last_observation_timestamp[symbol] = observation_at
-        # Only candle-eligible equity trades advance the ordering watermark.
-        # A delayed (>15s) quote must not make a later-arriving, still-fresh
-        # exchange trade look out of order and suppress its 1m candle update.
-        if traded_at is not None and should_update_candles:
+        if traded_at is not None:
             _last_trade_timestamp[symbol] = traded_at
         _quotes[symbol] = quote
+        should_update_candles = bool(
+            (is_index and timestamp_source == "EXCHANGE_FEED_TIME")
+            or (not is_index and 0 <= received_at - traded_at <= 15)
+        )
         quote["candle_eligible"] = should_update_candles
         quote["candle_skip_reason"] = (
             None if should_update_candles
@@ -3356,10 +3139,6 @@ def snapshot():
             symbol: {int(stamp): dict(row) for stamp, row in rows.items()}
             for symbol, rows in _CALLBACK_MINUTE_OBSERVATIONS.items()
         }
-        callback_source_minute_observations = {
-            symbol: {int(stamp): dict(row) for stamp, row in rows.items()}
-            for symbol, rows in _CALLBACK_SOURCE_MINUTE_OBSERVATIONS.items()
-        }
     with _QUEUE_DIAGNOSTICS_LOCK:
         queue_diagnostics = dict(_queue_diagnostics)
         queue_shard_diagnostics = {key: dict(value) for key, value in _queue_shard_diagnostics.items()}
@@ -3518,21 +3297,13 @@ def snapshot():
             callback_minute_observations.get(symbol, {}),
             socket_diagnostics.get("last_disconnect_at"),
             now,
-            generation_started_at=candle_build_state.get("feed_generation_started_at"),
-            source_minute_observations=callback_source_minute_observations.get(symbol, {}),
             calendar_available=bool(nse_calendar.get("available")),
             holidays=nse_calendar.get("holidays") or set(),
         )
-        processing_trace = (
-            (_candle_trace.get("processing") or {}).get("symbols") or {}
-        ).get(symbol, {})
         symbol_health[symbol] = {
             "local_1m_session_continuity": minute_continuity,
             "candle_trace": trace,
             "candle_pipeline": {
-                "processing_messages": int(processing_trace.get("messages") or 0),
-                "processing_last_duration_ms": processing_trace.get("last_duration_ms"),
-                "processing_max_duration_ms": processing_trace.get("max_duration_ms"),
                 "messages_by_type": dict(trace.get("messages_by_type") or {}),
                 "accepted_trade_updates": int(trace.get("accepted_ticks") or 0),
                 "rejected_trade_updates": int(trace.get("rejected_ticks") or 0),
@@ -3567,7 +3338,6 @@ def snapshot():
         }
     return {
         **state_snapshot,
-        "snapshot_at": now,
         "symbols_seen": len(quotes),
         "fresh_symbols": sum(1 for item in symbol_health.values() if item["quote_fresh"]),
         "symbol_health": symbol_health,
@@ -3592,7 +3362,6 @@ def snapshot():
             **dict(candle_build_state),
             "mode": "SEQUENTIAL",
             "worker_count": 1,
-            "worker_alive": bool(_candle_builder_thread and _candle_builder_thread.is_alive()),
             "symbols_total": len(_SYMBOLS),
             "validation": {
                 "status": candle_validation_state.get("status", "PENDING"),
@@ -3872,7 +3641,6 @@ def _post_connect_setup(socket):
                     symbol_callbacks={},
                 )
                 _CALLBACK_MINUTE_OBSERVATIONS.clear()
-                _CALLBACK_SOURCE_MINUTE_OBSERVATIONS.clear()
             _state.update(status="BOOTSTRAPPING", connected=True,
                           recovery_required=True, last_error=None)
         _subscribe_feed_symbols(socket, _SYMBOLS, "SymbolUpdate")
@@ -3996,62 +3764,22 @@ def _on_message(message):
                     callback_at = time.time()
                     row["last_callback_at"] = callback_at
                     row["last_message_type"] = payload.get("type")
-                    # Keep receipt-time attribution separate from the
-                    # exchange/source timestamp. Equity uses last_traded_time;
-                    # index ("if") updates expose exch_feed_time instead.
-                    receipt_minute_start = int(callback_at // 60) * 60
+                    minute_start = int(callback_at // 60) * 60
                     observations = _CALLBACK_MINUTE_OBSERVATIONS.setdefault(symbol, {})
-                    minute_row = observations.setdefault(receipt_minute_start, {
+                    minute_row = observations.setdefault(minute_start, {
                         "callback_count": 0, "symbol_update_count": 0,
                         "latest_trade_timestamp": None,
-                        "latest_source_timestamp": None,
-                        "timestamp_source": None,
                     })
                     minute_row["callback_count"] += 1
                     if payload.get("type") in {"sf", "if"}:
                         minute_row["symbol_update_count"] += 1
-                        source_value = (
-                            payload.get("last_traded_time")
-                            if payload.get("type") == "sf"
-                            else payload.get("exch_feed_time")
-                        )
-                        source_stamp = _epoch(source_value)
-                        if source_stamp is not None:
-                            previous_source = minute_row.get("latest_source_timestamp")
-                            minute_row["latest_source_timestamp"] = (
-                                source_stamp if previous_source is None
-                                else max(int(previous_source), int(source_stamp))
+                        trade_stamp = _epoch(payload.get("last_traded_time"))
+                        if trade_stamp is not None:
+                            previous_stamp = minute_row.get("latest_trade_timestamp")
+                            minute_row["latest_trade_timestamp"] = (
+                                trade_stamp if previous_stamp is None
+                                else max(int(previous_stamp), int(trade_stamp))
                             )
-                            minute_row["timestamp_source"] = (
-                                "EXCHANGE_LAST_TRADE_TIME"
-                                if payload.get("type") == "sf"
-                                else "EXCHANGE_FEED_TIME"
-                            )
-                            source_minute_start = int(source_stamp // 60) * 60
-                            source_observations = _CALLBACK_SOURCE_MINUTE_OBSERVATIONS.setdefault(symbol, {})
-                            source_minute_row = source_observations.setdefault(source_minute_start, {
-                                "callback_count": 0, "symbol_update_count": 0,
-                                "latest_source_timestamp": None, "timestamp_source": None,
-                            })
-                            source_minute_row["callback_count"] += 1
-                            source_minute_row["symbol_update_count"] += 1
-                            source_minute_row["latest_source_timestamp"] = (
-                                source_stamp
-                                if source_minute_row.get("latest_source_timestamp") is None
-                                else max(int(source_minute_row["latest_source_timestamp"]), int(source_stamp))
-                            )
-                            source_minute_row["timestamp_source"] = minute_row["timestamp_source"]
-                            for old_source_minute in sorted(source_observations)[:-180]:
-                                source_observations.pop(old_source_minute, None)
-                            if payload.get("type") == "sf":
-                                minute_row["latest_trade_timestamp"] = (
-                                    source_stamp
-                                    if minute_row.get("latest_trade_timestamp") is None
-                                    else max(
-                                        int(minute_row["latest_trade_timestamp"]),
-                                        int(source_stamp),
-                                    )
-                                )
                     for old_minute in sorted(observations)[:-180]:
                         observations.pop(old_minute, None)
             finally:
@@ -4068,6 +3796,7 @@ def _on_message(message):
                 _CALLBACK_DIAGNOSTICS["callback_errors"] += 1
             finally:
                 _CALLBACK_DIAGNOSTICS_LOCK.release()
+
 def _on_error(message):
     """Record an SDK error without inventing a transport disconnect.
 
@@ -4118,12 +3847,10 @@ def _on_close(message):
 
 
 def _reset_active_candle_state_for_startup():
-    """Fence event processing and candle construction before clearing a generation."""
+    """Fence in-flight event processing before clearing a feed generation."""
     with _generation_process_lock:
-        with _SOCKET_CANDLE_OWNERSHIP_LOCK:
-            with _CANDLE_BUILD_LOCK:
-                return _reset_active_candle_state_locked()
-
+        with _CANDLE_BUILD_LOCK:
+            return _reset_active_candle_state_locked()
 
 def _reset_active_candle_state_locked():
     global _ROLLING_FEED_GENERATION
@@ -4159,13 +3886,8 @@ def _reset_active_candle_state_locked():
             last_pass_failed_symbols={"1m": [], "5m": [], "15m": []},
             phase_timings={key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
             between_passes_ms={"1m_to_5m": None, "5m_to_15m": None, "15m_to_validation": None},
-            initial_pass_started_at=None, initial_pass_completed_at=None,
-            feed_generation_started_at=time.time(),
-            builder_wakeups=0, cycles_started=0, cycles_completed=0,
-            last_builder_wakeup_at=None,
             cycle_timing={"started_at": None, "completed_at": None, "duration_ms": None},
-            last_cycle_timing={"started_at": None, "completed_at": None, "duration_ms": None},
-            last_phase_timings={key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
+            initial_pass_started_at=None, initial_pass_completed_at=None,
         )
         # Only a fresh feed generation with a cleared candle cache may clear
         # a previous reconnect gap. SDK auto-reconnect never calls this path.
@@ -4203,54 +3925,6 @@ def _begin_reconnect_generation_if_needed() -> bool:
     return True
 
 
-def _acquire_socket_process_lock() -> bool:
-    """Acquire the checkout-scoped OS lock before creating the FYERS socket."""
-    global _SOCKET_PROCESS_LOCK_HANDLE
-    if _SOCKET_PROCESS_LOCK_HANDLE is not None:
-        return True
-    # One machine/user-wide lock: a second checkout or app process is also refused.
-    lock_path = os.path.join(tempfile.gettempdir(), "tradingpartner_fyers_socket.lock")
-    handle = open(lock_path, "a+b")
-    try:
-        if os.name == "nt":
-            import msvcrt
-            handle.seek(0, os.SEEK_END)
-            if handle.tell() == 0:
-                handle.write(b"0")
-                handle.flush()
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except (OSError, ImportError):
-        handle.close()
-        return False
-    _SOCKET_PROCESS_LOCK_HANDLE = handle
-    return True
-
-
-def _release_socket_process_lock() -> None:
-    """Release process ownership only after the SDK connect worker exits."""
-    global _SOCKET_PROCESS_LOCK_HANDLE
-    handle = _SOCKET_PROCESS_LOCK_HANDLE
-    if handle is None:
-        return
-    _SOCKET_PROCESS_LOCK_HANDLE = None
-    try:
-        if os.name == "nt":
-            import msvcrt
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-    except (OSError, ImportError):
-        _logger.warning("FYERS socket process lock release reported an OS error.")
-    finally:
-        handle.close()
-
-
 def _start_fyers_data_socket():
     """Start one SDK-managed socket thread after OAuth has supplied a token."""
     global _socket, _thread
@@ -4262,14 +3936,6 @@ def _start_fyers_data_socket():
     if not token:
         with _LOCK:
             _state.update(status="WAITING_FOR_FYERS_AUTH", connected=False)
-        return snapshot()
-    if not _acquire_socket_process_lock():
-        with _LOCK:
-            _state.update(
-                status="SOCKET_OWNER_LOCKED", connected=False,
-                last_error="ANOTHER_PROCESS_OWNS_FYERS_SOCKET",
-            )
-        _logger.error("FYERS socket start refused: another process owns this checkout socket lock.")
         return snapshot()
     # Every app/socket start begins a new live-candle generation. Disk rows
     # remain untouched, but only newly observed socket ticks can build local bars.
@@ -4326,26 +3992,23 @@ def _start_fyers_data_socket():
         )
         def run():
             try:
-                try:
-                    socket.connect()
-                except Exception as exc:
-                    if not _stopping.is_set():
-                        with _LOCK:
-                            _state.update(status="ERROR", connected=False,
+                socket.connect()
+            except Exception as exc:
+                if not _stopping.is_set():
+                    with _LOCK:
+                        _state.update(status="ERROR", connected=False,
+                                      recovery_required=True, reconnect_gap_detected=True,
+                                      last_error=type(exc).__name__)
+                    _logger.error("FYERS Data Socket connection failed (%s).", type(exc).__name__)
+            else:
+                # Some SDK/network failure paths can return without delivering
+                # on_close. Never leave a dead connect worker advertised as live.
+                if not _stopping.is_set():
+                    with _LOCK:
+                        if _socket is socket and _state.get("connected"):
+                            _state.update(status="DISCONNECTED", connected=False,
                                           recovery_required=True, reconnect_gap_detected=True,
-                                          last_error=type(exc).__name__)
-                        _logger.error("FYERS Data Socket connection failed (%s).", type(exc).__name__)
-                else:
-                    # Some SDK/network failure paths can return without delivering
-                    # on_close. Never leave a dead connect worker advertised as live.
-                    if not _stopping.is_set():
-                        with _LOCK:
-                            if _socket is socket and _state.get("connected"):
-                                _state.update(status="DISCONNECTED", connected=False,
-                                              recovery_required=True, reconnect_gap_detected=True,
-                                              last_error="FYERS_SOCKET_WORKER_EXITED")
-            finally:
-                _release_socket_process_lock()
+                                          last_error="FYERS_SOCKET_WORKER_EXITED")
         worker = threading.Thread(target=run, name="TradingPartnerFyersDataSocket", daemon=True)
         _recovery_cancel.clear()
         _stopping.clear()
@@ -4355,7 +4018,6 @@ def _start_fyers_data_socket():
             _state.update(status="CONNECTING", connected=False, started_at=datetime.now(timezone.utc).isoformat())
         worker.start()
     except Exception as exc:
-        _release_socket_process_lock()
         with _LOCK:
             _state.update(status="ERROR", connected=False, last_error=type(exc).__name__)
         _logger.error("FYERS Data Socket initialization failed (%s).", type(exc).__name__)
@@ -4418,8 +4080,7 @@ def _stop_fyers_data_socket():
         worker.join(timeout=0.25)
     active = [
         thread.name for thread in threading.enumerate()
-        if thread.is_alive()
-        and thread.name.startswith("TradingPartnerFyers")
+        if thread.is_alive() and thread.name.startswith("TradingPartnerFyers")
     ]
     if worker and worker.is_alive():
         _logger.info("FYERS Data Socket worker remains active after bounded shutdown.")
