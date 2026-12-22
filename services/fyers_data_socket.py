@@ -1103,27 +1103,62 @@ def _validate_completed_candles(symbols, *, now_epoch):
                     _CANDLE_VALIDATION_STATE["timeframe_symbols_checked"] = dict(checked)
 
         with _LOCK:
-            # Live event workers continue ingesting ticks during validation.
-            # Do not publish a completed audit if the completed 1m source set
-            # changed after the stable validation snapshot was captured.
+            # Do not publish source-chain diagnostics from a detached snapshot
+            # if either source timeframe changed while validation was running.
             publish_check_at = time.time()
+            stale_1m = False
+            stale_5m = False
             for symbol in symbols:
-                validated_source = {
+                validated_1m = {
                     int(row["timestamp"]): row
                     for row in candle_copy.get((symbol, 1), [])
                     if int(row.get("timestamp", 0)) + 60 <= now_epoch
                 }
-                current_source = {
+                current_1m = {
                     int(stamp): row
                     for stamp, row in _candles.get((symbol, 1), {}).items()
                     if int(stamp) + 60 <= publish_check_at
                 }
-                if current_source != validated_source:
-                    _CANDLE_VALIDATION_STATE.update(
-                        status="STALE",
-                        last_error="SOURCE_1M_CHANGED_DURING_VALIDATION",
-                    )
-                    return False
+                if current_1m != validated_1m:
+                    stale_1m = True
+                    break
+                validated_5m = {
+                    int(row["timestamp"]): row
+                    for row in candle_copy.get((symbol, 5), [])
+                    if int(row.get("timestamp", 0)) + 300 <= now_epoch
+                }
+                current_5m = {
+                    int(stamp): row
+                    for stamp, row in _candles.get((symbol, 5), {}).items()
+                    if int(stamp) + 300 <= publish_check_at
+                }
+                if current_5m != validated_5m:
+                    stale_5m = True
+            if stale_1m or stale_5m:
+                with _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK:
+                    for symbol in symbols:
+                        frames = _CANDLE_CONSTRUCTION_DIAGNOSTICS.get(symbol, {})
+                        affected = ("5m", "15m") if stale_1m else ("15m",)
+                        for timeframe in affected:
+                            diagnostic = frames.get(timeframe)
+                            if isinstance(diagnostic, dict):
+                                diagnostic.update(
+                                    status="STALE",
+                                    reason=(
+                                        "SOURCE_1M_CHANGED_DURING_VALIDATION"
+                                        if stale_1m else
+                                        "SOURCE_5M_CHANGED_DURING_VALIDATION"
+                                    ),
+                                    diagnostic_available=False,
+                                )
+                _CANDLE_VALIDATION_STATE.update(
+                    status="STALE",
+                    last_error=(
+                        "SOURCE_1M_CHANGED_DURING_VALIDATION"
+                        if stale_1m else "SOURCE_5M_CHANGED_DURING_VALIDATION"
+                    ),
+                )
+                return False
             _CANDLE_VALIDATION_STATE.update(
                 status="COMPLETE",
                 generation=int(_CANDLE_VALIDATION_STATE.get("generation") or 0) + 1,
