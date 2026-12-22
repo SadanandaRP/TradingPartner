@@ -236,6 +236,60 @@ def _record_latest_preparation(symbol, result, observed_at):
             checked_epoch = observed_at.timestamp()
         except Exception:
             checked_epoch = None
+    stages = deepcopy(result.get("stages") or {})
+    validation = result.get("five_minute_validation") or {}
+    feed_sync = result.get("feed_sync") or {}
+    baseline = result.get("historical_volume_baseline") or {}
+    latest_15m = result.get("latest_15m_timestamp") or feed_sync.get("latest_15m_timestamp")
+    derived_stages = {
+        "five_minute_integrity": (
+            {"status": "PASS", "reason": "FIVE_MINUTE_CANDLE_VALIDATION_PASSED"}
+            if validation.get("valid") is True else
+            {"status": "FAIL", "reason": "FIVE_MINUTE_CANDLE_INTEGRITY_FAILED"}
+            if validation.get("valid") is False else
+            {"status": "NOT_CHECKED", "reason": "FIVE_MINUTE_VALIDATION_NOT_RECORDED"}
+        ),
+        "five_minute_freshness": (
+            {"status": "PASS", "reason": "COMPLETED_5M_FEED_FRESH"}
+            if result.get("five_minute_fresh") is True else
+            {"status": "FAIL", "reason": "COMPLETED_5M_FEED_NOT_FRESH"}
+            if result.get("five_minute_fresh") is False else
+            {"status": "NOT_CHECKED", "reason": "FIVE_MINUTE_FRESHNESS_NOT_RECORDED"}
+        ),
+        "fifteen_minute_integrity": (
+            {"status": "PASS", "reason": "SYNCHRONIZED_COMPLETED_15M_CANDLES"}
+            if feed_sync.get("synchronized") is True and bool(result.get("fifteen_minute_candles")) and latest_15m is not None else
+            {"status": "FAIL", "reason": str(feed_sync.get("reason") or "FIFTEEN_MINUTE_FEED_NOT_SYNCHRONIZED")}
+            if feed_sync.get("synchronized") is False else
+            {"status": "NOT_CHECKED", "reason": "FIFTEEN_MINUTE_INTEGRITY_NOT_RECORDED"}
+        ),
+        "fifteen_minute_freshness": (
+            {"status": "PASS", "reason": "COMPLETED_15M_FEED_FRESH"}
+            if result.get("fifteen_minute_fresh") is True else
+            {"status": "FAIL", "reason": "COMPLETED_15M_FEED_NOT_FRESH"}
+            if result.get("fifteen_minute_fresh") is False else
+            {"status": "NOT_CHECKED", "reason": "FIFTEEN_MINUTE_FRESHNESS_NOT_RECORDED"}
+        ),
+        "session_volume_provenance": (
+            {"status": "PASS", "reason": "SESSION_VOLUME_PROVENANCE_VALID"}
+            if result.get("current_session_cumulative_volume_valid") is True else
+            {"status": "FAIL", "reason": str(result.get("volume_provenance_reason") or "SESSION_VOLUME_PROVENANCE_INVALID")}
+            if result.get("current_session_cumulative_volume_valid") is False else
+            {"status": "NOT_CHECKED", "reason": str(result.get("volume_provenance_reason") or "SESSION_VOLUME_PROVENANCE_NOT_RECORDED")}
+        ),
+        "historical_volume_baseline": (
+            {"status": "PASS", "reason": "20_SESSION_VOLUME_BASELINE_VALID",
+             "valid_sessions": baseline.get("valid_sessions", 20), "required_sessions": baseline.get("required_sessions", 20)}
+            if result.get("historical_volume_baseline_status") == "VALID" else
+            {"status": "FAIL", "reason": str(baseline.get("reason") or "HISTORICAL_VOLUME_BASELINE_INVALID"),
+             "valid_sessions": baseline.get("valid_sessions", 0), "required_sessions": baseline.get("required_sessions", 20)}
+            if result.get("historical_volume_baseline_status") == "INVALID" else
+            {"status": "NOT_CHECKED", "reason": str(baseline.get("reason") or "HISTORICAL_VOLUME_BASELINE_NOT_RECORDED"),
+             "valid_sessions": baseline.get("valid_sessions", 0), "required_sessions": baseline.get("required_sessions", 20)}
+        ),
+    }
+    for stage_name, stage_value in derived_stages.items():
+        stages.setdefault(stage_name, stage_value)
     row = {
         "symbol": str(symbol),
         "status": str(result.get("status") or "UNKNOWN"),
@@ -255,7 +309,7 @@ def _record_latest_preparation(symbol, result, observed_at):
         "historical_volume_baseline": deepcopy(result.get("historical_volume_baseline") or {}),
         "current_5m_volume_verified": result.get("current_5m_volume_verified"),
         "volume_unverified_timestamps": list(result.get("volume_unverified_timestamps") or []),
-        "stages": deepcopy(result.get("stages") or {}),
+        "stages": stages,
         "preparation_source": result.get("preparation_source") or "SCANNER_PREPARATION",
         "rolling_sync_status": result.get("rolling_sync_status"),
         "five_minute_gaps": deepcopy(result.get("five_minute_gaps") or {}),
