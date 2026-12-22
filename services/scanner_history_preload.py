@@ -36,6 +36,14 @@ _state = {
     "symbols": {},
     "errors": [],
     "rest_owner": "STARTUP_HISTORY_PRELOAD_WORKER",
+    "rest_concurrency_limit": 1,
+    "inter_symbol_yield_seconds": 0.2,
+    "active_symbol": None,
+    "active_stage": None,
+    "last_symbol": None,
+    "last_symbol_started_at": None,
+    "last_symbol_completed_at": None,
+    "last_symbol_duration_seconds": None,
     "scanner_rest_calls": 0,
     "entry_authorized": False,
     "live_orders_enabled": False,
@@ -328,6 +336,9 @@ def _preload_daily(symbol: str, local_date):
 def _preload_symbol(symbol: str, *, equity: bool, local_date):
     if _stop.is_set():
         raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
+    symbol_started = time.monotonic()
+    _set(active_symbol=symbol, active_stage="INTRADAY_HISTORY",
+         last_symbol_started_at=datetime.now(timezone.utc).isoformat())
     daily_error = None
     intraday_error = None
     _symbol_update(
@@ -396,6 +407,7 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
 
     if _stop.is_set():
         raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
+    _set(active_symbol=symbol, active_stage="DAILY_HISTORY")
     try:
         daily_summary = _preload_daily(symbol, local_date)
         _symbol_update(
@@ -417,6 +429,14 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
     ready = not errors
     _symbol_update(symbol, status="READY" if ready else "PARTIAL",
                    error="; ".join(errors) if errors else None)
+    duration = round(time.monotonic() - symbol_started, 3)
+    _set(active_symbol=None, active_stage="YIELDING", last_symbol=symbol,
+         last_symbol_completed_at=datetime.now(timezone.utc).isoformat(),
+         last_symbol_duration_seconds=duration)
+    # Give socket, candle, and UI threads a scheduling window before the next
+    # history symbol. This pause does not touch any socket or candle lock.
+    if _stop.wait(0.2):
+        raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
     return symbol, ready, errors
 
 def _run():
@@ -489,7 +509,10 @@ def _run():
                        intraday_status="WAITING", error=None)
     completed = 0
     ready_count = 0
-    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="tp-startup-history") as pool:
+    # Keep only one history symbol in flight. FYERS REST calls still use the
+    # shared rate scheduler; serial symbol work avoids a startup burst and
+    # limits concurrent SQLite/CPU pressure while live feed workers run.
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="tp-startup-history") as pool:
         futures = {
             pool.submit(_preload_symbol, symbol, equity=True, local_date=local_date): symbol
             for symbol in equities
@@ -574,7 +597,10 @@ def start_history_preload_worker():
              index_context_status="WAITING", index_context_errors=[], errors=[],
              symbols={}, expected_equities=0, completed_equities=0,
              ready_equities=0, failed_equities=0, cache_entries_pruned=0,
-             cache_prune_summary={})
+             cache_prune_summary={}, active_symbol=None, active_stage=None,
+             last_symbol=None, last_symbol_started_at=None,
+             last_symbol_completed_at=None, last_symbol_duration_seconds=None,
+             rest_concurrency_limit=1, inter_symbol_yield_seconds=0.2)
         _thread = threading.Thread(
             target=_run_guarded, name="TradingPartnerStartupHistoryPreload", daemon=True,
         )
