@@ -932,6 +932,19 @@ def data_feed_quality():
  # It never invokes socket snapshots, strategy_candle_bundle, REST, or history.
  start_detached_readiness_worker()
  preparation = readiness_snapshot(list(WATCHLIST.values()))
+ # Keep dashboard keys in the configured display-symbol namespace while the
+ # preparation cache itself remains keyed by canonical FYERS instrument symbols.
+ _prepared_rows = preparation.get("per_symbol") or {}
+ _prepared_failures = preparation.get("symbols_with_stage_failures") or {}
+ preparation["per_symbol"] = {}
+ preparation["symbols_with_stage_failures"] = {}
+ for _display_symbol, _fyers_symbol in WATCHLIST.items():
+  _row = _prepared_rows.get(_fyers_symbol)
+  if _row is not None:
+   _row["symbol"] = _display_symbol
+   preparation["per_symbol"][_display_symbol] = _row
+  if _fyers_symbol in _prepared_failures:
+   preparation["symbols_with_stage_failures"][_display_symbol] = _prepared_failures[_fyers_symbol]
 
  # Keep global transport readiness independent from per-symbol preparation.
  # The scanner's startup gate consumes the transport status; candidate-level
