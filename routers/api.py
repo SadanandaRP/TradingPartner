@@ -919,78 +919,43 @@ def stock_universe_configuration():
 
 @router.get('/data-feed/quality')
 def data_feed_quality():
- """Inspect feed health and any active fresh-observation run without REST usage."""
+ """Inspect feed health without doing history or candle work on the request path."""
  from services.fyers_data_socket import snapshot as socket_snapshot
  from services.fyers_rest_telemetry import snapshot as rest_usage_snapshot
  from services.scanner_history_preload import snapshot as rolling_history_preload_snapshot
  from services.rolling_indicators import snapshot as rolling_indicator_snapshot
  from services.market_data import WATCHLIST
- from services.scanner_data_preparation import prepare_intraday_feed, snapshot_status
- from services.fyers_history import fetch_strategy_history
- from datetime import datetime, timezone
- from zoneinfo import ZoneInfo
- from concurrent.futures import ThreadPoolExecutor
- from services.exchange_calendar import load_nse_holidays, previous_nse_session
  import time
 
  state = socket_snapshot()
  payload = _build_data_feed_quality(state)
- now = datetime.now(timezone.utc)
- required = list(WATCHLIST.values())
- calendar = load_nse_holidays()
- holidays = calendar.get("holidays", []) if isinstance(calendar, dict) else []
- cursor = previous_nse_session(now.astimezone(ZoneInfo("Asia/Kolkata")).date(), holidays)
- expected_sessions = []
- for _ in range(20):
-  expected_sessions.append(cursor.isoformat())
-  cursor = previous_nse_session(cursor, holidays)
- expected_sessions.reverse()
 
- def _prepare_one(symbol):
-  started = time.monotonic()
-  try:
-   rows = fetch_strategy_history(
-    symbol, "5", 23, now=now,
-    socket_only_current_session=True, require_cached=True,
-   )
-   prepared = prepare_intraday_feed(
-    symbol, rows, datetime.now(timezone.utc),
-    expected_sessions=expected_sessions,
-    feed_generation=state.get("feed_generation"),
-   )
-   return symbol, prepared, round(time.monotonic()-started, 4)
-  except Exception as exc:
-   return symbol, {"status":"ERROR","reason":"INTRADAY_HISTORY_UNAVAILABLE:"+type(exc).__name__}, round(time.monotonic()-started,4)
-
- prepared_rows = {}
- if payload.get("market_session", {}).get("is_closed") is not True:
-  current_generation = state.get("feed_generation")
-  cached_preparation = _cached_preparation_for_generation(current_generation, time.monotonic())
-  if cached_preparation is not None:
-   preparation = cached_preparation
-  else:
-   with ThreadPoolExecutor(max_workers=min(4, len(required)) or 1,
-                           thread_name_prefix="tp-feed-preparation") as pool:
-    results = list(pool.map(_prepare_one, required))
-   for symbol, prepared, elapsed in results:
-    prepared_rows[symbol] = {**prepared, "preparation_seconds": elapsed}
-   preparation = snapshot_status(prepared_rows)
-   with _DATA_PREPARATION_CACHE_LOCK:
-    _DATA_PREPARATION_CACHE["checked_at"] = time.monotonic()
-    _DATA_PREPARATION_CACHE["feed_generation"] = current_generation
-    _DATA_PREPARATION_CACHE["payload"] = preparation
- else:
+ # This endpoint is a read-only observer. In particular, it must not call
+ # fetch_strategy_history(), candle_snapshot(), or prepare_intraday_feed():
+ # those operations walk per-symbol history/candle state and can contend with
+ # the live feed under a 50-symbol refresh. Preparation belongs to the scanner
+ # worker, not a dashboard/API request.
+ current_generation = state.get("feed_generation")
+ preparation = _cached_preparation_for_generation(current_generation, time.monotonic())
+ if preparation is None:
   preparation = {
-   "status":"MARKET_CLOSED","symbols_expected":len(required),
-   "symbols_prepared":0,"symbols_volume_provenance_valid":0,
-   "symbols_ready":[],"symbols_with_stage_failures":{},
-   "per_symbol":{},"policy":"PER_SYMBOL_FAILURE_ISOLATION",
-   "global_gate":False,"entry_authorized":False,"live_orders_enabled":False,
+   "status":"NOT_EVALUATED",
+   "reason":"Per-symbol preparation is not run by the feed-quality request; this endpoint is read-only.",
+   "symbols_expected":len(WATCHLIST),
+   "symbols_prepared":0,
+   "symbols_volume_provenance_valid":0,
+   "symbols_ready":[],
+   "symbols_with_stage_failures":{},
+   "per_symbol":{},
+   "policy":"PER_SYMBOL_FAILURE_ISOLATION",
+   "global_gate":False,
+   "entry_authorized":False,
+   "live_orders_enabled":False,
   }
 
  # Keep the four global transport checks separate from per-symbol scanner
- # preparation. A candidate/history/volume failure must never downgrade the
- # WebSocket's global Data Feed Quality or prevent clean symbols being scanned.
+ # preparation. Candidate/history/volume failures never downgrade WebSocket
+ # transport health or prevent clean symbols being scanned.
  if payload.get("market_session", {}).get("is_closed") is not True:
   transport_valid = (
    payload.get("live_feed_status") in {"HEALTHY","VALID"}
@@ -1004,16 +969,13 @@ def data_feed_quality():
     "Global Data Feed Quality is VALID: WebSocket connected, recovery clear, "
     "quote stream fresh and message queue healthy. Candidate readiness is evaluated separately."
    )
-  # This is a diagnostic summary only. It is deliberately not a global startup gate.
-  payload["scanner_feed_status"] = preparation.get("status", "DEGRADED")
-  payload["scanner_feed_reason"] = (
+  payload["scanner_feed_status"] = preparation.get("status", "NOT_EVALUATED")
+  payload["scanner_feed_reason"] = preparation.get("reason") or (
    f"{preparation.get('symbols_prepared', 0)}/{preparation.get('symbols_expected', 0)} "
-   "equities passed per-symbol 5m integrity/freshness, 15m synchronization/freshness, "
-   "current-session volume provenance and historical volume baseline. "
-   "Failures remain isolated to their symbols."
+   "equities passed per-symbol preparation in the most recent scanner-owned snapshot."
   )
 
- payload["scanner_preparation_status"] = preparation.get("status", "UNAVAILABLE")
+ payload["scanner_preparation_status"] = preparation.get("status", "NOT_EVALUATED")
  payload["scanner_preparation_symbols_ready"] = list(preparation.get("symbols_ready") or [])
  payload["scanner_preparation_symbols_failed"] = dict(preparation.get("symbols_with_stage_failures") or {})
  payload["data_preparation"] = preparation
