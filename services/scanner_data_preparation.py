@@ -480,6 +480,66 @@ def start_detached_readiness_worker():
 
 
 
+def _required_stage_statuses(row):
+    """Resolve all six required stages without treating missing evidence as a pass."""
+    stages = row.get("stages") or {}
+
+    def explicit(name, fallback):
+        stage = stages.get(name)
+        if isinstance(stage, dict) and stage.get("status") in {"PASS", "FAIL", "WAITING", "NOT_CHECKED"}:
+            return str(stage["status"])
+        return fallback
+
+    validation = row.get("five_minute_validation") or {}
+    feed_sync = row.get("feed_sync") or {}
+    m15_rows = row.get("fifteen_minute_candles") or []
+    baseline_status = row.get("historical_volume_baseline_status")
+    return {
+        "five_minute_integrity": explicit(
+            "five_minute_integrity",
+            "PASS" if validation.get("valid") is True else
+            ("FAIL" if validation.get("valid") is False else "NOT_CHECKED"),
+        ),
+        "five_minute_freshness": explicit(
+            "five_minute_freshness",
+            "PASS" if row.get("five_minute_fresh") is True else
+            ("FAIL" if row.get("five_minute_fresh") is False else "NOT_CHECKED"),
+        ),
+        "fifteen_minute_integrity": explicit(
+            "fifteen_minute_integrity",
+            "PASS" if feed_sync.get("synchronized") is True and bool(m15_rows) else
+            ("FAIL" if feed_sync.get("synchronized") is False else "NOT_CHECKED"),
+        ),
+        "fifteen_minute_freshness": explicit(
+            "fifteen_minute_freshness",
+            "PASS" if row.get("fifteen_minute_fresh") is True else
+            ("FAIL" if row.get("fifteen_minute_fresh") is False else "NOT_CHECKED"),
+        ),
+        "session_volume_provenance": explicit(
+            "session_volume_provenance",
+            "PASS" if row.get("current_session_cumulative_volume_valid") is True else
+            ("FAIL" if row.get("current_session_cumulative_volume_valid") is False else "NOT_CHECKED"),
+        ),
+        "historical_volume_baseline": explicit(
+            "historical_volume_baseline",
+            "PASS" if baseline_status == "VALID" else
+            ("FAIL" if baseline_status == "INVALID" else "NOT_CHECKED"),
+        ),
+    }
+
+
+def _required_stage_failures(row):
+    stages = row.get("stages") or {}
+    statuses = _required_stage_statuses(row)
+    failures = []
+    for name, status in statuses.items():
+        if status != "PASS":
+            detail = stages.get(name) if isinstance(stages, dict) else None
+            reason = detail.get("reason") if isinstance(detail, dict) else None
+            failures.append(f"{name}:{reason or status}")
+    return failures
+
+
 def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.0):
     """Return cached scanner preparation only; never perform market-data work."""
     import time
@@ -512,26 +572,26 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
         if age is None or age > float(max_age_seconds):
             item["status"] = "STALE"
             item["reason"] = "PREPARATION_SNAPSHOT_STALE"
+        stage_failures = _required_stage_failures(item)
+        is_fresh = age is not None and age <= float(max_age_seconds)
         is_ready = (
             item.get("status") == "READY"
-            and item.get("current_session_cumulative_volume_valid") is True
-            and item.get("fifteen_minute_fresh") is True
-            and item.get("historical_volume_baseline_status") == "VALID"
-            and age is not None and age <= float(max_age_seconds)
+            and not stage_failures
+            and is_fresh
         )
         if is_ready:
             ready.append(key)
         else:
-            reason = item.get("reason")
-            if not reason and item.get("status") == "READY":
-                if item.get("current_session_cumulative_volume_valid") is not True:
-                    reason = item.get("volume_provenance_reason") or "SESSION_VOLUME_UNAVAILABLE"
-                elif item.get("fifteen_minute_fresh") is not True:
-                    reason = "COMPLETED_15M_FEED_NOT_FRESH"
-                else:
-                    baseline = item.get("historical_volume_baseline") or {}
-                    reason = baseline.get("reason") or "HISTORICAL_VOLUME_BASELINE_UNAVAILABLE"
-            failures[key] = str(reason or item.get("status") or "PREPARATION_UNAVAILABLE")
+            if not is_fresh:
+                reason = "PREPARATION_SNAPSHOT_STALE"
+            elif stage_failures:
+                reason = "; ".join(stage_failures[:6])
+            else:
+                reason = item.get("reason") or item.get("status") or "PREPARATION_UNAVAILABLE"
+            item["readiness_blockers"] = list(stage_failures)
+            item["reason"] = str(reason)
+            failures[key] = str(reason)
+        item["required_stage_statuses"] = _required_stage_statuses(item)
         rows[key] = item
     return {
         "status": "VALID" if ready else ("NOT_EVALUATED" if not cached else "DEGRADED"),
@@ -560,21 +620,15 @@ def snapshot_status(rows: dict[str, dict]):
     total = len(rows)
     ready = [symbol for symbol, row in rows.items()
              if row.get("status") == "READY"
-             and row.get("current_session_cumulative_volume_valid") is True
-             and row.get("fifteen_minute_fresh") is True
-             and row.get("historical_volume_baseline_status") == "VALID"]
+             and not _required_stage_failures(row)]
     volume_ready = list(ready)
     reasons = {}
     for symbol, row in rows.items():
+        stage_failures = _required_stage_failures(row)
         if row.get("status") != "READY":
             reason = row.get("reason") or row.get("status") or "PREPARATION_UNAVAILABLE"
-        elif row.get("current_session_cumulative_volume_valid") is not True:
-            reason = row.get("volume_provenance_reason") or "SESSION_VOLUME_UNAVAILABLE"
-        elif row.get("fifteen_minute_fresh") is not True:
-            reason = "COMPLETED_15M_FEED_NOT_FRESH"
-        elif row.get("historical_volume_baseline_status") != "VALID":
-            baseline = row.get("historical_volume_baseline") or {}
-            reason = baseline.get("reason") or "HISTORICAL_VOLUME_BASELINE_UNAVAILABLE"
+        elif stage_failures:
+            reason = "; ".join(stage_failures[:6])
         else:
             continue
         reasons[symbol] = str(reason)
