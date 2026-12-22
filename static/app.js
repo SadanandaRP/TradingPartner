@@ -1318,7 +1318,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  }
 
  set('candle-build-summary',phase
-  ?((validating?'VALIDATING ':'PROCESSING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+(total||'—')+' symbols checked · '+fmtCoverage(phase))
+  ?((validating?'VALIDATING ':'CURRENT UPDATE PASS · ')+phase.toUpperCase()+' · '+phaseChecked+' / '+(total||'—')+' symbols checked · '+fmtCoverage(phase)+' · pass counter restarts on each new completed 1m update')
   :(passComplete?'ALL 3 PASSES PROCESSED · '+(total||'—')+' symbols each · OUTPUT: '+fmtCoverage('1m')+' · '+fmtCoverage('5m')+' · '+fmtCoverage('15m'):('INITIAL PASS · '+Number(progress.initial_pass_symbols_checked||0)+' / '+(total||'—')+' symbols processed · '+stage.replaceAll('_',' '))));
  [['1m','candle-build-1m','candle-build-1m-fill'],['5m','candle-build-5m','candle-build-5m-fill'],['15m','candle-build-15m','candle-build-15m-fill']].forEach(([tf,label,fill])=>{
   const pct=Math.max(0,Math.min(100,Number(percentages[tf])||0));
