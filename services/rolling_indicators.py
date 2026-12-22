@@ -63,8 +63,12 @@ def _symbol_lock(symbol):
 
 
 def _session_prefix_complete(rows, interval_seconds, session_date):
-    """Require the full regular-session prefix before trusting rolling indicators."""
-    from core.time_utils import IST
+    """Require contiguous live-session candles from the generation's first full bucket.
+
+    Prior-session history is supplied separately as the indicator seed. A
+    mid-session restart must not require unavailable pre-restart candles back
+    to 09:15, but gaps after the first complete live bucket remain blockers.
+    """
     stamps = sorted({
         int(row["timestamp"]) for row in rows
         if row.get("complete") is True
@@ -72,10 +76,8 @@ def _session_prefix_complete(rows, interval_seconds, session_date):
     })
     if not stamps:
         return False
-    start = int(datetime.combine(
-        session_date, datetime_time(9, 15), tzinfo=IST,
-    ).timestamp())
-    expected = list(range(start, stamps[-1] + 1, interval_seconds))
+    generation_start = stamps[0]
+    expected = list(range(generation_start, stamps[-1] + 1, interval_seconds))
     return stamps == expected
 
 
@@ -697,11 +699,11 @@ def _calculate_unlocked(payload):
     elif not _session_prefix_complete(
         list(state.five_rows_by_timestamp.values()), 300, now_local.date(),
     ):
-        readiness_reason = "CURRENT_SESSION_5M_HISTORY_INCOMPLETE"
+        readiness_reason = "LIVE_GENERATION_5M_CONTINUITY_INCOMPLETE"
     elif not _session_prefix_complete(
         list(state.fifteen_rows_by_timestamp.values()), 900, now_local.date(),
     ):
-        readiness_reason = "CURRENT_SESSION_15M_HISTORY_INCOMPLETE"
+        readiness_reason = "LIVE_GENERATION_15M_CONTINUITY_INCOMPLETE"
     elif in_regular_session and (five_age is None or five_age < -2 or five_age > 900):
         readiness_reason = "LATEST_COMPLETED_5M_CANDLE_STALE"
     elif in_regular_session and (fifteen_age is None or fifteen_age < -2 or fifteen_age > 1800):
