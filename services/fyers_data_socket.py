@@ -338,16 +338,40 @@ def _one_minute_session_continuity_diagnostic(
         "recent_window_start": recent_start,
         "recent_window_end": recent_end,
         "recent_expected_minutes": len(recent_expected),
+        "recent_observed_minutes": len(recent_expected_set & observed_stamps),
         "recent_completed_minutes": len(recent_completed),
-        "recent_missing_minutes": len(recent_missing_set),
+        "recent_completed_timestamps": recent_completed,
+        "recent_forming_minutes": len(recent_forming),
+        "recent_missing_minutes": len(recent_no_trade),
+        "recent_unobserved_missing_minutes": len(recent_missing_set),
         "recent_no_trade_minutes": len(recent_no_trade),
         "recent_feed_gap_minutes": len(recent_feed_gaps),
         "recent_unconfirmed_minutes": len(recent_unconfirmed),
+        "recent_row_unconfirmed_minutes": len(recent_row_unconfirmed),
+        "recent_unobserved_unconfirmed_minutes": len(recent_unobserved_unconfirmed),
+        "recent_missing_timestamps": recent_no_trade[:30],
+        "recent_no_trade_timestamps": recent_no_trade[:30],
+        "recent_feed_gap_timestamps": recent_feed_gaps[:30],
+        "recent_unconfirmed_timestamps": recent_unconfirmed[:30],
         "recent_unconfirmed_details": recent_unconfirmed_details[:30],
         "recent_row_unconfirmed_timestamps": recent_row_unconfirmed[:30],
         "recent_unobserved_unconfirmed_timestamps": recent_unobserved_unconfirmed[:30],
-        "recent_forming_timestamps": recent_forming,
+        "recent_forming_timestamps": recent_forming[:30],
+        "recent_expected_timestamps": recent_expected,
+        "recent_window_status": (
+            "READY" if recent_expected else
+            "OUTSIDE_REGULAR_SESSION" if is_trading_day else session_state
+        ),
         "coverage_status": coverage_status,
+        "session_coverage_status": (
+            "SESSION_CONTIGUOUS_COMPLETED" if session_status == "VALID"
+            else "SESSION_INCOMPLETE_OR_UNCONFIRMED"
+        ),
+        "unobserved_intervals_are_not_proof_of_feed_loss": True,
+        "classification_is_diagnostic_only": True,
+        "first_timestamp": min(observed_stamps & expected_stamps) if observed_stamps & expected_stamps else None,
+        "latest_timestamp": max(observed_stamps & expected_stamps) if observed_stamps & expected_stamps else None,
+        "source": "COMPLETION_FLAGGED_SOCKET_1M_ROWS_PLUS_RAW_CALLBACK_MINUTE_EVIDENCE",
     }
 
 def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
@@ -3291,9 +3315,7 @@ def snapshot():
             candles.get((symbol, 1), {}).values(),
             callback_minute_observations.get(symbol, {}),
             socket_diagnostics.get("last_disconnect_at"),
-
             now,
-
             capture_start_at=socket_diagnostics.get("last_connect_at"),
             calendar_available=bool(nse_calendar.get("available")),
             holidays=nse_calendar.get("holidays") or set(),
