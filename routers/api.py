@@ -1,4 +1,4 @@
-import csv,io,json
+import csv,io,json,copy,time
 from decimal import Decimal
 from datetime import datetime,timezone
 from fastapi import APIRouter,HTTPException
@@ -21,6 +21,26 @@ from services.market_intelligence import market_intelligence_snapshot
 from services.release import gates
 router=APIRouter()
 _QUOTE_STREAM_MAX_SECONDS = 3.0
+
+# Reuse the detached socket diagnostic snapshot across rapid dashboard refreshes.
+# This reduces how often dashboard requests acquire the live socket-state lock;
+# it does not change socket, tick, lock, or candle-builder behavior.
+_DATA_FEED_SOCKET_SNAPSHOT_LOCK=threading.Lock()
+_DATA_FEED_SOCKET_SNAPSHOT_CACHE=None
+_DATA_FEED_SOCKET_SNAPSHOT_AT=0.0
+_DATA_FEED_SOCKET_SNAPSHOT_TTL_SECONDS=5.0
+
+def _cached_data_feed_socket_snapshot(snapshot_fn):
+ global _DATA_FEED_SOCKET_SNAPSHOT_CACHE,_DATA_FEED_SOCKET_SNAPSHOT_AT
+ now=time.monotonic()
+ with _DATA_FEED_SOCKET_SNAPSHOT_LOCK:
+  if (_DATA_FEED_SOCKET_SNAPSHOT_CACHE is not None
+      and now-_DATA_FEED_SOCKET_SNAPSHOT_AT < _DATA_FEED_SOCKET_SNAPSHOT_TTL_SECONDS):
+   return copy.deepcopy(_DATA_FEED_SOCKET_SNAPSHOT_CACHE)
+  fresh=snapshot_fn()
+  _DATA_FEED_SOCKET_SNAPSHOT_CACHE=copy.deepcopy(fresh)
+  _DATA_FEED_SOCKET_SNAPSHOT_AT=time.monotonic()
+  return fresh
 
 # A fresh check observes post-start WebSocket quotes without restarting the socket.
 _DATA_FEED_CHECK_LOCK=threading.Lock()
@@ -919,7 +939,7 @@ def data_feed_quality():
  from services.rolling_indicators import snapshot as rolling_indicator_snapshot
  from services.market_data import WATCHLIST
 
- state = socket_snapshot()
+ state = _cached_data_feed_socket_snapshot(socket_snapshot)
  payload = _build_data_feed_quality(state)
 
  # This endpoint is a read-only observer. It consumes only outcomes already
