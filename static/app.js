@@ -57,7 +57,7 @@ const toast=(message)=>{const el=$('toast');el.textContent=message;el.classList.
  function tradeStartedAlert(symbol,quantity){const el=$('toast');el.innerHTML='<span class="trade-sparkle" aria-hidden="true">✦　✧　✦</span><span class="toast-kicker">✨  A NEW TRADE IS LIVE</span><span class="toast-symbol">'+esc(symbol)+'</span><span class="toast-details">'+esc(quantity)+' units · Paper position opened</span><span class="trade-surprise-foot">THE MARKET IS IN MOTION</span>';el.classList.add('show','trade-started');clearTimeout(toast.timer);toast.timer=setTimeout(()=>{el.classList.remove('show','trade-started');el.textContent=''},6500);}
 async function api(path,options={},timeout=20000){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
- try{const res=await fetch(path,{...options,signal:controller.signal,headers:{'Accept':'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...(options.headers||{})}});
+ try{const res=await fetch(path,{...options,cache:'no-store',signal:controller.signal,headers:{'Accept':'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...(options.headers||{})}});
  let data;try{data=await res.json()}catch{data=null}
  if(!res.ok){const detail=data?.detail;let msg=typeof detail==='string'?detail:detail?.message||'Request could not be completed';throw new Error(msg)}
  return data;
@@ -1845,9 +1845,14 @@ const freezeButton=$('freeze-button');
 async function initial(){
  updateLocalClock();setInterval(updateLocalClock,1000);syncClockOffset();setInterval(syncClockOffset,1000);
  navigate('overview');
+ set('last-updated','STARTING · LOADING DASHBOARD SNAPSHOTS');
  // Keep the Market Watch snapshot stream warm from dashboard startup; it reuses the existing FYERS socket.
  startMarketStream();
+ // Retry the initial snapshot if the first request set does not produce dashboard data.
+ // This watchdog is independent of the first refresh completing.
+ const startupRetry=setInterval(()=>{if(!document.hidden&&!state.dashboard)refreshAll()},10000);
  await refreshAll();
+ clearInterval(startupRetry);
  // Start the browser-based OAuth flow only when credentials and SDK are ready
  // and there is no valid in-memory FYERS session. User approval remains required.
  const fyers=state.fyers||{};
@@ -1865,8 +1870,7 @@ async function initial(){
  setInterval(()=>{if(!document.hidden&&state.page==='scanner')refreshScannerProgress()},5000);
  setInterval(refreshSnapshotAges,1000);
  setInterval(()=>{if(!document.hidden&&['overview','audit','risk','execution'].includes(state.page))refreshJournalEvents()},5000);
-  setInterval(()=>{if(!document.hidden&&state.page==='validation'){refreshHistorical();refreshMissedAudit();}},5000);
- 
+ setInterval(()=>{if(!document.hidden&&state.page==='validation'){refreshHistorical();refreshMissedAudit();}},5000);
  setInterval(()=>{if(!document.hidden&&state.page==='datafeed')refreshDataFeedQuality()},5000);
  setInterval(()=>{if(!document.hidden&&['overview','positions'].includes(state.page))refreshPositionSnapshot()},5000);
  setInterval(()=>{if(!document.hidden&&['overview','positions'].includes(state.page))refreshCandleCharts()},5000);
