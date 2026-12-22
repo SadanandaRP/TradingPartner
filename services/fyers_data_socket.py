@@ -119,12 +119,15 @@ def _classify_missing_minute(minute_stamp, callback_evidence, disconnect_at=None
 
 def _one_minute_session_continuity_diagnostic(
     rows, callback_minute_observations, disconnect_at, now_epoch, *,
-    calendar_available=True, holidays=None,
+    capture_start_at=None, calendar_available=True, holidays=None,
 ):
-    """Build read-only 1m coverage diagnostics for elapsed NSE session minutes.
+    """Report live 1m continuity only for the active socket capture generation.
 
-    This function only classifies already-published rows. It never creates,
-    finalizes, repairs, or mutates candles.
+    A restart cannot provide evidence for elapsed minutes before the new
+    socket connection. Those pre-capture minutes are excluded rather than
+    mislabeled as live-feed failures. The first partially elapsed minute is
+    also excluded because it cannot represent a full observed interval.
+    This function remains read-only and never creates or repairs candles.
     """
     now = float(now_epoch)
     local_now = datetime.fromtimestamp(now, timezone.utc).astimezone(_IST)
@@ -184,9 +187,26 @@ def _one_minute_session_continuity_diagnostic(
         int(now // 60) * 60 - 60,
         session_close - 60,
     )
-    expected_stamps = (
+    session_expected_stamps = (
         set(range(session_open, latest_closed_minute + 1, 60))
         if is_trading_day and latest_closed_minute >= session_open
+        else set()
+    )
+    try:
+        connected_at = float(capture_start_at)
+    except (TypeError, ValueError, OverflowError):
+        connected_at = None
+    # Exclude the minute already in progress when this feed generation began.
+    capture_open = session_open
+    if connected_at is not None:
+        capture_open = max(
+            session_open,
+            int(connected_at // 60) * 60
+            + (60 if connected_at % 60 else 0),
+        )
+    expected_stamps = (
+        set(range(capture_open, latest_closed_minute + 1, 60))
+        if is_trading_day and latest_closed_minute >= capture_open
         else set()
     )
     missing_stamps = expected_stamps - observed_stamps
@@ -204,7 +224,8 @@ def _one_minute_session_continuity_diagnostic(
 
     full_classifications = classify_missing(missing_stamps)
     full_unconfirmed = sorted(
-        unconfirmed_stamps | set(full_classifications["UNCONFIRMED"])
+        (unconfirmed_stamps & expected_stamps)
+        | set(full_classifications["UNCONFIRMED"])
     )
     current_minute_start = int(now // 60) * 60
     forming_stamps = sorted({
@@ -241,13 +262,10 @@ def _one_minute_session_continuity_diagnostic(
     else:
         session_status = (
             "VALID"
-            if expected_stamps and len(completed_stamps) == len(expected_stamps)
+            if expected_stamps and len(completed_stamps & expected_stamps) == len(expected_stamps)
             else "DEGRADED" if expected_stamps
             else "WAITING"
         )
-        # The headline status describes the displayed rolling 30-minute window.
-        # Earlier session minutes remain visible in session_status but do not
-        # keep a healthy recent window degraded after a mid-session app start.
         if not recent_expected:
             status = "WAITING"
         elif (
@@ -292,9 +310,7 @@ def _one_minute_session_continuity_diagnostic(
         if detail["timestamp"] in recent_expected_set
     ]
     recent_row_unconfirmed = sorted(recent_expected_set & unconfirmed_stamps)
-    recent_unobserved_unconfirmed = sorted(
-        set(recent_classifications["UNCONFIRMED"])
-    )
+    recent_unobserved_unconfirmed = sorted(set(recent_classifications["UNCONFIRMED"]))
     recent_start = recent_expected[0] if recent_expected else None
     recent_end = recent_expected[-1] if recent_expected else None
     return {
@@ -306,8 +322,11 @@ def _one_minute_session_continuity_diagnostic(
         "session_reason": session_reason,
         "session_open_timestamp": session_open if is_trading_day else None,
         "session_close_timestamp": session_close if is_trading_day else None,
-        "completed_minutes": len(completed_stamps),
-        "expected_minutes_from_open": len(expected_stamps),
+        "capture_start_timestamp": int(connected_at) if connected_at is not None else None,
+        "coverage_start_timestamp": capture_open if is_trading_day else None,
+        "completed_minutes": len(completed_stamps & expected_stamps),
+        "expected_minutes_from_open": len(session_expected_stamps),
+        "expected_minutes_from_capture_start": len(expected_stamps),
         "missing_minutes": len(missing_stamps),
         "no_trade_minutes": len(full_classifications["NO_TRADE"]),
         "feed_gap_minutes": len(full_classifications["FEED_GAP"]),
@@ -319,41 +338,17 @@ def _one_minute_session_continuity_diagnostic(
         "recent_window_start": recent_start,
         "recent_window_end": recent_end,
         "recent_expected_minutes": len(recent_expected),
-        "recent_observed_minutes": len(recent_expected_set & observed_stamps),
         "recent_completed_minutes": len(recent_completed),
-        "recent_completed_timestamps": recent_completed,
-        "recent_forming_minutes": len(recent_forming),
-        "recent_missing_minutes": len(recent_no_trade),
+        "recent_missing_minutes": len(recent_missing_set),
         "recent_no_trade_minutes": len(recent_no_trade),
         "recent_feed_gap_minutes": len(recent_feed_gaps),
         "recent_unconfirmed_minutes": len(recent_unconfirmed),
-        "recent_row_unconfirmed_minutes": len(recent_row_unconfirmed),
-        "recent_unobserved_unconfirmed_minutes": len(recent_unobserved_unconfirmed),
+        "recent_unconfirmed_details": recent_unconfirmed_details[:30],
         "recent_row_unconfirmed_timestamps": recent_row_unconfirmed[:30],
         "recent_unobserved_unconfirmed_timestamps": recent_unobserved_unconfirmed[:30],
-        "recent_missing_timestamps": recent_no_trade[:30],
-        "recent_no_trade_timestamps": recent_no_trade[:30],
-        "recent_feed_gap_timestamps": recent_feed_gaps[:30],
-        "recent_unconfirmed_timestamps": recent_unconfirmed[:30],
-        "recent_unconfirmed_details": recent_unconfirmed_details[:30],
-        "recent_forming_timestamps": recent_forming[:30],
-        "recent_expected_timestamps": recent_expected,
-        "recent_window_status": (
-            "READY" if recent_expected else
-            "OUTSIDE_REGULAR_SESSION" if is_trading_day else session_state
-        ),
+        "recent_forming_timestamps": recent_forming,
         "coverage_status": coverage_status,
-        "session_coverage_status": (
-            "SESSION_CONTIGUOUS_COMPLETED" if session_status == "VALID"
-            else "SESSION_INCOMPLETE_OR_UNCONFIRMED"
-        ),
-        "unobserved_intervals_are_not_proof_of_feed_loss": True,
-        "classification_is_diagnostic_only": True,
-        "first_timestamp": min(observed_stamps) if observed_stamps else None,
-        "latest_timestamp": max(observed_stamps) if observed_stamps else None,
-        "source": "COMPLETION_FLAGGED_SOCKET_1M_ROWS_PLUS_RAW_CALLBACK_MINUTE_EVIDENCE",
     }
-
 
 def _trace_candle(symbol, event, reason=None, *, message_type=None, stamp=None):
     now = time.time()
@@ -3296,7 +3291,10 @@ def snapshot():
             candles.get((symbol, 1), {}).values(),
             callback_minute_observations.get(symbol, {}),
             socket_diagnostics.get("last_disconnect_at"),
+
             now,
+
+            capture_start_at=socket_diagnostics.get("last_connect_at"),
             calendar_available=bool(nse_calendar.get("available")),
             holidays=nse_calendar.get("holidays") or set(),
         )
