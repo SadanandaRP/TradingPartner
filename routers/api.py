@@ -1501,26 +1501,29 @@ def socket_quote_stream():
     """Push quote snapshots in bounded SSE sessions so shutdown can drain cleanly."""
     import json
     import time
-    from services.fyers_data_socket import snapshot as socket_snapshot
+    from services.fyers_data_socket import connection_snapshot
 
     def events():
         last_signature = None
         last_emit = 0.0
         stream_started = time.monotonic()
         yield "retry: 1000\n\n"
-        # EventSource reconnects automatically after each bounded session. Keeping
-        # each response shorter than Uvicorn's 5s graceful timeout guarantees that
-        # no idle browser stream can hold process shutdown open.
+        # Use the lightweight transport snapshot here. The full socket snapshot
+        # deep-copies candle/history/diagnostic state and is not appropriate for
+        # a 20 Hz browser polling loop.
         while time.monotonic() - stream_started < _QUOTE_STREAM_MAX_SECONDS:
-            stream_state = socket_snapshot()
+            stream_state = connection_snapshot()
             signature = (
-                stream_state.get("messages_received", 0),
-                stream_state.get("depth_messages_received", 0),
                 stream_state.get("status"),
                 stream_state.get("connected"),
+                stream_state.get("recovery_required"),
+                stream_state.get("reconnect_gap_detected"),
+                stream_state.get("feed_generation"),
             )
             now = time.monotonic()
-            if signature != last_signature and (last_emit == 0.0 or now - last_emit >= 0.15):
+            # Quote snapshots are intentionally capped at 1 Hz. Browser refresh
+            # does not need to follow every individual tick/depth event.
+            if signature != last_signature or now - last_emit >= 1.0:
                 payload = socket_quotes()
                 yield "data: " + json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n\n"
                 last_signature = signature
@@ -1528,7 +1531,7 @@ def socket_quote_stream():
             elif now - last_emit >= 10.0:
                 yield ": keep-alive\n\n"
                 last_emit = now
-            time.sleep(0.05)
+            time.sleep(0.25)
 
     return StreamingResponse(
         events(),
