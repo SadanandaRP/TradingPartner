@@ -20,6 +20,7 @@ _PREPARED: dict[tuple[Any, ...], dict[str, Any]] = {}
 _CANDLE_VALIDATION_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _VOLUME_BASELINE_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _CURRENT_FEED_GENERATION: str | None = None
+_LATEST_PREPARATION: dict[str, dict[str, Any]] = {}
 
 
 def _completed(candles, minutes: int, now):
@@ -44,7 +45,7 @@ def _freshness(candles, minutes: int, now, max_age_seconds: float):
         return False, None
 
 
-def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_seconds=_MAX_5M_AGE_SECONDS, expected_sessions=None, feed_generation=None):
+def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_seconds=_MAX_5M_AGE_SECONDS, expected_sessions=None, feed_generation=None):
     """Return one reusable immutable-by-copy 5m/15m preparation result per feed generation."""
     global _CURRENT_FEED_GENERATION
     if feed_generation is not None:
@@ -219,6 +220,136 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
         while len(_PREPARED) > 512:
             _PREPARED.pop(next(iter(_PREPARED)))
     return deepcopy(prepared)
+
+
+
+def _record_latest_preparation(symbol, result, observed_at):
+    """Publish a compact, detached diagnostic result for Data Feed Quality.
+
+    This only records work already performed by the scanner. It does not read
+    socket state, candle caches, history, or acquire any socket/candle lock.
+    """
+    checked_epoch = result.get("checked_at_epoch")
+    if checked_epoch is None:
+        try:
+            checked_epoch = observed_at.timestamp()
+        except Exception:
+            checked_epoch = None
+    row = {
+        "symbol": str(symbol),
+        "status": str(result.get("status") or "UNKNOWN"),
+        "reason": result.get("reason"),
+        "checked_at": result.get("checked_at") or observed_at.isoformat(),
+        "checked_at_epoch": checked_epoch,
+        "latest_5m_timestamp": result.get("latest_5m_timestamp"),
+        "latest_15m_timestamp": result.get("latest_15m_timestamp")
+            or ((result.get("feed_sync") or {}).get("latest_15m_timestamp")),
+        "feed_generation": result.get("feed_generation"),
+        "five_minute_fresh": result.get("five_minute_fresh"),
+        "fifteen_minute_fresh": result.get("fifteen_minute_fresh"),
+        "current_session_cumulative_volume_valid": result.get("current_session_cumulative_volume_valid"),
+        "volume_provenance_status": result.get("volume_provenance_status"),
+        "volume_provenance_reason": result.get("volume_provenance_reason"),
+        "historical_volume_baseline_status": result.get("historical_volume_baseline_status"),
+        "historical_volume_baseline": deepcopy(result.get("historical_volume_baseline") or {}),
+        "current_5m_volume_verified": result.get("current_5m_volume_verified"),
+        "volume_unverified_timestamps": list(result.get("volume_unverified_timestamps") or []),
+    }
+    with _CACHE_LOCK:
+        _LATEST_PREPARATION[str(symbol)] = row
+        while len(_LATEST_PREPARATION) > 1024:
+            _LATEST_PREPARATION.pop(next(iter(_LATEST_PREPARATION)))
+
+
+def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_seconds=_MAX_5M_AGE_SECONDS, expected_sessions=None, feed_generation=None):
+    """Run scanner-owned preparation and publish its result for read-only UI use."""
+    try:
+        result = _prepare_intraday_feed(
+            symbol, m5, observed_at, max_age_seconds=max_age_seconds,
+            expected_sessions=expected_sessions, feed_generation=feed_generation,
+        )
+    except Exception as exc:
+        _record_latest_preparation(
+            symbol,
+            {"status": "ERROR", "reason": type(exc).__name__ + ": " + str(exc)[:180]},
+            observed_at,
+        )
+        raise
+    _record_latest_preparation(symbol, result, observed_at)
+    return result
+
+
+def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.0):
+    """Return cached scanner preparation only; never perform market-data work."""
+    import time
+
+    now = time.time() if now_epoch is None else float(now_epoch)
+    with _CACHE_LOCK:
+        cached = {key: deepcopy(value) for key, value in _LATEST_PREPARATION.items()}
+    rows = {}
+    ready = []
+    failures = {}
+    for symbol in expected_symbols or ():
+        key = str(symbol)
+        row = cached.get(key)
+        if row is None:
+            rows[key] = {
+                "symbol": key, "status": "NOT_EVALUATED",
+                "reason": "NO_SCANNER_PREPARATION_RECORDED",
+                "checked_at": None, "age_seconds": None,
+            }
+            failures[key] = "NO_SCANNER_PREPARATION_RECORDED"
+            continue
+        age = None
+        try:
+            age = max(0.0, now - float(row["checked_at_epoch"]))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            pass
+        item = {**row, "age_seconds": round(age, 2) if age is not None else None}
+        if age is None or age > float(max_age_seconds):
+            item["status"] = "STALE"
+            item["reason"] = "PREPARATION_SNAPSHOT_STALE"
+        is_ready = (
+            item.get("status") == "READY"
+            and item.get("current_session_cumulative_volume_valid") is True
+            and item.get("fifteen_minute_fresh") is True
+            and item.get("historical_volume_baseline_status") == "VALID"
+            and age is not None and age <= float(max_age_seconds)
+        )
+        if is_ready:
+            ready.append(key)
+        else:
+            reason = item.get("reason")
+            if not reason and item.get("status") == "READY":
+                if item.get("current_session_cumulative_volume_valid") is not True:
+                    reason = item.get("volume_provenance_reason") or "SESSION_VOLUME_UNAVAILABLE"
+                elif item.get("fifteen_minute_fresh") is not True:
+                    reason = "COMPLETED_15M_FEED_NOT_FRESH"
+                else:
+                    baseline = item.get("historical_volume_baseline") or {}
+                    reason = baseline.get("reason") or "HISTORICAL_VOLUME_BASELINE_UNAVAILABLE"
+            failures[key] = str(reason or item.get("status") or "PREPARATION_UNAVAILABLE")
+        rows[key] = item
+    return {
+        "status": "VALID" if ready else ("NOT_EVALUATED" if not cached else "DEGRADED"),
+        "symbols_expected": len(list(expected_symbols or ())),
+        "symbols_prepared": len(ready),
+        "symbols_volume_provenance_valid": sum(
+            1 for row in rows.values()
+            if row.get("current_session_cumulative_volume_valid") is True
+            and row.get("age_seconds") is not None
+            and row.get("age_seconds") <= float(max_age_seconds)
+        ),
+        "symbols_ready": ready,
+        "symbols_with_stage_failures": failures,
+        "per_symbol": rows,
+        "snapshot_source": "LATEST_SCANNER_PREPARATION_CACHE",
+        "snapshot_max_age_seconds": float(max_age_seconds),
+        "policy": "PER_SYMBOL_FAILURE_ISOLATION",
+        "global_gate": False,
+        "entry_authorized": False,
+        "live_orders_enabled": False,
+    }
 
 
 def snapshot_status(rows: dict[str, dict]):
