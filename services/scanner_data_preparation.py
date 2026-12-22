@@ -511,7 +511,27 @@ def _detached_readiness_worker():
                     updates[symbol] = _evaluate_detached_symbol(symbol, row, now_epoch)
             if updates:
                 with _CACHE_LOCK:
-                    _LATEST_PREPARATION.update(updates)
+                    for symbol, detached_row in updates.items():
+                        existing = _LATEST_PREPARATION.get(symbol) or {}
+                        try:
+                            existing_age = now_epoch - float(existing.get("checked_at_epoch"))
+                        except (TypeError, ValueError, OverflowError):
+                            existing_age = float("inf")
+                        same_generation = (
+                            existing.get("feed_generation") is not None
+                            and detached_row.get("feed_generation") is not None
+                            and str(existing.get("feed_generation")) == str(detached_row.get("feed_generation"))
+                        )
+                        # A fresh scanner result carries session-volume and 20-session
+                        # baseline evidence unavailable in the detached rolling snapshot.
+                        # Do not let the observer erase that richer evidence.
+                        if (
+                            existing.get("preparation_source") == "SCANNER_PREPARATION"
+                            and same_generation
+                            and 0 <= existing_age <= _MAX_5M_AGE_SECONDS
+                        ):
+                            continue
+                        _LATEST_PREPARATION[symbol] = detached_row
                     while len(_LATEST_PREPARATION) > 1024:
                         _LATEST_PREPARATION.pop(next(iter(_LATEST_PREPARATION)))
         except Exception:
