@@ -1318,7 +1318,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  }
 
  set('candle-build-summary',phase
-  ?((validating?'VALIDATING ':'CURRENT UPDATE PASS · ')+phase.toUpperCase()+' · '+phaseChecked+' / '+(total||'—')+' symbols checked · '+fmtCoverage(phase)+' · pass counter restarts on each new completed 1m update')
+  ?((validating?'VALIDATING ':'PROCESSING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+(total||'—')+' symbols checked · '+fmtCoverage(phase))
   :(passComplete?'ALL 3 PASSES PROCESSED · '+(total||'—')+' symbols each · OUTPUT: '+fmtCoverage('1m')+' · '+fmtCoverage('5m')+' · '+fmtCoverage('15m'):('INITIAL PASS · '+Number(progress.initial_pass_symbols_checked||0)+' / '+(total||'—')+' symbols processed · '+stage.replaceAll('_',' '))));
  [['1m','candle-build-1m','candle-build-1m-fill'],['5m','candle-build-5m','candle-build-5m-fill'],['15m','candle-build-15m','candle-build-15m-fill']].forEach(([tf,label,fill])=>{
   const pct=Math.max(0,Math.min(100,Number(percentages[tf])||0));
@@ -1432,18 +1432,8 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const sourceTimes=chainTimeList(activeSourceTimes);
    const missingText=diag.diagnostic_available===false?'Awaiting source-chain diagnostic':['Missing: '+missing,'Unconfirmed: '+unconfirmed,'Forming: '+forming,'Pending close: '+pending].filter(value=>!value.endsWith('—')).join(' · ')||'None reported';
    const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?Number(diag.consecutive_completed_source_count):'—';
-   const closedBucket=diag.latest_closed_bucket||{};
-   const closedBucketAvailable=Number.isFinite(Number(closedBucket.bucket_timestamp))&&Number(closedBucket.bucket_timestamp)>0;
-   const closedSummary=closedBucketAvailable
-    ? 'LATEST CLOSED '+fmtTime(closedBucket.bucket_timestamp)+' · '+String(closedBucket.status||'NOT VERIFIED')+(closedBucket.reason?' · '+closedBucket.reason:'')
-    : '';
-   const currentBucketSummary=tf==='15m'&&Number.isFinite(Number(diag.bucket_timestamp))&&Number(diag.bucket_timestamp)>0
-    ? 'CURRENT BUCKET '+fmtTime(diag.bucket_timestamp)+' · '
-    : '';
    const completion=diag.latest_closed_bucket?.status||diag.status||candle.status||'NOT VERIFIED';
-   const resultText=isBuilding
-    ? currentBucketSummary+buildState+(closedSummary?' · '+closedSummary:'')
-    : (completion+' · '+buildState+(closedSummary?' · '+closedSummary:''));
+   const resultText=isBuilding?buildState:(completion+' · '+buildState);
    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+escHtml(count)+'</td><td>'+escHtml(consecutive)+'</td><td>'+chainCell(sourceTimes)+'</td><td>'+chainCell(missingText)+'</td><td>'+chainCell(resultText)+'</td></tr>';
   }).join('');
   body.innerHTML=rows||'<tr><td colspan="'+(tf==='1m'?5:6)+'" class="empty-cell">No symbol diagnostics returned.</td></tr>';
