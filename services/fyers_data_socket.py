@@ -1715,32 +1715,13 @@ def _store_derived_rows(
     with _LOCK:
         key = (symbol, minutes)
         previous = _candles.get(key, {})
-        merged = dict(previous)
-        # A completed 15m candle is immutable in the live cache. A recent
-        # recomputation may lack one of its source rows temporarily; that must
-        # not erase a previously validated completed candle.
-        protected_completed_15m = (
-            {
-                stamp for stamp in (replace_buckets or ())
-                if minutes == 15
-                and isinstance(previous.get(stamp), dict)
-                and previous[stamp].get("complete") is True
-            }
-        )
-        for stamp in replace_buckets or ():
-            if stamp not in protected_completed_15m:
-                merged.pop(stamp, None)
-        rows_to_store = (
-            {
-                stamp: row for stamp, row in rows.items()
-                if stamp not in protected_completed_15m
-            }
-            if protected_completed_15m else rows
-        )
         _candle_trace["bars_created"] += sum(
-            1 for stamp in rows_to_store if stamp not in previous
+            1 for stamp in rows if stamp not in previous
         )
-        merged.update(rows_to_store)
+        merged = dict(previous)
+        for stamp in replace_buckets or ():
+            merged.pop(stamp, None)
+        merged.update(rows)
         if len(merged) > 1000:
             keep = sorted(merged)[-1000:]
             merged = {stamp: merged[stamp] for stamp in keep}
