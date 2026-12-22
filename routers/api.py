@@ -870,13 +870,21 @@ def _apply_scanner_startup_readiness(payload):
   status = "WAITING_FOR_SOCKET"
   reason = "Waiting for a stable FYERS read-only socket connection."
  elif (
-  payload.get("status") not in {"HEALTHY", "VALID"}
-  or payload.get("live_feed_status") not in {"HEALTHY", "VALID"}
+  payload.get("live_feed_status") not in {"HEALTHY", "VALID"}
+  or payload.get("scanner_feed_status") != "VALID"
+  or (
+   payload.get("status") not in {"HEALTHY", "VALID"}
+   and not (
+    payload.get("status") == "DEGRADED"
+    and payload.get("scanner_preparation_status") == "DEGRADED"
+    and payload.get("scanner_preparation_symbols_ready") == []
+   )
+  )
  ):
   status = "WAITING_FOR_DATA_QUALITY"
   reason = (
    payload.get("reason")
-   or "Waiting for the four global Data Feed Quality transport checks to become VALID."
+   or "Waiting for the global transport checks to become VALID."
   )
  else:
   status = "READY"
@@ -945,9 +953,31 @@ def data_feed_quality():
  payload["scanner_preparation_symbols_ready"] = list(preparation.get("symbols_ready") or [])
  payload["scanner_preparation_symbols_failed"] = dict(preparation.get("symbols_with_stage_failures") or {})
  payload["data_preparation"] = preparation
- payload = _apply_scanner_startup_readiness(
-  _apply_fresh_data_feed_check(payload, state)
- )
+ payload = _apply_fresh_data_feed_check(payload, state)
+
+ # Preparation is a per-symbol admission layer, not a 50-symbol global gate.
+ # Once evaluated, zero ready symbols must be visible as DEGRADED rather than
+ # allowing the overall Data Feed Quality badge to imply scanner readiness.
+ # NOT_EVALUATED is kept distinct so the scanner can start and populate this
+ # cache; any positive ready count preserves peer-level isolation.
+ if (
+  preparation.get("status") == "DEGRADED"
+  and not preparation.get("symbols_ready")
+  and preparation.get("symbols_prepared", 0) == 0
+ ):
+  payload["status"] = "DEGRADED"
+  payload["reason"] = (
+   "Global transport is valid, but no symbol has passed Data Preparation yet. "
+   "Scanner may evaluate symbols independently; no 50-symbol count gate is applied."
+  )
+ elif preparation.get("symbols_ready"):
+  payload["reason"] = (
+   "Global transport is valid. "
+   + str(len(preparation.get("symbols_ready") or []))
+   + " symbol(s) passed Data Preparation; failures remain isolated per symbol."
+  )
+
+ payload = _apply_scanner_startup_readiness(payload)
  payload["fyers_rest_usage"] = rest_usage_snapshot()
  payload["rolling_indicators"] = rolling_indicator_snapshot()
  payload["rolling_history_preload"] = rolling_history_preload_snapshot()
