@@ -540,6 +540,12 @@ def _run():
                 _set(next_scan_at=None, last_status="PAUSED_FYERS_QUOTA")
             elif int(state.get("scans_today", 0)) >= _MAX_SCANS_PER_SESSION:
                 _set(next_scan_at=None, last_status="DAILY_SCAN_LIMIT_REACHED")
+            elif (now.hour, now.minute) >= (9, 15) and (now.hour, now.minute) < (9, 20):
+                # Keep full-universe strategy work off the opening candle warmup.
+                # The socket and candle workers continue normally; scanner starts at 09:20.
+                _set(next_scan_at=now.replace(hour=9, minute=20, second=0, microsecond=0).timestamp(),
+                     last_status="WAITING_FOR_OPENING_WARMUP",
+                     last_reason="Automatic full-universe scanning is deferred until 09:20 IST.")
             else:
                 readiness = _check_market_data_readiness()
                 _set(data_readiness=readiness)
