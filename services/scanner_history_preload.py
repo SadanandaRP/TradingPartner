@@ -423,6 +423,17 @@ def _run():
     if _stop.is_set():
         _set(status="STOPPED", completed_at=datetime.now(timezone.utc).isoformat())
         return
+    # Avoid launching bulk history/SQLite work during the first five minutes
+    # of the NSE session. Preloads started before the open remain unchanged.
+    now_ist = datetime.now(IST)
+    if (now_ist.hour, now_ist.minute) >= (9, 15) and (now_ist.hour, now_ist.minute) < (9, 20):
+        resume_at = now_ist.replace(hour=9, minute=20, second=0, microsecond=0)
+        delay = max(0.0, (resume_at - now_ist).total_seconds())
+        _set(status="DEFERRED_FOR_OPENING_WARMUP",
+             reason="History preload deferred until 09:20 IST to protect opening tick processing.")
+        if _stop.wait(delay):
+            _set(status="STOPPED", completed_at=datetime.now(timezone.utc).isoformat())
+            return
     from services.market_data import WATCHLIST
     from services.scanner import load_instrument_tick_sizes
     started = time.monotonic()
