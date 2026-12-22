@@ -456,7 +456,7 @@ def _apply_price_queue_overflow():
         first_overflow = not _queue_diagnostics.get("overflow_latched")
         if first_overflow:
             _queue_diagnostics["overflow_count"] += 1
-        _queue_diagnostics["overflow_latched"] = True
+            _queue_diagnostics["overflow_latched"] = True
     if first_overflow:
         _invalidate_active_five_minute_volume_buckets("LOCAL_QUEUE_DATA_GAP")
         with _LOCK:
@@ -3796,6 +3796,7 @@ def _on_message(message):
                 _CALLBACK_DIAGNOSTICS["callback_errors"] += 1
             finally:
                 _CALLBACK_DIAGNOSTICS_LOCK.release()
+
 def _on_error(message):
     """Record an SDK error without inventing a transport disconnect.
 
@@ -4079,8 +4080,7 @@ def _stop_fyers_data_socket():
         worker.join(timeout=0.25)
     active = [
         thread.name for thread in threading.enumerate()
-        if thread.is_alive()
-        and thread.name.startswith("TradingPartnerFyers")
+        if thread.is_alive() and thread.name.startswith("TradingPartnerFyers")
     ]
     if worker and worker.is_alive():
         _logger.info("FYERS Data Socket worker remains active after bounded shutdown.")
