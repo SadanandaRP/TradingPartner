@@ -914,45 +914,34 @@ def data_feed_quality():
  state = socket_snapshot()
  payload = _build_data_feed_quality(state)
 
- # This endpoint is a read-only observer. It deliberately does not call
- # fetch_strategy_history(), candle_snapshot(), or prepare_intraday_feed().
- # The former request-time 50-symbol preparation sweep has been removed to
- # keep history/candle-cache reads and CPU work off the live-feed request path.
- preparation = {
-   "status":"NOT_EVALUATED_BY_ENDPOINT",
-   "reason":"Per-symbol preparation is not evaluated by this read-only endpoint.",
-   "symbols_expected":len(WATCHLIST),
-   "symbols_prepared":0,
-   "symbols_volume_provenance_valid":0,
-   "symbols_ready":[],
-   "symbols_with_stage_failures":{},
-   "per_symbol":{},
-   "policy":"PER_SYMBOL_FAILURE_ISOLATION",
-   "global_gate":False,
-   "entry_authorized":False,
-   "live_orders_enabled":False,
-  }
+ # This endpoint is a read-only observer. It consumes only outcomes already
+ # recorded by the scanner; it never invokes preparation, history, candle
+ # snapshots, REST, or any socket/candle API.
+ from services.scanner_data_preparation import readiness_snapshot
+ preparation = readiness_snapshot(list(WATCHLIST.keys()))
 
- # Keep the four global transport checks separate from per-symbol scanner
- # preparation. Candidate/history/volume failures never downgrade WebSocket
- # transport health or prevent clean symbols being scanned.
- if payload.get("market_session", {}).get("is_closed") is not True:
-  transport_valid = (
-   payload.get("live_feed_status") in {"HEALTHY","VALID"}
-   and payload.get("transport_connected") is True
-   and payload.get("recovery_required") is not True
-   and payload.get("reconnect_gap_detected") is not True
+ # Keep global transport readiness independent from per-symbol preparation.
+ # The scanner's startup gate consumes the transport status; candidate-level
+ # preparation is displayed separately and remains per-symbol.
+ transport_valid = (
+  payload.get("live_feed_status") in {"HEALTHY","VALID"}
+  and payload.get("transport_connected") is True
+  and payload.get("recovery_required") is not True
+  and payload.get("reconnect_gap_detected") is not True
+ )
+ if payload.get("market_session", {}).get("is_closed") is not True and transport_valid:
+  payload["status"] = "VALID"
+  payload["reason"] = (
+   "Global Data Feed Quality is VALID: WebSocket connected, recovery clear, "
+   "quote stream fresh and message queue healthy. Per-symbol preparation is reported separately."
   )
-  if transport_valid:
-   payload["status"] = "VALID"
-   payload["reason"] = (
-    "Global Data Feed Quality is VALID: WebSocket connected, recovery clear, "
-    "quote stream fresh and message queue healthy. Candidate readiness is evaluated separately."
-   )
-  payload["scanner_feed_status"] = preparation.get("status", "NOT_EVALUATED_BY_ENDPOINT")
-  payload["scanner_feed_reason"] = preparation.get("reason")
 
- payload["scanner_preparation_status"] = preparation.get("status", "NOT_EVALUATED_BY_ENDPOINT")
+ payload["scanner_feed_status"] = "VALID" if transport_valid else str(payload.get("live_feed_status") or "UNKNOWN")
+ payload["scanner_feed_reason"] = (
+  "Global transport checks passed; per-symbol preparation remains candidate-scoped."
+  if transport_valid else payload.get("reason")
+ )
+ payload["scanner_preparation_status"] = preparation.get("status", "NOT_EVALUATED")
  payload["scanner_preparation_symbols_ready"] = list(preparation.get("symbols_ready") or [])
  payload["scanner_preparation_symbols_failed"] = dict(preparation.get("symbols_with_stage_failures") or {})
  payload["data_preparation"] = preparation
