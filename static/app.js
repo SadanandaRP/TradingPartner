@@ -1344,7 +1344,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const diag=item?.candles?.[row.tf]?.construction_diagnostic||{};
    const symbolAudit=auditRows.find(entry=>entry.symbol===symbol)?.[row.tf]||{};
    const quality=qualityMap[symbol]||{};
-    const qualityText=quality.price||quality.source||quality.freshness?'PRICE '+(quality.price||'UNKNOWN')+' · SOURCE '+(quality.source||'UNKNOWN')+' · COVERAGE '+(quality.coverage||'UNKNOWN')+' · FRESHNESS '+(quality.freshness||'UNKNOWN')+(quality.age_seconds!==null&&quality.age_seconds!==undefined?' · age '+Number(quality.age_seconds).toFixed(1)+'s'):'';
+    const qualityText=quality.price||quality.source||quality.freshness?'PRICE '+(quality.price||'UNKNOWN')+' · SOURCE '+(quality.source||'UNKNOWN')+' · COVERAGE '+(quality.coverage||'UNKNOWN')+' · FRESHNESS '+(quality.freshness||'UNKNOWN')+(quality.age_seconds!==null&&quality.age_seconds!==undefined?' · age '+Number(quality.age_seconds).toFixed(1)+'s':''):' ';
     const reason=[(symbolAudit.reasons||[]).join(', ')||diag.reason||diag.status||reasonMap[symbol]||'SOURCE_NOT_VERIFIED',qualityText,(quality.reasons||[]).join(', '),quality.construction_reason].filter(Boolean).join(' · ');
    const observed=Number.isFinite(Number(diag.observed_source_count))?' · source '+Number(diag.observed_source_count)+'/'+Number(diag.expected_source_count||0):'';
    const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?' · consecutive '+Number(diag.consecutive_completed_source_count):'';
