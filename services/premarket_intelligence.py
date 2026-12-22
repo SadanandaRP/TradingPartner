@@ -197,6 +197,10 @@ def _automatic_run_reason(now, calendar, attempted_session_date):
         return None
     if attempted_session_date == now.date().isoformat():
         return None
+    # A late-start pre-market analysis must not compete with opening tick and
+    # candle processing. Run it after the first five-minute warmup instead.
+    if (9, 15) <= (now.hour, now.minute) < (9, 20):
+        return None
     return "SCHEDULED" if (now.hour, now.minute) < (9, 15) else "LATE_START"
 
 
