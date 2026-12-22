@@ -11,7 +11,7 @@ from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
 from services.fyers_history import fetch_history, fetch_strategy_history
 from services.strategy_engine import evaluate_setup
-from services.fyers_data_socket import strategy_candle_bundle, snapshot as socket_snapshot
+from services.fyers_data_socket import strategy_candle_bundle
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth
 from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import (relative_strength_score, market_regime,
@@ -497,15 +497,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     # suppress market observation. The paper broker rechecks it atomically
     # immediately before creating a simulated position.
     now=datetime.now(timezone.utc);local=now.astimezone(IST);policy=session_policy(now)
-    # Read-only generation token: preparation remains downstream of the socket;
-    # this does not alter socket lifecycle or candle construction.
-    try:
-        feed_state=socket_snapshot()
-        feed_generation=feed_state.get("feed_generation") if isinstance(feed_state,dict) else None
-    except Exception:
-        # Generation is a cache-coherence hint, not scanner authority. The
-        # canonical bundle still supplies its own generation and sync status.
-        feed_generation=None
+    # No full socket diagnostic snapshot is taken here. The canonical candle
+    # bundle supplies its own generation and synchronization status.
+    feed_generation=None
     calendar=load_nse_holidays()
     calendar_available=bool(calendar.get("available"))
     holidays=calendar.get("holidays") or []
