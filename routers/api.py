@@ -939,8 +939,36 @@ def data_feed_quality():
  from services.rolling_indicators import snapshot as rolling_indicator_snapshot
  from services.market_data import WATCHLIST
 
- state = _cached_data_feed_socket_snapshot(socket_snapshot)
+ # STRICT LIVE-LOCK ISOLATION:
+ # This diagnostic endpoint must never call fyers_data_socket.snapshot().
+ # That function copies mutable live state while holding the socket/candle
+ # state lock. Without an independently published immutable snapshot, a fresh
+ # read cannot be made safely here without contending with live writers.
+ # Fail closed rather than acquiring the protected lock or reading live
+ # dictionaries without synchronization.
+ with _DATA_FEED_SOCKET_SNAPSHOT_LOCK:
+  state = copy.deepcopy(_DATA_FEED_SOCKET_SNAPSHOT_CACHE)
+ if state is None:
+  return {
+   "status": "DIAGNOSTICS_UNAVAILABLE",
+   "live_feed_status": "UNKNOWN",
+   "transport_connected": None,
+   "recovery_required": None,
+   "reason": (
+    "No independently published diagnostic snapshot is available. "
+    "The dashboard did not acquire the live socket/candle lock; "
+    "transport and candle status are intentionally not inferred."
+   ),
+   "diagnostic_snapshot_available": False,
+   "diagnostic_snapshot_source": "INDEPENDENT_CACHE_ONLY",
+   "socket_lock_acquired": False,
+   "entry_authorized": False,
+   "live_orders_enabled": False,
+  }
  payload = _build_data_feed_quality(state)
+ payload["diagnostic_snapshot_available"] = True
+ payload["diagnostic_snapshot_source"] = "INDEPENDENT_CACHE_ONLY"
+ payload["socket_lock_acquired"] = False
 
  # This endpoint is a read-only observer. It consumes only outcomes already
  # recorded by the scanner; it never invokes preparation, history, candle
