@@ -1429,32 +1429,10 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     return '<tr><td><b>'+escHtml(symbol)+'</b></td><td title="'+escHtml(barTitle)+'">'+escHtml(bars)+'</td><td>'+escHtml(fmtTime(last))+'</td><td title="Accepted socket updates / rejected socket updates">'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</td><td title="'+escHtml(detailTimes)+'">'+chainCell(reason+' · '+coverage)+'</td></tr>';
    }
    const activeSourceTimes=Array.isArray(diag.observed_source_timestamps)?diag.observed_source_timestamps:diag.source_timestamps;
+   const sourceTimes=chainTimeList(activeSourceTimes);
+   const missingText=diag.diagnostic_available===false?'Awaiting source-chain diagnostic':['Missing: '+missing,'Unconfirmed: '+unconfirmed,'Forming: '+forming,'Pending close: '+pending].filter(value=>!value.endsWith('—')).join(' · ')||'None reported';
+   const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?Number(diag.consecutive_completed_source_count):'—';
    const closedBucket=diag.latest_closed_bucket||{};
-   const hasClosedBucket=Number.isFinite(Number(closedBucket.bucket_timestamp))&&Number(closedBucket.bucket_timestamp)>0;
-   const sourceTimesCurrent=chainTimeList(activeSourceTimes);
-   const sourceTimesClosed=hasClosedBucket?chainTimeList(closedBucket.observed_source_timestamps||closedBucket.source_timestamps):'—';
-   const sourceTimes=tf==='15m'&&hasClosedBucket
-    ? 'Current: '+sourceTimesCurrent+' · Latest closed: '+sourceTimesClosed
-    : sourceTimesCurrent;
-   const missingText=diag.diagnostic_available===false?'Awaiting source-chain diagnostic':[
-    'Current missing: '+missing,
-    'Current unconfirmed: '+unconfirmed,
-    ...(tf==='15m'&&hasClosedBucket?[
-      'Latest closed missing: '+chainTimeList(closedBucket.missing_source_timestamps),
-      'Latest closed unconfirmed: '+chainTimeList(closedBucket.unconfirmed_source_timestamps)
-    ]:[]),
-    'Forming: '+forming,'Pending close: '+pending
-   ].filter(value=>!value.endsWith('—')).join(' · ')||'None reported';
-   const currentConsecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?Number(diag.consecutive_completed_source_count):'—';
-   const closedConsecutive=Number.isFinite(Number(closedBucket.consecutive_completed_source_count))?Number(closedBucket.consecutive_completed_source_count):'—';
-   const consecutive=tf==='15m'&&hasClosedBucket
-    ? 'Current '+currentConsecutive+' · Closed '+closedConsecutive
-    : currentConsecutive;
-   const currentObserved=observed===null?'—':String(observed);
-   const closedObserved=Number.isFinite(Number(closedBucket.observed_source_count))?String(Number(closedBucket.observed_source_count)):'—';
-   const displayCount=tf==='15m'&&hasClosedBucket
-    ? 'Current '+currentObserved+'/'+expectedSources+' · Closed '+closedObserved+'/'+expectedSources
-    : count;
    const closedBucketAvailable=Number.isFinite(Number(closedBucket.bucket_timestamp))&&Number(closedBucket.bucket_timestamp)>0;
    const closedSummary=closedBucketAvailable
     ? 'LATEST CLOSED '+fmtTime(closedBucket.bucket_timestamp)+' · '+String(closedBucket.status||'NOT VERIFIED')+(closedBucket.reason?' · '+closedBucket.reason:'')
@@ -1466,7 +1444,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const resultText=isBuilding
     ? currentBucketSummary+buildState+(closedSummary?' · '+closedSummary:'')
     : (completion+' · '+buildState+(closedSummary?' · '+closedSummary:''));
-   return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+escHtml(displayCount)+'</td><td>'+escHtml(consecutive)+'</td><td>'+chainCell(sourceTimes)+'</td><td>'+chainCell(missingText)+'</td><td>'+chainCell(resultText)+'</td></tr>';
+   return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+escHtml(count)+'</td><td>'+escHtml(consecutive)+'</td><td>'+chainCell(sourceTimes)+'</td><td>'+chainCell(missingText)+'</td><td>'+chainCell(resultText)+'</td></tr>';
   }).join('');
   body.innerHTML=rows||'<tr><td colspan="'+(tf==='1m'?5:6)+'" class="empty-cell">No symbol diagnostics returned.</td></tr>';
  };
