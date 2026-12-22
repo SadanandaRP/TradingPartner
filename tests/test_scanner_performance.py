@@ -90,7 +90,7 @@ def test_scanner_symbol_parallelism_is_bounded_and_explicit():
     assert SCANNER_SYMBOL_WORKERS == 6
 
 
-def test_parallel_candidate_decision_replays_the_same_setup(monkeypatch):
+def test_candidate_decision_runs_strategy_once_and_keeps_independent_validation(monkeypatch):
     import routers.strategy as strategy
 
     calls = []
@@ -101,14 +101,15 @@ def test_parallel_candidate_decision_replays_the_same_setup(monkeypatch):
         return dict(decision)
 
     monkeypatch.setattr(strategy, "evaluate_setup", evaluate)
-    monkeypatch.setattr(strategy, "verify_decision_replay",
-        lambda original, replay: {"valid": original == replay, "status": "PASS"})
     monkeypatch.setattr(strategy, "validate_setup_decision",
         lambda result, candles, **kwargs: {"valid": True, "status": "NOT_APPLICABLE"})
 
+    from services import rolling_indicators
+    monkeypatch.setattr(rolling_indicators, "get_indicator_snapshot", lambda symbol: {})
+
     prepared = {
         "today": [{"open": "100"}], "day_high": 102, "day_low": 98,
-        "day_range": 4,
+        "day_range": 4, "feed_generation": "gen-1",
     }
     context = {
         "obstacles": [105], "adr_abs": 4, "relative_strength": 55,
@@ -119,7 +120,7 @@ def test_parallel_candidate_decision_replays_the_same_setup(monkeypatch):
         "RELIANCE", [], [], prepared, context, "0.05", {"regime": "WEAK_BULLISH"}
     )
 
-    assert len(calls) == 2
-    assert result["replay_validation"]["valid"] is True
+    assert len(calls) == 1
     assert result["decision_validation"]["valid"] is True
+    assert "replay_validation" not in result
     assert result["setup_args"]["minimum_score"] == 82

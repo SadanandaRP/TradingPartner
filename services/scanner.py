@@ -105,6 +105,7 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
     rejected = {}
     timestamp_errors = {}
     session_bar_counts = {}
+    regular_session_bar_counts = {}
     rejected_session_reasons = {}
     excluded_extended_session_timestamps = {}
     for symbol, per_session in bars_by_symbol.items():
@@ -136,10 +137,10 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
                             regular.append(stamp)
                         elif clock in (time(15, 30), time(15, 35)):
                             excluded_extended.append(stamp)
+                        elif clock > time(15, 25) and len(excluded_extended) >= 2:
+                            raise ValueError("TOO_MANY_EXTENDED_SESSION_BARS")
                         else:
                             raise ValueError("BAR_OUTSIDE_REGULAR_SESSION_NOT_RECOGNIZED_AS_EXTENDED")
-                    if len(excluded_extended) > 2:
-                        raise ValueError("TOO_MANY_EXTENDED_SESSION_BARS")
                     raw_count = int(per_session.get(day, 0))
                     if len(stamps) != raw_count:
                         raise ValueError("RAW_BAR_COUNT_MISMATCH")
@@ -151,7 +152,10 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
                     reason = str(exc) or "INVALID_TIMESTAMP"
                     timestamp_errors.setdefault(symbol, {})[day] = reason
                     reasons[day] = reason
-            session_bar_counts[symbol] = regular_counts | {
+            # Preserve the raw provider count for diagnosis; report the
+            # validated regular-session count separately rather than replacing
+            # a rejected day's observed count with zero.
+            regular_session_bar_counts[symbol] = regular_counts | {
                 day: 0 for day in selected if day not in regular_counts
             }
             excluded_extended_session_timestamps[symbol] = {
@@ -168,6 +172,8 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
         "missing_expected_sessions": missing_sessions,
         "rejected_symbols": rejected, "timestamp_errors": timestamp_errors,
         "session_bar_counts": session_bar_counts,
+        "regular_session_bar_counts": regular_session_bar_counts,
+        "excluded_extended_session_timestamps": excluded_extended_session_timestamps,
         "rejected_session_reasons": rejected_session_reasons,
         "minimum_bars_per_session": 72, "expected_bars_per_session": 75,
         "timestamp_validation_enabled": timestamps_by_symbol is not None,
@@ -175,23 +181,12 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
 
 def screen_equity(row: dict, *, india_vix: str, slot_margin_cap: str,
                   opening_gap_pct: str, max_sector_count: int = 5) -> tuple[bool, list[str]]:
+    """Legacy compatibility screen; only the configured cash-slot margin cap is a hard filter."""
     reasons = []
-    price = parse_canonical_decimal(row["price"])
     margin = parse_canonical_decimal(row["live_margin_per_share"])
-    turnover = parse_canonical_decimal(row["avg_turnover_20d"])
-    adr = parse_canonical_decimal(row["adr14_pct"])
-    spread = parse_canonical_decimal(row["max_spread_pct"])
-    leverage = parse_canonical_decimal(row["mis_leverage"])
-    vix = parse_canonical_decimal(india_vix)
-    gap = abs(parse_canonical_decimal(opening_gap_pct))
-    adr_floor = Decimal("1.2") if vix < Decimal("11.5") else Decimal("1.5")
-    if not Decimal("150") <= price <= Decimal("3500"): reasons.append("PRICE_RANGE")
+    # Legacy helper mirrors the active scanner: spread and opening gap are
+    # diagnostics/cost inputs, not independent candidate rejection rules.
     if margin > parse_canonical_decimal(slot_margin_cap): reasons.append("SLOT_MARGIN_CAP")
-    if turnover < Decimal("50000000"): reasons.append("TURNOVER_BELOW_5CR")
-    if adr < adr_floor: reasons.append("ADR_BELOW_THRESHOLD")
-    if spread > Decimal("0.08"): reasons.append("SPREAD_TOO_WIDE")
-    if leverage < Decimal("4.0"): reasons.append("MIS_LEVERAGE")
-    if gap > max(Decimal("3.5"), Decimal("2.0")*adr): reasons.append("OPENING_GAP_EXCLUSION")
     return not reasons, reasons
 
 def composite_score(*, liquidity_score: str, adr_score: str) -> Decimal:
@@ -207,20 +202,22 @@ def rank_candidates(rows: list[dict], *, sector_cap: int | None = None, limit: i
     # historical hard-coded stock count. Import lazily to avoid module cycles.
     from services.market_data import WATCHLIST
     universe_size = len(WATCHLIST)
-    sector_cap = min(5, universe_size) if sector_cap is None else sector_cap
     limit = universe_size if limit is None else limit
-    if not 1 <= sector_cap <= universe_size or not 1 <= limit <= universe_size:
-        raise ValueError(f"sector_cap and limit must be 1..{universe_size}")
+    if sector_cap is not None and not 1 <= sector_cap <= universe_size:
+        raise ValueError(f"sector_cap must be 1..{universe_size}")
+    if not 1 <= limit <= universe_size:
+        raise ValueError(f"limit must be 1..{universe_size}")
     ranked=[]
     for row in rows:
         score=composite_score(liquidity_score=row["liquidity_score"],adr_score=row["adr_score"])
         ranked.append({**row,"composite_score":str(score)})
     ranked.sort(key=lambda x:(-Decimal(x["composite_score"]),-Decimal(x["tod_rvol"]),
-                              Decimal(x["spread_pct"]),str(x["symbol"])))
+                              str(x["symbol"])))
     selected=[];counts={}
     for row in ranked:
-        sector=str(row["sector"])
-        if counts.get(sector,0)>=sector_cap:continue
+        sector=str(row.get("sector") or "UNCLASSIFIED")
+        if sector_cap is not None and counts.get(sector,0)>=sector_cap:
+            continue
         selected.append(row);counts[sector]=counts.get(sector,0)+1
         if len(selected)>=limit:break
     return selected
@@ -341,6 +338,7 @@ def load_instrument_tick_sizes(*, allow_network: bool = True):
         return {
             "valid": True,
             "tick_sizes": cached["tick_sizes"],
+            "missing_watchlist_symbols": list(cached.get("missing_watchlist_symbols") or []),
             "path": str(path),
             "active_equity_count": cached["active_equity_count"],
             "master_record_count": cached["master_record_count"],

@@ -9,7 +9,7 @@ from core.journal import verify_chain,append_event,append_event_in_transaction
 from core.time_utils import parse_utc_datetime
 from recovery.kill_switch import activate
 from services.scanner import load_instrument_tick_sizes
-from services.market_data import fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth,quality_report,validate_quote,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP,WATCHLIST
+from services.market_data import fetch_live_quotes,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth,quality_report,validate_quote,MarketDataUnavailable,canonical_symbol,display_symbol,SECTOR_MAP,WATCHLIST,_AVAILABLE_WATCHLIST
 import threading
 from services.fyers_connection import get_fyers_client
 from services.paper_broker import open_position,close_position,positions
@@ -26,6 +26,28 @@ _QUOTE_STREAM_MAX_SECONDS = 3.0
 _DATA_FEED_CHECK_LOCK=threading.Lock()
 _DATA_FEED_CHECK=None
 _DATA_FEED_CHECK_TIMEOUT_SECONDS=60.0
+_DATA_PREPARATION_CACHE_LOCK=threading.Lock()
+_DATA_PREPARATION_CACHE={"checked_at":0.0,"feed_generation":None,"payload":None}
+
+
+def _cached_preparation_for_generation(feed_generation, now_monotonic):
+ """Return only a recent preparation snapshot from the current socket generation."""
+ with _DATA_PREPARATION_CACHE_LOCK:
+  cached = _DATA_PREPARATION_CACHE.get("payload")
+  cached_generation = _DATA_PREPARATION_CACHE.get("feed_generation")
+  age = now_monotonic - float(_DATA_PREPARATION_CACHE.get("checked_at") or 0.0)
+  if cached is not None and cached_generation == feed_generation and 0.0 <= age <= 5.0:
+   return cached
+ return None
+
+
+def _estimate_position_exit_costs(entry, mark, quantity, side):
+ """Use the ledger's published NSE intraday charge model for monitor estimates."""
+ from services.trading_costs import calculate_equity_intraday_charges
+ return Decimal(calculate_equity_intraday_charges(
+  entry_price=entry, exit_price=mark, quantity=quantity, side=side
+ )["total_charges"])
+
 
 class Trade(BaseModel):
  symbol:str=Field(min_length=1,max_length=40);side:str;quantity:int=Field(ge=1,le=1000);stop_loss:str;target_price:str;strategy_managed:bool=False
@@ -143,7 +165,6 @@ def _socket_market_index_snapshot():
    "source": "FYERS_DATA_SOCKET",
   })
  return rows
-
 
 def _dashboard_quote_snapshot():
  """Return informational quote rows; rotating L2 checks run independently."""
@@ -270,12 +291,12 @@ def _nse_feed_session(now_epoch):
 
 
 def _candle_quality_coverage(symbol_rows, expected_symbols, scanner_audit=None):
- """Separate candle presence, freshness and verified source continuity."""
+ """Report independent candle presence, price, provenance and freshness dimensions."""
  thresholds = {"1m": 120.0, "5m": 360.0, "15m": 1200.0}
  result = {}
  for timeframe, max_age in thresholds.items():
-  available, recent, continuous = [], [], []
-  missing_reasons = {}
+  available, price_valid, source_valid, recent, continuous = [], [], [], [], []
+  missing_reasons, quality_reasons = {}, {}
   audit = scanner_audit if isinstance(scanner_audit, dict) else {}
   if timeframe == "1m":
    feed_valid_symbols = set(audit.get("symbols_with_live_local_1m_candle_records") or [])
@@ -293,66 +314,51 @@ def _candle_quality_coverage(symbol_rows, expected_symbols, scanner_audit=None):
     available.append(symbol)
    quality = frame.get("latest_quality") or {}
    age = frame.get("latest_completed_age_seconds")
-   observed_complete = (
-    quality.get("price_quality") == "VALID"
-    and quality.get("coverage_status") == "COMPLETE"
-    and quality.get("source_provenance") == "OBSERVED"
-   )
-   if (observed_complete and quality.get("freshness") == "FRESH"
-       and isinstance(age, (int, float)) and 0 <= age <= max_age):
-    recent.append(symbol)
-
+   has_price = quality.get("price_quality") == "VALID"
+   has_source = quality.get("coverage_status") == "COMPLETE" and quality.get("source_provenance") == "OBSERVED"
+   if has_price: price_valid.append(symbol)
+   if has_source: source_valid.append(symbol)
+   is_fresh = quality.get("freshness") == "FRESH" and isinstance(age, (int, float)) and not isinstance(age, bool) and 0 <= age <= max_age
+   if has_price and has_source and is_fresh: recent.append(symbol)
    if timeframe == "1m":
     continuity = item.get("local_1m_session_continuity") or {}
     completed = int(continuity.get("completed_minutes") or frame.get("completed_candles") or 0)
-    # A quiet clock minute is not a failed 1m source candle. Judge the latest
-    # completed candle on its own observed source, price quality and freshness;
-    # retain missing-minute counts as diagnostics rather than a continuity gate.
-    is_continuous = (
-     observed_complete and quality.get("freshness") == "FRESH"
-     and isinstance(age, (int, float)) and 0 <= age <= max_age
-    )
-    reason = (
-     "NO_OBSERVED_1M_CANDLES" if completed == 0 else
-     "LATEST_1M_CANDLE_NOT_SOURCE_VALID" if not is_continuous else
-     "RECENT_1M_CANDLE_SOURCE_VALID_GAPS_DIAGNOSTIC_ONLY"
-    )
+    is_continuous = has_price and has_source and is_fresh
+    reason = "NO_OBSERVED_1M_CANDLES" if completed == 0 else "LATEST_1M_CANDLE_NOT_SOURCE_VALID" if not is_continuous else "RECENT_1M_CANDLE_SOURCE_VALID_GAPS_DIAGNOSTIC_ONLY"
    else:
     diagnostic = frame.get("construction_diagnostic") or {}
-    is_continuous = observed_complete
-    reason = (
-     diagnostic.get("reason")
-     or (quality.get("reasons") or [None])[0]
-     or ("SOURCE_CHAIN_VALID" if is_continuous else "SOURCE_CHAIN_NOT_VERIFIED")
-    )
-   if is_continuous:
-    continuous.append(symbol)
-   else:
-    missing_reasons[symbol] = str(reason)
-
+    is_continuous = has_price and has_source
+    reason = diagnostic.get("reason") or (quality.get("reasons") or [None])[0] or ("SOURCE_CHAIN_VALID" if is_continuous else "SOURCE_CHAIN_NOT_VERIFIED")
+   if is_continuous: continuous.append(symbol)
+   else: missing_reasons[symbol] = str(reason)
+   if not (has_price and has_source and is_fresh):
+    quality_reasons[symbol] = {
+     "price": quality.get("price_quality") or "UNKNOWN",
+     "source": quality.get("source_provenance") or "UNKNOWN",
+     "coverage": quality.get("coverage_status") or "UNKNOWN",
+     "freshness": quality.get("freshness") or "UNKNOWN",
+     "age_seconds": age,
+     "reasons": list(quality.get("reasons") or []),
+     "construction_reason": (frame.get("construction_diagnostic") or {}).get("reason"),
+    }
   result[timeframe] = {
    "symbols_with_any_completed_candle": len(available),
+   "symbols_with_price_valid_candle": len(price_valid),
+   "symbols_with_source_valid_candle": len(source_valid),
    "symbols_with_recent_valid_candle": len(recent),
    "symbols_with_continuous_source": len(continuous),
    "symbols_with_feed_valid_candle": len(feed_valid_symbols),
    "feed_valid_required_symbols": feed_required_count,
-   "symbols_missing_feed_valid_candle": [
-    s for s in expected_symbols
-    if (timeframe != "15m" or s != "NSE:INDIAVIX-INDEX") and s not in feed_valid_symbols
-   ],
+   "symbols_missing_feed_valid_candle": [s for s in expected_symbols if (timeframe != "15m" or s != "NSE:INDIAVIX-INDEX") and s not in feed_valid_symbols],
    "symbols_missing_recent_valid_candle": [s for s in expected_symbols if s not in recent],
    "symbols_missing_continuous_source": [s for s in expected_symbols if s not in continuous],
    "symbols_missing_continuous_source_reasons": missing_reasons,
+   "symbols_with_quality_exceptions": quality_reasons,
    "symbols_with_any_completed_candle_list": available,
    "window_max_age_seconds": max_age,
-   "continuity_definition": (
-    "The latest completed 1m candle is fresh, price-valid and observed; missing clock minutes remain diagnostics and do not invalidate that candle."
-    if timeframe == "1m" else
-    "Latest completed candle has exact, complete, observed source constituents."
-   ),
+   "continuity_definition": "Price validity, source provenance and freshness are independent. Missing clock minutes remain diagnostics and do not invalidate an otherwise valid latest 1m candle." if timeframe == "1m" else "Price validity, complete observed source provenance and freshness are reported independently; source-chain diagnostics explain missing derived bars.",
   }
  return result
-
 
 def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=None):
  """Report transport, quote and scanner-ready feed health from socket cache only."""
@@ -480,25 +486,16 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
                    ("Global feed checks pass. Per-symbol candle and trade gaps remain candidate-level diagnostics."
                     if scanner_audit.get("status") == "VALID"
                     else "Global feed checks are not valid: " + (", ".join(scanner_issues) or "transport/recovery validation failed") + "."))
- # Global quality stays degraded until the initial sequential 1m -> 5m ->
- # 15m construction pass has processed every configured symbol.
- # Transport health remains separately visible to distinguish the two states.
+ # Initial universe-wide candle-construction progress is diagnostic only.
+ # Per-symbol prepared-data readiness is evaluated by the shared preparation
+ # service in data_feed_quality(); one missing symbol never blocks clean peers.
  candle_construction_ready = candle_build_progress.get("initial_15m_construction_complete") is True
  fifteen_minute_symbols_missing = list(candle_build_progress.get("initial_15m_symbols_missing") or [])
  candle_construction_reason = (
-  "Every required instrument has a complete socket-derived 15m candle."
+  "Initial sequential 15m construction pass completed."
   if candle_construction_ready else
-  ("Waiting for usable socket-derived 15m candles: " + ", ".join(fifteen_minute_symbols_missing[:8])
-   + (f" and {len(fifteen_minute_symbols_missing) - 8} more" if len(fifteen_minute_symbols_missing) > 8 else "")
-   if fifteen_minute_symbols_missing else
-   "Waiting for the initial universe-wide 15m candle construction pass to complete.")
+  "Initial sequential 15m construction is still in progress; per-symbol readiness is evaluated independently."
  )
- if not market_closed and scanner_audit.get("status") == "VALID" and not candle_construction_ready:
-  scanner_status = "DEGRADED"
-  scanner_reason = candle_construction_reason
- if not market_closed and status == "HEALTHY" and not candle_construction_ready:
-  status = "DEGRADED"
-  reason = "FYERS transport is healthy, but Data Feed Quality is waiting for usable 15m candles. " + candle_construction_reason
  rows = []
  for symbol, item in sorted(symbols.items()):
   frames = item.get("candles") or {}
@@ -652,7 +649,7 @@ def _build_data_feed_quality(socket_state, *, now_epoch=None, expected_symbols=N
   },
   "equity_universe_size": len(WATCHLIST),
    "equity_universe_name": "NIFTY 50",
-   "stock_universe": {"configured_equities": len(WATCHLIST), "available_equities": 50,
+   "stock_universe": {"configured_equities": len(WATCHLIST), "available_equities": len(_AVAILABLE_WATCHLIST),
     "equity_symbols": list(WATCHLIST.keys()), "index_symbols": ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"],
     "expected_total_subscriptions": len(WATCHLIST) + 2, "configuration_source": "PROJECT_DOTENV_OR_PROCESS_ENV",
     "live_orders_enabled": False, "entry_authorized": False},
@@ -890,13 +887,11 @@ def _apply_scanner_startup_readiness(payload):
  elif (
   payload.get("status") not in {"HEALTHY", "VALID"}
   or payload.get("live_feed_status") not in {"HEALTHY", "VALID"}
-  or payload.get("scanner_feed_status") != "VALID"
  ):
   status = "WAITING_FOR_DATA_QUALITY"
   reason = (
-   payload.get("scanner_feed_reason")
-   or payload.get("reason")
-   or "Waiting for the global Data Feed Quality checks to become VALID."
+   payload.get("reason")
+   or "Waiting for the four global Data Feed Quality transport checks to become VALID."
   )
  else:
   status = "READY"
@@ -922,108 +917,114 @@ def stock_universe_configuration():
   "paper_only": True, "live_orders_enabled": False, "entry_authorized": False}
 
 
-
-def _read_only_data_preparation(payload):
- """Summarize preparation evidence already present in the feed snapshot.
-
- Display-only: no history/REST requests, candle mutation, or readiness changes.
- """
- import math
- per_symbol = {}
- failures = {}
- prepared = 0
- for item in payload.get("symbols") or []:
-  symbol = str(item.get("symbol") or "")
-  if not symbol:
-   continue
-  frames = item.get("candles") or {}
-  five = frames.get("5m") or {}
-  fifteen = frames.get("15m") or {}
-  five_quality = five.get("latest_quality") or {}
-  fifteen_quality = fifteen.get("latest_quality") or {}
-
-  def stage(available, passed):
-   return "NOT CHECKED" if not available else ("PASSED" if passed else "FAILED")
-
-  five_integrity_available = all(key in five_quality for key in ("price_quality", "coverage_status", "source_provenance"))
-  five_integrity_passed = (
-   five_quality.get("price_quality") == "VALID"
-   and five_quality.get("coverage_status") == "COMPLETE"
-   and five_quality.get("source_provenance") == "OBSERVED"
-  )
-  try:
-   five_age = float(five.get("latest_completed_age_seconds"))
-   five_fresh_available = math.isfinite(five_age)
-  except (TypeError, ValueError, OverflowError):
-   five_age = None
-   five_fresh_available = False
-  five_fresh_passed = five_fresh_available and 0 <= five_age <= 360.0
-
-  try:
-   fifteen_age = float(fifteen.get("latest_completed_age_seconds"))
-   fifteen_fresh_available = math.isfinite(fifteen_age)
-  except (TypeError, ValueError, OverflowError):
-   fifteen_age = None
-   fifteen_fresh_available = False
-  fifteen_sync_available = all(key in fifteen_quality for key in ("price_quality", "coverage_status", "source_provenance"))
-  fifteen_sync_passed = (
-   fifteen_quality.get("price_quality") == "VALID"
-   and fifteen_quality.get("coverage_status") == "COMPLETE"
-   and fifteen_quality.get("source_provenance") == "OBSERVED"
-   and fifteen_fresh_available and 0 <= fifteen_age <= 1200.0
-  )
-  stages = {
-   "five_minute_integrity": stage(five_integrity_available, five_integrity_passed),
-   "five_minute_freshness": stage(five_fresh_available, five_fresh_passed),
-   "fifteen_minute_source_freshness": stage(fifteen_sync_available and fifteen_fresh_available, fifteen_sync_passed),
-   "session_volume_provenance": "NOT EXPOSED",
-   "historical_volume_baseline": "NOT EXPOSED",
-  }
-  all_passed = all(value == "PASSED" for value in stages.values())
-  if all_passed:
-   prepared += 1
-  failed = [name for name, value in stages.items() if value == "FAILED"]
-  if failed:
-   failures[symbol] = failed
-  per_symbol[symbol] = {
-   "stages": stages,
-   "status": "READY" if all_passed else "DIAGNOSTICS ONLY",
-   "five_minute_age_seconds": five_age,
-   "fifteen_minute_age_seconds": fifteen_age,
-   "reason": (", ".join(failed) if failed else
-              "Volume provenance and 20-session baseline are not exposed by this read-only snapshot."),
-  }
- return {
-  "status": "READ_ONLY_DIAGNOSTICS",
-  "source": "EXISTING_SOCKET_QUALITY_SNAPSHOT",
-  "symbols_expected": len(per_symbol),
-  "symbols_prepared": prepared,
-  "symbols_with_stage_failures": failures,
-  "per_symbol": per_symbol,
-  "rest_requests_made": 0,
-  "mutates_feed_state": False,
-  "changes_data_feed_quality_gate": False,
-  "entry_authorized": False,
-  "live_orders_enabled": False,
- }
-
-
 @router.get('/data-feed/quality')
 def data_feed_quality():
  """Inspect feed health and any active fresh-observation run without REST usage."""
  from services.fyers_data_socket import snapshot as socket_snapshot
  from services.fyers_rest_telemetry import snapshot as rest_usage_snapshot
- state = socket_snapshot()
- payload = _apply_scanner_startup_readiness(_apply_fresh_data_feed_check(_build_data_feed_quality(state), state))
- payload["data_preparation"] = _read_only_data_preparation(payload)
- payload["fyers_rest_usage"] = rest_usage_snapshot()
- from services.rolling_indicators import snapshot as rolling_indicator_snapshot
  from services.scanner_history_preload import snapshot as rolling_history_preload_snapshot
+ from services.rolling_indicators import snapshot as rolling_indicator_snapshot
+ from services.market_data import WATCHLIST
+ from services.scanner_data_preparation import prepare_intraday_feed, snapshot_status
+ from services.fyers_history import fetch_strategy_history
+ from datetime import datetime, timezone
+ from zoneinfo import ZoneInfo
+ from concurrent.futures import ThreadPoolExecutor
+ from services.exchange_calendar import load_nse_holidays, previous_nse_session
+ import time
+
+ state = socket_snapshot()
+ payload = _build_data_feed_quality(state)
+ now = datetime.now(timezone.utc)
+ required = list(WATCHLIST.values())
+ calendar = load_nse_holidays()
+ holidays = calendar.get("holidays", []) if isinstance(calendar, dict) else []
+ cursor = previous_nse_session(now.astimezone(ZoneInfo("Asia/Kolkata")).date(), holidays)
+ expected_sessions = []
+ for _ in range(20):
+  expected_sessions.append(cursor.isoformat())
+  cursor = previous_nse_session(cursor, holidays)
+ expected_sessions.reverse()
+
+ def _prepare_one(symbol):
+  started = time.monotonic()
+  try:
+   rows = fetch_strategy_history(
+    symbol, "5", 23, now=now,
+    socket_only_current_session=True, require_cached=True,
+   )
+   prepared = prepare_intraday_feed(
+    symbol, rows, datetime.now(timezone.utc),
+    expected_sessions=expected_sessions,
+    feed_generation=state.get("feed_generation"),
+   )
+   return symbol, prepared, round(time.monotonic()-started, 4)
+  except Exception as exc:
+   return symbol, {"status":"ERROR","reason":"INTRADAY_HISTORY_UNAVAILABLE:"+type(exc).__name__}, round(time.monotonic()-started,4)
+
+ prepared_rows = {}
+ if payload.get("market_session", {}).get("is_closed") is not True:
+  current_generation = state.get("feed_generation")
+  cached_preparation = _cached_preparation_for_generation(current_generation, time.monotonic())
+  if cached_preparation is not None:
+   preparation = cached_preparation
+  else:
+   with ThreadPoolExecutor(max_workers=min(4, len(required)) or 1,
+                           thread_name_prefix="tp-feed-preparation") as pool:
+    results = list(pool.map(_prepare_one, required))
+   for symbol, prepared, elapsed in results:
+    prepared_rows[symbol] = {**prepared, "preparation_seconds": elapsed}
+   preparation = snapshot_status(prepared_rows)
+   with _DATA_PREPARATION_CACHE_LOCK:
+    _DATA_PREPARATION_CACHE["checked_at"] = time.monotonic()
+    _DATA_PREPARATION_CACHE["feed_generation"] = current_generation
+    _DATA_PREPARATION_CACHE["payload"] = preparation
+ else:
+  preparation = {
+   "status":"MARKET_CLOSED","symbols_expected":len(required),
+   "symbols_prepared":0,"symbols_volume_provenance_valid":0,
+   "symbols_ready":[],"symbols_with_stage_failures":{},
+   "per_symbol":{},"policy":"PER_SYMBOL_FAILURE_ISOLATION",
+   "global_gate":False,"entry_authorized":False,"live_orders_enabled":False,
+  }
+
+ # Keep the four global transport checks separate from per-symbol scanner
+ # preparation. A candidate/history/volume failure must never downgrade the
+ # WebSocket's global Data Feed Quality or prevent clean symbols being scanned.
+ if payload.get("market_session", {}).get("is_closed") is not True:
+  transport_valid = (
+   payload.get("live_feed_status") in {"HEALTHY","VALID"}
+   and payload.get("transport_connected") is True
+   and payload.get("recovery_required") is not True
+   and payload.get("reconnect_gap_detected") is not True
+  )
+  if transport_valid:
+   payload["status"] = "VALID"
+   payload["reason"] = (
+    "Global Data Feed Quality is VALID: WebSocket connected, recovery clear, "
+    "quote stream fresh and message queue healthy. Candidate readiness is evaluated separately."
+   )
+  # This is a diagnostic summary only. It is deliberately not a global startup gate.
+  payload["scanner_feed_status"] = preparation.get("status", "DEGRADED")
+  payload["scanner_feed_reason"] = (
+   f"{preparation.get('symbols_prepared', 0)}/{preparation.get('symbols_expected', 0)} "
+   "equities passed per-symbol 5m integrity/freshness, 15m synchronization/freshness, "
+   "current-session volume provenance and historical volume baseline. "
+   "Failures remain isolated to their symbols."
+  )
+
+ payload["scanner_preparation_status"] = preparation.get("status", "UNAVAILABLE")
+ payload["scanner_preparation_symbols_ready"] = list(preparation.get("symbols_ready") or [])
+ payload["scanner_preparation_symbols_failed"] = dict(preparation.get("symbols_with_stage_failures") or {})
+ payload["data_preparation"] = preparation
+ payload = _apply_scanner_startup_readiness(
+  _apply_fresh_data_feed_check(payload, state)
+ )
+ payload["fyers_rest_usage"] = rest_usage_snapshot()
  payload["rolling_indicators"] = rolling_indicator_snapshot()
  payload["rolling_history_preload"] = rolling_history_preload_snapshot()
  payload["rolling_indicator_universe"] = list(WATCHLIST.values()) + ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"]
  return payload
-
 
 @router.get('/dashboard')
 def dashboard():
@@ -1059,7 +1060,9 @@ def paper_trade_monitor():
  from services.fyers_data_socket import candle_snapshot, snapshot as socket_snapshot
  stream_state=socket_snapshot()
  stream_connected=bool(stream_state.get("connected") and not stream_state.get("recovery_required"))
- management_actions=[]
+ from services.paper_guardian_worker import snapshot as guardian_snapshot
+ guardian_state=guardian_snapshot()
+ management_actions=guardian_state.get("last_actions") or []
  opened=[p for p in positions() if p['status']=='OPEN']
  result=[]
  for p in opened:
@@ -1096,7 +1099,7 @@ def paper_trade_monitor():
   side=p['side']; qty=int(p['quantity']); entry=Decimal(str(p['entry_price']))
   mark=Decimal(str(q['bid'] if side=='LONG' else q['ask']))
   gross=(mark-entry)*qty if side=='LONG' else (entry-mark)*qty
-  costs=(entry+mark)*qty*Decimal('0.0005')+Decimal('40')
+  costs=_estimate_position_exit_costs(entry,mark,qty,side)
   risk=abs(entry-Decimal(str(p.get('initial_stop_loss') or p['stop_loss'])))
   move=(mark-entry) if side=='LONG' else (entry-mark)
   progress=float(move/risk*Decimal('100')) if risk else 0.0
@@ -1118,6 +1121,9 @@ def paper_trade_monitor():
  return {'source':source,'data_access':'READ_ONLY','refresh_interval_seconds':5,
          'positions':result,'unavailable_positions':unavailable,
          'management_actions':management_actions,
+         'management_actions_cycle_at':guardian_state.get("last_cycle_at"),
+         'management_actions_cycles_completed':guardian_state.get("cycles_completed",0),
+         'management_actions_worker_status':guardian_state.get("status","STOPPED"),
          'chart_feed':{'source':'FYERS_WEBSOCKET','interval':'1m',
           'connected':stream_connected,'recovery_required':bool(stream_state.get("recovery_required")),
           'live_orders_enabled':False}}
@@ -1600,11 +1606,12 @@ def gold_dashboard_snapshot():
     """Read-only operational snapshot for the enhanced control-centre UI."""
     with connect() as db:
         position_rows=[dict(r) for r in db.execute(
-            "SELECT position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,closed_at,net_pnl,exit_price FROM positions ORDER BY opened_at DESC LIMIT 250"
+            "SELECT position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,closed_at,gross_pnl,net_pnl,exit_price FROM positions ORDER BY opened_at DESC LIMIT 250"
         )]
         event_rows=[dict(r) for r in db.execute(
-            "SELECT seq,event_type,payload,created_at FROM journal ORDER BY seq DESC LIMIT 40"
+            "SELECT seq,event_type,payload,created_at FROM journal ORDER BY seq DESC LIMIT 250"
         )]
+        event_count_total=int(db.execute("SELECT COUNT(*) FROM journal").fetchone()[0])
         state_rows={r["key"]:r["value"] for r in db.execute(
             "SELECT key,value FROM app_state WHERE key IN ('kill_switch')"
         )}
@@ -1614,11 +1621,15 @@ def gold_dashboard_snapshot():
         except (TypeError,ValueError): payload={"payload_unavailable":True}
         events.append({"seq":row.get("seq"),"event_type":row.get("event_type"),
             "created_at":row.get("created_at"),"symbol":payload.get("symbol"),
-            "position_id":payload.get("position_id"),"reason":payload.get("reason") or payload.get("message")})
+            "position_id":payload.get("position_id"),"scan_cycle_id":payload.get("scan_cycle_id") or payload.get("cycle_id"),
+            "stage":payload.get("stage") or payload.get("failed_stage") or payload.get("completed_stage"),
+            "status":payload.get("status"),"reason":payload.get("reason") or payload.get("message"),
+            "payload":payload})
     open_rows=[p for p in position_rows if p.get("status")=="OPEN"]
     closed_rows=[p for p in position_rows if p.get("status")=="CLOSED"]
     from services.risk import daily_paper_stats,active_position_stop_risk
-    from services.paper_risk_config import DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT
+    from services.paper_risk_config import (DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT,
+        MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, RISK_PER_TRADE_PCT, CASH_UTILIZATION_CAP)
     risk_positions=positions()
     active_risk,risk_issues=active_position_stop_risk(risk_positions)
     daily=daily_paper_stats()
@@ -1660,15 +1671,20 @@ def gold_dashboard_snapshot():
         "losing_trades_today":daily.get("losing_trades"),
         "risk_data_status":"INSUFFICIENT_DATA" if risk_data_issues or not daily.get("journal_available") else "ESTIMATED_FROM_PAPER_LEDGER",
         "risk_data_issues":list(dict.fromkeys(risk_data_issues)),
+        "policy":{"risk_per_trade_pct":str(RISK_PER_TRADE_PCT),"daily_loss_limit_pct":str(DAILY_LOSS_LIMIT_PCT),
+            "max_daily_losses":MAX_DAILY_LOSSES,"max_open_positions":MAX_OPEN_POSITIONS,
+            "global_active_stop_risk_pct":str(GLOBAL_ACTIVE_STOP_RISK_PCT),
+            "cash_utilization_cap_pct":str(CASH_UTILIZATION_CAP*Decimal("100"))},
         "note":"Risk budgets use the configured paper limits and local paper ledger; they are not broker margin or live account risk."
     }
     return {"mode":"LOCAL_DEV_ONLY / PAPER","live_orders_enabled":False,
-        "kill_switch":"ON" if state_rows.get("kill_switch")=="ON" else "NOT_REPORTED",
-        "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":2},
+        "kill_switch":"ON" if state_rows.get("kill_switch")=="ON" else "OFF",
+        "positions":{"open":len(open_rows),"closed":len(closed_rows),"capacity":MAX_OPEN_POSITIONS},
         "risk":risk_snapshot,
         "closed_positions":list(reversed([p for p in closed_rows if not is_test_or_demo_trade(p)])),"recent_events":list(reversed(events)),
-        "event_count_returned":len(events),"event_history_truncated":len(events)>=40,
-        "source":"LOCAL_SQLITE_LEDGER_AND_HASH_CHAIN_JOURNAL"}
+        "event_count_returned":len(events),"event_count_total":event_count_total,"event_history_truncated":event_count_total>len(events),
+        "source":"LOCAL_SQLITE_LEDGER_AND_HASH_CHAIN_JOURNAL",
+        "generated_at":datetime.now(timezone.utc).isoformat()}
 
 @router.get('/health')
 def health():return system_health()

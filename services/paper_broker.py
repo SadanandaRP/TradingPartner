@@ -76,14 +76,20 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             timestamp=quote_snapshot.get("timestamp"),
             received_at=quote_snapshot.get("response_received_at") or quote_snapshot.get("snapshot_received_at"),max_age_seconds=15)
         if not check["entry_eligible"]:
-            raise ValueError("FINAL_FYERS_QUOTE_VALIDATION_FAILED:"+",".join(check["entry_rejection_reasons"]))
+            raise ValueError("FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID:"+",".join(check["entry_rejection_reasons"]))
         if Decimal(str(quote_snapshot.get("bid")))!=bid_d or Decimal(str(quote_snapshot.get("ask")))!=ask_d:
             raise ValueError("FINAL_FYERS_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
         from services.market_session import market_session_status
-        session=market_session_status(clock_report={"status":"NOT_REQUIRED"})
+        from services.clock_health import get_clock_health
+        clock_report = get_clock_health()
+        session=market_session_status(clock_report=clock_report)
+        if clock_report.get("status") != "VALID":
+            raise ValueError("FINAL_ENTRY_CLOCK_NOT_VERIFIED")
         if not (session.get("calendar_verified") and session.get("is_trading_day")
                 and session.get("market_open")):
             raise ValueError("FINAL_NSE_MARKET_SESSION_NOT_OPEN")
+        if not session.get("entry_window_allowed_by_clock"):
+            raise ValueError("FINAL_NSE_ENTRY_WINDOW_CLOSED_OR_UNVERIFIED")
         if session_key:
             parts=session_key.split(":")
             if len(parts)>=3 and parts[0] in {"paper_entry","strategy_entry"} and parts[1]!=session["session_date"]:
@@ -98,6 +104,14 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         raise ValueError("WEEKLY_RISK_STATE_UNAVAILABLE")
     if weekly_snapshot.get("weekly_halted"):
         raise ValueError("WEEKLY_LOSS_LIMIT_REACHED")
+    final_clock_report = None
+    if require_market_session:
+        # Refresh NTP before acquiring SQLite's write lock; only the quick
+        # exchange-window check is repeated inside the serialized transaction.
+        from services.clock_health import get_clock_health
+        final_clock_report = get_clock_health()
+        if final_clock_report.get("status") != "VALID":
+            raise ValueError("FINAL_ENTRY_CLOCK_NOT_VERIFIED")
     pid="PAPER-"+uuid.uuid4().hex[:10].upper();now=datetime.now(timezone.utc).isoformat()
     # BEGIN IMMEDIATE serializes competing writers so slot/duplicate checks cannot race.
     with connect() as db:
@@ -121,10 +135,12 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 )
                 if not final_quote_check["entry_eligible"]:
                     raise ValueError("FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID:"+",".join(final_quote_check["entry_rejection_reasons"]))
-                final_session=market_session_status(clock_report={"status":"NOT_REQUIRED"})
+                final_session=market_session_status(clock_report=final_clock_report)
                 if not (final_session.get("calendar_verified") and final_session.get("is_trading_day")
                         and final_session.get("market_open")):
-                    raise ValueError("FINAL_NSE_SESSION_CLOSED_OR_UNVERIFIED")
+                    raise ValueError("FINAL_NSE_MARKET_SESSION_NOT_OPEN")
+                if not final_session.get("entry_window_allowed_by_clock"):
+                    raise ValueError("FINAL_NSE_ENTRY_WINDOW_CLOSED_OR_UNVERIFIED")
             capital_row=db.execute(
                 "SELECT value FROM app_state WHERE key='paper_account_starting_capital'"
             ).fetchone()
@@ -138,6 +154,14 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             account_equity=starting_capital+Decimal(str(realised_row["pnl"] or 0))
             if account_equity<=0:
                 raise ValueError("PAPER_ACCOUNT_EQUITY_DEPLETED")
+            # The final broker gate must include marked open-position losses,
+            # not only closed-trade P&L. The snapshot is freshly obtained from
+            # local socket quotes before this serialized transaction.
+            daily_realized=Decimal(str(weekly_snapshot.get("realized_net_pnl") or 0))
+            daily_unrealized=Decimal(str(weekly_snapshot.get("unrealized_net_pnl") or 0))
+            daily_mtm_loss=max(Decimal("0"),-(daily_realized+daily_unrealized))
+            if daily_mtm_loss>=account_equity*DAILY_LOSS_LIMIT_PCT/Decimal("100"):
+                raise ValueError("DAILY_LOSS_LIMIT_REACHED")
             from zoneinfo import ZoneInfo
             ist=ZoneInfo("Asia/Kolkata")
             session_day=datetime.now(ist).date()
@@ -247,13 +271,13 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             raise
     return {"position_id":pid,"symbol":symbol,"side":side,"quantity":qty,"entry_price":str(entry),"stop_loss":str(sl),"target_price":str(tp),"status":"OPEN","strategy_managed":bool(strategy_managed),"journal":ev,"strategy_journal":strategy_ev}
 
-def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot):
+def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot,*,allow_clock_unverified=False):
     from services.market_data import validate_executable_exit_quote
     check=validate_executable_exit_quote(
         quote_snapshot, symbol=position["symbol"], side=position["side"],
         quantity=int(position["quantity"]), require_depth=True, max_age_seconds=15,
     )
-    if quote_snapshot.get("source")!="FYERS" or not check["valid"]:
+    if quote_snapshot.get("source") not in {"FYERS","FYERS_DATA_SOCKET"} or not check["valid"]:
         raise ValueError("FINAL_EXIT_FYERS_EXECUTABLE_BOOK_INVALID:" + ",".join(check["reasons"]))
     if check["bid"]!=bid_d or check["ask"]!=ask_d:
         raise ValueError("FINAL_EXIT_QUOTE_CHANGED_BEFORE_COMMIT")
@@ -262,8 +286,12 @@ def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot):
         raise ValueError("FINAL_EXIT_PRICE_NOT_TICK_ALIGNED")
     from services.market_session import market_session_status
     session=market_session_status()
-    if not (session.get("calendar_verified") and session.get("is_trading_day")
-            and session.get("market_open") and session.get("clock_verified")):
+    session_valid=bool(session.get("calendar_verified") and session.get("is_trading_day")
+                        and session.get("market_open"))
+    # A triggered protective stop is a risk-reducing paper close. Do not let a
+    # failed NTP/clock-health diagnostic strand it when the exchange calendar,
+    # open-session state and fresh executable FYERS depth are still verified.
+    if not session_valid or (not allow_clock_unverified and not session.get("clock_verified")):
         raise ValueError("FINAL_EXIT_SESSION_OR_CLOCK_NOT_VERIFIED")
 
 def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
@@ -274,7 +302,7 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
         with connect() as read_db:
             pre=read_db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
         if not pre:raise ValueError("Open paper position not found or already closed")
-        _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot)
+        _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason=="AUTO_STOP"))
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
@@ -286,7 +314,7 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
             if quote_snapshot is not None:
                 # Revalidate after acquiring SQLite's write lock. The initial
                 # check may be stale by the time this serialized close commits.
-                _validate_exit_snapshot(p,bid_d,ask_d,quote_snapshot)
+                _validate_exit_snapshot(p,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason=="AUTO_STOP"))
             exitp=bid_d if p["side"]=="LONG" else ask_d;entry=Decimal(p["entry_price"]);qty=int(p["quantity"])
             gross=(exitp-entry)*qty if p["side"]=="LONG" else (entry-exitp)*qty
             charge_breakdown=calculate_equity_intraday_charges(entry_price=entry,exit_price=exitp,quantity=qty,side=p["side"])

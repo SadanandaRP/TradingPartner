@@ -45,3 +45,23 @@ def test_executable_entry_does_not_double_count_entry_half_spread():
     result = round_trip_net_reward_risk(entry_price="100.04", stop_price="99", target_price="103",
         quantity=100, side="LONG", spread_pct="0.08", entry_price_is_executable=True)
     assert Decimal(result["slippage_allowance_rupees"]) == Decimal("4.001600")
+
+
+def test_observed_spread_has_no_arbitrary_one_percent_ceiling():
+    result = round_trip_net_reward_risk(
+        entry_price="100", stop_price="99", target_price="103",
+        quantity=100, side="LONG", spread_pct="1.25",
+    )
+    assert result["spread_observed"] is True
+    assert Decimal(result["spread_pct_assumption"]) == Decimal("1.25")
+    assert Decimal(result["slippage_allowance_rupees"]) > 0
+
+
+def test_missing_research_spread_is_reported_as_unknown_not_fabricated():
+    result = round_trip_net_reward_risk(
+        entry_price="100", stop_price="99", target_price="103",
+        quantity=100, side="LONG", spread_pct=None,
+    )
+    assert result["spread_observed"] is False
+    assert result["spread_pct_assumption"] is None
+    assert Decimal(result["slippage_allowance_rupees"]) == 0

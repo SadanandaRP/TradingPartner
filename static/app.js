@@ -1,17 +1,20 @@
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id);
-const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,historical:null,dataFeedQuality:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set()};
+const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,historical:null,dataFeedQuality:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set(),snapshotMeta:{}};
+const panelRequestSeq={datafeed:0,journal:0};
 const pages={
- overview:['Portfolio overview',''],
- markets:['Market watch',''],
- scanner:['Strategy scanner',''],
- positions:['Positions',''],
- analytics:['Quant analytics',''],
- system:['System health',''],
-
- datafeed:['Candles',''],
- audit:['Audit journal','']
+ overview:['Portfolio overview','Account and market status'],
+ markets:['Market watch','Live quote and liquidity observations'],
+ datafeed:['Candle infrastructure','Sequential market-data construction and validation'],
+ scanner:['Strategy scanner','Per-symbol research stages and candidate decisions'],
+ execution:['Paper execution','Trigger-to-entry authorization and paper decision evidence'],
+ positions:['Positions','Open exposure and completed paper trades'],
+ analytics:['Quant analytics','Descriptive realized performance and trade-path metrics'],
+ risk:['Risk & controls','Paper risk budgets, account limits and entry-freeze controls'],
+ validation:['Research validation','Historical replay, robustness checks and missed-pattern audit'],
+ audit:['Audit journal','Timestamped operational and trading evidence'],
+ system:['System health','Application, worker, broker and isolated REST diagnostics']
 };
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const asObject=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
@@ -25,6 +28,30 @@ const time=v=>{if(!v)return'—';const d=new Date(typeof v==='number'?v*1000:v);
 const first=(o,keys,fallback=null)=>{for(const k of keys){if(o&&o[k]!==undefined&&o[k]!==null)return o[k]}return fallback};
 const set=(id,v)=>{const el=$(id);if(el)el.textContent=v};
 const cls=v=>Number(v)>0?'positive':Number(v)<0?'negative':'neutral';
+function snapshotClock(value){const d=new Date(value);return Number.isNaN(d.getTime())?'—':d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});}
+function sourceTimestampMs(value){
+ if(value===null||value===undefined||value==='')return null;
+ const numeric=Number(value);
+ if(Number.isFinite(numeric)&&numeric>0)return numeric<1e12?numeric*1000:numeric;
+ const parsed=Date.parse(value);return Number.isFinite(parsed)?parsed:null;
+}
+function markSnapshot(key,elementId,sourceAt=null,detail=''){
+ const receivedAt=Date.now(),sourceMs=sourceTimestampMs(sourceAt);
+ state.snapshotMeta[key]={receivedAt,sourceAt:sourceMs,detail};
+ const node=$(elementId);if(node){node.textContent='RECEIVED '+snapshotClock(receivedAt)+(sourceMs?' · SOURCE '+snapshotClock(sourceMs):'')+(detail?' · '+detail:'');node.dataset.state='live';node.title='Source-event age and browser receipt age are tracked separately.';}
+}
+function refreshSnapshotAges(){
+ const limits={scanner:90000,datafeed:15000,journal:15000,positions:15000,'closed-positions':15000,analytics:90000,excursions:90000,system:90000,markets:15000,execution:90000,risk:15000};
+ for(const [key,limit] of Object.entries(limits)){
+  const meta=state.snapshotMeta[key];if(!meta)continue;
+  const node=$('snapshot-'+key+'-freshness');if(!node)continue;
+  const ageBase=meta.sourceAt||meta.receivedAt;
+  const age=Math.max(0,Math.floor((Date.now()-ageBase)/1000));
+  const stale=age*1000>limit||meta.unavailable===true;node.dataset.state=stale?'stale':'live';
+  const stateLabel=meta.unavailable?'UNAVAILABLE · ':stale?'STALE · ':'LIVE · ';
+  node.textContent=stateLabel+age+'s since '+(meta.sourceAt?'source':'received')+(meta.sourceAt?' · SOURCE '+snapshotClock(meta.sourceAt):'')+(meta.detail?' · '+meta.detail:'');
+ }
+}
 const sign=v=>Number(v)>0?'+':'';
 const toast=(message)=>{const el=$('toast');el.textContent=message;el.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.remove('show'),3200)};
  function tradeStartedAlert(symbol,quantity){const el=$('toast');el.innerHTML='<span class="trade-sparkle" aria-hidden="true">✦　✧　✦</span><span class="toast-kicker">✨  A NEW TRADE IS LIVE</span><span class="toast-symbol">'+esc(symbol)+'</span><span class="toast-details">'+esc(quantity)+' units · Paper position opened</span><span class="trade-surprise-foot">THE MARKET IS IN MOTION</span>';el.classList.add('show','trade-started');clearTimeout(toast.timer);toast.timer=setTimeout(()=>{el.classList.remove('show','trade-started');el.textContent=''},6500);}
@@ -36,7 +63,7 @@ async function api(path,options={},timeout=20000){
  return data;
  }catch(e){if(e.name==='AbortError')throw new Error('Request timed out');throw e}finally{clearTimeout(timer)}
 }
-function navigate(page){if(!pages[page])return;state.page=page;document.body.classList.toggle('overview-active',page==='overview');document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='datafeed')setTimeout(refreshDataFeedQuality,0);if(page==='markets'){setTimeout(startMarketStream,0);}}
+function navigate(page){if(!pages[page])return;state.page=page;document.body.classList.toggle('overview-active',page==='overview');document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='datafeed')setTimeout(refreshDataFeedQuality,0);if(page==='markets'){setTimeout(startMarketStream,0);}if(['overview','audit','risk','execution'].includes(page))refreshJournalEvents();if(['risk','execution'].includes(page))setTimeout(renderGovernancePages,0);if(page==='validation'){setTimeout(refreshHistorical,0);setTimeout(refreshMissedAudit,0);}}
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
 function updateLocalClock(){const now=new Date();const timeText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(now);const dateText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'2-digit',month:'short',year:'numeric'}).format(now);set('local-clock-time',timeText+' IST');set('local-clock-date',dateText+' · INDIA');}
@@ -243,7 +270,7 @@ function renderQuotes(rows){
  const parsed=list.map(row);
  const overview=parsed.slice(0,7).map(x=>'<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td><span class="depth-pill '+depthTone(x.q)+'" title="'+esc(depthReason(x.q))+'">'+esc(x.quality)+'</span></td></tr>').join('');
  const overviewQuotes=$('overview-quotes');if(overviewQuotes)overviewQuotes.innerHTML=overview||'<tr><td colspan="4" class="empty-cell">No quote data returned. Connect FYERS or check the market feed.</td></tr>';
- setHtml('market-table',parsed.map(x=>{const q=x.q,hasDepth=q.depth_valid===true,hasFreshDepth=hasDepth&&q.depth_fresh===true,useSocketL1=q.socket_live===true&&num(q.socket_bid)>0&&num(q.socket_ask)>0&&!hasFreshDepth,shownBid=useSocketL1?q.socket_bid:hasDepth?q.bid:null,shownAsk=useSocketL1?q.socket_ask:hasDepth?q.ask:null,shownSpread=useSocketL1?q.socket_spread_pct:hasDepth?q.spread_pct:null;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span><span class="table-sub">'+(q.socket_live?'LIVE SOCKET · '+esc(q.socket_age_seconds)+'s':q.socket_seen?'LAST SOCKET TICK · '+esc(q.socket_age_seconds)+'s':'WAITING FOR SOCKET TICK')+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(shownBid))+'</td><td class="mono">'+esc(money(shownAsk))+'</td><td class="mono">'+esc(pct(shownSpread))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>');
+ setHtml('market-table',parsed.map(x=>{const q=x.q,hasDepth=q.depth_valid===true,hasFreshDepth=hasDepth&&q.depth_fresh===true,useSocketL1=q.socket_live===true&&num(q.socket_bid)>0&&num(q.socket_ask)>0&&!hasFreshDepth,shownBid=useSocketL1?q.socket_bid:hasDepth?q.bid:null,shownAsk=useSocketL1?q.socket_ask:hasDepth?q.ask:null,shownSpread=useSocketL1?q.socket_spread_pct:hasDepth?q.spread_pct:null;return '<tr><td><span class="table-symbol">'+esc(x.symbol)+'</span><span class="table-sub">'+esc(q.fyers_symbol||'NSE')+'</span><span class="table-sub">'+(q.socket_live?'LIVE SOCKET · '+esc(q.socket_age_seconds)+'s':q.socket_seen?'LAST SOCKET TICK · '+esc(q.socket_age_seconds)+'s':'WAITING FOR SOCKET TICK')+'</span><span class="table-sub">LAST TRADE · '+esc(time(q.last_trade_timestamp))+'</span><span class="table-sub">QUOTE RECEIVED · '+esc(time(q.received_at))+'</span></td><td class="mono">'+esc(money(x.ltp))+'</td><td class="'+cls(x.changeVal)+'">'+(x.changeVal===null?'—':sign(x.changeVal)+x.changeVal.toFixed(2)+'%')+'</td><td class="mono">'+esc(money(shownBid))+'</td><td class="mono">'+esc(money(shownAsk))+'</td><td class="mono">'+esc(pct(shownSpread))+'</td><td><span class="depth-pill '+depthTone(q)+'" title="'+esc(depthReason(q))+'">'+esc(x.quality)+'</span></td></tr>'}).join('')||'<tr><td colspan="7" class="empty-cell">Market data unavailable. No synthetic prices are displayed.</td></tr>');
  set('market-count',parsed.length+' instruments');set('quote-source','Source: '+first(state.dashboard,['market_intelligence_source'],'FYERS read-only feed'));
  const quality=state.dashboard?.data_quality||{};
  const total=Number(quality.symbols_expected??list.length)||0;
@@ -317,6 +344,7 @@ async function refreshCandleCharts(){
  }catch(e){const status=$('overview-chart-status');if(status)status.textContent='FEED UNAVAILABLE';document.querySelectorAll('.trade-chart-status').forEach(x=>{x.textContent='FEED UNAVAILABLE';x.className='trade-chart-status stale'})}
 }
 function renderMonitor(m,gold){
+ markSnapshot('positions','snapshot-positions-freshness',null,'open paper positions');
  state.monitor=m||{};const positions=Array.isArray(m?.positions)?m.positions:[];
  const currentIds=new Set(positions.map(p=>String(p.position_id||'')).filter(Boolean));
  if(state.monitorSeen){const started=positions.filter(p=>p.position_id&&!state.openPositionIds.has(String(p.position_id)));if(started.length){const p=started[0];const extra=started.length>1?' + '+(started.length-1)+' more':'';tradeStartedAlert(p.symbol,compact(p.quantity)+(started.length>1?' positions opened':' position opened'));}}
@@ -324,6 +352,17 @@ function renderMonitor(m,gold){
  const unreal=positions.reduce((s,p)=>s+(num(p.unrealized_net_pnl)||0),0);
  const costs=positions.reduce((s,p)=>s+(num(p.estimated_exit_costs)||0),0);
  renderOverviewPositionChart();set('position-count',positions.length+' OPEN');set('position-open-count',positions.length);set('position-unrealized',money(unreal));{const el=$('position-unrealized');if(el)el.className='metric-value '+cls(unreal);}set('position-costs',money(costs));set('position-feed',m?.chart_feed?.connected?'CONNECTED':'WAITING');
+ const guardianActions=Array.isArray(m?.management_actions)?m.management_actions:[];
+ const guardianStatus=first(m,['management_actions_worker_status'],'STOPPED');
+ const guardianCycle=m?.management_actions_cycle_at?time(m.management_actions_cycle_at):'No completed cycle';
+ set('guardian-actions-status',String(guardianStatus)+' · '+guardianCycle+' · '+Number(m?.management_actions_cycles_completed||0)+' cycles');
+ const guardianTable=$('guardian-actions-table');
+ if(guardianTable)guardianTable.innerHTML=guardianActions.map(a=>{
+  const reason=a.reason||a.detail||a.result?.reason||a.result?.status||'—';
+  const stop=a.stop_loss??a.result?.stop_loss??'—';
+  const peak=a.peak_r??a.result?.peak_r??'—';
+  return '<tr><td><b>'+esc(a.symbol||'—')+'</b></td><td>'+esc(a.position_id||'—')+'</td><td><span class="depth-pill '+(a.action==='CLOSED'?'good':a.action==='POSITION_MANAGEMENT_ERROR'?'bad':'warn')+'">'+esc(String(a.action||'UNKNOWN').replaceAll('_',' '))+'</span></td><td>'+esc(reason)+'</td><td>'+esc(stop==='—'?'—':money(stop))+'</td><td>'+esc(peak)+'</td></tr>';
+ }).join('')||'<tr><td colspan="6" class="empty-cell">No management action in the latest completed guardian cycle.</td></tr>';
  $('position-cards').innerHTML=positions.map(p=>{
   const pnl=num(p.unrealized_net_pnl),chart=p.chart_status||'WAITING',pid=esc(p.position_id);
   return '<article class="position-card"><div class="position-card-head"><div><b>'+esc(p.symbol)+'</b><div class="table-sub">'+pid+'</div></div><span class="side-pill '+(p.side==='SHORT'?'short':'')+'">'+esc(p.side)+'</span></div><div class="position-numbers"><div><span>QUANTITY</span><b>'+esc(p.quantity)+'</b></div><div><span>ENTRY PRICE</span><b>'+esc(money(p.entry_price))+'</b></div><div><span>MARK PRICE</span><b>'+esc(money(p.current_price))+'</b></div></div><div class="position-numbers"><div><span>STOP LOSS</span><b>'+esc(money(p.stop_loss))+'</b></div><div><span>TARGET</span><b>'+esc(money(p.target_price))+'</b></div><div><span>NET P&amp;L</span><b class="'+cls(pnl)+'">'+esc(money(pnl))+'</b></div></div><section class="trade-chart-wrap" data-chart-id="'+pid+'"><div class="trade-chart-head"><div><b>PRICE ACTION</b><small>1 MIN · FYERS WEBSOCKET · '+esc(Array.isArray(p.chart_candles)?p.chart_candles.length:0)+' BARS</small></div><span class="trade-chart-status '+String(chart).toLowerCase()+'">'+esc(chart)+'</span></div><div class="trade-chart-plot">'+candleChartSvg(p.chart_candles,p)+'</div><div class="trade-chart-legend"><span><i class="entry"></i>Entry</span><span><i class="stop"></i>Stop loss</span><span><i class="target"></i>Target</span><span class="chart-note">Actual FYERS socket updates only</span></div></section><div class="position-card-foot"><small>'+esc(p.chart_source||'FYERS_WEBSOCKET')+' · '+esc(p.chart_interval||'1m')+'</small><button class="small-danger" data-close-position="'+pid+'">Close paper position</button></div></article>';
@@ -331,7 +370,7 @@ function renderMonitor(m,gold){
  $('position-cards').querySelectorAll('.trade-chart-wrap').forEach(w=>{const p=positions.find(x=>String(x.position_id)===w.dataset.chartId);if(p)w._position=p});
  $('position-cards').querySelectorAll('[data-close-position]').forEach(b=>b.addEventListener('click',()=>confirmAction('Close paper position','A fresh validated FYERS bid/ask is required. This closes only the selected simulated position.',async()=>{await api('/api/paper/positions/'+encodeURIComponent(b.dataset.closePosition)+'/close',{method:'POST'});toast('Paper position closed.');await refreshAll();})));
  const closed=gold?.closed_positions||[];
- $('closed-table').innerHTML=closed.slice(-40).reverse().map(p=>'<tr><td>'+esc(p.symbol)+'</td><td>'+esc(p.side)+'</td><td>'+esc(p.quantity)+'</td><td>'+esc(money(p.entry_price))+'</td><td>'+esc(money(p.exit_price))+'</td><td class="'+cls(p.net_pnl)+'">'+esc(money(p.net_pnl))+'</td><td>'+esc(time(p.closed_at))+'</td></tr>').join('')||'<tr><td colspan="7" class="empty-cell">No closed position records.</td></tr>';
+ $('closed-table').innerHTML=closed.slice(-250).reverse().map(p=>{const gross=num(p.gross_pnl),net=num(p.net_pnl),costs=gross!==null&&net!==null?gross-net:null;return '<tr><td>'+esc(p.symbol)+'</td><td>'+esc(p.side)+'</td><td>'+esc(p.quantity)+'</td><td>'+esc(money(p.entry_price))+'</td><td>'+esc(money(p.exit_price))+'</td><td class="'+cls(gross)+'">'+esc(money(gross))+'</td><td>'+esc(money(costs))+'</td><td class="'+cls(net)+'">'+esc(money(net))+'</td><td>'+esc(time(p.opened_at))+'</td><td>'+esc(time(p.closed_at))+'</td></tr>';}).join('')||'<tr><td colspan="10" class="empty-cell">No closed position records.</td></tr>';
 }
 function renderPremarket(p){
  state.premarket=p||{};
@@ -364,14 +403,22 @@ function renderPremarket(p){
 
 }
 function renderAnalytics(a){
+ markSnapshot('analytics','snapshot-analytics-freshness',null,'analytics');
  state.analytics=a||{};const o=a?.outcomes||{},wins=Number(o.wins)||0,losses=Number(o.losses)||0,be=Number(o.breakeven)||0,total=wins+losses+be;
+ const trades=Array.isArray(a?.trades)?a.trades:[];
  set('analytics-trades',first(a,['trade_count'],0));set('analytics-pnl',money(a.realized_net_pnl));{const el=$('analytics-pnl');if(el)el.className='metric-value '+cls(a.realized_net_pnl);}
  set('analytics-pf',a.profit_factor===null?'—':a.profit_factor==='INF'?'∞':compact(a.profit_factor));set('analytics-expectancy',a.expectancy_per_trade===null||a.expectancy_per_trade===undefined?'—':money(a.expectancy_per_trade));
+ const winValues=trades.map(t=>num(t.net_pnl)).filter(v=>v!==null&&v>0),lossValues=trades.map(t=>num(t.net_pnl)).filter(v=>v!==null&&v<0);
+ const avgWin=winValues.length?winValues.reduce((x,y)=>x+y,0)/winValues.length:null,avgLoss=lossValues.length?lossValues.reduce((x,y)=>x+y,0)/lossValues.length:null;
+ set('analytics-average-win-loss',(avgWin===null?'—':money(avgWin))+' / '+(avgLoss===null?'—':money(avgLoss)));
+ const stamps=trades.flatMap(t=>[t.opened_at,t.closed_at]).filter(Boolean).map(x=>new Date(x)).filter(x=>!Number.isNaN(x.getTime())).sort((x,y)=>x-y);
+ set('analytics-sample-window',stamps.length?'Sample window · '+time(stamps[0])+' to '+time(stamps[stamps.length-1])+' · '+trades.length+' strategy-attributed closed trades':'No timestamped strategy-attributed trades in this report.');
  if(total){const w=wins/total*100,l=losses/total*100,b=be/total*100;$('outcome-visual').innerHTML='<div class="donut" style="background:conic-gradient(#53c99a 0 '+w+'%,#e47c86 '+w+'% '+(w+l)+'%,#657c94 '+(w+l)+'% 100%)"><div class="donut-center"><b>'+total+'</b><small>TRADES</small></div></div>';$('outcome-legend').innerHTML='<span class="legend-item"><i style="background:#53c99a"></i>Wins '+wins+'</span><span class="legend-item"><i style="background:#e47c86"></i>Losses '+losses+'</span><span class="legend-item"><i style="background:#657c94"></i>Breakeven '+be+'</span>'}else{$('outcome-visual').innerHTML='<div class="empty-state">No attributed outcomes yet.</div>';$('outcome-legend').innerHTML=''}
  $('module-table').innerHTML=(a?.modules||[]).map(m=>'<tr><td>'+esc(m.module)+'</td><td>'+esc(m.samples)+'</td><td>'+esc(pct(m.win_rate))+'</td><td>'+esc(compact(m.average_score))+'</td></tr>').join('')||'<tr><td colspan="4" class="empty-cell">No module attribution data.</td></tr>';
- $('analytics-trades-table').innerHTML=(a?.trades||[]).slice().reverse().map(t=>'<tr><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.outcome)+'</td><td class="'+cls(t.net_pnl)+'">'+esc(money(t.net_pnl))+'</td><td>'+esc(t.exit_reason)+'</td><td>'+esc(t.trade_class)+'</td></tr>').join('')||'<tr><td colspan="4" class="empty-cell">No attributed strategy trades.</td></tr>';
+ $('analytics-trades-table').innerHTML=trades.slice().reverse().map(t=>'<tr><td>'+esc(t.symbol)+'</td><td>'+esc(t.side)+'</td><td>'+esc(t.outcome)+'</td><td class="'+cls(t.net_pnl)+'">'+esc(money(t.net_pnl))+'</td><td>'+esc(t.exit_reason)+'</td><td>'+esc(t.trade_class)+'</td></tr>').join('')||'<tr><td colspan="6" class="empty-cell">No attributed strategy trades.</td></tr>';
 }
 function renderExcursionAnalytics(v){
+ markSnapshot('excursions','snapshot-excursions-freshness',null,'MFE / MAE / realised R');
  const fmtR=x=>x===null||x===undefined?'—':Number(x).toFixed(2)+'R';
  set('excursion-sample-count',(v?.measured_closed_trade_count??0)+' measured / '+(v?.closed_trade_count??0)+' closed');
  set('excursion-mfe',fmtR(v?.average_mfe_r));set('excursion-mae',fmtR(v?.average_mae_r));
@@ -394,8 +441,8 @@ function renderSystem(h,f,s){
  const fyersRows=[['Provider',first(f,['provider'],'FYERS')],['Data access',first(f,['data_access'],'READ ONLY')],['Credentials configured',f?.credentials_configured?'Yes':'No'],['SDK installed',f?.sdk_installed?'Yes':'No'],['Token expiry',time(f?.token_expires_at)],['Live orders',f?.live_orders_enabled?'Enabled':'Disabled']];
  $('fyers-details').innerHTML=fyersRows.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');
  const socket=workers.fyers_read_only_socket||{},restWorker=workers.fyers_rest_executor||workers.fyers_rest_worker||{};
- const items=[['Research scanner',workerScanner.status,workerScanner.worker_alive],['Paper guardian',guardian.status,guardian.worker_alive],['FYERS WebSocket',socket.status,socket.connected],['REST executor',restWorker.status,restWorker.worker_alive]];
- const workerHost=$('worker-details');if(workerHost)workerHost.innerHTML=items.map(([name,status,alive])=>'<div class="health-item"><span>'+name+'</span><span class="health-state '+(alive||status==='HEALTHY'?'':statusClass(status))+'"><i></i>'+esc(status||'NOT REPORTED')+'</span></div>').join('');
+ const workerRows=[['Research scanner',workerScanner,'worker_alive'],['Paper guardian',guardian,'worker_alive'],['FYERS WebSocket',socket,'connected'],['REST executor',restWorker,'worker_alive']];
+ const workerHost=$('worker-details');if(workerHost)workerHost.innerHTML=workerRows.map(([name,w,aliveKey])=>{const status=w?.status||'NOT REPORTED',alive=w?.[aliveKey]===true;const detail=[['STARTED',first(w,['started_at','worker_started_at'])],['HEARTBEAT',first(w,['last_heartbeat_at','heartbeat_at'])],['LAST SUCCESS',first(w,['last_success_at','last_completed_at','last_scan_at'])],['QUEUE',first(w,['queue_depth','queue_pending'])],['LAST ERROR',first(w,['last_error','last_exception'])]].filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>k+' '+(k==='LAST ERROR'?String(v):time(v))).join(' · ');return '<div class="health-item"><span>'+esc(name)+(detail?'<small class="table-sub">'+esc(detail)+'</small>':'<small class="table-sub">Lifecycle detail not reported by worker</small>')+'</span><span class="health-state '+(alive||status==='HEALTHY'?'':statusClass(status))+'"><i></i>'+esc(status)+(w?.worker_alive===false?' · NOT ALIVE':'')+'</span></div>';}).join('');
  const rest=state.dataFeedQuality?.fyers_rest_usage||{};
  set('system-rest-date','IST · '+String(rest.date_ist||'TODAY'));set('system-rest-total',rest.storage_status==='UNAVAILABLE'?'UNAVAILABLE':String(rest.rest_requests??'—'));set('system-rest-history',String(rest.history_requests??'—'));set('system-rest-quotes',String(rest.quotes_requests??'—'));set('system-rest-depth',String(rest.depth_requests??'—'));set('system-rest-note',rest.note||'Persisted daily REST totals · retries included · WebSocket traffic excluded. REST activity is isolated from socket reception.');
  const dot=$('sidebar-dot');dot.className='status-dot '+(f?.connected?'':'warn');set('sidebar-connection',f?.connected?'FYERS CONNECTED':'FYERS NOT CONNECTED');set('sidebar-connection-sub',f?.connected?'READ-ONLY FEED ACTIVE':first(f,['next_action'],'Connect to receive market data'));
@@ -414,10 +461,8 @@ function renderScanValidation(v){
   ['Daily data failures',counts.daily_failed??0],
   ['Intraday data failures',counts.intraday_failed??0],
   ['Stale intraday feeds',counts.intraday_stale??0],
-  ['Ranked candidates / replayed',String(counts.ranked_candidates??0)+' / '+String(counts.decision_replay_checked??0)],
-  ['Replay failures / not checked',String(counts.decision_replay_failed??0)+' / '+String(counts.decision_replay_not_checked??0)],
-  ['Replay excluded: history / incomplete inputs',String(counts.decision_replay_excluded_history_integrity??0)+' / '+String(counts.decision_replay_excluded_incomplete_intraday??0)],
-  ['Replay excluded: indicators / unexpected omissions',String(counts.decision_replay_excluded_indicator??0)+' / '+String(counts.decision_replay_unexpected_not_checked??0)],
+  ['Ranked candidates / independently validated',String(counts.ranked_candidates??0)+' / '+String(counts.decision_validation_checked??0)],
+  ['Decision validations not completed',String(counts.decision_validation_not_checked??0)],
   ['Signal arithmetic checks / failures',String(counts.decision_checked??0)+' / '+String(counts.decision_failed??0)],
   ['Failure samples',v.failure_count??0]
  ];
@@ -426,28 +471,13 @@ function renderScanValidation(v){
  badge.textContent=status;
  badge.classList.toggle('badge-green',status==='PASS');
  badge.classList.toggle('badge-amber',status==='DEGRADED');
- const summarizeFailure=x=>{
-  const d=x.details||{};
-  const rejected=Array.isArray(d.rejected_sessions)?d.rejected_sessions:[];
-  const missing=Array.isArray(d.missing_expected_sessions)?d.missing_expected_sessions:[];
-  const reasons=d.rejected_session_reasons||{};
-  const counts=d.session_bar_counts||{};
-  const low=Object.entries(counts).filter(([,n])=>Number(n)<72).slice(0,2).map(([day,n])=>day+': '+n+'/72 bars');
-  const reasonDays=Object.entries(reasons).slice(0,2).map(([day,why])=>day+': '+why);
-  const reason=d.reason||d.failure_reason||d[0]?.reason||'';
-  const parts=[reason];
-  if(rejected.length)parts.push(rejected.length+' rejected sessions ('+rejected.slice(0,2).join(', ')+')');
-  else if(missing.length)parts.push('missing sessions: '+missing.slice(0,2).join(', '));
-  if(low.length)parts.push(low.join(', '));
-  if(reasonDays.length)parts.push(reasonDays.join(', '));
-  return String(x.symbol||'')+' '+String(x.stage||'')+(parts.filter(Boolean).length?' — '+parts.filter(Boolean).join('; '):'');
- };
- const samples=Array.isArray(v.failure_samples)?v.failure_samples.slice(0,4).map(summarizeFailure).join(' | '):'';
+ const samples=Array.isArray(v.failure_samples)?v.failure_samples.slice(0,3).map(x=>String(x.symbol||'')+' '+String(x.stage||'')+' '+String(x.details?.failure_reason||x.details?.[0]?.reason||'')).join(' | '):'';
  foot.textContent=(v.method||'Validation')+' · '+(v.checks_performed??0)+' checks · '+(v.failure_count??0)+' failures'+(samples?' · '+samples:'')+' · Research only; no entry authority.';
 }
 function renderMissedAudit(v){
  state.missedAudit=v||{};
  const status=String(v?.status||'NOT RUN').toUpperCase();
+ const queued=['QUEUED','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(status);
  const configuredEquities=Number(state.dataFeedQuality?.equity_universe_size??state.dashboard?.data_quality?.equity_universe_size??0);
  const reportedTotal=Number(v?.symbols_total);
  const total=Number.isFinite(reportedTotal)&&reportedTotal>0?reportedTotal:configuredEquities;
@@ -458,21 +488,24 @@ function renderMissedAudit(v){
  const bars=results.reduce((n,x)=>n+(Number(x.bars_evaluated)||0),0);
  const eligible=setups.filter(x=>x.classification==='CLOCK_ELIGIBLE_PATTERN_ONLY').length;
  const outside=setups.filter(x=>x.classification==='OUTSIDE_ENTRY_WINDOW').length;
- const runButton=$('run-missed-audit');if(runButton){runButton.disabled=status==='RUNNING'||status==='QUEUED';runButton.textContent=runButton.disabled?'Audit running…':'Run missed trade audit ↗';}
+ const runButton=$('run-missed-audit');if(runButton){const active=status==='RUNNING'||queued;const windowBlocked=v?.research_scheduler?.market_window?.allowed===false;runButton.disabled=active||windowBlocked;runButton.textContent=active?'Audit running…':windowBlocked?'Research window closed':'Run missed trade audit ↗';runButton.title=windowBlocked?'Research is available after 15:35 IST or on non-trading days.':'';}
  set('missed-audit-status',status);
- set('missed-audit-progress',done+' / '+(total||'—'));
+ const historyDone=Number(v?.history_symbols_done)||0,replayDone=Number(v?.replay_symbols_done)||done;
+ const progressPct=status==='COMPLETE'||status==='PARTIAL'?100:Math.max(0,Math.min(100,Number(v?.progress_pct)||0));
+ const phase=String(v?.stage||status).replaceAll('_',' ');
+ set('missed-audit-progress',status==='RUNNING'?phase+' · '+(phase==='HISTORY FETCH'?historyDone:replayDone)+' / '+(phase==='HISTORY FETCH'?total:(v?.replay_symbols_total||total)):done+' / '+(total||'—'));
  set('missed-audit-count',setups.length);
  set('missed-audit-clock-eligible',eligible);
  set('missed-audit-outside-window',outside);
  set('missed-audit-bars',bars);
  set('missed-audit-failures',failures.length);
  set('missed-audit-progress-state',status);
- set('missed-audit-progress-label',status==='RUNNING'||status==='QUEUED'?'Replaying '+done+' of '+total+' instruments':status==='COMPLETE'?'Replay completed':status==='PARTIAL'?'Replay completed with data gaps':status==='ERROR'?'Audit failed — inspect failure details':'Run the audit to begin replay');
+ set('missed-audit-progress-label',queued?'Waiting for safe research window / replay worker':status==='RUNNING'?(phase==='HISTORY FETCH'?'Fetching daily and intraday history · '+historyDone+' / '+total+' symbols':phase==='POINT IN TIME REPLAY'?'Replaying validated history · '+replayDone+' / '+(v?.replay_symbols_total||total)+' symbols':phase):status==='COMPLETE'?'Replay completed':status==='PARTIAL'?'Replay completed with data gaps':status==='ERROR'?'Audit failed — inspect failure details':'Run the audit to begin replay');
  set('missed-audit-progress-detail',failures.length+' data failures · '+setups.length+' potential patterns');
- const fill=$('missed-audit-progress-fill');if(fill)fill.style.width=(total?Math.min(100,done/total*100):0)+'%';
+ const fill=$('missed-audit-progress-fill');if(fill){fill.style.width=progressPct+'%';fill.classList.toggle('is-active',status==='RUNNING'||queued);fill.classList.toggle('is-complete',status==='COMPLETE'||status==='PARTIAL');fill.classList.toggle('is-error',status==='ERROR');}
  set('missed-audit-result-badge',setups.length+' POTENTIAL PATTERNS');
  const rows=setups.map(x=>'<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.side||'—')+'</td><td>'+esc(time(x.trigger_bar_close))+'</td><td>'+esc(x.score??'—')+'</td><td>'+esc(x.entry_reference??'—')+'</td><td>'+esc(x.stop_loss??'—')+'</td><td>'+esc(x.target_price??'—')+'</td><td>'+esc(x.runway_r??'—')+'</td><td><span class="depth-pill warn">'+esc(x.classification||'UNVERIFIED')+'</span></td></tr>').join('');
- const table=$('missed-audit-table');if(table)table.innerHTML=rows||'<tr><td colspan="9" class="empty-cell">'+(status==='RUNNING'||status==='QUEUED'?'No pattern confirmed yet; replay is still running.':status==='NOT_RUN'?'No audit has run yet. Select “Run missed trade audit” to start the chronological replay.':status==='ERROR'?'Audit failed before completing the replay. Inspect the data coverage failure details below.':status==='PARTIAL'?'No potential patterns confirmed in the symbols that were successfully replayed. Review unavailable symbols below.':'Replay completed: no potential setup patterns met the current research rules.')+'</td></tr>';
+ const table=$('missed-audit-table');if(table)table.innerHTML=rows||'<tr><td colspan="9" class="empty-cell">'+(status==='RUNNING'||queued?'No pattern confirmed yet; replay is waiting or running.':status==='NOT_RUN'?'No audit has run yet. Select “Run missed trade audit” to start the chronological replay.':status==='ERROR'?'Audit failed before completing the replay. Inspect the data coverage failure details below.':status==='PARTIAL'?'No potential patterns confirmed in the symbols that were successfully replayed. Review unavailable symbols below.':'Replay completed: no potential setup patterns met the current research rules.')+'</td></tr>';
  const bySymbol=new Map(results.map(x=>[x.symbol,x]));
  const coverage=[...results.map(x=>{const reasons=[...Object.entries(x.decision_reasons||{}),...Object.entries(x.skipped_reasons||{})].map(([k,n])=>k+' ('+n+')').join(' · ');const covered=Number(x.bars_evaluated||0)>0;return '<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.session_bars??0)+'</td><td>'+esc(x.bars_evaluated??0)+'</td><td>'+esc(x.potential_setup_count??0)+'</td><td><span class="depth-pill '+(covered?'good':'warn')+'">'+(covered?'REPLAYED':'NO BARS EVALUATED')+'</span></td><td>'+esc(reasons||'No rejection reason recorded')+'</td></tr>'})];
  for(const x of failures)coverage.push('<tr><td><b>'+esc(x.symbol||'—')+'</b></td><td>—</td><td>—</td><td>—</td><td><span class="depth-pill warn">UNAVAILABLE</span></td><td>'+esc(x.reason||'Data unavailable')+'</td></tr>');
@@ -484,7 +517,7 @@ function renderMissedAudit(v){
  set('missed-audit-scanner-summary',(reconciliation.scan_cycles_found??0)+' detailed scan cycles · '+(reconciliation.summary_only_cycles??0)+' older summary-only cycles · '+(reconciliation.records_found??0)+' journal records · '+(reconciliation.patterns_compared??0)+' patterns compared'+(counts?' · '+counts:'')+'. '+(reconciliation.note||''));
  const reconRows=setups.map(x=>{const r=x.scanner_reconciliation||{};return '<tr><td><b>'+esc(x.symbol)+'</b></td><td><span class="depth-pill '+(r.same_trigger_bar?'good':'warn')+'">'+esc(String(r.status||'NOT CHECKED').replaceAll('_',' '))+'</span></td><td>'+esc(r.scanner_status||'—')+'</td><td>'+esc(r.scanner_reason||'No scanner evidence')+'</td><td>'+esc(r.scan_completed_at?time(r.scan_completed_at):'—')+'</td></tr>';}).join('');
  const reconTable=$('missed-audit-scanner-table');if(reconTable)reconTable.innerHTML=reconRows||'<tr><td colspan="5" class="empty-cell">No potential patterns to reconcile.</td></tr>';
- const foot=status==='NOT_RUN'?'Audit has not been started. No market data has been replayed.':status==='QUEUED'?'Audit queued; waiting for the replay worker.':status==='RUNNING'?'Audit running; '+done+' of '+total+' instruments processed.':status==='ERROR'?'Audit failed: '+(failures[0]?.reason||'startup or instrument-master error')+'.': 'Audit '+status.toLowerCase()+' '+(v?.completed_at?'at '+time(v.completed_at):'')+' · Historical regime, breadth, spread/depth, ranking and portfolio risk are not reconstructed. Potential patterns are not confirmed missed paper trades. Journal persisted: '+(v?.journal_persisted?'YES':'NO')+'. No execution authority.';
+ const foot=status==='NOT_RUN'?'Audit has not been started. No market data has been replayed.':queued?'Audit queued; waiting for the next permitted research window.':status==='RUNNING'?'Audit running; '+done+' of '+total+' instruments processed.':status==='ERROR'?'Audit failed: '+(failures[0]?.reason||'startup or instrument-master error')+'.': 'Audit '+status.toLowerCase()+' '+(v?.completed_at?'at '+time(v.completed_at):'')+' · Historical regime, breadth, spread/depth, ranking and portfolio risk are not reconstructed. Potential patterns are not confirmed missed paper trades. Journal persisted: '+(v?.journal_persisted?'YES':'NO')+'. No execution authority.';
  set('missed-audit-foot',foot);
 }
 async function refreshMissedAudit(){
@@ -496,9 +529,9 @@ if(missedAuditButton)missedAuditButton.addEventListener('click',async()=>{
  missedAuditButton.disabled=true;missedAuditButton.classList.add('spinning');
  try{
   const result=await api('/api/strategy/scan/missed-audit',{method:'POST'},12000);
-  renderMissedAudit(result);toast('Missed trade audit queued. Historical replay will run in the background.');
+  renderMissedAudit(result);toast(result.message||'Missed trade audit request processed.');
  }catch(error){toast('Could not start missed trade audit: '+error.message);}
- finally{missedAuditButton.disabled=false;missedAuditButton.classList.remove('spinning');}
+ finally{try{await refreshMissedAudit();}catch(_error){}const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(state.missedAudit?.status||'').toUpperCase());const blocked=state.missedAudit?.research_scheduler?.market_window?.allowed===false;missedAuditButton.disabled=active||blocked;missedAuditButton.classList.toggle('spinning',active);}
 });
 function renderScanner(s){
  const serverScanAt=Date.parse(s?.last_scan_at||'')||0;
@@ -521,6 +554,7 @@ function renderScanner(s){
  }else if(manualResult&&serverScanAt>=manualAt){
   state.scanResult=null;state.scanResultAt=0;
  }
+ markSnapshot('scanner','snapshot-scanner-freshness',s?.last_scan_at||s?.last_scan_diagnostic_received_at||null,s?.last_scan_cycle_id?'CYCLE '+s.last_scan_cycle_id:'scanner status');
  state.scanner=s||{};
  set('scanner-status',first(s,['last_status','status'],'UNKNOWN'));
  set('scanner-last',time(first(s,['last_scan_at','last_heartbeat_at'])));
@@ -595,192 +629,301 @@ function renderScannerDeepDiagnostics(s){
  const validation=s?.scan_validation||s?.last_scan_validation||{},preload=s?.history_preload||readiness.history_preload||{};
  const diagnostics=s?.symbol_diagnostics||s?.last_scan_diagnostics||{};
  const openedSymbols=new Set(s?.last_paper_opened_symbols||[]),rejectedSymbols=new Set(s?.last_paper_rejected_symbols||[]);
- const rows=Object.values(diagnostics).filter(x=>x&&typeof x==="object");
- const safe=value=>value===undefined||value===null?"—":typeof value==="string"?value:JSON.stringify(value,null,2);
- const valueText=value=>{
-  if(value===undefined||value===null||value==="")return "—";
-  if(value===true)return "Yes";
-  if(value===false)return "No";
-  if(Array.isArray(value))return value.length?value.map(x=>typeof x==="object"?JSON.stringify(x):String(x)).join(", "):"None";
-  if(typeof value==="object")return JSON.stringify(value);
-  return String(value).replaceAll("_"," ");
- };
- const fact=(label,value)=>'<span class="ledger-fact" title="'+esc(label)+': '+esc(valueText(value))+'"><span>'+esc(label)+'</span> <b>'+esc(valueText(value))+'</b></span>';
- const statusClass=status=>{
-  const k=String(status||"NOT_REACHED").toUpperCase();
-  if(["PASSED","VERIFIED","SELECTED","RANKED","READY","VALID","COMPLETE","OPENED"].includes(k))return "pass";
-  if(["FAILED","REJECTED","BLOCKED","NOT_SELECTED","NOT_RANKED","ERROR","INVALID"].includes(k))return "fail";
-  return "pending";
- };
- const stageLine=(label,record,extra)=>{
-  const r=record||{},status=String(r.status||"NOT_REACHED").toUpperCase();
-  const detail=extra||r.reason||r.detail||"";
-  return '<span class="ledger-stage" title="'+esc(label+(detail?' · '+valueText(detail):''))+'"><span class="ledger-stage-name">'+esc(label.replace(/^\\d+ · /,''))+'</span> <b class="ledger-stage-status '+statusClass(status)+'">'+esc(status.replaceAll("_"," "))+'</b>'+(detail?'<span class="ledger-stage-detail">'+esc(valueText(detail))+'</span>':'')+'</span>';
- };
- const evidence=(label,data)=>{
-  if(data===undefined||data===null||data===""||(Array.isArray(data)&&!data.length)||(typeof data==="object"&&!Array.isArray(data)&&!Object.keys(data).length))return "";
-  return '<details class="ledger-evidence"><summary>'+esc(label)+'</summary><pre>'+esc(safe(data))+'</pre></details>';
- };
- const primitiveFacts=(obj,limit=8)=>{
-  if(!obj||typeof obj!=="object"||Array.isArray(obj))return "";
-  return Object.entries(obj).filter(([,v])=>v===null||["string","number","boolean"].includes(typeof v)).slice(0,limit)
-   .map(([k,v])=>fact(k.replaceAll("_"," "),v)).join("");
- };
- const outcome=d=>d?.outcome||{};
- const priority=d=>{
-  const o=outcome(d),st=String(o.status||"").toUpperCase(),opened=openedSymbols.has(d.symbol)||Boolean(o.paper_entry_opened||o.entry_opened||o.execution_status==="OPENED");
-  if(opened)return 0;
-  if(rejectedSymbols.has(d.symbol))return 2;
-  if(st==="SIGNAL"&&!(o.execution_blockers||[]).length)return 1;
-  if(st==="SIGNAL")return 2;
-  const x=o.setup_diagnostics||{};
-  if(Number(x.runway_passes)>0)return 3;
-  if(Number(x.score_passes)>0)return 4;
-  if(Number(x.valid_triggers)>0)return 5;
-  if(Number(x.directional_trigger_bars)>0)return 6;
-  if(Number(x.pullbacks_in_range)>0)return 7;
-  if(Number(x.directional_impulses)>0)return 8;
-  if(d?.validation_failures?.length)return 9;
-  return 10;
- };
- const scannerHistoryRank=d=>{
-  const status=String(d?.stages?.intraday_history?.status||d?.stages?.daily_history?.status||"WAITING").toUpperCase();
-  if(["READY","PASSED","VERIFIED","VALID","COMPLETE"].includes(status))return 0;
-  if(["RUNNING","IN_PROGRESS","FETCHING"].includes(status))return 1;
-  if(["WAITING","PENDING","NOT_STARTED","NOT_REACHED"].includes(status))return 2;
-  if(["FAILED","ERROR","UNAVAILABLE","REJECTED","BLOCKED"].includes(status))return 3;
+ const auditPriority=d=>{
+  const o=d?.outcome||{},p=d?.paper_entry||{};
+  const status=String(o.status||"").toUpperCase(),paper=String(p.status||"").toUpperCase();
+  if(status==="SIGNAL"||paper==="OPENED"||o.paper_entry_opened||o.entry_opened||o.execution_status==="OPENED")return 0;
+  if(paper==="REJECTED"||paper==="NOT_ATTEMPTED"||o.paper_entry_rejected||o.execution_status==="REJECTED")return 1;
+  if(status==="NO_SIGNAL"||status==="NO SIGNAL")return 2;
+  if(status==="SKIPPED")return 3;
   return 4;
  };
- rows.sort((a,b)=>scannerHistoryRank(a)-scannerHistoryRank(b)||priority(a)-priority(b)||
-  Number(outcome(b).score||0)-Number(outcome(a).score||0)||
-  Number(outcome(b).setup_diagnostics?.valid_triggers||0)-Number(outcome(a).setup_diagnostics?.valid_triggers||0)||
-  String(a.symbol||"").localeCompare(String(b.symbol||"")));
- const matrixStages=[
-  ["daily_history","Daily history"],["daily_prefilter","Daily context"],
-  ["intraday_history","Intraday data"],["preliminary_watchlist","Preliminary selection"],
-  ["volume_verification","Volume"],["rvol","RVOL"],["final_ranking","Final ranking"]
+ const rows=Object.values(diagnostics).filter(x=>x&&typeof x==="object").sort((a,b)=>auditPriority(a)-auditPriority(b)||String(a.symbol||"").localeCompare(String(b.symbol||"")));
+ const stageNames=[
+  ["daily_history","Daily history validation"],["daily_prefilter","Daily context calculation"],
+  ["intraday_history","Intraday feed and quote validation"],["candidate_eligibility","Candidate eligibility"],
+  ["volume_verification","Session volume verification"],["rvol","Time-of-day RVOL"],
+  ["final_ranking","Final candidate ranking"],["independent_validation","Independent data and indicator validation"],
+  ["strategy_evaluation","Strategy evaluation execution"],["setup_window","Setup window availability"],
+  ["impulse","Directional impulse"],["pullback","Pullback retracement"],
+  ["trigger_confirmation","Trigger confirmation"],["score_validation","Minimum score validation"],
+  ["stop_and_runway","Structural stop and runway"],["strategy_setup","Final strategy setup"]
  ];
+ const outcome=d=>d?.outcome||{};
+ const setupOf=d=>outcome(d).setup_diagnostics||d?.stages?.strategy_setup?.setup_diagnostics||d?.stages?.final_outcome?.setup_diagnostics||{};
+ // Backend stage records are authoritative; do not reconstruct stage outcomes in JavaScript.
+ const matrixStages=[
+  ["daily_history","Daily history validation"],["daily_prefilter","Daily context calculation"],
+  ["intraday_history","Intraday feed and quote validation"],["candidate_eligibility","Candidate eligibility"],
+  ["volume_verification","Session volume verification"],["rvol","Time-of-day RVOL"],
+  ["final_ranking","Final candidate ranking"],["independent_validation","Independent data and indicator validation"],
+  ["strategy_evaluation","Strategy evaluation execution"],["setup_window","Setup window availability"],
+  ["impulse","Directional impulse"],["pullback","Pullback retracement"],
+  ["trigger_confirmation","Trigger confirmation"],["score_validation","Minimum score validation"],
+  ["stop_and_runway","Structural stop and runway"],["strategy_setup","Final strategy setup"]
+ ];
+ const matrixHead=$("scanner-stage-matrix-head");
+ if(matrixHead)matrixHead.innerHTML='<th>SYMBOL</th><th>STAGES PASSED</th>'+matrixStages.map(([,label])=>'<th>'+esc(label.toUpperCase())+'</th>').join('');
+ const matrixResult=(d,key)=>d?.stages?.[key]||null;
  const matrixRows=rows.map(d=>{
-  const stages=d.stages||{},outcome=d.outcome||{};
   let stopped=false,passed=0;
   const cells=matrixStages.map(([key])=>{
    if(stopped)return "<td></td>";
-   const record=stages[key]||{},raw=String(record.status||"").toUpperCase();
-   if(!raw||["NOT_REACHED","NOT CHECKED","NOT_RECORDED"].includes(raw)){stopped=true;return "<td></td>";}
-   const ok=["PASSED","PASS","SELECTED","VERIFIED","RANKED","READY","VALID","COMPLETE"].includes(raw);
-   const failed=["FAILED","FAIL","REJECTED","BLOCKED","NOT_SELECTED","NOT_RANKED","ERROR","UNAVAILABLE"].includes(raw);
+   const stage=matrixResult(d,key),raw=String(stage?.status||"").toUpperCase();
+   if(!stage||["NOT_REACHED","NOT RECORDED",""].includes(raw)){stopped=true;return "<td></td>";}
+   const ok=["PASSED","PASS","SELECTED","VERIFIED","RANKED"].includes(raw);
+   const failed=["FAILED","FAIL","REJECTED","BLOCKED","ERROR","UNAVAILABLE","NOT_SELECTED","NOT_RANKED"].includes(raw);
    if(!ok&&!failed){stopped=true;return "<td></td>";}
    if(ok)passed++;else stopped=true;
-   const reason=record.reason||record.failure_reason||"";
+   const reason=stage.reason||stage.failure_reason||"";
    return '<td><span class="scanner-stage-pill '+(ok?"pass":"fail")+'"'+(reason?' title="'+esc(reason)+'"':"")+'>'+(ok?"PASSED":"FAILED")+'</span>'+
     (!ok&&reason?'<small class="scanner-stage-reason">'+esc(reason)+'</small>':"")+'</td>';
   });
-  const outcomeStatus=String(outcome.status||"DIAGNOSTIC_ONLY").toUpperCase();
-  const outcomeClass=["SIGNAL","WATCHLIST_ONLY","PAPER_ENTRY_OPENED"].includes(outcomeStatus)?"pass":
-   ["REJECTED","SKIPPED","DATA_REJECTED","BLOCKED"].includes(outcomeStatus)?"fail":"pending";
-  return {d,passed,cells,outcomeStatus,outcomeClass};
+  return {d,passed,cells};
  }).sort((a,b)=>b.passed-a.passed||String(a.d.symbol||"").localeCompare(String(b.d.symbol||"")));
  const matrixBody=$("scanner-stage-matrix");
- if(matrixBody)matrixBody.innerHTML=matrixRows.map(({d,passed,cells,outcomeStatus,outcomeClass})=>
-  '<tr><td class="scanner-stage-symbol"><b>'+esc(d.symbol||"—")+'</b></td><td class="scanner-stage-count">'+passed+' / '+matrixStages.length+'</td>'+
-  cells.join("")+'<td><span class="scanner-stage-pill '+outcomeClass+'">'+esc(outcomeStatus.replaceAll("_"," "))+'</span></td></tr>'
- ).join("")||'<tr><td colspan="10" class="empty-cell">No per-symbol stage diagnostics returned for this scan.</td></tr>';
+ if(matrixBody)matrixBody.innerHTML=matrixRows.map(({d,passed,cells})=>
+  '<tr><td class="scanner-stage-symbol"><b>'+esc(d.symbol||"—")+'</b></td><td class="scanner-stage-count">'+passed+' / '+matrixStages.length+'</td>'+cells.join("")+'</tr>'
+ ).join("")||'<tr><td colspan="'+(matrixStages.length+2)+'" class="empty-cell">No per-symbol stage diagnostics returned for this scan.</td></tr>';
  const matrixCount=$("scanner-stage-matrix-count");
  if(matrixCount)matrixCount.textContent=matrixRows.length+" SYMBOLS · SORTED BY STAGES PASSED";
-
- const table=rows.map(d=>{
-  const stages=d.stages||{},o=outcome(d),setup=o.setup_diagnostics||{};
-  const daily=stages.daily_history||{},prefilter=stages.daily_prefilter||{};
-  const intraday=stages.intraday_history||{},watchlist=stages.preliminary_watchlist||{};
-  const watchlistVolumeStage=stages.watchlist_volume_verification||stages.volume_verification||{};
-  const rvol=stages.rvol||{},ranking=stages.final_ranking||{},final=stages.final_outcome||{};
-  const p=priority(d),status=String(o.status||"DIAGNOSTIC_ONLY").toUpperCase();
-  const priorityLabel=p===0?"PAPER ENTRY OPENED":p===1?"SIGNAL · READY FOR PAPER GATES":p===2?"SIGNAL · BLOCKED":p<=5?"QUALITY / RISK PASSED":p<=8?"SETUP DEVELOPING":p===9?"VALIDATION BLOCKED":(["SKIPPED","DATA_REJECTED"].includes(status)?"DATA / QUALITY REJECTED":"NO QUALIFYING SETUP");
-  const symbolCell='<div class="ledger-decision '+(p<=1?"positive":p<=5?"progress":"blocked")+'">'+esc(priorityLabel)+'</div>'+
-   '<b class="ledger-symbol">'+esc(d.symbol||"—")+'</b>'+
-   '<span class="ledger-outcome">'+esc(status.replaceAll("_"," "))+(o.side?" · "+esc(o.side):"")+'</span>'+
-   '<p class="ledger-reason">'+esc(valueText(o.reason||final.reason||d.validation_failures?.[0]?.details||"No final rejection reason recorded."))+'</p>'+
-   evidence("Final outcome evidence",o);
-
-  const dataCell=[
-   stageLine("01 · Daily history",daily,daily.candle_count!==undefined?(daily.candle_count+" candles · "+valueText(daily.latest_timestamp)):daily.reason),
-   stageLine("02 · Daily eligibility",prefilter,prefilter.reason),
-   stageLine("03 · Intraday candles",intraday,intraday.candle_count!==undefined?(intraday.candle_count+" completed 5m candles"):intraday.reason),
-   stageLine("04 · Price / spread / gap",{status:[intraday.price_range_status,intraday.spread_status,intraday.opening_gap_status].some(x=>String(x||"").toUpperCase()==="FAILED")?"FAILED":[intraday.price_range_status,intraday.spread_status,intraday.opening_gap_status].some(x=>String(x||"").toUpperCase()==="PENDING")?"PENDING":"READY"},
-    ["Price "+valueText(intraday.price_range_status),"Spread "+(intraday.spread_pct!==undefined?valueText(intraday.spread_pct)+"%":valueText(intraday.spread_status)),"Gap "+(intraday.opening_gap_pct!==undefined?valueText(intraday.opening_gap_pct)+"%":valueText(intraday.opening_gap_status))].join(" · ")),
-   stageLine("05 · Watchlist / volume",watchlistVolumeStage.status?watchlistVolumeStage:watchlist,
-    [watchlist.sector,watchlist.composite_score!==undefined?"score "+valueText(watchlist.composite_score):null,watchlistVolumeStage.reason].filter(Boolean).join(" · ")||watchlist.reason),
-   stageLine("06 · RVOL / ranking",ranking,
-    [rvol.value!==undefined?"RVOL "+valueText(rvol.value):rvol.reason,ranking.rank?"Rank #"+ranking.rank:null,ranking.composite_score!==undefined?"score "+valueText(ranking.composite_score):null].filter(Boolean).join(" · ")||ranking.reason)
-  ].join("")+
-  evidence("Detailed market-data and selection evidence",{daily_history:daily,daily_prefilter:prefilter,intraday_history:intraday,preliminary_watchlist:watchlist,watchlist_volume_verification:watchlistVolumeStage,rvol,final_ranking:ranking});
- 
-  const windows=Array.isArray(setup.window_records)?setup.window_records:[];
-  const setupSummary=[
-   ["Windows tested",setup.windows_tested],["Directional impulses",setup.directional_impulses],
-   ["Pullbacks in range",setup.pullbacks_in_range],["Trigger bars",setup.directional_trigger_bars],
-   ["Valid triggers",setup.valid_triggers],["Score passes",setup.score_passes],
-   ["Runway passes",setup.runway_passes]
-  ].filter(([,v])=>v!==undefined).map(([k,v])=>fact(k,v)).join("");
-  let setupReason="";
-  if(setup.windows_tested!==undefined){
-   if(Number(setup.windows_tested)>0&&Number(setup.directional_impulses)===0)setupReason="No directional impulse formed in the tested windows.";
-   else if(Number(setup.directional_impulses)>0&&Number(setup.pullbacks_in_range)===0)setupReason="Impulse found; no pullback met the required retracement band.";
-   else if(Number(setup.pullbacks_in_range)>0&&Number(setup.directional_trigger_bars)===0)setupReason="Pullbacks formed; no directional 5-minute trigger candle confirmed.";
-   else if(Number(setup.directional_trigger_bars)>0&&Number(setup.valid_triggers)===0)setupReason="Trigger candles failed confirmation checks.";
-   else if(Number(setup.valid_triggers)>0&&Number(setup.score_passes)===0)setupReason="Trigger passed; composite quality score did not meet threshold.";
-   else if(Number(setup.score_passes)>0&&Number(setup.runway_passes)===0)setupReason="Quality passed; stop-distance or minimum 2R runway failed.";
+ const human=v=>String(v??"Not recorded").replaceAll("_"," ").replace(/\s+/g," ").trim();
+ const scalar=v=>{
+  if(v===undefined||v===null||v==="")return "Not recorded";
+  if(typeof v==="boolean")return v?"Yes":"No";
+  if(Array.isArray(v))return v.length?v.map(x=>typeof x==="object"?Object.entries(x||{}).map(([k,val])=>human(k)+": "+scalar(val)).join(", "):scalar(x)).join("; "):"None";
+  if(typeof v==="object")return Object.entries(v).map(([k,val])=>human(k)+": "+scalar(val)).join("; ");
+  if(typeof v==="number"&&v>1000000000&&v<100000000000)return new Date(v*1000).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"});
+  if(typeof v==="string"&&/^\\d{10}$/.test(v))return new Date(Number(v)*1000).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"});
+  return String(v);
+ };
+ const fact=(label,value)=>'<div class="ledger-fact"><span>'+esc(label)+'</span><b>'+esc(scalar(value))+'</b></div>';
+ const facts=(items)=>items.filter(x=>x&&x.length>1&&x[1]!==undefined&&x[1]!==null&&x[1]!=="").map(x=>fact(x[0],x[1])).join("");
+ const section=(heading,content)=>content?'<section class="ledger-detail-section"><h4>'+esc(heading)+'</h4>'+content+'</section>':"";
+ const reasonText=(d)=>{
+  const o=outcome(d),setup=setupOf(d),paper=d?.paper_entry||{};
+  if(String(paper.status||"").toUpperCase()==="OPENED")return "Paper entry opened; all recorded entry checks passed.";
+  const code=(["REJECTED","NOT_ATTEMPTED"].includes(String(paper.status||"").toUpperCase())?paper.reason:null)||o.reason||setup.failure_reason||d?.stages?.final_outcome?.reason||d?.validation_failures?.[0]?.details?.[0]?.reason;
+  if(!code)return "No qualifying setup was produced.";
+  if(code==="INSUFFICIENT_SAME_SESSION_SETUP_BARS"){
+   const b=setup.input_bars||{},have=b.same_session_5m_available,need=b.same_session_5m_required;
+   return have!==undefined&&need!==undefined?"Only "+have+" of "+need+" required completed same-session 5-minute candles were available.":"Not enough completed same-session 5-minute candles.";
   }
-  const candleFacts=c=>{
-   if(!c||typeof c!=="object")return "—";
-   return ["O "+valueText(c.open),"H "+valueText(c.high),"L "+valueText(c.low),"C "+valueText(c.close),"V "+valueText(c.volume)].join(" · ");
+  if(String(code).startsWith("FRESH_SYMBOL_QUOTE_REQUIRED:"))return "The latest symbol quote was missing, invalid or stale: "+String(code).split(":").slice(1).join(":").replaceAll("_"," ")+".";
+  if(String(code).startsWith("ENTRY_AUTHORITY_BLOCKED:"))return "The central paper-entry authority blocked the trade: "+String(code).split(":").slice(1).join(", ").replaceAll("_"," ")+".";
+  if(code==="ADX_BELOW_18"){
+   const adx=setup.indicator_values?.adx14_15m;
+   return adx!==undefined&&adx!==null?"15-minute ADX was "+adx+"; the strategy minimum is 18.":"15-minute ADX was below the strategy minimum of 18.";
+  }
+  const map={
+   PRICE_OUTSIDE_CONFIGURED_UNIVERSE_RANGE:"The observed price was outside the configured universe price range.",
+   ONE_ENTRY_PER_SYMBOL_PER_DAY:"A paper entry for this symbol has already been recorded today.",
+   VALID_TWO_SIDED_SYMBOL_QUOTE_REQUIRED:"A valid positive bid and ask were not available.",
+   SYMBOL_SPREAD_ABOVE_PAPER_LIMIT:"The live bid/ask spread exceeded the paper-entry limit.",
+   STALE_SIGNAL_TRIGGER_BAR_NOT_LAST_COMPLETED_CANDLE:"The signal trigger was no longer the latest completed 5-minute candle.",
+   SYMBOL_ALREADY_HAS_OPEN_POSITION:"This symbol already has an open paper position.",
+   AUTOMATIC_PAPER_MODE_NOT_CONFIRMED:"Automatic paper mode was not confirmed by the entry authority.",
+   MAX_OPEN_POSITIONS_REACHED_BEFORE_PAPER_ENTRY_CHECK:"The portfolio position limit was reached before this signal could be checked.",
+   NET_REWARD_RISK_BELOW_PHASE_1_MINIMUM:"Estimated costs reduced reward-to-risk below the required minimum.",
+   COST_INCLUSIVE_RISK_SIZING_RETURNED_ZERO:"Risk-based position sizing returned zero shares.",
+   PAPER_CAPITAL_NOT_CONFIGURED:"Paper starting capital is not configured.",
+   AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR:"Average daily range was below the required volatility floor.",
+   NO_VALID_IMPULSE_PULLBACK_TRIGGER:"No valid impulse, pullback and trigger combination was found.",
+   TRIGGER_SCORE_BELOW_MINIMUM:"A valid trigger was not strong enough to meet the minimum setup score.",
+   MINIMUM_2R_RUNWAY_NOT_AVAILABLE:"There was not enough clear price runway to meet the minimum reward-to-risk requirement.",
+   GAP_IN_SESSION_SETUP_CANDLES:"The same-session 5-minute candles contained a timestamp gap.",
+   CROSS_SESSION_SETUP_WINDOW:"The setup candles crossed an exchange-session boundary.",
+   NO_CURRENT_SESSION_CANDLES:"No eligible completed current-session candles were available."
   };
-  const setupCell=setupSummary+
-   (setupReason?'<p class="ledger-reason">'+esc(setupReason)+'</p>':"")+
-   fact("Latest 5m",candleFacts(setup.latest_5m_candle))+
-   fact("Previous 5m",candleFacts(setup.previous_5m_candle))+
-   evidence("All setup windows and trigger attempts",windows)+
-   evidence("Trigger candle and confirmation evidence",{latest_5m_candle:setup.latest_5m_candle,previous_5m_candle:setup.previous_5m_candle,setup_diagnostics:setup});
-
-  const indicators=o.indicators||final.indicators||{};
-  const moduleScores=o.module_scores||final.module_scores||{};
-  const indicatorCell=primitiveFacts(indicators,10)+
-   '<div class="ledger-score-line">'+fact("Final score",o.score??final.score)+fact("Rank",ranking.rank)+'</div>'+
-   evidence("All indicators and module scores",{indicators,module_scores:moduleScores});
-
-  const riskLevels={entry:o.entry_reference??final.entry_reference,stop:o.stop_loss??final.stop_loss,target:o.target_price??final.target_price};
-  const riskCell=primitiveFacts(o.risk_checks||final.risk_checks,10)+
-   '<div class="ledger-levels">'+fact("Entry",riskLevels.entry)+fact("Stop",riskLevels.stop)+fact("Target",riskLevels.target)+'</div>'+
-   stageLine("Independent validation",final.validation||stages.final_outcome?.validation||{},(final.validation||{}).reason||"")+
-   (Array.isArray(d.validation_failures)&&d.validation_failures.length?'<p class="ledger-reason">'+esc(d.validation_failures.map(x=>x.stage+": "+(x.details||"")).join(" · "))+'</p>':"")+
-   ((o.execution_blockers||final.entry_blockers||[]).length?'<p class="ledger-reason">Entry blockers: '+esc(valueText(o.execution_blockers||final.entry_blockers))+'</p>':"")+
-   evidence("Risk checks, validation and failures",{risk_checks:o.risk_checks||final.risk_checks,validation:final.validation||stages.final_outcome?.validation,validation_failures:d.validation_failures,entry_blockers:o.execution_blockers||final.entry_blockers,window_risk_inputs:windows.flatMap(w=>(w.attempts||[]).map(a=>({side:a.side,inputs:a.risk_inputs,result:a.risk_result,rejection:a.rejection_reason})))});
-
-  const opened=openedSymbols.has(d.symbol)||Boolean(o.paper_entry_opened||o.entry_opened||o.execution_status==="OPENED");
-  const rejected=rejectedSymbols.has(d.symbol)||Boolean(o.paper_entry_rejected||o.execution_status==="REJECTED");
-  const timings=d.timings_seconds||{};
-  const executionCell=stageLine("Paper entry", {status:opened?"OPENED":rejected?"REJECTED":o.execution_status||"NOT_OPENED"},o.execution_reason||o.reason)+
-   fact("Paper outcome",opened?"Position opened":rejected?"Entry rejected":(o.execution_status||"No position opened"))+
-   fact("Scan duration",s?.last_scan_duration_seconds!==undefined?(Number(s.last_scan_duration_seconds).toFixed(3)+" s"):"—")+
-   fact("Symbol timings",Object.entries(timings).map(([k,v])=>k.replaceAll("_"," ")+": "+Number(v||0).toFixed(3)+"s").join(" · ")||"—")+
-   fact("Cycle",s?.last_scan_cycle_id||"—")+
-   fact("Diagnostic source",s?.last_scan_diagnostic_source||"—")+
-   evidence("Execution, blockers and audit trail",{outcome:o,opened,rejected,execution_blockers:o.execution_blockers||[],timings_seconds:timings,cycle:s?.last_scan_cycle_id,source:s?.last_scan_diagnostic_source,received_at:s?.last_scan_diagnostic_received_at});
-
-  const strategyCell=setupCell+indicatorCell;
-  const riskExecutionCell=riskCell+executionCell;
-  return '<tr><td>'+symbolCell+'</td><td>'+dataCell+'</td><td>'+strategyCell+'</td><td>'+riskExecutionCell+'</td></tr>';
+  return map[code]||human(code)+".";
+ };
+ const stageSummary=d=>{
+  const setup=setupOf(d),failed=setup.failed_stage,paper=d?.paper_entry||{};
+  if(["REJECTED","NOT_ATTEMPTED"].includes(String(paper.status||"").toUpperCase()))return human(paper.failed_stage||"PAPER_ENTRY");
+  if(failed)return human(failed);
+  const stages=d.stages||{};
+  for(const [key,label] of stageNames.slice().reverse()){
+   const r=stages[key],status=String(r?.status||"").toUpperCase();
+   if(r&&["FAILED","REJECTED","BLOCKED","ERROR","UNAVAILABLE","NOT_SELECTED","NOT_RANKED"].includes(status))return label;
+  }
+  return stages.final_outcome?.status? "Strategy setup":"No stage detail";
+ };
+ const decision=d=>{
+  const o=outcome(d),symbol=d.symbol||"—";
+  if(openedSymbols.has(symbol)||d?.paper_entry?.status==="OPENED"||o.paper_entry_opened||o.entry_opened||o.execution_status==="OPENED")return "PAPER OPENED";
+  if(d?.paper_entry?.status==="NOT_ATTEMPTED")return "NOT ATTEMPTED";
+  if(rejectedSymbols.has(symbol)||d?.paper_entry?.status==="REJECTED"||o.paper_entry_rejected||o.execution_status==="REJECTED")return "ENTRY REJECTED";
+  if(String(o.status||"").toUpperCase()==="SIGNAL")return (o.execution_blockers||[]).length?"SIGNAL BLOCKED":"SIGNAL";
+  return human(o.status||"NO SIGNAL").toUpperCase();
+ };
+ const stageDetail=(key,stage)=>{
+  if(!stage)return "";
+  const common=[["Result",stage.status],["Reason",stage.reason]];
+  const byKey={
+   daily_history:[["Daily candles",stage.candle_count],["Latest daily candle",stage.latest_timestamp]],
+   daily_prefilter:[["Eligibility",stage.status],["Average daily turnover",stage.average_turnover],
+    ["Turnover hard filter",stage.turnover_hard_floor_enabled===false?"Disabled":stage.minimum_average_turnover],
+    ["Average daily range",stage.average_daily_range],["Average daily range %",stage.average_daily_range_pct],
+    ["ADR hard filter",stage.volatility_filter_enabled===false?"Disabled":stage.volatility_floor_pct],
+    ["Sector classification",stage.sector_classified===false?"Unclassified; still eligible":null],
+    ["Reason",stage.reason]],
+   intraday_history:[["5-minute candles",stage.five_minute_candles],["15-minute candles",stage.fifteen_minute_candles],["Latest 5-minute candle",stage.latest_five_minute_timestamp],["Latest 15-minute candle",stage.latest_fifteen_minute_timestamp],["Observed price",stage.research_price],["Price validity",stage.price_valid===true?"Valid positive price":stage.price_valid===false?"Invalid price":null],
+    ["Spread",stage.spread_pct==null?null:stage.spread_pct+"%"],["Maximum spread",stage.spread_limit_pct==null?null:stage.spread_limit_pct+"%"],
+    ["Opening gap",stage.opening_gap_pct==null?null:stage.opening_gap_pct+"%"],["Maximum opening gap",stage.opening_gap_limit_pct==null?null:stage.opening_gap_limit_pct+"%"],
+    ["Price validity check",stage.price_valid===true?"PASS":stage.price_valid===false?"FAIL":null],["Spread check",stage.spread_status],["Opening gap check",stage.opening_gap_status],["Feed sync",stage.feed_sync?.reason]],
+   candidate_eligibility:[["Liquidity score",stage.liquidity_score],["ADR score",stage.adr_score],["Observed price",stage.price],["Sector",stage.sector],["Reason",stage.reason]],
+   independent_validation:[["Validation result",stage.status],["Validation details",stage.details],["Reason",stage.reason]],
+   strategy_evaluation:[["Evaluation result",stage.result_status],["Execution explanation",stage.outcome_explanation],["Reason",stage.reason]],
+   setup_window:[["Windows tested",stage.windows_tested],["Reason",stage.reason]],
+   impulse:[["Directional impulses",stage.directional_impulses],["Reason",stage.reason]],
+   pullback:[["Pullbacks in configured range",stage.pullbacks_in_range],["Reason",stage.reason]],
+   trigger_confirmation:[["Directional trigger bars",stage.directional_trigger_bars],["Valid triggers",stage.valid_triggers],["Failed checks",stage.failed_checks],["Reason",stage.reason]],
+   score_validation:[["Scores meeting minimum",stage.score_passes],["Reason",stage.reason]],
+   stop_and_runway:[["Runway checks passed",stage.runway_passes],["Stop-distance failures",stage.stop_distance_failures],["Runway failures",stage.runway_failures],["Reason",stage.reason]],
+   volume_verification:[["Selected for check",stage.checked],["Volume status",stage.status],["Unverified candle times",stage.unverified_timestamps],["Volume evidence",stage.five_minute_volume_diagnostics],["Reason",stage.reason]],
+   rvol:[["Relative volume",stage.value],["Volume diagnostics",stage.diagnostics],["Reason",stage.reason]],
+   final_ranking:[["Ranking status",stage.status],["Rank",stage.rank],["Composite score",stage.composite_score]],
+   strategy_setup:[["Decision",stage.status],["Failed setup stage",stage.failed_stage],["Setup diagnostics",stage.setup_diagnostics],["Reason",stage.reason]]
+  };
+  const details=facts(byKey[key]||common);
+  const status=human(stage.status||"NOT RECORDED");
+  return '<div class="ledger-stage-detail-row"><b>'+esc(stageNames.find(x=>x[0]===key)?.[1]||human(key))+'</b><span>'+esc(status)+'</span>'+ (details?'<div class="ledger-stage-facts">'+details+'</div>':"")+'</div>';
+ };
+ const setupDetails=d=>{
+  const setup=setupOf(d),bars=setup.input_bars||{},ind=setup.indicator_values||{},thresholds=setup.thresholds||{};
+  const counters=[
+   ["Windows examined",setup.windows_tested],["Directional impulses",setup.directional_impulses],
+   ["Pullbacks in 25–60% range",setup.pullbacks_in_range],["Directional trigger candles",setup.directional_trigger_bars],
+   ["Valid triggers",setup.valid_triggers],["Scores meeting minimum",setup.score_passes],
+   ["Runway checks passed",setup.runway_passes],["Stop-distance failures",setup.stop_distance_failures],
+   ["Runway failures",setup.runway_failures],["Other level failures",setup.level_validation_failures]
+  ];
+  const countValue=(available,required)=>available===undefined&&required===undefined?null:
+   (available===undefined?"Not recorded":available)+(required===undefined?"":" / required "+required);
+  const inputFacts=[
+   ["Historical 5-minute candles",countValue(bars.historical_5m_available,bars.historical_5m_required)],
+   ["Historical 15-minute candles",countValue(bars.historical_15m_available,bars.historical_15m_required)],
+   ["Today's completed 5-minute candles",countValue(bars.same_session_5m_available,bars.same_session_5m_required)],
+   ["First same-session candle",bars.first_same_session_timestamp],["Latest same-session candle",bars.latest_same_session_timestamp],
+   ["Invalid candle timestamps",bars.invalid_timestamp_count],["Timestamps in order",bars.timestamps_in_order],
+   ["No duplicate timestamps",bars.timestamps_unique],["Single exchange session",bars.single_exchange_session],
+   ["Continuous 5-minute sequence",bars.five_minute_sequence_contiguous],["Timestamp gaps",bars.same_session_timestamp_gaps]
+  ];
+  const indicatorFacts=[
+   ["EMA 20 · 5m",ind.ema20_5m],["ATR 14 · 5m",ind.atr14_5m],["VWAP · 5m",ind.vwap_5m],
+   ["Relative volume 20 · 5m",ind.relative_volume20_5m],["Time-of-day RVOL",ind.time_of_day_rvol],["ADX 14 · 15m",ind.adx14_15m]
+  ];
+  const thresholdFacts=[
+   ["Minimum ADX",thresholds.minimum_adx_15m],["Minimum setup score",thresholds.minimum_setup_score],
+   ["Pullback range",thresholds.pullback_retracement_minimum!==undefined?thresholds.pullback_retracement_minimum+" to "+thresholds.pullback_retracement_maximum:null],
+   ["Minimum runway",thresholds.minimum_runway_r]
+  ];
+  const windowRows=(setup.window_records||[]).map((w,i)=>{
+   const pull=w.pullback_candles||[],trigger=w.trigger_candle||{};
+   const pullHigh=pull.map(x=>Number(x.high)).filter(Number.isFinite),pullLow=pull.map(x=>Number(x.low)).filter(Number.isFinite);
+   const structure=facts([
+    ["Impulse open / close",w.impulse_open+" / "+w.impulse_close],["Impulse high / low",w.impulse_high+" / "+w.impulse_low],
+    ["Pullback high / low",pullHigh.length?Math.max(...pullHigh)+" / "+Math.min(...pullLow):null],
+    ["Trigger OHLC",["open","high","low","close"].map(k=>trigger[k]??"—").join(" / ")],
+    ["Trigger volume",trigger.volume],["Trigger timestamp",w.trigger_candle_timestamp]
+   ]);
+   const attempts=(w.attempts||[]).map(at=>{
+    const checks=at.trigger_evaluation?.failed_checks||[];
+    const attemptFacts=facts([
+     ["Side",at.side],["Retracement",at.retracement],["Pullback within 25–60%",at.pullback_in_25_60_band],
+     ["Trigger direction matches",at.trigger_candle_direction_match],["Trigger checks",at.trigger_evaluation?.checks],
+     ["Trigger measurements",at.trigger_evaluation?{
+      body_fraction:at.trigger_evaluation.body_fraction,close_location_fraction:at.trigger_evaluation.close_location_fraction,
+      vwap:at.trigger_evaluation.vwap,atr14:at.trigger_evaluation.atr14,
+      vwap_distance:at.trigger_evaluation.vwap_distance,vwap_distance_limit:at.trigger_evaluation.vwap_distance_limit
+     }:null],
+     ["Failed trigger checks",checks],["Score",at.score],["Minimum score",at.minimum_score],
+     ["Score components",at.module_scores],["Rejected at",at.rejection_stage],["Rejection reason",at.rejection_reason],
+     ["Risk inputs",at.risk_inputs],["Risk result",at.risk_result],["Decision",at.decision]
+    ]);
+    return '<details class="ledger-attempt-details"><summary>'+esc(human(at.side||"Setup attempt"))+' attempt · '+esc(at.rejection_reason?human(at.rejection_reason):at.decision==="SIGNAL"?"Passed":"Inspect checks")+'</summary>'+attemptFacts+'</details>';
+   }).join("");
+   return '<div class="ledger-window-row"><b>Window '+(i+1)+': '+w.impulse_bars+' impulse + '+w.pullback_bars+' pullback candles</b><span>'+esc(human(w.impulse_direction))+'</span>'+structure+attempts+'</div>';
+  }).join("");
+  let html="";
+  html+=section("Setup inputs",facts(inputFacts));
+  html+=section("Indicator readings",facts(indicatorFacts));
+  html+=section("Strategy requirements",facts(thresholdFacts));
+  html+=section("Setup evaluation counts",facts(counters));
+  html+=section("All setup windows and trigger attempts",windowRows);
+  if(setup.failed_stage||setup.failure_reason)html+=section("First failed setup check",facts([["Failed at",setup.failed_stage],["Reason",setup.failure_reason]]));
+  return html;
+ };
+ const validationDetails=d=>{
+  const failures=d.validation_failures||[];
+  const outcomeValidation=outcome(d).validation;
+  const parts=[];
+  if(outcomeValidation)parts.push(facts([
+   ["Independent validation",outcomeValidation.status],["Validation method",outcomeValidation.method],
+   ["Indicator checks",outcomeValidation.indicators],["Independent decision checks",outcomeValidation.decision],
+   ["Validation summary",outcomeValidation.reason]
+  ]));
+  for(const f of failures){
+   const detail=Array.isArray(f.details)?f.details.map(x=>typeof x==="object"&&x!==null?
+    facts(Object.entries(x).filter(([k,v])=>!["candles","rows","raw"].includes(k)).map(([k,v])=>[human(k),v])):
+    fact("Finding",x)).join(""):facts([["Details",f.details]]);
+   parts.push('<div class="ledger-validation-row"><b>'+esc(human(f.stage||"Validation"))+'</b>'+detail+'</div>');
+  }
+  return parts.filter(Boolean).join("")||fact("Independent verification","Not recorded for this outcome; engine decision is not independently confirmed.");
+ };
+ const evidence=d=>{
+  const o=outcome(d),stages=d.stages||{},setup=setupOf(d),paper=d.paper_entry||{};
+  const pipeline=stageNames.filter(([key])=>key!=="final_outcome").map(([key])=>stageDetail(key,stages[key])).filter(Boolean).join("");
+  const decisionFacts=facts([
+   ["Decision",decision(d)],["Failed stage",setup.failed_stage||stageSummary(d)],
+   ["Reason",reasonText(d)],["Paper entry status",paper.status],
+   ["Research score",o.score],["Side",o.side]
+  ]);
+  const setupHtml=setupDetails(d)||'<p>No setup measurements were recorded.</p>';
+  const riskFacts=facts([
+   ["Entry reference",o.entry_reference||paper.entry_price],
+   ["Stop loss",o.stop_loss||paper.stop_loss],["Target",o.target_price||paper.target_price],
+   ["One R",o.one_r],["Runway R",o.runway_r],
+   ["Risk checks",o.risk_checks||stages.final_outcome?.risk_checks]
+  ]);
+  const paperFacts=facts([
+   ["Paper entry attempted",paper.attempted],["Paper entry status",paper.status],
+   ["Paper failure stage",paper.failed_stage],["Paper failure reason",paper.reason],
+   ["Quantity",paper.quantity],["Paper position ID",paper.position_id],
+   ["Entry checks",paper.checks],
+   ["Execution blockers",o.execution_blockers||stages.final_outcome?.entry_blockers]
+  ]);
+  const timingFacts=facts(Object.entries(d.timings_seconds||{}).map(([k,v])=>[human(k)+" timing (sec)",v]));
+  return [
+   '<div class="ledger-cell-block">'+section("Decision",decisionFacts)+'</div>',
+   '<div class="ledger-cell-block">'+(pipeline?section("Earlier pipeline checks",pipeline):'<p>No earlier-stage diagnostics recorded.</p>')+'</div>',
+   '<div class="ledger-cell-block">'+setupHtml+'</div>',
+   '<div class="ledger-cell-block">'+section("Risk checks, validation and failures",riskFacts)+section("Independent validation",validationDetails(d))+'</div>',
+   '<div class="ledger-cell-block">'+section("Execution, blockers and audit trail",paperFacts)+section("Stage timings",timingFacts)+'</div>'
+  ];
+ };
+ const table=rows.map(d=>{
+  const symbol=d.symbol||"—",cells=evidence(d),decisionText=decision(d);
+  const cls=decisionText.includes("OPENED")||decisionText==="SIGNAL"?"pass":decisionText.includes("BLOCKED")||decisionText.includes("REJECTED")||decisionText==="SKIPPED"?"fail":"neutral";
+  return '<tr><td class="ledger-symbol"><b>'+esc(symbol)+'</b></td><td><span class="ledger-pill '+cls+'">'+esc(decisionText)+'</span>'+cells[0]+'</td><td>'+cells[1]+'</td><td>'+cells[2]+'</td><td>'+cells[3]+'</td><td>'+cells[4]+'</td></tr>';
  }).join("");
  const body=$("scanner-master-table");
- if(body)body.innerHTML=table||'<tr><td colspan="6" class="empty-cell">No per-symbol diagnostics have been returned yet.</td></tr>';
+ if(body)body.innerHTML=table||'<tr><td colspan="6" class="empty-cell">No symbol decisions returned for this scan.</td></tr>';
  const count=$("scanner-master-count");
  if(count)count.textContent=rows.length+" SYMBOLS · "+(s?.last_scan_cycle_id?String(s.last_scan_cycle_id).slice(0,12):"NO CYCLE");
  const quality=readiness.data_feed_quality||{};
- const watchlistVolumeNotChecked=coverage.watchlist_volume_not_checked??0;
- const watchlistVolumeVerified=coverage.watchlist_volume_verified??0;
- const watchlistRvolPassed=coverage.watchlist_rvol_passed??0;
- const note=$("scanner-master-count");
- if(note)note.title="Feed: "+(quality.status||readiness.status||"UNKNOWN")+" · History preload: "+(preload.status||"UNKNOWN")+" · Coverage: "+(coverage.requested??"—")+" requested · Volume verified: "+watchlistVolumeVerified+" · Volume not checked: "+watchlistVolumeNotChecked+" · RVOL passed: "+watchlistRvolPassed+" · Validation: "+(validation.status||"NOT RUN");
+ if(count)count.title="Feed: "+(quality.status||readiness.status||"UNKNOWN")+" · History preload: "+(preload.status||"UNKNOWN")+" · Coverage: "+(coverage.requested??"—")+" · Volume verified: "+(coverage.watchlist_volume_verified??0)+" · Validation: "+(validation.status||"NOT RUN");
+ const copy=$("scanner-ledger-copy"),copyStatus=$("scanner-ledger-copy-status");
+ if(copy)copy.onclick=async()=>{
+  const headers=["SYMBOL","DECISION AND REASON","PIPELINE CHECKS","SETUP INPUTS AND WINDOWS","RISK AND PAPER ENTRY","INDEPENDENT VALIDATION AND TIMINGS"];
+  const tableNode=$("scanner-master-table");
+  const tsv=[headers,...Array.from(tableNode?.querySelectorAll("tr")||[]).map(tr=>
+   Array.from(tr.querySelectorAll("td")).map(td=>td.innerText.replace(/\s*\n\s*/g," · ").replace(/[\t\r]+/g," ").trim())
+  )].map(row=>row.map(v=>String(v??"").replace(/\t/g," ").replace(/\n/g," | ")).join("\t")).join("\n");
+  try{await navigator.clipboard.writeText(tsv);if(copyStatus)copyStatus.textContent="Copied full audit for "+rows.length+" symbols";}
+  catch(e){if(copyStatus)copyStatus.textContent="Clipboard unavailable — select and copy the table text";}
+ };
+
 }
 function renderScanProgress(p,scanStatus="UNKNOWN",scanReason=""){
  const stage=$("scan-progress-stage"),detail=$("scan-progress-detail"),badge=$("scan-progress-state"),elapsed=$("scan-progress-elapsed"),fill=$("scan-progress-fill");
@@ -802,11 +945,9 @@ function renderScanProgress(p,scanStatus="UNKNOWN",scanReason=""){
   ["MARKET_REGIME","Market regime calculation"],
   ["CANDIDATE_RANKING","Candidate ranking and setup checks"],
   ["INTRADAY_HISTORY","Intraday history checks"],
-  ["CANDIDATE_PREPARATION","Candidate data preparation"],
   ["CANDIDATE_EVALUATION","Candidate evaluation"],
-  ["WATCHLIST_VOLUME","Selected-watchlist volume verification"],
-  ["INDEPENDENT_VALIDATION","Independent signal validation"],
-  ["FINAL_DECISIONS","Final research decisions"]
+  ["WATCHLIST_VOLUME","Candidate-pool volume verification"],
+  ["INDEPENDENT_VALIDATION","Independent signal validation"]
  ];
  const index=stages.findIndex(item=>item[0]===k);
  const terminal=k==="COMPLETE"||k==="ERROR";
@@ -848,11 +989,33 @@ function renderRegimeDiagnostics(r){
  blockers.innerHTML='<span>BLOCK REASONS</span><b>'+esc(reasons.length?reasons.map(x=>String(x).replaceAll('_',' ')).join(' · '):(r.entries_allowed?'Directional regime conditions passed':'No detailed reason supplied by engine'))+'</b>';
 }
 function renderAudit(g,d){
- const j=d?.journal||{};set('journal-status',first(j,['status','integrity_status','valid'],'—'));set('journal-events',first(j,['event_count','events','total_events'],goldEventCount(g)));set('config-hash',first(g,['config_hash'],d?.config_hash||'—'));set('journal-coverage',g?.event_history_truncated?'Recent 40+':'Available history');
- const events=g?.recent_events||[];
- $('audit-table').innerHTML=events.slice().reverse().map(e=>'<tr><td>'+esc(time(e.created_at))+'</td><td>'+esc(e.event_type)+'</td><td>'+esc(e.symbol||'—')+'</td><td>'+esc(e.position_id||e.seq||'—')+'</td><td>'+esc(e.reason||'—')+'</td></tr>').join('')||'<tr><td colspan="5" class="empty-cell">No journal events returned.</td></tr>';
+ markSnapshot('journal','snapshot-journal-freshness',g?.generated_at||null,'event journal');
+ const j=d?.journal||{};set('journal-status',first(j,['status','integrity_status','valid'],'—'));set('journal-events',first(j,['event_count','events','total_events'],goldEventCount(g)));set('config-hash',first(g,['config_hash'],d?.config_hash||'—'));set('journal-coverage',g?.event_history_truncated?'Latest 250 · older records in export':'Latest available records');
+ const events=Array.isArray(g?.recent_events)?g.recent_events:[];
+ const filter=String($('audit-filter')?.value||'').trim().toLowerCase();
+ const visible=events.filter(e=>!filter||JSON.stringify(e).toLowerCase().includes(filter));
+ $('audit-table').innerHTML=visible.map(e=>{const p=e.payload||{},stage=e.stage||p.stage||p.failed_stage||p.completed_stage||'—',status=e.status||p.status||'—',ref=e.position_id||e.scan_cycle_id||e.cycle_id||e.seq||'—';return '<tr><td class="mono">'+esc(e.seq??'—')+'</td><td>'+esc(time(e.created_at))+'</td><td>'+esc(e.event_type)+'</td><td>'+esc(e.symbol||p.symbol||'—')+'</td><td>'+esc(ref)+'</td><td>'+esc(stage)+' · '+esc(status)+'</td><td>'+esc(e.reason||p.reason||p.message||'—')+'</td><td><details><summary>Inspect</summary><pre class="audit-payload">'+esc(JSON.stringify(p,null,2))+'</pre></details></td></tr>';}).join('')||'<tr><td colspan="8" class="empty-cell">No journal events match this filter.</td></tr>';
+ set('audit-history-note',(g?.event_count_total??events.length)+' total events · '+events.length+' loaded · '+(g?.event_history_truncated?'older records available in full JSON export':'returned window complete'));
 }
-function goldEventCount(g){return g?.event_count_returned??'—'}
+function goldEventCount(g){return g?.event_count_total??g?.event_count_returned??'—'}
+function renderGovernancePages(){
+ const g=state.gold||{},r=g.risk||{},s=state.scanner||{};
+ const put=(id,v)=>set(id,v===null||v===undefined||v===''?'—':String(v));
+ markSnapshot('risk','snapshot-risk-freshness',null,'local paper ledger risk snapshot');
+ put('risk-data-status',r.risk_data_status||'NOT REPORTED');put('risk-equity',money(r.equity));put('risk-active',money(r.active_stop_risk));put('risk-global-remaining',money(r.global_risk_remaining));put('risk-daily-remaining',money(r.daily_loss_remaining));
+ const policy=r.policy||{};const budget=[['Risk per trade',policy.risk_per_trade_pct==null?'—':policy.risk_per_trade_pct+'%'],['Daily loss limit policy',policy.daily_loss_limit_pct==null?'—':policy.daily_loss_limit_pct+'%'],['Maximum losing trades / day',policy.max_daily_losses??'—'],['Global active stop-risk policy',policy.global_active_stop_risk_pct==null?'—':policy.global_active_stop_risk_pct+'%'],['Cash utilization cap',policy.cash_utilization_cap_pct==null?'—':policy.cash_utilization_cap_pct+'%'],['Global active stop-risk limit',money(r.global_active_risk_limit)],['Active stop risk',money(r.active_stop_risk)],['Remaining global risk',money(r.global_risk_remaining)],['Daily realized net P&L',money(r.daily_realized_pnl)],['Daily loss limit',money(r.daily_loss_limit)],['Daily loss remaining',money(r.daily_loss_remaining)],['Losing trades today',r.losing_trades_today??'—'],['Open positions',g.positions?.open??'—'],['Maximum positions',g.positions?.capacity??'—'],['Closed positions',g.positions?.closed??'—']];
+ setHtml('risk-budget-details',budget.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join(''));
+ const controls=[['Application mode',g.mode||'—'],['Live broker orders',g.live_orders_enabled===false?'DISABLED':'NOT CONFIRMED'],['Kill switch',g.kill_switch||'NOT REPORTED'],['Entry authorization','Per-candidate central authority'],['Risk source',g.source||'—'],['Risk calculation',r.risk_data_status||'NOT REPORTED']];
+ setHtml('risk-control-details',controls.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join(''));
+ const issues=Array.isArray(r.risk_data_issues)?r.risk_data_issues:[];
+ setHtml('risk-data-issues',issues.map(x=>'<div class="detail-row"><span>UNRESOLVED INPUT</span><b>'+esc(x)+'</b></div>').join('')||'<div class="detail-row"><span>STATUS</span><b>'+(r.risk_data_status==='ESTIMATED_FROM_PAPER_LEDGER'?'No calculation issues reported':'No issue list returned; status not verified')+'</b></div>');
+ const ds=s.symbol_diagnostics||s.last_scan_diagnostics||{},rows=Object.entries(ds).map(([symbol,d])=>({symbol,d,p:d?.paper_entry||{}})).filter(x=>Object.keys(x.p).length||String(x.d?.outcome?.status||"").toUpperCase()==="SIGNAL");
+ const signals=Array.isArray(s.last_signals)?s.last_signals:(Array.isArray(s.signals)?s.signals:[]);
+ put('execution-cycle',s.last_scan_cycle_id||'LATEST AVAILABLE CYCLE');put('execution-signals',signals.filter(x=>String(x.status||'').toUpperCase()==='SIGNAL').length);
+ put('execution-opened',s.last_paper_entries_opened??rows.filter(x=>x.p.status==='OPENED').length);put('execution-rejected',s.last_paper_entries_rejected??rows.filter(x=>x.p.status==='REJECTED').length);put('execution-not-attempted',rows.filter(x=>x.p.status==='NOT_ATTEMPTED').length);
+ markSnapshot('execution','snapshot-execution-freshness',s.last_scan_at||s.last_scan_diagnostic_received_at||null,'scanner cycle '+(s.last_scan_cycle_id||'—'));
+ setHtml('execution-ledger',rows.map(({symbol,d,p})=>{const o=d?.outcome||{},hasPaper=Object.keys(p).length>0,status=p.status||(String(o.status||'').toUpperCase()==='SIGNAL'?'NOT_RECORDED':'—'),stage=p.failed_stage||p.completed_stage||(hasPaper?'—':'PAPER_ENTRY_DIAGNOSTIC_MISSING'),reason=p.reason||(hasPaper?'—':'A scanner SIGNAL has no paper-entry result recorded in this cycle.'),e=Object.keys(p.checks||{}).length?p.checks:p;return '<tr><td><b>'+esc(symbol)+'</b></td><td>'+esc(o.status||'—')+'</td><td><span class="depth-pill '+(status==='OPENED'?'good':status==='REJECTED'?'bad':'warn')+'">'+esc(status)+'</span></td><td>'+esc(stage)+'</td><td>'+esc(reason)+'</td><td>'+esc(p.position_id||'—')+'</td><td><details><summary>Inspect checks</summary><pre class="audit-payload">'+esc(JSON.stringify(e,null,2))+'</pre></details></td></tr>';}).join('')||'<tr><td colspan="7" class="empty-cell">No scanner SIGNAL or paper-entry attempt in the latest available cycle.</td></tr>');
+}
 let modalResolve=null;
 function confirmAction(title,copy,action){$('confirm-title').textContent=title;$('confirm-copy').textContent=copy;$('confirm-modal').classList.add('open');$('confirm-modal').setAttribute('aria-hidden','false');modalResolve=action;}
 function closeModal(){$('confirm-modal').classList.remove('open');$('confirm-modal').setAttribute('aria-hidden','true');modalResolve=null}
@@ -863,22 +1026,6 @@ $('run-scan').addEventListener('click',async()=>{const b=$('run-scan');b.disable
 
 function renderScanResult(r){
  const signals=Array.isArray(r?.signals)?r.signals:[];
- const timings=r?.symbol_scan_timings||r?.last_symbol_scan_timings||{};
- const timingRows=Object.entries(timings).sort((a,b)=>
-  ['daily_history_fetch','daily_prefilter','intraday_history_fetch','candidate_evaluation','independent_validation']
-   .reduce((sum,key)=>sum+(b[1]?.[key]||0),0)-
-  ['daily_history_fetch','daily_prefilter','intraday_history_fetch','candidate_evaluation','independent_validation']
-   .reduce((sum,key)=>sum+(a[1]?.[key]||0),0));
- const timingBody=$('symbol-scan-timing-table');
- if(timingBody){
-  timingBody.innerHTML=timingRows.map(([symbol,t])=>{
-   const daily=Number(t?.daily_history_fetch||0),prefilter=Number(t?.daily_prefilter||0);
-   const intraday=Number(t?.intraday_history_fetch||0);
-   const candidate=Number(t?.candidate_evaluation||0),validation=Number(t?.independent_validation||0);
-   const total=daily+prefilter+intraday+candidate+validation;
-   return '<tr><td>'+esc(symbol)+'</td><td>'+daily.toFixed(4)+' s</td><td>'+prefilter.toFixed(4)+' s</td><td>'+intraday.toFixed(4)+' s</td><td>'+candidate.toFixed(4)+' s</td><td>'+validation.toFixed(4)+' s</td><td><b>'+total.toFixed(4)+' s</b></td></tr>';
-  }).join('')||'<tr><td colspan="7" class="empty-cell">Per-stock timings will appear after the next completed scan.</td></tr>';
- }
  const ranked=r?.universe_ranked??r?.last_universe_ranked;
  if(ranked!==undefined&&ranked!==null)set('scanner-candidates',ranked);
  else set('scanner-candidates',signals.length);
@@ -920,6 +1067,8 @@ function renderScanResult(r){
 }
 
 function applySocketPayload(payload){
+ markSnapshot('markets','snapshot-markets-freshness',null,'FYERS quote stream');
+ state.snapshotMeta.markets.unavailable=payload?.connected!==true;
  const incoming=Array.isArray(payload?.items)?payload.items:[];
  if(payload?.connected&&incoming.length){
   const bySymbol=new Map(state.quotes.map(q=>[q.fyers_symbol||q.symbol,q]));
@@ -1035,6 +1184,7 @@ function formatAge(value){
  const n=num(value);return n===null?'—':(n<60?n.toFixed(1)+'s':(n/60).toFixed(1)+'m');
 }
 function renderDataFeedQuality(payload){
+ markSnapshot('datafeed','snapshot-datafeed-freshness',payload?.observed_at||payload?.snapshot_at||payload?.generated_at||null,'feed / candle diagnostics');
  state.dataFeedQuality=payload||{};
  const p=payload||{};
  const progress=p.candle_construction_progress||{};
@@ -1066,7 +1216,7 @@ function renderDataFeedQuality(payload){
   const missingRecent=Array.isArray(m.symbols_missing_recent_valid_candle)?m.symbols_missing_recent_valid_candle:[];
   const missingContinuity=Array.isArray(m.symbols_missing_continuous_source)?m.symbols_missing_continuous_source:[];
   const missing=[...new Set([...missingBase,...missingRecent,...missingContinuity])];
-  return {tf,completed:Number(m.symbols_with_any_completed_candle??Math.max(0,expected-missingBase.length)),recent:Number(m.symbols_with_recent_valid_candle||0),continuous:Number(m.symbols_with_continuous_source||0),feedValid:Number(m.symbols_with_feed_valid_candle||0),feedRequired:Number(m.feed_valid_required_symbols??expected),missing,m};
+  return {tf,completed:Number(m.symbols_with_any_completed_candle??Math.max(0,expected-missingBase.length)),priceValid:Number(m.symbols_with_price_valid_candle??m.symbols_with_recent_valid_candle??0),sourceValid:Number(m.symbols_with_source_valid_candle??m.symbols_with_continuous_source??0),recent:Number(m.symbols_with_recent_valid_candle||0),continuous:Number(m.symbols_with_continuous_source||0),feedValid:Number(m.symbols_with_feed_valid_candle||0),feedRequired:Number(m.feed_valid_required_symbols??expected),missing,m};
  });
  const transport=String(transportDiag.status||p.transport_status||'UNKNOWN').replaceAll('_',' ');
  const qualityStatus=String(p.status||p.live_feed_status||'UNKNOWN');
@@ -1094,20 +1244,35 @@ function renderDataFeedQuality(payload){
  set('datafeed-5m-symbols',timeframeRows[1].completed+' / '+(expected||'—')+' · '+timeframeRows[1].recent+' · '+timeframeRows[1].continuous);
  set('datafeed-15m-symbols',timeframeRows[2].completed+' / '+(expected||'—')+' · '+timeframeRows[2].recent+' · '+timeframeRows[2].continuous);
 set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
- set('datafeed-reason','Per-symbol candle gaps remain visible diagnostics. Scanner startup has one global gate: Data Feed Quality must be VALID. Each symbol is assessed independently for research and paper-entry eligibility.');
+ set('datafeed-reason','VALIDATION '+validationStatus+' · '+(validation.last_error||'Price validity, source provenance and freshness are independent counts. Expand symbol exceptions for exact quality states and rejection reasons. Gaps remain informational; no candles are synthesized.'));
  const prep=p.data_preparation||{};
  const prepRows=prep.per_symbol&&typeof prep.per_symbol==='object'?Object.entries(prep.per_symbol):[];
- const prepCell=value=>'<span class="prep-stage '+(value==='PASSED'?'pass':value==='FAILED'?'fail':'neutral')+'">'+escHtml(value||'NOT CHECKED')+'</span>';
+ const stageText=(passed,available=true)=>!available?'NOT CHECKED':passed?'PASSED':'FAILED';
  const prepBody=prepRows.map(([symbol,row])=>{
-  const stages=row.stages||{};
-  const stageValues=['five_minute_integrity','five_minute_freshness','fifteen_minute_source_freshness','session_volume_provenance','historical_volume_baseline'].map(key=>prepCell(stages[key]));
-  const ready=row.status==='READY';
-  return '<tr><td><b>'+escHtml(symbol)+'</b></td>'+stageValues.map(value=>'<td>'+value+'</td>').join('')+'<td><b class="'+(ready?'text-good':'text-warn')+'">'+escHtml(row.status||'DIAGNOSTICS ONLY')+'</b><small>'+escHtml(row.reason||'No additional reason reported')+'</small></td></tr>';
+   const fiveIntegrityAvailable=!!row.five_minute_validation;
+  const fiveIntegrity=row.five_minute_validation?.valid===true;
+  const fiveFreshAvailable=row.five_minute_fresh!==undefined||row.status==='STALE';
+  const fiveFresh=row.five_minute_fresh===true;
+  const fifteenAvailable=!!row.feed_sync||row.status==='FIFTEEN_MINUTE_STALE';
+  const fifteenSync=row.feed_sync?.synchronized===true&&row.fifteen_minute_fresh===true;
+  const volumeAvailable=row.current_session_cumulative_volume_valid!==undefined;
+  const volume=row.current_session_cumulative_volume_valid===true;
+  const baseline=row.historical_volume_baseline_status==='VALID';
+  const baselineAvailable=!!row.historical_volume_baseline&&row.historical_volume_baseline.status!=='NOT_CHECKED';
+  const reason=(prep.symbols_with_stage_failures||{})[symbol]||row.reason||'ALL PREPARATION STAGES PASSED';
+  const finalPass=row.status==='READY'&&fiveIntegrity&&fiveFresh&&fifteenSync&&volume&&baseline;
+  const cell=(value,available)=>'<span class="prep-stage '+(value==='PASSED'?'pass':value==='FAILED'?'fail':'neutral')+'">'+value+'</span>';
+  const baselineInfo=row.historical_volume_baseline?'<small>'+Number(row.historical_volume_baseline.valid_sessions||0)+' / '+Number(row.historical_volume_baseline.required_sessions||20)+' valid sessions</small>':'';
+  const volumeInfo=row.current_session_cumulative_volume!==undefined?'<small>'+escHtml(compact(row.current_session_cumulative_volume))+' · quote age '+escHtml(formatAge(row.current_session_cumulative_volume_quote_age_seconds))+'</small>':'';
+  const fiveAge=row.latest_5m_age_seconds!==undefined?'<small>Age '+escHtml(formatAge(row.latest_5m_age_seconds))+'</small>':'';
+  const fifteenAge=row.latest_15m_age_seconds!==undefined?'<small>Age '+escHtml(formatAge(row.latest_15m_age_seconds))+'</small>':'';
+  return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+cell(stageText(fiveIntegrity,fiveIntegrityAvailable))+'</td><td>'+cell(stageText(fiveFresh,fiveFreshAvailable))+fiveAge+'</td><td>'+cell(stageText(fifteenSync,fifteenAvailable))+fifteenAge+'</td><td>'+cell(stageText(volume,volumeAvailable))+volumeInfo+'</td><td>'+cell(stageText(baseline,baselineAvailable))+baselineInfo+'</td><td><b class="prep-result '+(finalPass?'ready':'warn')+'">'+(finalPass?'READY':'NOT READY')+'</b><small>'+escHtml(reason)+'</small></td></tr>';
  }).join('');
  set('datafeed-preparation-summary',
-  Number(prep.symbols_prepared||0)+' / '+Number(prep.symbols_expected||0)+' symbols passed every exposed stage · volume provenance and 20-session baseline are NOT EXPOSED when unavailable · REST requests '+Number(prep.rest_requests_made||0));
+  prep.status==='MARKET_CLOSED'?'MARKET CLOSED · PREPARATION PAUSED':
+  Number(prep.symbols_prepared||0)+' / '+Number(prep.symbols_expected||0)+' symbols passed all preparation stages · '+Number(prep.symbols_with_stage_failures?Object.keys(prep.symbols_with_stage_failures).length:0)+' symbols have isolated stage failures');
  const prepTable=$('datafeed-preparation-table');
- if(prepTable)prepTable.innerHTML=prepBody||'<tr><td colspan="7" class="empty-cell">No read-only preparation diagnostics available.</td></tr>';
+ if(prepTable)prepTable.innerHTML=prepBody||'<tr><td colspan="7" class="empty-cell">No per-symbol preparation results available yet.</td></tr>';
  set('candle-build-mode',String(progress.mode||'SEQUENTIAL'));
  set('candle-build-active',active?((validating?'VALIDATING · ':'BUILDING · ')+active):('LAST SYMBOL · '+(progress.last_symbol||'—')));
  const auditStatus=String(p.candle_missing_symbols_status||'WAITING').replaceAll('_',' ');
@@ -1170,14 +1335,17 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  const qualityBody=$('datafeed-symbols');
  if(qualityBody)qualityBody.innerHTML=timeframeRows.map(row=>{
   const reasonMap=row.m.symbols_missing_continuous_source_reasons||{};
+  const qualityMap=row.m.symbols_with_quality_exceptions||{};
   const feedMissing=Array.isArray(row.m.symbols_missing_feed_valid_candle)?row.m.symbols_missing_feed_valid_candle:[];
-  const issueSymbols=[...new Set([...row.missing,...feedMissing])];
+  const issueSymbols=[...new Set([...row.missing,...feedMissing,...Object.keys(qualityMap)])];
   const auditRows=Array.isArray(p.feed_diagnostics?.candles?.per_symbol_candle_diagnostics)?p.feed_diagnostics.candles.per_symbol_candle_diagnostics:[];
   const entries=issueSymbols.map(symbol=>{
    const item=symbols.find(entry=>entry.symbol===symbol);
    const diag=item?.candles?.[row.tf]?.construction_diagnostic||{};
    const symbolAudit=auditRows.find(entry=>entry.symbol===symbol)?.[row.tf]||{};
-   const reason=(symbolAudit.reasons||[]).join(', ')||diag.reason||diag.status||reasonMap[symbol]||'SOURCE_NOT_VERIFIED';
+   const quality=qualityMap[symbol]||{};
+    const qualityText=quality.price||quality.source||quality.freshness?'PRICE '+(quality.price||'UNKNOWN')+' · SOURCE '+(quality.source||'UNKNOWN')+' · COVERAGE '+(quality.coverage||'UNKNOWN')+' · FRESHNESS '+(quality.freshness||'UNKNOWN')+(quality.age_seconds!==null&&quality.age_seconds!==undefined?' · age '+Number(quality.age_seconds).toFixed(1)+'s'):'';
+    const reason=[(symbolAudit.reasons||[]).join(', ')||diag.reason||diag.status||reasonMap[symbol]||'SOURCE_NOT_VERIFIED',qualityText,(quality.reasons||[]).join(', '),quality.construction_reason].filter(Boolean).join(' · ');
    const observed=Number.isFinite(Number(diag.observed_source_count))?' · source '+Number(diag.observed_source_count)+'/'+Number(diag.expected_source_count||0):'';
    const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?' · consecutive '+Number(diag.consecutive_completed_source_count):'';
    const missing=Array.isArray(diag.missing_source_timestamps)&&diag.missing_source_timestamps.length?' · missing '+diag.missing_source_timestamps.map(fmtTime).join(', '):'';
@@ -1189,7 +1357,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    return '<li><b>'+escHtml(symbol)+'</b><span>'+escHtml(reason+observed+consecutive+missing+forming+pending+closedText+constituents)+'</span></li>';
   });
   const gapCell=entries.length?'<details class="candle-gap-details"><summary>'+entries.length+' symbols · inspect exact reasons</summary><ul>'+entries.join('')+'</ul></details>':'<span class="candle-no-gaps">No reported gaps</span>';
-  return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.recent+' / '+(expected||'—')+'</td><td>'+row.continuous+' / '+(expected||'—')+'</td><td>'+row.feedValid+' / '+(row.feedRequired||'—')+'</td><td>'+gapCell+'</td></tr>';
+  return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.priceValid+' / '+(expected||'—')+'</td><td>'+row.sourceValid+' / '+(expected||'—')+'</td><td>'+row.feedValid+' / '+(row.feedRequired||'—')+'</td><td>'+gapCell+'</td></tr>';
  }).join('')||'<tr><td colspan="6">No candle quality snapshot has been published yet. Waiting for the next completed build and validation cycle.</td></tr>';
 
  const chainTimeList=(values)=>Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—';
@@ -1306,6 +1474,12 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const date=new Date(value);
   return Number.isNaN(date.getTime())?'—':date.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
  };
+ const rollingLag=(builder,processed,interval)=>{
+  if(builder===null||builder===undefined)return 'WAIT';
+  if(processed===null||processed===undefined)return 'NOT PROCESSED';
+  const delta=Number(builder)-Number(processed);
+  return delta<=0?'0 bars':Math.ceil(delta/interval)+' bars';
+ };
  const indicatorBody=$('rolling-indicator-table');
  const scannerHistoryRank={READY:0,RUNNING:1,WAITING:2,NOT_STARTED:3,FAILED:4,ERROR:5};
  const orderedRollingUniverse=[...rollingUniverse].sort((left,right)=>{
@@ -1379,6 +1553,13 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    '<td title="'+escHtml(item.latest_5m_timestamp?new Date(Number(item.latest_5m_timestamp)*1000).toLocaleString('en-IN'):'No completed 5m candle')+'">'+indicatorTime(item.latest_5m_timestamp)+'</td>'+
    '<td title="'+escHtml(item.latest_15m_timestamp?new Date(Number(item.latest_15m_timestamp)*1000).toLocaleString('en-IN'):'No completed 15m candle')+'">'+indicatorTime(item.latest_15m_timestamp)+'</td>'+
    '<td>'+indicatorUpdated(item.updated_at)+'</td>'+
+   '<td title="'+escHtml('Builder/rolling comparison · feed generation '+(item.builder_feed_generation??'—')+'/'+(item.processed_feed_generation??'—'))+'"><b>'+escHtml(item.rolling_sync_status||'WAITING')+'</b></td>'+
+   '<td title="'+escHtml('Latest completed candle timestamps published by builder')+'">'+escHtml(indicatorTime(item.builder_latest_5m_timestamp)+' / '+indicatorTime(item.builder_latest_15m_timestamp))+'</td>'+
+   '<td title="'+escHtml('Latest completed candle timestamps incorporated by rolling worker')+'">'+escHtml(indicatorTime(item.processed_latest_5m_timestamp)+' / '+indicatorTime(item.processed_latest_15m_timestamp))+'</td>'+
+   '<td>'+escHtml(rollingLag(item.builder_latest_5m_timestamp,item.processed_latest_5m_timestamp,300)+' / '+rollingLag(item.builder_latest_15m_timestamp,item.processed_latest_15m_timestamp,900))+'</td>'+
+   '<td title="'+escHtml('Pending updates 5m '+(item.pending_5m_updates??0)+' · 15m '+(item.pending_15m_updates??0)+' · queue depth '+(item.rolling_queue_depth??0)+' · pending age '+(item.pending_age_seconds??'—')+'s · processing lag '+(item.processing_lag_seconds??'—')+'s')+'">'+escHtml((item.rolling_queue_status||'—')+' · '+(item.pending_5m_updates??0)+'/'+(item.pending_15m_updates??0))+'</td>'+
+   '<td title="'+escHtml('5m gaps '+JSON.stringify(item.five_minute_gaps||{})+' · 15m gaps '+JSON.stringify(item.fifteen_minute_gaps||{}))+'">'+escHtml((item.five_minute_gaps?.missing_intervals??'—')+' / '+(item.fifteen_minute_gaps?.missing_intervals??'—'))+'</td>'+
+   '<td title="'+escHtml('Repeated candle updates / corrected candle updates')+'">'+escHtml((item.duplicate_update_count??0)+' / '+(item.corrected_update_count??0))+'</td>'+
    '<td class="rolling-preload-diagnostic" title="'+escHtml([
     'Request '+requestStatus+' @ '+requestStarted,
     'FYERS '+providerStatus+' / code '+providerCode+' / '+requestFailureStage+' / '+requestErrorType,
@@ -1393,7 +1574,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     'Scanner '+scannerStatus+(scannerError?' / '+scannerError:''),
     dailyError?'Daily '+dailyError:''
    ].filter(Boolean).join(' · '))+'">'+escHtml('REQ '+requestStatus+' · FYERS '+providerStatus+'/'+providerCode+' · '+requestFailureStage+' · '+(providerMessage!=='—'?providerMessage:(requestError||'—'))+' · SQL '+persistStatus+'/'+readStatus+' ('+persistedRows+') · SEED '+seedStatus+' · '+validFive+'×5m/'+derivedFifteen+'×15m · '+fetchSeconds+'s/'+readSeconds+'s · IND '+indicatorDiagnosticSummary)+'</td></tr>';
- }).join('')||'<tr><td colspan="14" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
+ }).join('')||'<tr><td colspan="21" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
  const healthBody=$('datafeed-symbol-health');
  const summaryBody=$('datafeed-socket-summary');
  const socketStats=socketRows.reduce((acc,item)=>{
@@ -1423,9 +1604,11 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   const tradeMessages=Number(types.sf||0)+Number(types['if']||0);
   const reasons=Object.entries(pipeline.rejections_by_reason||{}).map(([reason,count])=>reason+' × '+count).join(', ');
   const continuity=item.local_1m_session_continuity||{};
+  const completed=Number(continuity.recent_completed_minutes||0);
   const noTrade=Number(continuity.recent_no_trade_minutes||0);
   const feedGap=Number(continuity.recent_feed_gap_minutes||0);
   const unconfirmed=Number(continuity.recent_unconfirmed_minutes||0);
+  const forming=Number(continuity.recent_forming_minutes||0);
   const missing=Number(continuity.recent_missing_minutes||0);
   const sub=String(item.subscription_call_status||'NOT_REQUESTED').replaceAll('_',' ');
   const rejected=Number(pipeline.rejected_trade_updates||0);
@@ -1438,7 +1621,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    ['Accepted updates',Number(pipeline.accepted_trade_updates||0)],
    ['1m bars built',Number(pipeline.one_minute_bars_created||0)],
    ['Rejected updates',rejected+(reasons?' · '+reasons:'')],
-   ['Recent missing minutes',missing+' total · '+noTrade+' no trade · '+feedGap+' feed gap · '+unconfirmed+' unconfirmed'],
+   ['Recent source coverage',completed+' completed · '+unconfirmed+' unconfirmed · '+noTrade+' no-trade/missing · '+feedGap+' feed gaps · '+forming+' forming now'],
    ['Last callback',(item.last_raw_callback_message_type||'—')+' · '+callbackTime],
    ['Last exchange timestamp',fmtTime(pipeline.last_exchange_timestamp)],
    ['Subscription error',item.subscription_call_error_type||'None']
@@ -1465,9 +1648,11 @@ async function startFreshDataFeedCheck(){
  }
 }
 async function refreshDataFeedQuality(){
+ const requestSeq=++panelRequestSeq.datafeed;
  let payload;
  try{payload=await api('/api/data-feed/quality',{},10000);}
- catch(error){set('datafeed-reason','Feed quality request failed: '+error.message);return;}
+ catch(error){if(requestSeq===panelRequestSeq.datafeed){const meta=state.snapshotMeta.datafeed||{receivedAt:Date.now(),sourceAt:null,detail:'feed / candle diagnostics'};meta.unavailable=true;state.snapshotMeta.datafeed=meta;const badge=$('snapshot-datafeed-freshness');if(badge){badge.dataset.state='stale';badge.textContent='UNAVAILABLE · LAST SUCCESSFUL SNAPSHOT RETAINED · '+error.message;}set('datafeed-reason','Feed quality request failed; displayed snapshot is not current: '+error.message);}return;}
+ if(requestSeq!==panelRequestSeq.datafeed)return;
  try{renderDataFeedQuality(payload);}
  catch(error){set('datafeed-reason','Candle diagnostics display error: '+error.message);}
 }
@@ -1491,7 +1676,8 @@ function renderHistorical(payload){
  set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??'—'));
  set('historical-stage',String(payload?.stage||'Waiting to start').replaceAll('_',' '));
  set('historical-detail',payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.');
- const bar=$('historical-progress-bar');if(bar)bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';
+ const bar=$('historical-progress-bar');if(bar){bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
+ const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Validation running…':windowBlocked?'Research window closed':'Run historical validation ↗';historicalButton.title=windowBlocked?'Research is available after 15:35 IST or on non-trading days.': '';}
  const result=payload?.result;
  if(!result){if(payload?.last_error)set('historical-warning',payload.last_error);return;}
  const replay=result.point_in_time_replay||{},bt=result.backtest||{},diag=replay.diagnostics||{};
@@ -1521,7 +1707,7 @@ function renderHistorical(payload){
  const regimes=$('historical-regimes'),reg=result.regime_breakdown||{};
  if(regimes){const rows=Object.entries(reg);regimes.innerHTML=rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
  const sensitivity=$('historical-sensitivity'),runs=result.parameter_sensitivity?.thresholds||{};
- if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.profit_factor??'—')+'</td></tr>').join(''):'<tr><td colspan="4" class="empty-cell">No sensitivity results.</td></tr>';}
+ if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.profit_factor??'—')+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No sensitivity results.</td></tr>';}
  const compare=result.paper_comparison||{};
  set('historical-paper-compare','Closed paper trades: '+(compare.paper_closed_trades??0)+' · matched: '+(compare.matched??0)+' · unmatched: '+(compare.unmatched_paper_trades??0));
  const reconciliation=result.scanner_reconciliation||{};
@@ -1560,6 +1746,20 @@ function renderHistorical(payload){
  const rejectText=Object.entries(rejects).map(([k,v])=>k.replaceAll('_',' ')+' '+v).join(' · ');
  set('historical-warning',(payload?.status==='PARTIAL'?'PARTIAL COVERAGE · ':'Completed ')+time(result.created_at)+' · '+String(replay.method||'')+' · '+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
 }
+let scannerProgressBusy=false;
+async function refreshScannerProgress(){
+ if(scannerProgressBusy||state.busy||document.hidden||state.page!=='scanner')return;
+ scannerProgressBusy=true;
+ try{
+  const payload=asObject(await api('/api/strategy/scan/research/status',{cache:'no-store'},8000));
+  if(state.page!=='scanner')return;
+  state.scanner={...(state.scanner||{}),...payload};
+  const status=String(payload.last_status||payload.status||'UNKNOWN').toUpperCase();
+  set('scanner-status',payload.last_status||payload.status||'UNKNOWN');
+  renderScanProgress(payload.scan_progress||null,status,payload.last_reason||payload.last_scan_error_detail||'');
+ }catch(error){set('scan-progress-detail','Scanner progress poll failed; retaining last confirmed stage: '+error.message);}
+ finally{scannerProgressBusy=false;}
+}
 async function refreshHistorical(){
  try{renderHistorical(await api('/api/strategy/historical-validation/status',{},10000));}
  catch(error){set('historical-warning','Historical validation status unavailable: '+error.message);}
@@ -1569,16 +1769,16 @@ if(historicalButton)historicalButton.addEventListener('click',async()=>{
  historicalButton.disabled=true;
  try{const response=await api('/api/strategy/historical-validation/run',{method:'POST'},12000);toast(response.message||'Historical validation queued.');await refreshHistorical();}
  catch(error){toast('Unable to start historical validation: '+error.message);}
- finally{historicalButton.disabled=false;}
+ finally{try{await refreshHistorical();}catch(_error){}const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(state.historical?.status||'').toUpperCase());const blocked=state.historical?.research_scheduler?.market_window?.allowed===false;historicalButton.disabled=active||blocked;historicalButton.textContent=active?'Validation running…':blocked?'Research window closed':'Run historical validation ↗';}
 });
 let positionRefreshBusy=false,positionRefreshGeneration=0;
 async function refreshPositionSnapshot(){
  if(positionRefreshBusy||state.busy||document.hidden)return;
  positionRefreshBusy=true;const generation=++positionRefreshGeneration;
  try{
-  const [monitor,gold]=await Promise.all([api('/api/paper/monitor',{},10000),api('/api/dashboard/gold',{},10000).catch(()=>state.gold)]);
+  const [monitor,goldResult]=await Promise.all([api('/api/paper/monitor',{},10000),api('/api/dashboard/gold',{},10000).then(data=>({ok:true,data})).catch(()=>({ok:false,data:state.gold}))]);
   if(generation!==positionRefreshGeneration||state.busy)return;
-  if(gold)state.gold=asObject(gold);
+  if(goldResult.ok){state.gold=asObject(goldResult.data);markSnapshot('closed-positions','snapshot-closed-positions-freshness',null,'closed paper trades');}
   safeRender('positions',()=>renderMonitor(asObject(monitor),state.gold));
   safeRender('overview status',renderOverviewCommandCenter);
  }catch(error){/* The primary refresh reports service-level failures. */}
@@ -1588,6 +1788,7 @@ let refreshQueued=false,refreshGeneration=0;
 async function refreshAll(){
  if(state.busy){refreshQueued=true;return;}
  state.busy=true;refreshQueued=false;const generation=++refreshGeneration;++positionRefreshGeneration;
+ const feedSeq=++panelRequestSeq.datafeed,journalSeq=++panelRequestSeq.journal;
  try{
   const tasks=await Promise.allSettled([
    api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
@@ -1597,15 +1798,16 @@ async function refreshAll(){
   const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
   if(generation!==refreshGeneration)return;
   const successCount=tasks.filter(t=>t.status==='fulfilled').length;
-  if(val(1))state.gold=asObject(val(1));
+  if(val(1)&&journalSeq===panelRequestSeq.journal){state.gold=asObject(val(1));markSnapshot('closed-positions','snapshot-closed-positions-freshness',null,'closed paper trades');}
   if(val(0))safeRender('portfolio',()=>renderDashboard(asObject(val(0))));else showError('Dashboard');
   if(val(2))safeRender('positions',()=>renderMonitor(asObject(val(2)),state.gold));
   if(val(3))safeRender('analytics',()=>renderAnalytics(asObject(val(3))));
   if(val(5))state.fyers=asObject(val(5));
-  if(val(7))state.dataFeedQuality=asObject(val(7));
+  if(val(7)&&feedSeq===panelRequestSeq.datafeed){state.dataFeedQuality=asObject(val(7));if(state.page==='datafeed')safeRender('data feed quality',()=>renderDataFeedQuality(asObject(val(7))));}
   if(val(4)||val(5)||val(6))safeRender('system health',()=>renderSystem(asObject(val(4)),asObject(val(5)),asObject(val(6))));
-  if(state.gold||val(0))safeRender('audit journal',()=>renderAudit(state.gold,asObject(val(0))));
-  if(val(6))safeRender('scanner',()=>renderScanner(asObject(val(6))));
+  if(val(4)&&val(5)&&val(6))markSnapshot('system','snapshot-system-freshness',null,'health / FYERS / scanner worker');
+  if(val(1)&&journalSeq===panelRequestSeq.journal)safeRender('audit journal',()=>renderAudit(state.gold,asObject(val(0))));
+  if(val(6))safeRender('scanner',()=>renderScanner(asObject(val(6))));if(val(1)||val(6))safeRender('risk and paper execution',renderGovernancePages);
   if(val(8))safeRender('excursion analytics',()=>renderExcursionAnalytics(asObject(val(8))));
   safeRender('overview status',renderOverviewCommandCenter);
   if(successCount){
@@ -1619,6 +1821,23 @@ async function refreshAll(){
  }finally{state.busy=false;if(refreshQueued&&!document.hidden)setTimeout(()=>refreshAll(),0);}
 }
 
+
+let journalRefreshBusy=false;
+async function refreshJournalEvents(){
+ if(journalRefreshBusy||state.busy||document.hidden||!['overview','audit','risk','execution'].includes(state.page))return;
+ journalRefreshBusy=true;const requestSeq=++panelRequestSeq.journal;
+ try{
+  const payload=await api('/api/dashboard/gold',{cache:'no-store'},10000);
+  if(requestSeq!==panelRequestSeq.journal)return;
+  state.gold=asObject(payload);
+  if(state.page==='audit')safeRender('audit journal',()=>renderAudit(state.gold,state.dashboard||{}));
+  if(state.page==='overview')safeRender('overview recent activity',renderOverviewCommandCenter);if(['risk','execution'].includes(state.page))safeRender('risk and paper execution',renderGovernancePages);
+ }catch(error){
+  // Keep the last successful journal snapshot visible; the next poll retries.
+ }finally{journalRefreshBusy=false;}
+}
+
+const auditFilter=$('audit-filter');if(auditFilter)auditFilter.addEventListener('input',()=>renderAudit(state.gold,state.dashboard||{}));
 const freshCheckButton=$('datafeed-start-check');
 if(freshCheckButton)freshCheckButton.addEventListener('click',startFreshDataFeedCheck);
 
@@ -1643,6 +1862,10 @@ async function initial(){
   return;
  }
  setInterval(()=>{if(!document.hidden)refreshAll()},60000);
+ setInterval(()=>{if(!document.hidden&&state.page==='scanner')refreshScannerProgress()},5000);
+ setInterval(refreshSnapshotAges,1000);
+ setInterval(()=>{if(!document.hidden&&['overview','audit','risk','execution'].includes(state.page))refreshJournalEvents()},5000);
+  setInterval(()=>{if(!document.hidden&&state.page==='validation'){refreshHistorical();refreshMissedAudit();}},5000);
  
  setInterval(()=>{if(!document.hidden&&state.page==='datafeed')refreshDataFeedQuality()},5000);
  setInterval(()=>{if(!document.hidden&&['overview','positions'].includes(state.page))refreshPositionSnapshot()},5000);

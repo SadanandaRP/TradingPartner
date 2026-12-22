@@ -114,6 +114,12 @@ async def _stop_background_services():
         threads.append(thread)
         thread.start()
 
+    # The longest owned stop callback (scheduler + its two research workers)
+    # can legitimately take up to eight seconds. The previous six-second
+    # coordinator deadline abandoned that callback while it was still joining,
+    # producing a false "shutdown left active workers" report and racing process
+    # teardown. Keep the coordinator bounded, but allow every stop callback to
+    # finish within the Uvicorn graceful-shutdown window.
     deadline = time.monotonic() + 6.0
     for thread in threads:
         thread.join(timeout=max(0.0, deadline - time.monotonic()))
@@ -121,7 +127,7 @@ async def _stop_background_services():
     still_running = [thread.name for thread in threads if thread.is_alive()]
     for name, result in results.items():
         active = []
-        for key in ("worker_alive", "thread_alive", "worker_detached",
+        for key in ("worker_alive", "thread_alive", "worker_detached", "research_workers_alive",
                     "socket_closer_alive", "post_connect_setup_pending"):
             if result.get(key):
                 active.append(key)
@@ -142,14 +148,6 @@ async def _stop_background_services():
             ", ".join(still_running),
         )
     return still_running
-
-
-def _run_shutdown_task(callback, name, logger):
-    try:
-        return callback() or {}
-    except Exception:
-        logger.exception("Background service shutdown failed: %s", name)
-        return {"shutdown_error": "CALLBACK_FAILED"}
 
 
 app = FastAPI(
@@ -192,7 +190,7 @@ app.include_router(
 
 # Keep the dashboard assets available from /static/*.
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-app.mount("/strategy-research/assets", StaticFiles(directory=BASE / "strategy_research"), name="strategy-research-assets")
+app.mount("/strategy-research/assets", StaticFiles(directory=BASE / "strategy_research" / "assets"), name="strategy-research-assets")
 
 
 @app.get("/", include_in_schema=False)

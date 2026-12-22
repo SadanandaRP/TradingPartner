@@ -21,6 +21,30 @@ def isolated_db(tmp_path, monkeypatch):
         SimpleNamespace(database_path=str(tmp_path / "paper-readiness.db")),
     )
     initialize_database()
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import json
+    week = datetime.now(ZoneInfo("Asia/Kolkata")).date().isocalendar()
+    weekly_state = {
+        "week_key": f"{week.year}-W{week.week:02d}",
+        "starting_equity": "100000", "loss_pct": "0", "halted": False,
+    }
+    with database.connect() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
+            ("paper_weekly_risk_state", json.dumps(weekly_state)),
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
+            ("paper_account_starting_capital", "100000"),
+        )
+    import services.risk as risk
+    monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
+        "weekly_available": True, "weekly_halted": False,
+        "journal_available": True, "realized_net_pnl": 0,
+        "unrealized_net_pnl": 0, "losing_trades": 0,
+        "consecutive_losses": 0, "weekly_loss_pct": 0,
+    })
 
 
 def _fresh_quote_values(now_epoch):
@@ -121,9 +145,11 @@ def test_quote_validation_blocks_future_timestamp():
 def test_market_data_fails_closed_when_fyers_disconnected(monkeypatch):
     import services.market_data as market_data
 
-    fake_client = None
-    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
-    with pytest.raises(market_data.MarketDataUnavailable, match="disconnected"):
+    monkeypatch.setattr(
+        market_data, "run_fyers_rest_call",
+        lambda *args, **kwargs: (_ for _ in ()).throw(ConnectionError("disconnected")),
+    )
+    with pytest.raises(market_data.MarketDataUnavailable, match="FYERS quote request failed"):
         market_data.fetch_live_quotes(["RELIANCE"])
 
 
@@ -202,6 +228,22 @@ def test_paper_broker_rejects_unaligned_tick_prices(isolated_db):
             "NSE:RELIANCE-EQ", "LONG", 1, "100.00", "100.05",
             "98.01", "104.00", tick_size="0.05",
         )
+
+
+def test_paper_broker_final_gate_includes_unrealized_daily_loss(isolated_db, monkeypatch):
+    from services.paper_broker import open_position
+    from services.paper_risk_config import DAILY_LOSS_LIMIT_PCT
+    import services.risk as risk
+
+    loss_at_limit = Decimal("100000") * DAILY_LOSS_LIMIT_PCT / Decimal("100")
+    monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
+        "weekly_available": True, "weekly_halted": False,
+        "journal_available": True, "realized_net_pnl": 0,
+        "unrealized_net_pnl": -loss_at_limit, "losing_trades": 0,
+        "consecutive_losses": 0, "weekly_loss_pct": 0,
+    })
+    with pytest.raises(ValueError, match="DAILY_LOSS_LIMIT_REACHED"):
+        open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "104")
 
 
 def test_paper_broker_enforces_phase_one_slot_limit(isolated_db):

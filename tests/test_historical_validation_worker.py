@@ -1,0 +1,61 @@
+from datetime import datetime, date
+from zoneinfo import ZoneInfo
+
+from services.historical_validation_worker import _five_minute_coverage
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _session_rows(day, *, omit=()):
+    start = int(datetime.combine(day, datetime.min.time(), tzinfo=IST).replace(
+        hour=9, minute=15
+    ).timestamp())
+    omitted = set(omit)
+    return [
+        {"timestamp": start + index * 300}
+        for index in range(75) if index not in omitted
+    ]
+
+
+def test_five_minute_coverage_reports_complete_nse_session():
+    session = date(2026, 12, 14)
+    now = datetime(2026, 12, 14, 16, 0, tzinfo=IST)
+    result = _five_minute_coverage(
+        _session_rows(session), start_date=session, end_date=session,
+        holidays=set(), now=now,
+    )
+    assert result["status"] == "COMPLETE"
+    assert result["expected_candles"] == 75
+    assert result["observed_candles"] == 75
+    assert result["missing_candles"] == 0
+    assert result["coverage_pct"] == "100"
+
+
+def test_five_minute_coverage_reports_missing_bars_without_repairing_series():
+    session = date(2026, 12, 14)
+    now = datetime(2026, 12, 14, 16, 0, tzinfo=IST)
+    rows = _session_rows(session, omit=(0, 12, 74))
+    result = _five_minute_coverage(
+        rows, start_date=session, end_date=session, holidays=set(), now=now,
+    )
+    assert result["status"] == "GAPS_DETECTED"
+    assert result["expected_candles"] == 75
+    assert result["observed_candles"] == 72
+    assert result["missing_candles"] == 3
+    assert len(result["gap_samples"]) == 3
+    assert result["policy"] == "DIAGNOSTIC_ONLY_NO_SYNTHETIC_CANDLES_OR_GLOBAL_BLOCK"
+    assert len(rows) == 72
+
+
+def test_five_minute_coverage_excludes_holidays_and_uncompleted_current_bars():
+    session = date(2026, 12, 14)
+    holiday = date(2026, 12, 15)
+    now = datetime(2026, 12, 15, 9, 22, tzinfo=IST)
+    rows = _session_rows(session)
+    result = _five_minute_coverage(
+        rows, start_date=session, end_date=holiday,
+        holidays={holiday.isoformat()}, now=now,
+    )
+    assert result["sessions_expected"] == 1
+    assert result["expected_candles"] == 75
+    assert result["missing_candles"] == 0

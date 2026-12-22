@@ -138,33 +138,37 @@ def test_validate_instrument_master_accepts_normalized_newline_and_ignores_non_c
     assert result["active_equity_count"] == 1
 
 
-@pytest.mark.parametrize("row,expected", [
-    ({"price":"100","live_margin_per_share":"1","avg_turnover_20d":"60000000","adr14_pct":"2","max_spread_pct":"0.01","mis_leverage":"5"}, "PRICE_RANGE"),
-    ({"price":"500","live_margin_per_share":"999","avg_turnover_20d":"60000000","adr14_pct":"2","max_spread_pct":"0.01","mis_leverage":"5"}, "SLOT_MARGIN_CAP"),
-    ({"price":"500","live_margin_per_share":"1","avg_turnover_20d":"1","adr14_pct":"2","max_spread_pct":"0.01","mis_leverage":"5"}, "TURNOVER_BELOW_5CR"),
-    ({"price":"500","live_margin_per_share":"1","avg_turnover_20d":"60000000","adr14_pct":"1","max_spread_pct":"0.01","mis_leverage":"5"}, "ADR_BELOW_THRESHOLD"),
-    ({"price":"500","live_margin_per_share":"1","avg_turnover_20d":"60000000","adr14_pct":"2","max_spread_pct":"0.09","mis_leverage":"5"}, "SPREAD_TOO_WIDE"),
-    ({"price":"500","live_margin_per_share":"1","avg_turnover_20d":"60000000","adr14_pct":"2","max_spread_pct":"0.01","mis_leverage":"3"}, "MIS_LEVERAGE"),
-    ({"price":"500","live_margin_per_share":"1","avg_turnover_20d":"60000000","adr14_pct":"1","max_spread_pct":"0.01","mis_leverage":"5"}, "ADR_BELOW_THRESHOLD"),
+@pytest.mark.parametrize("row", [
+    {"price":"100","live_margin_per_share":"1","avg_turnover_20d":"60000000","adr14_pct":"2","max_spread_pct":"0.01","mis_leverage":"5"},
+    {"price":"500","live_margin_per_share":"1","avg_turnover_20d":"1","adr14_pct":"2","max_spread_pct":"0.01","mis_leverage":"5"},
+    {"price":"500","live_margin_per_share":"1","avg_turnover_20d":"60000000","adr14_pct":"1","max_spread_pct":"0.01","mis_leverage":"5"},
+    {"price":"500","live_margin_per_share":"1","avg_turnover_20d":"60000000","adr14_pct":"2","max_spread_pct":"0.09","mis_leverage":"3"},
 ])
-def test_screen_equity_rejects_each_screening_gate(row, expected):
+def test_screen_equity_does_not_apply_removed_price_turnover_adr_spread_or_mis_filters(row):
+    ok, reasons = scanner.screen_equity(row, india_vix="12", slot_margin_cap="100",
+        opening_gap_pct="4")
+    assert ok
+    assert reasons == []
+
+
+def test_screen_equity_retains_only_configured_cash_slot_margin_cap():
+    row = {"price":"500","live_margin_per_share":"999","avg_turnover_20d":"1",
+           "adr14_pct":"1","max_spread_pct":"0.09","mis_leverage":"3"}
     ok, reasons = scanner.screen_equity(row, india_vix="12", slot_margin_cap="100",
         opening_gap_pct="0")
     assert not ok
-    assert expected in reasons
+    assert reasons == ["SLOT_MARGIN_CAP"]
 
 
-def test_screen_equity_accepts_valid_and_rejects_opening_gap_and_low_vix_adr():
+def test_screen_equity_does_not_reject_opening_gap_or_low_vix_adr():
     valid = {"price":"500","live_margin_per_share":"50","avg_turnover_20d":"60000000",
              "adr14_pct":"1.3","max_spread_pct":"0.08","mis_leverage":"4"}
     assert scanner.screen_equity(valid, india_vix="10", slot_margin_cap="100",
         opening_gap_pct="3.5")[0] is True
-    ok, reasons = scanner.screen_equity(valid, india_vix="12", slot_margin_cap="100",
-        opening_gap_pct="4")
-    assert not ok and "OPENING_GAP_EXCLUSION" in reasons
-    ok, reasons = scanner.screen_equity({**valid, "adr14_pct":"1.3"}, india_vix="12",
-        slot_margin_cap="100", opening_gap_pct="0")
-    assert not ok and "ADR_BELOW_THRESHOLD" in reasons
+    assert scanner.screen_equity(valid, india_vix="12", slot_margin_cap="100",
+        opening_gap_pct="4")[0] is True
+    assert scanner.screen_equity({**valid, "adr14_pct":"0.1"}, india_vix="12",
+        slot_margin_cap="100", opening_gap_pct="0")[0] is True
 
 
 @pytest.mark.parametrize("liquidity,adr", [("-1","50"),("101","50"),("50","-1"),("50","101")])
@@ -250,14 +254,18 @@ def test_fyers_json_master_filters_bad_rows_and_requires_active_cash_watchlist()
     assert parsed["active_equity_count"] == 500
 
 
-def test_fyers_json_master_rejects_missing_watchlist_and_small_active_universe():
+def test_fyers_json_master_keeps_available_universe_when_watchlist_member_is_missing():
     from services.market_data import WATCHLIST
     payload = _valid_master_payload()
     payload.pop(WATCHLIST["RELIANCE"])
     payload["NSE:REPLACEMENT-EQ"] = {
         "exchange":10,"segment":10,"exInstType":0,"tradeStatus":1,"tickSize":"0.05"}
-    with pytest.raises(ValueError, match="missing active watchlist"):
-        scanner._parse_fyers_json_master(json.dumps(payload).encode(), session_date="2026-12-08")
+    parsed = scanner._parse_fyers_json_master(
+        json.dumps(payload).encode(), session_date="2026-12-08"
+    )
+    assert parsed["active_equity_count"] == 500
+    assert "RELIANCE" in parsed["missing_watchlist_symbols"]
+    assert "RELIANCE" not in parsed["tick_sizes"]
 
 
 def test_load_instrument_tick_sizes_uses_same_day_cache_and_baseline(monkeypatch, tmp_path):

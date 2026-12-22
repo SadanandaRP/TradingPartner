@@ -35,13 +35,14 @@ def test_quote_validation_accepts_fresh_two_sided_tight_spread():
     assert result["entry_eligible"] is True
     assert result["quality_reasons"] == []
 
-def test_wide_spread_blocks_entry_but_keeps_quote_for_exit_monitoring():
+def test_wide_observed_spread_is_a_cost_input_not_a_hard_entry_gate():
     now = 1796428800
     result = validate_quote(bid=100, ask=101, ltp=100.5, volume=10000,
                             timestamp=now, now=now)
     assert result["quote_valid"] is True
-    assert result["entry_eligible"] is False
-    assert "SPREAD_ABOVE_ENTRY_LIMIT" in result["entry_rejection_reasons"]
+    assert result["entry_eligible"] is True
+    assert result["spread_pct"] > 0.08
+    assert "SPREAD_ABOVE_ENTRY_LIMIT" not in result["entry_rejection_reasons"]
 
 def test_quote_validation_rejects_stale_missing_and_crossed_quotes():
     now = 1796428800
@@ -106,7 +107,7 @@ def test_fetch_live_quotes_preserves_response_snapshot_age(monkeypatch):
             }}]}
 
     fake_client = FakeFyers()
-    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, *args, **kwargs: getattr(fake_client, method)(kwargs.get('data', args[0] if args else None)))
     rows = market_data.fetch_live_quotes(["RELIANCE"])
     assert rows[0]["snapshot_age_seconds"] is not None
     report = market_data.quality_report(rows, expected_symbols=["RELIANCE"])
@@ -208,7 +209,7 @@ def test_stale_depth_is_displayable_but_never_entry_eligible(monkeypatch):
         market_data._DEPTH_CACHE.pop(market_data.canonical_symbol("RELIANCE"), None)
 
     fake_client = FakeFyers()
-    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, *args, **kwargs: getattr(fake_client, method)(kwargs.get('data', args[0] if args else None)))
     depth = market_data.fetch_live_depth("RELIANCE")
     assert depth["depth_valid"] is True
     assert depth["depth_fresh"] is False
@@ -249,8 +250,7 @@ def test_fyers_depth_ignores_empty_zero_quantity_book_slots(monkeypatch):
                 ],
                 "ltt":now,"ltp":100.02,"v":1000}}}
     fake_client = FakeFyers()
-    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, payload: getattr(fake_client, method)(payload))
-    monkeypatch.setattr(market_data,"_wait_for_depth_rate_slot",lambda:None)
+    monkeypatch.setattr(market_data, "run_fyers_rest_call", lambda method, *args, **kwargs: getattr(fake_client, method)(kwargs.get('data', args[0] if args else None)))
     depth=market_data.fetch_live_depth("RELIANCE")
     assert depth["depth_valid"] is True
     assert depth["bid"]=="100.00"
@@ -260,26 +260,27 @@ def test_fyers_depth_ignores_empty_zero_quantity_book_slots(monkeypatch):
     assert depth["volume"]==1000
 
 
-def test_fyers_depth_rate_limiter_enforces_safe_standard_plan_budget(monkeypatch):
+def test_fyers_depth_uses_centralized_rest_scheduler_budget(monkeypatch):
     import services.market_data as module
-    now=[100.0]
-    sleeps=[]
-    monkeypatch.setattr(module.time,"monotonic",lambda:now[0])
-    def fake_sleep(seconds):
-        sleeps.append(seconds)
-        now[0]+=seconds
-    monkeypatch.setattr(module.time,"sleep",fake_sleep)
-    with module._DEPTH_RATE_LOCK:
-        module._DEPTH_REQUEST_TIMES.clear()
-    try:
-        for _ in range(10):
-            module._wait_for_depth_rate_slot()
-        assert all(x>=0 for x in sleeps)
-        assert now[0]>=101.0
-        assert len(module._DEPTH_REQUEST_TIMES)==10
-    finally:
-        with module._DEPTH_RATE_LOCK:
-            module._DEPTH_REQUEST_TIMES.clear()
+    calls = []
+    class FakeFyers:
+        def depth(self, data):
+            now = int(datetime.now(timezone.utc).timestamp())
+            return {"s":"ok","d":{"NSE:RELIANCE-EQ":{
+                "bids":[{"price":100.00,"volume":50}],
+                "ask":[{"price":100.05,"volume":60}],
+                "ltt":now,"ltp":100.02,"v":1000,
+            }}}
+    fake = FakeFyers()
+    def fake_rest(method, *args, **kwargs):
+        calls.append(kwargs.get("rate_limit_wait_seconds"))
+        return getattr(fake, method)(kwargs.get("data", args[0] if args else None))
+    monkeypatch.setattr(module, "run_fyers_rest_call", fake_rest)
+    monkeypatch.setattr(module, "_DEPTH_CACHE", {})
+    result = module._fetch_live_depth_uncached("RELIANCE")
+    assert result["depth_valid"] is True
+    # The shared FYERS REST scheduler applies its default wait budget centrally.
+    assert calls == [None]
 
 
 def test_fyers_depth_cache_reuses_success_without_refreshing_snapshot_time(monkeypatch):

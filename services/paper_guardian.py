@@ -10,13 +10,11 @@ from services.trade_excursion_analytics import update_excursion_state
 from zoneinfo import ZoneInfo
 from core.time_utils import parse_utc_datetime
 IST=ZoneInfo("Asia/Kolkata")
-MAX_LOSS_STOP_PCT=Decimal("2.0")
-
 def round_protective_stop(price,tick_size,side):
     from services.execution_management_policy import round_protective_stop as shared
     return shared(price,tick_size,side)
 
-def fixed_percentage_stop(entry,tick_size,side,stop_pct=MAX_LOSS_STOP_PCT):
+def fixed_percentage_stop(entry,tick_size,side,stop_pct):
     from services.execution_management_policy import fixed_percentage_stop as shared
     return shared(entry,tick_size,side,stop_pct)
 
@@ -123,7 +121,8 @@ def manage_strategy_positions(quotes_by_symbol):
                 timestamp_error=True
                 prior_session=False
             eod_freeze=(now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time())
-            stop_hit=mark<=stop if side=="LONG" else mark>=stop
+            # The shared protective-management policy already evaluated this exact mark/current-stop pair.
+            stop_hit=management["stop_hit"]
             candidate=management["candidate_stop"]
             improves=management["improves"]
             tightened_stop_hit=management["tightened_stop_hit"]
@@ -137,7 +136,7 @@ def manage_strategy_positions(quotes_by_symbol):
                 actions.append({"position_id":p["position_id"],"action":"CLOSED","reason":reason,"result":result})
                 continue
             previous_peak=Decimal(p["peak_r"] or "0")
-            improvement=(candidate-stop) if side=="LONG" else (stop-candidate)
+            improvement=management["improvement"]
             cooldown_ok=True
             if p.get("last_managed_at"):
                 try:

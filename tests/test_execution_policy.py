@@ -16,7 +16,11 @@ def test_shared_entry_policy_returns_consistent_order_and_risk_terms(monkeypatch
     )
     result = evaluate_entry_policy(
         signal={"symbol":"RELIANCE","side":"LONG","entry_reference":"100",
-                "stop_loss":"98","one_r":"2","target_price":"104","tick_size":"0.05"},
+                "stop_loss":"98","one_r":"2","target_price":"104","tick_size":"0.05",
+                "runway_constraints":{"adr_abs":"20","day_open":"100",
+                    "session_high":"100","session_low":"100","spread_pct":"0.001",
+                    "atr14":"2","pullback_low":"99","pullback_high":"100",
+                    "obstacles":["120"]}},
         quote={"quote_valid":True,"quote_fresh":True,"source":"FYERS","bid":"100","ask":"100.10",
                "spread_pct":"0.001","ask_top_qty":5,"bid_top_qty":6},
         equity="100000",positions=[],

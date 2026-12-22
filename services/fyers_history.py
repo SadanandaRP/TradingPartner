@@ -6,8 +6,9 @@ from zoneinfo import ZoneInfo
 import threading,time,json,re
 from pathlib import Path
 from services.fyers_connection import run_fyers_rest_call
-from services.market_data import (MarketDataUnavailable, canonical_symbol,
-    assert_fyers_rest_available, record_fyers_rate_limit, _wait_for_depth_rate_slot)
+from services.market_data import (
+    MarketDataUnavailable, canonical_symbol, record_fyers_rate_limit,
+)
 from core.time_utils import normalize_epoch_seconds,epoch_ist_date
 
 _CACHE={}
@@ -237,6 +238,10 @@ def read_history_candles(symbol, resolution, start, end):
 def _read_database_history_cache(key, start, end):
     """Read a validated window or assemble it from canonical SQLite candles."""
     global _DATABASE_CACHE_LAST_ERROR
+    # Index intraday context is deliberately short-lived. Do not let SQLite's
+    # durable history cache bypass the same freshness policy as memory/disk.
+    if key[0].endswith("-INDEX") and key[1] in {"5", "15"}:
+        return None
     with _CACHE_LOCK:
         _DATABASE_CACHE_LAST_ERROR = None
     try:
@@ -374,7 +379,12 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     key=(canonical_symbol(symbol),resolution,days,end.isoformat())
     ttl = _CACHE_TTL[resolution] if cache_ttl_seconds is None else max(0.0, float(cache_ttl_seconds))
     if use_cache:
-        cache_ttl = max(ttl, 24 * 60 * 60) if require_cached else ttl
+        # Cache-only means "never dispatch REST", not "ignore freshness".
+        # Index intraday context always retains its explicitly configured short TTL.
+        cache_ttl = (
+            ttl if key[0].endswith("-INDEX") and resolution in {"5", "15"}
+            else max(ttl, 24 * 60 * 60) if require_cached else ttl
+        )
         cached = _cached_history(key, start, end, cache_ttl)
         if cached is not None:
             from services.fyers_rest_telemetry import record_cache_hit
@@ -405,14 +415,15 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 return cached
         payload={"symbol":key[0],"resolution":resolution,"date_format":"1",
           "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
-        assert_fyers_rest_available()
         wait_seconds = budget_wait_seconds
         if wait_seconds is None:
             wait_seconds = 65.0 if resolution == "D" else 1.5
-        _wait_for_depth_rate_slot(max_wait_seconds=wait_seconds)
         from services.fyers_rest_telemetry import record_request, record_outcome
         request_event_id = record_request("history")
-        try:response=run_fyers_rest_call("history",payload)
+        try:
+            response = run_fyers_rest_call(
+                "history", payload, rate_limit_wait_seconds=wait_seconds,
+            )
         except Exception as exc:
             record_outcome(request_event_id, "RATE_LIMITED" if any(x in str(exc).lower() for x in ("429", "-360", "rate limit", "too many")) else "ERROR")
             record_fyers_rate_limit({"message": str(exc)})

@@ -246,11 +246,15 @@ def test_daily_prefilter_prepares_reusable_turnover_and_adr_features():
     assert features["relative_strength"] == 50
 
 
-def test_research_liquidity_score_uses_precomputed_turnover_without_changing_weights():
+def test_research_liquidity_score_uses_turnover_and_does_not_rescore_spread():
+    from decimal import Decimal
     from routers.strategy import _research_liquidity_score
 
-    # ₹5 crore turnover earns 100 points; a 0.04% spread earns 50.
-    assert _research_liquidity_score("50000000", "0.04") == 85
+    score = _research_liquidity_score("50000000", "0.04")
+    assert score == Decimal("100")
+    low_turnover = _research_liquidity_score("100000", "0.04")
+    assert low_turnover < score
+    assert _research_liquidity_score("100000", None) == low_turnover
 
 
 def test_trailing_session_integrity_reports_exact_rejected_session_counts_and_reasons():
@@ -276,7 +280,7 @@ def test_trailing_session_integrity_reports_exact_rejected_session_counts_and_re
     assert result["observed_session_count"] == 20
     assert result["session_bar_counts"]["ABC"][sessions[4]] == 68
     assert result["rejected_symbols"]["ABC"] == [sessions[4]]
-    assert result["rejected_session_reasons"]["ABC"][sessions[4]] == "BAR_COUNT_OUTSIDE_72_TO_75_OR_COUNT_MISMATCH"
+    assert result["rejected_session_reasons"]["ABC"][sessions[4]] == "OUT_OF_ORDER_OR_DUPLICATE_BAR"
 
 
 def test_trailing_session_integrity_reports_insufficient_bars_without_timestamps():
@@ -332,7 +336,7 @@ def test_trailing_session_integrity_excludes_two_recognized_post_close_bars():
     )
 
     assert result["valid"] is True
-    assert result["session_bar_counts"]["ABC"][last_day] == 75
+    assert result["regular_session_bar_counts"]["ABC"][last_day] == 75
     assert len(result["excluded_extended_session_timestamps"]["ABC"][last_day]) == 2
 
 
@@ -361,6 +365,61 @@ def test_trailing_session_integrity_rejects_unrecognized_extra_bar_after_close()
 
     assert result["valid"] is False
     assert result["timestamp_errors"]["ABC"][last_day] == "BAR_OUTSIDE_REGULAR_SESSION_NOT_RECOGNIZED_AS_EXTENDED"
+
+
+def test_trailing_session_integrity_rejects_more_than_two_extended_bars():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from services.scanner import validate_trailing_20_sessions
+
+    ist = ZoneInfo("Asia/Kolkata")
+    days = [(datetime(2026, 1, 1, tzinfo=ist).date() + timedelta(days=i)).isoformat()
+            for i in range(20)]
+    stamps = {}
+    counts = {}
+    for day in days:
+        start = datetime.fromisoformat(day).replace(hour=9, minute=15, tzinfo=ist)
+        stamps[day] = [int((start + timedelta(minutes=5 * i)).timestamp()) for i in range(75)]
+        counts[day] = 75
+    last = days[-1]
+    close = datetime.fromisoformat(last)
+    stamps[last].extend([
+        int(close.replace(hour=15, minute=30, tzinfo=ist).timestamp()),
+        int(close.replace(hour=15, minute=35, tzinfo=ist).timestamp()),
+        int(close.replace(hour=15, minute=40, tzinfo=ist).timestamp()),
+    ])
+    counts[last] += 3
+
+    result = validate_trailing_20_sessions(
+        sessions=days, bars_by_symbol={"ABC": counts},
+        timestamps_by_symbol={"ABC": stamps}, expected_sessions=days,
+    )
+    assert result["timestamp_errors"]["ABC"][last] == "TOO_MANY_EXTENDED_SESSION_BARS"
+
+
+def test_trailing_session_integrity_rejects_fewer_than_72_regular_bars():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from services.scanner import validate_trailing_20_sessions
+
+    ist = ZoneInfo("Asia/Kolkata")
+    days = [(datetime(2026, 1, 1, tzinfo=ist).date() + timedelta(days=i)).isoformat()
+            for i in range(20)]
+    stamps = {}
+    counts = {}
+    for day in days:
+        start = datetime.fromisoformat(day).replace(hour=9, minute=15, tzinfo=ist)
+        stamps[day] = [int((start + timedelta(minutes=5 * i)).timestamp()) for i in range(75)]
+        counts[day] = 75
+    last = days[-1]
+    stamps[last] = stamps[last][:71]
+    counts[last] = 71
+
+    result = validate_trailing_20_sessions(
+        sessions=days, bars_by_symbol={"ABC": counts},
+        timestamps_by_symbol={"ABC": stamps}, expected_sessions=days,
+    )
+    assert result["timestamp_errors"]["ABC"][last] == "REGULAR_SESSION_BAR_COUNT_OUTSIDE_72_TO_75"
 
 
 def test_instrument_master_cache_only_mode_fails_with_explicit_preload_reason(tmp_path, monkeypatch):

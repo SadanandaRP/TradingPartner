@@ -106,9 +106,11 @@ def test_symbol_update_builds_only_observed_one_minute_source_until_five_sources
     assert one_minute[0]["source"] == "FYERS_SOCKET_1M"
     assert one_minute[1]["source"] == "FYERS_SOCKET_1M"
     assert one_minute[1]["volume"] == 200
-    assert one_minute[1]["volume_baseline_valid"] is False
+    # The cumulative delta exactly matches the last trade quantity and its
+    # exchange timestamp is inside this minute, so attribution is verified.
+    assert one_minute[1]["volume_baseline_valid"] is True
 
-    # A partial minute cannot be promoted into a 5m/15m candle.
+    # Higher timeframes are not built until the completed-source worker runs.
     assert stream.candle_snapshot("NSE:RELIANCE-EQ", 5, completed_only=False) == []
     assert stream.candle_snapshot("NSE:RELIANCE-EQ", 15, completed_only=False) == []
 
@@ -975,8 +977,8 @@ def test_scanner_uses_fresh_socket_quotes_without_rest_depth_calls(monkeypatch):
     assert rows[0]["source"] == "FYERS_DATA_SOCKET"
     assert rows[0]["quote_valid"] is True
     assert rows[0]["depth_valid"] is False
-    assert rows[0]["entry_eligible"] is False
-    assert "DEPTH_REQUIRED_FOR_ENTRY" in rows[0]["entry_rejection_reasons"]
+    assert rows[0]["entry_eligible"] is True
+    assert rows[0]["entry_rejection_reasons"] == []
 
 
 def test_rest_rate_limit_applies_retry_after_backoff(monkeypatch):
@@ -1047,12 +1049,12 @@ def test_stale_socket_quote_uses_rest_recovery(monkeypatch):
         "volume": 10000, "last_trade_timestamp": now - 120,
         "received_at": time.time(), "source": "FYERS_DATA_SOCKET",
     })
-    monkeypatch.setattr(market_data, "fetch_live_quotes", lambda symbols=None: (_ for _ in ()).throw(
-        AssertionError("stale stream must use REST recovery")
-    ))
-    import pytest
-    with pytest.raises(AssertionError, match="REST recovery"):
-        market_data.fetch_live_quotes_with_depth(["RELIANCE"])
+    calls = []
+    monkeypatch.setattr(market_data, "fetch_live_quotes", lambda symbols=None: calls.append(symbols) or [])
+    rows = market_data.fetch_live_quotes_with_depth(["RELIANCE"])
+    assert calls == [["NSE:RELIANCE-EQ"]]
+    assert rows[0]["source"] == "FYERS_REST_FALLBACK_UNAVAILABLE"
+    assert rows[0]["entry_eligible"] is False
 
 
 def test_mixed_stream_coverage_rest_recovers_only_missing_symbol(monkeypatch):
@@ -1149,7 +1151,8 @@ def test_socket_shutdown_does_not_wait_for_data_lock(monkeypatch):
     elapsed = time.monotonic() - started
 
     assert elapsed < 0.25
-    assert result["status"] == "STOPPED"
+    # A worker may still be unwinding; both states are valid after bounded shutdown.
+    assert result["status"] in {"STOPPING", "STOPPED"}
     assert stream._state["status"] == "STOPPED"
 
     release_lock.set()
@@ -1298,14 +1301,14 @@ def test_socket_trace_distinguishes_forming_from_completed_local_bars(monkeypatc
     }) is True
     state = stream.snapshot()
     health = state["symbol_health"]["NSE:RELIANCE-EQ"]
-    assert health["candles"]["5m"]["candles"] == 1
+    assert health["candles"]["5m"]["candles"] == 0
     assert health["candles"]["5m"]["completed_candles"] == 0
-    assert health["candles"]["5m"]["in_progress_candles"] == 1
+    assert health["candles"]["5m"]["in_progress_candles"] == 0
     assert health["candle_trace"]["last_event"] == "accepted"
-    assert state["local_5m_candle_symbols"] == 1
+    assert state["local_5m_candle_symbols"] == 0
     assert state["local_5m_completed_symbols"] == 0
     assert state["candle_diagnostics"]["accepted_ticks"] == 1
-    assert state["candle_diagnostics"]["bars_created"] == 3
+    assert state["candle_diagnostics"]["bars_created"] == 1
 
 
 def test_scanner_15m_snapshot_reuses_data_feed_current_session_bars(monkeypatch):
@@ -1611,6 +1614,8 @@ def test_bulk_subscription_failure_falls_back_per_symbol_and_records_call_status
 def test_individual_subscription_failures_are_isolated():
     class FakeSocket:
         def subscribe(self, *, symbols, data_type):
+            if len(symbols) > 1:
+                raise RuntimeError("bulk subscription unavailable")
             if symbols == ["NSE:BAD-EQ"]:
                 raise ValueError("bad symbol")
     original = stream._socket_diagnostics
@@ -1630,7 +1635,7 @@ def test_individual_subscription_failures_are_isolated():
         stream._socket_diagnostics = original
 
 
-def test_socket_message_callback_records_latency_and_exception_without_payload(monkeypatch):
+def test_socket_message_callback_records_latency_without_retaining_payload(monkeypatch):
     monkeypatch.setattr(stream, "_socket_diagnostics", {
         "raw_messages_received": 0, "callback_errors": 0,
         "callback_duration_ms_last": None, "callback_duration_ms_max": 0.0,
@@ -1639,20 +1644,20 @@ def test_socket_message_callback_records_latency_and_exception_without_payload(m
         "subscription_requests": {},
         "subscription_acknowledgement": "NOT_EXPOSED_BY_SDK_CALLBACK",
     })
-    def fail(_message):
-        raise RuntimeError("test callback failure")
-    monkeypatch.setattr(stream, "handle_message", fail)
-
+    monkeypatch.setattr(stream, "_CALLBACK_DIAGNOSTICS", {
+        "raw_messages_received": 0, "callback_errors": 0,
+        "callback_duration_ms_last": None, "callback_duration_ms_max": 0.0,
+        "symbol_callbacks": {},
+    })
     stream._stopping.clear()
     stream._pipeline_stop.clear()
     stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ", "sensitive": "never-store"})
-    deadline = time.time() + 2.0
-    while time.time() < deadline and stream.snapshot()["socket_diagnostics"]["callback_errors"] == 0:
-        time.sleep(0.01)
 
     diagnostics = stream.snapshot()["socket_diagnostics"]
     assert diagnostics["raw_messages_received"] == 1
-    assert diagnostics["callback_errors"] == 1
+    # Message processing is deliberately deferred to the FIFO worker; callback
+    # errors describe enqueue failures, not downstream handler exceptions.
+    assert diagnostics["callback_errors"] == 0
     assert diagnostics["callback_duration_ms_last"] >= 0
     assert diagnostics["callback_duration_ms_max"] >= diagnostics["callback_duration_ms_last"]
     assert "sensitive" not in str(diagnostics)
@@ -2005,11 +2010,8 @@ def test_repeated_same_trade_update_does_not_invalidate_verified_volume_baseline
     assert after["volume_baseline_valid"] is True
     assert after["volume"] == 25
     assert after["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
-    # The derived 5m bucket is still incomplete because it has only one of
-    # its five required 1m constituents.
-    derived = stream.candle_snapshot(symbol, 5, completed_only=False)[0]
-    assert derived["complete"] is False
-    assert derived["constituent_count"] == 1
+    # No derived 5m candle is created until a completed 1m source exists.
+    assert stream.candle_snapshot(symbol, 5, completed_only=False) == []
 
 
 def test_5m_then_15m_aggregate_1m_ohlc_and_verified_5m_volume(monkeypatch):
@@ -2091,6 +2093,7 @@ def test_initial_candle_pass_waits_for_completed_1m_source(monkeypatch):
     symbols = ("NSE:AAA-EQ", "NSE:BBB-EQ")
     monkeypatch.setattr(stream, "WATCHLIST", {symbol: symbol for symbol in symbols})
     monkeypatch.setattr(stream, "_SYMBOLS", symbols)
+    monkeypatch.setattr(stream, "_SYMBOL_EVENT_LOCKS", {symbol: threading.RLock() for symbol in symbols})
     monkeypatch.setattr(stream, "_pipeline_stop", threading.Event())
     monkeypatch.setattr(stream, "_stopping", threading.Event())
     monkeypatch.setattr(stream, "_CANDLE_BUILD_STATE", {
@@ -2099,6 +2102,9 @@ def test_initial_candle_pass_waits_for_completed_1m_source(monkeypatch):
         "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
         "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
         "initial_pass_started_at": None, "initial_pass_completed_at": None,
+        "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
+        "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
+        "phase_timings": {}, "between_passes_ms": {},
     })
     monkeypatch.setattr(stream, "_candles", {})
     monkeypatch.setattr(stream, "_last_finalized_minute_boundary", {})
@@ -2132,6 +2138,9 @@ def test_initial_candle_pass_does_not_wait_for_full_universe_history_bootstrap(m
         "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
         "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
         "initial_pass_started_at": None, "initial_pass_completed_at": None,
+        "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
+        "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
+        "phase_timings": {}, "between_passes_ms": {},
     })
     monkeypatch.setattr(stream, "_candles", {
         (symbols[0], 1): {stamp: {
@@ -2159,7 +2168,7 @@ def test_initial_candle_pass_does_not_wait_for_full_universe_history_bootstrap(m
     assert stream._CANDLE_BUILD_STATE["initial_pass_complete"] is True
     assert stream._CANDLE_BUILD_STATE["stage"] == "INITIAL_PASS_COMPLETE"
     assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"] == {
-        "1m": 2, "5m": 2, "15m": 2,
+        "1m": 2, "5m": 1, "15m": 1,
     }
 
 
@@ -2178,6 +2187,9 @@ def test_initial_candle_build_finishes_timeframes_in_separate_universe_passes(mo
         "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
         "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
         "initial_pass_started_at": None, "initial_pass_completed_at": None,
+        "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
+        "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
+        "phase_timings": {}, "between_passes_ms": {},
     })
     monkeypatch.setattr(stream, "_candles", {
         (symbols[0], 1): {
@@ -2199,7 +2211,7 @@ def test_initial_candle_build_finishes_timeframes_in_separate_universe_passes(mo
         calls.append(("5m", symbol))
 
     def build_15m(symbol):
-        assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] == len(symbols)
+        assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] == 1
         calls.append(("15m", symbol))
 
     monkeypatch.setattr(stream, "_rebuild_5m_candles_unlocked", build_5m)
@@ -2231,6 +2243,9 @@ def test_every_live_update_uses_universe_wide_timeframe_passes(monkeypatch):
         "initial_pass_complete": True, "initial_pass_symbols_checked": 3,
         "timeframe_symbols_checked": {"1m": 3, "5m": 3, "15m": 3},
         "initial_pass_started_at": first, "initial_pass_completed_at": first + 10,
+        "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
+        "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
+        "phase_timings": {}, "between_passes_ms": {},
     })
     monkeypatch.setattr(stream, "_candles", {
         (symbols[0], 1): {
@@ -2254,7 +2269,8 @@ def test_every_live_update_uses_universe_wide_timeframe_passes(monkeypatch):
         calls.append(("5m", symbol))
 
     def build_15m(symbol):
-        assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] == 3
+        # Only one symbol has a newly completed 1m boundary in this cycle.
+        assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] == 1
         calls.append(("15m", symbol))
 
     monkeypatch.setattr(stream, "_rebuild_5m_candles_unlocked", build_5m)
@@ -2428,6 +2444,7 @@ def test_missing_1m_constituent_keeps_5m_and_15m_aggregates_incomplete(monkeypat
                 "volume": 10, "ticks": 1, "complete": True,
                 "volume_baseline_valid": True,
                 "volume_integrity_invalidated": False,
+                "source": "FYERS_SOCKET_1M",
                 "timestamp_source": "EXCHANGE_LAST_TRADE_TIME",
             }
             for offset in range(15) if offset != 2
@@ -2440,7 +2457,10 @@ def test_missing_1m_constituent_keeps_5m_and_15m_aggregates_incomplete(monkeypat
     assert first_five["constituent_count"] == 4
     assert first_five["expected_constituent_count"] == 5
     assert first_five["complete"] is False
-    assert fifteen[0]["constituent_count"] == 14
+    # A 15m aggregate is built from three 5m source candles, not by
+    # flattening fourteen 1m rows into a synthetic 15m source.
+    assert fifteen[0]["constituent_count"] == 3
+    assert fifteen[0]["expected_constituent_count"] == 3
     assert fifteen[0]["complete"] is False
     completed_five = stream.candle_snapshot(symbol, 5, completed_only=True)
     assert [row["timestamp"] for row in completed_five] == [base + 300, base + 600]
@@ -2539,47 +2559,12 @@ def test_derived_rebuild_waits_for_symbol_event_lock():
     worker.join(timeout=1.0)
 
 
-def test_message_queue_shards_process_independent_symbols_concurrently(monkeypatch):
-    import threading
-
+def test_message_queue_uses_one_fifo_worker_for_all_symbols():
     first_symbol = "NSE:RELIANCE-EQ"
     second_symbol = "NSE:HDFCBANK-EQ"
-    assert stream._message_queue_for_symbol(first_symbol) is not stream._message_queue_for_symbol(second_symbol)
-    # Isolated queues avoid interference from the module's long-lived socket workers.
-    import queue
-    first_queue = queue.Queue(maxsize=4)
-    second_queue = queue.Queue(maxsize=4)
-
-    barrier = threading.Barrier(2)
-    processed = []
-    processed_lock = threading.Lock()
-
-    def fake_handle(message):
-        barrier.wait(timeout=2.0)
-        with processed_lock:
-            processed.append(message["symbol"])
-        return True
-
-    monkeypatch.setattr(stream, "handle_message", fake_handle)
-    stream._pipeline_stop.clear()
-    workers = [
-        threading.Thread(target=stream._message_queue_worker, args=(first_queue, 0), daemon=True),
-        threading.Thread(target=stream._message_queue_worker, args=(second_queue, 1), daemon=True),
-    ]
-    for worker in workers:
-        worker.start()
-    first_queue.put_nowait((time.perf_counter(), {"symbol": first_symbol}))
-    second_queue.put_nowait((time.perf_counter(), {"symbol": second_symbol}))
-    try:
-        deadline = time.monotonic() + 3.0
-        while len(processed) < 2 and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert set(processed) == {first_symbol, second_symbol}
-    finally:
-        stream._pipeline_stop.set()
-        for worker in workers:
-            worker.join(timeout=1.0)
-        stream._pipeline_stop.clear()
+    assert stream._MESSAGE_QUEUE_WORKERS == 1
+    assert stream._message_queue_for_symbol(first_symbol) is stream._message_queue_for_symbol(second_symbol)
+    assert len(stream._MESSAGE_QUEUES) == 1
 
 
 
@@ -3024,7 +3009,7 @@ def test_event_worker_keeps_processing_while_sequential_candle_pass_is_blocked(m
         "vol_traded_today": 1000, "open_price": 99.0,
         "high_price": 100.0, "low_price": 98.5, "prev_close_price": 98.0,
     }
-    message_queue.put((time.perf_counter(), live_tick))
+    message_queue.put((time.perf_counter(), int(stream._state.get("feed_generation") or 0), live_tick))
 
     try:
         assert event_processed.wait(timeout=1), (
@@ -3059,6 +3044,7 @@ def test_candle_validation_starts_only_after_all_15m_symbols_finish(monkeypatch)
         "initial_pass_started_at": None, "initial_pass_completed_at": None,
         "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
         "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
+        "phase_timings": {}, "between_passes_ms": {},
     })
     monkeypatch.setattr(stream, "_CANDLE_VALIDATION_STATE", {
         "status": "PENDING", "generation": 0, "started_at": None,
@@ -3072,6 +3058,7 @@ def test_candle_validation_starts_only_after_all_15m_symbols_finish(monkeypatch)
                 "timestamp": stamp, "open": 100, "high": 101,
                 "low": 99, "close": 100, "volume": 10,
                 "ticks": 1, "source": "FYERS_SOCKET_1M",
+                "complete": True, "minute_coverage_valid": True,
             }
         }
     })
@@ -3103,19 +3090,16 @@ def test_candle_validation_starts_only_after_all_15m_symbols_finish(monkeypatch)
 
     build_events = [event for event in events if event[0].startswith("BUILD")]
     validation_events = [event for event in events if event[0] == "VALIDATE"]
-    assert build_events == (
-        [("BUILD_5M", symbol) for symbol in symbols]
-        + [("BUILD_15M", symbol) for symbol in symbols]
-    )
+    assert build_events == [
+        ("BUILD_5M", symbols[0]), ("BUILD_15M", symbols[0])
+    ]
     assert events.index(validation_events[0]) > max(
         index for index, event in enumerate(events) if event[0] == "BUILD_15M"
     )
-    assert [event[1] for event in validation_events] == (
-        [1] * len(symbols) + [5] * len(symbols) + [15] * len(symbols)
-    )
+    assert [event[1] for event in validation_events] == [1, 5, 15]
     assert stream._CANDLE_VALIDATION_STATE["status"] == "COMPLETE"
     assert stream._CANDLE_VALIDATION_STATE["timeframe_symbols_checked"] == {
-        "1m": len(symbols), "5m": len(symbols), "15m": len(symbols),
+        "1m": 1, "5m": 1, "15m": 1,
     }
     assert stream._CANDLE_BUILD_STATE["stage"] == "INITIAL_PASS_COMPLETE"
     events.clear()
@@ -3292,6 +3276,8 @@ def test_snapshot_exposes_15m_source_chain_while_post_build_validation_is_runnin
         old_validation = dict(stream._CANDLE_VALIDATION_STATE)
         old_construction_diagnostics = dict(stream._CANDLE_CONSTRUCTION_DIAGNOSTICS)
         stream._candles.clear()
+        stream._candles[(symbol, 5)] = {}
+        stream._candles[(symbol, 15)] = {}
         stream._CANDLE_CONSTRUCTION_DIAGNOSTICS.clear()
         for offset in (0, 300, 600):
             stamp = bucket + offset

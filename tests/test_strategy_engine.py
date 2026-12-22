@@ -62,6 +62,22 @@ def test_cost_inclusive_sizing_and_non_finite_values_fail_closed():
     with pytest.raises(ValueError,match="LONG or SHORT"):
         target_stop_r("2","100","1","SIDEWAYS")
 
+def test_adr_runway_uses_consumed_session_high_low_range_not_net_directional_travel():
+    from services.strategy_engine import stop_and_runway_diagnostic
+    levels, reason = stop_and_runway_diagnostic(
+        "LONG", "100", {"low":"99","high":"100"}, "1", "0.05", ["120"], "10", "8", None)
+    assert levels is None and reason == "MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+
+
+def test_obstacle_buffer_uses_observed_spread_and_one_tick_floor():
+    from services.strategy_engine import stop_and_runway_diagnostic
+    levels, reason = stop_and_runway_diagnostic(
+        "LONG", "100", {"low":"99.5","high":"100"}, "1", "0.05", ["103"], "10", "0", "0.20")
+    assert reason is None
+    assert levels["obstacle_buffer"] == Decimal("0.20")
+    assert levels["runway"] == Decimal("2.80")
+
+
 def test_directional_session_travel_uses_side_and_session_open():
     from services.strategy_engine import directional_session_travel
     assert directional_session_travel("LONG","102","100")==Decimal("2")
@@ -70,14 +86,14 @@ def test_directional_session_travel_uses_side_and_session_open():
     assert directional_session_travel("SHORT","102","100")==Decimal("0")
 
 
-def test_stop_runway_rejects_when_next_or_previous_fifty_rupee_level_is_too_close():
+def test_fixed_fifty_rupee_round_levels_do_not_create_artificial_obstacles():
     from services.strategy_engine import stop_and_runway
     long_result=stop_and_runway("LONG","149",{"low":"148.5","high":"149"},
         "1","0.05",["200"],"100","0")
     short_result=stop_and_runway("SHORT","151",{"low":"151","high":"152.5"},
         "1","0.05",["100"],"100","0")
-    assert long_result is None
-    assert short_result is None
+    assert long_result is not None and long_result["r_available"] >= Decimal("2")
+    assert short_result is not None and short_result["r_available"] >= Decimal("2")
 
 
 def test_impulse_pullback_windows_cover_all_disjoint_allowed_lengths():
@@ -141,6 +157,31 @@ def test_aggregate_15m_uses_only_three_real_contiguous_five_minute_bars():
     assert aggregate_15m(rows[:2]) == []
 
 
+def test_strategy_uses_batch_indicators_when_rolling_snapshot_is_not_synchronized(monkeypatch):
+    import services.strategy_engine as engine
+    candles5 = bars(60)
+    candles15 = bars(30)
+    called = []
+    original_ema = engine.ema
+    def tracked_ema(*args, **kwargs):
+        called.append(True)
+        return original_ema(*args, **kwargs)
+    monkeypatch.setattr(engine, "ema", tracked_ema)
+    snapshot = {
+        "status": "READY", "rolling_sync_status": "PENDING_BUILDER_UPDATE",
+        "latest_5m_timestamp": candles5[-1]["timestamp"],
+        "latest_15m_timestamp": candles15[-1]["timestamp"],
+        "feed_generation": 7, "ema20": "999", "atr14": "999",
+        "vwap": "999", "relative_volume20": "999", "adx14": "999",
+    }
+    engine.evaluate_setup(
+        "TEST", candles5, candles15, tick_size=".05", obstacles=["120"],
+        adr_abs="10", day_range="1", indicator_snapshot=snapshot,
+        feed_generation=7,
+    )
+    assert called
+
+
 def test_no_signal_returns_setup_stage_diagnostics():
     candles = bars(60)
     session = bars(10)
@@ -161,8 +202,8 @@ def test_stop_and_runway_diagnostics_distinguish_stop_distance_from_2r_runway():
     stop_levels, stop_reason = stop_and_runway_diagnostic(
         "LONG", "100", {"low": "98.9", "high": "100"}, "1", ".05",
         ["110"], "10", "0")
-    assert stop_levels is None
-    assert stop_reason == "STOP_DISTANCE_OUT_OF_RANGE"
+    assert stop_levels is not None
+    assert stop_reason is None
 
     runway_levels, runway_reason = stop_and_runway_diagnostic(
         "LONG", "100", {"low": "99", "high": "100"}, "1", ".05",
@@ -180,8 +221,42 @@ def test_stop_and_runway_diagnostics_distinguish_stop_distance_from_2r_runway():
         "level_validation_failures": 0}) == "STOP_DISTANCE_OUT_OF_RANGE"
     assert setup_no_signal_reason({
         "valid_triggers": 0, "score_passes": 0,
+        "windows_tested": 2,
+        "window_records": [
+            {"rejection_stage": "IMPULSE", "rejection_reason": "IMPULSE_NOT_DIRECTIONAL"},
+            {"attempts": [{
+                "rejection_stage": "PULLBACK_RETRACEMENT",
+                "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"}]},
+        ],
         "stop_distance_failures": 0, "runway_failures": 0,
-        "level_validation_failures": 0}) == "NO_VALID_IMPULSE_PULLBACK_TRIGGER"
+        "level_validation_failures": 0}) == "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+
+
+def test_setup_no_signal_reason_reports_actual_trigger_failure():
+    from services.strategy_engine import setup_no_signal_reason
+
+    diagnostics = {
+        "valid_triggers": 0, "score_passes": 0, "windows_tested": 1,
+        "window_records": [{"attempts": [{
+            "rejection_stage": "TRIGGER_CONFIRMATION",
+            "rejection_reason": "TRIGGER_CLOSE_NOT_ABOVE_PREVIOUS_HIGH,BODY_BELOW_50_PERCENT",
+        }]}],
+    }
+    assert setup_no_signal_reason(diagnostics) == (
+        "TRIGGER_CLOSE_NOT_ABOVE_PREVIOUS_HIGH,BODY_BELOW_50_PERCENT"
+    )
+
+
+def test_setup_no_signal_reason_reports_gap_when_no_setup_window_is_valid():
+    from services.strategy_engine import setup_no_signal_reason
+
+    assert setup_no_signal_reason({
+        "valid_triggers": 0, "score_passes": 0, "windows_tested": 1,
+        "window_records": [{
+            "rejection_stage": "SETUP_WINDOW",
+            "rejection_reason": "GAP_IN_SETUP_WINDOW",
+        }],
+    }) == "GAP_IN_SETUP_WINDOW"
 
 
 def test_setup_diagnostics_record_every_window_and_latest_candle_evidence():
@@ -220,3 +295,68 @@ def test_trigger_diagnostic_exposes_exact_existing_long_comparisons():
     assert failed["checks"]["previous_bar_break"] is True
     assert failed["checks"]["vwap_distance_within_2_2_atr"] is False
     assert "vwap_distance_within_2_2_atr" in failed["failed_checks"]
+
+
+def test_missing_spread_uses_neutral_score_without_fabricating_a_value():
+    from services.strategy_engine import candle_conviction_spread_score
+    candle = {"open":"100", "high":"102", "low":"99", "close":"101.8"}
+    score = candle_conviction_spread_score("LONG", candle, None)
+    assert Decimal("0") <= score <= Decimal("100")
+
+
+def test_observed_spread_above_one_percent_is_scored_smoothly():
+    from services.strategy_engine import candle_conviction_spread_score
+    candle = {"open":"100", "high":"102", "low":"99", "close":"101.8"}
+    low = candle_conviction_spread_score("LONG", candle, "0.5")
+    high = candle_conviction_spread_score("LONG", candle, "1.5")
+    assert high < low
+
+
+def test_strategy_signal_preserves_tick_size_for_executable_entry_contract(monkeypatch):
+    import services.strategy_engine as engine
+
+    session = bars(10)
+    # A rising impulse followed by a 50% retracement and bullish trigger.
+    session[-5].update({"open":"100", "high":"101", "low":"99", "close":"100.5"})
+    session[-4].update({"open":"100.5", "high":"102", "low":"100", "close":"101.5"})
+    session[-3].update({"open":"101.5", "high":"103", "low":"101", "close":"102.5"})
+    session[-2].update({"open":"102.5", "high":"102.8", "low":"101", "close":"101.5"})
+    session[-1].update({"open":"101.5", "high":"103", "low":"101.2", "close":"102.5"})
+    impulse = session[-5:-2]
+    pullback = session[-2:-1]
+    monkeypatch.setattr(engine, "disjoint_impulse_pullback_windows",
+        lambda rows: [(3, 1, impulse, pullback)])
+    monkeypatch.setattr(engine, "ema", lambda values, period: [Decimal("100")] * len(values))
+    monkeypatch.setattr(engine, "atr", lambda candles, period=14: [Decimal("1")] * len(candles))
+    monkeypatch.setattr(engine, "vwap", lambda candles: [Decimal("100")] * len(candles))
+    monkeypatch.setattr(engine, "relative_volume", lambda candles, lookback=20: [Decimal("2")] * len(candles))
+    monkeypatch.setattr(engine, "adx", lambda candles, period=14: [Decimal("25")] * len(candles))
+    monkeypatch.setattr(engine, "trigger_diagnostic", lambda *args: {"passed": True, "failed_checks": []})
+    monkeypatch.setattr(engine, "score_signal", lambda parts: Decimal("90"))
+    monkeypatch.setattr(engine, "stop_and_runway_diagnostic", lambda *args: (
+        {"stop": Decimal("100.5"), "one_r": Decimal("2"), "runway": Decimal("6"),
+         "r_available": Decimal("3"), "target": Decimal("102")}, None))
+
+    result = engine.evaluate_setup("TEST", bars(60), bars(60), tick_size="0.05",
+        obstacles=["110"], adr_abs="20", day_range="3", day_open="100",
+        session_candles=session, time_of_day_rvol="2")
+
+    assert result["status"] == "SIGNAL"
+    assert result["tick_size"] == "0.05"
+    assert result["runway_constraints"]["travel_basis"] == "DIRECTIONAL_FROM_SESSION_OPEN_DIAGNOSTIC_ONLY"
+    assert result["runway_constraints"]["adr_basis"] == "14_COMPLETED_SESSION_AVERAGE_HIGH_LOW_RANGE_MINUS_CURRENT_SESSION_HIGH_LOW"
+    # The exact signal payload must be accepted by the executable order contract.
+    from services.execution_contract import build_executable_order_terms
+    terms = build_executable_order_terms(result, {
+        "quote_valid": True, "quote_fresh": True, "source": "FYERS",
+        "bid": "102.45", "ask": "102.50",
+    })
+    assert terms["tick_size"] == "0.05"
+
+
+def test_relative_strength_score_is_mirrored_for_short_direction():
+    from services.strategy_engine import directional_relative_strength_score
+    assert directional_relative_strength_score("80", "LONG") == Decimal("80")
+    assert directional_relative_strength_score("80", "SHORT") == Decimal("20")
+    assert directional_relative_strength_score("50", "LONG") == Decimal("50")
+    assert directional_relative_strength_score("50", "SHORT") == Decimal("50")

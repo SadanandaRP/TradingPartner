@@ -195,31 +195,35 @@ def round_target_to_tick(price, tick_size, side):
     if rounded<=0:raise ValueError("rounded target must remain positive")
     return rounded
 
-def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
-    """Return stop/runway levels plus a precise failure stage for research diagnostics."""
+def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,session_range_consumed,spread_pct=None):
+    """Calculate conservative runway after consumed session range and executable spread."""
     e,a=dec(entry),dec(atr14);ts=dec(tick)
     if a<=0 or ts<=0:return None,"STOP_DISTANCE_INPUT_INVALID"
-    min_dist=max(a,e*D("0.0045"));max_dist=min(a*D("2.5"),e*D("0.015"))
-    if min_dist>max_dist:return None,"STOP_DISTANCE_BOUNDS_INFEASIBLE"
+    if side not in {"LONG","SHORT"}:return None,"INVALID_SETUP_DIRECTION"
+    consumed=dec(session_range_consumed)
+    spread=D(0) if spread_pct is None else dec(spread_pct)
+    if consumed<0 or spread<0:return None,"RUNWAY_CONSUMPTION_OR_SPREAD_INVALID"
     raw=dec(pullback["low"])-D("0.5")*a if side=="LONG" else dec(pullback["high"])+D("0.5")*a
     mode=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
     sl=(raw/ts).to_integral_value(rounding=mode)*ts
+    if (side=="LONG" and sl>=e) or (side=="SHORT" and sl<=e) or sl<=0:
+        return None,"STOP_NOT_BEYOND_SETUP_INVALIDATION"
     one_r=abs(e-sl)
-    if not min_dist<=one_r<=max_dist:return None,"STOP_DISTANCE_OUT_OF_RANGE"
+    if one_r<=0:return None,"STOP_DISTANCE_INPUT_INVALID"
     levels=[dec(x) for x in obstacles]
-    # The next/previous ₹50 round-number level is a mandatory obstacle.
-    if side=="LONG":
-        levels.append(((e/D("50")).to_integral_value(rounding=ROUND_FLOOR)+1)*D("50"))
-    else:
-        levels.append(((e/D("50")).to_integral_value(rounding=ROUND_CEILING)-1)*D("50"))
-    forward=[x-e for x in levels if x>e] if side=="LONG" else [e-x for x in levels if x<e]
-    if not forward:return None,"RUNWAY_OBSTACLE_UNAVAILABLE"
-    runway=min(min(forward),max(D(0),D("0.85")*dec(adr_abs)-dec(travelled)))
-    if runway/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+    obstacle_buffer=max(ts,e*spread/D(100))
+    forward=[max(D(0),x-e-obstacle_buffer) for x in levels if x>e] if side=="LONG" else [max(D(0),e-x-obstacle_buffer) for x in levels if x<e]
+    adr_capacity=D("0.85")*dec(adr_abs)
+    adr_runway=max(D(0),adr_capacity-consumed)
+    runway=min(min(forward),adr_runway) if forward else adr_runway
+    if runway<=0 or runway/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
     target_raw=e+(D("2.0")*one_r if side=="LONG" else -D("2.0")*one_r)
     target=round_target_to_tick(target_raw,ts,side)
     if abs(target-e)/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
-    return {"stop":sl,"one_r":one_r,"runway":runway,"r_available":runway/one_r,"target":target},None
+    return {"stop":sl,"one_r":one_r,"runway":runway,"r_available":runway/one_r,
+            "target":target,"adr_capacity":adr_capacity,"adr_runway":adr_runway,
+            "obstacle_buffer":obstacle_buffer,
+            "nearest_buffered_obstacle_distance":min(forward) if forward else None},None
 
 
 def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
@@ -230,23 +234,52 @@ def stop_and_runway(side,entry,pullback,atr14,tick,obstacles,adr_abs,travelled):
 
 
 def setup_no_signal_reason(diagnostics):
-    """Classify the deepest completed setup stage without changing acceptance rules."""
-    if diagnostics.get("valid_triggers",0)<=0:
-        return "NO_VALID_IMPULSE_PULLBACK_TRIGGER"
-    if diagnostics.get("score_passes",0)<=0:
+    """Return the most advanced concrete rejection observed across tested setup windows."""
+    if diagnostics.get("score_passes", 0) <= 0 and diagnostics.get("valid_triggers", 0) > 0:
         return "TRIGGER_SCORE_BELOW_MINIMUM"
-    stop_failures=diagnostics.get("stop_distance_failures",0)
-    runway_failures=diagnostics.get("runway_failures",0)
-    other_failures=diagnostics.get("level_validation_failures",0)
-    if stop_failures and runway_failures:
-        return "STOP_DISTANCE_AND_2R_RUNWAY_FAILED"
-    if stop_failures:
-        return "STOP_DISTANCE_OUT_OF_RANGE"
-    if runway_failures:
-        return "MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
-    if other_failures:
-        return "STOP_OR_RUNWAY_VALIDATION_FAILED"
-    return "NO_QUALIFYING_SETUP_AFTER_VALIDATION"
+    if diagnostics.get("score_passes", 0) > 0:
+        stop_failures = diagnostics.get("stop_distance_failures", 0)
+        runway_failures = diagnostics.get("runway_failures", 0)
+        other_failures = diagnostics.get("level_validation_failures", 0)
+        if stop_failures and runway_failures:
+            return "STOP_DISTANCE_AND_2R_RUNWAY_FAILED"
+        if stop_failures:
+            return "STOP_DISTANCE_OUT_OF_RANGE"
+        if runway_failures:
+            return "MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
+        if other_failures:
+            return "STOP_OR_RUNWAY_VALIDATION_FAILED"
+
+    # Rank concrete setup-stage failures by how far the candidate progressed.
+    stage_priority = {
+        "TRIGGER_CONFIRMATION": 5,
+        "DIRECTION_CONFIRMATION": 4,
+        "PULLBACK_RETRACEMENT": 3,
+        "IMPULSE": 2,
+        "SETUP_WINDOW": 1,
+    }
+    observed = {}
+    for window in diagnostics.get("window_records", []):
+        reason = window.get("rejection_reason")
+        stage = window.get("rejection_stage", "SETUP_WINDOW")
+        if reason:
+            observed.setdefault((stage, reason), 0)
+            observed[(stage, reason)] += 1
+        for attempt in window.get("attempts", []):
+            reason = attempt.get("rejection_reason")
+            stage = attempt.get("rejection_stage")
+            if reason and stage:
+                observed.setdefault((stage, reason), 0)
+                observed[(stage, reason)] += 1
+    if observed:
+        (stage, reason), _count = max(
+            observed.items(),
+            key=lambda item: (stage_priority.get(item[0][0], 0), item[1], item[0][1]),
+        )
+        return reason
+    if diagnostics.get("windows_tested", 0) == 0:
+        return "NO_COMPLETE_IMPULSE_PULLBACK_TRIGGER_WINDOW"
+    return "INSUFFICIENT_SETUP_DIAGNOSTICS"
 
 def target_stop_r(peak_r, entry, one_r, side, friction_per_share=0, peak_cap_r=None):
     """Cost-aware profit lock; optionally cap the peak-R input for live management."""
@@ -303,6 +336,17 @@ def score_signal(parts):
         total+=v*D(w)/100
     return total
 
+def directional_relative_strength_score(relative_strength, side):
+    """Reward NIFTY-relative outperformance for longs and underperformance for shorts."""
+    value=dec(relative_strength)
+    if not D(0) <= value <= D(100):
+        raise ValueError("relative_strength must be between 0 and 100")
+    normalized_side=str(side).upper()
+    if normalized_side not in {"LONG", "SHORT"}:
+        raise ValueError("side must be LONG or SHORT")
+    return value if normalized_side == "LONG" else D(100)-value
+
+
 def adx_momentum_score(adx_value):
     """Map directional ADX strength to a bounded 0–100 score component."""
     value=dec(adx_value)
@@ -312,14 +356,16 @@ def candle_conviction_spread_score(side,candle,spread_pct):
     """Score candle body, close location and executable bid/ask spread."""
     if side not in {"LONG","SHORT"}:raise ValueError("side must be LONG or SHORT")
     o,h,l,cl=[dec(candle[k]) for k in ("open","high","low","close")]
-    spread=dec(spread_pct)
-    if h<=l or spread<0:raise ValueError("invalid trigger candle or spread")
+    spread=None if spread_pct is None else dec(spread_pct)
+    if h<=l or (spread is not None and spread<0):raise ValueError("invalid trigger candle or spread")
     body=min(D(100),abs(cl-o)/(h-l)/D(".75")*100)
     location=(cl-l)/(h-l)
     close_score=((location-D(".70"))/D(".30")*100 if side=="LONG"
                  else (D(".30")-location)/D(".30")*100)
     close_score=max(D(0),min(D(100),close_score))
-    spread_score=max(D(0),min(D(100),D(100)-spread/D(".08")*100))
+    # Missing spread is unknown; use neutral scoring, not a fabricated quote.
+    # Penalize observed spread smoothly with no arbitrary upper cutoff.
+    spread_score=D(50) if spread is None else D(100)/(D(1)+spread)
     return body*D(".40")+close_score*D(".30")+spread_score*D(".30")
 
 def directional_session_travel(side, entry, day_open):
@@ -352,16 +398,84 @@ def pullback_retracement(side,impulse_high,impulse_low,pullback):
     deepest=max(dec(x["high"]) for x in pullback)
     return (deepest-low)/impulse_range
 
+def _setup_diagnostic_timestamp(row):
+    try:
+        return normalize_epoch_seconds(row["timestamp"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def _setup_input_diagnostics(candles_5m, candles_15m, session_rows=None, *,
+                            indicators=None, failed_stage=None, reason=None,
+                            minimum_score=None):
+    """Build compact, factual setup evidence for every early and completed decision."""
+    session = list(session_rows or [])
+    stamps = [_setup_diagnostic_timestamp(row) for row in session]
+    valid_stamps = [value for value in stamps if value is not None]
+    gaps = [
+        {"from": left, "to": right, "minutes": int((right-left)/60)}
+        for left, right in zip(valid_stamps, valid_stamps[1:])
+        if right-left != 300
+    ]
+    try:
+        session_dates = {epoch_ist_date(value) for value in valid_stamps}
+    except (TypeError, ValueError, OverflowError):
+        session_dates = set()
+    return {
+        "failed_stage": failed_stage,
+        "failure_reason": reason,
+        "input_bars": {
+            "historical_5m_available": len(candles_5m),
+            "historical_5m_required": 40,
+            "historical_15m_available": len(candles_15m),
+            "historical_15m_required": 30,
+            "same_session_5m_available": len(session),
+            "same_session_5m_required": 5,
+            "first_same_session_timestamp": session[0].get("timestamp") if session else None,
+            "latest_same_session_timestamp": session[-1].get("timestamp") if session else None,
+            "same_session_timestamp_gaps": gaps,
+            "invalid_timestamp_count": len(session) - len(valid_stamps),
+            "timestamps_in_order": len(valid_stamps) == len(session) and valid_stamps == sorted(valid_stamps),
+            "timestamps_unique": len(valid_stamps) == len(set(valid_stamps)),
+            "single_exchange_session": len(session_dates) == 1,
+            "five_minute_sequence_contiguous": (
+                len(valid_stamps) == len(session) and len(valid_stamps) > 0
+                and valid_stamps == sorted(valid_stamps)
+                and len(valid_stamps) == len(set(valid_stamps))
+                and len(session_dates) == 1
+                and all(right-left == 300 for left, right in zip(valid_stamps, valid_stamps[1:]))
+            ),
+        },
+        "indicator_values": dict(indicators or {}),
+        "thresholds": {
+            "minimum_adx_15m": "18",
+            "minimum_setup_score": str(minimum_score) if minimum_score is not None else None,
+            "pullback_retracement_minimum": "0.25",
+            "pullback_retracement_maximum": "0.60",
+            "minimum_runway_r": "2.0",
+        },
+    }
+
+
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
-                   day_open=None,relative_strength=50,liquidity=50,spread_pct=".08",minimum_score=75,
+                   day_open=None,relative_strength=50,liquidity=50,spread_pct=None,minimum_score=75,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None):
     if len(candles_5m)<40 or len(candles_15m)<30:
-        return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS"}
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_candles,
+            failed_stage="HISTORICAL_INPUT",
+            reason="INSUFFICIENT_HISTORICAL_BARS", minimum_score=minimum_score,
+        )
+        return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS",
+                "setup_diagnostics":diagnostic}
     closes=[dec(c["close"]) for c in candles_5m]
     i=len(candles_5m)-1
     snapshot_matches = bool(
         isinstance(indicator_snapshot, dict)
         and indicator_snapshot.get("status") == "READY"
+        # A timestamp match is insufficient after a same-timestamp correction.
+        # Only consume a rolling snapshot after the builder generation is processed.
+        and indicator_snapshot.get("rolling_sync_status") == "SYNCED"
         and int(indicator_snapshot.get("latest_5m_timestamp") or 0)
             == normalize_epoch_seconds(candles_5m[-1]["timestamp"])
         and int(indicator_snapshot.get("latest_15m_timestamp") or 0)
@@ -372,41 +486,104 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         )
     )
     if snapshot_matches:
-        e20_value=dec(indicator_snapshot["ema20"])
-        a14_value=dec(indicator_snapshot["atr14"])
-        vw_value=dec(indicator_snapshot["vwap"])
-        rv_value=dec(indicator_snapshot["relative_volume20"])
-        adx_value=dec(indicator_snapshot["adx14"])
+        e20_value=dec(indicator_snapshot["ema20"]) if indicator_snapshot.get("ema20") is not None else None
+        a14_value=dec(indicator_snapshot["atr14"]) if indicator_snapshot.get("atr14") is not None else None
+        vw_value=dec(indicator_snapshot["vwap"]) if indicator_snapshot.get("vwap") is not None else None
+        rv_value=dec(indicator_snapshot["relative_volume20"]) if indicator_snapshot.get("relative_volume20") is not None else None
+        adx_value=dec(indicator_snapshot["adx14"]) if indicator_snapshot.get("adx14") is not None else None
     else:
         e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20)
         adx15=adx(candles_15m,14)
         e20_value=e20[i];a14_value=a14[i];vw_value=vw[i];rv_value=rv[i]
         adx_value=adx15[-1] if adx15 else None
-    if None in (e20_value,a14_value,vw_value,rv_value,adx_value):
-        return {"symbol":symbol,"status":"REJECTED","reason":"INDICATOR_WARMUP"}
-    if adx_value<D(18):
-        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_BELOW_18"}
-    tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv_value
-    if tod_rvol is None or tod_rvol<=0:
-        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"TIME_OF_DAY_RVOL_UNAVAILABLE"}
+    indicator_values = {
+        "ema20_5m": str(e20_value) if e20_value is not None else None,
+        "atr14_5m": str(a14_value) if a14_value is not None else None,
+        "vwap_5m": str(vw_value) if vw_value is not None else None,
+        "relative_volume20_5m": str(rv_value) if rv_value is not None else None,
+        "adx14_15m": str(adx_value) if adx_value is not None else None,
+        "time_of_day_rvol": str(time_of_day_rvol) if time_of_day_rvol is not None else None,
+    }
     session_rows=list(session_candles) if session_candles is not None else list(candles_5m)
+    # EMA20 and per-bar RVOL are diagnostic/readiness outputs, not directional
+    # entry filters in the approved strategy. ATR, VWAP and 15m ADX are required.
+    if None in (a14_value,vw_value,adx_value):
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="INDICATOR_VALIDATION", reason="INDICATOR_WARMUP",
+            minimum_score=minimum_score,
+        )
+        return {"symbol":symbol,"status":"REJECTED","reason":"INDICATOR_WARMUP",
+                "setup_diagnostics":diagnostic}
+    if adx_value<D(18):
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="TREND_STRENGTH", reason="ADX_BELOW_18",
+            minimum_score=minimum_score,
+        )
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_BELOW_18",
+                "setup_diagnostics":diagnostic}
+    tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv_value
+    indicator_values["time_of_day_rvol"] = str(tod_rvol) if tod_rvol is not None else None
+    if tod_rvol is None or tod_rvol<=0:
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="RELATIVE_VOLUME", reason="TIME_OF_DAY_RVOL_UNAVAILABLE",
+            minimum_score=minimum_score,
+        )
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"TIME_OF_DAY_RVOL_UNAVAILABLE",
+                "setup_diagnostics":diagnostic}
     if not session_rows:
-        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_CURRENT_SESSION_CANDLES"}
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="SAME_SESSION_CANDLES", reason="NO_CURRENT_SESSION_CANDLES",
+            minimum_score=minimum_score,
+        )
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"NO_CURRENT_SESSION_CANDLES",
+                "setup_diagnostics":diagnostic}
     try:
         session_dates={epoch_ist_date(x["timestamp"]) for x in session_rows}
         stamps=[normalize_epoch_seconds(x["timestamp"]) for x in session_rows]
-    except (KeyError,ValueError,TypeError):
-        return {"symbol":symbol,"status":"REJECTED","reason":"INVALID_SESSION_CANDLE_TIMESTAMP"}
+    except (KeyError,ValueError,TypeError,OverflowError):
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="SAME_SESSION_CANDLES", reason="INVALID_SESSION_CANDLE_TIMESTAMP",
+            minimum_score=minimum_score,
+        )
+        return {"symbol":symbol,"status":"REJECTED","reason":"INVALID_SESSION_CANDLE_TIMESTAMP",
+                "setup_diagnostics":diagnostic}
     if len(session_dates)!=1:
-        return {"symbol":symbol,"status":"REJECTED","reason":"CROSS_SESSION_SETUP_WINDOW"}
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="SAME_SESSION_CANDLES", reason="CROSS_SESSION_SETUP_WINDOW",
+            minimum_score=minimum_score,
+        )
+        return {"symbol":symbol,"status":"REJECTED","reason":"CROSS_SESSION_SETUP_WINDOW",
+                "setup_diagnostics":diagnostic}
     if stamps!=sorted(stamps) or len(set(stamps))!=len(stamps):
-        return {"symbol":symbol,"status":"REJECTED","reason":"OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES"}
-    if any(b-a!=300 for a,b in zip(stamps,stamps[1:])):
-        return {"symbol":symbol,"status":"REJECTED","reason":"GAP_IN_SESSION_SETUP_CANDLES"}
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="SAME_SESSION_CANDLES", reason="OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES",
+            minimum_score=minimum_score,
+        )
+        return {"symbol":symbol,"status":"REJECTED","reason":"OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES",
+                "setup_diagnostics":diagnostic}
     if len(session_rows)<5:
-        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"INSUFFICIENT_SAME_SESSION_SETUP_BARS"}
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="SAME_SESSION_SETUP", reason="INSUFFICIENT_SAME_SESSION_SETUP_BARS",
+            minimum_score=minimum_score,
+        )
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"INSUFFICIENT_SAME_SESSION_SETUP_BARS",
+                "setup_diagnostics":diagnostic}
     c=session_rows[-1];prev=session_rows[-2]
     diagnostics = {
+        **_setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            minimum_score=minimum_score,
+        ),
+        "failed_stage": None,
+        "failure_reason": None,
         "windows_tested": 0, "directional_impulses": 0,
         "pullbacks_in_range": 0, "directional_trigger_bars": 0,
         "valid_triggers": 0, "score_passes": 0, "runway_passes": 0,
@@ -435,13 +612,26 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             "pullback_candles":[{k:x.get(k) for k in ("timestamp","open","high","low","close","volume")} for x in pull],
             "trigger_candle_timestamp":c.get("timestamp"),
             "trigger_candle":{k:c.get(k) for k in ("timestamp","open","high","low","close","volume")},"attempts":[]}
-        if bullish or bearish:
-            diagnostics["directional_impulses"] += 1
+        window_stamps=[normalize_epoch_seconds(x["timestamp"]) for x in impulse+pull+[c]]
+        if any(b-a!=300 for a,b in zip(window_stamps,window_stamps[1:])):
+            window_record["rejection_stage"]="SETUP_WINDOW"
+            window_record["rejection_reason"]="GAP_IN_SETUP_WINDOW"
+            diagnostics["window_records"].append(window_record)
+            continue
+        if not bullish and not bearish:
+            window_record["rejection_stage"]="IMPULSE"
+            window_record["rejection_reason"]="IMPULSE_NOT_DIRECTIONAL"
+            diagnostics["window_records"].append(window_record)
+            continue
+        diagnostics["directional_impulses"] += 1
         if bullish:
             retrace=pullback_retracement("LONG",imp_high,imp_low,pull)
             in_band=retrace is not None and D(".25")<=retrace<=D(".60")
             long_attempt={"side":"LONG","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
             window_record["attempts"].append(long_attempt)
+            if not in_band:
+                long_attempt["rejection_stage"]="PULLBACK_RETRACEMENT"
+                long_attempt["rejection_reason"]="PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
             if in_band:
                 diagnostics["pullbacks_in_range"] += 1
                 long_attempt["trigger_candle_direction_match"]=dec(c["close"])>dec(c["open"])
@@ -456,6 +646,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             in_band=retrace is not None and D(".25")<=retrace<=D(".60")
             short_attempt={"side":"SHORT","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
             window_record["attempts"].append(short_attempt)
+            if not in_band:
+                short_attempt["rejection_stage"]="PULLBACK_RETRACEMENT"
+                short_attempt["rejection_reason"]="PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
             if in_band:
                 diagnostics["pullbacks_in_range"] += 1
                 short_attempt["trigger_candle_direction_match"]=dec(c["close"])<dec(c["open"])
@@ -475,7 +668,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             attempt["trigger_valid"]=True
             diagnostics["valid_triggers"] += 1
             adx_score=adx_momentum_score(adx_value)
-            dual_rs_score=dec(relative_strength)
+            # Relative strength is directional: reward outperformance for longs
+            # and underperformance versus NIFTY for shorts on the same 0..100 scale.
+            dual_rs_score=directional_relative_strength_score(relative_strength,side)
             rvol_score=min(D(100),tod_rvol/D("1.3")*100)
             pull_score=max(D(0),100-abs(retrace-D(".425"))*400)
             candle_score=candle_conviction_spread_score(side,c,spread_pct)
@@ -490,11 +685,16 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             pb={"low":min(dec(x["low"]) for x in pull),
                 "high":max(dec(x["high"]) for x in pull)}
             entry=dec(c["close"])
-            travelled=directional_session_travel(side,entry,day_open) if day_open is not None else dec(day_range)
+            travelled=directional_session_travel(side,entry,day_open) if day_open is not None else D(0)
+            session_rows=list(session_candles or [])
+            session_high=max((dec(x["high"]) for x in session_rows),default=entry)
+            session_low=min((dec(x["low"]) for x in session_rows),default=entry)
+            session_range_consumed=session_high-session_low
             levels,level_failure=stop_and_runway_diagnostic(
-                side,entry,pb,a14_value,tick_size,obstacles,adr_abs,travelled)
-            attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14_value),"minimum_stop_distance":str(max(a14_value,entry*D("0.0045"))),
-                "maximum_stop_distance":str(min(a14_value*D("2.5"),entry*D("0.015"))),
+                side,entry,pb,a14_value,tick_size,obstacles,adr_abs,
+                session_range_consumed,spread_pct)
+            attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14_value),
+                "stop_distance_policy":"STRUCTURAL_STOP_WITH_DYNAMIC_POSITION_SIZING",
                 "day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,"directional_travel":str(travelled),"adr_abs":str(adr_abs),"obstacles":[str(x) for x in obstacles]}
             if not levels:
                 attempt["rejection_stage"]="STOP_RUNWAY"; attempt["rejection_reason"]=level_failure
@@ -512,6 +712,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 "dual_relative_strength":str(dual_rs_score),"time_of_day_rvol":str(rvol_score),
                 "golden_retracement":str(pull_score),"candle_conviction_spread":str(candle_score)}
             results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),
+                # Execution contract needs the same tick size used by strategy level construction.
+                "tick_size":str(dec(tick_size)),
                 "time_of_day_rvol":str(tod_rvol),"trigger_bar_volume":str(dec(c.get("volume",0))),
                 "trigger_bar_timestamp":c.get("timestamp"),"module_scores":module_scores,
                 "setup_window":{"impulse_bars":impulse_len,"pullback_bars":pull_len},
@@ -526,7 +728,19 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     "rvol":str(tod_rvol),"rvol_per_bar":str(rv_value),
                     "adx15":str(adx_value)},
                 "risk_checks":{"minimum_score":str(dec(minimum_score)),
-                    "minimum_runway_r":2.0,"trigger_valid":True}})
+                    "minimum_runway_r":2.0,"trigger_valid":True},
+                "runway_constraints":{
+                    "pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),
+                    "atr14":str(a14_value),"adr_abs":str(dec(adr_abs)),
+                    "day_open":str(dec(day_open)) if day_open is not None else None,
+                    "session_high":str(session_high),"session_low":str(session_low),
+                    "session_range_consumed":str(session_range_consumed),
+                    "spread_pct":str(dec(spread_pct)) if spread_pct is not None else None,
+                    "obstacles":[str(x) for x in obstacles],
+                    "travel_basis":"DIRECTIONAL_FROM_SESSION_OPEN_DIAGNOSTIC_ONLY",
+                    "adr_basis":"14_COMPLETED_SESSION_AVERAGE_HIGH_LOW_RANGE_MINUS_CURRENT_SESSION_HIGH_LOW",
+                    "obstacle_buffer_basis":"MAX_ONE_TICK_OR_OBSERVED_FULL_SPREAD",
+                }})
         diagnostics["window_records"].append(window_record)
     results.sort(key=lambda x:(-D(x["score"]),-D(x["runway_r"]),
         x["setup_window"]["pullback_bars"],x["setup_window"]["impulse_bars"]))

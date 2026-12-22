@@ -20,6 +20,7 @@ def test_no_page_contains_a_manual_refresh_or_reload_button():
     assert page_ids == {
         "page-overview", "page-markets", "page-scanner", "page-datafeed",
         "page-positions", "page-analytics", "page-system", "page-audit",
+        "page-execution", "page-risk", "page-validation",
     }
     assert len(pages) == len(page_ids)
     for page in pages:
@@ -53,9 +54,9 @@ def test_dashboard_action_groups_use_shared_button_classes():
     assert 'class="dialog-actions"' in html
     assert 'id="confirm-cancel"' in html
     assert 'id="confirm-accept"' in html
-    # Historical-validation and missed-audit controls were retired from this UI.
-    assert 'id="run-historical-validation"' not in html
-    assert 'id="run-missed-audit"' not in html
+    # Research validation and missed-pattern audit remain explicit user actions.
+    assert 'class="button button-primary" id="run-historical-validation"' in html
+    assert 'class="button button-outline" id="run-missed-audit"' in html
 def test_overview_uses_api_configured_equity_universe_count():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
@@ -169,7 +170,7 @@ def test_one_minute_source_chain_shows_distinct_recent_coverage_counts():
         '"recent_feed_gap_minutes": len(recent_feed_gaps)',
     ):
         assert field in socket
-    for label in ("completed ", "unconfirmed ", "no-trade/missing ", "feed gaps ", "forming now "):
+    for label in ("completed ", "unconfirmed ", "no-trade/missing ", "feed gaps ", "forming now"):
         assert label in js
     assert "completed, unconfirmed, no-trade and feed-gap counts" in html
 def test_candle_chain_uses_active_bucket_source_timestamps_not_previous_audit_constituents():
@@ -240,26 +241,30 @@ def test_candle_page_exposes_live_rolling_indicator_snapshots_without_rest_or_re
     assert "fetch_history" not in rolling
 
 
-def test_all_symbol_decision_ledger_shows_compact_complete_pipeline_and_expandable_evidence():
+def test_all_symbol_decision_ledger_shows_compact_pipeline_and_expandable_evidence():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     for heading in (
-        "SYMBOL / FINAL DECISION", "DATA &amp; SELECTION", "SETUP &amp; TRIGGER",
-        "INDICATORS &amp; SCORE", "RISK &amp; VALIDATION", "PAPER EXECUTION / AUDIT",
+        "SYMBOL", "DECISION &amp; REASON", "PIPELINE CHECKS",
+        "SETUP INPUTS &amp; WINDOWS", "RISK &amp; PAPER ENTRY",
+        "VALIDATION &amp; TIMINGS",
     ):
         assert heading in html
     for stage in (
-        "Daily history", "Daily prefilter", "Intraday / price", "Spread",
-        "Opening gap", "Preliminary watchlist", "Watchlist volume",
-        "Relative volume", "Final ranking", "Directional impulses",
-        "Pullbacks in range", "Valid triggers", "Independent validation",
+        "Daily history validation", "Daily context calculation",
+        "Intraday feed and quote validation", "Candidate eligibility",
+        "Session volume verification", "Time-of-day RVOL", "Final candidate ranking",
+        "Independent data and indicator validation", "Strategy evaluation execution",
+        "Setup window availability", "Directional impulse", "Pullback retracement",
+        "Trigger confirmation", "Minimum score validation", "Structural stop and runway",
+        "Final strategy setup",
         "Paper entry", "All setup windows and trigger attempts",
         "Risk checks, validation and failures", "Execution, blockers and audit trail",
     ):
         assert stage in js
     assert 'colspan="6"' in js
-    assert "watchlist_volume_not_checked" in js
-    assert "watchlist_volume_verification" in js
+    assert '["volume_verification","Session volume verification"]' in js
+    assert '["rvol","Time-of-day RVOL"]' in js
 
 
 def test_dashboard_refresh_isolates_panel_render_failures_and_missing_optional_elements():
@@ -277,3 +282,21 @@ def test_dashboard_refresh_queues_visibility_refresh_and_fences_stale_position_r
     assert "refreshQueued&&!document.hidden" in js
     assert "generation!==positionRefreshGeneration" in js
     assert "generation!==refreshGeneration" in js
+
+
+
+def test_positions_dashboard_renders_actual_guardian_cycle_actions():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    api = (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
+    worker = (ROOT / "services" / "paper_guardian_worker.py").read_text(encoding="utf-8")
+    assert 'id="guardian-actions-table"' in html
+    assert "m?.management_actions" in js
+    assert "management_actions_cycle_at" in js
+    assert 'guardian_state.get("last_actions")' in api
+    assert 'last_actions=actions if active else []' in worker
+
+
+def test_positions_dashboard_does_not_describe_target_as_automatic_take_profit():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "target is a reference and is not an automatic take-profit trigger" in html
