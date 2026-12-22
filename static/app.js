@@ -1257,12 +1257,16 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const fifteenFreshStage=stages.fifteen_minute_freshness;
    const volumeStage=stages.session_volume_provenance;
    const baselineStage=stages.historical_volume_baseline;
-   const fiveIntegrityLabel=fiveIntegrityStage?stageLabel(fiveIntegrityStage):(row.five_minute_validation?.valid===true?'PASSED':row.five_minute_validation?'FAILED':'NOT CHECKED');
-   const fiveFreshLabel=fiveFreshStage?stageLabel(fiveFreshStage):(row.five_minute_fresh===true?'PASSED':row.five_minute_fresh===false?'FAILED':'NOT CHECKED');
-   const fifteenLabel=(fifteenIntegrityStage||fifteenFreshStage)?stageCombined(fifteenIntegrityStage,fifteenFreshStage):(row.feed_sync?.synchronized===true&&row.fifteen_minute_fresh===true?'PASSED':row.feed_sync?'FAILED':'NOT CHECKED');
-   const volumeLabel=volumeStage?stageLabel(volumeStage):(row.current_session_cumulative_volume_valid===true?'PASSED':row.current_session_cumulative_volume_valid===false?'FAILED':'NOT CHECKED');
-   const baselineLabel=baselineStage?stageLabel(baselineStage):(row.historical_volume_baseline_status==='VALID'?'PASSED':row.historical_volume_baseline_status==='INVALID'?'FAILED':'NOT CHECKED');
-   const reason=(prep.symbols_with_stage_failures||{})[symbol]||row.reason||'ALL PREPARATION STAGES PASSED';
+   const resolved=row.required_stage_statuses||{};
+   const displayStage=(name,legacy)=>resolved[name]?stageLabel({status:resolved[name]}):legacy;
+   const fiveIntegrityLabel=displayStage('five_minute_integrity',fiveIntegrityStage?stageLabel(fiveIntegrityStage):(row.five_minute_validation?.valid===true?'PASSED':row.five_minute_validation?.valid===false?'FAILED':'NOT CHECKED'));
+   const fiveFreshLabel=displayStage('five_minute_freshness',fiveFreshStage?stageLabel(fiveFreshStage):(row.five_minute_fresh===true?'PASSED':row.five_minute_fresh===false?'FAILED':'NOT CHECKED'));
+   const fifteenIntegrityLabel=displayStage('fifteen_minute_integrity',fifteenIntegrityStage?stageLabel(fifteenIntegrityStage):(row.feed_sync?.synchronized===true?'PASSED':row.feed_sync?.synchronized===false?'FAILED':'NOT CHECKED'));
+   const fifteenFreshLabel=displayStage('fifteen_minute_freshness',fifteenFreshStage?stageLabel(fifteenFreshStage):(row.fifteen_minute_fresh===true?'PASSED':row.fifteen_minute_fresh===false?'FAILED':'NOT CHECKED'));
+   const fifteenLabel=fifteenIntegrityLabel==='FAILED'||fifteenFreshLabel==='FAILED'?'FAILED':fifteenIntegrityLabel==='PASSED'&&fifteenFreshLabel==='PASSED'?'PASSED':'NOT CHECKED';
+   const volumeLabel=displayStage('session_volume_provenance',volumeStage?stageLabel(volumeStage):(row.current_session_cumulative_volume_valid===true?'PASSED':row.current_session_cumulative_volume_valid===false?'FAILED':'NOT CHECKED'));
+   const baselineLabel=displayStage('historical_volume_baseline',baselineStage?stageLabel(baselineStage):(row.historical_volume_baseline_status==='VALID'?'PASSED':row.historical_volume_baseline_status==='INVALID'?'FAILED':'NOT CHECKED'));
+   const reason=(prep.symbols_with_stage_failures||{})[symbol]||row.reason||'PREPARATION_STAGE_EVIDENCE_INCOMPLETE';
    const finalPass=row.status==='READY'&&fiveIntegrityLabel==='PASSED'&&fiveFreshLabel==='PASSED'&&fifteenLabel==='PASSED'&&volumeLabel==='PASSED'&&baselineLabel==='PASSED';
    const cell=value=>'<span class="prep-stage '+(value==='PASSED'?'pass':value==='FAILED'?'fail':'neutral')+'">'+value+'</span>';
    const baselineInfo=row.historical_volume_baseline?'<small>'+Number(row.historical_volume_baseline.valid_sessions||0)+' / '+Number(row.historical_volume_baseline.required_sessions||20)+' valid sessions</small>':'';
@@ -1271,9 +1275,15 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const fifteenAge=fifteenFreshStage?.age_seconds!==undefined?'<small>Age '+escHtml(formatAge(fifteenFreshStage.age_seconds))+'</small>':row.latest_15m_age_seconds!==undefined?'<small>Age '+escHtml(formatAge(row.latest_15m_age_seconds))+'</small>':'';
    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+cell(fiveIntegrityLabel)+'</td><td>'+cell(fiveFreshLabel)+fiveAge+'</td><td>'+cell(fifteenLabel)+fifteenAge+'</td><td>'+cell(volumeLabel)+volumeInfo+'</td><td>'+cell(baselineLabel)+baselineInfo+'</td><td><b class="prep-result '+(finalPass?'ready':'warn')+'">'+(finalPass?'READY':'NOT READY')+'</b><small>'+escHtml(reason)+'</small></td></tr>';
  }).join('');
+ const visibleReadyCount=prepRows.filter(([symbol,row])=>{
+  const stages=row.required_stage_statuses||{};
+  return row.status==='READY'&&
+   ['five_minute_integrity','five_minute_freshness','fifteen_minute_integrity','fifteen_minute_freshness','session_volume_provenance','historical_volume_baseline'].every(name=>stages[name]==='PASS');
+ }).length;
+ const visibleFailureCount=prepRows.length-visibleReadyCount;
  set('datafeed-preparation-summary',
   prep.status==='MARKET_CLOSED'?'MARKET CLOSED · PREPARATION PAUSED':
-  Number(prep.symbols_prepared||0)+' / '+Number(prep.symbols_expected||0)+' symbols passed all preparation stages · '+Number(prep.symbols_with_stage_failures?Object.keys(prep.symbols_with_stage_failures).length:0)+' symbols have isolated stage failures');
+  visibleReadyCount+' / '+Number(prep.symbols_expected||prepRows.length||0)+' symbols passed all preparation stages · '+visibleFailureCount+' symbols have incomplete or failed stages');
  const prepTable=$('datafeed-preparation-table');
  if(prepTable)prepTable.innerHTML=prepBody||'<tr><td colspan="7" class="empty-cell">No per-symbol preparation results available yet.</td></tr>';
  set('candle-build-mode',String(progress.mode||'SEQUENTIAL'));
