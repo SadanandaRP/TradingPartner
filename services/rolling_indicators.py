@@ -16,6 +16,10 @@ import time
 from services.strategy_engine import adx_wilder_state, atr, ema, relative_volume, vwap
 from core.time_utils import epoch_ist_date
 
+# Socket/candle-builder callers only perform a non-blocking put into this
+# handoff queue. All rolling-state locks, merging, diagnostics and calculations
+# are owned by the rolling-indicator worker, never by the candle-builder thread.
+_PUBLISH_QUEUE = queue.Queue(maxsize=4096)
 _QUEUE = queue.Queue(maxsize=256)
 _PENDING_PAYLOADS = {}
 _QUEUED_SYMBOLS = set()
@@ -335,14 +339,14 @@ def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, gen
         "feed_generation": int(feed_generation),
         "published_at": time.time(),
     }
-    # Keep the latest full snapshot so history completion can trigger initialization
-    # even when no new candle arrives at that exact moment.
-    _record_published_updates(payload)
-    with _LOCK:
-        _LATEST_PAYLOADS[payload["symbol"]] = _merge_payloads(
-            _LATEST_PAYLOADS.get(payload["symbol"]), payload,
-        )
-    return _enqueue_payload(payload)
+    # The caller may be the sequential candle-builder thread. Do not acquire
+    # rolling locks, merge payloads, inspect indicator state, or calculate here.
+    # The worker performs all of that after this bounded non-blocking handoff.
+    try:
+        _PUBLISH_QUEUE.put_nowait(payload)
+        return True
+    except queue.Full:
+        return False
 
 
 
@@ -362,12 +366,12 @@ def publish_completed_candle_updates(
     }
     if not payload["five"] and not payload["fifteen"]:
         return True
-    _record_published_updates(payload)
-    with _LOCK:
-        _LATEST_PAYLOADS[payload["symbol"]] = _merge_payloads(
-            _LATEST_PAYLOADS.get(payload["symbol"]), payload,
-        )
-    return _enqueue_payload(payload)
+    # Keep the candle-builder path independent from rolling-indicator locks.
+    try:
+        _PUBLISH_QUEUE.put_nowait(payload)
+        return True
+    except queue.Full:
+        return False
 
 
 def notify_history_preload_complete(symbol):
@@ -794,8 +798,33 @@ def _worker():
     with _LOCK:
         _STATE.update(status="RUNNING", last_error=None)
     while not _STOP.is_set():
+        # Drain the publisher handoff on this worker. The producer (the candle
+        # builder) never waits for _LOCK, per-symbol locks, history reads, or
+        # indicator calculations.
         try:
-            symbol = _QUEUE.get(timeout=0.25)
+            published_payload = _PUBLISH_QUEUE.get_nowait()
+        except queue.Empty:
+            published_payload = None
+        if published_payload is not None:
+            try:
+                _record_published_updates(published_payload)
+                symbol_key = str(published_payload["symbol"])
+                with _LOCK:
+                    _LATEST_PAYLOADS[symbol_key] = _merge_payloads(
+                        _LATEST_PAYLOADS.get(symbol_key), published_payload,
+                    )
+                _enqueue_payload(published_payload)
+            except Exception as exc:
+                with _LOCK:
+                    _STATE["failed_symbols"] += 1
+                    _STATE["last_error"] = (
+                        f"PUBLISH_INGEST_{type(exc).__name__}: {str(exc)[:160]}"
+                    )
+            finally:
+                _PUBLISH_QUEUE.task_done()
+
+        try:
+            symbol = _QUEUE.get(timeout=0.0 if published_payload is not None else 0.25)
         except queue.Empty:
             # Retry any snapshots retained after queue saturation. This makes
             # overflow recoverable even if that symbol receives no new tick.
