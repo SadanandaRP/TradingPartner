@@ -1,4 +1,4 @@
-import csv,io,json,copy,time
+import csv,io,json,time
 from decimal import Decimal
 from datetime import datetime,timezone
 from fastapi import APIRouter,HTTPException
@@ -21,26 +21,6 @@ from services.market_intelligence import market_intelligence_snapshot
 from services.release import gates
 router=APIRouter()
 _QUOTE_STREAM_MAX_SECONDS = 3.0
-
-# Reuse the detached socket diagnostic snapshot across rapid dashboard refreshes.
-# This reduces how often dashboard requests acquire the live socket-state lock;
-# it does not change socket, tick, lock, or candle-builder behavior.
-_DATA_FEED_SOCKET_SNAPSHOT_LOCK=threading.Lock()
-_DATA_FEED_SOCKET_SNAPSHOT_CACHE=None
-_DATA_FEED_SOCKET_SNAPSHOT_AT=0.0
-_DATA_FEED_SOCKET_SNAPSHOT_TTL_SECONDS=5.0
-
-def _cached_data_feed_socket_snapshot(snapshot_fn):
- global _DATA_FEED_SOCKET_SNAPSHOT_CACHE,_DATA_FEED_SOCKET_SNAPSHOT_AT
- now=time.monotonic()
- with _DATA_FEED_SOCKET_SNAPSHOT_LOCK:
-  if (_DATA_FEED_SOCKET_SNAPSHOT_CACHE is not None
-      and now-_DATA_FEED_SOCKET_SNAPSHOT_AT < _DATA_FEED_SOCKET_SNAPSHOT_TTL_SECONDS):
-   return copy.deepcopy(_DATA_FEED_SOCKET_SNAPSHOT_CACHE)
-  fresh=snapshot_fn()
-  _DATA_FEED_SOCKET_SNAPSHOT_CACHE=copy.deepcopy(fresh)
-  _DATA_FEED_SOCKET_SNAPSHOT_AT=time.monotonic()
-  return fresh
 
 # A fresh check observes post-start WebSocket quotes without restarting the socket.
 _DATA_FEED_CHECK_LOCK=threading.Lock()
@@ -84,124 +64,21 @@ def _scanner_priority_active():
  except Exception:
   return False
 
+def _socket_diagnostics_unavailable(reason="Live socket diagnostics are isolated from API readers to protect the socket and candle pipeline."):
+ return {"status":"DIAGNOSTICS_UNAVAILABLE","source":"INDEPENDENT_CACHE_ONLY","connected":None,"recovery_required":None,"last_message_at":None,"fresh_symbols":0,"items":[],"diagnostic_snapshot_available":False,"socket_lock_acquired":False,"reason":reason,"entry_authorized":False,"live_orders_enabled":False}
+
 def _socket_dashboard_quote_snapshot():
- """Build dashboard display rows from the already-subscribed socket without REST calls."""
- payload=socket_quotes()
- rows=[]
- for item in payload.get("items",[]):
-  checked=validate_quote(
-   bid=item.get("bid"),ask=item.get("ask"),ltp=item.get("ltp"),
-   volume=item.get("volume"),timestamp=item.get("last_trade_timestamp"),
-   received_at=item.get("received_at")
-  )
-  ltp=item.get("ltp")
-  try:positive_ltp=float(ltp)>0
-  except (TypeError,ValueError,OverflowError):positive_ltp=False
-  socket_fresh=bool(item.get("socket_fresh") and positive_ltp)
-  reasons=list(checked.get("entry_rejection_reasons") or [])
-  reasons.append("SCANNER_PRIORITY_SOCKET_DISPLAY_ONLY")
-  depth_valid=bool(item.get("depth_valid"))
-  rows.append({
-   "symbol":item.get("symbol"),"fyers_symbol":item.get("fyers_symbol"),
-   "bid":item.get("bid"),"ask":item.get("ask"),"ltp":ltp,
-   "spread_pct":checked.get("spread_pct"),"volume":item.get("volume") or 0,
-   "change":item.get("change"),"change_pct":item.get("change_pct"),
-   "open":item.get("open"),"high":item.get("high"),"low":item.get("low"),
-   "previous_close":item.get("previous_close"),
-   "timestamp":item.get("last_trade_timestamp"),
-   "last_trade_timestamp":item.get("last_trade_timestamp"),
-   "last_trade_age_seconds":checked.get("last_trade_age_seconds"),
-   # Socket receipt age is the live-quote freshness signal. FYERS SymbolUpdate
-   # does not always carry a usable exchange last-trade timestamp, so do not
-   # incorrectly mark a recent positive-price socket update as stale.
-   "quote_age_seconds":item.get("socket_age_seconds"),
-   "snapshot_received_at":item.get("received_at"),
-   "snapshot_age_seconds":item.get("socket_age_seconds"),
-   "quote_fresh":socket_fresh,"socket_live":socket_fresh,
-   "quote_freshness_basis":"FYERS_SOCKET_RECEIPT_AGE_15S",
-   "quote_valid":checked.get("quote_valid"),
-   "breadth_valid":socket_fresh,"breadth_fresh":socket_fresh,
-   "depth_status":"VALID" if depth_valid and item.get("depth_fresh") else "STALE" if depth_valid else "NOT_CHECKED",
-   "depth_valid":depth_valid,"depth_fresh":bool(item.get("depth_fresh")),
-   "entry_eligible":False,"market_data_entry_eligible":False,
-   "entry_rejection_reasons":list(dict.fromkeys(reasons)),
-   "quality_reasons":checked.get("quality_reasons") or [],
-   "source":"FYERS_DATA_SOCKET",
-  })
- quality=quality_report(rows)
- quality.update({
-  "display_mode":"FYERS_WEBSOCKET_DURING_SCANNER_PRIORITY",
-  "entry_authorized":False,
-  "reason":"Scanner has priority for shared FYERS REST capacity. Dashboard rows use existing socket observations; no REST request or entry authorization is performed."
- })
- return rows,quality
+ payload=_socket_diagnostics_unavailable()
+ items=[{"symbol":name,"fyers_symbol":symbol,"ltp":None,"socket_fresh":False,"socket_age_seconds":None,"source":"UNAVAILABLE_LOCK_ISOLATED"} for name,symbol in WATCHLIST.items()]
+ payload["items"]=items
+ payload.update({"equity_universe_size":len(WATCHLIST),"equity_symbols_expected":len(WATCHLIST),"equity_symbols_returned":len(items),"universe_complete":False})
+ return items,{"source":"UNAVAILABLE_LOCK_ISOLATED","status":"DIAGNOSTICS_UNAVAILABLE","entry_authorized":False,"reason":payload["reason"]}
 
 def _socket_market_index_snapshot():
- """Expose already-subscribed NIFTY and India VIX ticks for dashboard context."""
- import time
- from services.fyers_data_socket import quote_snapshot, snapshot as socket_snapshot
-
- stream = socket_snapshot()
- connected = bool(stream.get("connected") and not stream.get("recovery_required"))
- now = time.time()
- instruments = (
-  ("NIFTY 50", "NSE:NIFTY50-INDEX"),
-  ("INDIA VIX", "NSE:INDIAVIX-INDEX"),
- )
- rows = []
- for label, symbol in instruments:
-  quote = quote_snapshot(symbol, max_age_seconds=86400.0) if connected else None
-  if not quote:
-   rows.append({
-    "symbol": label, "fyers_symbol": symbol, "ltp": None,
-    "change": None, "change_pct": None, "quote_fresh": False,
-    "socket_live": False, "source": "FYERS_DATA_SOCKET",
-   })
-   continue
-  received_at = float(quote.get("received_at") or now)
-  age = max(0.0, now - received_at)
-  rows.append({
-   "symbol": label, "fyers_symbol": symbol,
-   "ltp": quote.get("ltp"), "change": quote.get("change"),
-   "change_pct": quote.get("change_pct"),
-   "received_at": received_at, "quote_age_seconds": round(age, 2),
-   "quote_fresh": bool(age <= 15.0 and float(quote.get("ltp") or 0) > 0),
-   "socket_live": bool(age <= 15.0 and float(quote.get("ltp") or 0) > 0),
-   "source": "FYERS_DATA_SOCKET",
-  })
- return rows
+ return [{"symbol":label,"fyers_symbol":symbol,"ltp":None,"change":None,"change_pct":None,"quote_fresh":False,"socket_live":False,"source":"UNAVAILABLE_LOCK_ISOLATED","status":"DIAGNOSTICS_UNAVAILABLE"} for label,symbol in (("NIFTY 50","NSE:NIFTY50-INDEX"),("INDIA VIX","NSE:INDIAVIX-INDEX"))]
 
 def _dashboard_quote_snapshot():
- """Return informational quote rows; rotating L2 checks run independently."""
- if _scanner_priority_active():
-  return _socket_dashboard_quote_snapshot()
- try:
-  rows=fetch_live_quotes()
-  for row in rows:
-   row["depth_status"]="NOT_CHECKED"
-   row["depth_valid"]=False
-   row["depth_fresh"]=False
-   row["market_data_entry_eligible"]=False
-   row["entry_eligible"]=False
-   row["entry_rejection_reasons"]=list(dict.fromkeys(
-    list(row.get("entry_rejection_reasons",[]))+["FYERS_DEPTH_NOT_CHECKED_ON_DASHBOARD"]
-   ))
-  quality=quality_report(rows)
-  quality.update({
-   "display_mode":"FYERS_QUOTES_PLUS_ROTATING_DEPTH",
-   "depth_checked_symbols":0,
-   "depth_valid_symbols":0,
-   "depth_stale_symbols":0,
-   "depth_unavailable_symbols":0,
-   "depth_pending_symbols":len(rows),
-   "depth_batch_size":1,
-   "depth_checked_in_this_refresh":[],
-   "entry_authorized":False,
-   "reason":"FYERS Quotes snapshot plus independent rotating genuine L2 checks. Unchecked symbols remain unverified; dashboard never grants entry authorization."
-  })
-  return rows,quality
- except (MarketDataUnavailable,ValueError) as exc:
-  return [],quality_report([])|{"display_mode":"FYERS_QUOTES_PLUS_ROTATING_DEPTH","depth_checked_symbols":0,"depth_valid_symbols":0,"depth_stale_symbols":0,"depth_unavailable_symbols":0,"depth_pending_symbols":0,"entry_authorized":False,"reason":str(exc)}
+ return _socket_dashboard_quote_snapshot()
 
 def _next_dashboard_depth_symbol():
  """Return one fair round-robin symbol, enforcing a process-wide 7s cadence."""
@@ -781,14 +658,7 @@ def _start_data_feed_quality_check(socket_state, *, now_epoch=None, expected_sym
 
 
 def start_automatic_data_feed_quality_check():
- """Start a fresh observation window as soon as the FYERS socket connects."""
- from services.fyers_data_socket import snapshot as socket_snapshot
- state = socket_snapshot()
- if not state.get("connected"):
-  return {"status": "WAITING_FOR_SOCKET", "connected": False,
-          "socket_restarted": False, "rest_requests_made": 0,
-          "entry_authorized": False, "live_orders_enabled": False}
- return _start_data_feed_quality_check(state)
+ return {"status":"DIAGNOSTICS_UNAVAILABLE","connected":None,"socket_restarted":False,"rest_requests_made":0,"socket_lock_acquired":False,"entry_authorized":False,"live_orders_enabled":False,"reason":"Fresh feed checks are disabled in strict lock-isolated mode."}
 
 
 def _apply_fresh_data_feed_check(payload, socket_state, *, now_epoch=None):
@@ -871,15 +741,7 @@ def _apply_fresh_data_feed_check(payload, socket_state, *, now_epoch=None):
 
 @router.post('/data-feed/quality/start')
 def start_data_feed_quality_check():
- """Start a fresh live-data check without disconnecting FYERS."""
- from services.fyers_data_socket import snapshot as socket_snapshot
- result = _start_data_feed_quality_check(socket_snapshot())
- result["message"] = (
-  "Fresh check started against the existing FYERS WebSocket; no reconnect was attempted."
-  if result["connected"] else
-  "FYERS is disconnected. The check is marked DISCONNECTED; no reconnect was attempted."
- )
- return result
+ return {"status":"DIAGNOSTICS_UNAVAILABLE","connected":None,"socket_restarted":False,"socket_lock_acquired":False,"entry_authorized":False,"live_orders_enabled":False,"message":"No live socket snapshot was taken. Strict lock-isolated mode is active."}
 
 
 def _apply_scanner_startup_readiness(payload):
@@ -933,7 +795,6 @@ def stock_universe_configuration():
 @router.get('/data-feed/quality')
 def data_feed_quality():
  """Inspect feed health without doing history or candle work on the request path."""
- from services.fyers_data_socket import snapshot as socket_snapshot
  from services.fyers_rest_telemetry import snapshot as rest_usage_snapshot
  from services.scanner_history_preload import snapshot as rolling_history_preload_snapshot
  from services.rolling_indicators import snapshot as rolling_indicator_snapshot
@@ -1081,137 +942,21 @@ def dashboard():
 
 @router.get('/paper/monitor')
 def paper_trade_monitor():
- now=datetime.now(timezone.utc)
- opened=[p for p in positions() if p['status']=='OPEN']
- valid_symbols=[]
- for p in opened:
-  try: valid_symbols.append(p['symbol'])
-  except Exception: pass
- quote_map={}
- unavailable=[]
- if opened:
-  try:
-   for q in fetch_live_quotes(valid_symbols):
-    try:
-     depth=fetch_live_depth(q['fyers_symbol'])
-     q=attach_market_depth(q,depth)
-     quote_map[q['symbol']]=q
-    except (MarketDataUnavailable,ValueError) as exc:
-     unavailable.append({"symbol":q.get("symbol"),"reason":"FYERS_DEPTH_UNAVAILABLE: "+str(exc)})
-  except (MarketDataUnavailable,ValueError) as exc:
-   unavailable=[{"position_id":p["position_id"],"symbol":p["symbol"],"reason":str(exc)} for p in opened]
- # The chart is sourced independently from the single read-only FYERS socket.
- # It remains visible when a separate quote/depth refresh is unavailable.
- from services.fyers_data_socket import candle_snapshot, snapshot as socket_snapshot
- stream_state=socket_snapshot()
- stream_connected=bool(stream_state.get("connected") and not stream_state.get("recovery_required"))
  from services.paper_guardian_worker import snapshot as guardian_snapshot
- guardian_state=guardian_snapshot()
- management_actions=guardian_state.get("last_actions") or []
  opened=[p for p in positions() if p['status']=='OPEN']
- result=[]
- for p in opened:
-  symbol=p['symbol']
-  try:
-   fyers_symbol=canonical_symbol(symbol)
-   candles=candle_snapshot(fyers_symbol,1,completed_only=False)[-120:]
-  except (ValueError,TypeError):
-   fyers_symbol=None
-   candles=[]
-  health=(stream_state.get("symbol_health") or {}).get(fyers_symbol or "",{})
-  chart_status=("LIVE" if stream_connected and health.get("quote_fresh") else
-                "STALE" if candles else
-                "RECOVERING" if stream_state.get("recovery_required") else "WAITING")
-  chart_payload=[{
-   "timestamp":int(bar["timestamp"]),
-   "open":float(bar["open"]),"high":float(bar["high"]),
-   "low":float(bar["low"]),"close":float(bar["close"]),
-   "volume":float(bar.get("volume") or 0),
-   "complete":bool(bar.get("complete")),
-   "volume_baseline_valid":bool(bar.get("volume_baseline_valid")),
-  } for bar in candles]
-  q=quote_map.get(symbol)
-  if not q or not q.get('quote_valid'):
-   unavailable.append({"position_id":p["position_id"],"symbol":symbol,
-                       "reason":"No valid two-sided FYERS quote for current mark; candle feed is reported separately."})
-   result.append({**p,"current_price":None,"quote_source":"UNAVAILABLE",
-    "unrealized_gross_pnl":None,"estimated_exit_costs":None,"unrealized_net_pnl":None,
-    "target_progress_pct":0,"distance_to_stop_pct":None,"distance_to_target_pct":None,
-    "time_open":"—","chart_candles":chart_payload,"chart_interval":"1m",
-    "chart_source":"FYERS_WEBSOCKET","chart_status":chart_status,
-    "chart_last_tick_age_seconds":health.get("last_trade_age_seconds")})
-   continue
-  side=p['side']; qty=int(p['quantity']); entry=Decimal(str(p['entry_price']))
-  mark=Decimal(str(q['bid'] if side=='LONG' else q['ask']))
-  gross=(mark-entry)*qty if side=='LONG' else (entry-mark)*qty
-  costs=_estimate_position_exit_costs(entry,mark,qty,side)
-  risk=abs(entry-Decimal(str(p.get('initial_stop_loss') or p['stop_loss'])))
-  move=(mark-entry) if side=='LONG' else (entry-mark)
-  progress=float(move/risk*Decimal('100')) if risk else 0.0
-  stop_dist=abs(mark-Decimal(str(p['stop_loss'])))/mark*Decimal('100') if mark else Decimal('0')
-  target_dist=abs(Decimal(str(p['target_price']))-mark)/mark*Decimal('100') if mark else Decimal('0')
-  try: opened_at=parse_utc_datetime(p['opened_at']); elapsed=max(0,int((now-opened_at).total_seconds()))
-  except (TypeError,ValueError): elapsed=0
-  hours,rem=divmod(elapsed,3600); mins=rem//60
-  result.append({**p,'current_price':str(mark),'quote_source':'FYERS',
-   'unrealized_gross_pnl':str(gross),'estimated_exit_costs':str(costs),
-   'unrealized_net_pnl':str(gross-costs),'target_progress_pct':round(progress,2),
-   'distance_to_stop_pct':round(float(stop_dist),3),
-   'distance_to_target_pct':round(float(target_dist),3),
-   'time_open':(str(hours)+'h ' if hours else '')+str(mins)+'m',
-   'chart_candles':chart_payload,'chart_interval':'1m',
-   'chart_source':'FYERS_WEBSOCKET','chart_status':chart_status,
-   'chart_last_tick_age_seconds':health.get("last_trade_age_seconds")})
- source='FYERS' if get_fyers_client() is not None else 'DISCONNECTED'
- return {'source':source,'data_access':'READ_ONLY','refresh_interval_seconds':5,
-         'positions':result,'unavailable_positions':unavailable,
-         'management_actions':management_actions,
-         'management_actions_cycle_at':guardian_state.get("last_cycle_at"),
-         'management_actions_cycles_completed':guardian_state.get("cycles_completed",0),
-         'management_actions_worker_status':guardian_state.get("status","STOPPED"),
-         'chart_feed':{'source':'FYERS_WEBSOCKET','interval':'1m',
-          'connected':stream_connected,'recovery_required':bool(stream_state.get("recovery_required")),
-          'live_orders_enabled':False}}
+ guardian_state=guardian_snapshot()
+ unavailable=[{"position_id":p.get("position_id"),"symbol":p.get("symbol"),"reason":"LIVE_MARK_UNAVAILABLE_IN_LOCK_ISOLATED_MODE"} for p in opened]
+ result=[{**p,"current_price":None,"quote_source":"UNAVAILABLE","unrealized_gross_pnl":None,"estimated_exit_costs":None,"unrealized_net_pnl":None,"target_progress_pct":0,"distance_to_stop_pct":None,"distance_to_target_pct":None,"chart_candles":[],"chart_interval":"1m","chart_source":"UNAVAILABLE","chart_status":"DIAGNOSTICS_UNAVAILABLE","chart_last_tick_age_seconds":None} for p in opened]
+ return {"source":"LOCK_ISOLATED","data_access":"NO_LIVE_SOCKET_READ","refresh_interval_seconds":5,"positions":result,"unavailable_positions":unavailable,"management_actions":guardian_state.get("last_actions") or [],"management_actions_cycle_at":guardian_state.get("last_cycle_at"),"management_actions_cycles_completed":guardian_state.get("cycles_completed",0),"management_actions_worker_status":guardian_state.get("status","STOPPED"),"chart_feed":{"source":"UNAVAILABLE","interval":"1m","connected":None,"recovery_required":None,"socket_lock_acquired":False,"live_orders_enabled":False}}
  
 @router.get('/paper/candles')
 def paper_candle_monitor(interval: int = 1):
- """Return cached FYERS WebSocket candles without REST requests."""
- if interval not in (1, 5, 15):
-  interval = 1
- from services.fyers_data_socket import candle_snapshot, snapshot as socket_snapshot
- state=socket_snapshot()
- connected=bool(state.get("connected") and not state.get("recovery_required"))
+ if interval not in (1,5,15): interval=1
  rows={}
  for p in positions():
-  if p.get("status")!="OPEN":
-   continue
-  try:
-   symbol=canonical_symbol(p["symbol"])
-   candles=candle_snapshot(symbol,interval,completed_only=False)[-120:]
-  except (KeyError,TypeError,ValueError):
-   symbol=None
-   candles=[]
-  health=(state.get("symbol_health") or {}).get(symbol or "",{})
-  rows[p["position_id"]]={
-   "position":{key:p.get(key) for key in (
-    "position_id","symbol","side","quantity","entry_price","stop_loss",
-    "initial_stop_loss","target_price","status","opened_at"
-   )},
-   "candles":[{
-    "timestamp":int(bar["timestamp"]),
-    "open":float(bar["open"]),"high":float(bar["high"]),
-    "low":float(bar["low"]),"close":float(bar["close"]),
-    "volume":float(bar.get("volume") or 0),
-    "complete":bool(bar.get("complete")),
-    "volume_baseline_valid":bool(bar.get("volume_baseline_valid")),
-   } for bar in candles],
-   "status":"LIVE" if connected and health.get("quote_fresh") else
-            "STALE" if candles else
-            "RECOVERING" if state.get("recovery_required") else "WAITING",
-   "last_tick_age_seconds":health.get("last_trade_age_seconds"),
-  }
- return {"source":"FYERS_WEBSOCKET","interval":str(interval)+"m","interval_minutes":interval,"data_access":"LOCAL_SOCKET_CACHE",
-         "connected":connected,"live_orders_enabled":False,"positions":rows}
+  if p.get("status")!="OPEN": continue
+  rows[p["position_id"]]={"position":{key:p.get(key) for key in ("position_id","symbol","side","quantity","entry_price","stop_loss","initial_stop_loss","target_price","status","opened_at")},"candles":[],"status":"DIAGNOSTICS_UNAVAILABLE","last_tick_age_seconds":None}
+ return {"source":"LOCK_ISOLATED","interval":str(interval)+"m","interval_minutes":interval,"data_access":"NO_LIVE_SOCKET_READ","connected":None,"socket_lock_acquired":False,"live_orders_enabled":False,"positions":rows,"reason":"Candle diagnostics unavailable; no live candle snapshot was requested."}
 
 
 @router.get('/analytics')
@@ -1509,145 +1254,18 @@ def quotes():
 
 @router.get('/quotes/socket')
 def socket_quotes():
-    """Serve a complete configured-universe snapshot from the read-only FYERS socket."""
-    import time
-    from services.fyers_data_socket import quote_snapshot, depth_snapshot, snapshot as socket_snapshot
-
-    stream = socket_snapshot()
-    items = []
-    now = time.time()
-    stream_usable = bool(stream.get("connected") and not stream.get("recovery_required"))
-    # Always return one row per configured equity. Disconnected/recovering
-    # sockets show missing/stale values instead of hiding configured symbols.
-    for name, fyers_symbol in WATCHLIST.items():
-        quote = quote_snapshot(fyers_symbol, max_age_seconds=86400.0)
-        if not quote:
-            items.append({
-                "symbol": name, "fyers_symbol": fyers_symbol,
-                "ltp": None, "socket_fresh": False,
-                "socket_age_seconds": None, "source": "FYERS_DATA_SOCKET",
-            })
-            continue
-
-        received_at = float(quote.get("received_at") or now)
-        age = max(0.0, now - received_at)
-        socket_fresh = bool(stream_usable and age <= 15.0)
-        depth = depth_snapshot(fyers_symbol, max_age_seconds=30.0)
-        bids = (depth or {}).get("bids") or []
-        asks = (depth or {}).get("asks") or []
-        depth_valid = bool(depth and depth.get("valid") and bids and asks)
-        # SymbolUpdate bid/ask is Level-1 only; do not represent it as five-level depth.
-        bid = (depth or {}).get("bid") if depth_valid else quote.get("bid")
-        ask = (depth or {}).get("ask") if depth_valid else quote.get("ask")
-        try:
-            bid_value, ask_value = float(bid), float(ask)
-            midpoint = (bid_value + ask_value) / 2.0
-            spread_pct = (
-                round((ask_value - bid_value) / midpoint * 100.0, 4)
-                if midpoint > 0 and ask_value >= bid_value else None
-            )
-        except (TypeError, ValueError, OverflowError):
-            spread_pct = None
-        depth_checked_at = (
-            datetime.fromtimestamp(depth["received_at"], timezone.utc).isoformat()
-            if depth else None
-        )
-        items.append({
-            "symbol": name,
-            "fyers_symbol": fyers_symbol,
-            "ltp": quote.get("ltp"),
-            "bid": bid,
-            "ask": ask,
-            "spread_pct": spread_pct,
-            "bid_depth_qty": (depth or {}).get("bid_size") if depth_valid else None,
-            "ask_depth_qty": (depth or {}).get("ask_size") if depth_valid else None,
-            "bid_levels": bids if depth_valid else [],
-            "ask_levels": asks if depth_valid else [],
-            "depth_valid": depth_valid,
-            "depth_fresh": depth_valid,
-            "depth_status": "VALID" if depth_valid else "NOT_CHECKED",
-            "depth_checked_at": depth_checked_at,
-            "depth_source": "FYERS_DEPTH_SOCKET" if depth_valid else None,
-            "depth_age_seconds": (depth or {}).get("age_seconds"),
-            "change": quote.get("change"),
-            "change_pct": quote.get("change_pct"),
-            "volume": quote.get("volume"),
-            "open": quote.get("open"),
-            "high": quote.get("high"),
-            "low": quote.get("low"),
-            "previous_close": quote.get("previous_close"),
-            "last_trade_timestamp": quote.get("last_trade_timestamp"),
-            "received_at": received_at,
-            "socket_age_seconds": round(age, 2),
-            "socket_fresh": socket_fresh,
-            "source": "FYERS_DATA_SOCKET",
-        })
-    return {
-        "source": "FYERS_DATA_SOCKET",
-        "status": stream.get("status"),
-        "connected": stream_usable,
-        "last_message_at": stream.get("last_message_at"),
-        "fresh_symbols": sum(1 for item in items if item.get("socket_fresh")),
-        "equity_universe_size": len(WATCHLIST),
-        "equity_symbols_expected": len(WATCHLIST),
-        "equity_symbols_returned": len(items),
-        "index_symbols_expected": 2,
-        "total_subscription_count": len(WATCHLIST) + 2,
-        # Legacy symbols_expected remains equity-only for this equity-only endpoint.
-        "symbols_expected": len(WATCHLIST),
-        "symbols_returned": len(items),
-        "universe_complete": len(items) == len(WATCHLIST),
-        "items": items,
-        "live_orders_enabled": False,
-        "entry_authorized": False,
-    }
+ payload=_socket_diagnostics_unavailable()
+ items=[{"symbol":name,"fyers_symbol":symbol,"ltp":None,"socket_fresh":False,"socket_age_seconds":None,"source":"UNAVAILABLE_LOCK_ISOLATED"} for name,symbol in WATCHLIST.items()]
+ payload["items"]=items
+ payload.update({"equity_universe_size":len(WATCHLIST),"equity_symbols_expected":len(WATCHLIST),"equity_symbols_returned":len(items),"index_symbols_expected":2,"total_subscription_count":len(WATCHLIST)+2,"symbols_expected":len(WATCHLIST),"symbols_returned":len(items),"universe_complete":False})
+ return payload
 
 @router.get('/quotes/stream')
 def socket_quote_stream():
-    """Push quote snapshots in bounded SSE sessions so shutdown can drain cleanly."""
-    import json
-    import time
-    from services.fyers_data_socket import connection_snapshot
-
-    def events():
-        last_signature = None
-        last_emit = 0.0
-        stream_started = time.monotonic()
-        yield "retry: 1000\n\n"
-        # Use the lightweight transport snapshot here. The full socket snapshot
-        # deep-copies candle/history/diagnostic state and is not appropriate for
-        # a 20 Hz browser polling loop.
-        while time.monotonic() - stream_started < _QUOTE_STREAM_MAX_SECONDS:
-            stream_state = connection_snapshot()
-            signature = (
-                stream_state.get("status"),
-                stream_state.get("connected"),
-                stream_state.get("recovery_required"),
-                stream_state.get("reconnect_gap_detected"),
-                stream_state.get("feed_generation"),
-            )
-            now = time.monotonic()
-            # Quote snapshots are intentionally capped at 1 Hz. Browser refresh
-            # does not need to follow every individual tick/depth event.
-            if signature != last_signature or now - last_emit >= 1.0:
-                payload = socket_quotes()
-                yield "data: " + json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n\n"
-                last_signature = signature
-                last_emit = now
-            elif now - last_emit >= 10.0:
-                yield ": keep-alive\n\n"
-                last_emit = now
-            time.sleep(0.25)
-
-    return StreamingResponse(
-        events(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache, no-transform",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
+ import json
+ def events():
+  yield "data: "+json.dumps(socket_quotes(),separators=(",",":"),allow_nan=False)+"\\n\\n"
+ return StreamingResponse(events(),media_type="text/event-stream",headers={"Cache-Control":"no-cache, no-transform","Connection":"keep-alive","X-Accel-Buffering":"no"})
 
 @router.get('/dashboard/gold')
 def gold_dashboard_snapshot():
