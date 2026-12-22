@@ -403,11 +403,28 @@ def _data_quality_readiness(quality: dict) -> dict:
     """Use only the canonical overall and scanner feed-quality statuses."""
     overall_status = str(quality.get("status") or "UNKNOWN").upper()
     scanner_status = str(quality.get("scanner_feed_status") or "UNKNOWN").upper()
-    if overall_status not in {"HEALTHY", "VALID"} or scanner_status != "VALID":
+    preparation = quality.get("data_preparation") or {}
+    no_symbols_ready = (
+        str(preparation.get("status") or "").upper() == "DEGRADED"
+        and int(preparation.get("symbols_prepared") or 0) == 0
+        and not preparation.get("symbols_ready")
+    )
+    # Overall status may be DEGRADED solely because no symbol has passed its
+    # independent preparation stages yet. Do not deadlock the scanner: it is
+    # the existing scanner preparation pass that populates those outcomes.
+    # Global transport must still be valid; candidate admission remains per-symbol.
+    transport_ok = (
+        quality.get("transport_connected") is True
+        and quality.get("recovery_required") is not True
+        and quality.get("reconnect_gap_detected") is not True
+    )
+    if scanner_status != "VALID" or not transport_ok or (
+        overall_status not in {"HEALTHY", "VALID"} and not no_symbols_ready
+    ):
         return {
             "status": "WAITING_FOR_DATA_QUALITY",
             "reason": (
-                "Data Feed Quality must be valid; "
+                "Global transport/feed checks must be valid; "
                 f"current overall={overall_status}, scanner_feed={scanner_status}."
             ),
             "overall_status": overall_status,
