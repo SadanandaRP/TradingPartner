@@ -973,28 +973,54 @@ def data_feed_quality():
  payload["data_preparation"] = preparation
  payload = _apply_fresh_data_feed_check(payload, state)
 
- # Preparation is a per-symbol admission layer, not a 50-symbol global gate.
- # Once evaluated, zero ready symbols must be visible as DEGRADED rather than
- # allowing the overall Data Feed Quality badge to imply scanner readiness.
- # NOT_EVALUATED is kept distinct so the scanner can start and populate this
- # cache; any positive ready count preserves peer-level isolation.
+ # Preparation remains a per-symbol diagnostic. It must never override the
+ # explicit global 15m construction gate below.
  if (
   preparation.get("status") == "DEGRADED"
   and not preparation.get("symbols_ready")
   and preparation.get("symbols_prepared", 0) == 0
  ):
-  payload["status"] = "DEGRADED"
-  payload["reason"] = (
-   "Global transport is valid, but no symbol has passed Data Preparation yet. "
-   "Scanner may evaluate symbols independently; no 50-symbol count gate is applied."
+  payload["preparation_summary_reason"] = (
+   "No symbol has passed Data Preparation yet; per-symbol failures remain isolated."
   )
  elif preparation.get("symbols_ready"):
-  payload["reason"] = (
-   "Global transport is valid. "
-   + str(len(preparation.get("symbols_ready") or []))
+  payload["preparation_summary_reason"] = (
+   str(len(preparation.get("symbols_ready") or []))
    + " symbol(s) passed Data Preparation; failures remain isolated per symbol."
   )
 
+ # Global Data Feed Quality requires BOTH healthy transport and completion of
+ # the existing initial 15m construction pass. This is a read-only decision
+ # over the already-published socket snapshot; it does not call or alter the
+ # socket, locks, ticks, or any candle builder.
+ fifteen_minute_construction_complete = (
+  (payload.get("candle_construction_gate") or {}).get("initial_15m_construction_complete") is True
+ )
+ market_closed = payload.get("market_session", {}).get("is_closed") is True
+ if market_closed:
+  payload["status"] = "MARKET_CLOSED"
+ elif not transport_valid:
+  # Preserve the transport failure/degraded status and its diagnostic reason.
+  payload["scanner_feed_status"] = str(payload.get("live_feed_status") or "UNKNOWN")
+ elif not fifteen_minute_construction_complete:
+  payload["status"] = "DEGRADED"
+  payload["reason"] = (
+   "Transport checks passed, but global Data Feed Quality is waiting for "
+   "the initial 15-minute candle construction pass to complete."
+  )
+  payload["scanner_feed_status"] = "WAITING_FOR_15M_CONSTRUCTION"
+  payload["scanner_feed_reason"] = payload["reason"]
+ else:
+  payload["status"] = "VALID"
+  payload["reason"] = (
+   "Global Data Feed Quality is VALID: WebSocket transport is healthy and "
+   "the initial 15-minute candle construction pass is complete."
+  )
+  payload["scanner_feed_status"] = "VALID"
+  payload["scanner_feed_reason"] = payload["reason"]
+
+ payload["fifteen_minute_construction_required_for_global_valid"] = True
+ payload["fifteen_minute_construction_complete"] = fifteen_minute_construction_complete
  payload = _apply_scanner_startup_readiness(payload)
  payload["fyers_rest_usage"] = rest_usage_snapshot()
  payload["rolling_indicators"] = rolling_indicator_snapshot()
