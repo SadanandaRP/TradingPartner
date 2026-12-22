@@ -42,6 +42,11 @@ _STATE = {
     "failed_symbols": 0,
     "last_error": None,
     "last_processed_at": None,
+    "last_calculation_duration_ms": None,
+    "max_calculation_duration_ms": 0.0,
+    "last_publish_ingest_duration_ms": None,
+    "max_publish_queue_depth": 0,
+    "publish_queue_depth": 0,
     "symbols": {},
     "entry_authorized": False,
     "live_orders_enabled": False,
@@ -198,6 +203,7 @@ def snapshot():
             symbols.setdefault(key, {"symbol": key, "status": "WAITING"})
         result["worker_alive"] = bool(_THREAD and _THREAD.is_alive())
         result["queue_depth"] = _QUEUE.qsize()
+        result["publish_queue_depth"] = _PUBLISH_QUEUE.qsize()
         result["pending_symbols"] = len(_PENDING_PAYLOADS)
         result["queued_symbols"] = len(_QUEUED_SYMBOLS)
         result["processing_symbols"] = len(_PROCESSING_SYMBOLS)
@@ -809,6 +815,7 @@ def _worker():
             published_payload = None
         if published_payload is not None:
             try:
+                ingest_started = time.monotonic()
                 _record_published_updates(published_payload)
                 symbol_key = str(published_payload["symbol"])
                 with _LOCK:
@@ -816,6 +823,14 @@ def _worker():
                         _LATEST_PAYLOADS.get(symbol_key), published_payload,
                     )
                 _enqueue_payload(published_payload)
+                ingest_ms = round((time.monotonic() - ingest_started) * 1000, 3)
+                with _LOCK:
+                    _STATE["last_publish_ingest_duration_ms"] = ingest_ms
+                    _STATE["publish_queue_depth"] = _PUBLISH_QUEUE.qsize()
+                    _STATE["max_publish_queue_depth"] = max(
+                        float(_STATE.get("max_publish_queue_depth") or 0),
+                        float(_PUBLISH_QUEUE.qsize()),
+                    )
             except Exception as exc:
                 with _LOCK:
                     _STATE["failed_symbols"] += 1
@@ -824,6 +839,12 @@ def _worker():
                     )
             finally:
                 _PUBLISH_QUEUE.task_done()
+
+        # Do not begin a potentially expensive full-history indicator rebuild
+        # while completed-candle publications are waiting. The builder only
+        # enqueues these snapshots; this worker drains them independently.
+        if not _PUBLISH_QUEUE.empty():
+            continue
 
         try:
             symbol = _QUEUE.get(timeout=0.0 if published_payload is not None else 0.25)
@@ -856,8 +877,16 @@ def _worker():
                 previous = _STATE["symbols"].get(symbol) or {}
             if int(payload.get("generation") or 0) < int(previous.get("generation") or 0):
                 continue
+            calculation_started = time.monotonic()
             result = _calculate(payload)
+            calculation_ms = round((time.monotonic() - calculation_started) * 1000, 3)
             with _LOCK:
+                _STATE["last_calculation_duration_ms"] = calculation_ms
+                _STATE["max_calculation_duration_ms"] = max(
+                    float(_STATE.get("max_calculation_duration_ms") or 0),
+                    calculation_ms,
+                )
+                _STATE["publish_queue_depth"] = _PUBLISH_QUEUE.qsize()
                 previous = _STATE["symbols"].get(symbol) or {}
                 # Never let an older queued generation overwrite a newer one.
                 if int(result["generation"]) >= int(previous.get("generation") or 0):
@@ -885,6 +914,9 @@ def _worker():
             with _LOCK:
                 _PROCESSING_SYMBOLS.discard(symbol)
             _QUEUE.task_done()
+            # Yield the GIL after each symbol calculation so socket/message
+            # and candle workers receive prompt scheduling opportunities.
+            time.sleep(0)
     with _LOCK:
         _STATE["status"] = "STOPPED"
 
@@ -906,6 +938,9 @@ def start_rolling_indicator_worker():
         _STATE.update(
             status="STARTING", published=0, processed=0, dropped=0,
             failed_symbols=0, last_error=None, last_processed_at=None, symbols={},
+            last_calculation_duration_ms=None, max_calculation_duration_ms=0.0,
+            last_publish_ingest_duration_ms=None, max_publish_queue_depth=0,
+            publish_queue_depth=_PUBLISH_QUEUE.qsize(),
         )
         while True:
             try:
