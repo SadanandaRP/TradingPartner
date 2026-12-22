@@ -925,12 +925,7 @@ def data_feed_quality():
  # This endpoint is a read-only observer. It consumes only outcomes already
  # recorded by the scanner; it never invokes preparation, history, candle
  # snapshots, REST, or any socket/candle API.
- from services.scanner_data_preparation import (
-  readiness_snapshot, start_detached_readiness_worker,
- )
- # Start the observer only; its thread consumes detached rolling publications.
- # It never invokes socket snapshots, strategy_candle_bundle, REST, or history.
- start_detached_readiness_worker()
+ from services.scanner_data_preparation import readiness_snapshot
  preparation = readiness_snapshot(list(WATCHLIST.values()))
  # Keep dashboard keys in the configured display-symbol namespace while the
  # preparation cache itself remains keyed by canonical FYERS instrument symbols.
