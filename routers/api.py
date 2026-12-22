@@ -931,6 +931,7 @@ def data_feed_quality():
    "global_gate":False,
    "entry_authorized":False,
    "live_orders_enabled":False,
+  }
 
  # Keep the four global transport checks separate from per-symbol scanner
  # preparation. Candidate/history/volume failures never downgrade WebSocket
