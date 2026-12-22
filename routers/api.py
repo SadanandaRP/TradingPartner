@@ -26,21 +26,6 @@ _QUOTE_STREAM_MAX_SECONDS = 3.0
 _DATA_FEED_CHECK_LOCK=threading.Lock()
 _DATA_FEED_CHECK=None
 _DATA_FEED_CHECK_TIMEOUT_SECONDS=60.0
-_DATA_PREPARATION_CACHE_LOCK=threading.Lock()
-_DATA_PREPARATION_CACHE={"checked_at":0.0,"feed_generation":None,"payload":None}
-
-
-def _cached_preparation_for_generation(feed_generation, now_monotonic):
- """Return only a recent preparation snapshot from the current socket generation."""
- with _DATA_PREPARATION_CACHE_LOCK:
-  cached = _DATA_PREPARATION_CACHE.get("payload")
-  cached_generation = _DATA_PREPARATION_CACHE.get("feed_generation")
-  age = now_monotonic - float(_DATA_PREPARATION_CACHE.get("checked_at") or 0.0)
-  if cached is not None and cached_generation == feed_generation and 0.0 <= age <= 5.0:
-   return cached
- return None
-
-
 def _estimate_position_exit_costs(entry, mark, quantity, side):
  """Use the ledger's published NSE intraday charge model for monitor estimates."""
  from services.trading_costs import calculate_equity_intraday_charges
@@ -925,22 +910,17 @@ def data_feed_quality():
  from services.scanner_history_preload import snapshot as rolling_history_preload_snapshot
  from services.rolling_indicators import snapshot as rolling_indicator_snapshot
  from services.market_data import WATCHLIST
- import time
 
  state = socket_snapshot()
  payload = _build_data_feed_quality(state)
 
- # This endpoint is a read-only observer. In particular, it must not call
- # fetch_strategy_history(), candle_snapshot(), or prepare_intraday_feed():
- # those operations walk per-symbol history/candle state and can contend with
- # the live feed under a 50-symbol refresh. Preparation belongs to the scanner
- # worker, not a dashboard/API request.
- current_generation = state.get("feed_generation")
- preparation = _cached_preparation_for_generation(current_generation, time.monotonic())
- if preparation is None:
-  preparation = {
-   "status":"NOT_EVALUATED",
-   "reason":"Per-symbol preparation is not run by the feed-quality request; this endpoint is read-only.",
+ # This endpoint is a read-only observer. It deliberately does not call
+ # fetch_strategy_history(), candle_snapshot(), or prepare_intraday_feed().
+ # The former request-time 50-symbol preparation sweep has been removed to
+ # keep history/candle-cache reads and CPU work off the live-feed request path.
+ preparation = {
+   "status":"NOT_EVALUATED_BY_ENDPOINT",
+   "reason":"Per-symbol preparation is not evaluated by this read-only endpoint.",
    "symbols_expected":len(WATCHLIST),
    "symbols_prepared":0,
    "symbols_volume_provenance_valid":0,
@@ -951,7 +931,6 @@ def data_feed_quality():
    "global_gate":False,
    "entry_authorized":False,
    "live_orders_enabled":False,
-  }
 
  # Keep the four global transport checks separate from per-symbol scanner
  # preparation. Candidate/history/volume failures never downgrade WebSocket
@@ -969,13 +948,10 @@ def data_feed_quality():
     "Global Data Feed Quality is VALID: WebSocket connected, recovery clear, "
     "quote stream fresh and message queue healthy. Candidate readiness is evaluated separately."
    )
-  payload["scanner_feed_status"] = preparation.get("status", "NOT_EVALUATED")
-  payload["scanner_feed_reason"] = preparation.get("reason") or (
-   f"{preparation.get('symbols_prepared', 0)}/{preparation.get('symbols_expected', 0)} "
-   "equities passed per-symbol preparation in the most recent scanner-owned snapshot."
-  )
+  payload["scanner_feed_status"] = preparation.get("status", "NOT_EVALUATED_BY_ENDPOINT")
+  payload["scanner_feed_reason"] = preparation.get("reason")
 
- payload["scanner_preparation_status"] = preparation.get("status", "NOT_EVALUATED")
+ payload["scanner_preparation_status"] = preparation.get("status", "NOT_EVALUATED_BY_ENDPOINT")
  payload["scanner_preparation_symbols_ready"] = list(preparation.get("symbols_ready") or [])
  payload["scanner_preparation_symbols_failed"] = dict(preparation.get("symbols_with_stage_failures") or {})
  payload["data_preparation"] = preparation
