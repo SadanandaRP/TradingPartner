@@ -585,6 +585,11 @@ def gold_dashboard_snapshot():
         "source":"LOCAL_SQLITE_LEDGER_AND_HASH_CHAIN_JOURNAL",
         "generated_at":datetime.now(timezone.utc).isoformat()}
 
+@router.get('/startup/alignment')
+def startup_alignment_status():
+ from services.startup_alignment import startup_alignment_snapshot
+ return startup_alignment_snapshot()
+
 @router.get('/health')
 def health():return system_health()
 @router.get('/data-quality')
