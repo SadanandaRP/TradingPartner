@@ -610,7 +610,6 @@ def start_history_preload_worker():
             return snapshot()
         _thread = worker
         _started_once = True
-        _set(status="RUNNING")
         return snapshot()
 
 def stop_history_preload_worker():
