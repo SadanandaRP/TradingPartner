@@ -447,7 +447,7 @@ function renderSystem(h,f,s,startup){
  const workerRows=[['Research scanner',workerScanner,'worker_alive'],['Paper guardian',guardian,'worker_alive'],['FYERS WebSocket',socket,'connected'],['REST executor',restWorker,'worker_alive']];
  const workerHost=$('worker-details');if(workerHost)workerHost.innerHTML=workerRows.map(([name,w,aliveKey])=>{const status=w?.status||'NOT REPORTED',alive=w?.[aliveKey]===true;const detail=[['STARTED',first(w,['started_at','worker_started_at'])],['HEARTBEAT',first(w,['last_heartbeat_at','heartbeat_at'])],['LAST SUCCESS',first(w,['last_success_at','last_completed_at','last_scan_at'])],['QUEUE',first(w,['queue_depth','queue_pending'])],['LAST ERROR',first(w,['last_error','last_exception'])]].filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>k+' '+(k==='LAST ERROR'?String(v):time(v))).join(' · ');return '<div class="health-item"><span>'+esc(name)+(detail?'<small class="table-sub">'+esc(detail)+'</small>':'<small class="table-sub">Lifecycle detail not reported by worker</small>')+'</span><span class="health-state '+(alive||status==='HEALTHY'?'':statusClass(status))+'"><i></i>'+esc(status)+(w?.worker_alive===false?' · NOT ALIVE':'')+'</span></div>';}).join('');
  state.startupAlignment=startup||state.startupAlignment||{};
- const sa=state.startupAlignment||{},saSocket=sa.socket||{},saHistory=sa.history||{};
+ const sa=state.startupAlignment||{},saSocket=sa.socket||{},saHistory=sa.history||{},historyWorker=sa.history_worker||{};
  const startupRows=[
   ['Aligned startup',sa.status||'NOT REPORTED'],
   ['Scheduled 5-minute boundary',sa.boundary_at?time(sa.boundary_at):'—'],
@@ -456,7 +456,9 @@ function renderSystem(h,f,s,startup){
   ['Socket startup error',saSocket.start_invocation_error||'—'],
   ['History start invocation',saHistory.status||'NOT REPORTED'],
   ['History start result',saHistory.start_result_status||'—'],
-  ['History startup error',saHistory.start_invocation_error||'—'],
+  ['History worker current state',historyWorker.status||'NOT REPORTED'],
+  ['History worker alive',historyWorker.worker_alive===true?'YES':historyWorker.worker_alive===false?'NO':'—'],
+  ['History startup error',saHistory.start_invocation_error||historyWorker.worker_start_error||'—'],
   ['Scheduler error',sa.scheduler_error||'—']
  ];
  if(workerHost)workerHost.insertAdjacentHTML('beforeend','<div class="health-item"><span><b>Authenticated startup alignment</b><small class="table-sub">'+startupRows.map(([k,v])=>esc(k)+': '+esc(v)).join(' · ')+'</small></span><span class="health-state '+statusClass(sa.status||'UNKNOWN')+'"><i></i>'+esc(sa.status||'NOT REPORTED')+'</span></div>');
