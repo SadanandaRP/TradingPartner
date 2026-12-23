@@ -74,6 +74,14 @@ async def _stop_background_services():
     import time
 
     logger = logging.getLogger("tradingpartner.shutdown")
+    # Close the scheduler's dispatch gate before socket shutdown is dispatched.
+    # This prevents a queued aligned-start wrapper from starting the socket
+    # after the socket's shutdown callback has already completed.
+    from services.startup_alignment import stop_startup_alignment
+    try:
+        stop_startup_alignment()
+    except Exception:
+        logger.exception("Could not close authenticated startup dispatch gate")
     from services.paper_guardian_worker import stop_guardian_worker
     from services.research_scanner_worker import stop_research_scanner
     from services.scanner_history_preload import stop_history_preload_worker
@@ -81,10 +89,8 @@ async def _stop_background_services():
     from services.rolling_indicators import stop_rolling_indicator_worker
     from services.premarket_intelligence import stop_premarket_worker
     from services.deferred_research_scheduler import stop_scheduler
-    from services.startup_alignment import stop_startup_alignment
 
     tasks = (
-        ("startup_alignment", stop_startup_alignment),
         ("fyers_socket", stop_fyers_data_socket),
         ("rolling_indicators", stop_rolling_indicator_worker),
         ("paper_guardian", stop_guardian_worker),
