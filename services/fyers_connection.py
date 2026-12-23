@@ -92,7 +92,7 @@ def _settings() -> tuple[str, str, str]:
 
 
 @router.get("/status")
-def fyers_status(*, include_diagnostics: bool = True):
+def fyers_status(*, include_diagnostics: bool = False):
     """Expose safe diagnostics without mutating or stopping the live socket."""
     app_id = os.getenv("FYERS_APP_ID", "").strip()
     app_secret = os.getenv("FYERS_APP_SECRET", "").strip()
