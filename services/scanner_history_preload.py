@@ -20,6 +20,7 @@ _thread = None
 _started_once = False
 _state = {
     "status": "NOT_STARTED",
+    "worker_start_error": None,
     "started_at": None,
     "completed_at": None,
     "duration_seconds": None,
@@ -583,8 +584,8 @@ def start_history_preload_worker():
                  index_context_status="WAITING")
             return snapshot()
         _stop.clear()
-        _started_once = True
-        _set(status="RUNNING", started_at=datetime.now(timezone.utc).isoformat(),
+        _set(status="STARTING", worker_start_error=None,
+             started_at=datetime.now(timezone.utc).isoformat(),
              completed_at=None, duration_seconds=None,
              instrument_master_status="WAITING", instrument_master_error=None,
              index_context_status="WAITING", index_context_errors=[], errors=[],
@@ -594,10 +595,22 @@ def start_history_preload_worker():
              last_symbol=None, last_symbol_started_at=None,
              last_symbol_completed_at=None, last_symbol_duration_seconds=None,
              rest_concurrency_limit=1, inter_symbol_yield_seconds=0.2)
-        _thread = threading.Thread(
+        worker = threading.Thread(
             target=_run_guarded, name="TradingPartnerStartupHistoryPreload", daemon=True,
         )
-        _thread.start()
+        try:
+            worker.start()
+        except Exception as exc:
+            # A failed Thread.start() must remain retryable in this process.
+            _thread = None
+            _started_once = False
+            _set(status="THREAD_LAUNCH_FAILED",
+                 worker_start_error=_error_text(exc),
+                 completed_at=datetime.now(timezone.utc).isoformat())
+            return snapshot()
+        _thread = worker
+        _started_once = True
+        _set(status="RUNNING")
         return snapshot()
 
 def stop_history_preload_worker():
