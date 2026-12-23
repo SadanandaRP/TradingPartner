@@ -273,21 +273,14 @@ def fyers_callback(
             _token_expires_at = _next_token_expiry(issued_at_ist)
             _token_expiry_monotonic = time.monotonic() + (_token_expires_at - issued_at_ist).total_seconds()
             _last_error = None
-        # Optional read-only streaming channel; OAuth must remain successful if it is unavailable.
+        # Schedule both authenticated workers independently at the next 5-minute boundary.
         try:
-            from services.fyers_data_socket import start_fyers_data_socket
-            start_fyers_data_socket()
-        except Exception:
-            pass
-        # The OAuth token is verified and installed. Begin historical REST work
-        # only now; the preload worker itself enforces once-per-process startup.
-        try:
-            from services.scanner_history_preload import start_history_preload_worker
-            start_history_preload_worker()
+            from services.startup_alignment import schedule_authenticated_startup
+            schedule_authenticated_startup()
         except Exception:
             import logging
-            logging.getLogger("tradingpartner.history_preload").exception(
-                "Could not start authenticated FYERS history preload"
+            logging.getLogger("tradingpartner.startup_alignment").exception(
+                "Could not schedule authenticated FYERS startup"
             )
         return RedirectResponse(url="/dashboard?fyers=connected", status_code=303)
     except Exception as exc:
@@ -370,14 +363,18 @@ def _rest_worker_client():
     return client
 
 
-def _invoke_fyers_rest(method, args, kwargs):
+def _invoke_fyers_rest(method, args, kwargs, dispatch_timestamp_callback=None):
     client = _rest_worker_client()
+    if dispatch_timestamp_callback is not None:
+        try: dispatch_timestamp_callback(time.time())
+        except Exception: pass
     return getattr(client, method)(*args, **kwargs)
 
 
 def run_fyers_rest_call(
     method: str, *args, timeout: float | None = None,
-    rate_limit_wait_seconds: float = 1.5, **kwargs,
+    rate_limit_wait_seconds: float = 1.5,
+    dispatch_timestamp_callback=None, **kwargs,
 ):
     """Dispatch a read-only FYERS REST request through the shared REST budget.
 
@@ -400,7 +397,7 @@ def run_fyers_rest_call(
     if not _REST_IN_FLIGHT.acquire(timeout=wait_seconds):
         raise TimeoutError("FYERS REST worker capacity is temporarily exhausted.")
     try:
-        future = _REST_EXECUTOR.submit(_invoke_fyers_rest, method, args, kwargs)
+        future = _REST_EXECUTOR.submit(_invoke_fyers_rest, method, args, kwargs, dispatch_timestamp_callback)
     except Exception:
         _REST_IN_FLIGHT.release()
         raise
