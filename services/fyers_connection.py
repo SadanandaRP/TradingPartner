@@ -287,8 +287,13 @@ def fyers_callback(
         try:
             from services.startup_alignment import schedule_authenticated_startup
             schedule_authenticated_startup()
-        except Exception:
+        except Exception as exc:
             import logging
+            try:
+                from services.startup_alignment import record_startup_schedule_error
+                record_startup_schedule_error(exc)
+            except Exception:
+                pass
             logging.getLogger("tradingpartner.startup_alignment").exception(
                 "Could not schedule authenticated FYERS startup"
             )
