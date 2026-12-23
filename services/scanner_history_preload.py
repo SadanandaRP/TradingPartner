@@ -69,6 +69,7 @@ def snapshot():
         result["symbols"] = {key: dict(value) for key, value in _state["symbols"].items()}
         result["errors"] = list(_state["errors"])
         result["index_context_errors"] = list(_state["index_context_errors"])
+        result["worker_alive"] = bool(_thread and _thread.is_alive())
     return result
 
 
