@@ -64,8 +64,59 @@ def _scanner_priority_active():
  except Exception:
   return False
 
-def _socket_diagnostics_unavailable(reason="Live socket diagnostics are isolated from API readers to protect the socket and candle pipeline."):
- return {"status":"DIAGNOSTICS_UNAVAILABLE","source":"INDEPENDENT_CACHE_ONLY","connected":None,"recovery_required":None,"last_message_at":None,"fresh_symbols":0,"items":[],"diagnostic_snapshot_available":False,"socket_lock_acquired":False,"reason":reason,"entry_authorized":False,"live_orders_enabled":False}
+def _socket_diagnostics_unavailable(reason="Live socket diagnostics are unavailable."):
+ return {"status":"DIAGNOSTICS_UNAVAILABLE","source":"READ_ONLY_SOCKET_SNAPSHOT","connected":None,"recovery_required":None,"last_message_at":None,"fresh_symbols":0,"items":[],"diagnostic_snapshot_available":False,"socket_lock_acquired":False,"reason":reason,"entry_authorized":False,"live_orders_enabled":False}
+
+def _socket_diagnostics_snapshot():
+ """Publish one existing read-only socket snapshot to diagnostics consumers."""
+ try:
+  from services.fyers_data_socket import snapshot as socket_snapshot
+  source=socket_snapshot()
+  if not isinstance(source,dict):
+   raise TypeError("INVALID_SOCKET_SNAPSHOT")
+  symbol_health=source.get("symbol_health") or {}
+  per_symbol=[
+   {"symbol":symbol,**dict(details)}
+   for symbol,details in symbol_health.items()
+   if isinstance(details,dict)
+  ]
+  socket_payload={**source,"per_symbol":per_symbol}
+  transport={
+   "status":source.get("status"),
+   "connected":source.get("connected"),
+   "recovery_required":source.get("recovery_required"),
+   "reconnect_gap_detected":source.get("reconnect_gap_detected"),
+   "local_queue_data_gap":source.get("local_queue_data_gap"),
+   "depth_queue_data_gap":source.get("depth_queue_data_gap"),
+   "feed_generation":source.get("feed_generation"),
+   "last_error":source.get("last_error"),
+  }
+  return {
+   "status":source.get("status") or "UNKNOWN",
+   "source":"FYERS_READ_ONLY_SOCKET_SNAPSHOT",
+   "transport_status":source.get("status"),
+   "transport_connected":source.get("connected"),
+   "connected":source.get("connected"),
+   "recovery_required":source.get("recovery_required"),
+   "reconnect_gap_detected":source.get("reconnect_gap_detected"),
+   "local_queue_data_gap":source.get("local_queue_data_gap"),
+   "last_message_at":source.get("last_transport_callback_at"),
+   "fresh_symbols":source.get("fresh_symbols",0),
+   "symbols_expected":len(per_symbol),
+   "symbols": [item["symbol"] for item in per_symbol],
+   "candle_construction_progress":source.get("candle_build_progress") or {},
+   "candle_validation":source.get("candle_validation") or {},
+   "feed_diagnostics":{"transport":transport,"socket":socket_payload},
+   "diagnostic_snapshot_available":True,
+   "socket_lock_acquired":True,
+   "reason":"Read-only diagnostics snapshot; this data does not authorize entries or live orders.",
+   "entry_authorized":False,
+   "live_orders_enabled":False,
+  }
+ except Exception as exc:
+  return _socket_diagnostics_unavailable(
+   "Socket diagnostics snapshot failed: "+type(exc).__name__
+  )
 
 # Dashboard-only REST quote cache. This deliberately does not read the WebSocket
 # quote/candle cache or acquire any socket/candle lock.
@@ -155,8 +206,8 @@ def stock_universe_configuration():
 
 @router.get('/data-feed/quality')
 def data_feed_quality():
- """Report unavailable socket diagnostics honestly; never read the protected socket/candle cache."""
- return _socket_diagnostics_unavailable()
+ """Return one read-only socket snapshot for transport and per-symbol observability."""
+ return _socket_diagnostics_snapshot()
 
 @router.get('/dashboard')
 def dashboard():
