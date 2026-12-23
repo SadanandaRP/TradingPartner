@@ -103,6 +103,16 @@ def _next_boundary(now):
 
 
 def _already_started(name):
+    if name == "history":
+        try:
+            from services.scanner_history_preload import snapshot as history_snapshot
+            history_status = str(history_snapshot().get("status") or "").upper()
+            if history_status in {"FAILED", "THREAD_LAUNCH_FAILED"}:
+                return False
+            if history_status in {"STARTING", "RUNNING", "COMPLETE", "PARTIAL"}:
+                return True
+        except Exception:
+            pass
     if name == "socket":
         # The invocation may have returned CONNECTING and then failed later.
         # Consult the existing read-only transport snapshot before deciding
