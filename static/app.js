@@ -131,7 +131,7 @@ function renderOverviewCommandCenter(){
  const healthStatus=String(first(h,['status'],'UNKNOWN')).toUpperCase();
  // The FYERS status endpoint reports account/session authorization. The
  // read-only WebSocket transport is the authoritative live-feed connection.
- const fyersConnected=feed.transport_connected===true;
+ const fyersConnected=f.connected===true;
  const rest=feed.fyers_rest_usage||{};
  set('overview-rest-requests',rest.storage_status==='UNAVAILABLE'?'UNAVAILABLE':String(rest.rest_requests??'—'));
  set('overview-rest-history',String(rest.history_requests??'—'));
@@ -153,7 +153,7 @@ function renderOverviewCommandCenter(){
  setStatus('overview-app-status',healthStatus,appGood?'good':'bad');
  set('overview-app-detail','Local service');
  setStatus('overview-fyers-status',fyersLabel,fyersConnected?'good':'bad');
- set('overview-fyers-detail','Read-only');
+ set('overview-fyers-detail',fyersConnected?'Read-only authorization · socket status separate':'Authorization unavailable');
  const feedGood=['VALID','HEALTHY','READY','CONNECTED','RUNNING'].includes(feedStatus);
  setStatus('overview-feed-status',feedLabel,feedGood?'good':feedStatus.includes('WAITING')?'warn':'bad');
  const freshCount=Number(feed.fresh_check_quotes??feed.fresh_quote_symbols??0);const expectedCount=Number(feed.fresh_check_expected_symbols??feed.symbols_expected??0);const checkState=String(feed.fresh_check_status||'').toUpperCase();set('overview-feed-detail',!checkState||/NOT_STARTED|WAITING/.test(checkState)?'Fresh check pending':freshCount+' / '+(expectedCount||'—')+' fresh');
@@ -445,7 +445,7 @@ function renderSystem(h,f,s){
  const workerHost=$('worker-details');if(workerHost)workerHost.innerHTML=workerRows.map(([name,w,aliveKey])=>{const status=w?.status||'NOT REPORTED',alive=w?.[aliveKey]===true;const detail=[['STARTED',first(w,['started_at','worker_started_at'])],['HEARTBEAT',first(w,['last_heartbeat_at','heartbeat_at'])],['LAST SUCCESS',first(w,['last_success_at','last_completed_at','last_scan_at'])],['QUEUE',first(w,['queue_depth','queue_pending'])],['LAST ERROR',first(w,['last_error','last_exception'])]].filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>k+' '+(k==='LAST ERROR'?String(v):time(v))).join(' · ');return '<div class="health-item"><span>'+esc(name)+(detail?'<small class="table-sub">'+esc(detail)+'</small>':'<small class="table-sub">Lifecycle detail not reported by worker</small>')+'</span><span class="health-state '+(alive||status==='HEALTHY'?'':statusClass(status))+'"><i></i>'+esc(status)+(w?.worker_alive===false?' · NOT ALIVE':'')+'</span></div>';}).join('');
  const rest=state.dataFeedQuality?.fyers_rest_usage||{};
  set('system-rest-date','IST · '+String(rest.date_ist||'TODAY'));set('system-rest-total',rest.storage_status==='UNAVAILABLE'?'UNAVAILABLE':String(rest.rest_requests??'—'));set('system-rest-history',String(rest.history_requests??'—'));set('system-rest-quotes',String(rest.quotes_requests??'—'));set('system-rest-depth',String(rest.depth_requests??'—'));set('system-rest-note',rest.note||'Persisted daily REST totals · retries included · WebSocket traffic excluded. REST activity is isolated from socket reception.');
- const dot=$('sidebar-dot');dot.className='status-dot '+(f?.connected?'':'warn');set('sidebar-connection',f?.connected?'FYERS CONNECTED':'FYERS NOT CONNECTED');set('sidebar-connection-sub',f?.connected?'READ-ONLY FEED ACTIVE':first(f,['next_action'],'Connect to receive market data'));
+ const dot=$('sidebar-dot');dot.className='status-dot '+(f?.connected?'':'warn');set('sidebar-connection',f?.connected?'FYERS CONNECTED':'FYERS NOT CONNECTED');set('sidebar-connection-sub',f?.connected?'READ-ONLY AUTHORIZED · SOCKET STATUS SEPARATE':first(f,['next_action'],'Connect to receive market data'));
 }
 function renderScanValidation(v){
  const badge=$('scan-validation-status'),grid=$('scan-validation-grid'),foot=$('scan-validation-foot');
