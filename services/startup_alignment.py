@@ -1,7 +1,7 @@
 """Align authenticated FYERS startup workers to a five-minute wall-clock boundary.
 
-This module reports scheduler/worker lifecycle only. It does not inspect or
-modify WebSocket internals, locks, ticks, or candle construction.
+This module owns startup dispatch coordination and diagnostics only. It does
+not modify the WebSocket implementation, socket/candle locks, ticks or bars.
 """
 from __future__ import annotations
 
@@ -12,12 +12,23 @@ from zoneinfo import ZoneInfo
 
 _IST = ZoneInfo("Asia/Kolkata")
 _LOCK = threading.RLock()
+# Serializes worker invocation against shutdown. This is a scheduler-owned lock;
+# it is never passed into or acquired by the socket/candle pipeline.
+_DISPATCH_LOCK = threading.Lock()
 _STOP = threading.Event()
-_APP_STARTED_AT = None
 _SCHEDULED = False
-_LAUNCHED = False
 _SCHEDULER_THREAD = None
 _LOGGER = logging.getLogger("tradingpartner.startup_alignment")
+
+_WORKER_DEFAULT = {
+    "status": "NOT_SCHEDULED",
+    "start_invocation_started_at": None,
+    "start_invocation_completed_at": None,
+    "start_invocation_error": None,
+    "start_result_status": None,
+    "start_result": None,
+    "dispatch_thread_alive": False,
+}
 _STATE = {
     "status": "NOT_INITIALIZED",
     "app_started_at": None,
@@ -26,12 +37,9 @@ _STATE = {
     "scheduler_started_at": None,
     "scheduler_completed_at": None,
     "scheduler_error": None,
-    "socket": {"status": "NOT_SCHEDULED", "started_at": None,
-               "completed_at": None, "error": None, "result": None,
-               "thread_alive": False},
-    "history": {"status": "NOT_SCHEDULED", "started_at": None,
-                "completed_at": None, "error": None, "result": None,
-                "thread_alive": False},
+    "shutdown_started_at": None,
+    "socket": dict(_WORKER_DEFAULT),
+    "history": dict(_WORKER_DEFAULT),
 }
 
 
@@ -47,12 +55,16 @@ def _snapshot_locked():
         _SCHEDULER_THREAD and _SCHEDULER_THREAD.is_alive()
     )
     result["scheduled"] = _SCHEDULED
-    result["launched"] = _LAUNCHED
+    result["shutdown_requested"] = _STOP.is_set()
+    result["launched"] = any(
+        _STATE[name]["start_invocation_started_at"] is not None
+        for name in ("socket", "history")
+    )
     return result
 
 
 def startup_alignment_snapshot():
-    """Return read-only scheduler and worker lifecycle diagnostics."""
+    """Return scheduler-owned lifecycle state; no socket internals are touched."""
     with _LOCK:
         return _snapshot_locked()
 
@@ -63,63 +75,109 @@ def _set_worker(name, **values):
 
 
 def initialize_startup_alignment():
-    global _APP_STARTED_AT, _SCHEDULED, _LAUNCHED, _SCHEDULER_THREAD
-    with _LOCK:
+    global _SCHEDULED, _SCHEDULER_THREAD
+    # Reset is only called during application startup, before authenticated
+    # startup dispatch is enabled for this process.
+    with _DISPATCH_LOCK:
         _STOP.clear()
-        _APP_STARTED_AT = datetime.now(_IST)
-        _SCHEDULED = False
-        _LAUNCHED = False
-        _SCHEDULER_THREAD = None
-        _STATE.update({
-            "status": "WAITING_FOR_AUTH",
-            "app_started_at": _APP_STARTED_AT.isoformat(),
-            "scheduled_at": None,
-            "boundary_at": None,
-            "scheduler_started_at": None,
-            "scheduler_completed_at": None,
-            "scheduler_error": None,
-            "socket": {"status": "NOT_SCHEDULED", "started_at": None,
-                       "completed_at": None, "error": None, "result": None,
-                       "thread_alive": False},
-            "history": {"status": "NOT_SCHEDULED", "started_at": None,
-                        "completed_at": None, "error": None, "result": None,
-                        "thread_alive": False},
-        })
-        return _snapshot_locked()
+        with _LOCK:
+            _SCHEDULED = False
+            _SCHEDULER_THREAD = None
+            _STATE.update({
+                "status": "WAITING_FOR_AUTH",
+                "app_started_at": _now(),
+                "scheduled_at": None,
+                "boundary_at": None,
+                "scheduler_started_at": None,
+                "scheduler_completed_at": None,
+                "scheduler_error": None,
+                "shutdown_started_at": None,
+                "socket": dict(_WORKER_DEFAULT),
+                "history": dict(_WORKER_DEFAULT),
+            })
+            return _snapshot_locked()
 
 
 def _next_boundary(now):
     return datetime.fromtimestamp((int(now.timestamp() // 300) + 1) * 300, _IST)
 
 
-def _start_worker(name, target):
-    _set_worker(name, status="STARTING", started_at=_now(),
-                completed_at=None, error=None, result=None, thread_alive=True)
+def _already_started(name):
+    with _LOCK:
+        status = _STATE[name]["status"]
+        return status in {
+            "STARTING", "START_CALL_RETURNED", "STARTED", "RUNNING",
+            "COMPLETE", "PARTIAL", "CONNECTING", "CONNECTED",
+        }
 
-    def run():
+
+def _invoke_worker(name, target):
+    """Run one start invocation only if shutdown has not closed dispatch."""
+    with _DISPATCH_LOCK:
+        if _STOP.is_set():
+            _set_worker(name, status="CANCELLED_BY_SHUTDOWN",
+                        dispatch_thread_alive=False)
+            return
+        _set_worker(
+            name, status="STARTING",
+            start_invocation_started_at=_now(),
+            start_invocation_completed_at=None,
+            start_invocation_error=None,
+            start_result_status=None, start_result=None,
+            dispatch_thread_alive=True,
+        )
         try:
             result = target()
-            _set_worker(name, status="START_CALL_RETURNED",
-                        completed_at=_now(), result=repr(result)[:500],
-                        thread_alive=False)
+            result_status = result.get("status") if isinstance(result, dict) else None
+            # A socket start function returns a snapshot even when it caught an
+            # initialization exception. Preserve that state rather than treating
+            # every normal Python return as a successful connection.
+            failed = isinstance(result, dict) and str(result_status or "").upper() in {
+                "ERROR", "FAILED", "THREAD_LAUNCH_FAILED",
+            }
+            _set_worker(
+                name,
+                status="START_RESULT_ERROR" if failed else "START_CALL_RETURNED",
+                start_invocation_completed_at=_now(),
+                start_result_status=result_status,
+                start_result=repr(result)[:700],
+                dispatch_thread_alive=False,
+            )
         except Exception as exc:
             _LOGGER.exception("Aligned startup worker failed: %s", name)
-            _set_worker(name, status="START_FAILED", completed_at=_now(),
-                        error=f"{type(exc).__name__}: {str(exc)[:300]}",
-                        thread_alive=False)
+            _set_worker(
+                name, status="START_FAILED",
+                start_invocation_completed_at=_now(),
+                start_invocation_error=f"{type(exc).__name__}: {str(exc)[:300]}",
+                dispatch_thread_alive=False,
+            )
 
-    try:
-        thread = threading.Thread(
-            target=run, name=f"TradingPartnerAlignedStart-{name}", daemon=True,
-        )
-        thread.start()
-        return thread
-    except Exception as exc:
-        _LOGGER.exception("Could not launch aligned startup worker: %s", name)
-        _set_worker(name, status="THREAD_LAUNCH_FAILED", completed_at=_now(),
-                    error=f"{type(exc).__name__}: {str(exc)[:300]}",
-                    thread_alive=False)
-        return None
+
+def _start_worker(name, target):
+    # The dispatch lock is acquired inside the worker immediately before the
+    # actual start call. Shutdown can cancel a thread that has not begun yet.
+    with _DISPATCH_LOCK:
+        if _STOP.is_set():
+            _set_worker(name, status="CANCELLED_BY_SHUTDOWN",
+                        dispatch_thread_alive=False)
+            return False
+        _set_worker(name, status="DISPATCH_QUEUED", dispatch_thread_alive=True)
+        try:
+            thread = threading.Thread(
+                target=_invoke_worker, args=(name, target),
+                name=f"TradingPartnerAlignedStart-{name}", daemon=True,
+            )
+            thread.start()
+            return True
+        except Exception as exc:
+            _LOGGER.exception("Could not launch aligned startup worker: %s", name)
+            _set_worker(
+                name, status="THREAD_LAUNCH_FAILED",
+                start_invocation_completed_at=_now(),
+                start_invocation_error=f"{type(exc).__name__}: {str(exc)[:300]}",
+                dispatch_thread_alive=False,
+            )
+            return False
 
 
 def _start_socket_only():
@@ -132,8 +190,8 @@ def _start_history_only():
     return start_history_preload_worker()
 
 
-def _launch_at_boundary(boundary):
-    global _LAUNCHED, _SCHEDULED
+def _launch_at_boundary(boundary, workers):
+    global _SCHEDULED
     if _STOP.wait(max(0.0, (boundary - datetime.now(_IST)).total_seconds())):
         return
     with _LOCK:
@@ -146,24 +204,25 @@ def _launch_at_boundary(boundary):
                 _SCHEDULED = False
                 _STATE["status"] = "AUTH_NOT_AVAILABLE_AT_BOUNDARY"
                 _STATE["scheduler_completed_at"] = _now()
-            _LOGGER.warning(
-                "FYERS auth expired before aligned startup; waiting for re-authentication."
-            )
+            _LOGGER.warning("FYERS auth unavailable at aligned startup boundary.")
             return
+
+        launched = []
+        for name, target in workers:
+            if _STOP.is_set():
+                _set_worker(name, status="CANCELLED_BY_SHUTDOWN",
+                            dispatch_thread_alive=False)
+                continue
+            launched.append(_start_worker(name, target))
+
         with _LOCK:
-            if _STOP.is_set() or _LAUNCHED:
-                return
-            _LAUNCHED = True
             _SCHEDULED = False
-            _STATE["status"] = "WORKERS_LAUNCHING"
-        # Each worker imports and starts independently: one failure cannot
-        # prevent the other worker from being attempted.
-        _start_worker("socket", _start_socket_only)
-        _start_worker("history", _start_history_only)
-        with _LOCK:
-            _STATE["status"] = "WORKERS_LAUNCH_REQUESTED"
+            _STATE["status"] = (
+                "WORKERS_LAUNCH_REQUESTED" if any(launched)
+                else "WORKERS_NOT_LAUNCHED"
+            )
             _STATE["scheduler_completed_at"] = _now()
-        _LOGGER.info("Launched FYERS socket and history workers at %s", boundary.isoformat())
+        _LOGGER.info("FYERS aligned startup dispatch completed at boundary %s", boundary.isoformat())
     except Exception as exc:
         _LOGGER.exception("Authenticated aligned startup failed")
         with _LOCK:
@@ -174,18 +233,25 @@ def _launch_at_boundary(boundary):
 
 
 def schedule_authenticated_startup():
-    global _SCHEDULED, _LAUNCHED, _SCHEDULER_THREAD
+    """Schedule only missing/failed workers at the next 5-minute boundary."""
+    global _SCHEDULED, _SCHEDULER_THREAD
     with _LOCK:
         if _STOP.is_set():
             _STATE["status"] = "STOPPING"
             return _snapshot_locked()
-        if _LAUNCHED:
-            # Preserve existing re-auth behavior: restart only the socket.
-            _start_worker("socket", _start_socket_only)
-            _STATE["status"] = "SOCKET_REAUTH_RESTART_REQUESTED"
-            return _snapshot_locked()
         if _SCHEDULED:
             return _snapshot_locked()
+
+        workers = []
+        if not _already_started("socket"):
+            workers.append(("socket", _start_socket_only))
+        if not _already_started("history"):
+            workers.append(("history", _start_history_only))
+
+        if not workers:
+            _STATE["status"] = "WORKERS_ALREADY_DISPATCHED"
+            return _snapshot_locked()
+
         boundary = _next_boundary(datetime.now(_IST))
         _SCHEDULED = True
         _STATE.update({
@@ -196,16 +262,8 @@ def schedule_authenticated_startup():
             "scheduler_completed_at": None,
             "scheduler_error": None,
         })
-        _STATE["socket"].update({
-            "status": "SCHEDULED", "started_at": None, "completed_at": None,
-            "error": None, "result": None, "thread_alive": False,
-        })
-        _STATE["history"].update({
-            "status": "SCHEDULED", "started_at": None, "completed_at": None,
-            "error": None, "result": None, "thread_alive": False,
-        })
         _SCHEDULER_THREAD = threading.Thread(
-            target=_launch_at_boundary, args=(boundary,),
+            target=_launch_at_boundary, args=(boundary, tuple(workers)),
             name="TradingPartnerStartupAlignment", daemon=True,
         )
         try:
@@ -220,13 +278,23 @@ def schedule_authenticated_startup():
 
 
 def stop_startup_alignment():
-    _STOP.set()
+    """Close the dispatch gate before the application stops other workers."""
+    global _SCHEDULED
+    # Wait for a currently executing start invocation to finish. Once this
+    # returns, no queued scheduler wrapper can call a start function.
+    with _DISPATCH_LOCK:
+        _STOP.set()
+        with _LOCK:
+            _SCHEDULED = False
+            _STATE["shutdown_started_at"] = _now()
+            if _STATE["status"] in {
+                "SCHEDULED", "CHECKING_AUTH", "WORKERS_LAUNCHING",
+                "WORKERS_LAUNCH_REQUESTED",
+            }:
+                _STATE["status"] = "STOPPED"
     with _LOCK:
         thread = _SCHEDULER_THREAD
     if thread and thread.is_alive() and thread is not threading.current_thread():
         thread.join(timeout=0.5)
     with _LOCK:
-        if _STATE["status"] in {"SCHEDULED", "CHECKING_AUTH", "WORKERS_LAUNCHING"}:
-            _STATE["status"] = "STOPPED"
-        result = _snapshot_locked()
-    return result
+        return _snapshot_locked()
