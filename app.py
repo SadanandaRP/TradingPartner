@@ -38,18 +38,18 @@ async def lifespan(app: FastAPI):
         reset_history_cache_for_new_process()
 
         from services.paper_guardian_worker import start_guardian_worker
-        from services.fyers_data_socket import start_fyers_data_socket
         from services.rolling_indicators import start_rolling_indicator_worker
         from services.research_scanner_worker import start_research_scanner
         from services.scanner_history_preload import defer_history_preload_until_auth
         from services.premarket_intelligence import start_premarket_worker
         from services.deferred_research_scheduler import start_scheduler
+        from services.startup_alignment import initialize_startup_alignment
 
         workers_may_have_started = True
+        initialize_startup_alignment()
         start_guardian_worker()
         start_rolling_indicator_worker()
-        start_fyers_data_socket()
-        # Defer history REST calls until OAuth installs a verified in-memory token.
+        # Authenticated socket and history workers start together at the next 5-minute boundary.
         defer_history_preload_until_auth()
         start_research_scanner()
         start_premarket_worker()
@@ -81,8 +81,10 @@ async def _stop_background_services():
     from services.rolling_indicators import stop_rolling_indicator_worker
     from services.premarket_intelligence import stop_premarket_worker
     from services.deferred_research_scheduler import stop_scheduler
+    from services.startup_alignment import stop_startup_alignment
 
     tasks = (
+        ("startup_alignment", stop_startup_alignment),
         ("fyers_socket", stop_fyers_data_socket),
         ("rolling_indicators", stop_rolling_indicator_worker),
         ("paper_guardian", stop_guardian_worker),
