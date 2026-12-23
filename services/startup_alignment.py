@@ -107,7 +107,10 @@ def _already_started(name):
         try:
             from services.scanner_history_preload import snapshot as history_snapshot
             history_status = str(history_snapshot().get("status") or "").upper()
-            if history_status in {"FAILED", "THREAD_LAUNCH_FAILED"}:
+            if history_status in {
+                "FAILED", "THREAD_LAUNCH_FAILED", "WAITING_FOR_AUTH",
+                "NOT_STARTED", "STOPPED",
+            }:
                 return False
             if history_status in {"STARTING", "RUNNING", "COMPLETE", "PARTIAL"}:
                 return True
