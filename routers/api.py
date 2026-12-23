@@ -71,7 +71,7 @@ def _socket_diagnostics_unavailable(reason="Live socket diagnostics are isolated
 # quote/candle cache or acquire any socket/candle lock.
 _DASHBOARD_QUOTE_CACHE_LOCK=threading.Lock()
 _DASHBOARD_QUOTE_CACHE={"expires_at":0.0,"equities":[],"indices":[],"error":None}
-_DASHBOARD_QUOTE_CACHE_TTL_SECONDS=15.0
+_DASHBOARD_QUOTE_CACHE_TTL_SECONDS=30.0
 _DASHBOARD_INDEX_SYMBOLS=("NSE:NIFTY50-INDEX","NSE:INDIAVIX-INDEX")
 
 def _unavailable_dashboard_rows(symbols, reason):
@@ -80,12 +80,26 @@ def _unavailable_dashboard_rows(symbols, reason):
           "source":"FYERS_REST_UNAVAILABLE","quality_reasons":[reason],
           "entry_rejection_reasons":[reason]} for symbol in symbols]
 
+def _age_dashboard_quote_rows(rows, now_epoch):
+ aged=[]
+ for source in rows:
+  row=dict(source)
+  received=row.get("response_received_at") or row.get("snapshot_received_at")
+  try: age=max(0.0,now_epoch-float(received))
+  except (TypeError,ValueError,OverflowError): age=None
+  row["snapshot_age_seconds"]=round(age,3) if age is not None else None
+  row["quote_fresh"]=age is not None and age<=15.0
+  if not row["quote_fresh"]:
+   row["entry_eligible"]=False
+  aged.append(row)
+ return aged
+
 def _dashboard_quote_snapshot():
  now=time.monotonic()
  with _DASHBOARD_QUOTE_CACHE_LOCK:
   if now < _DASHBOARD_QUOTE_CACHE["expires_at"]:
-   return ([dict(row) for row in _DASHBOARD_QUOTE_CACHE["equities"]],
-           [dict(row) for row in _DASHBOARD_QUOTE_CACHE["indices"]],
+   return (_age_dashboard_quote_rows(_DASHBOARD_QUOTE_CACHE["equities"],time.time()),
+           _age_dashboard_quote_rows(_DASHBOARD_QUOTE_CACHE["indices"],time.time()),
            _DASHBOARD_QUOTE_CACHE["error"])
   error=None
   try:
