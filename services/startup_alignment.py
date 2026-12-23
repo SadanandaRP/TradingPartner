@@ -103,38 +103,28 @@ def _next_boundary(now):
 
 
 def _already_started(name):
-    if name == "history":
-        try:
-            from services.scanner_history_preload import snapshot as history_snapshot
-            history_status = str(history_snapshot().get("status") or "").upper()
-            if history_status in {
-                "FAILED", "THREAD_LAUNCH_FAILED", "WAITING_FOR_AUTH",
-                "NOT_STARTED", "STOPPED",
-            }:
-                return False
-            if history_status in {"STARTING", "RUNNING", "COMPLETE", "PARTIAL"}:
-                return True
-        except Exception:
-            pass
+    # A re-authentication always requests a socket start at the next aligned
+    # boundary. The socket module's existing lifecycle guard prevents duplicate
+    # SDK workers. This scheduler deliberately does not read socket locks/state.
     if name == "socket":
-        # The invocation may have returned CONNECTING and then failed later.
-        # Consult the existing read-only transport snapshot before deciding
-        # whether a later OAuth callback should retry the socket start.
-        try:
-            from services.fyers_data_socket import connection_snapshot
-            transport = connection_snapshot()
-            transport_status = str(transport.get("status") or "").upper()
-            if transport.get("connected") is True or transport_status in {"CONNECTING", "CONNECTED"}:
-                return True
-            if transport_status in {"ERROR", "STOPPED", "DISCONNECTED", "WAITING_FOR_FYERS_AUTH"}:
-                return False
-        except Exception:
-            pass
+        return False
+    try:
+        from services.scanner_history_preload import snapshot as history_snapshot
+        history_status = str(history_snapshot().get("status") or "").upper()
+        if history_status in {
+            "FAILED", "THREAD_LAUNCH_FAILED", "WAITING_FOR_AUTH",
+            "NOT_STARTED", "STOPPED",
+        }:
+            return False
+        if history_status in {"STARTING", "RUNNING", "COMPLETE", "PARTIAL"}:
+            return True
+    except Exception:
+        pass
     with _LOCK:
         status = _STATE[name]["status"]
         return status in {
             "STARTING", "DISPATCH_QUEUED", "START_CALL_RETURNED", "STARTED",
-            "RUNNING", "COMPLETE", "PARTIAL", "CONNECTING", "CONNECTED",
+            "RUNNING", "COMPLETE", "PARTIAL",
         }
 
 
