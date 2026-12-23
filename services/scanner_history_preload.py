@@ -578,7 +578,13 @@ def start_history_preload_worker():
 
     with _lifecycle_lock:
         if _started_once:
-            return snapshot()
+            current_status = str(_state.get("status") or "").upper()
+            worker_alive = bool(_thread and _thread.is_alive())
+            if worker_alive or current_status not in {"FAILED", "THREAD_LAUNCH_FAILED"}:
+                return snapshot()
+            # A fully failed worker may be retried on a later authenticated
+            # startup request. COMPLETE/PARTIAL runs remain one-shot.
+            _started_once = False
         if not is_fyers_authenticated():
             _set(status="WAITING_FOR_AUTH", instrument_master_status="WAITING",
                  index_context_status="WAITING")
