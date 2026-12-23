@@ -175,15 +175,18 @@ function renderOverviewCommandCenter(){
  // includes index instruments; it must never be used as this equity denominator.
  const universe=d.data_quality?.stock_universe||{};
  const configuredSymbols=Array.isArray(universe.equity_symbols)?universe.equity_symbols:[];
- const configuredSet=new Set(configuredSymbols.map(x=>String(x).toUpperCase()));
+ // Match configured short names (e.g. RELIANCE) with FYERS instrument
+ // names (e.g. NSE:RELIANCE-EQ) using the same canonical symbol function
+ // used by Market Watch. Keep index instruments out of the equity denominator.
+ const configuredSet=new Set(configuredSymbols.map(normalizeMarketSymbol).filter(Boolean));
  const allEquityRows=quotes.filter(q=>{
-  const symbol=String(q.fyers_symbol||q.symbol||'').toUpperCase();
-  return symbol&&!symbol.endsWith('-INDEX');
+  const raw=String(q.fyers_symbol||q.symbol||q.display_symbol||'').toUpperCase();
+  return raw&&!raw.includes('-INDEX');
  });
  const equityQuotes=configuredSet.size
-  ?allEquityRows.filter(q=>configuredSet.has(String(q.fyers_symbol||q.symbol||'').toUpperCase()))
+  ?allEquityRows.filter(q=>configuredSet.has(normalizeMarketSymbol(q.fyers_symbol||q.symbol||q.display_symbol)))
   :allEquityRows;
- const uniqueEquityRows=new Map(equityQuotes.map(q=>[String(q.fyers_symbol||q.symbol||'').toUpperCase(),q]));
+ const uniqueEquityRows=new Map(equityQuotes.map(q=>[normalizeMarketSymbol(q.fyers_symbol||q.symbol||q.display_symbol),q]));
  const freshEquities=[...uniqueEquityRows.values()].filter(q=>q.quote_fresh===true||q.socket_live===true).length;
  const configuredEquityCount=configuredSet.size||Number(d.data_quality?.equity_universe_size??0);
  const returnedEquityCount=uniqueEquityRows.size;
