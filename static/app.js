@@ -129,8 +129,8 @@ function renderDashboard(d){
 function renderOverviewCommandCenter(){
  const d=state.dashboard||{},h=state.health||{},f=state.fyers||{},s=state.scanner||{},p=state.premarket||{},hist=state.historical||{},feed=state.dataFeedQuality||d.data_quality||{};
  const healthStatus=String(first(h,['status'],'UNKNOWN')).toUpperCase();
- // The FYERS status endpoint reports account/session authorization. The
- // read-only WebSocket transport is the authoritative live-feed connection.
+ // The FYERS status endpoint reports account/session authorization only.
+ // Socket transport and candle diagnostics remain separately isolated.
  const fyersConnected=f.connected===true;
  const rest=feed.fyers_rest_usage||{};
  set('overview-rest-requests',rest.storage_status==='UNAVAILABLE'?'UNAVAILABLE':String(rest.rest_requests??'—'));
