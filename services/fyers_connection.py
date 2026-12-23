@@ -227,19 +227,26 @@ def fyers_callback(
     if not auth_code:
         # Do not reflect arbitrary provider error text or sensitive query values.
         with _lock:
-            _last_error = "Authorization was not completed"
+            _last_error = "OAUTH_CALLBACK_MISSING_AUTH_CODE"
         raise HTTPException(status_code=400, detail="FYERS authorization did not return an auth_code.")
     with _lock:
         expected_state = _pending_state
         issued_at = _pending_at
         _pending_state = None  # one-time use, including failed attempts
     if not expected_state or not state or not secrets.compare_digest(state, expected_state):
+        with _lock:
+            _last_error = "OAUTH_STATE_VALIDATION_FAILED"
         raise HTTPException(status_code=400, detail="OAuth state validation failed. Start login again.")
     if time.monotonic() - issued_at > 600:
+        with _lock:
+            _last_error = "OAUTH_LOGIN_EXPIRED"
         raise HTTPException(status_code=400, detail="FYERS login expired. Start login again.")
     if s and s.lower() != "ok":
+        with _lock:
+            _last_error = "OAUTH_PROVIDER_REJECTED"
         raise HTTPException(status_code=401, detail="FYERS authorization was rejected. Start login again.")
 
+    stage = "OAUTH_CONFIGURATION_OR_SDK_FAILED"
     try:
         app_id, app_secret, redirect_uri = _settings()
         from fyers_apiv3 import fyersModel
@@ -252,11 +259,13 @@ def fyers_callback(
             grant_type="authorization_code",
         )
         session.set_token(auth_code)
+        stage = "OAUTH_TOKEN_EXCHANGE_FAILED"
         token_response = session.generate_token()
         token = token_response.get("access_token") if isinstance(token_response, dict) else None
         if not token or (token_response.get("s") not in (None, "ok")):
             raise RuntimeError("FYERS token exchange was unsuccessful")
         client = fyersModel.FyersModel(client_id=app_id, token=token, is_async=False, log_path="")
+        stage = "OAUTH_PROFILE_VERIFICATION_FAILED"
         profile = client.get_profile()
         if not isinstance(profile, dict) or profile.get("s") != "ok":
             raise RuntimeError("FYERS profile verification failed")
@@ -274,6 +283,7 @@ def fyers_callback(
             _token_expiry_monotonic = time.monotonic() + (_token_expires_at - issued_at_ist).total_seconds()
             _last_error = None
         # Schedule both authenticated workers independently at the next 5-minute boundary.
+        stage = "AUTHENTICATED_STARTUP_SCHEDULING_FAILED"
         try:
             from services.startup_alignment import schedule_authenticated_startup
             schedule_authenticated_startup()
@@ -290,10 +300,14 @@ def fyers_callback(
             _connected_at = None
             _token_expires_at = None
             _token_expiry_monotonic = None
-            _last_error = type(exc).__name__
+            _last_error = stage
+        import logging
+        logging.getLogger("tradingpartner.fyers_connection").exception(
+            "FYERS OAuth callback failed at stage %s", stage
+        )
         raise HTTPException(
             status_code=502,
-            detail="FYERS token exchange or profile verification failed. Check local credentials and FYERS app permissions.",
+            detail=f"FYERS authorization failed at stage: {stage}. Check local server logs for the underlying exception.",
         ) from exc
 
 
