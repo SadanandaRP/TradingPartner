@@ -178,6 +178,7 @@ def _fetch_full_intraday(symbol: str, days: int, end_date):
     rows = fetch_history(
         symbol, "5", days, end_date=end_date,
         use_cache=False, budget_wait_seconds=65.0,
+        allow_socket_bootstrap=False,
     )
     try:
         persist_history_cache(symbol, "5", days, end_date, rows)
@@ -189,12 +190,12 @@ def _fetch_full_intraday(symbol: str, days: int, end_date):
     return rows
 
 
-def _preload_intraday(symbol: str, days: int, end_date):
-    """Fetch fresh 5m history and report scanner and rolling-seed readiness separately."""
+def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
+    """Fetch 5m history through today; exclude today's partial session from prior-session readiness."""
     from services.fyers_history import read_history_candles
     from services.strategy_engine import aggregate_15m
 
-    local_date = end_date + timedelta(days=1)
+    local_date = local_date or (end_date + timedelta(days=1))
     start_date = end_date - timedelta(days=days * 2)
     fetch_error = None
     fetch_started_at = datetime.now(timezone.utc).isoformat()
@@ -352,7 +353,7 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
     # cannot delay indicator seeding.
     try:
         intraday_summary = _preload_intraday(
-            symbol, 23 if equity else 20, local_date - timedelta(days=1),
+            symbol, 23 if equity else 20, local_date, local_date=local_date,
         )
         intraday_error = intraday_summary.get("scanner_intraday_error")
         _symbol_update(
