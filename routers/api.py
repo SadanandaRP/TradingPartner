@@ -67,18 +67,41 @@ def _scanner_priority_active():
 def _socket_diagnostics_unavailable(reason="Live socket diagnostics are isolated from API readers to protect the socket and candle pipeline."):
  return {"status":"DIAGNOSTICS_UNAVAILABLE","source":"INDEPENDENT_CACHE_ONLY","connected":None,"recovery_required":None,"last_message_at":None,"fresh_symbols":0,"items":[],"diagnostic_snapshot_available":False,"socket_lock_acquired":False,"reason":reason,"entry_authorized":False,"live_orders_enabled":False}
 
-def _socket_dashboard_quote_snapshot():
- payload=_socket_diagnostics_unavailable()
- items=[{"symbol":name,"fyers_symbol":symbol,"ltp":None,"socket_fresh":False,"socket_age_seconds":None,"source":"UNAVAILABLE_LOCK_ISOLATED"} for name,symbol in WATCHLIST.items()]
- payload["items"]=items
- payload.update({"equity_universe_size":len(WATCHLIST),"equity_symbols_expected":len(WATCHLIST),"equity_symbols_returned":len(items),"universe_complete":False})
- return items,{"source":"UNAVAILABLE_LOCK_ISOLATED","status":"DIAGNOSTICS_UNAVAILABLE","entry_authorized":False,"reason":payload["reason"]}
+# Dashboard-only REST quote cache. This deliberately does not read the WebSocket
+# quote/candle cache or acquire any socket/candle lock.
+_DASHBOARD_QUOTE_CACHE_LOCK=threading.Lock()
+_DASHBOARD_QUOTE_CACHE={"expires_at":0.0,"equities":[],"indices":[],"error":None}
+_DASHBOARD_QUOTE_CACHE_TTL_SECONDS=15.0
+_DASHBOARD_INDEX_SYMBOLS=("NSE:NIFTY50-INDEX","NSE:INDIAVIX-INDEX")
 
-def _socket_market_index_snapshot():
- return [{"symbol":label,"fyers_symbol":symbol,"ltp":None,"change":None,"change_pct":None,"quote_fresh":False,"socket_live":False,"source":"UNAVAILABLE_LOCK_ISOLATED","status":"DIAGNOSTICS_UNAVAILABLE"} for label,symbol in (("NIFTY 50","NSE:NIFTY50-INDEX"),("INDIA VIX","NSE:INDIAVIX-INDEX"))]
+def _unavailable_dashboard_rows(symbols, reason):
+ return [{"symbol":display_symbol(symbol),"fyers_symbol":symbol,"ltp":None,
+          "quote_fresh":False,"quote_valid":False,"entry_eligible":False,
+          "source":"FYERS_REST_UNAVAILABLE","quality_reasons":[reason],
+          "entry_rejection_reasons":[reason]} for symbol in symbols]
 
 def _dashboard_quote_snapshot():
- return _socket_dashboard_quote_snapshot()
+ now=time.monotonic()
+ with _DASHBOARD_QUOTE_CACHE_LOCK:
+  if now < _DASHBOARD_QUOTE_CACHE["expires_at"]:
+   return ([dict(row) for row in _DASHBOARD_QUOTE_CACHE["equities"]],
+           [dict(row) for row in _DASHBOARD_QUOTE_CACHE["indices"]],
+           _DASHBOARD_QUOTE_CACHE["error"])
+  error=None
+  try:
+   equities=fetch_live_quotes(list(WATCHLIST.values()))
+  except Exception as exc:
+   error=f"EQUITY_QUOTES_UNAVAILABLE:{type(exc).__name__}"
+   equities=_unavailable_dashboard_rows(list(WATCHLIST.values()),error)
+  try:
+   indices=fetch_live_quotes(list(_DASHBOARD_INDEX_SYMBOLS))
+  except Exception as exc:
+   index_error=f"INDEX_QUOTES_UNAVAILABLE:{type(exc).__name__}"
+   error=(error+"; " if error else "")+index_error
+   indices=_unavailable_dashboard_rows(list(_DASHBOARD_INDEX_SYMBOLS),index_error)
+  _DASHBOARD_QUOTE_CACHE.update({"expires_at":now+_DASHBOARD_QUOTE_CACHE_TTL_SECONDS,
+   "equities":[dict(row) for row in equities],"indices":[dict(row) for row in indices],"error":error})
+  return equities,indices,error
 
 def _next_dashboard_depth_symbol():
  """Return one fair round-robin symbol, enforcing a process-wide 7s cadence."""
@@ -118,13 +141,20 @@ def stock_universe_configuration():
 
 @router.get('/data-feed/quality')
 def data_feed_quality():
- """Serve a safe status without reading live socket/candle state."""
+ """Report unavailable socket diagnostics honestly; never read the protected socket/candle cache."""
  return _socket_diagnostics_unavailable()
 
 @router.get('/dashboard')
 def dashboard():
- quotes,data_quality=_dashboard_quote_snapshot()
- market_indices=_socket_market_index_snapshot()
+ quotes,market_indices,quote_error=_dashboard_quote_snapshot()
+ data_quality=_socket_diagnostics_unavailable()
+ data_quality.update({
+  "stock_universe":{"equity_symbols":list(WATCHLIST.keys()),
+   "configured_equity_count":len(WATCHLIST),"equity_symbols_expected":len(WATCHLIST),
+   "equity_symbols_returned":len(quotes),"index_symbols":list(_DASHBOARD_INDEX_SYMBOLS)},
+  "equity_universe_size":len(WATCHLIST),"equity_symbols_expected":len(WATCHLIST),
+  "equity_symbols_returned":len(quotes),"quote_snapshot_source":"FYERS_REST",
+  "quote_snapshot_error":quote_error,"entry_authorized":False})
  intelligence=market_intelligence_snapshot()
  regime=intelligence.get("regime",{"regime":"UNKNOWN","entries_allowed":False,"reason":"MARKET_INTELLIGENCE_UNAVAILABLE"})
  return {'mode':'LOCAL_DEV_ONLY / PAPER','live_orders_enabled':False,'quotes':quotes,'market_indices':market_indices,'data_quality':data_quality,'positions':positions(),'performance':paper_performance(),'regime':regime,'market_session':intelligence.get("market_session"),'market_intelligence_source':intelligence.get("source"),'entry_authorized':False,'health':system_health(quotes),'journal':verify_chain(),'config_hash':canonical_hash(DEFAULT_PARAMETERS)}
