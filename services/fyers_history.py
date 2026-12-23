@@ -368,7 +368,8 @@ def _cached_history(key, start, end, ttl):
 
 def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None,
                   *, use_cache: bool=True, budget_wait_seconds: float|None=None,
-                  cache_ttl_seconds: float|None=None, require_cached: bool=False):
+                  cache_ttl_seconds: float|None=None, require_cached: bool=False,
+                  allow_socket_bootstrap: bool=True):
     if resolution not in {"1","5","15","D"}:raise ValueError("resolution must be 1, 5, 15 or D")
     if not 1<=days<=365:raise ValueError("days must be 1..365")
     today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
@@ -389,7 +390,8 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         if cached is not None:
             from services.fyers_rest_telemetry import record_cache_hit
             record_cache_hit("history")
-            _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE", requested_days=days)
+            _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE",
+                                    requested_days=days, allow_socket_bootstrap=allow_socket_bootstrap)
             return cached
     if require_cached:
         with _CACHE_LOCK:
@@ -411,7 +413,8 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
             if cached is not None:
                 from services.fyers_rest_telemetry import record_cache_hit
                 record_cache_hit("history")
-                _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE", requested_days=days)
+                _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE",
+                                    requested_days=days, allow_socket_bootstrap=allow_socket_bootstrap)
                 return cached
         payload={"symbol":key[0],"resolution":resolution,"date_format":"1",
           "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
@@ -420,9 +423,11 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
             wait_seconds = 65.0 if resolution == "D" else 1.5
         from services.fyers_rest_telemetry import record_request, record_outcome
         request_event_id = record_request("history")
+        dispatch_cutoff = {"epoch": None}
         try:
             response = run_fyers_rest_call(
                 "history", payload, rate_limit_wait_seconds=wait_seconds,
+                dispatch_timestamp_callback=lambda epoch: dispatch_cutoff.update(epoch=float(epoch)),
             )
         except Exception as exc:
             record_outcome(request_event_id, "RATE_LIMITED" if any(x in str(exc).lower() for x in ("429", "-360", "rate limit", "too many")) else "ERROR")
@@ -449,6 +454,9 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         candles_by_timestamp={}
         duplicate_rows_collapsed=0
         interval_seconds={"1":60,"5":300,"15":900,"D":None}[resolution]
+        dispatch_epoch = dispatch_cutoff.get("epoch")
+        if interval_seconds and dispatch_epoch is None:
+            raise MarketDataUnavailable("FYERS history dispatch timestamp was not captured.")
         for row_index, row in enumerate(raw_candles):
             if not isinstance(row,list) or len(row)<6:
                 raise MarketDataUnavailable(f"Malformed FYERS candle row for {key[0]} at index {row_index}.")
@@ -460,6 +468,8 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 candle_day=epoch_ist_date(epoch)
                 if candle_day<start or candle_day>end:
                     raise ValueError("OUTSIDE_REQUESTED_DATE_RANGE")
+                if interval_seconds and epoch + interval_seconds > dispatch_epoch:
+                    continue
                 op,hi,lo,cl,vol=(Decimal(str(x)) for x in (o,h,l,c,v))
             except (ValueError,TypeError,InvalidOperation) as exc:
                 raise MarketDataUnavailable(
@@ -508,6 +518,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 "provider_rows": len(raw_candles),
                 "unique_candles": len(candles),
                 "duplicate_rows_collapsed": duplicate_rows_collapsed,
+                "dispatch_cutoff_epoch": dispatch_epoch,
             }
         _write_daily_disk_cache(key,candles)
         try:
@@ -516,13 +527,14 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
             # The in-memory and validated disk caches remain usable if SQLite is busy.
             pass
         _capture_history_sample(key[0], resolution, candles, source="FYERS_REST",
-                                requested_days=days)
+                                requested_days=days, allow_socket_bootstrap=allow_socket_bootstrap)
         return [dict(x) for x in candles]
 
 
-def _capture_history_sample(symbol, resolution, candles, *, source, requested_days):
+def _capture_history_sample(symbol, resolution, candles, *, source, requested_days,
+                            allow_socket_bootstrap=True):
     """Capture validated history for research and feed diagnostics, best effort."""
-    if resolution in {"1", "5", "15"}:
+    if allow_socket_bootstrap and resolution in {"1", "5", "15"}:
         try:
             # Historical-only REST fetches must not acquire the socket candle
             # builder lock. The bootstrap cache accepts current-session rows
