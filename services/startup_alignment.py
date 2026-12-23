@@ -103,12 +103,35 @@ def _next_boundary(now):
 
 
 def _already_started(name):
+    if name == "socket":
+        # The invocation may have returned CONNECTING and then failed later.
+        # Consult the existing read-only transport snapshot before deciding
+        # whether a later OAuth callback should retry the socket start.
+        try:
+            from services.fyers_data_socket import connection_snapshot
+            transport = connection_snapshot()
+            transport_status = str(transport.get("status") or "").upper()
+            if transport.get("connected") is True or transport_status in {"CONNECTING", "CONNECTED"}:
+                return True
+            if transport_status in {"ERROR", "STOPPED", "DISCONNECTED", "WAITING_FOR_FYERS_AUTH"}:
+                return False
+        except Exception:
+            pass
     with _LOCK:
         status = _STATE[name]["status"]
         return status in {
-            "STARTING", "START_CALL_RETURNED", "STARTED", "RUNNING",
-            "COMPLETE", "PARTIAL", "CONNECTING", "CONNECTED",
+            "STARTING", "DISPATCH_QUEUED", "START_CALL_RETURNED", "STARTED",
+            "START_RESULT_ERROR" if name == "history" else "STARTED",
+            "RUNNING", "COMPLETE", "PARTIAL", "CONNECTING", "CONNECTED",
         }
+
+
+def record_startup_schedule_error(exc):
+    """Record an OAuth callback's scheduler invocation failure separately."""
+    with _LOCK:
+        _STATE["status"] = "SCHEDULING_FAILED"
+        _STATE["scheduler_error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+        _STATE["scheduler_completed_at"] = _now()
 
 
 def _invoke_worker(name, target):
