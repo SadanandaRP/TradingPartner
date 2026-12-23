@@ -121,7 +121,6 @@ def _already_started(name):
         status = _STATE[name]["status"]
         return status in {
             "STARTING", "DISPATCH_QUEUED", "START_CALL_RETURNED", "STARTED",
-            "START_RESULT_ERROR" if name == "history" else "STARTED",
             "RUNNING", "COMPLETE", "PARTIAL", "CONNECTING", "CONNECTED",
         }
 
