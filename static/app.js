@@ -436,7 +436,7 @@ function renderExcursionAnalytics(v){
   return '<tr><td>'+esc(t.symbol)+'</td><td>'+esc(t.status)+(t.measured?'':' · UNMEASURED')+'</td><td>'+esc(fmtR(t.mfe_r))+'</td><td>'+esc(fmtR(t.mae_r))+'</td><td>'+esc(fmtR(t.realised_r))+'</td><td>'+esc(fmtR(t.profit_given_back_r))+'</td><td>'+esc(time)+'</td></tr>';
  }).join('')||'<tr><td colspan="7" class="empty-cell">No excursion samples yet.</td></tr>';
 }
-function renderSystem(h,f,s){
+function renderSystem(h,f,s,startup){
  state.health=h||{};state.fyers=f||{};state.scanner=s||{};
  const workers=h?.workers||{},workerScanner=workers.research_scanner||{},guardian=workers.paper_guardian||{};
  set('system-app',first(h,['status'],'UNKNOWN'));set('system-fyers',f?.connected?'CONNECTED':first(f,['connection_state'],'NOT CONNECTED'));set('system-scanner',first(workerScanner,['status'],'UNKNOWN'));set('system-guardian',first(guardian,['status'],'UNKNOWN'));
@@ -446,6 +446,20 @@ function renderSystem(h,f,s){
  const socket=workers.fyers_read_only_socket||{},restWorker=workers.fyers_rest_executor||workers.fyers_rest_worker||{};
  const workerRows=[['Research scanner',workerScanner,'worker_alive'],['Paper guardian',guardian,'worker_alive'],['FYERS WebSocket',socket,'connected'],['REST executor',restWorker,'worker_alive']];
  const workerHost=$('worker-details');if(workerHost)workerHost.innerHTML=workerRows.map(([name,w,aliveKey])=>{const status=w?.status||'NOT REPORTED',alive=w?.[aliveKey]===true;const detail=[['STARTED',first(w,['started_at','worker_started_at'])],['HEARTBEAT',first(w,['last_heartbeat_at','heartbeat_at'])],['LAST SUCCESS',first(w,['last_success_at','last_completed_at','last_scan_at'])],['QUEUE',first(w,['queue_depth','queue_pending'])],['LAST ERROR',first(w,['last_error','last_exception'])]].filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>k+' '+(k==='LAST ERROR'?String(v):time(v))).join(' · ');return '<div class="health-item"><span>'+esc(name)+(detail?'<small class="table-sub">'+esc(detail)+'</small>':'<small class="table-sub">Lifecycle detail not reported by worker</small>')+'</span><span class="health-state '+(alive||status==='HEALTHY'?'':statusClass(status))+'"><i></i>'+esc(status)+(w?.worker_alive===false?' · NOT ALIVE':'')+'</span></div>';}).join('');
+ state.startupAlignment=startup||state.startupAlignment||{};
+ const sa=state.startupAlignment||{},saSocket=sa.socket||{},saHistory=sa.history||{};
+ const startupRows=[
+  ['Aligned startup',sa.status||'NOT REPORTED'],
+  ['Scheduled 5-minute boundary',sa.boundary_at?time(sa.boundary_at):'—'],
+  ['Socket start invocation',saSocket.status||'NOT REPORTED'],
+  ['Socket start result',saSocket.start_result_status||'—'],
+  ['Socket startup error',saSocket.start_invocation_error||'—'],
+  ['History start invocation',saHistory.status||'NOT REPORTED'],
+  ['History start result',saHistory.start_result_status||'—'],
+  ['History startup error',saHistory.start_invocation_error||'—'],
+  ['Scheduler error',sa.scheduler_error||'—']
+ ];
+ if(workerHost)workerHost.insertAdjacentHTML('beforeend','<div class="health-item"><span><b>Authenticated startup alignment</b><small class="table-sub">'+startupRows.map(([k,v])=>esc(k)+': '+esc(v)).join(' · ')+'</small></span><span class="health-state '+statusClass(sa.status||'UNKNOWN')+'"><i></i>'+esc(sa.status||'NOT REPORTED')+'</span></div>');
  const rest=state.dataFeedQuality?.fyers_rest_usage||{};
  set('system-rest-date','IST · '+String(rest.date_ist||'TODAY'));set('system-rest-total',rest.storage_status==='UNAVAILABLE'?'UNAVAILABLE':String(rest.rest_requests??'—'));set('system-rest-history',String(rest.history_requests??'—'));set('system-rest-quotes',String(rest.quotes_requests??'—'));set('system-rest-depth',String(rest.depth_requests??'—'));set('system-rest-note',rest.note||'Persisted daily REST totals · retries included · WebSocket traffic excluded. REST activity is isolated from socket reception.');
  const dot=$('sidebar-dot');dot.className='status-dot '+(f?.connected?'':'warn');set('sidebar-connection',f?.connected?'FYERS CONNECTED':'FYERS NOT CONNECTED');set('sidebar-connection-sub',f?.connected?'READ-ONLY AUTHORIZED · SOCKET STATUS SEPARATE':(first(f,['last_error'],'')?String(f.last_error).replaceAll('_',' '):first(f,['next_action'],'Connect to receive market data')));
@@ -1809,7 +1823,7 @@ async function refreshAll(){
   const tasks=await Promise.allSettled([
    api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
    api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),
-   api('/api/strategy/scan/research/status'),api('/api/data-feed/quality'),api('/api/analytics/excursions')
+   api('/api/strategy/scan/research/status'),api('/api/data-feed/quality'),api('/api/analytics/excursions'),api('/api/startup/alignment')
   ]);
   const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
   if(generation!==refreshGeneration)return;
@@ -1820,7 +1834,7 @@ async function refreshAll(){
   if(val(3))safeRender('analytics',()=>renderAnalytics(asObject(val(3))));
   if(val(5))state.fyers=asObject(val(5));
   if(val(7)&&feedSeq===panelRequestSeq.datafeed){state.dataFeedQuality=asObject(val(7));if(state.page==='datafeed')safeRender('data feed quality',()=>renderDataFeedQuality(asObject(val(7))));}
-  if(val(4)||val(5)||val(6))safeRender('system health',()=>renderSystem(asObject(val(4)),asObject(val(5)),asObject(val(6))));
+  if(val(9))state.startupAlignment=asObject(val(9));if(val(4)||val(5)||val(6)||val(9))safeRender('system health',()=>renderSystem(asObject(val(4)),asObject(val(5)),asObject(val(6)),state.startupAlignment));
   if(val(4)&&val(5)&&val(6))markSnapshot('system','snapshot-system-freshness',null,'health / FYERS / scanner worker');
   if(val(1)&&journalSeq===panelRequestSeq.journal)safeRender('audit journal',()=>renderAudit(state.gold,asObject(val(0))));
   if(val(6))safeRender('scanner',()=>renderScanner(asObject(val(6))));if(val(1)||val(6))safeRender('risk and paper execution',renderGovernancePages);
