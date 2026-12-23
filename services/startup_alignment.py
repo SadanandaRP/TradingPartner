@@ -159,13 +159,24 @@ def _invoke_worker(name, target):
             # every normal Python return as a successful connection.
             failed = isinstance(result, dict) and str(result_status or "").upper() in {
                 "ERROR", "FAILED", "THREAD_LAUNCH_FAILED",
+                "WAITING_FOR_AUTH", "STOPPED", "DISCONNECTED",
             }
+            result_summary = None
+            if isinstance(result, dict):
+                result_summary = {
+                    key: result.get(key)
+                    for key in (
+                        "status", "connected", "worker_alive",
+                        "worker_start_error", "started_at", "completed_at",
+                    )
+                    if key in result
+                }
             _set_worker(
                 name,
                 status="START_RESULT_ERROR" if failed else "START_CALL_RETURNED",
                 start_invocation_completed_at=_now(),
                 start_result_status=result_status,
-                start_result=repr(result)[:700],
+                start_result=result_summary,
                 dispatch_thread_alive=False,
             )
         except Exception as exc:
