@@ -64,9 +64,26 @@ def _snapshot_locked():
 
 
 def startup_alignment_snapshot():
-    """Return scheduler-owned lifecycle state; no socket internals are touched."""
+    """Return scheduler state plus the independent history worker's live status."""
     with _LOCK:
-        return _snapshot_locked()
+        result = _snapshot_locked()
+    try:
+        from services.scanner_history_preload import snapshot as history_snapshot
+        history = history_snapshot()
+        result["history_worker"] = {
+            key: history.get(key)
+            for key in (
+                "status", "started_at", "completed_at", "worker_alive",
+                "worker_start_error", "duration_seconds",
+                "expected_equities", "completed_equities", "failed_equities",
+            )
+        }
+    except Exception as exc:
+        result["history_worker"] = {
+            "status": "DIAGNOSTICS_UNAVAILABLE",
+            "error": type(exc).__name__,
+        }
+    return result
 
 
 def _set_worker(name, **values):
