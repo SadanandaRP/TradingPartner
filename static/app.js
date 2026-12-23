@@ -1834,7 +1834,7 @@ async function refreshAll(){
   if(val(3))safeRender('analytics',()=>renderAnalytics(asObject(val(3))));
   if(val(5))state.fyers=asObject(val(5));
   if(val(7)&&feedSeq===panelRequestSeq.datafeed){state.dataFeedQuality=asObject(val(7));if(state.page==='datafeed')safeRender('data feed quality',()=>renderDataFeedQuality(asObject(val(7))));}
-  if(val(9))state.startupAlignment=asObject(val(9));if(val(4)||val(5)||val(6)||val(9))safeRender('system health',()=>renderSystem(asObject(val(4)),asObject(val(5)),asObject(val(6)),state.startupAlignment));
+  if(val(9))state.startupAlignment=asObject(val(9));if(val(4)||val(5)||val(6)||val(9))safeRender('system health',()=>renderSystem(val(4)?asObject(val(4)):state.health,val(5)?asObject(val(5)):state.fyers,val(6)?asObject(val(6)):state.scanner,state.startupAlignment));
   if(val(4)&&val(5)&&val(6))markSnapshot('system','snapshot-system-freshness',null,'health / FYERS / scanner worker');
   if(val(1)&&journalSeq===panelRequestSeq.journal)safeRender('audit journal',()=>renderAudit(state.gold,asObject(val(0))));
   if(val(6))safeRender('scanner',()=>renderScanner(asObject(val(6))));if(val(1)||val(6))safeRender('risk and paper execution',renderGovernancePages);
