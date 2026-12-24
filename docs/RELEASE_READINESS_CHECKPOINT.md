@@ -3,6 +3,7 @@
 Last updated: 2026-12-25 (IST)
 Working branch: `main`
 Baseline HEAD inspected: `514e90850a7278ba98a02df6377a536f7534407a`
+Latest source HEAD before this checkpoint update: `574242936f9bccf7e71340a54bf12735dc077e23`
 
 ## Purpose and recovery rule
 
@@ -68,24 +69,35 @@ FYERS WebSocket ticks -> completed 1m -> completed 5m -> completed 15m -> canoni
 
 ## Baseline repository state
 
-- Current inspected `main` HEAD: `514e90850a7278ba98a02df6377a536f7534407a`.
+- Initial inspected `main` HEAD: `514e90850a7278ba98a02df6377a536f7534407a`.
+- Subsequent source commits: `046682b223fcdcccd630423ecb6837215007bfc0`, `574242936f9bccf7e71340a54bf12735dc077e23`.
 - Parent: `370bd220c7c5dfb3503dc2506af70f984e771ca1`.
 - Prior parent: `61139c4e0b722b01ccc3028dfbd1bbb9f5e6d8f3`.
 - Recursive tree: 274 entries; not truncated.
 - Recent assistant-authored commits on `main`:
   - `370bd220c7c5dfb3503dc2506af70f984e771ca1`: normalize EMA inputs before Decimal calculations.
   - `514e90850a7278ba98a02df6377a536f7534407a`: use canonical Candle Store generation for scanner-preparation cache.
+  - `046682b223fcdcccd630423ecb6837215007bfc0`: manual paper-entry ATR readiness is evaluated after quote and exchange-session checks, preserving the Candle Store ATR requirement while reporting the first actionable market-data blocker.
+  - `574242936f9bccf7e71340a54bf12735dc077e23`: scanner preparation summary now reports per-symbol READY outcomes without letting unrelated symbol failures downgrade the summary; `global_gate` and `entry_authorized` remain false.
 - These changes still require source-level review and successful verification; commit presence alone is not proof they are correct.
 
 ## Latest automatically triggered CI evidence
 
-Workflow run: `51654667627` (run #4484), job `159668981325`, commit `514e90850a7278ba98a02df6377a536f7534407a`.
+Workflow run #4484: `51654667627`, job `159668981325`, commit `514e90850a7278ba98a02df6377a536f7534407a`.
+
+Latest automatically triggered run #4485: `51655706603`, job `159672426189`, commit `076e5a937296a00bb7496e1c426ee3fb1172ed3d`.
 
 - Python syntax check: passed.
 - Dashboard JavaScript syntax check: passed.
 - Focused paper MIS and execution regression tests: passed.
 - Full automated test step: failed.
-- Summary: **31 failed, 1007 passed**.
+- Summary for #4484: **31 failed, 1007 passed**.
+- Run #4485 also completed with failure: Python syntax passed, dashboard JavaScript syntax passed, focused paper MIS/execution regression tests passed, but the full suite failed with **31 failed, 1007 passed** and total measured coverage 93.29% against a 100% threshold.
+- #4485 failure details were read from the CI job log. Several failures are stale/legacy contract fixtures (for example, generic `ABC` security-master keys where production master maps configured watchlist names; the removed `_rebuild_derived_candles` helper; and legacy REST/history scheduling expectations). These are not justification to weaken fail-closed security checks or modify the protected socket/candle pipeline.
+- A genuine diagnostic-order defect was identified: manual paper entry checked Candle Store ATR readiness before validating the fresh quote and exchange session. It was corrected in `046682b...` so quote/session blockers are reported first; the ATR requirement remains mandatory.
+- A genuine reporting-boundary defect was identified: `snapshot_status` treated missing diagnostic stage detail for a READY preparation row as a readiness failure, allowing another symbol's failure to downgrade the summary. It was corrected in `5742429...`; this summary remains explicitly non-authoritative (`global_gate=false`, `entry_authorized=false`).
+- Rolling indicator readiness currently requires EMA20 and RVOL20 as readiness prerequisites. This is consistent with the user-approved scanner contract; the failing test expecting these to be optional is treated as a stale/contradictory test expectation and has not been used to weaken readiness.
+- The current CI failures have not been re-run or re-verified after the two source fixes; no manual tests were run.
 - This CI run was automatically triggered by a prior commit. No manual test command was initiated as part of this checkpoint.
 - Failing groups include:
   - Candle/socket contract and diagnostics tests in `tests/test_fyers_data_socket.py`.
@@ -105,14 +117,15 @@ Workflow run: `51654667627` (run #4484), job `159668981325`, commit `514e90850a7
 - Syntax: latest CI syntax checks passed; whole-project readiness still not established.
 - Automated regression: latest CI failed (31 failures, 1007 passes).
 - Manual tests: not authorized; do not run.
-- Full layer-by-layer audit: pending.
+- Full layer-by-layer audit: in progress; only focused source review completed so far.
+- Two source-level fixes committed on `main` as above; neither has been test-verified because manual tests are not authorized.
 - Root-cause triage of CI failures: pending.
 - Dashboard/API end-to-end verification: pending.
 - Final release gates: pending.
 
 ## Next work sequence
 
-1. Inspect and review the two most recent commits and their affected call sites.
+1. Inspect and review the recent commits and their affected call sites (ongoing; cache-generation and Decimal normalization still need broader call-site review).
 2. Read the architecture, candle aggregation, scanner policy, release gate, and existing layer-validation documents; reconcile them with source.
 3. Audit non-protected layers and trace each stage end to end.
 4. Triage the 31 CI failures against current source and intended contracts without changing protected areas.
@@ -126,3 +139,4 @@ Workflow run: `51654667627` (run #4484), job `159668981325`, commit `514e90850a7
 ## Change log
 
 - 2026-12-25: Created initial durable checkpoint from the inspected `main` HEAD and latest available CI evidence.
+- 2026-12-25: Triaged CI #4485 failure log; corrected manual paper-entry preflight diagnostic ordering and per-symbol scanner-preparation summary semantics. No tests were run manually. Current main source HEAD before checkpoint refresh: `574242936f9bccf7e71340a54bf12735dc077e23`.
