@@ -28,18 +28,12 @@ _CANDLE_BUILD_LOCK = threading.RLock()
 # Fingerprints for completed 1m rows already accepted by the asynchronous store writer.
 _STORE_PUBLISHED_1M = {}
 _CANDLE_BUILD_STATE = {
-    "active_symbol": None, "last_symbol": None, "stage": "IDLE",
-    "started_at": None, "completed_at": None,
+    "active_symbol": None, "stage": "EVENT_DRIVEN_AGGREGATION",
+    "completed_at": None,
     "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
-    "initial_15m_construction_complete": False, "initial_15m_construction_completed_at": None,
+    "initial_15m_construction_complete": False,
     "initial_15m_symbols_missing": [],
     "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
-    "initial_pass_started_at": None, "initial_pass_completed_at": None,
-    "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
-    "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
-    "phase_timings": {key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
-    "between_passes_ms": {"1m_to_5m": None, "5m_to_15m": None, "15m_to_validation": None},
-    "cycle_timing": {"started_at": None, "completed_at": None, "duration_ms": None},
 }
 # Read-only candle validation runs independently of live 1m finalization and aggregation.
 # Results are published atomically; snapshots only read this completed audit.
@@ -3118,18 +3112,12 @@ def _reset_active_candle_state_locked():
             symbols={},
         )
         _CANDLE_BUILD_STATE.update(
-            active_symbol=None, last_symbol=None, stage="WAITING_FOR_1M_SOURCE",
-            started_at=None, completed_at=None,
+            active_symbol=None, stage="WAITING_FOR_1M_SOURCE",
+            completed_at=None,
             initial_pass_complete=False, initial_pass_symbols_checked=0,
-            initial_15m_construction_complete=False, initial_15m_construction_completed_at=None,
+            initial_15m_construction_complete=False,
             initial_15m_symbols_missing=[],
             timeframe_symbols_checked={"1m": 0, "5m": 0, "15m": 0},
-            timeframe_failures={"1m": 0, "5m": 0, "15m": 0},
-            last_pass_failed_symbols={"1m": [], "5m": [], "15m": []},
-            phase_timings={key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
-            between_passes_ms={"1m_to_5m": None, "5m_to_15m": None, "15m_to_validation": None},
-            cycle_timing={"started_at": None, "completed_at": None, "duration_ms": None},
-            initial_pass_started_at=None, initial_pass_completed_at=None,
         )
         # Only a fresh feed generation with a cleared candle cache may clear
         # a previous reconnect gap. SDK auto-reconnect never calls this path.
