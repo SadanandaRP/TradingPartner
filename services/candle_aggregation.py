@@ -480,7 +480,9 @@ def _process_1m_locked(payload: dict) -> None:
         worker_status["last_five_minute_bucket_timestamp"] = interval_start
         worker_status["last_five_minute_source_rows"] = [dict(item) for item in state["rows"]]
     if time.time() < interval_start + 300:
-        _set_blocker(symbol, 5, "WAITING_FOR_5M_INTERVAL_CLOSE")
+        # Keep the full constituent set until the exchange interval has closed.
+        # The worker retries this window on its normal polling cycle.
+        _set_waiting(symbol, 5, "WAITING_FOR_5M_INTERVAL_CLOSE")
         return
     output = _aggregate_5m(symbol, state, generation)
     _FIVE_STATE[symbol] = _empty_window()
@@ -492,6 +494,49 @@ def _process_1m_locked(payload: dict) -> None:
         "row": output, "generation": generation, "last_submit_at": 0.0,
     }
     _submit_pending_5m(key)
+
+
+def _finalize_due_windows() -> None:
+    """Retry complete 5m/15m constituent windows once their exchange bucket closes.
+
+    A close-boundary race must not discard an otherwise valid constituent set.
+    This worker-only retry does not touch the socket, tick path, or 1m builder.
+    """
+    now_epoch = time.time()
+    with _LOCK:
+        for symbol, state in tuple(_FIVE_STATE.items()):
+            if len(state.get("rows") or []) != 5 or state.get("start") is None:
+                continue
+            start = int(state["start"])
+            if now_epoch < start + 300:
+                continue
+            output = _aggregate_5m(symbol, state, _GENERATION)
+            _FIVE_STATE[symbol] = _empty_window()
+            if output is None:
+                _set_blocker(symbol, 5, "INVALID_5M_CONSTITUENT_SET")
+                continue
+            key = (symbol, start)
+            _PENDING_5M_PUBLICATIONS[key] = {
+                "row": output, "generation": _GENERATION, "last_submit_at": 0.0,
+            }
+            _submit_pending_5m(key)
+
+        for symbol, state in tuple(_FIFTEEN_STATE.items()):
+            if len(state.get("rows") or []) != 3 or state.get("start") is None:
+                continue
+            start = int(state["start"])
+            if now_epoch < start + 900:
+                continue
+            output = _aggregate_15m(symbol, state, _GENERATION)
+            _FIFTEEN_STATE[symbol] = _empty_window()
+            if output is None:
+                _set_blocker(symbol, 15, "INVALID_15M_CONSTITUENT_SET")
+                continue
+            key = (symbol, start)
+            _PENDING_15M_PUBLICATIONS[key] = {
+                "row": output, "generation": _GENERATION, "last_submit_at": 0.0,
+            }
+            _submit_pending_15m(key)
 
 
 def _notify_output(symbol: str, minutes: int, stamp: int) -> None:
@@ -558,7 +603,8 @@ def _process_committed_5m_locked(symbol: str, row: dict, generation: int) -> Non
     if len(state["rows"]) < 3:
         return
     if time.time() < interval_start + 900:
-        _set_blocker(symbol, 15, "WAITING_FOR_15M_INTERVAL_CLOSE")
+        # Keep the three committed 5m rows until the exchange interval closes.
+        _set_waiting(symbol, 15, "WAITING_FOR_15M_INTERVAL_CLOSE")
         return
     output = _aggregate_15m(symbol, state, generation)
     _FIFTEEN_STATE[symbol] = _empty_window()
@@ -790,6 +836,7 @@ def _worker() -> None:
             finally:
                 _QUEUE.task_done()
         try:
+            _finalize_due_windows()
             _retry_publications()
             if time.monotonic() >= next_store_poll:
                 _poll_committed_5m()
