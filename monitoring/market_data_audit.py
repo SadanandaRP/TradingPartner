@@ -90,7 +90,32 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
             and continuity.get("source") == "OBSERVED_1M_ROWS_ONLY"
         ):
             missing_1m_continuity.append(symbol)
-        frames = row.get("candles") if isinstance(row.get("candles"), dict) else {}
+        frames = dict(row.get("candles")) if isinstance(row.get("candles"), dict) else {}
+        # Candle coverage and provenance are sourced from the canonical store,
+        # never from a socket-cache or caller-provided candle snapshot.
+        store_frames = (
+            ((snapshot.get("candle_store") or {}).get("per_symbol") or {}).get(symbol)
+            if isinstance(snapshot.get("candle_store"), dict) else None
+        )
+        if isinstance(store_frames, dict):
+            for frame_key in ("1m", "5m", "15m"):
+                stored = store_frames.get(frame_key) if isinstance(store_frames.get(frame_key), dict) else {}
+                frame = dict(frames.get(frame_key) or {})
+                frame.update({
+                    "completed_candles": stored.get("socket_completed_candles", 0),
+                    "latest_completed_timestamp": stored.get("socket_latest_completed_timestamp"),
+                    "latest_completed_age_seconds": stored.get("socket_latest_completed_age_seconds"),
+                    "all_constituents_socket_observed": stored.get("socket_latest_all_constituents_observed") is True,
+                    "latest_completed_constituents": stored.get("socket_latest_constituents") or [],
+                })
+                if frame_key == "5m":
+                    frame["history_bootstrap"] = {
+                        "completed_candles": stored.get("history_completed_candles", 0),
+                        "latest_completed_timestamp": stored.get("history_latest_completed_timestamp"),
+                        "latest_completed_age_seconds": stored.get("history_latest_completed_age_seconds"),
+                        "source": "FYERS_HISTORY_BOOTSTRAP" if stored.get("history_completed_candles", 0) else None,
+                    }
+                frames[frame_key] = frame
         one = frames.get("1m") if isinstance(frames.get("1m"), dict) else {}
         one_count = one.get("completed_candles", 0)
         one_quality = one.get("latest_quality") if isinstance(one.get("latest_quality"), dict) else {}
