@@ -4,6 +4,7 @@ import inspect
 
 from routers import strategy
 from services import strategy_engine
+from services.strategy_engine import ema, relative_volume
 
 
 def test_candidate_preparation_consumes_shared_data_feed_snapshot(monkeypatch):
