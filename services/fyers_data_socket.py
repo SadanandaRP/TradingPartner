@@ -2622,7 +2622,7 @@ def strategy_candle_bundle(symbol: str, five_minute_history=None, *, now=None,
         }
     if store_bundle is None:
         from services.candle_store import read_bundle
-        store_bundle = read_bundle(symbol, now_epoch=observed_at.timestamp())
+        store_bundle = read_bundle(symbol, now_epoch=observed_at.timestamp(), timeframes=(5, 15))
     local_5m = store_bundle["5m"]
     local_15m = store_bundle["15m"]
     # Legacy argument is accepted for compatibility but never read. All candle
