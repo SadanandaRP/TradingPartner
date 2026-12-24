@@ -439,6 +439,9 @@ def paper_trade_monitor():
   "guardian_risk_snapshot_status":guardian_state.get("risk_snapshot_status"),
   "guardian_risk_thread_alive":guardian_state.get("risk_thread_alive"),
   "guardian_risk_snapshot_at":guardian_state.get("risk_snapshot_at"),
+  "guardian_risk_snapshot_age_seconds":(
+   max(0.0,round(time.time()-float(guardian_state.get("risk_snapshot_at")),1))
+   if guardian_state.get("risk_snapshot_at") is not None else None),
   "guardian_peak_equity":guardian_state.get("peak_equity"),
   "guardian_peak_drawdown_pct":guardian_state.get("peak_drawdown_pct"),
   "guardian_peak_drawdown_active":guardian_state.get("peak_drawdown_active"),
