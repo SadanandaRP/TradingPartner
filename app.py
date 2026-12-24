@@ -138,45 +138,72 @@ async def _stop_background_services():
         threads.append(thread)
         thread.start()
 
-    # The longest owned stop callback (scheduler + its two research workers)
-    # can legitimately take up to eight seconds. The previous six-second
-    # coordinator deadline abandoned that callback while it was still joining,
-    # producing a false "shutdown left active workers" report and racing process
-    # teardown. Keep the coordinator bounded, but allow every stop callback to
-    # finish within the Uvicorn graceful-shutdown window.
-    deadline = time.monotonic() + 6.0
+    # The scheduler callback can spend up to eight seconds joining its own
+    # scheduler and two research workers (2s + 3s + 3s). Give all concurrently
+    # dispatched stop callbacks a bounded ten-second completion window.
+    deadline = time.monotonic() + 10.0
     for thread in threads:
         thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
     still_running = [thread.name for thread in threads if thread.is_alive()]
-    if quote_store_state.get("worker_alive"):
-        still_running.append("quote_snapshot_store:worker_alive")
     if quote_store_state.get("shutdown_error"):
         still_running.append("quote_snapshot_store:shutdown_error")
     for name, result in results.items():
-        active = []
-        for key in ("worker_alive", "thread_alive", "worker_detached", "research_workers_alive",
-                    "socket_closer_alive", "post_connect_setup_pending"):
-            if result.get(key):
-                active.append(key)
-        active.extend(result.get("pipeline_workers_alive") or [])
         if result.get("shutdown_error"):
-            active.append("shutdown_error")
-        if active:
-            still_running.append(name + ":" + ";".join(active))
+            still_running.append(name + ":shutdown_error")
 
-    active_fyers = [
-        thread.name for thread in threading.enumerate()
-        if thread.is_alive() and thread.name.startswith("TradingPartnerFyers")
-    ]
-    still_running.extend(name for name in active_fyers if name not in still_running)
-    # Stop the store only after every producer and downstream reader has
-    # stopped. If another worker remains alive, retain the store and process
-    # lock rather than rejecting its final publication during shutdown.
+    # Stop callbacks use bounded joins. A worker can finish just after its
+    # callback returns, so do not treat its returned snapshot as final evidence.
+    # Allow a short drain interval, then inspect actual thread liveness again.
+    owned_worker_prefixes = (
+        "TradingPartnerFyers",
+        "TradingPartnerResearchScanner",
+        "TradingPartnerStartupHistoryPreload",
+        "TradingPartnerPaperGuardian",
+        "TradingPartnerRollingIndicatorWorker",
+        "TradingPartnerPreMarket",
+        "DeferredResearchScheduler",
+        "TradingPartnerQuoteSnapshotStore",
+        "TradingPartnerAuthenticatedStartupDispatch",
+        "TradingPartnerImmediateStart-",
+    )
+
+    def active_owned_workers():
+        return sorted({
+            thread.name for thread in threading.enumerate()
+            if thread.is_alive()
+            and any(thread.name.startswith(prefix) for prefix in owned_worker_prefixes)
+        })
+
+    drain_deadline = time.monotonic() + 2.5
+    active_workers = active_owned_workers()
+    while active_workers and time.monotonic() < drain_deadline:
+        time.sleep(0.1)
+        active_workers = active_owned_workers()
+    still_running.extend(name for name in active_workers if name not in still_running)
+
+    # The deferred scheduler owns two additional research threads whose names
+    # are not part of the application worker prefix. Recheck their live handles
+    # rather than trusting the stop callback's earlier snapshot.
+    for module_name, getter_name, label in (
+        ("services.historical_validation_worker", "worker_thread", "historical_validation"),
+        ("services.missed_trade_audit", "worker_thread", "missed_trade_audit"),
+    ):
+        try:
+            module = __import__(module_name, fromlist=[getter_name])
+            worker = getattr(module, getter_name)()
+            if worker and worker.is_alive():
+                still_running.append(label + ":" + worker.name)
+        except Exception:
+            logger.exception("Could not verify shutdown state for %s", label)
+
+    # Stop the canonical store only after every producer and downstream reader
+    # has stopped. Its writer drains queued publications before exiting. If a
+    # worker remains alive, retain the store and process lock until process exit.
     if not still_running:
         try:
             from services.candle_store import stop_worker as stop_candle_store_worker
-            store_state = stop_candle_store_worker(timeout=2.0)
+            store_state = stop_candle_store_worker(timeout=4.0)
             if store_state.get("worker_alive"):
                 still_running.append("candle_store:worker_alive")
         except Exception as exc:
