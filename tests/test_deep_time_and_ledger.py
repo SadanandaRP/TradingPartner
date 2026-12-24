@@ -17,6 +17,72 @@ def _paper_guardian_ready(monkeypatch):
     import services.paper_guardian_worker as guardian_worker
     monkeypatch.setattr(guardian_worker, "entry_readiness", lambda **kwargs: {"ready": True, "reason": None})
 
+
+def _mock_daily_security_master(monkeypatch, tmp_path, symbol_key="ABC"):
+    import services.scanner as scanner
+    master_path = tmp_path / "daily-security-master.json"
+    master_path.write_text("stable test master", encoding="utf-8")
+    monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda **kwargs: {
+        "valid": True, "path": str(master_path), "session_date": "2026-12-24",
+        "tick_sizes": {symbol_key: "0.05"},
+        "security_controls": {symbol_key: {
+            "trade_status": 1, "series": "EQ", "surveillance_status": "",
+            "upper_price": "110", "lower_price": "90",
+            "master_session_date": "2026-12-24",
+        }},
+        "security_controls_missing": [],
+    })
+    return master_path
+
+
+def _mock_exit_observation(monkeypatch, symbol, bid, ask, now, *,
+                           depth_received_at=None, ltp=None, size=10000):
+    from services import quote_snapshot_store
+    depth_time = now if depth_received_at is None else depth_received_at
+    quote_row = {
+        "symbol": symbol, "fyers_symbol": symbol, "source": "FYERS_DATA_SOCKET",
+        "bid": str(bid), "ask": str(ask), "ltp": ltp, "volume": 0,
+        "last_trade_timestamp": None, "received_at": now,
+    }
+    depth_row = {
+        "symbol": symbol, "fyers_symbol": symbol, "source": "FYERS_DEPTH_SOCKET",
+        "valid": True, "bid": str(bid), "ask": str(ask), "received_at": depth_time,
+        "bids": [{"price": str(bid), "size": size}],
+        "asks": [{"price": str(ask), "size": size}],
+    }
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes",
+        lambda symbols, max_age_seconds=15: {symbol: quote_row})
+    monkeypatch.setattr(quote_snapshot_store, "read_depths",
+        lambda symbols, max_age_seconds=15: {symbol: depth_row})
+    return {
+        "symbol": symbol, "fyers_symbol": symbol, "source": "FYERS",
+        "quote_source": "FYERS_QUOTE_SNAPSHOT_STORE",
+        "upstream_source": "FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT",
+        "bid": str(bid), "ask": str(ask), "ltp": ltp, "volume": 0,
+        "timestamp": None, "last_trade_timestamp": None,
+        "response_received_at": now, "quote_received_at": now,
+        "depth_snapshot_received_at": depth_time, "snapshot_received_at": depth_time,
+        "depth_valid": True, "depth_source": "FYERS_DEPTH_SOCKET",
+        "bid_top_qty": size, "ask_top_qty": size,
+        "bid_levels": [{"price": str(bid), "size": size}],
+        "ask_levels": [{"price": str(ask), "size": size}],
+    }
+
+
+def _seed_weekly_risk_state():
+    import json
+    from core.database import connect
+    current = datetime.now(IST).date().isocalendar()
+    state = {
+        "week_key": f"{current.year}-W{current.week:02d}",
+        "starting_equity": "100000", "loss_pct": "0", "halted": False,
+    }
+    with connect() as db:
+        db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
+                   ("paper_weekly_risk_state", json.dumps(state)))
+        db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
+                   ("paper_account_starting_capital", "100000"))
+
 def test_epoch_normalization_and_timezone_rules():
     stamp=int(datetime(2026,12,7,9,15,tzinfo=IST).timestamp())
     assert normalize_epoch_seconds(stamp*1000)==stamp
