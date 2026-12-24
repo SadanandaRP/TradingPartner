@@ -70,6 +70,81 @@ def start_automatic_data_feed_quality_check():
         _DATA_FEED_CHECK_THREAD=worker
         worker.start()
         return True
+def _candle_quality_coverage(symbols, expected_symbols):
+    """Summarize candle presence, freshness and observed source continuity.
+
+    Missing wall-clock minutes remain diagnostics; continuity is established
+    from observed candle provenance and completed construction evidence.
+    """
+    thresholds = {"1m": 120, "5m": 360, "15m": 960}
+    result = {}
+    for timeframe, max_age in thresholds.items():
+        any_completed = []
+        recent_valid = []
+        continuous = []
+        missing = {}
+        for symbol in expected_symbols:
+            symbol_data = symbols.get(symbol) or {}
+            frame = ((symbol_data.get("candles") or {}).get(timeframe) or {})
+            try:
+                count = int(frame.get("completed_candles") or 0)
+            except (TypeError, ValueError, OverflowError):
+                count = 0
+            quality = frame.get("latest_quality") or {}
+            diagnostic = frame.get("construction_diagnostic") or {}
+            if count > 0:
+                any_completed.append(symbol)
+            age = frame.get("latest_completed_age_seconds")
+            try:
+                age_value = float(age)
+            except (TypeError, ValueError, OverflowError):
+                age_value = None
+            recent = (
+                count > 0 and age_value is not None and 0 <= age_value <= max_age
+                and quality.get("price_quality") == "VALID"
+                and quality.get("coverage_status") == "COMPLETE"
+                and quality.get("freshness") == "FRESH"
+            )
+            if recent:
+                recent_valid.append(symbol)
+            source_ok = (
+                recent
+                and quality.get("source_provenance") == "OBSERVED"
+                and diagnostic.get("status") == "READY"
+            )
+            if source_ok:
+                continuous.append(symbol)
+            else:
+                if count <= 0:
+                    reason = f"NO_OBSERVED_{timeframe.upper()}_CANDLES"
+                elif diagnostic.get("status") == "BLOCKED" and diagnostic.get("reason"):
+                    reason = str(diagnostic["reason"])
+                elif quality.get("reasons"):
+                    reason = str(quality["reasons"][0])
+                elif age_value is None or age_value > max_age:
+                    reason = f"COMPLETED_{timeframe.upper()}_CANDLE_NOT_RECENT"
+                elif quality.get("coverage_status") != "COMPLETE":
+                    reason = "CONSTITUENT_COVERAGE_INCOMPLETE"
+                elif quality.get("source_provenance") != "OBSERVED":
+                    reason = "CANDLE_SOURCE_PROVENANCE_NOT_OBSERVED"
+                else:
+                    reason = "CANDLE_CONSTRUCTION_NOT_READY"
+                missing[symbol] = reason
+        result[timeframe] = {
+            "symbols_with_any_completed_candle": len(any_completed),
+            "symbols_with_recent_valid_candle": len(recent_valid),
+            "symbols_with_continuous_source": len(continuous),
+            "symbols_missing_continuous_source": sorted(missing),
+            "symbols_missing_continuous_source_reasons": missing,
+            "continuity_definition": (
+                "Observed complete candle provenance and READY construction; "
+                "missing clock minutes remain diagnostics, not a standalone continuity gate."
+            ),
+            "maximum_recent_age_seconds": max_age,
+        }
+    return result
+
+
 def _estimate_position_exit_costs(entry, mark, quantity, side):
  """Use the ledger's published NSE intraday charge model for monitor estimates."""
  from services.trading_costs import calculate_equity_intraday_charges
@@ -836,9 +911,13 @@ def gold_dashboard_snapshot():
     from services.risk import daily_paper_stats,active_position_stop_risk
     from services.paper_risk_config import (DAILY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT,
         GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,
-        RISK_PER_TRADE_PCT, CASH_UTILIZATION_CAP)
+        RISK_PER_TRADE_PCT, CASH_UTILIZATION_CAP, MIS_MAX_LEVERAGE)
     risk_positions=positions()
     active_risk,risk_issues=active_position_stop_risk(risk_positions)
+    gross_open_exposure=sum((Decimal(str(p["entry_price"]))*Decimal(str(p["quantity"]))
+        for p in open_rows),Decimal("0"))
+    simulated_margin_used=gross_open_exposure/MIS_MAX_LEVERAGE
+    simulated_margin_cap=(equity*CASH_UTILIZATION_CAP if "equity" in locals() and equity is not None else None)
     daily=daily_paper_stats()
     daily_pnl=daily.get("realized_net_pnl",Decimal("0"))
     daily_unrealized=daily.get("session_unrealized_net_pnl",Decimal("0"))
@@ -892,7 +971,12 @@ def gold_dashboard_snapshot():
             if daily.get("peak_drawdown_pct") is not None else None),
         "risk_data_status":"INSUFFICIENT_DATA" if risk_data_issues or not daily.get("journal_available") else "ESTIMATED_FROM_PAPER_LEDGER",
         "risk_data_issues":list(dict.fromkeys(risk_data_issues)),
-        "policy":{"risk_per_trade_pct":str(RISK_PER_TRADE_PCT),"daily_loss_limit_pct":str(DAILY_LOSS_LIMIT_PCT),
+        "gross_open_exposure":str(gross_open_exposure),
+        "simulated_margin_used":str(simulated_margin_used),
+        "simulated_margin_remaining":str(max(Decimal("0"),simulated_margin_cap-simulated_margin_used)) if simulated_margin_cap is not None else None,
+        "policy":{"mis_product_type":"INTRADAY","mis_max_leverage":str(MIS_MAX_LEVERAGE),
+            "margin_utilization_cap_pct":str(CASH_UTILIZATION_CAP*Decimal("100")),
+            "risk_per_trade_pct":str(RISK_PER_TRADE_PCT),"daily_loss_limit_pct":str(DAILY_LOSS_LIMIT_PCT),
             "max_daily_losses":MAX_DAILY_LOSSES,"max_open_positions":MAX_OPEN_POSITIONS,
             "global_active_stop_risk_pct":str(GLOBAL_ACTIVE_STOP_RISK_PCT),
             "max_peak_drawdown_pct":str(MAX_PEAK_DRAWDOWN_PCT),
