@@ -9,6 +9,7 @@ from decimal import Decimal,InvalidOperation
 from math import sqrt
 from zoneinfo import ZoneInfo
 from core.time_utils import require_aware,normalize_epoch_seconds,epoch_ist_date,epoch_datetime
+from services.fyers_history import fetch_history
 from services.market_data import (
     MarketDataUnavailable,canonical_symbol,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth
 )
