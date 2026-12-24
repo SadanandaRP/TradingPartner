@@ -80,6 +80,7 @@ def current_5m_bar_observation(symbol, *, now=None):
             "observed_at_utc": moment.astimezone(timezone.utc).isoformat(),
             "volume": format(volume, "f"),
             "complete": True,
+            "feed_generation": active_generation,
             "source": "CANDLE_STORE_COMPLETED_5M",
         }
     except MarketDataUnavailable:
