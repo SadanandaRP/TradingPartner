@@ -57,6 +57,7 @@ def evaluate_entry_policy(
         side=terms["side"], risk_pct=risk_pct, available_funds=available_cash,
         participation_cap_pct=participation_cap_pct, bar_volume=volume,
         spread_pct=canonical_spread_pct, entry_price_is_executable=True,
+        tick_size=terms["tick_size"],
     )
     quantity = int(sizing.get("quantity") or 0)
     if quantity < 1:
@@ -71,7 +72,7 @@ def evaluate_entry_policy(
     economics = round_trip_net_reward_risk(
         entry_price=entry, stop_price=terms["stop_loss"], target_price=terms["target_price"],
         quantity=quantity, side=terms["side"], spread_pct=canonical_spread_pct,
-        entry_price_is_executable=True,
+        entry_price_is_executable=True, tick_size=terms["tick_size"],
     )
     if Decimal(economics["net_reward_risk"]) < Decimal(str(minimum_reward_risk)):
         raise ValueError("NET_REWARD_RISK_BELOW_MINIMUM:" + economics["net_reward_risk"])
