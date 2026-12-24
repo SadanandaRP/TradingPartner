@@ -106,7 +106,7 @@ def test_paper_broker_enforces_hierarchical_kill_switch(isolated_db):
     with connect() as db:
         activate(db, level="STRATEGY", actor="test", reason="test freeze")
     with pytest.raises(ValueError, match="HIERARCHICAL_KILL_SWITCH"):
-        open_position("NSE:TEST", "LONG", 1, "99", "100", "95", "110", tick_size="0.05")
+        open_position("NSE:TEST", "LONG", 1, "99", "100", "95", "115", tick_size="0.05")
 
 def test_paper_broker_rejects_crossed_or_nonfinite_quotes(isolated_db):
     with pytest.raises(ValueError, match="Crossed quote"):
