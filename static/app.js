@@ -1413,7 +1413,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const observed=diag.observed_source_count!==null && diag.observed_source_count!==undefined && Number.isFinite(Number(diag.observed_source_count))?Number(diag.observed_source_count):null;
    const count=expectedSources?(observed===null?'—':String(observed))+'/'+expectedSources:(observed===null?'—':String(observed));
    if(tf==='15m' && diag.required_for_scanner===false){
-    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>N/R</td><td>N/R</td><td>N/R</td><td>Not required for scanner</td><td>NOT REQUIRED · INDIAVIX IS 5M-ONLY</td></tr>';
+    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>N/R</td><td>N/R</td><td>N/R</td><td>N/R</td><td>N/R</td><td>N/R</td><td>Not required for scanner</td><td>NOT REQUIRED · INDIAVIX IS 5M-ONLY</td></tr>';
    }
    const missing=chainTimeList(diag.missing_source_timestamps);
    const unconfirmed=chainTimeList(diag.unconfirmed_source_timestamps);
