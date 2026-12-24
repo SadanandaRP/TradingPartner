@@ -103,7 +103,7 @@ def evaluate_entry_policy(
         raise ValueError("CURRENT_SYMBOL_5M_VOLUME_UNAVAILABLE")
     sizing = size_quantity_for_risk(
         equity=account_equity, entry_price=entry, stop_price=stop,
-        side=terms["side"], risk_pct=requested_risk_pct, available_funds=margin_budget,
+        side=terms["side"], risk_pct=str(requested_risk_pct), available_funds=margin_budget,
         leverage_factor=MIS_MAX_LEVERAGE,
         participation_cap_pct=requested_participation_pct, bar_volume=volume,
         spread_pct=canonical_spread_pct, entry_price_is_executable=True,
