@@ -8,12 +8,62 @@ from core.database import connect
 from core.journal import append_event_in_transaction
 from core.time_utils import require_aware,parse_utc_datetime
 from services.paper_performance import paper_performance
-from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_WARNING_PCT, WEEKLY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MINIMUM_REWARD_RISK)
+from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_WARNING_PCT, WEEKLY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MINIMUM_REWARD_RISK)
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.candidate_economics import round_trip_net_reward_risk, stop_risk_rupees
 
 IST=ZoneInfo("Asia/Kolkata")
+
+def update_peak_equity_drawdown_state(db, *, current_equity, starting_equity, now=None):
+    """Persist the paper account high-water mark and calculate peak drawdown.
+
+    Callers must hold their SQLite write transaction. The threshold is a
+    recoverable entry circuit breaker: entries pause at the configured peak
+    drawdown and resume only after equity recovers below that drawdown.
+    """
+    current=_decimal(current_equity,"paper_current_equity")
+    starting=_decimal(starting_equity,"paper_starting_equity")
+    if current<=0 or starting<=0:
+        raise ValueError("PAPER_DRAWDOWN_EQUITY_INVALID")
+    row=db.execute("SELECT value FROM app_state WHERE key='paper_peak_equity_state'").fetchone()
+    if row:
+        try:
+            previous=json.loads(row["value"])
+            if not isinstance(previous,dict):
+                raise ValueError("state must be an object")
+            peak=_decimal(previous.get("peak_equity"),"paper_peak_equity")
+            if peak<=0:
+                raise ValueError("peak must be positive")
+        except (TypeError,ValueError,json.JSONDecodeError) as exc:
+            raise ValueError("PAPER_PEAK_EQUITY_STATE_INVALID") from exc
+        was_active=previous.get("threshold_active") is True
+    else:
+        peak=max(starting,current)
+        was_active=False
+    peak=max(peak,current)
+    drawdown=max(Decimal("0"),(peak-current)/peak*Decimal("100"))
+    active=drawdown>=MAX_PEAK_DRAWDOWN_PCT
+    timestamp=(now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+    if active and not was_active:
+        append_event_in_transaction(db,"PAPER_PEAK_DRAWDOWN_LIMIT_REACHED",{
+            "peak_equity":str(peak),"current_equity":str(current),
+            "drawdown_pct":str(drawdown),"limit_pct":str(MAX_PEAK_DRAWDOWN_PCT)})
+    elif was_active and not active:
+        append_event_in_transaction(db,"PAPER_PEAK_DRAWDOWN_RECOVERED",{
+            "peak_equity":str(peak),"current_equity":str(current),
+            "drawdown_pct":str(drawdown),"limit_pct":str(MAX_PEAK_DRAWDOWN_PCT)})
+    state={
+        "schema_version":1,"peak_equity":str(peak),"current_equity":str(current),
+        "drawdown_pct":str(drawdown),"limit_pct":str(MAX_PEAK_DRAWDOWN_PCT),
+        "threshold_active":active,"updated_at":timestamp,
+    }
+    db.execute(
+        "INSERT INTO app_state(key,value) VALUES('paper_peak_equity_state',?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (json.dumps(state,sort_keys=True),))
+    return state
+
 
 def _decimal(value,name):
     try:result=Decimal(str(value))
@@ -209,6 +259,18 @@ def daily_paper_stats(now=None):
             raise ValueError("PAPER_CAPITAL_NOT_CONFIGURED")
         account_balance=_decimal(account["balance"],"paper_account_balance")
         weekly_net_pnl=weekly_realized+unrealized
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                drawdown_state=update_peak_equity_drawdown_state(
+                    db,current_equity=account_balance,
+                    starting_equity=account.get("starting_capital") or account_balance,
+                    now=current,
+                )
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
         weekly_state=_persist_weekly_risk_state(current,account_balance-weekly_realized,weekly_net_pnl)
     except (sqlite3.OperationalError,TypeError,ValueError,ArithmeticError):
         return {"closed_trades":len(selected),"losing_trades":sum(1 for x in selected if x<0),
@@ -221,7 +283,12 @@ def daily_paper_stats(now=None):
       "session_unrealized_net_pnl":session_unrealized,
       "session_net_pnl":sum(selected,Decimal("0"))+session_unrealized,
       "consecutive_losses":consecutive_losses,"mark_available":True,"journal_available":True,
-      "session_date":current.date().isoformat(),**weekly_state}
+      "session_date":current.date().isoformat(),
+      "peak_equity":drawdown_state["peak_equity"],
+      "peak_drawdown_pct":drawdown_state["drawdown_pct"],
+      "peak_drawdown_limit_pct":drawdown_state["limit_pct"],
+      "peak_drawdown_active":drawdown_state["threshold_active"],
+      **weekly_state}
 
 def active_position_stop_risk(positions, *, include_details=False, quote_rows=None):
     """Estimate open stop risk using the wider of entry and current socket spreads.
@@ -417,7 +484,7 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
             rr=Decimal("0")
         if rr<MINIMUM_REWARD_RISK:reasons.append("MINIMUM_2R_NET_REWARD_AFTER_CHARGES")
     daily=daily_stats_override if daily_stats_override is not None else daily_paper_stats(now)
-    required_daily_fields={"journal_available","realized_net_pnl","unrealized_net_pnl","losing_trades","consecutive_losses","weekly_available","weekly_halted","weekly_loss_pct"}
+    required_daily_fields={"journal_available","realized_net_pnl","unrealized_net_pnl","losing_trades","consecutive_losses","weekly_available","weekly_halted","weekly_loss_pct","peak_drawdown_active"}
     if not isinstance(daily,dict) or not required_daily_fields.issubset(daily):
         daily={"journal_available":False,"realized_net_pnl":Decimal("0"),
                "unrealized_net_pnl":Decimal("0"),"losing_trades":0,"consecutive_losses":None,
@@ -440,6 +507,8 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
             reasons.append("THREE_CONSECUTIVE_LOSSES")
     if (daily["realized_net_pnl"]+daily["unrealized_net_pnl"])<=-daily_cap:
         reasons.append("DAILY_LOSS_LIMIT")
+    if daily.get("peak_drawdown_active") is True:
+        reasons.append("PAPER_PEAK_DRAWDOWN_LIMIT")
     try:
         with connect() as db:
             frozen=entries_blocked(db)
