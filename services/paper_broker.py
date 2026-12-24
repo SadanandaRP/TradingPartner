@@ -381,7 +381,13 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             daily_values=[Decimal(str(row["net_pnl"] or "0")) for row in daily_rows]
             daily_realized=sum(daily_values,Decimal("0"))
             daily_mtm_loss=max(Decimal("0"),-(daily_realized+daily_unrealized))
-            if daily_mtm_loss>=account_equity*DAILY_LOSS_LIMIT_PCT/Decimal("100"):
+            # Daily loss is measured against start-of-day equity, not the
+            # current equity inflated/deflated by today's realized and open P&L.
+            day_start_equity=account_equity-daily_realized-daily_unrealized
+            if not day_start_equity.is_finite() or day_start_equity<=0:
+                raise ValueError("PAPER_DAY_START_EQUITY_UNAVAILABLE")
+            daily_loss_cap=day_start_equity*DAILY_LOSS_LIMIT_PCT/Decimal("100")
+            if daily_mtm_loss>=daily_loss_cap:
                 raise ValueError("DAILY_LOSS_LIMIT_REACHED")
             from zoneinfo import ZoneInfo
             ist=ZoneInfo("Asia/Kolkata")
@@ -417,7 +423,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             if sum(1 for value in daily_values if value<0)>=MAX_DAILY_LOSSES:
                 raise ValueError("MAX_DAILY_LOSSES_REACHED")
             daily_loss=max(Decimal("0"),-daily_realized)
-            if daily_loss>=account_equity*DAILY_LOSS_LIMIT_PCT/Decimal("100"):
+            if daily_loss>=daily_loss_cap:
                 raise ValueError("DAILY_LOSS_LIMIT_REACHED")
             # Independent final transaction check: the strategy-level risk
             # assessment can be bypassed, so enforce the consecutive-loss halt
