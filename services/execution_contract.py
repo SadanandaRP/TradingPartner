@@ -48,6 +48,9 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
     if one_r != abs(reference - stop):
         raise ValueError("SIGNAL_ONE_R_DOES_NOT_MATCH_INITIAL_STOP")
     target_reference = _positive(signal.get("target_price"), "TARGET_PRICE")
+    if ((side == "LONG" and target_reference <= reference)
+            or (side == "SHORT" and target_reference >= reference)):
+        raise ValueError("SIGNAL_TARGET_ON_WRONG_SIDE_OF_ENTRY_REFERENCE")
     target_r = abs(target_reference - reference) / one_r
     if target_r < Decimal("2"):
         raise ValueError("SIGNAL_TARGET_BELOW_MINIMUM_2R")
