@@ -256,11 +256,8 @@ def _socket_diagnostics_snapshot():
    "Socket diagnostics snapshot failed: "+type(exc).__name__
   )
 
-# Dashboard-only REST quote cache. This deliberately does not read the WebSocket
-# quote/candle cache or acquire any socket/candle lock.
-_DASHBOARD_QUOTE_CACHE_LOCK=threading.Lock()
-_DASHBOARD_QUOTE_CACHE={"expires_at":0.0,"equities":[],"indices":[],"error":None}
-_DASHBOARD_QUOTE_CACHE_TTL_SECONDS=30.0
+# Dashboard quote and depth consumers read only the detached Quote Snapshot Store.
+# No dashboard request dispatches FYERS REST or mutates socket/candle state.
 _DASHBOARD_INDEX_SYMBOLS=("NSE:NIFTY50-INDEX","NSE:INDIAVIX-INDEX")
 
 def _unavailable_dashboard_rows(symbols, reason):
