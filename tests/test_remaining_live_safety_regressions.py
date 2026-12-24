@@ -372,6 +372,9 @@ def test_paper_broker_enforces_two_open_position_limit(tmp_path, monkeypatch):
         "unrealized_net_pnl": 0, "losing_trades": 0,
         "consecutive_losses": 0, "weekly_loss_pct": 0, "peak_drawdown_active": False,
     })
+    from decimal import Decimal
+    monkeypatch.setattr(risk, "active_position_stop_risk",
+        lambda *args, **kwargs: (Decimal("0"), [], []))
     open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "105", tick_size="0.05")
     open_position("NSE:TCS-EQ", "LONG", 1, "200", "200.05", "196", "210", tick_size="0.05")
     with pytest.raises(ValueError, match="max two open slots"):
