@@ -2375,7 +2375,7 @@ def snapshot():
         # separate from Candle Store continuity counts and publication state.
         one_minute_builder_rows = {
             symbol: [
-                dict(row) for row in _candles.get((symbol, 1), {}).values()
+                dict(row) for row in list(_candles.get((symbol, 1), {}).values())[-20:]
             ]
             for symbol in _SYMBOLS
         }
@@ -2679,7 +2679,7 @@ def snapshot():
         one_minute_builder_diagnostic = {
             "feed_generation": current_generation,
             "buckets_created_cumulative": int(trace.get("one_minute_bars_created") or 0),
-            "buckets_retained_in_builder": len(builder_rows),
+            "recent_buckets_inspected": len(builder_rows),
             "completed_buckets_in_builder": len(builder_completed),
             "forming_buckets_in_builder": len(builder_forming),
             "unconfirmed_elapsed_buckets_in_builder": len(builder_unconfirmed),
