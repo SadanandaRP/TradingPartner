@@ -582,12 +582,12 @@ function renderScanner(s){
  const rejected=Number(s?.last_paper_entries_rejected||0);
  const paperStatus=$('scanner-paper-execution');
  const paperDetail=$('scanner-paper-execution-detail');
- if(paperStatus) paperStatus.textContent='AUTOMATIC';
+ if(paperStatus) paperStatus.textContent='PAPER EXPERIMENT';
  if(paperDetail){
   const lastScan=String(s?.last_status||s?.status||'').toUpperCase();
-  if(/SCANNING|RUNNING/.test(lastScan)) paperDetail.textContent='Evaluating candidates · automatic risk checks';
-  else if(s?.last_scan_at) paperDetail.textContent=opened+' opened · '+rejected+' blocked in last cycle';
-  else paperDetail.textContent='No manual approval · risk gates enforced';
+  if(/SCANNING|RUNNING/.test(lastScan)) paperDetail.textContent='Candidate evaluation · local simulation only · live orders disabled';
+  else if(s?.last_scan_at) paperDetail.textContent=opened+' simulated opens · '+rejected+' blocked in last cycle · evidence pending';
+  else paperDetail.textContent='Uncalibrated research mode · local paper only · live orders disabled';
  }
  const status=String(s?.last_status||s?.status||'UNKNOWN').toUpperCase();
  renderScanProgress(s?.scan_progress||null,status,s?.last_reason||s?.last_scan_error_detail||'');
