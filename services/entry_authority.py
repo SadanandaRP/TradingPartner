@@ -258,14 +258,20 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         return {"valid": False, "reason": "ROLLING_INDICATOR_SNAPSHOT_UNAVAILABLE:" + type(exc).__name__}
     if not isinstance(rolling, dict) or rolling.get("status") != "READY":
         return {"valid": False, "reason": str((rolling or {}).get("readiness_reason") or "ROLLING_INDICATORS_NOT_READY")}
-    if (int(rolling.get("feed_generation") or 0) != active_generation
+    if (rolling.get("indicator_source") != "CANDLE_STORE_COMPLETED_CANDLES"
+            or int(rolling.get("feed_generation") or 0) != active_generation
             or int(rolling.get("indicator_source_feed_generation") or 0) != active_generation):
-        return {"valid": False, "reason": "ROLLING_INDICATOR_FEED_GENERATION_MISMATCH"}
+        return {"valid": False, "reason": "ROLLING_INDICATOR_FEED_GENERATION_OR_SOURCE_MISMATCH"}
+    if (int(rolling.get("indicator_source_generation") or 0)
+            != int(rolling.get("generation") or -1)):
+        return {"valid": False, "reason": "ROLLING_INDICATOR_CANDLE_REVISION_NOT_PROCESSED"}
     if rolling.get("rolling_sync_status") != "SYNCED":
         return {"valid": False, "reason": "ROLLING_INDICATORS_NOT_SYNCHRONIZED_WITH_CANDLE_STORE"}
     indicator_timestamps = rolling.get("indicator_source_timestamps") or {}
     if (int(indicator_timestamps.get("5m") or 0) != expected
-            or int(indicator_timestamps.get("15m") or 0) != expected_fifteen_stamp):
+            or int(indicator_timestamps.get("15m") or 0) != expected_fifteen_stamp
+            or int(rolling.get("latest_5m_timestamp") or 0) != expected
+            or int(rolling.get("latest_15m_timestamp") or 0) != expected_fifteen_stamp):
         return {"valid": False, "reason": "ROLLING_INDICATOR_SOURCE_TIMESTAMPS_STALE"}
     signal_indicators = (expected_signal or {}).get("indicators") or {}
     for rolling_field, signal_field in (
