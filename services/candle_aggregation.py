@@ -812,7 +812,26 @@ def snapshot() -> dict:
     with _LOCK:
         return {
             **_STATE,
-            "symbols": {key: dict(value) for key, value in _STATE["symbols"].items()},
+            "symbols": {
+                key: {
+                    **dict(value),
+                    # Expose the exact 1m constituents already accepted by the
+                    # sequential 5m worker. Diagnostics must not substitute
+                    # Candle Store visibility for worker acceptance.
+                    "five_minute_bucket_timestamp": (
+                        _FIVE_STATE.get(key, {}).get("start")
+                    ),
+                    "five_minute_expected_next": (
+                        _FIVE_STATE.get(key, {}).get("expected_next")
+                    ),
+                    "five_minute_source_rows": [
+                        dict(row) for row in (
+                            _FIVE_STATE.get(key, {}).get("rows") or []
+                        )
+                    ],
+                }
+                for key, value in _STATE["symbols"].items()
+            },
             "queue_depth": _QUEUE.qsize(),
             "pending_5m_publications": len(_PENDING_5M_PUBLICATIONS),
             "waiting_5m_commit": len(_WAITING_5M_COMMIT),
