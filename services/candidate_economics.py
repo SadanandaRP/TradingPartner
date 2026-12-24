@@ -155,7 +155,7 @@ def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="2
         if total_risk <= budget:
             return {"quantity":qty, "risk_budget_rupees":str(budget),
                 "estimated_stop_risk_rupees":str(total_risk), "estimated_stop_charges_rupees":costs["total_charges"],
-                "slippage_allowance_rupees":str((entry_slip+exit_slip+stop_extra_slip)*qty),
+                "slippage_allowance_rupees":str((entry_slip+exit_slip+stop_extra_slip+tick_rounding_slippage)*qty),
                 "stop_extra_slippage_per_share":str(stop_extra_slip),
                 "stop_tick_rounding_slippage_per_share":str(tick_rounding_slippage), "reason":None}
         qty -= 1
