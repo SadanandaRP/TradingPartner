@@ -167,11 +167,7 @@ def _build_position_quote_map(active):
 
 def _run():
     global _last_clock_warning, _last_data_warning, _last_unexpected_warning
-    worker_started_at=time.time()
-    _update(status="RUNNING", started_at=worker_started_at, last_error=None,
-            risk_snapshot_at=None, risk_snapshot_status="UNKNOWN",
-            risk_snapshot_error=None, peak_equity=None,
-            peak_drawdown_pct=None, peak_drawdown_active=None)
+    _update(status="RUNNING", last_error=None)
     while not _stop.is_set():
         cycle_started_at = time.time()
         _update(last_heartbeat_at=cycle_started_at, last_cycle_started_at=cycle_started_at)
@@ -242,6 +238,18 @@ def start_guardian_worker():
         if _thread and _thread.is_alive():
             return snapshot()
         _stop.clear()
+        # Invalidate the previous worker's successful cycle and risk sample
+        # synchronously before exposing the new thread as a live guardian.
+        _update(
+            status="STARTING", started_at=time.time(),
+            last_heartbeat_at=None, last_cycle_at=None,
+            last_cycle_started_at=None, cycles_completed=0,
+            last_error=None, last_actions=[], last_cycle_position_ids=[],
+            management_status="UNKNOWN", management_issues=[],
+            risk_snapshot_at=None, risk_snapshot_status="UNKNOWN",
+            risk_snapshot_error=None, peak_equity=None,
+            peak_drawdown_pct=None, peak_drawdown_active=None,
+        )
         _thread = threading.Thread(target=_run, name="TradingPartnerPaperGuardian", daemon=True)
         _thread.start()
         return snapshot()
