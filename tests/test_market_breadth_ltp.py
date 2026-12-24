@@ -1,15 +1,15 @@
 import time
 
-from services import fyers_data_socket, market_data
+from services import market_data, quote_snapshot_store
 
 
 def test_fresh_socket_ltp_counts_for_breadth_without_bid_ask(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
     now = time.time()
     monkeypatch.setattr(
-        fyers_data_socket,
-        "quote_snapshot",
-        lambda requested: {
+        quote_snapshot_store,
+        "read_quotes",
+        lambda requested, max_age_seconds=15: {symbol: {
             "symbol": symbol,
             "ltp": 1322.7,
             "bid": None,
@@ -21,8 +21,8 @@ def test_fresh_socket_ltp_counts_for_breadth_without_bid_ask(monkeypatch):
             "high": 1330.0,
             "low": 1310.0,
             "previous_close": 1340.0,
-        },
-        raising=False,
+            "source": "FYERS_DATA_SOCKET",
+        }},
     )
     monkeypatch.setattr(
         market_data,
@@ -61,7 +61,7 @@ def test_fresh_socket_ltp_counts_for_breadth_without_bid_ask(monkeypatch):
 
 def test_websocket_only_quote_mode_reports_missing_quote_without_rest(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
-    monkeypatch.setattr(fyers_data_socket, "quote_snapshot", lambda requested: None)
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda requested, max_age_seconds=15: {})
 
     def forbidden_rest(*args, **kwargs):
         raise AssertionError("WebSocket-only scanner quote mode must not dispatch REST.")
