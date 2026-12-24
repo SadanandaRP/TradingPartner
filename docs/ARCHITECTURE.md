@@ -119,9 +119,9 @@ The executable responsibilities are separated as follows. This is the source-of-
 
 ### Automatic paper mode: explicit policy distinction
 
-The automatic paper path in `routers/strategy.py` calls the central authority with `automatic_paper_mode=True`. In `services/entry_authority.py`, this mode explicitly bypasses calibration evidence and paper-release approval and marks the experiment as uncalibrated. It still requires its operational, data-quality, candle, clock/session, journal, kill-switch and risk gates. Its executable quote requirement is a fresh, valid two-sided L1 quote; it does not require L2 depth.
+The automatic paper path in `routers/strategy.py` calls the central authority with `automatic_paper_mode=True`. In `services/entry_authority.py`, this mode explicitly bypasses calibration evidence and paper-release approval and marks the experiment as uncalibrated. It still requires its operational, data-quality, candle, clock/session, journal, kill-switch and risk gates. The central authority consumes a fresh, valid two-sided L1 quote and does not itself request L2.
 
-The separate non-automatic authorization path applies the L2 depth gate. The automatic caller requests its quote with `include_depth=False` and `allow_rest_fallback=False`, consistent with the L1-only automatic authorization path. Keep these two policies distinct; do not add an L2 requirement to automatic paper entry or remove L2 from the explicit non-automatic path.
+The final serialized broker transaction independently rechecks the latest socket quote and fresh socket L2 top-of-book displayed size sufficient for the requested quantity for **both** automatic and manual paper entries. The automatic caller's `include_depth=False` and `allow_rest_fallback=False` settings therefore keep the scanner/authority path L1-only and REST-free; they do not waive the broker's final read-only depth-store check. The explicit non-automatic authorization path also retains its L2 validation.
 
 ### Current validation boundary
 
