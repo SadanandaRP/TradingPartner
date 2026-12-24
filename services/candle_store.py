@@ -417,8 +417,12 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                 rows = series.values()
                 # All rows enter through the writer as completed, closed candles.
                 # Keep diagnostics allocation-light while holding the writer lock.
-                completed_count = len(series)
-                latest = next(reversed(rows), None) if completed_count else None
+                latest = next((
+                    row for row in reversed(rows)
+                    if row.get("complete") is True
+                    and int(row.get("timestamp", 0)) + minutes * 60 <= now
+                ), None)
+                completed_count = 0
                 socket_count = 0
                 history_count = 0
                 socket_latest = None
@@ -426,6 +430,12 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                 history_current_count = 0
                 history_current_latest = None
                 for row in rows:
+                    if (
+                        row.get("complete") is not True
+                        or int(row.get("timestamp", 0)) + minutes * 60 > now
+                    ):
+                        continue
+                    completed_count += 1
                     source = row.get("store_ingest_source")
                     if source == "FYERS_SOCKET_CANDLE_BUILDER":
                         socket_count += 1
