@@ -139,7 +139,9 @@ def _validate_ranked_candidate_inputs(symbol, m5, m15, local_date,
         "error_count": 1, "errors": [{"reason": "SHARED_CURRENT_SESSION_VALIDATION_MISSING"}],
     }
     from services.rolling_indicators import get_indicator_snapshot
-    indicator_snapshot = get_indicator_snapshot(symbol)
+    # Scanner symbols are display names; rolling-indicator state is keyed by
+    # canonical FYERS symbols from Candle Store.
+    indicator_snapshot = get_indicator_snapshot(WATCHLIST.get(symbol, symbol))
     indicator_validation = (
         verify_indicators(m5, m15, indicator_snapshot=indicator_snapshot)
         if len(m15) >= 30 and today and today_validation["valid"] else None
