@@ -49,7 +49,9 @@ def evaluate_entry_policy(
     committed_margin = Decimal("0")
     for position in open_positions:
         try:
-            position_leverage = Decimal(str(position.get("mis_leverage_factor") or "1.00"))
+            raw_leverage = position.get("mis_leverage_factor")
+            raw_leverage = "1.00" if raw_leverage is None or str(raw_leverage).strip() == "" else raw_leverage
+            position_leverage = Decimal(str(raw_leverage))
         except (InvalidOperation, TypeError, ValueError):
             raise ValueError("OPEN_POSITION_MIS_LEVERAGE_STATE_INVALID")
         if (not position_leverage.is_finite() or position_leverage < 1
