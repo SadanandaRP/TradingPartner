@@ -237,7 +237,8 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             if streak_policy["halt"]:
                 raise ValueError("THREE_CONSECUTIVE_LOSSES")
             active_rows=db.execute(
-                "SELECT entry_price,quantity,side,COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
+                "SELECT entry_price,quantity,side,stop_loss,initial_stop_loss,"
+                "COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
                 "FROM positions WHERE status='OPEN'"
             ).fetchall()
             committed_notional=sum((
@@ -260,7 +261,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                     "status": "OPEN",
                     "entry_price": row["entry_price"],
                     "stop_loss": row["risk_stop"],
-                    "initial_stop_loss": row["risk_stop"],
+                    "initial_stop_loss": row["initial_stop_loss"] or row["risk_stop"],
                     "quantity": row["quantity"],
                     "side": row["side"],
                 }
