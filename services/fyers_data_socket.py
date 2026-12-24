@@ -2603,7 +2603,7 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
     candidate screening. The scanner can defer volume attribution until a
     symbol is selected for its watchlist. This read path never touches tick
     ingestion or candle construction.
-    Reconnects, missing bars, and snapshot races still fail closed.
+    Reconnects, missing bars, and store feed-generation mismatches still fail closed.
     """
     from core.time_utils import IST, epoch_ist_date
     observed_at = now or datetime.now(timezone.utc)
