@@ -138,10 +138,10 @@ async def _stop_background_services():
         threads.append(thread)
         thread.start()
 
-    # The scheduler callback can spend up to eight seconds joining its own
-    # scheduler and two research workers (2s + 3s + 3s). Give all concurrently
-    # dispatched stop callbacks a bounded ten-second completion window.
-    deadline = time.monotonic() + 10.0
+    # Stop callbacks run concurrently. Allow the scanner to finish its current
+    # bounded research cycle and give the other services time to join without
+    # blocking shutdown indefinitely. launch_pc_app.py allows 30 seconds.
+    deadline = time.monotonic() + 22.0
     for thread in threads:
         thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
