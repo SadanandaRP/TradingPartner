@@ -1,3 +1,9 @@
+"""Independent portfolio release-governance thresholds.
+
+These PHASES are promotion/calibration controls, not the active automatic-paper
+account limits. The running paper broker uses services.paper_risk_config as its
+single source of truth (2% per trade, 6% daily loss, two slots, etc.).
+"""
 from decimal import Decimal
 from core.spec_controls import parse_canonical_decimal
 
