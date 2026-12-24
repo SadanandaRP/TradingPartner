@@ -88,7 +88,7 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
 
 
 
-def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_size, regime):
+def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_size, regime, security_control=None):
     """Evaluate one immutable candidate once and independently validate its decision."""
     today = prepared["today"]
     intraday_obstacle_evidence = confirmed_intraday_structure(m5, m15)
@@ -113,8 +113,20 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
         decision_validation = validate_setup_decision(result, m5,
             minimum_score=minimum_score, tick_size=tick_size, candles_15m=m15,
             reference_indicators=(prepared.get("indicator_validation") or {}).get("reference_values"))
+        security_decision = None
+        if result.get("status") == "SIGNAL":
+            from services.security_controls import evaluate_security_control
+            security_decision = evaluate_security_control(
+                security_control, side=result.get("side"),
+                ltp=(ctx.get("research_quote") or {}).get("price"),
+            )
+            if not security_decision["allowed"]:
+                result = dict(result)
+                result["status"] = "REJECTED"
+                result["reason"] = "SECURITY_REGULATORY_CONTROL_BLOCKED:" + ",".join(security_decision["reasons"])
         return {"setup_args": setup_args, "result": result,
-                "decision_validation": decision_validation}
+                "decision_validation": decision_validation,
+                "security_control": security_decision}
     except Exception as exc:
         return {"error": type(exc).__name__ + ": " + str(exc)[:160]}
 
@@ -520,6 +532,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     requested_universe=list(requested)
     master=load_instrument_tick_sizes(allow_network=False)
     tick_sizes=master.get("tick_sizes") or {}
+    security_controls=master.get("security_controls") or {}
     missing_ticks=[s for s in requested_universe if s not in tick_sizes]
     # Missing instrument metadata is a per-symbol skip, not a scan-wide
     # readiness failure. Symbols with known tick sizes continue independently.
@@ -1005,7 +1018,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 and prepared["today_validation"]["valid"] and prepared["indicator_validation"]
                 and prepared["indicator_validation"]["valid"]):
             decision_items.append((symbol, inputs[symbol]["m5"], inputs[symbol]["m15"], prepared,
-                                   inputs[symbol], tick_sizes[symbol], regime))
+                                   inputs[symbol], tick_sizes[symbol], regime,
+                                   security_controls.get(symbol)))
     with ThreadPoolExecutor(max_workers=min(SCANNER_SYMBOL_WORKERS, len(decision_items)) or 1,
                             thread_name_prefix="tp-strategy-evaluation") as pool:
         decision_results=list(pool.map(
