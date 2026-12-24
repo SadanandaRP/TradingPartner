@@ -103,8 +103,8 @@ def test_quote_sse_stream_emits_a_valid_reconnect_and_data_frame(monkeypatch):
 
     async def exercise_stream():
         iterator = response.body_iterator
-        assert await anext(iterator) == "retry: 1000\\n\\n"
-        assert await anext(iterator) == 'data: {"status":"VALID"}\\n\\n'
+        assert await anext(iterator) == "retry: 1000\n\n"
+        assert await anext(iterator) == 'data: {"status":"VALID"}\n\n'
         with pytest.raises(StopAsyncIteration):
             await anext(iterator)
 
