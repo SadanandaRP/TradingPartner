@@ -436,6 +436,7 @@ def paper_trade_monitor():
   "management_actions_cycles_completed":guardian_state.get("cycles_completed",0),
   "management_actions_worker_status":guardian_state.get("status","STOPPED"),
   "guardian_risk_snapshot_status":guardian_state.get("risk_snapshot_status"),
+  "guardian_risk_thread_alive":guardian_state.get("risk_thread_alive"),
   "guardian_risk_snapshot_at":guardian_state.get("risk_snapshot_at"),
   "guardian_peak_equity":guardian_state.get("peak_equity"),
   "guardian_peak_drawdown_pct":guardian_state.get("peak_drawdown_pct"),
