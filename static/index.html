@@ -170,27 +170,10 @@
    <div><div class="candles-section-index">01 / BUILDER EXECUTION</div><h3>Sequential candle pipeline</h3><p>One worker processes the complete universe in timeframe order. Validation begins after all three passes.</p></div>
    <div class="candles-engine-state"><span class="candles-engine-led"></span><b id="candle-build-mode">SEQUENTIAL</b></div>
   </div>
-  <div class="candles-pipeline-rail">
-   <div class="candles-pipeline-stage">
-    <div class="candles-stage-heading"><span class="candles-stage-number">01</span><div><b>Source capture</b><small>1-minute · observed ticks</small></div><span class="candles-stage-state">SOURCE</span></div>
-    <div class="candles-stage-value" id="candle-build-1m">0 / — · 0%</div>
-    <div class="candles-stage-track"><div id="candle-build-1m-fill"></div></div>
-    <div class="candles-stage-foot"><span>Socket-derived bars</span><span>01M</span></div>
-   </div>
-   <div class="candles-pipeline-connector"><span>SEQUENTIAL HANDOFF</span><i>›</i></div>
-   <div class="candles-pipeline-stage">
-    <div class="candles-stage-heading"><span class="candles-stage-number">02</span><div><b>Time aggregation</b><small>5-minute · 5 × completed 1m</small></div><span class="candles-stage-state">DERIVED</span></div>
-    <div class="candles-stage-value" id="candle-build-5m">0 / — · 0%</div>
-    <div class="candles-stage-track"><div id="candle-build-5m-fill"></div></div>
-    <div class="candles-stage-foot"><span>Exact source chain</span><span>05M</span></div>
-   </div>
-   <div class="candles-pipeline-connector"><span>SEQUENTIAL HANDOFF</span><i>›</i></div>
-   <div class="candles-pipeline-stage">
-    <div class="candles-stage-heading"><span class="candles-stage-number">03</span><div><b>Higher timeframe</b><small>15-minute · 3 × completed 5m</small></div><span class="candles-stage-state">DERIVED</span></div>
-    <div class="candles-stage-value" id="candle-build-15m">0 / — · 0%</div>
-    <div class="candles-stage-track"><div id="candle-build-15m-fill"></div></div>
-    <div class="candles-stage-foot"><span>Exact source chain</span><span>15M</span></div>
-   </div>
+  <div class="candles-feed-progress">
+   <div class="candles-feed-progress-heading"><b>OVERALL CANDLE-FEED PROGRESS</b><strong id="candle-build-overall">0 / — · 0.0%</strong></div>
+   <div class="candles-feed-progress-track" role="progressbar" aria-label="Overall candle construction progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="candle-build-overall-fill"></div></div>
+   <div class="candles-feed-progress-foot"><span id="candle-build-progress-detail">1m + 5m + 15m required symbol passes</span><span>PROCESSED WORK · NOT READINESS</span></div>
   </div>
   <div class="candles-execution-strip">
    <div class="candles-execution-cell candles-execution-wide"><small>WORKER ACTIVITY</small><b id="candle-build-active">Waiting for socket ticks</b></div>
