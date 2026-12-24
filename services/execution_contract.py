@@ -55,6 +55,12 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
     actual_one_r = abs(entry - stop)
     if actual_one_r <= 0:
         raise ValueError("EXECUTABLE_STOP_DISTANCE_INVALID")
+    minimum_executable_distance = max(atr14, entry * MINIMUM_STOP_DISTANCE_PCT / Decimal("100"))
+    maximum_executable_distance = entry * MAX_STOP_DISTANCE_PCT / Decimal("100")
+    if actual_one_r < minimum_executable_distance:
+        raise ValueError("EXECUTABLE_STOP_DISTANCE_BELOW_ATR_OR_0_45_PERCENT_FLOOR")
+    if actual_one_r > maximum_executable_distance:
+        raise ValueError("EXECUTABLE_STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM")
     raw_target = entry + actual_one_r * target_r if side == "LONG" else entry - actual_one_r * target_r
     target = round_target_to_tick(raw_target, tick, side)
     if abs(target - entry) / actual_one_r < Decimal("2"):
@@ -75,6 +81,17 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
                 else pullback_high + Decimal("0.5") * atr14)
     stop_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
     expected_stop = (raw_stop / tick).to_integral_value(rounding=stop_rounding) * tick
+    from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT
+    minimum_reference_distance = max(atr14, reference * MINIMUM_STOP_DISTANCE_PCT / Decimal("100"))
+    maximum_reference_distance = reference * MAX_STOP_DISTANCE_PCT / Decimal("100")
+    if minimum_reference_distance > maximum_reference_distance:
+        raise ValueError("EXECUTABLE_STOP_DISTANCE_MINIMUM_EXCEEDS_MAXIMUM")
+    if abs(reference - expected_stop) < minimum_reference_distance:
+        min_stop = reference - minimum_reference_distance if side == "LONG" else reference + minimum_reference_distance
+        rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
+        expected_stop = (min_stop / tick).to_integral_value(rounding=rounding) * tick
+    if abs(reference - expected_stop) > maximum_reference_distance:
+        raise ValueError("EXECUTABLE_STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM")
     if stop != expected_stop:
         raise ValueError("EXECUTABLE_STRUCTURAL_STOP_MISMATCH")
     obstacles = [_positive(value, "OBSTACLE") for value in constraints.get("obstacles", [])]
