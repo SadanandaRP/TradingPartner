@@ -409,46 +409,43 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
         state = _state_copy_unlocked()
         symbols = expected or sorted({key[0] for key in _ROWS})
         per_symbol = {}
+        today = datetime.fromtimestamp(now, _IST).date()
         for symbol in symbols:
             frames = {}
             for minutes in _TIMEFRAMES:
-                rows = _ROWS.get((symbol, minutes), {}).values()
-                completed = [
-                    row for row in rows
-                    if row.get("complete") is True
-                    and int(row.get("timestamp", 0)) + minutes * 60 <= now
-                ]
-                latest = max(completed, key=lambda row: int(row["timestamp"])) if completed else None
-                socket_rows = [
-                    row for row in completed
-                    if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
-                ]
-                history_rows = [
-                    row for row in completed
-                    if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
-                ]
-                socket_latest = max(
-                    socket_rows, key=lambda row: int(row["timestamp"]),
-                ) if socket_rows else None
-                history_latest = max(
-                    history_rows, key=lambda row: int(row["timestamp"]),
-                ) if history_rows else None
-                today = datetime.fromtimestamp(now, _IST).date()
-                history_current = [
-                    row for row in history_rows
-                    if datetime.fromtimestamp(int(row["timestamp"]), _IST).date() == today
-                ]
-                history_current_latest = history_current[-1] if history_current else None
+                series = _ROWS.get((symbol, minutes), OrderedDict())
+                rows = series.values()
+                # All rows enter through the writer as completed, closed candles.
+                # Keep diagnostics allocation-light while holding the writer lock.
+                completed_count = len(series)
+                latest = next(reversed(rows), None) if completed_count else None
+                socket_count = 0
+                history_count = 0
+                socket_latest = None
+                history_latest = None
+                history_current_count = 0
+                history_current_latest = None
+                for row in rows:
+                    source = row.get("store_ingest_source")
+                    if source == "FYERS_SOCKET_CANDLE_BUILDER":
+                        socket_count += 1
+                        socket_latest = row
+                    elif source == "FYERS_HISTORY_BOOTSTRAP":
+                        history_count += 1
+                        history_latest = row
+                        if datetime.fromtimestamp(int(row["timestamp"]), _IST).date() == today:
+                            history_current_count += 1
+                            history_current_latest = row
                 price_counts = dict(_QUALITY_COUNTS.get((symbol, minutes)) or {"VALID": 0, "INVALID": 0})
                 frames[f"{minutes}m"] = {
                     "feed_generation": int(_SERIES_GENERATIONS.get((symbol, minutes), 0)),
-                    "stored_rows": len(_ROWS.get((symbol, minutes), {})),
-                    "completed_candles": len(completed),
+                    "stored_rows": len(series),
+                    "completed_candles": completed_count,
                     "price_quality_counts": price_counts,
                     "latest_row": deepcopy(latest) if latest else None,
                     "socket_latest_row": deepcopy(socket_latest) if socket_latest else None,
-                    "socket_completed_candles": len(socket_rows),
-                    "history_completed_candles": len(history_rows),
+                    "socket_completed_candles": socket_count,
+                    "history_completed_candles": history_count,
                     "latest_completed_timestamp": latest.get("timestamp") if latest else None,
                     "latest_completed_age_seconds": (
                         round(now - (int(latest["timestamp"]) + minutes * 60), 3)
@@ -481,7 +478,7 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                         round(now - (int(history_latest["timestamp"]) + minutes * 60), 3)
                         if history_latest else None
                     ),
-                    "history_current_session_completed_candles": len(history_current),
+                    "history_current_session_completed_candles": history_current_count,
                     "history_current_session_latest_timestamp": (
                         history_current_latest.get("timestamp") if history_current_latest else None
                     ),
