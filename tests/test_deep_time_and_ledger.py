@@ -29,7 +29,7 @@ def _mock_daily_security_master(monkeypatch, tmp_path, symbol_key="ABC"):
         "security_controls": {symbol_key: {
             "trade_status": 1, "series": "EQ", "surveillance_status": "",
             "upper_price": "110", "lower_price": "90",
-            "master_session_date": "2026-12-24",
+            "master_session_date": datetime.now(IST).date().isoformat(),
         }},
         "security_controls_missing": [],
     })

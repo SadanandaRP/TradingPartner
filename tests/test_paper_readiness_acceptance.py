@@ -99,7 +99,7 @@ def test_paper_run_never_enters_when_scanner_has_no_signals(
     result = strategy.run_paper_strategy("RELIANCE")
     assert result["status"] == "NO_ENTRIES"
     assert result["opened"] == []
-    assert result["reason"] == "SCAN_VALIDATION_NOT_PASSED"
+    assert result["reason"] == "NO_VALID_RESEARCH_SIGNALS"
 
 
 def test_paper_broker_rejects_strategy_entry_without_required_session_context(

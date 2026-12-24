@@ -214,8 +214,10 @@ def test_partial_derived_buckets_are_not_counted_as_completed_symbols(monkeypatc
         }
     try:
         state = stream.snapshot()
-        assert state["local_5m_candle_symbols"] == 1
-        assert state["local_15m_candle_symbols"] == 1
+        # Counts represent canonical Candle Store publications, not private
+        # forming rows in the socket's 1m builder cache.
+        assert state["local_5m_candle_symbols"] == 0
+        assert state["local_15m_candle_symbols"] == 0
         assert state["local_5m_completed_symbols"] == 0
         assert state["local_15m_completed_symbols"] == 0
     finally:
@@ -252,10 +254,14 @@ def test_scanner_uses_fresh_socket_quotes_without_rest_depth_calls(monkeypatch):
             "received_at": time.time(), "source": "FYERS_DATA_SOCKET",
         }
 
-    monkeypatch.setattr(stream, "quote_snapshot", quote_snapshot)
+    from services import quote_snapshot_store
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda symbols, max_age_seconds=15: {
+        "NSE:RELIANCE-EQ": quote_snapshot("NSE:RELIANCE-EQ")
+    })
     rows = market_data.fetch_live_quotes_with_depth(["RELIANCE"])
     assert len(rows) == 1
-    assert rows[0]["source"] == "FYERS_DATA_SOCKET"
+    assert rows[0]["source"] == "FYERS_QUOTE_SNAPSHOT_STORE"
+    assert rows[0]["upstream_source"] == "FYERS_DATA_SOCKET"
     assert rows[0]["quote_valid"] is True
     assert rows[0]["depth_valid"] is False
     assert rows[0]["entry_eligible"] is True
@@ -278,10 +284,14 @@ def test_rest_rate_limit_applies_retry_after_backoff(monkeypatch):
 
 def test_stale_socket_quote_uses_rest_recovery(monkeypatch):
     now = int(time.time())
-    monkeypatch.setattr(stream, "quote_snapshot", lambda symbol, max_age_seconds=15.0: {
-        "symbol": symbol, "ltp": 100.0, "bid": 99.98, "ask": 100.02,
-        "volume": 10000, "last_trade_timestamp": now - 120,
-        "received_at": time.time(), "source": "FYERS_DATA_SOCKET",
+    from services import quote_snapshot_store
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda symbols, max_age_seconds=15: {
+        "NSE:RELIANCE-EQ": {
+            "symbol": "NSE:RELIANCE-EQ", "fyers_symbol": "NSE:RELIANCE-EQ",
+            "ltp": 100.0, "bid": 99.98, "ask": 100.02, "volume": 10000,
+            "last_trade_timestamp": now - 120, "received_at": time.time(),
+            "source": "FYERS_DATA_SOCKET",
+        }
     })
     calls = []
     monkeypatch.setattr(market_data, "fetch_live_quotes", lambda symbols=None: calls.append(symbols) or [])
@@ -293,16 +303,18 @@ def test_stale_socket_quote_uses_rest_recovery(monkeypatch):
 
 def test_mixed_stream_coverage_rest_recovers_only_missing_symbol(monkeypatch):
     now = int(time.time())
-    def quote_snapshot(symbol, max_age_seconds=15.0):
-        if symbol == "NSE:INFY-EQ":
-            return None
+    def quote_snapshot(symbol):
         return {
-            "symbol": symbol, "ltp": 100.0, "bid": 99.98, "ask": 100.02,
-            "volume": 10000, "last_trade_timestamp": now,
-            "received_at": time.time(), "source": "FYERS_DATA_SOCKET",
+            "symbol": symbol, "fyers_symbol": symbol, "ltp": 100.0,
+            "bid": 99.98, "ask": 100.02, "volume": 10000,
+            "last_trade_timestamp": now, "received_at": time.time(),
+            "source": "FYERS_DATA_SOCKET",
         }
     calls = []
-    monkeypatch.setattr(stream, "quote_snapshot", quote_snapshot)
+    from services import quote_snapshot_store
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda symbols, max_age_seconds=15: {
+        "NSE:RELIANCE-EQ": quote_snapshot("NSE:RELIANCE-EQ")
+    })
     monkeypatch.setattr(market_data, "fetch_live_quotes", lambda symbols=None: (
         calls.append(list(symbols or [])) or [{
             "symbol": "INFY", "fyers_symbol": "NSE:INFY-EQ",
@@ -314,7 +326,8 @@ def test_mixed_stream_coverage_rest_recovers_only_missing_symbol(monkeypatch):
     ))
     rows = market_data.fetch_live_quotes_with_depth(["RELIANCE", "INFY"])
     assert calls == [["NSE:INFY-EQ"]]
-    assert rows[0]["source"] == "FYERS_DATA_SOCKET"
+    assert rows[0]["source"] == "FYERS_QUOTE_SNAPSHOT_STORE"
+    assert rows[0]["upstream_source"] == "FYERS_DATA_SOCKET"
     assert rows[1]["fyers_symbol"] == "NSE:INFY-EQ"
     assert rows[1]["depth_valid"] is False
 
@@ -508,9 +521,12 @@ def test_socket_trace_distinguishes_forming_from_completed_local_bars(monkeypatc
     }) is True
     state = stream.snapshot()
     health = state["symbol_health"]["NSE:RELIANCE-EQ"]
-    assert health["candles"]["5m"]["candles"] == 0
-    assert health["candles"]["5m"]["completed_candles"] == 0
-    assert health["candles"]["5m"]["in_progress_candles"] == 0
+    with stream._LOCK:
+        minute_rows = stream._candles[("NSE:RELIANCE-EQ", 1)]
+        assert len(minute_rows) == 1
+        assert next(iter(minute_rows.values()))["complete"] is False
+        assert ("NSE:RELIANCE-EQ", 5) not in stream._candles
+        assert ("NSE:RELIANCE-EQ", 15) not in stream._candles
     assert health["candle_trace"]["last_event"] == "accepted"
     assert state["local_5m_candle_symbols"] == 0
     assert state["local_5m_completed_symbols"] == 0
@@ -675,8 +691,8 @@ def test_socket_message_callback_records_latency_without_retaining_payload(monke
     # Message processing is deliberately deferred to the FIFO worker; callback
     # errors describe enqueue failures, not downstream handler exceptions.
     assert diagnostics["callback_errors"] == 0
-    assert diagnostics["callback_duration_ms_last"] >= 0
-    assert diagnostics["callback_duration_ms_max"] >= diagnostics["callback_duration_ms_last"]
+    # This enqueue-only callback records bounded counts, not duration or raw payloads.
+    assert stream._CALLBACK_DIAGNOSTICS["symbol_callbacks"]["NSE:RELIANCE-EQ"]["count"] == 1
     assert "sensitive" not in str(diagnostics)
 
 
@@ -982,7 +998,9 @@ def test_open_5m_bucket_separates_missing_completed_minutes_from_forming_minute(
     assert diagnostic["missing_source_timestamps"] == [base, base + 60]
     assert diagnostic["forming_source_timestamps"] == [base + 240]
     assert diagnostic["pending_source_timestamps"] == [base + 240]
-    assert diagnostic["consecutive_completed_source_count"] == 0
+    # Count the contiguous completed suffix (minutes 3-4); earlier missing
+    # intervals remain separately visible and block aggregation.
+    assert diagnostic["consecutive_completed_source_count"] == 2
 
 
 def test_open_5m_bucket_does_not_mark_current_minute_missing(monkeypatch):
@@ -1121,8 +1139,14 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
         stream._candles[(symbol, 15)] = {fifteen_stamp: dict(fifteen)}
         stream._state.update(connected=True, recovery_required=False,
                              reconnect_gap_detected=False, feed_generation=7)
+    store_bundle = {
+        "5m": [five], "15m": [fifteen],
+        "store_status": "RUNNING", "store_worker_alive": True,
+        "store_queue_depth": 0, "overflow_latched": False,
+        "store_last_error": None, "5m_generation": 7, "15m_generation": 7,
+    }
     try:
-        matched = stream.strategy_candle_bundle(symbol, [dict(five)], now=now)
+        matched = stream.strategy_candle_bundle(symbol, [dict(five)], now=now, store_bundle=store_bundle)
         assert matched["synchronized"] is True
         assert matched["feed_generation"] == 7
         assert matched["candles_5m"] == [five]
@@ -1141,7 +1165,7 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
         # Initial price screening can request a synchronized snapshot without
         # calculating volume eligibility for symbols not yet on the watchlist.
         price_only = stream.strategy_candle_bundle(
-            symbol, [dict(five)], now=now, include_volume_diagnostics=False)
+            symbol, [dict(five)], now=now, include_volume_diagnostics=False, store_bundle=store_bundle)
         assert price_only["synchronized"] is True
         assert "current_5m_volume_verified" not in price_only
         assert "current_5m_volume_unverified_timestamps" not in price_only
@@ -1150,13 +1174,13 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
         # this symbol's volume gate only after preliminary watchlist selection.
 
         changed = {**five, "close": 100.5}
-        mismatch = stream.strategy_candle_bundle(symbol, [changed], now=now)
+        mismatch = stream.strategy_candle_bundle(symbol, [changed], now=now, store_bundle=store_bundle)
         assert mismatch["synchronized"] is False
         assert mismatch["reason"] == "SCANNER_5M_SNAPSHOT_DIFFERS_FROM_CANONICAL_FEED"
 
         with stream._LOCK:
             stream._state["recovery_required"] = True
-        blocked = stream.strategy_candle_bundle(symbol, [dict(five)], now=now)
+        blocked = stream.strategy_candle_bundle(symbol, [dict(five)], now=now, store_bundle=store_bundle)
         assert blocked["synchronized"] is False
         assert blocked["reason"] == "SOCKET_DISCONNECTED_OR_RECOVERY_REQUIRED"
     finally:
@@ -1201,7 +1225,7 @@ def test_strategy_candle_bundle_uses_latest_verified_5m_volume_and_keeps_session
     latest = {
         "timestamp": latest_stamp, "open": 101.0, "high": 103.0,
         "low": 100.0, "close": 102.0, "volume": 456,
-        "complete": True, "volume_baseline_valid": True,
+        "complete": True, "volume_baseline_valid": False,
         "volume_integrity_invalidated": False, "ticks": 8,
         "all_constituents_socket_observed": True,
         "source": "LOCAL_1M_AGGREGATION",
@@ -1240,9 +1264,15 @@ def test_strategy_candle_bundle_uses_latest_verified_5m_volume_and_keeps_session
         stream._quotes[symbol] = {
             "received_at": now.timestamp(), "volume": 123456,
         }
+    store_bundle = {
+        "5m": [dict(prior), dict(latest)], "15m": [dict(fifteen)],
+        "store_status": "RUNNING", "store_worker_alive": True,
+        "store_queue_depth": 0, "overflow_latched": False,
+        "store_last_error": None, "5m_generation": 8, "15m_generation": 8,
+    }
     try:
         result = stream.strategy_candle_bundle(
-            symbol, [dict(prior), dict(latest)], now=now,
+            symbol, [dict(prior), dict(latest)], now=now, store_bundle=store_bundle,
         )
         assert result["synchronized"] is True
         assert result["current_5m_volume_verified"] is False
@@ -1307,7 +1337,7 @@ def test_queue_overflow_latches_and_subsequent_messages_are_counted(monkeypatch)
     import queue
 
     target = queue.Queue(maxsize=1)
-    target.put_nowait((time.perf_counter(), {"type": "sf"}))
+    target.put_nowait((time.perf_counter(), int(stream._state.get("feed_generation") or 0), {"type": "sf"}))
     monkeypatch.setattr(stream, "_ensure_pipeline_workers", lambda: None)
     monkeypatch.setattr(stream, "_message_queue_for_symbol", lambda symbol: target)
     monkeypatch.setattr(stream, "_stopping", __import__("threading").Event())
@@ -1320,10 +1350,14 @@ def test_queue_overflow_latches_and_subsequent_messages_are_counted(monkeypatch)
         for shard in stream._queue_shard_diagnostics.values():
             shard["overflow_count"] = 0
     stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ"})
+    assert stream._QUEUE_OVERFLOW_EVENT.is_set()
+    stream._apply_price_queue_overflow()
     assert stream.snapshot()["message_queue_diagnostics"]["overflow_latched"] is True
     assert stream.snapshot()["message_queue_diagnostics"]["overflow_count"] == 1
     stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ"})
-    assert stream.snapshot()["message_queue_diagnostics"]["dropped_after_overflow"] == 1
+    assert stream._QUEUE_OVERFLOW_EVENT.is_set()
+    stream._apply_price_queue_overflow()
+    assert stream.snapshot()["message_queue_diagnostics"]["overflow_count"] == 1
 
 
 def test_trace_captures_per_symbol_message_types_and_rejection_reasons(monkeypatch):

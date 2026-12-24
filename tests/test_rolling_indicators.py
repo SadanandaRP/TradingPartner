@@ -146,11 +146,20 @@ def test_session_gap_diagnostics_report_missing_completed_intervals_only():
     assert result["gap_samples"][0]["missing_intervals"] == 1
 
 
-def test_readiness_does_not_require_diagnostic_ema_or_per_bar_rvol():
+def test_readiness_requires_ema20_and_relative_volume20_as_scanner_prerequisites():
     from types import SimpleNamespace
-    assert rolling._required_indicators_available(SimpleNamespace(
-        ema20=None, relative_volume20=None, atr14=Decimal("1.2"),
-        vwap=Decimal("100.5"), adx14=Decimal("22.0"))) is True
-    assert rolling._required_indicators_available(SimpleNamespace(
+    ready = SimpleNamespace(
         ema20=Decimal("100"), relative_volume20=Decimal("1.1"),
-        atr14=None, vwap=Decimal("100.5"), adx14=Decimal("22.0"))) is False
+        atr14=Decimal("1.2"), vwap=Decimal("100.5"), adx14=Decimal("22.0"))
+    assert rolling._required_indicators_available(ready) is True
+    assert rolling._required_indicators_available(SimpleNamespace(
+        ema20=None, relative_volume20=Decimal("1.1"), atr14=Decimal("1.2"),
+        vwap=Decimal("100.5"), adx14=Decimal("22.0"))) is False
+    assert rolling._required_indicators_available(SimpleNamespace(
+        ema20=Decimal("100"), relative_volume20=None, atr14=Decimal("1.2"),
+        vwap=Decimal("100.5"), adx14=Decimal("22.0"))) is False
+    assert rolling._required_indicators_available(SimpleNamespace(
+        ema20=Decimal("100"), relative_volume20=Decimal("1.1"), atr14=None,
+        vwap=Decimal("100.5"), adx14=Decimal("22.0"))) is False
+
+

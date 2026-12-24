@@ -112,56 +112,31 @@ def test_socket_rejects_stale_quote_snapshot(monkeypatch):
     assert stream.quote_snapshot(symbol, max_age_seconds=15) is None
 
 
-def test_local_candles_aggregate_ohlcv_without_inventing_initial_volume(monkeypatch):
+def test_socket_builds_observed_1m_only_and_never_aggregates_derived_timeframes(monkeypatch):
     first = datetime(2026, 12, 7, 10, 0, 1, tzinfo=IST).timestamp()
     clock = {"now": first}
     monkeypatch.setattr(stream.time, "time", lambda: clock["now"])
     symbol = "NSE:RELIANCE-EQ"
-
     observations = [
-        (100, 1000, None),
-        (101, 1020, 20),
-        (103, 1040, 20),
-        (102, 1060, 20),
-        (104, 1080, 20),
-        (105, 1100, 20),
+        (100, 1000, None), (101, 1020, 20), (103, 1040, 20),
+        (102, 1060, 20), (104, 1080, 20), (105, 1100, 20),
     ]
     for index, (ltp, cumulative, last_qty) in enumerate(observations):
-        stamp = first + index * 60
+        stamp = int(first) + index * 60
         clock["now"] = stamp
         assert stream.handle_message(_tick(
             symbol, stamp, ltp=ltp, volume=cumulative, last_qty=last_qty,
         ))
-
-    # Five completed 1m sources now exist; the sixth minute is only forming.
-    clock["now"] = first + 300
-    stream._rebuild_derived_candles(symbol)
-    one = stream.candle_snapshot(symbol, 1, completed_only=False)
-    five = stream.candle_snapshot(symbol, 5, completed_only=True)
-    fifteen = stream.candle_snapshot(symbol, 15, completed_only=False)
-
+    with stream._LOCK:
+        one = sorted(stream._candles[(symbol, 1)].values(), key=lambda row: row["timestamp"])
+        assert (symbol, 5) not in stream._candles
+        assert (symbol, 15) not in stream._candles
     assert len(one) == 6
-    assert one[0]["volume"] == 0  # no baseline or last-trade quantity on first tick
+    assert one[0]["volume"] == 0
     assert [row["volume"] for row in one[1:5]] == [20, 20, 20, 20]
     assert one[1]["volume_source"] == "FYERS_LAST_TRADE_QTY_VERIFIED"
     assert one[1]["volume_baseline_valid"] is True
-
-    assert len(five) == 1
-    assert five[0]["open"] == 100
-    assert five[0]["high"] == 104
-    assert five[0]["low"] == 100
-    assert five[0]["close"] == 104
-    assert five[0]["volume"] == 80
-    # The first cumulative observation occurred after the interval opened.
-    # Later exact trade deltas cannot reconstruct the unobserved first minute.
-    assert five[0]["volume_baseline_valid"] is False
-    assert five[0]["volume_source"] == "DERIVED_FROM_1M_BASELINE_UNVERIFIED"
-
-    assert len(fifteen) == 1
-    assert fifteen[0]["close"] == 104
-    assert fifteen[0]["volume"] == 80
-    assert fifteen[0]["volume_baseline_valid"] is False
-    assert fifteen[0]["volume_source"] == "DERIVED_FROM_5M_BASELINE_UNVERIFIED"
+    assert one[0]["volume_baseline_valid"] is False
 
 
 def test_candle_inspection_endpoint_rejects_unsupported_resolution():
@@ -359,11 +334,10 @@ def test_paper_broker_enforces_two_open_position_limit(tmp_path, monkeypatch):
     import core.database as database
     from core.database import initialize_database
     from services.paper_broker import open_position
+    from services import quote_snapshot_store
 
-    monkeypatch.setattr(
-        database, "settings",
-        SimpleNamespace(database_path=str(tmp_path / "slot-limit.db")),
-    )
+    monkeypatch.setattr(database, "settings",
+        SimpleNamespace(database_path=str(tmp_path / "slot-limit.db")))
     initialize_database()
     week = datetime.now(IST).date().isocalendar()
     weekly_state = {
@@ -371,25 +345,31 @@ def test_paper_broker_enforces_two_open_position_limit(tmp_path, monkeypatch):
         "starting_equity": "100000", "loss_pct": "0", "halted": False,
     }
     with database.connect() as db:
-        db.execute(
-            "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
-            ("paper_weekly_risk_state", json.dumps(weekly_state)),
-        )
-        db.execute(
-            "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
-            ("paper_account_starting_capital", "100000"),
-        )
+        db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
+                   ("paper_weekly_risk_state", json.dumps(weekly_state)))
+        db.execute("INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
+                   ("paper_account_starting_capital", "100000"))
     import services.risk as risk
     monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
-        "weekly_available": True, "weekly_halted": False,
-        "journal_available": True, "realized_net_pnl": 0,
-        "unrealized_net_pnl": 0, "losing_trades": 0,
+        "weekly_available": True, "weekly_halted": False, "journal_available": True,
+        "realized_net_pnl": 0, "unrealized_net_pnl": 0, "losing_trades": 0,
         "consecutive_losses": 0, "weekly_loss_pct": 0, "peak_drawdown_active": False,
     })
     from decimal import Decimal
     monkeypatch.setattr(risk, "active_position_stop_risk",
         lambda *args, **kwargs: (Decimal("0"), [], []))
+    now = time.time()
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda symbols, max_age_seconds=15: {
+        symbol: {
+            "symbol": symbol, "fyers_symbol": symbol, "source": "FYERS_DATA_SOCKET",
+            "bid": "100", "ask": "100.05", "ltp": "100.02", "volume": 10000,
+            "last_trade_timestamp": now, "received_at": now,
+        }
+        for symbol in symbols
+    })
     open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "105", tick_size="0.05")
     open_position("NSE:TCS-EQ", "LONG", 1, "200", "200.05", "196", "210", tick_size="0.05")
     with pytest.raises(ValueError, match="max two open slots"):
         open_position("NSE:INFY-EQ", "LONG", 1, "300", "300.05", "294", "315", tick_size="0.05")
+
+

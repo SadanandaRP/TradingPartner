@@ -266,42 +266,57 @@ def test_automatic_paper_mode_rejects_invalid_spread(isolated_db,monkeypatch):
 def test_final_entry_candle_evidence_uses_only_canonical_candle_store(monkeypatch):
     from datetime import datetime
     from zoneinfo import ZoneInfo
+    import services.entry_authority as authority
     from services.entry_authority import _validated_local_candle_evidence
     from services import candle_store
 
     moment = datetime(2026, 12, 7, 10, 5, tzinfo=ZoneInfo("Asia/Kolkata"))
     expected = int(datetime(2026, 12, 7, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
-    one_rows = [
-        {
-            "timestamp": expected + offset, "complete": True,
-            "source": "FYERS_SOCKET_1M",
-            "store_ingest_source": "FYERS_SOCKET_CANDLE_BUILDER",
-            "volume_baseline_valid": True, "volume_integrity_invalidated": False,
-        }
-        for offset in (0, 60, 120, 180, 240)
-    ]
-    five_row = {
-        "timestamp": expected, "complete": True,
-        "source": "LOCAL_1M_AGGREGATION",
+    fifteen_stamp = int(datetime(2026, 12, 7, 9, 45, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    one_rows = [{
+        "timestamp": expected + offset, "complete": True,
+        "source": "FYERS_SOCKET_1M",
         "store_ingest_source": "FYERS_SOCKET_CANDLE_BUILDER",
-        "constituent_count": 5, "expected_constituent_count": 5,
         "volume_baseline_valid": True, "volume_integrity_invalidated": False,
+        "feed_generation": 7,
+    } for offset in (0, 60, 120, 180, 240)]
+    def five_row(stamp):
+        return {
+            "timestamp": stamp, "open": "100", "high": "102",
+            "low": "99", "close": "101", "volume": "100",
+            "complete": True, "source": "LOCAL_1M_AGGREGATION",
+            "store_ingest_source": "FYERS_SOCKET_CANDLE_BUILDER",
+            "constituent_count": 5, "expected_constituent_count": 5,
+            "all_constituents_socket_observed": True,
+            "volume_baseline_valid": True, "volume_integrity_invalidated": False,
+            "feed_generation": 7,
+        }
+    five_rows = [five_row(fifteen_stamp + offset * 300) for offset in range(3)]
+    five_rows.append(five_row(expected))
+    fifteen_row = {
+        "timestamp": fifteen_stamp, "open": "100", "high": "102",
+        "low": "99", "close": "101", "volume": "300",
+        "complete": True, "source": "LOCAL_5M_AGGREGATION",
+        "store_ingest_source": "FYERS_SOCKET_CANDLE_BUILDER",
+        "constituent_count": 3, "expected_constituent_count": 3,
+        "all_constituents_socket_observed": True,
+        "volume_baseline_valid": True, "volume_integrity_invalidated": False,
+        "feed_generation": 7,
     }
+    # Isolate canonical-store provenance; setup recomputation is tested separately.
+    monkeypatch.setattr(authority, "_validate_signal_setup_from_candles",
+        lambda *args, **kwargs: {"valid": True, "reason": None})
     monkeypatch.setattr(candle_store, "read_bundle", lambda *args, **kwargs: {
-        "1m": one_rows, "5m": [five_row],
+        "1m": one_rows, "5m": five_rows, "15m": [fifteen_row],
+        "active_feed_generation": 7,
         "store_status": "RUNNING", "store_worker_alive": True,
         "overflow_latched": False, "store_last_error": None,
         "store_queue_depth": 0, "store_revision": 17,
     })
-
-    result = _validated_local_candle_evidence(
-        "NSE:RELIANCE-EQ", expected, now=moment,
-    )
-
+    result = _validated_local_candle_evidence("NSE:RELIANCE-EQ", expected, now=moment)
     assert result["valid"] is True
     assert result["candle_source"] == "CANONICAL_CANDLE_STORE"
     assert result["store_revision"] == 17
-
 
 def test_final_entry_candle_evidence_fails_closed_when_store_is_unhealthy(monkeypatch):
     from datetime import datetime
