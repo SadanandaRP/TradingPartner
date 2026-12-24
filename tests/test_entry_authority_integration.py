@@ -29,6 +29,7 @@ def isolated_db(tmp_path, monkeypatch):
     import services.risk as risk
     import services.paper_guardian_worker as guardian_worker
     import services.quote_snapshot_store as quote_store
+    import services.scanner as scanner
     import time
     def fresh_marks(symbols, max_age_seconds=15):
         now = time.time()
@@ -75,6 +76,15 @@ def test_paper_broker_rechecks_entry_cutoff_inside_commit(isolated_db, monkeypat
         lambda requested, max_age_seconds=15: {symbol: quote})
     monkeypatch.setattr(quote_store, "read_depths",
         lambda requested, max_age_seconds=15: {symbol: depth})
+    monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda **kwargs: {
+        "valid": True, "tick_sizes": {"RELIANCE": "0.05"},
+        "security_controls": {"RELIANCE": {
+            "trade_status": 1, "series": "EQ", "surveillance_status": "",
+            "upper_price": "110", "lower_price": "90",
+            "master_session_date": "2026-12-07",
+        }},
+        "security_controls_missing": [], "session_date": "2026-12-07",
+    })
     active_bar = {
         "volume": "1000", "feed_generation": 1,
         "latest_completed_timestamp": 1765100400,
@@ -115,7 +125,7 @@ def test_paper_broker_rejects_crossed_or_nonfinite_quotes(isolated_db):
         open_position("NSE:TEST", "LONG", 1, "99", "NaN", "95", "110")
 
 def test_paper_broker_enforces_duplicate_symbol_inside_transaction(isolated_db):
-    open_position("NSE:TEST", "LONG", 1, "99", "100", "95", "112", tick_size="0.05")
+    open_position("NSE:TEST", "LONG", 100, "99", "100", "95", "112", tick_size="0.05")
     with pytest.raises(ValueError, match="SYMBOL_ALREADY_HAS_OPEN_POSITION"):
         open_position("NSE:TEST", "LONG", 1, "99", "100", "95", "112", tick_size="0.05")
 
@@ -150,10 +160,10 @@ def test_operator_recovery_clears_legacy_only_freeze(isolated_db):
 
 
 def test_paper_broker_enforces_two_open_position_slot_limit(isolated_db):
-    open_position("NSE:AAA-EQ", "LONG", 1, "99", "100", "95", "112", tick_size="0.05")
-    open_position("NSE:BBB-EQ", "LONG", 1, "99", "100", "95", "112", tick_size="0.05")
+    open_position("NSE:AAA-EQ", "LONG", 100, "99", "100", "95", "112", tick_size="0.05")
+    open_position("NSE:BBB-EQ", "LONG", 100, "99", "100", "95", "112", tick_size="0.05")
     with pytest.raises(ValueError, match="max two open slots"):
-        open_position("NSE:CCC-EQ", "LONG", 1, "99", "100", "95", "112", tick_size="0.05")
+        open_position("NSE:CCC-EQ", "LONG", 100, "99", "100", "95", "112", tick_size="0.05")
     from services.paper_broker import positions
     assert sum(p["status"] == "OPEN" for p in positions()) == 2
 
