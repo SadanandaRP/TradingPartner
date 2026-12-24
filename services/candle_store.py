@@ -1,15 +1,17 @@
 """Canonical completed-candle store.
 
-Only the protected candle-builder publication hook may write to this service.
-Every consumer receives detached copies through read-only query functions.
-The store worker owns mutation, indexing, deduplication and correction handling;
-publication from the candle builder is bounded and non-blocking.
+The store is the only downstream candle read model. Mutations are serialized by
+its private writer thread. Producers have two bounded non-blocking publication
+APIs (live builder and validated FYERS history); every consumer receives
+detached read-only copies. Socket callbacks and candle construction never wait
+for the store lock or writer.
 """
 from __future__ import annotations
 
 from collections import OrderedDict
 from copy import deepcopy
 import logging
+import math
 import queue
 import threading
 import time
@@ -17,11 +19,12 @@ from typing import Iterable
 
 _logger = logging.getLogger("tradingpartner.candle_store")
 _TIMEFRAMES = (1, 5, 15)
-_MAX_ROWS_PER_SERIES = 1200
+_MAX_ROWS_PER_SERIES = 3000
 _PUBLISH_QUEUE = queue.Queue(maxsize=8192)
 _STOP = threading.Event()
 _THREAD = None
 _LOCK = threading.RLock()
+_QUEUE_OVERFLOW_EVENT = threading.Event()
 _ROWS: dict[tuple[str, int], OrderedDict[int, dict]] = {}
 _SERIES_GENERATIONS: dict[tuple[str, int], int] = {}
 _STATE = {
@@ -38,6 +41,7 @@ _STATE = {
     "queue_depth": 0,
     "last_publish_at": None,
     "last_processed_at": None,
+    "last_ingest_source": None,
     "last_error": None,
     "overflow_latched": False,
     "overflow_since": None,
@@ -53,7 +57,8 @@ def start_worker() -> dict:
             return _state_copy_unlocked()
         _STOP.clear()
         _THREAD = threading.Thread(
-            target=_writer_worker, name="candle-store-writer", daemon=True,
+            target=_writer_worker, name="TradingPartnerCandleStoreWriter",
+            daemon=True,
         )
         _THREAD.start()
         _STATE.update(status="RUNNING", worker_alive=True, last_error=None)
@@ -61,75 +66,129 @@ def start_worker() -> dict:
 
 
 def stop_worker(timeout: float = 2.0) -> dict:
-    """Stop the store writer without blocking the caller indefinitely."""
+    """Stop the store writer after producers have been stopped."""
     _STOP.set()
     thread = _THREAD
     if thread is not None and thread.is_alive():
         thread.join(timeout=max(0.0, float(timeout)))
     with _LOCK:
         _STATE["worker_alive"] = bool(thread is not None and thread.is_alive())
-        _STATE["status"] = "STOPPED" if not _STATE["worker_alive"] else "STOPPING"
+        _STATE["status"] = "STOPPING" if _STATE["worker_alive"] else "STOPPED"
         return _state_copy_unlocked()
 
 
 def publish_completed_from_builder(
     symbol: str, timeframe_minutes: int, rows: Iterable[dict], *,
+    feed_generation: int = 0, replace_buckets: Iterable[int] = (),
+) -> bool:
+    """Publish detached-by-contract completed live-builder rows without waiting.
+
+    The caller must not mutate a row after publication. The store writer makes
+    its own copy. This function never acquires a store or socket lock.
+    """
+    return _publish(
+        symbol, timeframe_minutes, rows, feed_generation=feed_generation,
+        source="FYERS_SOCKET_CANDLE_BUILDER",
+        replace_buckets=replace_buckets,
+    )
+
+
+def publish_completed_from_history(
+    symbol: str, timeframe_minutes: int, rows: Iterable[dict], *,
     feed_generation: int = 0,
 ) -> bool:
-    """Non-blocking producer boundary; call only after candle construction.
+    """Queue validated provider history as a separately-provenanced source.
 
-    This is intentionally the only write-facing API. It accepts detached,
-    completed rows and never reads or locks the socket's candle cache.
+    This is the only history-ingestion API. History can warm indicators but
+    cannot be represented as a socket observation or satisfy live readiness.
     """
-    if _STOP.is_set() or timeframe_minutes not in _TIMEFRAMES:
+    return _publish(
+        symbol, timeframe_minutes, rows, feed_generation=feed_generation,
+        source="FYERS_HISTORY_BOOTSTRAP",
+    )
+
+
+def _publish(
+    symbol: str, timeframe_minutes: int, rows: Iterable[dict], *,
+    feed_generation: int, source: str, replace_buckets: Iterable[int] = (),
+) -> bool:
+    if (_STOP.is_set() or _THREAD is None or not _THREAD.is_alive()
+            or timeframe_minutes not in _TIMEFRAMES):
         return False
     now = time.time()
-    detached = []
-    rejected = 0
-    for source in rows or ():
-        if not isinstance(source, dict):
-            rejected += 1
+    accepted = []
+    for row in rows or ():
+        if not isinstance(row, dict):
             continue
         try:
-            stamp = int(source["timestamp"])
-            if (source.get("complete") is not True
-                    or stamp + timeframe_minutes * 60 > now):
-                continue
-            row = deepcopy(source)
-            row["timestamp"] = stamp
-            detached.append(row)
+            stamp = int(row["timestamp"])
+            if stamp > 0 and stamp % (timeframe_minutes * 60) == 0:
+                if source == "FYERS_HISTORY_BOOTSTRAP" or (
+                    row.get("complete") is True
+                    and stamp + timeframe_minutes * 60 <= now
+                ):
+                    accepted.append(row)
         except (KeyError, TypeError, ValueError, OverflowError):
-            rejected += 1
-    if not detached:
-        if rejected:
-            with _LOCK:
-                _STATE["rejected_rows"] += rejected
+            continue
+    try:
+        replacements = tuple(int(stamp) for stamp in (replace_buckets or ()))
+    except (TypeError, ValueError, OverflowError):
+        replacements = ()
+    if not accepted and not replacements:
         return True
     payload = (
-        str(symbol), int(timeframe_minutes), tuple(detached),
-        int(feed_generation or 0), now, rejected,
+        str(symbol), int(timeframe_minutes), tuple(accepted),
+        int(feed_generation or 0), now, source, replacements,
     )
     try:
         _PUBLISH_QUEUE.put_nowait(payload)
+        return True
     except queue.Full:
-        with _LOCK:
-            _STATE["queue_drops"] += len(detached)
-            _STATE["overflow_latched"] = True
-            _STATE["overflow_since"] = _STATE["overflow_since"] or now
-            _STATE["status"] = "DEGRADED"
-            _STATE["queue_depth"] = _PUBLISH_QUEUE.qsize()
+        # Event.set is independent of the store lock. A dropped batch remains a
+        # permanent readiness blocker until the feed is rebuilt/reconciled.
+        _QUEUE_OVERFLOW_EVENT.set()
         return False
-    with _LOCK:
-        _STATE["published_batches"] += 1
-        _STATE["published_rows"] += len(detached)
-        _STATE["rejected_rows"] += rejected
-        _STATE["last_publish_at"] = now
-        _STATE["queue_depth"] = _PUBLISH_QUEUE.qsize()
-    return True
+
+
+def _valid_row(source_row: dict, minutes: int, now: float, source: str):
+    try:
+        stamp = int(source_row["timestamp"])
+        values = [float(source_row[key]) for key in
+                  ("open", "high", "low", "close", "volume")]
+        op, high, low, close, volume = values
+        if (stamp <= 0 or stamp % (minutes * 60)
+                or not all(math.isfinite(value) for value in values)
+                or min(op, high, low, close) <= 0 or volume < 0
+                or high < max(op, close, low) or low > min(op, close, high)):
+            return None
+        if source == "FYERS_SOCKET_CANDLE_BUILDER":
+            if (source_row.get("complete") is not True
+                    or stamp + minutes * 60 > now):
+                return None
+        row = deepcopy(source_row)
+        row["timestamp"] = stamp
+        row["complete"] = True
+        row["store_ingest_source"] = source
+        if source == "FYERS_HISTORY_BOOTSTRAP":
+            row["source"] = "FYERS_HISTORY_BOOTSTRAP"
+            row["strategy_source"] = "PREVIOUS_SESSION_HISTORY"
+            row["all_constituents_socket_observed"] = False
+        return row
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
 
 
 def _writer_worker() -> None:
+    with _LOCK:
+        _STATE.update(status="RUNNING", worker_alive=True)
     while not _STOP.is_set():
+        if _QUEUE_OVERFLOW_EVENT.is_set():
+            with _LOCK:
+                _STATE["queue_drops"] += 1
+                _STATE["overflow_latched"] = True
+                _STATE["overflow_since"] = _STATE["overflow_since"] or time.time()
+                _STATE["status"] = "DEGRADED"
+                _QUEUE_OVERFLOW_EVENT.clear()
         try:
             payload = _PUBLISH_QUEUE.get(timeout=0.25)
         except queue.Empty:
@@ -138,41 +197,60 @@ def _writer_worker() -> None:
                 _STATE["worker_alive"] = True
             continue
         try:
-            symbol, minutes, rows, feed_generation, published_at, rejected = payload
+            symbol, minutes, rows, feed_generation, published_at, source, replacements = payload
             key = (symbol, minutes)
-            inserted = corrected = duplicates = 0
+            inserted = corrected = duplicates = rejected = 0
+            now = time.time()
+            valid_rows = []
+            for source_row in rows:
+                row = _valid_row(source_row, minutes, now, source)
+                if row is None:
+                    rejected += 1
+                else:
+                    valid_rows.append(row)
             with _LOCK:
                 series = _ROWS.setdefault(key, OrderedDict())
-                for row in rows:
+                # A builder rebuild replaces only the affected buckets. History
+                # can never erase or overwrite a socket-built row.
+                for stamp in replacements:
+                    previous = series.get(stamp)
+                    if previous is not None and previous.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER":
+                        series.pop(stamp, None)
+                for row in valid_rows:
                     stamp = int(row["timestamp"])
                     previous = series.get(stamp)
-                    if previous is None:
-                        inserted += 1
-                    elif previous == row:
-                        duplicates += 1
-                        continue
-                    else:
+                    if previous is not None:
+                        previous_source = previous.get("store_ingest_source")
+                        if (source == "FYERS_HISTORY_BOOTSTRAP"
+                                and previous_source == "FYERS_SOCKET_CANDLE_BUILDER"):
+                            duplicates += 1
+                            continue
+                        if previous == row:
+                            duplicates += 1
+                            continue
                         corrected += 1
+                    else:
+                        inserted += 1
                     series[stamp] = row
-                    _SERIES_GENERATIONS[key] = max(
-                        int(_SERIES_GENERATIONS.get(key, 0)),
-                        int(feed_generation),
-                    )
-                # Keep chronological ordering and bounded memory per series.
                 if series:
                     ordered = sorted(series.items(), key=lambda item: item[0])
-                    if len(ordered) > _MAX_ROWS_PER_SERIES:
-                        ordered = ordered[-_MAX_ROWS_PER_SERIES:]
-                    _ROWS[key] = OrderedDict(ordered)
+                    _ROWS[key] = OrderedDict(ordered[-_MAX_ROWS_PER_SERIES:])
+                _SERIES_GENERATIONS[key] = max(
+                    int(_SERIES_GENERATIONS.get(key, 0)), int(feed_generation),
+                )
+                _STATE["published_batches"] += 1
+                _STATE["published_rows"] += len(rows)
                 _STATE["inserted_rows"] += inserted
                 _STATE["corrected_rows"] += corrected
                 _STATE["duplicate_rows"] += duplicates
                 _STATE["rejected_rows"] += rejected
                 _STATE["processed_batches"] += 1
-                _STATE["last_processed_at"] = time.time()
+                _STATE["last_publish_at"] = published_at
+                _STATE["last_processed_at"] = now
+                _STATE["last_ingest_source"] = source
                 _STATE["queue_depth"] = _PUBLISH_QUEUE.qsize()
                 _STATE["worker_alive"] = True
-                if not _STATE["overflow_latched"]:
+                if not _STATE["overflow_latched"] and not _STATE["last_error"]:
                     _STATE["status"] = "RUNNING"
         except Exception as exc:
             with _LOCK:
@@ -181,20 +259,21 @@ def _writer_worker() -> None:
             _logger.exception("Candle Store writer failed.")
         finally:
             _PUBLISH_QUEUE.task_done()
+    with _LOCK:
+        _STATE["worker_alive"] = False
+        _STATE["status"] = "STOPPED"
 
 
 def read_candles(
     symbol: str, timeframe_minutes: int, *, completed_only: bool = True,
     now_epoch: float | None = None, limit: int | None = None,
 ) -> list[dict]:
-    """Read a detached, chronologically ordered candle series."""
+    """Read a detached, chronologically ordered candle series (read-only)."""
     if timeframe_minutes not in _TIMEFRAMES:
         raise ValueError("Candle Store supports only 1m, 5m and 15m series.")
     now = time.time() if now_epoch is None else float(now_epoch)
     with _LOCK:
-        rows = list(_ROWS.get((str(symbol), timeframe_minutes), {}).values())
-        generation = int(_SERIES_GENERATIONS.get((str(symbol), timeframe_minutes), 0))
-        copied = deepcopy(rows)
+        copied = deepcopy(list(_ROWS.get((str(symbol), timeframe_minutes), {}).values()))
     if completed_only:
         copied = [
             row for row in copied
@@ -208,7 +287,7 @@ def read_candles(
 
 
 def read_bundle(symbol: str, *, now_epoch: float | None = None) -> dict:
-    """Read a detached, consistent 1m/5m/15m bundle for one symbol."""
+    """Read one detached, consistent completed 1m/5m/15m bundle."""
     now = time.time() if now_epoch is None else float(now_epoch)
     with _LOCK:
         result = {}
@@ -220,20 +299,23 @@ def read_bundle(symbol: str, *, now_epoch: float | None = None) -> dict:
                 if row.get("complete") is True
                 and int(row.get("timestamp", 0)) + minutes * 60 <= now
             ]
-            result[f"{minutes}m_forming"] = [
-                row for row in rows
-                if int(row.get("timestamp", 0)) + minutes * 60 > now
-            ]
+            result[f"{minutes}m_forming"] = []
             result[f"{minutes}m_generation"] = int(
                 _SERIES_GENERATIONS.get((str(symbol), minutes), 0)
             )
         result["store_status"] = _STATE["status"]
-        result["overflow_latched"] = _STATE["overflow_latched"]
+        result["overflow_latched"] = bool(_STATE["overflow_latched"])
     return result
 
 
+def known_symbols() -> list[str]:
+    """Return symbols currently represented in the store (read-only)."""
+    with _LOCK:
+        return sorted({symbol for symbol, _minutes in _ROWS})
+
+
 def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None = None) -> dict:
-    """Read-only store health and per-symbol candle coverage summary."""
+    """Read-only store health, provenance, coverage and latest-candle diagnostics."""
     now = time.time() if now_epoch is None else float(now_epoch)
     expected = list(dict.fromkeys(str(symbol) for symbol in expected_symbols))
     with _LOCK:
@@ -241,8 +323,9 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
             key: deepcopy(list(rows.values())) for key, rows in _ROWS.items()
         }
         state = _state_copy_unlocked()
+    symbols = expected or sorted({key[0] for key in series_copy})
     per_symbol = {}
-    for symbol in expected or sorted({key[0] for key in series_copy}):
+    for symbol in symbols:
         frames = {}
         for minutes in _TIMEFRAMES:
             rows = series_copy.get((symbol, minutes), [])
@@ -251,16 +334,32 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                 if row.get("complete") is True
                 and int(row.get("timestamp", 0)) + minutes * 60 <= now
             ]
-            latest = max(completed, key=lambda row: int(row["timestamp"])) if completed else None
+            completed.sort(key=lambda row: int(row["timestamp"]))
+            latest = completed[-1] if completed else None
+            socket_rows = [
+                row for row in completed
+                if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+            ]
+            history_rows = [
+                row for row in completed
+                if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
+            ]
             frames[f"{minutes}m"] = {
                 "stored_rows": len(rows),
-                "completed_rows": len(completed),
+                "completed_candles": len(completed),
+                "socket_completed_candles": len(socket_rows),
+                "history_completed_candles": len(history_rows),
                 "latest_completed_timestamp": latest.get("timestamp") if latest else None,
                 "latest_completed_age_seconds": (
                     round(now - (int(latest["timestamp"]) + minutes * 60), 3)
                     if latest else None
                 ),
-                "source": latest.get("source") if latest else None,
+                "latest_source": latest.get("source") if latest else None,
+                "latest_ingest_source": latest.get("store_ingest_source") if latest else None,
+                "all_constituents_socket_observed": bool(
+                    latest and latest.get("all_constituents_socket_observed") is True
+                ),
+                "latest_quality": latest.get("quality") if latest else None,
             }
         per_symbol[symbol] = frames
     status = "DEGRADED" if state["overflow_latched"] or state["last_error"] else state["status"]
@@ -268,9 +367,9 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
         **state,
         "status": status,
         "symbols_expected": len(expected),
-        "symbols_with_1m": sum(1 for row in per_symbol.values() if row["1m"]["completed_rows"]),
-        "symbols_with_5m": sum(1 for row in per_symbol.values() if row["5m"]["completed_rows"]),
-        "symbols_with_15m": sum(1 for row in per_symbol.values() if row["15m"]["completed_rows"]),
+        "symbols_with_1m": sum(1 for row in per_symbol.values() if row["1m"]["completed_candles"]),
+        "symbols_with_5m": sum(1 for row in per_symbol.values() if row["5m"]["completed_candles"]),
+        "symbols_with_15m": sum(1 for row in per_symbol.values() if row["15m"]["completed_candles"]),
         "per_symbol": per_symbol,
         "read_only": True,
         "entry_authorized": False,
