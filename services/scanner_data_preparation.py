@@ -50,17 +50,25 @@ def _freshness(candles, minutes: int, now, max_age_seconds: float):
 def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_seconds=_MAX_5M_AGE_SECONDS, expected_sessions=None, feed_generation=None):
     """Return one reusable immutable-by-copy 5m/15m preparation result per feed generation."""
     global _CURRENT_FEED_GENERATION
-    if feed_generation is not None:
-        generation_key = str(feed_generation)
+    # Ignore caller-supplied candle arrays. Scanner integrity, freshness and
+    # preparation must all inspect the same canonical read-only Candle Store.
+    from services.candle_store import read_bundle
+    store_bundle = read_bundle(symbol, now_epoch=observed_at.timestamp(), timeframes=(5, 15))
+    # When the caller does not supply a generation, use the canonical store's
+    # generation. Otherwise identical snapshots can never hit the cache because
+    # the cache key contains the store generation while the active generation
+    # remains None.
+    effective_generation = (
+        feed_generation if feed_generation is not None
+        else store_bundle.get("feed_generation")
+    )
+    if effective_generation is not None:
+        generation_key = str(effective_generation)
         with _CACHE_LOCK:
             if _CURRENT_FEED_GENERATION != generation_key:
                 _PREPARED.clear()
                 _VOLUME_BASELINE_CACHE.clear()
                 _CURRENT_FEED_GENERATION = generation_key
-    # Ignore caller-supplied candle arrays. Scanner integrity, freshness and
-    # preparation must all inspect the same canonical read-only Candle Store.
-    from services.candle_store import read_bundle
-    store_bundle = read_bundle(symbol, now_epoch=observed_at.timestamp(), timeframes=(5, 15))
     store_failure = (
         "CANDLE_STORE_PUBLICATION_OVERFLOW"
         if store_bundle.get("overflow_latched") is True
