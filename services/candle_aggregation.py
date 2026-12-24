@@ -1,0 +1,672 @@
+"""Event-driven 5m/15m candle aggregation isolated from the FYERS socket path.
+
+Completed 1m rows are handed off as detached events. One dedicated worker
+maintains sequential per-symbol accumulators, publishes 5m asynchronously,
+waits until the 5m row is committed to Candle Store, then builds 15m from that
+canonical committed row. No tick, socket, or 1m construction code lives here.
+"""
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+import time
+from collections import OrderedDict
+from copy import deepcopy
+
+_logger = logging.getLogger("tradingpartner.candle_aggregation")
+_QUEUE = queue.Queue(maxsize=16384)
+_STOP = threading.Event()
+_LOCK = threading.RLock()
+_THREAD = None
+_SYMBOLS: tuple[str, ...] = ()
+_GENERATION = 0
+_SEEN_1M: dict[str, OrderedDict[int, tuple]] = {}
+_FIVE_STATE: dict[str, dict] = {}
+_FIFTEEN_STATE: dict[str, dict] = {}
+_PENDING_EVENTS: dict[tuple[str, int], dict] = {}
+_SCHEDULED: set[tuple[str, int]] = set()
+_PENDING_5M_PUBLICATIONS: dict[tuple[str, int], dict] = {}
+_WAITING_5M_COMMIT: dict[tuple[str, int], dict] = {}
+_PENDING_15M_PUBLICATIONS: dict[tuple[str, int], dict] = {}
+_STATE = {
+    "status": "STOPPED", "worker_alive": False, "feed_generation": 0,
+    "submitted_1m": 0, "processed_1m": 0, "built_5m": 0, "built_15m": 0,
+    "blocked_5m": 0, "blocked_15m": 0, "duplicate_1m": 0,
+    "conflicting_1m": 0, "queue_overflows": 0, "reconciled_1m": 0,
+    "queue_depth": 0, "pending_events": 0, "pending_5m_publications": 0,
+    "waiting_5m_commit": 0, "pending_15m_publications": 0,
+    "last_input_at": None, "last_5m_at": None, "last_15m_at": None,
+    "last_error": None, "last_blocker": None, "symbols": {},
+}
+
+
+def _floor(stamp: int, interval: int) -> int:
+    """Return the exchange-aligned interval start; aggregation itself is sequential."""
+    return int(stamp) - (int(stamp) % int(interval))
+
+
+def _source_fingerprint(row: dict) -> tuple:
+    return tuple(str(row.get(key)) for key in (
+        "timestamp", "open", "high", "low", "close", "volume", "ticks",
+        "complete", "minute_coverage_valid",
+    ))
+
+
+def _empty_window() -> dict:
+    return {"start": None, "expected_next": None, "rows": [], "volume_state": None}
+
+
+def _symbol_status(symbol: str) -> dict:
+    return _STATE["symbols"].setdefault(symbol, {
+        "last_1m_timestamp": None, "last_5m_timestamp": None,
+        "last_15m_timestamp": None, "five_minute_status": "WAITING",
+        "fifteen_minute_status": "WAITING", "last_blocker": None,
+    })
+
+
+def start_worker(symbols, feed_generation: int) -> dict:
+    """Start or re-fence the single aggregation worker for a feed generation."""
+    global _THREAD, _SYMBOLS, _GENERATION
+    normalized = tuple(dict.fromkeys(str(symbol) for symbol in symbols))
+    generation = int(feed_generation or 0)
+    with _LOCK:
+        changed = generation != _GENERATION or normalized != _SYMBOLS
+        if changed:
+            _GENERATION = generation
+            _SYMBOLS = normalized
+            _SEEN_1M.clear()
+            _FIVE_STATE.clear()
+            _FIFTEEN_STATE.clear()
+            _PENDING_EVENTS.clear()
+            _SCHEDULED.clear()
+            _PENDING_5M_PUBLICATIONS.clear()
+            _WAITING_5M_COMMIT.clear()
+            _PENDING_15M_PUBLICATIONS.clear()
+            _STATE.update(
+                status="STARTING", worker_alive=False, feed_generation=generation,
+                submitted_1m=0, processed_1m=0, built_5m=0, built_15m=0,
+                blocked_5m=0, blocked_15m=0, duplicate_1m=0,
+                conflicting_1m=0, queue_overflows=0, reconciled_1m=0,
+                queue_depth=0, pending_events=0, pending_5m_publications=0,
+                waiting_5m_commit=0, pending_15m_publications=0,
+                last_input_at=None, last_5m_at=None, last_15m_at=None,
+                last_error=None, last_blocker=None,
+                symbols={symbol: {
+                    "last_1m_timestamp": None, "last_5m_timestamp": None,
+                    "last_15m_timestamp": None, "five_minute_status": "WAITING",
+                    "fifteen_minute_status": "WAITING", "last_blocker": None,
+                } for symbol in normalized},
+            )
+            while True:
+                try:
+                    _QUEUE.get_nowait()
+                    _QUEUE.task_done()
+                except queue.Empty:
+                    break
+        _STOP.clear()
+        if _THREAD is None or not _THREAD.is_alive():
+            _THREAD = threading.Thread(
+                target=_worker, name="TradingPartnerEventDrivenCandleAggregator",
+                daemon=True,
+            )
+            _THREAD.start()
+        _STATE.update(status="RUNNING", worker_alive=True, feed_generation=generation)
+        return snapshot()
+
+
+def stop_worker(timeout: float = 0.25) -> dict:
+    _STOP.set()
+    thread = _THREAD
+    if thread is not None and thread.is_alive():
+        thread.join(timeout=max(0.0, float(timeout)))
+    with _LOCK:
+        _STATE["worker_alive"] = bool(thread is not None and thread.is_alive())
+        _STATE["status"] = "STOPPING" if _STATE["worker_alive"] else "STOPPED"
+        return snapshot()
+
+
+def submit_completed_1m(
+    symbol: str, row: dict, *, feed_generation: int, volume_state=None,
+) -> bool:
+    """Submit a detached, completed 1m event without waiting for the worker."""
+    if not isinstance(row, dict):
+        return False
+    try:
+        stamp = int(row["timestamp"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+    if not symbol or stamp <= 0:
+        return False
+    payload = {
+        "symbol": str(symbol), "row": deepcopy(row),
+        "volume_state": deepcopy(volume_state or row.get("five_minute_volume_observation") or {}),
+        "feed_generation": int(feed_generation or 0),
+        "submitted_at": time.time(),
+    }
+    key = (str(symbol), stamp)
+    with _LOCK:
+        if payload["feed_generation"] != _GENERATION:
+            return False
+        if key in _SCHEDULED:
+            # The queued event is already sufficient. Store reconciliation will
+            # recover a newer committed copy if the worker restarts.
+            return True
+        _SCHEDULED.add(key)
+        _STATE["submitted_1m"] += 1
+    try:
+        _QUEUE.put_nowait(payload)
+        return True
+    except queue.Full:
+        with _LOCK:
+            _STATE["queue_overflows"] += 1
+            if len(_PENDING_EVENTS) < 16384:
+                _PENDING_EVENTS[key] = payload
+            else:
+                _STATE["last_error"] = "AGGREGATION_EVENT_QUEUE_AND_RECOVERY_BUFFER_FULL"
+                _STATE["status"] = "DEGRADED"
+        return False
+
+
+def _set_blocker(symbol: str, timeframe: int, reason: str) -> None:
+    with _LOCK:
+        status = _symbol_status(symbol)
+        status["last_blocker"] = reason
+        status["five_minute_status" if timeframe == 5 else "fifteen_minute_status"] = "BLOCKED"
+        _STATE["last_blocker"] = f"{symbol}:{timeframe}m:{reason}"
+        _STATE["blocked_5m" if timeframe == 5 else "blocked_15m"] += 1
+
+
+def _valid_ohlcv(row: dict) -> bool:
+    try:
+        op, high, low, close = [float(row[key]) for key in ("open", "high", "low", "close")]
+        volume = float(row.get("volume") or 0)
+        return (
+            all(value > 0 and value < float("inf") for value in (op, high, low, close))
+            and volume >= 0 and volume < float("inf")
+            and high >= max(op, close, low) and low <= min(op, close, high)
+        )
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
+def _start_window(state: dict, start: int, first_stamp: int, step: int, volume_state=None) -> None:
+    state.update(start=int(start), expected_next=int(first_stamp), rows=[], volume_state=deepcopy(volume_state or {}))
+
+
+def _aggregate_5m(symbol: str, state: dict, feed_generation: int) -> dict | None:
+    rows = list(state["rows"])
+    if len(rows) != 5:
+        return None
+    start = int(state["start"])
+    expected = [start + offset * 60 for offset in range(5)]
+    actual = [int(row["timestamp"]) for row in rows]
+    if actual != expected or not all(
+        row.get("complete") is True
+        and row.get("minute_coverage_valid") is True
+        and row.get("source") == "FYERS_SOCKET_1M"
+        for row in rows
+    ):
+        return None
+    if not all(_valid_ohlcv(row) for row in rows):
+        return None
+    index_symbol = symbol.endswith("NIFTY50-INDEX") or symbol.endswith("INDIAVIX-INDEX")
+    observed = [
+        row for row in rows
+        if isinstance(row.get("ticks"), int) and not isinstance(row.get("ticks"), bool)
+        and int(row.get("ticks") or 0) > 0
+    ]
+    all_socket_observed = len(observed) == 5
+    volume_state = dict(state.get("volume_state") or {})
+    state_bucket = volume_state.get("bucket_timestamp")
+    baseline_valid = bool(
+        not index_symbol and all_socket_observed
+        and volume_state and int(state_bucket or 0) == start
+        and volume_state.get("baseline_valid") is True
+        and volume_state.get("integrity_invalidated") is not True
+    )
+    invalidated = volume_state.get("integrity_invalidated") is True
+    volumes = [int(row.get("volume") or 0) for row in rows]
+    aggregate_volume = (
+        int(volume_state.get("volume") or 0)
+        if volume_state and volume_state.get("volume") is not None
+        else sum(volumes)
+    )
+    timestamp_sources = sorted({
+        str(source)
+        for row in rows
+        for source in (
+            row.get("timestamp_sources")
+            if isinstance(row.get("timestamp_sources"), (list, tuple)) and row.get("timestamp_sources")
+            else [row.get("timestamp_source", "DERIVED_FROM_1M")]
+        )
+        if source
+    })
+    diagnostics = [{
+        "timestamp": int(row["timestamp"]), "source": row.get("source"),
+        "update_count": int(row.get("update_count", row.get("ticks")) or 0),
+        "count_semantics": "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES",
+        "volume_baseline_valid": row.get("volume_baseline_valid") is True,
+        "volume_baseline_reason": row.get("volume_baseline_reason"),
+        "volume_observation_diagnostic": dict(row.get("volume_observation_diagnostic") or {}),
+        "volume_integrity_invalidated": row.get("volume_integrity_invalidated") is True,
+        "volume_source": row.get("volume_source"),
+        "timestamp_source": row.get("timestamp_source"),
+    } for row in rows]
+    return {
+        "timestamp": start, "open": float(rows[0]["open"]),
+        "high": max(float(row["high"]) for row in rows),
+        "low": min(float(row["low"]) for row in rows),
+        "close": float(rows[-1]["close"]), "volume": aggregate_volume,
+        "ticks": sum(int(row.get("ticks") or 0) for row in rows),
+        "update_count": sum(int(row.get("update_count", row.get("ticks")) or 0) for row in rows),
+        "count_semantics": "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES",
+        "complete": True, "contiguous_from_previous": True,
+        "volume_baseline_valid": baseline_valid,
+        "volume_integrity_invalidated": invalidated,
+        "volume_baseline_reason": (
+            str(volume_state.get("reason") or "FIVE_MINUTE_VOLUME_EVIDENCE_MISSING")
+            if not index_symbol and not baseline_valid
+            else "NOT_APPLICABLE_INDEX" if index_symbol else "VALIDATED"
+        ),
+        "volume_observation_diagnostic": volume_state,
+        "volume_source": (
+            "NOT_APPLICABLE_INDEX_NO_VOLUME" if index_symbol
+            else "FYERS_CUMULATIVE_5M_VOLUME_VERIFIED" if baseline_valid
+            else "FYERS_CUMULATIVE_5M_VOLUME_INVALIDATED" if invalidated
+            else "FYERS_CUMULATIVE_5M_VOLUME_PARTIAL"
+        ),
+        "timestamp_source": timestamp_sources[0] if len(timestamp_sources) == 1 else "MIXED_1M_TIMESTAMP_SOURCES",
+        "timestamp_sources": timestamp_sources,
+        "source": "LOCAL_1M_AGGREGATION", "source_timeframe": "1m",
+        "constituent_count": 5, "expected_constituent_count": 5,
+        "socket_observed_constituent_count": len(observed),
+        "history_constituent_count": 0,
+        "all_constituents_socket_observed": all_socket_observed,
+        "constituent_diagnostics": diagnostics,
+        "feed_generation": int(feed_generation),
+    }
+
+
+def _aggregate_15m(symbol: str, state: dict, feed_generation: int) -> dict | None:
+    rows = list(state["rows"])
+    if len(rows) != 3:
+        return None
+    start = int(state["start"])
+    expected = [start, start + 300, start + 600]
+    actual = [int(row["timestamp"]) for row in rows]
+    if actual != expected or not all(
+        row.get("complete") is True
+        and row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+        and row.get("all_constituents_socket_observed") is True
+        for row in rows
+    ):
+        return None
+    if not all(_valid_ohlcv(row) for row in rows):
+        return None
+    index_symbol = symbol.endswith("NIFTY50-INDEX") or symbol.endswith("INDIAVIX-INDEX")
+    timestamp_sources = sorted({
+        str(source)
+        for row in rows
+        for source in (
+            row.get("timestamp_sources")
+            if isinstance(row.get("timestamp_sources"), (list, tuple)) and row.get("timestamp_sources")
+            else [row.get("timestamp_source", "DERIVED_FROM_5M")]
+        )
+        if source
+    })
+    socket_count = sum(int(row.get("socket_observed_constituent_count") or 0) for row in rows)
+    history_count = sum(int(row.get("history_constituent_count") or 0) for row in rows)
+    baseline_valid = bool(
+        not index_symbol and all(
+            row.get("volume_baseline_valid") is True
+            and row.get("volume_integrity_invalidated") is not True for row in rows
+        )
+    )
+    invalidated = any(row.get("volume_integrity_invalidated") is True for row in rows)
+    return {
+        "timestamp": start, "open": float(rows[0]["open"]),
+        "high": max(float(row["high"]) for row in rows),
+        "low": min(float(row["low"]) for row in rows),
+        "close": float(rows[-1]["close"]),
+        "volume": sum(int(row.get("volume") or 0) for row in rows),
+        "ticks": sum(int(row.get("ticks") or 0) for row in rows),
+        "update_count": sum(int(row.get("update_count", row.get("ticks")) or 0) for row in rows),
+        "count_semantics": "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES",
+        "complete": True, "contiguous_from_previous": True,
+        "volume_baseline_valid": baseline_valid,
+        "volume_integrity_invalidated": invalidated,
+        "volume_source": (
+            "NOT_APPLICABLE_INDEX_NO_VOLUME" if index_symbol
+            else "DERIVED_FROM_VALIDATED_5M" if baseline_valid
+            else "DERIVED_FROM_5M_BASELINE_UNVERIFIED"
+        ),
+        "timestamp_source": timestamp_sources[0] if len(timestamp_sources) == 1 else "MIXED_5M_TIMESTAMP_SOURCES",
+        "timestamp_sources": timestamp_sources,
+        "source": "LOCAL_5M_AGGREGATION", "source_timeframe": "5m",
+        "constituent_count": 3, "expected_constituent_count": 3,
+        "socket_observed_constituent_count": socket_count,
+        "history_constituent_count": history_count,
+        "all_constituents_socket_observed": all(row.get("all_constituents_socket_observed") is True for row in rows),
+        "constituent_diagnostics": [
+            diagnostic for row in rows for diagnostic in (row.get("constituent_diagnostics") or [])
+        ],
+        "feed_generation": int(feed_generation),
+    }
+
+
+def _queue_publication(symbol: str, minutes: int, row: dict, generation: int) -> bool:
+    from services.candle_store import publish_completed_from_builder
+    accepted = publish_completed_from_builder(
+        symbol, minutes, (row,), feed_generation=generation,
+    )
+    return bool(accepted)
+
+
+def _process_1m(payload: dict) -> None:
+    symbol = payload["symbol"]
+    row = payload["row"]
+    generation = int(payload["feed_generation"])
+    stamp = int(row["timestamp"])
+    if generation != _GENERATION:
+        return
+    if (
+        stamp % 60 or row.get("source") != "FYERS_SOCKET_1M"
+        or row.get("complete") is not True
+        or row.get("minute_coverage_valid") is not True
+        or not _valid_ohlcv(row)
+    ):
+        _set_blocker(symbol, 5, "INVALID_OR_UNCONFIRMED_1M_EVENT")
+        return
+    fingerprint = _source_fingerprint(row)
+    seen = _SEEN_1M.setdefault(symbol, OrderedDict())
+    previous = seen.get(stamp)
+    if previous is not None:
+        if previous != fingerprint:
+            _set_blocker(symbol, 5, "CONFLICTING_COMPLETED_1M_REVISION")
+            with _LOCK:
+                _STATE["conflicting_1m"] += 1
+            return
+        with _LOCK:
+            _STATE["duplicate_1m"] += 1
+            status = _symbol_status(symbol)
+            status["last_1m_timestamp"] = max(int(status.get("last_1m_timestamp") or 0), stamp)
+        return
+    seen[stamp] = fingerprint
+    while len(seen) > 3000:
+        seen.popitem(last=False)
+    with _LOCK:
+        _STATE["processed_1m"] += 1
+        _STATE["last_input_at"] = time.time()
+        _symbol_status(symbol)["last_1m_timestamp"] = stamp
+
+    interval_start = _floor(stamp, 300)
+    state = _FIVE_STATE.setdefault(symbol, _empty_window())
+    if state["start"] != interval_start:
+        if stamp != interval_start:
+            _FIVE_STATE[symbol] = _empty_window()
+            _set_blocker(symbol, 5, "WAITING_FOR_FIRST_MINUTE_OF_5M_INTERVAL")
+            return
+        _start_window(state, interval_start, stamp, 60, payload.get("volume_state"))
+    elif stamp != int(state["expected_next"]):
+        _FIVE_STATE[symbol] = _empty_window()
+        _set_blocker(symbol, 5, "MISSING_OR_OUT_OF_ORDER_1M_CONSTITUENT")
+        return
+    state["rows"].append(row)
+    state["expected_next"] = stamp + 60
+    if payload.get("volume_state"):
+        state["volume_state"] = deepcopy(payload["volume_state"])
+    with _LOCK:
+        _symbol_status(symbol)["five_minute_status"] = f"BUILDING_{len(state['rows'])}_OF_5"
+    if len(state["rows"]) < 5:
+        return
+    if time.time() < interval_start + 300:
+        _set_blocker(symbol, 5, "WAITING_FOR_5M_INTERVAL_CLOSE")
+        return
+    output = _aggregate_5m(symbol, state, generation)
+    _FIVE_STATE[symbol] = _empty_window()
+    if output is None:
+        _set_blocker(symbol, 5, "INVALID_5M_CONSTITUENT_SET")
+        return
+    key = (symbol, interval_start)
+    _PENDING_5M_PUBLICATIONS[key] = {
+        "row": output, "generation": generation, "last_submit_at": 0.0,
+    }
+    _submit_pending_5m(key)
+
+
+def _submit_pending_5m(key) -> None:
+    pending = _PENDING_5M_PUBLICATIONS.get(key)
+    if not pending:
+        return
+    now = time.monotonic()
+    if now - float(pending.get("last_submit_at") or 0) < 0.5:
+        return
+    pending["last_submit_at"] = now
+    try:
+        if _queue_publication(key[0], 5, pending["row"], pending["generation"]):
+            _WAITING_5M_COMMIT[key] = pending
+            _PENDING_5M_PUBLICATIONS.pop(key, None)
+            with _LOCK:
+                _STATE["built_5m"] += 1
+                _STATE["last_5m_at"] = time.time()
+                status = _symbol_status(key[0])
+                status["last_5m_timestamp"] = key[1]
+                status["five_minute_status"] = "PUBLISHED_WAITING_FOR_STORE_COMMIT"
+        else:
+            with _LOCK:
+                _STATE["last_error"] = "CANDLE_STORE_5M_PUBLICATION_NOT_ACCEPTED"
+                _STATE["status"] = "DEGRADED"
+    except Exception as exc:
+        with _LOCK:
+            _STATE["last_error"] = f"5M_PUBLICATION_{type(exc).__name__}"
+            _STATE["status"] = "DEGRADED"
+        _logger.exception("5m Candle Store publication failed for %s.", key[0])
+
+
+def _process_committed_5m(symbol: str, row: dict, generation: int) -> None:
+    stamp = int(row["timestamp"])
+    if generation != _GENERATION:
+        return
+    interval_start = _floor(stamp, 900)
+    state = _FIFTEEN_STATE.setdefault(symbol, _empty_window())
+    if state["start"] != interval_start:
+        if stamp != interval_start:
+            _FIFTEEN_STATE[symbol] = _empty_window()
+            _set_blocker(symbol, 15, "WAITING_FOR_FIRST_5M_OF_15M_INTERVAL")
+            return
+        _start_window(state, interval_start, stamp, 300)
+    elif stamp != int(state["expected_next"]):
+        _FIFTEEN_STATE[symbol] = _empty_window()
+        _set_blocker(symbol, 15, "MISSING_OR_OUT_OF_ORDER_5M_CONSTITUENT")
+        return
+    state["rows"].append(row)
+    state["expected_next"] = stamp + 300
+    with _LOCK:
+        _symbol_status(symbol)["fifteen_minute_status"] = f"BUILDING_{len(state['rows'])}_OF_3"
+    if len(state["rows"]) < 3:
+        return
+    if time.time() < interval_start + 900:
+        _set_blocker(symbol, 15, "WAITING_FOR_15M_INTERVAL_CLOSE")
+        return
+    output = _aggregate_15m(symbol, state, generation)
+    _FIFTEEN_STATE[symbol] = _empty_window()
+    if output is None:
+        _set_blocker(symbol, 15, "INVALID_15M_CONSTITUENT_SET")
+        return
+    key = (symbol, interval_start)
+    _PENDING_15M_PUBLICATIONS[key] = {
+        "row": output, "generation": generation, "last_submit_at": 0.0,
+    }
+    _submit_pending_15m(key)
+
+
+def _submit_pending_15m(key) -> None:
+    pending = _PENDING_15M_PUBLICATIONS.get(key)
+    if not pending:
+        return
+    now = time.monotonic()
+    if now - float(pending.get("last_submit_at") or 0) < 0.5:
+        return
+    pending["last_submit_at"] = now
+    try:
+        if _queue_publication(key[0], 15, pending["row"], pending["generation"]):
+            _PENDING_15M_PUBLICATIONS.pop(key, None)
+            with _LOCK:
+                _STATE["built_15m"] += 1
+                _STATE["last_15m_at"] = time.time()
+                status = _symbol_status(key[0])
+                status["last_15m_timestamp"] = key[1]
+                status["fifteen_minute_status"] = "PUBLISHED"
+                status["last_blocker"] = None
+        else:
+            with _LOCK:
+                _STATE["last_error"] = "CANDLE_STORE_15M_PUBLICATION_NOT_ACCEPTED"
+                _STATE["status"] = "DEGRADED"
+    except Exception as exc:
+        with _LOCK:
+            _STATE["last_error"] = f"15M_PUBLICATION_{type(exc).__name__}"
+            _STATE["status"] = "DEGRADED"
+        _logger.exception("15m Candle Store publication failed for %s.", key[0])
+
+
+def _poll_committed_5m() -> None:
+    if not _WAITING_5M_COMMIT:
+        return
+    from services.candle_store import read_candles
+    by_symbol = {}
+    for symbol, _stamp in tuple(_WAITING_5M_COMMIT):
+        by_symbol.setdefault(symbol, set()).add(_stamp)
+    for symbol, stamps in by_symbol.items():
+        rows = read_candles(symbol, 5, completed_only=True, limit=1000)
+        stored = {
+            int(row["timestamp"]): row for row in rows
+            if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+            and int(row.get("feed_generation") or 0) == _GENERATION
+        }
+        for stamp in stamps:
+            key = (symbol, stamp)
+            if stamp not in stored:
+                pending = _WAITING_5M_COMMIT.get(key) or {}
+                if time.monotonic() - float(pending.get("last_submit_at") or 0) > 3.0:
+                    _WAITING_5M_COMMIT.pop(key, None)
+                    _PENDING_5M_PUBLICATIONS[key] = pending
+                continue
+            pending = _WAITING_5M_COMMIT.pop(key, None)
+            if pending:
+                _process_committed_5m(symbol, stored[stamp], _GENERATION)
+
+
+def _retry_publications() -> None:
+    for key in tuple(_PENDING_5M_PUBLICATIONS):
+        _submit_pending_5m(key)
+    for key in tuple(_PENDING_15M_PUBLICATIONS):
+        _submit_pending_15m(key)
+
+
+def _drain_recovery_events() -> None:
+    with _LOCK:
+        pending = sorted(
+            _PENDING_EVENTS.items(), key=lambda item: (item[0][0], item[0][1]),
+        )[:256]
+        for key, _payload in pending:
+            _PENDING_EVENTS.pop(key, None)
+            _SCHEDULED.discard(key)
+    for _key, payload in pending:
+        _process_1m(payload)
+
+
+def _reconcile_from_store() -> None:
+    """Recover missed queue events and worker restarts from this feed generation."""
+    from services.candle_store import read_candles
+    for symbol in _SYMBOLS:
+        rows = read_candles(symbol, 1, completed_only=True, limit=3000)
+        for row in rows:
+            if (
+                row.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
+                or int(row.get("feed_generation") or 0) != _GENERATION
+            ):
+                continue
+            stamp = int(row["timestamp"])
+            key = (symbol, stamp)
+            with _LOCK:
+                if key in _SCHEDULED or stamp in _SEEN_1M.get(symbol, {}):
+                    continue
+                _SCHEDULED.add(key)
+                _STATE["reconciled_1m"] += 1
+            payload = {
+                "symbol": symbol, "row": row,
+                "volume_state": dict(row.get("five_minute_volume_observation") or {}),
+                "feed_generation": _GENERATION, "submitted_at": time.time(),
+            }
+            try:
+                _QUEUE.put_nowait(payload)
+            except queue.Full:
+                with _LOCK:
+                    _PENDING_EVENTS[key] = payload
+
+
+def _worker() -> None:
+    with _LOCK:
+        _STATE.update(status="RUNNING", worker_alive=True)
+    next_reconcile = 0.0
+    while not _STOP.is_set():
+        payload = None
+        try:
+            payload = _QUEUE.get(timeout=0.1)
+        except queue.Empty:
+            pass
+        if payload is not None:
+            key = (payload["symbol"], int(payload["row"]["timestamp"]))
+            with _LOCK:
+                _SCHEDULED.discard(key)
+            try:
+                _process_1m(payload)
+            except Exception as exc:
+                with _LOCK:
+                    _STATE["last_error"] = f"AGGREGATION_{type(exc).__name__}"
+                    _STATE["status"] = "DEGRADED"
+                _logger.exception("Event-driven candle aggregation failed.")
+            finally:
+                _QUEUE.task_done()
+        try:
+            _drain_recovery_events()
+            _retry_publications()
+            _poll_committed_5m()
+            if time.monotonic() >= next_reconcile:
+                _reconcile_from_store()
+                next_reconcile = time.monotonic() + 1.0
+        except Exception as exc:
+            with _LOCK:
+                _STATE["last_error"] = f"AGGREGATION_RECOVERY_{type(exc).__name__}"
+                _STATE["status"] = "DEGRADED"
+            _logger.exception("Candle aggregation recovery pass failed.")
+        with _LOCK:
+            _STATE["queue_depth"] = _QUEUE.qsize()
+            _STATE["pending_events"] = len(_PENDING_EVENTS)
+            _STATE["pending_5m_publications"] = len(_PENDING_5M_PUBLICATIONS)
+            _STATE["waiting_5m_commit"] = len(_WAITING_5M_COMMIT)
+            _STATE["pending_15m_publications"] = len(_PENDING_15M_PUBLICATIONS)
+            _STATE["worker_alive"] = True
+            if not _STATE.get("last_error"):
+                _STATE["status"] = "RUNNING"
+    with _LOCK:
+        _STATE.update(status="STOPPED", worker_alive=False)
+
+
+def snapshot() -> dict:
+    with _LOCK:
+        return {
+            **_STATE,
+            "symbols": {key: dict(value) for key, value in _STATE["symbols"].items()},
+            "queue_depth": _QUEUE.qsize(),
+            "pending_events": len(_PENDING_EVENTS),
+            "pending_5m_publications": len(_PENDING_5M_PUBLICATIONS),
+            "waiting_5m_commit": len(_WAITING_5M_COMMIT),
+            "pending_15m_publications": len(_PENDING_15M_PUBLICATIONS),
+            "worker_alive": bool(_THREAD is not None and _THREAD.is_alive()),
+            "mode": "EVENT_DRIVEN_SEQUENTIAL",
+            "five_minute_source": "COMPLETED_1M_EVENTS",
+            "fifteen_minute_source": "COMMITTED_COMPLETED_5M_CANDLE_STORE_ROWS",
+            "store_lock_in_construction_path": False,
+        }
