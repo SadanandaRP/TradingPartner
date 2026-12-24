@@ -37,15 +37,20 @@ def test_candle_integrity_rejects_bad_ohlc_duplicate_and_gap():
 
 
 def test_rolling_indicator_snapshot_matches_independent_reference_calculations():
-    from services.strategy_engine import atr, vwap, adx
+    from services.strategy_engine import atr, vwap, adx, ema, relative_volume
     five = bars(120)
     fifteen = aggregate_15m(five)
     snapshot = {
         "status": "READY", "rolling_sync_status": "SYNCED",
+        "indicator_source": "CANDLE_STORE_COMPLETED_CANDLES",
+        "generation": 7, "indicator_source_generation": 7,
+        "indicator_source_timestamps": {"5m": five[-1]["timestamp"], "15m": fifteen[-1]["timestamp"]},
         "latest_5m_timestamp": five[-1]["timestamp"],
         "latest_15m_timestamp": fifteen[-1]["timestamp"],
+        "ema20": str(ema([row["close"] for row in five], 20)[-1]),
         "atr14": str(atr(five, 14)[-1]),
         "vwap": str(vwap(five)[-1]),
+        "relative_volume20": str(relative_volume(five, 20)[-1]),
         "adx14": str(adx(fifteen, 14)[-1]),
     }
     result = verify_indicators(five, fifteen, indicator_snapshot=snapshot)
