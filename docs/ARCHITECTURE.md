@@ -16,36 +16,38 @@ TradingPartner is a local-first FastAPI modular monolith:
 1. One FYERS read-only Data Socket receives quote/depth updates.
 2. Socket callbacks enqueue messages; the event pipeline updates quote state and observed 1-minute candle state.
 3. A dedicated candle-builder worker performs ordered timeframe passes: complete/validate 1m, build 5m from 1m, then build 15m from 5m.
-4. Only observed tick data is used for current-session candles. Forming buckets are not treated as completed. No synthetic candles are generated.
-5. Provider history is stored separately with provenance and is not relabelled as socket-built current-session data. Candle gaps remain visible and do not, by themselves, globally stop scanning.
+4. After construction, completed 1m/5m/15m rows are published to the canonical Candle Store through a bounded non-blocking queue. The producer never waits for store processing or acquires the store lock.
+5. Only observed tick data is used for current-session candles. Forming buckets are not published as completed. No synthetic candles are generated.
+6. Provider history is ingested separately by the startup history-preload worker with explicit `FYERS_HISTORY_BOOTSTRAP` provenance. A live builder row takes precedence at the same timestamp. Candle gaps remain visible and do not, by themselves, globally stop scanning.
 
 ## Startup history preload
 
 The startup preload worker owns FYERS historical-candle requests. It is launched after the socket and before the scanner worker. It loads:
 - 35 calendar days of daily history;
 - a fresh 23-calendar-day request window of 5-minute history for configured equities and index context;
-- validated history is persisted locally for later read-only access by the scanner and indicator worker.
+- validated daily history is persisted locally; validated 5m history and real 15m aggregates are published into Candle Store for read-only scanner and indicator access.
 
 The 5-minute history is checked against the trailing 20 expected NSE sessions. Daily history is checked for sufficient prior-session coverage. Preload runs asynchronously and reports readiness/errors per symbol. NIFTY 50 and India VIX index context are loaded first; equity preloads then run with bounded concurrency. An individual equity history failure is a symbol-level diagnostic, not a blanket failure for all other symbols.
 
-Scanner historical-candle evaluation reads the local preload cache and does not issue historical REST requests. Quote/depth REST operations are separate and remain subject to the shared provider limiter.
+Intraday scanner, integrity, rolling-indicator and candle-diagnostic reads come only from Candle Store. Daily context reads the local preload cache. Scanner cycles do not issue historical REST requests. Quote/depth REST operations are separate and remain subject to the shared provider limiter.
 
 ## Rolling-indicator worker
 
-A bounded queue receives detached completed 5m/15m candle snapshots only after the sequential candle build and validation path. The indicator worker has no FYERS/socket dependency and never blocks tick ingestion.
+The indicator worker polls full read-only Candle Store revisions and calculates from completed 5m/15m rows. It has no FYERS/socket dependency and never blocks tick ingestion. The old builder-to-indicator snapshot buffer is removed; Candle Store is the sole candle read model.
 
 - 5m: EMA20 (SMA seed then EMA recurrence), ATR14 (Wilder smoothing), session-reset VWAP, and RVOL20 (current volume divided by the preceding 20-bar average).
 - 15m: conventional Wilder ADX14 (Wilder-smoothed directional movement and true range, followed by Wilder-smoothed DX).
-- Seed history is read from local SQLite preload data; this worker makes no REST requests.
-- Queue overflow is counted; a newer full retained snapshot can replace an older queued snapshot.
-- Duplicate/out-of-order/corrected candle handling is generation-aware; changed retained rows cause state rebuild. Worker errors clear the published numerical indicator values and mark the symbol ERROR.
+- Seed history is read from prior-session history rows in Candle Store; this worker makes no REST or SQLite candle reads.
+- The store writer serializes deduplication, correction handling, bounded retention and feed-generation invalidation. Rolling indicators poll per-symbol store revisions and rebuild when retained rows change.
+- Candle Store queue overflow/writer failure is latched as DEGRADED and blocks Data Feed Quality; consumers remain read-only.
 - Indicator status is diagnostic. It does not itself authorize an entry or enable live orders.
 
 ## Background workers
 
-- FYERS Data Socket and candle pipeline: market-data ingestion and sequential local candle construction.
-- Startup history preload: sole owner of historical candle preload requests.
-- Rolling indicators: asynchronous calculation from completed candles.
+- FYERS Data Socket and candle pipeline: market-data ingestion and sequential local candle construction; the only live-candle publisher.
+- Candle Store writer: canonical completed-candle index, provenance, deduplication, corrections and read-only consumer API.
+- Startup history preload: sole owner of historical candle preload requests and the only history publisher into Candle Store.
+- Rolling indicators: asynchronous polling/calculation from completed Candle Store rows.
 - Research scanner: 300-second cadence, single-flight scan and paper-entry governance.
 - Paper guardian: strategy-managed position monitoring, approximately every five seconds.
 - Pre-market intelligence and deferred research scheduler: separate research/maintenance workers.
@@ -104,15 +106,16 @@ The trailing-stop levels are intended protection logic, not guaranteed realized 
 The executable responsibilities are separated as follows. This is the source-of-truth ownership map; dashboard stage labels are presentation and must not be treated as proof that a stage executed.
 
 1. **Application/lifecycle** — `app.py`, `core/config.py`, process-lock and database modules: enforce local-only/paper-only configuration, initialize durable state, own worker startup/shutdown and serve routers.
-2. **FYERS transport and live candles** — `services/fyers_data_socket.py`: receive read-only quote/depth messages, queue/process updates, maintain quote state and run the sole sequential completed 1m -> 5m -> 15m candle builder. This layer owns current-session candle provenance.
-3. **Historical preload/instrument context** — `services/scanner_history_preload.py`, `services/fyers_history.py`, `services/exchange_calendar.py`: fetch and validate provider history, persist local history, load instrument metadata and calendar context. This is separate from socket candle construction.
-4. **Rolling indicators** — `services/rolling_indicators.py`: consume detached completed-candle snapshots and calculate EMA20, ATR14, VWAP, RVOL20 and ADX14. It does not call FYERS or authorize entries.
-5. **Shared scanner data preparation** — `services/scanner_data_preparation.py`: owns per-symbol completed 5m OHLCV integrity and freshness, current-session validation derived from that same validation, canonical 5m-to-15m synchronization and 15m freshness, session-volume provenance, and the 20-session same-time RVOL calculation. Its prepared result is keyed by feed generation, candle fingerprint and expected exchange-session window; the deterministic volume-baseline result is separately cached by the exact feed snapshot. It reads canonical candle snapshots through `strategy_candle_bundle` in `services/fyers_data_socket.py`; this is a read-only dependency. It does not construct candles, reconnect the socket or perform REST fallback.
-6. **Scanner orchestration and research decision** — `routers/strategy.py`, `services/scanner.py`, `services/scan_validation.py`, `services/strategy_engine.py`: gather cached daily history/context, consume shared intraday preparation, apply candidate-level volume/RVOL qualification using the prepared result, perform one final ranking pass, evaluate each ranked candidate once, independently validate signal arithmetic and produce research outcomes. It does not repeat feed synchronization, current-session candle validation, the 20-session RVOL calculation or a separate 20-session candle/timestamp audit. A signal is not entry authorization.
-7. **Paper-entry policy/authority** — `services/execution_policy.py`, `services/entry_authority.py`: calculate executable terms and portfolio exposure, then evaluate central operational, quote, candle, clock/session, journal, kill-switch and risk gates.
-8. **Final paper ledger/risk enforcement** — `services/paper_broker.py`, `services/risk.py`, `services/paper_risk_config.py`: recheck critical constraints in the serialized database transaction and persist only local simulated positions. This is not a broker order adapter.
-9. **Position management** — `services/paper_guardian_worker.py`, `services/paper_guardian.py`, execution-management services: monitor open strategy-managed positions and attempt exits using validated executable-side market data.
-10. **Persistence/governance/diagnostics/UI** — database, journal, kill-switch, API routers and static UI: preserve audit state, expose service health and render per-symbol decisions. These layers report decisions; they must not silently manufacture readiness.
+2. **FYERS transport and live candles** — `services/fyers_data_socket.py`: receive read-only quote/depth messages, queue/process updates, maintain quote state and run the sole sequential completed 1m -> 5m -> 15m candle builder. Its only downstream write is the non-blocking completed-row publication boundary.
+3. **Candle Store** — `services/candle_store.py`: serialize live/history publication, own the completed-candle rolling indexes, provenance, deduplication, corrections and bounded retention. It exposes detached read-only reads/diagnostics to every consumer.
+4. **Historical preload/instrument context** — `services/scanner_history_preload.py`, `services/fyers_history.py`, `services/exchange_calendar.py`: fetch and validate provider history; only the preload worker publishes validated intraday rows into Candle Store. Daily history remains in the local preload database. This is separate from socket candle construction.
+5. **Rolling indicators** — `services/rolling_indicators.py`: poll Candle Store revisions and calculate EMA20, ATR14, VWAP, RVOL20 and ADX14. It does not call FYERS, mutate Candle Store or authorize entries.
+6. **Shared scanner data preparation** — `services/scanner_data_preparation.py`: owns per-symbol completed 5m OHLCV integrity and freshness, current-session validation derived from that same validation, canonical 5m-to-15m synchronization and 15m freshness, session-volume provenance, and the 20-session same-time RVOL calculation. Its prepared result is keyed by feed generation, candle fingerprint and expected exchange-session window; the deterministic volume-baseline result is separately cached by the exact feed snapshot. It reads canonical completed candles from Candle Store through the read-only `strategy_candle_bundle` adapter; it does not read socket candle caches. It does not construct candles, reconnect the socket or perform REST fallback.
+7. **Scanner orchestration and research decision** — `routers/strategy.py`, `services/scanner.py`, `services/scan_validation.py`, `services/strategy_engine.py`: gather cached daily history/context, consume shared intraday preparation, apply candidate-level volume/RVOL qualification using the prepared result, perform one final ranking pass, evaluate each ranked candidate once, independently validate signal arithmetic and produce research outcomes. It does not repeat feed synchronization, current-session candle validation, the 20-session RVOL calculation or a separate 20-session candle/timestamp audit. A signal is not entry authorization.
+8. **Paper-entry policy/authority** — `services/execution_policy.py`, `services/entry_authority.py`: calculate executable terms and portfolio exposure, then evaluate central operational, quote, candle, clock/session, journal, kill-switch and risk gates.
+9. **Final paper ledger/risk enforcement** — `services/paper_broker.py`, `services/risk.py`, `services/paper_risk_config.py`: recheck critical constraints in the serialized database transaction and persist only local simulated positions. This is not a broker order adapter.
+10. **Position management** — `services/paper_guardian_worker.py`, `services/paper_guardian.py`, execution-management services: monitor open strategy-managed positions and attempt exits using validated executable-side market data.
+11. **Persistence/governance/diagnostics/UI** — database, journal, kill-switch, API routers and static UI: preserve audit state, expose service health and render per-symbol decisions. These layers report decisions; they must not silently manufacture readiness.
 
 ### Automatic paper mode: explicit policy distinction
 
