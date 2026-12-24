@@ -102,6 +102,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 stored = store_frames.get(frame_key) if isinstance(store_frames.get(frame_key), dict) else {}
                 frame = dict(frames.get(frame_key) or {})
                 frame.update({
+                    "feed_generation": stored.get("feed_generation", 0),
                     "completed_candles": stored.get("socket_completed_candles", 0),
                     "latest_completed_timestamp": stored.get("socket_latest_completed_timestamp"),
                     "latest_completed_age_seconds": stored.get("socket_latest_completed_age_seconds"),
@@ -119,8 +120,11 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         one = frames.get("1m") if isinstance(frames.get("1m"), dict) else {}
         one_count = one.get("completed_candles", 0)
         one_quality = one.get("latest_quality") if isinstance(one.get("latest_quality"), dict) else {}
+        expected_feed_generation = int(snapshot.get("feed_generation") or 0)
+        one_generation_match = int(one.get("feed_generation", expected_feed_generation) or 0) == expected_feed_generation
         one_live = (isinstance(one_count, int) and not isinstance(one_count, bool)
-                    and one_count > 0 and one.get("all_constituents_socket_observed") is True)
+                    and one_count > 0 and one.get("all_constituents_socket_observed") is True
+                    and one_generation_match)
         if one_live:
             live_1m_present.append(symbol)
         if not one_due:
@@ -139,6 +143,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
             isinstance(local_5m_count, int) and not isinstance(local_5m_count, bool)
             and local_5m_count >= 1
             and five.get("all_constituents_socket_observed") is True
+            and int(five.get("feed_generation", expected_feed_generation) or 0) == expected_feed_generation
             and isinstance(age5, (int, float)) and not isinstance(age5, bool)
             and math.isfinite(age5) and 0 <= age5 <= max_5m_age_seconds
         )
@@ -166,6 +171,8 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                     reasons.append("NO_COMPLETED_LOCAL_5M_BAR")
                 elif five.get("all_constituents_socket_observed") is not True:
                     reasons.append("LOCAL_5M_CONTAINS_NON_SOCKET_1M_CONSTITUENTS")
+                elif int(five.get("feed_generation", expected_feed_generation) or 0) != expected_feed_generation:
+                    reasons.append("LOCAL_5M_FEED_GENERATION_MISMATCH")
                 if not isinstance(age5, (int, float)) or isinstance(age5, bool) or not math.isfinite(age5):
                     reasons.append("LOCAL_5M_COMPLETED_AGE_UNAVAILABLE")
                 elif age5 < 0:
@@ -194,6 +201,7 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 and isinstance(local_15m_count, int) and not isinstance(local_15m_count, bool)
                 and local_15m_count >= 1
                 and fifteen.get("all_constituents_socket_observed") is True
+                and int(fifteen.get("feed_generation", expected_feed_generation) or 0) == expected_feed_generation
             )
             if local_15m_valid:
                 valid_local_15m.append(symbol)
@@ -203,6 +211,8 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                     fifteen_reasons.append("NO_COMPLETED_LOCAL_15M_BAR")
                 elif fifteen.get("all_constituents_socket_observed") is not True:
                     fifteen_reasons.append("LOCAL_15M_CONTAINS_NON_SOCKET_1M_CONSTITUENTS")
+                elif int(fifteen.get("feed_generation", expected_feed_generation) or 0) != expected_feed_generation:
+                    fifteen_reasons.append("LOCAL_15M_FEED_GENERATION_MISMATCH")
                 if not isinstance(age15, (int, float)) or isinstance(age15, bool) or not math.isfinite(age15):
                     fifteen_reasons.append("LOCAL_15M_COMPLETED_AGE_UNAVAILABLE")
                 elif age15 < 0:
