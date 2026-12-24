@@ -246,16 +246,16 @@ def test_paper_broker_final_gate_includes_unrealized_daily_loss(isolated_db, mon
         "consecutive_losses": 0, "weekly_loss_pct": 0,
     })
     with pytest.raises(ValueError, match="DAILY_LOSS_LIMIT_REACHED"):
-        open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "104", tick_size="0.05")
+        open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "105", tick_size="0.05")
 
 
 def test_paper_broker_enforces_phase_one_slot_limit(isolated_db):
     from services.paper_broker import open_position
 
-    open_position("NSE:AAA", "LONG", 1, "100", "100.05", "98", "104", tick_size="0.05")
-    open_position("NSE:BBB", "LONG", 1, "100", "100.05", "98", "104", tick_size="0.05")
+    open_position("NSE:AAA", "LONG", 1, "100", "100.05", "98", "105", tick_size="0.05")
+    open_position("NSE:BBB", "LONG", 1, "100", "100.05", "98", "105", tick_size="0.05")
     with pytest.raises(ValueError, match="max two open slots"):
-        open_position("NSE:CCC", "LONG", 1, "100", "100.05", "98", "104", tick_size="0.05")
+        open_position("NSE:CCC", "LONG", 1, "100", "100.05", "98", "105", tick_size="0.05")
 
 
 # 5. Actual paper result accounting -----------------------------------------
