@@ -74,7 +74,13 @@ def test_concurrent_same_key_history_requests_are_single_flight(monkeypatch, tmp
             return {"s": "ok", "candles": [row]}
 
     fake_client = FakeClient()
-    monkeypatch.setattr(history, "run_fyers_rest_call", lambda method, payload, **kwargs: getattr(fake_client, method)(payload))
+    def fake_rest_call(method, payload, **kwargs):
+        callback = kwargs.get("dispatch_timestamp_callback")
+        if callback is not None:
+            callback(time.time())
+        return getattr(fake_client, method)(payload)
+
+    monkeypatch.setattr(history, "run_fyers_rest_call", fake_rest_call)
 
     def request():
         return history.fetch_history("RELIANCE", "5", 20)
