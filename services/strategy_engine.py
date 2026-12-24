@@ -459,7 +459,8 @@ def _setup_input_diagnostics(candles_5m, candles_15m, session_rows=None, *,
 
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
                    day_open=None,relative_strength=50,liquidity=50,spread_pct=None,minimum_score=75,
-                   session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,\n                   require_indicator_snapshot=False):
+                   session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
+                   require_indicator_snapshot=False):
     if len(candles_5m)<40 or len(candles_15m)<30:
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_candles,
