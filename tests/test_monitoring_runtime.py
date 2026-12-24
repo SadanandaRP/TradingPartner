@@ -22,10 +22,18 @@ def test_runtime_degradation_monitor_reads_real_ledger_and_discloses_missing_dim
 def test_runtime_drawdown_starts_from_account_equity_not_zero(tmp_path,monkeypatch):
     monkeypatch.setattr(database,"settings",SimpleNamespace(database_path=str(tmp_path/"drawdown.db")))
     initialize_database()
-    from services.paper_broker import open_position,close_position
-    position=open_position("NSE:LOSS-EQ","LONG",1,"99","100","95","112",strategy_managed=False,tick_size="0.05")
-    exit_snapshot = _mock_verified_exit(monkeypatch, "NSE:LOSS-EQ", "LONG", "90", "91", "90.5")
-    close_position(position["position_id"],"90","91","TEST_LOSS",quote_snapshot=exit_snapshot)
+    from datetime import datetime, timezone, timedelta
+    from core.database import connect
+    now = datetime.now(timezone.utc)
+    with connect() as db:
+        db.execute("INSERT INTO app_state(key,value) VALUES('paper_account_starting_capital','100000')")
+        db.execute("""INSERT INTO positions(
+            position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,
+            opened_at,closed_at,net_pnl,initial_stop_loss,strategy_managed
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",(
+            "PAPER-RUNTIME-LOSS","NSE:LOSS-EQ","LONG",1,"100","95","112","CLOSED",
+            (now-timedelta(minutes=5)).isoformat(),now.isoformat(),"-10","95",1,
+        ))
     result=current_strategy_health()
     assert result["closed_strategy_trades"]==1
     assert Decimal(result["max_observed_drawdown_pct"])>0
@@ -37,19 +45,21 @@ def test_runtime_drawdown_starts_from_account_equity_not_zero(tmp_path,monkeypat
 def test_runtime_uses_persisted_paper_account_capital_not_changed_environment(tmp_path,monkeypatch):
     monkeypatch.setattr(database,"settings",SimpleNamespace(database_path=str(tmp_path/"persisted-capital.db")))
     initialize_database()
-    from services.paper_broker import open_position,close_position
+    from datetime import datetime, timezone, timedelta
     from core.database import connect
-
-    position=open_position("NSE:BASELINE-EQ","LONG",1,"99","100","95","112",strategy_managed=False,tick_size="0.05")
-    exit_snapshot = _mock_verified_exit(monkeypatch, "NSE:BASELINE-EQ", "LONG", "90", "91", "90.5")
-    close_position(position["position_id"],"90","91","TEST_LOSS",quote_snapshot=exit_snapshot)
+    now = datetime.now(timezone.utc)
+    pnl = "-10"
     with connect() as db:
         db.execute(
             "INSERT OR REPLACE INTO app_state(key,value) VALUES('paper_account_starting_capital','200000')"
         )
-        pnl=db.execute(
-            "SELECT net_pnl FROM positions WHERE position_id=?",(position["position_id"],)
-        ).fetchone()["net_pnl"]
+        db.execute("""INSERT INTO positions(
+            position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,
+            opened_at,closed_at,net_pnl,initial_stop_loss,strategy_managed
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",(
+            "PAPER-PERSISTED-CAPITAL","NSE:BASELINE-EQ","LONG",1,"100","95","112","CLOSED",
+            (now-timedelta(minutes=5)).isoformat(),now.isoformat(),pnl,"95",1,
+        ))
 
     import services.paper_performance as performance
     monkeypatch.setattr(performance,"get_starting_capital",lambda:Decimal("999999"))
