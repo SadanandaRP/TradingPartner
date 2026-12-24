@@ -46,7 +46,18 @@ def _close_with_verified_depth(position,quote,reason):
         if reason not in {"AUTO_STOP","AUTO_TARGET","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}:
             raise ValueError("VERIFIED_L2_REQUIRED_FOR_NON_AUTOMATIC_EXIT")
         snapshot = dict(quote)
-        snapshot["exit_liquidity_mode"] = "L1_BEST_BID_ASK_PAPER_FALLBACK"
+        # Do not reuse depth-derived prices after the depth book failed validation.
+        l1_bid = snapshot.get("l1_bid")
+        l1_ask = snapshot.get("l1_ask")
+        if l1_bid is None or l1_ask is None:
+            raise ValueError("VERIFIED_ORIGINAL_L1_PRICES_UNAVAILABLE")
+        snapshot.update({
+            "bid": l1_bid, "ask": l1_ask, "source": "FYERS_DATA_SOCKET",
+            "depth_valid": False, "depth_source": None,
+            "bid_levels": [], "ask_levels": [],
+            "bid_top_qty": None, "ask_top_qty": None,
+            "exit_liquidity_mode": "L1_BEST_BID_ASK_PAPER_FALLBACK",
+        })
     return close_position(position["position_id"],str(snapshot["bid"]),str(snapshot["ask"]),
         reason=reason,quote_snapshot=snapshot)
 
