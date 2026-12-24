@@ -119,7 +119,11 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 frames[frame_key] = frame
         one = frames.get("1m") if isinstance(frames.get("1m"), dict) else {}
         one_count = one.get("completed_candles", 0)
-        one_quality = one.get("latest_quality") if isinstance(one.get("latest_quality"), dict) else {}
+        one_quality = (
+            one.get("latest_socket_quality")
+            if isinstance(one.get("latest_socket_quality"), dict)
+            else one.get("latest_quality") if isinstance(one.get("latest_quality"), dict) else {}
+        )
         expected_feed_generation = int(snapshot.get("feed_generation") or 0)
         one_generation_match = int(one.get("feed_generation", expected_feed_generation) or 0) == expected_feed_generation
         one_live = (isinstance(one_count, int) and not isinstance(one_count, bool)
@@ -240,12 +244,12 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 },
                 "5m": {
                     "valid": symbol in valid_local_5m,
-                    "price_quality": (five.get("latest_quality") or {}).get("price_quality", "UNKNOWN"),
-                    "coverage_status": (five.get("latest_quality") or {}).get("coverage_status", "UNKNOWN"),
-                    "freshness": (five.get("latest_quality") or {}).get("freshness", "UNKNOWN"),
-                    "source_provenance": (five.get("latest_quality") or {}).get("source_provenance", "UNKNOWN"),
-                    "price_only_usable": (five.get("latest_quality") or {}).get("price_only_usable") is True,
-                    "strategy_eligible": (five.get("latest_quality") or {}).get("strategy_eligible") is True,
+                    "price_quality": (five.get("latest_socket_quality") or five.get("latest_quality") or {}).get("price_quality", "UNKNOWN"),
+                    "coverage_status": (five.get("latest_socket_quality") or five.get("latest_quality") or {}).get("coverage_status", "UNKNOWN"),
+                    "freshness": (five.get("latest_socket_quality") or five.get("latest_quality") or {}).get("freshness", "UNKNOWN"),
+                    "source_provenance": (five.get("latest_socket_quality") or five.get("latest_quality") or {}).get("source_provenance", "UNKNOWN"),
+                    "price_only_usable": (five.get("latest_socket_quality") or five.get("latest_quality") or {}).get("price_only_usable") is True,
+                    "strategy_eligible": (five.get("latest_socket_quality") or five.get("latest_quality") or {}).get("strategy_eligible") is True,
                     "reasons": [reason for reason in (missing_5m_reasons.get(symbol) or ([] if symbol in valid_local_5m else ["LIVE_5M_NOT_VALIDATED"])) if not str(reason).startswith("VOLUME_")],
                     "completed_count": five.get("completed_candles", 0),
                     "age_seconds": age5,
@@ -257,12 +261,12 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
                 "15m": {
                     "required": symbol in required_15m,
                     "valid": symbol in valid_local_15m,
-                    "price_quality": (fifteen.get("latest_quality") or {}).get("price_quality", "UNKNOWN"),
-                    "coverage_status": (fifteen.get("latest_quality") or {}).get("coverage_status", "UNKNOWN"),
-                    "freshness": (fifteen.get("latest_quality") or {}).get("freshness", "UNKNOWN"),
-                    "source_provenance": (fifteen.get("latest_quality") or {}).get("source_provenance", "UNKNOWN"),
-                    "price_only_usable": (fifteen.get("latest_quality") or {}).get("price_only_usable") is True,
-                    "strategy_eligible": (fifteen.get("latest_quality") or {}).get("strategy_eligible") is True,
+                    "price_quality": (fifteen.get("latest_socket_quality") or fifteen.get("latest_quality") or {}).get("price_quality", "UNKNOWN"),
+                    "coverage_status": (fifteen.get("latest_socket_quality") or fifteen.get("latest_quality") or {}).get("coverage_status", "UNKNOWN"),
+                    "freshness": (fifteen.get("latest_socket_quality") or fifteen.get("latest_quality") or {}).get("freshness", "UNKNOWN"),
+                    "source_provenance": (fifteen.get("latest_socket_quality") or fifteen.get("latest_quality") or {}).get("source_provenance", "UNKNOWN"),
+                    "price_only_usable": (fifteen.get("latest_socket_quality") or fifteen.get("latest_quality") or {}).get("price_only_usable") is True,
+                    "strategy_eligible": (fifteen.get("latest_socket_quality") or fifteen.get("latest_quality") or {}).get("strategy_eligible") is True,
                     "reasons": [reason for reason in (missing_15m_reasons.get(symbol) or ([] if symbol in valid_local_15m else (["NOT_REQUIRED"] if symbol not in required_15m else ["LIVE_15M_NOT_VALIDATED"]))) if not str(reason).startswith("VOLUME_")],
                     "completed_count": fifteen.get("completed_candles", 0) if symbol in required_15m else 0,
                     "age_seconds": age15 if symbol in required_15m else None,
