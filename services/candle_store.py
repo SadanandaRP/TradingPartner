@@ -27,6 +27,7 @@ _LOCK = threading.RLock()
 _QUEUE_OVERFLOW_EVENT = threading.Event()
 _ROWS: dict[tuple[str, int], OrderedDict[int, dict]] = {}
 _SERIES_GENERATIONS: dict[tuple[str, int], int] = {}
+_SYMBOL_REVISIONS: dict[str, int] = {}
 _STATE = {
     "status": "STOPPED",
     "worker_alive": False,
@@ -238,6 +239,7 @@ def _writer_worker() -> None:
                 _SERIES_GENERATIONS[key] = max(
                     int(_SERIES_GENERATIONS.get(key, 0)), int(feed_generation),
                 )
+                _SYMBOL_REVISIONS[symbol] = int(_SYMBOL_REVISIONS.get(symbol, 0)) + 1
                 _STATE["published_batches"] += 1
                 _STATE["published_rows"] += len(rows)
                 _STATE["inserted_rows"] += inserted
@@ -305,6 +307,7 @@ def read_bundle(symbol: str, *, now_epoch: float | None = None) -> dict:
             )
         result["store_status"] = _STATE["status"]
         result["overflow_latched"] = bool(_STATE["overflow_latched"])
+        result["store_revision"] = int(_SYMBOL_REVISIONS.get(str(symbol), 0))
     return result
 
 
