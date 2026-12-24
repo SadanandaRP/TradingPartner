@@ -1,4 +1,4 @@
-"""Persisted, fail-closed paper trade guardian for strategy-managed positions."""
+"""Persisted, fail-closed guardian for all governed open paper positions."""
 from decimal import Decimal
 import json
 from datetime import datetime,timezone
@@ -23,25 +23,45 @@ def executable_net_peak_r(side,entry,mark,one_r,quantity):
     return shared(side,entry,mark,one_r,quantity)
 
 def _close_with_verified_depth(position,quote,reason):
+    """Prefer verified L2; permit a clearly labelled L1 paper fallback for automatic exits."""
     from services.market_data import attach_market_depth,fetch_live_depth,validate_executable_exit_quote
     symbol=position["symbol"]
-    current = validate_executable_exit_quote(
+    l1 = validate_executable_exit_quote(
         quote, symbol=symbol, side=position["side"],
-        quantity=int(position["quantity"]), require_depth=True,
+        quantity=int(position["quantity"]), require_depth=False, max_age_seconds=15,
     )
-    if current["valid"]:
-        snapshot = quote
-    else:
-        depth=fetch_live_depth(symbol,force_refresh=True)
-        snapshot=attach_market_depth(quote,depth)
-        snapshot["quote_source"]="FYERS_QUOTE_SNAPSHOT_STORE"
-        snapshot["upstream_source"]="FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT"
-    verified = validate_executable_exit_quote(
-        snapshot, symbol=symbol, side=position["side"],
-        quantity=int(position["quantity"]), require_depth=True,
-    )
-    if not verified["valid"]:
-        raise ValueError("EXIT_MATCHED_FYERS_DEPTH_UNAVAILABLE:" + ",".join(verified["reasons"]))
+    if not l1["valid"]:
+        raise ValueError("EXIT_FRESH_FYERS_L1_QUOTE_UNAVAILABLE:" + ",".join(l1["reasons"]))
+    snapshot = dict(quote)
+    l2_valid = False
+    try:
+        l2 = validate_executable_exit_quote(
+            snapshot, symbol=symbol, side=position["side"],
+            quantity=int(position["quantity"]), require_depth=True, max_age_seconds=15,
+        )
+        l2_valid = bool(l2["valid"])
+    except Exception:
+        l2_valid = False
+    if not l2_valid:
+        try:
+            depth=fetch_live_depth(symbol,force_refresh=True)
+            candidate=attach_market_depth(quote,depth)
+            candidate["quote_source"]="FYERS_QUOTE_SNAPSHOT_STORE"
+            candidate["upstream_source"]="FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT"
+            candidate_check=validate_executable_exit_quote(
+                candidate, symbol=symbol, side=position["side"],
+                quantity=int(position["quantity"]), require_depth=True, max_age_seconds=15,
+            )
+            if candidate_check["valid"]:
+                snapshot=candidate
+                l2_valid=True
+        except Exception:
+            l2_valid=False
+    if not l2_valid:
+        if reason not in {"AUTO_STOP","AUTO_TARGET","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}:
+            raise ValueError("VERIFIED_L2_REQUIRED_FOR_NON_AUTOMATIC_EXIT")
+        snapshot = dict(quote)
+        snapshot["exit_liquidity_mode"] = "L1_BEST_BID_ASK_PAPER_FALLBACK"
     return close_position(position["position_id"],str(snapshot["bid"]),str(snapshot["ask"]),
         reason=reason,quote_snapshot=snapshot)
 
@@ -53,7 +73,7 @@ def manage_strategy_positions(quotes_by_symbol):
         clock={}
     clock_ok=clock.get("status")=="VALID"
     with connect() as db:
-        rows=[dict(r) for r in db.execute("SELECT * FROM positions WHERE status='OPEN' AND strategy_managed=1")]
+        rows=[dict(r) for r in db.execute("SELECT * FROM positions WHERE status='OPEN'")]
     for p in rows:
         try:
             q=quotes_by_symbol.get(p["symbol"])
