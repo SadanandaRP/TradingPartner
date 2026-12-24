@@ -27,6 +27,46 @@ def _additional_stop_slippage(entry, spread_pct):
     return (entry * spread / D(100)) * PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER
 
 
+def stop_risk_rupees(*, entry_price, stop_price, quantity, side,
+                     spread_pct, slippage_multiplier=None):
+    """Return cost-inclusive adverse stop risk for an already-open position.
+
+    Entry is an executed price. The stop exit includes the ordinary half-spread,
+    the configured additional adverse stop-market allowance, and itemised charges.
+    """
+    entry, stop = D(str(entry_price)), D(str(stop_price))
+    side = str(side).upper()
+    if (not entry.is_finite() or not stop.is_finite() or min(entry, stop) <= 0
+            or side not in {"LONG", "SHORT"}
+            or not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1):
+        raise ValueError("INVALID_OPEN_POSITION_STOP_RISK_INPUT")
+    if (side == "LONG" and stop >= entry) or (side == "SHORT" and stop <= entry):
+        raise ValueError("OPEN_POSITION_STOP_DIRECTION_INVALID")
+    spread = D(str(spread_pct))
+    multiplier = (PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER if slippage_multiplier is None
+                  else D(str(slippage_multiplier)))
+    if not spread.is_finite() or spread < 0 or not multiplier.is_finite() or multiplier < 0:
+        raise ValueError("OPEN_POSITION_SPREAD_OR_SLIPPAGE_ASSUMPTION_INVALID")
+    half_spread = entry * spread / D(200)
+    extra_slippage = entry * spread / D(100) * multiplier
+    stop_fill = (stop - half_spread - extra_slippage if side == "LONG"
+                 else stop + half_spread + extra_slippage)
+    if stop_fill <= 0:
+        raise ValueError("OPEN_POSITION_STOP_FILL_NON_POSITIVE")
+    charges = calculate_equity_intraday_charges(
+        entry_price=entry, exit_price=stop_fill, quantity=quantity, side=side
+    )
+    gross_risk = abs(entry - stop_fill) * quantity
+    return {
+        "risk_rupees": str(gross_risk + D(str(charges["total_charges"]))),
+        "stop_fill_price": str(stop_fill),
+        "stop_extra_slippage_per_share": str(extra_slippage),
+        "stop_exit_charges_rupees": str(charges["total_charges"]),
+        "spread_pct": str(spread),
+        "slippage_multiplier": str(multiplier),
+    }
+
+
 def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantity, side,
                                spread_pct=None, entry_price_is_executable=False):
     """Calculate net reward/risk after itemised charges and observed-spread slippage."""
