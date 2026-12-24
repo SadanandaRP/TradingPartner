@@ -296,3 +296,29 @@ def test_guardian_stale_or_incomplete_quote_never_closes_position(
     assert actions[0]["action"] == "EXIT_DATA_UNAVAILABLE"
     assert persisted["status"] == "OPEN"
     assert persisted["exit_price"] is None
+
+
+def test_guardian_does_not_fabricate_full_l1_exit_when_verified_l2_depth_is_too_small(monkeypatch):
+    import time
+    import services.paper_guardian as guardian
+    import services.market_data as market
+
+    now = time.time()
+    quote = {
+        "symbol": "AAA", "fyers_symbol": "NSE:AAA-EQ", "source": "FYERS",
+        "quote_source": "FYERS_QUOTE_SNAPSHOT_STORE",
+        "upstream_source": "FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT",
+        "bid": "99.95", "ask": "100.00", "l1_bid": "99.95", "l1_ask": "100.00",
+        "ltp": "99.98", "response_received_at": now, "quote_received_at": now,
+        "depth_valid": True, "depth_source": "FYERS_DEPTH_SOCKET",
+        "depth_snapshot_received_at": now,
+    }
+    def validate(snapshot, *, require_depth=False, **kwargs):
+        if require_depth:
+            return {"valid": False, "reasons": ["EXIT_TOTAL_DEPTH_INSUFFICIENT"]}
+        return {"valid": True, "reasons": []}
+    monkeypatch.setattr(market, "validate_executable_exit_quote", validate)
+    position = {"symbol": "NSE:AAA-EQ", "side": "LONG", "quantity": 1000,
+                "position_id": "PAPER-CAPACITY"}
+    with pytest.raises(ValueError, match="EXIT_L2_CAPACITY_INSUFFICIENT"):
+        guardian._close_with_verified_depth(position, quote, "AUTO_STOP")
