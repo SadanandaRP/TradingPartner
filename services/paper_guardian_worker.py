@@ -13,7 +13,7 @@ _lifecycle_lock = threading.RLock()
 _state_lock = threading.RLock()
 _state = {
     "status": "STOPPED", "started_at": None, "last_heartbeat_at": None,
-    "last_cycle_at": None, "cycles_completed": 0, "last_error": None,
+    "last_cycle_at": None, "last_cycle_started_at": None, "cycles_completed": 0, "last_error": None,
     "thread_alive": False, "live_orders_enabled": False, "last_actions": [],
 }
 _last_clock_warning = 0.0
@@ -63,7 +63,7 @@ def entry_readiness(*, active_positions=None, max_cycle_age_seconds=12):
             except (TypeError, ValueError, OverflowError):
                 reasons.append("GUARDIAN_POSITION_OPEN_TIME_INVALID")
                 continue
-            if float(state.get("last_cycle_at") or 0) < opened_at:
+            if float(state.get("last_cycle_started_at") or 0) < opened_at:
                 reasons.append("GUARDIAN_HAS_NOT_OBSERVED_ALL_OPEN_POSITIONS")
                 break
     if state.get("last_error"):
@@ -110,7 +110,8 @@ def _run():
     global _last_clock_warning, _last_data_warning, _last_unexpected_warning
     _update(status="RUNNING", started_at=time.time(), last_error=None)
     while not _stop.is_set():
-        _update(last_heartbeat_at=time.time())
+        cycle_started_at = time.time()
+        _update(last_heartbeat_at=cycle_started_at, last_cycle_started_at=cycle_started_at)
         try:
             active = [p for p in positions() if p["status"] == "OPEN"]
             if active:
