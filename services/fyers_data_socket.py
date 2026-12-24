@@ -3268,9 +3268,9 @@ def _stop_fyers_data_socket():
     """Stop the read-only socket without waiting on SDK, callback, or worker threads.
 
     FYERS' SDK close_connection() and its connect worker can block indefinitely
-    on Windows. Shutdown therefore only signals cancellation, detaches daemon
-    threads, and dispatches SDK close on a daemon helper. No thread join or
-    unbounded lock acquisition is allowed on the application shutdown path.
+    on Windows. Shutdown therefore signals cancellation, uses only bounded worker
+    joins/lock attempts, detaches daemon threads, and dispatches SDK close on a
+    daemon helper. No unbounded wait is allowed on the application shutdown path.
     """
     global _socket, _thread
     _stopping.set()
