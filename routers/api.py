@@ -1234,6 +1234,21 @@ def create_position(req:Trade):
  from services.portfolio_observations import (current_5m_bar_observation,
      build_portfolio_liquidity_book,build_pairwise_correlation_matrix)
  active_bar=current_5m_bar_observation(symbol)
+ from services.rolling_indicators import get_indicator_snapshot
+ indicator=get_indicator_snapshot(symbol)
+ if (not isinstance(indicator,dict) or indicator.get("status")!="READY"
+     or indicator.get("indicator_source")!="CANDLE_STORE_COMPLETED_CANDLES"):
+  raise HTTPException(409,{"message":"Manual paper entry requires a ready Candle Store rolling ATR snapshot.",
+      "reason":"MANUAL_ENTRY_ROLLING_ATR_NOT_READY_FROM_CANDLE_STORE"})
+ try:
+  atr14=Decimal(str(indicator.get("atr14")))
+  same_feed=int(indicator.get("feed_generation"))==int(active_bar.get("feed_generation"))
+  same_bar=int(indicator.get("latest_5m_timestamp"))==int(active_bar.get("latest_completed_timestamp"))
+ except (TypeError,ValueError,InvalidOperation,OverflowError):
+  atr14=Decimal("0");same_feed=same_bar=False
+ if not atr14.is_finite() or atr14<=0 or not same_feed or not same_bar:
+  raise HTTPException(409,{"message":"Manual paper entry ATR is stale or not aligned with the active Candle Store generation.",
+      "reason":"MANUAL_ENTRY_ROLLING_ATR_STALE_OR_MISALIGNED"})
  liquidity_book=build_portfolio_liquidity_book(current_positions,{"symbol":q["symbol"],
      "side":side,"quantity":req.quantity,"quote":q,"active_bar":active_bar})
  correlation_matrix=build_pairwise_correlation_matrix(
@@ -1247,7 +1262,7 @@ def create_position(req:Trade):
  risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,current_positions,target_price=req.target_price,
      side=side,symbol=q["symbol"],sector=SECTOR_MAP.get(q["symbol"]),
      liquidity_positions=liquidity_book,observed_spread_bps=observed_spread_bps,
-     correlation_matrix=correlation_matrix,tick_size=tick)
+     correlation_matrix=correlation_matrix,tick_size=tick,atr14=atr14)
  if not risk['approved']:raise HTTPException(409,{'message':'Risk approval rejected','risk':risk})
  if req.strategy_managed:
   raise HTTPException(400,'Strategy-managed entries must originate from the governed strategy scanner.')
