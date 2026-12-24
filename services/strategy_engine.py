@@ -477,6 +477,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         # Only consume a rolling snapshot after the builder generation is processed.
         and indicator_snapshot.get("rolling_sync_status") == "SYNCED"
         and indicator_snapshot.get("indicator_source") == "CANDLE_STORE_COMPLETED_CANDLES"
+        and int(indicator_snapshot.get("indicator_source_generation") or 0)
+            == int(indicator_snapshot.get("generation") or -1)
         and int((indicator_snapshot.get("indicator_source_timestamps") or {}).get("5m") or 0)
             == normalize_epoch_seconds(candles_5m[-1]["timestamp"])
         and int((indicator_snapshot.get("indicator_source_timestamps") or {}).get("15m") or 0)
