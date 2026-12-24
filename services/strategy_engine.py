@@ -195,6 +195,71 @@ def round_target_to_tick(price, tick_size, side):
     if rounded<=0:raise ValueError("rounded target must remain positive")
     return rounded
 
+def confirmed_intraday_structure(candles_5m, candles_15m, *, five_minute_lookback=78, fifteen_minute_lookback=32, pivot_width=2):
+    """Return confirmed intraday swing levels from completed Candle Store bars only.
+
+    A pivot is admitted only after two completed bars to its right. The caller
+    supplies the scanner's already-prepared completed 5m/15m candle snapshots;
+    this function performs no socket, REST, history, or store access.
+    """
+    evidence = []
+    specifications = (
+        ("5m", candles_5m, 300, five_minute_lookback),
+        ("15m", candles_15m, 900, fifteen_minute_lookback),
+    )
+    for timeframe, source_rows, interval_seconds, lookback in specifications:
+        rows = list(source_rows or [])[-lookback:]
+        if len(rows) < pivot_width * 2 + 1:
+            continue
+        try:
+            stamps = [normalize_epoch_seconds(row["timestamp"]) for row in rows]
+            if (any(stamp % interval_seconds for stamp in stamps)
+                    or any(right <= left for left, right in zip(stamps, stamps[1:]))):
+                continue
+            bars = []
+            for row in rows:
+                opening, high, low, closing = (
+                    dec(row[key]) for key in ("open", "high", "low", "close")
+                )
+                if (min(opening, high, low, closing) <= 0
+                        or high < max(opening, closing)
+                        or low > min(opening, closing)
+                        or high < low):
+                    raise ValueError("INVALID_COMPLETED_CANDLE_OHLC")
+                bars.append({"high": high, "low": low})
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            # Invalid or misaligned input cannot create a structural obstacle.
+            continue
+
+        for index in range(pivot_width, len(bars) - pivot_width):
+            current = bars[index]
+            left = bars[index - pivot_width:index]
+            right = bars[index + 1:index + pivot_width + 1]
+            if (all(current["high"] > item["high"] for item in left)
+                    and all(current["high"] >= item["high"] for item in right)):
+                evidence.append({
+                    "timeframe": timeframe, "kind": "CONFIRMED_SWING_HIGH",
+                    "timestamp": stamps[index], "price": str(current["high"]),
+                    "confirmation_bars": pivot_width,
+                    "source": "CANDLE_STORE_COMPLETED_CANDLES",
+                })
+            if (all(current["low"] < item["low"] for item in left)
+                    and all(current["low"] <= item["low"] for item in right)):
+                evidence.append({
+                    "timeframe": timeframe, "kind": "CONFIRMED_SWING_LOW",
+                    "timestamp": stamps[index], "price": str(current["low"]),
+                    "confirmation_bars": pivot_width,
+                    "source": "CANDLE_STORE_COMPLETED_CANDLES",
+                })
+    # Stable de-duplication avoids counting the same level repeatedly while
+    # retaining timeframe provenance when a 5m and 15m pivot coincide.
+    unique = {}
+    for item in evidence:
+        key = (item["timeframe"], item["kind"], item["price"])
+        unique.setdefault(key, item)
+    return list(unique.values())
+
+
 def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,session_range_consumed,spread_pct=None):
     """Calculate conservative runway after consumed session range and executable spread."""
     e,a=dec(entry),dec(atr14);ts=dec(tick)
@@ -470,7 +535,7 @@ def _setup_input_diagnostics(candles_5m, candles_15m, session_rows=None, *,
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
                    day_open=None,relative_strength=50,liquidity=50,spread_pct=None,minimum_score=75,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
-                   require_indicator_snapshot=False):
+                   require_indicator_snapshot=False,obstacle_evidence=None):
     if len(candles_5m)<40 or len(candles_15m)<30:
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_candles,
@@ -765,6 +830,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     "session_range_consumed":str(session_range_consumed),
                     "spread_pct":str(dec(spread_pct)) if spread_pct is not None else None,
                     "obstacles":[str(x) for x in obstacles],
+                    "intraday_obstacle_evidence":list(obstacle_evidence or []),
                     "travel_basis":"DIRECTIONAL_FROM_SESSION_OPEN_DIAGNOSTIC_ONLY",
                     "adr_basis":"14_COMPLETED_SESSION_AVERAGE_HIGH_LOW_RANGE_MINUS_CURRENT_SESSION_HIGH_LOW",
                     "obstacle_buffer_basis":"MAX_ONE_TICK_OR_OBSERVED_FULL_SPREAD",
