@@ -1,8 +1,9 @@
-"""Minimal paper-entry sizing and risk policy.
+"""Paper-entry sizing, daily security-control and essential risk policy.
 
-Only per-trade price/stop validity, risk-based quantity, available MIS margin,
-configured position count and the strategy reward/risk floor are evaluated.
-Final broker commit independently checks socket L2 size, candle participation and account risk.
+The strategy path checks the current daily security master, per-trade price/stop
+validity, risk-based quantity, available MIS margin, configured position count
+and net reward/risk. Final broker commit independently rechecks the security
+master, socket L2 size, candle participation and serialized account risk.
 """
 from decimal import Decimal, InvalidOperation
 
