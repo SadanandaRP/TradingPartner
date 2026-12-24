@@ -3123,7 +3123,7 @@ def snapshot():
                 "latest_volume_observation_diagnostic": dict(
                     (latest_observed or {}).get("volume_observation_diagnostic") or {}
                 ),
-                "latest_timestamp_source": latest.get("timestamp_source") if latest else None,
+                "latest_timestamp_source": latest_observed.get("timestamp_source") if latest_observed else None,
                 "latest_completed_constituents": list(latest_socket.get("constituent_diagnostics") or []) if latest_socket else [],
                 "latest_observed_constituents": list(latest_observed.get("constituent_diagnostics") or []) if latest_observed else [],
                 "history_bootstrap": {
