@@ -2371,6 +2371,14 @@ def snapshot():
         state_snapshot = dict(_state)
         quotes = {key: dict(value) for key, value in _quotes.items()}
         depth_quotes = {key: dict(value) for key, value in _depth_quotes.items()}
+        # Read-only copy of builder-owned 1m buckets. This is intentionally
+        # separate from Candle Store continuity counts and publication state.
+        one_minute_builder_rows = {
+            symbol: [
+                dict(row) for row in _candles.get((symbol, 1), {}).values()
+            ]
+            for symbol in _SYMBOLS
+        }
         candle_trace = {
             **_candle_trace,
             "messages_by_type": dict(_candle_trace.get("messages_by_type") or {}),
@@ -2641,8 +2649,71 @@ def snapshot():
             calendar_available=bool(nse_calendar.get("available")),
             holidays=nse_calendar.get("holidays") or set(),
         )
+        current_generation = int(state_snapshot.get("feed_generation") or 0)
+        builder_rows = [
+            row for row in one_minute_builder_rows.get(symbol, [])
+            if (
+                row.get("source") == "FYERS_SOCKET_1M"
+                and int(row.get("feed_generation") or 0) == current_generation
+                and isinstance(row.get("timestamp"), (int, float))
+                and not isinstance(row.get("timestamp"), bool)
+            )
+        ]
+        builder_rows.sort(key=lambda row: int(row["timestamp"]))
+        builder_completed = [
+            row for row in builder_rows
+            if int(row["timestamp"]) + 60 <= now and row.get("complete") is True
+        ]
+        builder_forming = [
+            row for row in builder_rows if int(row["timestamp"]) + 60 > now
+        ]
+        builder_unconfirmed = [
+            row for row in builder_rows
+            if int(row["timestamp"]) + 60 <= now and row.get("complete") is not True
+        ]
+        one_minute_builder_diagnostic = {
+            "feed_generation": current_generation,
+            "buckets_created_cumulative": int(trace.get("one_minute_bars_created") or 0),
+            "buckets_retained_in_builder": len(builder_rows),
+            "completed_buckets_in_builder": len(builder_completed),
+            "forming_buckets_in_builder": len(builder_forming),
+            "unconfirmed_elapsed_buckets_in_builder": len(builder_unconfirmed),
+            "completed_timestamps": [int(row["timestamp"]) for row in builder_completed[-10:]],
+            "forming_timestamps": [int(row["timestamp"]) for row in builder_forming[-10:]],
+            "unconfirmed_details": [
+                {
+                    "timestamp": int(row["timestamp"]),
+                    "reason": row.get("minute_coverage_reason")
+                    or row.get("completion_reason")
+                    or "ELAPSED_BUCKET_NOT_COMPLETE",
+                }
+                for row in builder_unconfirmed[-10:]
+            ],
+        }
+        aggregation_symbol = aggregation_symbols.get(symbol) or {}
+        accepted_1m_rows = aggregation_symbol.get("five_minute_source_rows") or []
+        aggregation_handoff = {
+            "worker_alive": bool(aggregation_state.get("worker_alive")),
+            "worker_status": aggregation_state.get("status"),
+            "queue_depth": int(aggregation_state.get("queue_depth") or 0),
+            "last_1m_timestamp": aggregation_symbol.get("last_1m_timestamp"),
+            "last_blocker": aggregation_symbol.get("last_blocker"),
+            "five_minute_status": aggregation_symbol.get("five_minute_status"),
+            "five_minute_bucket_timestamp": aggregation_symbol.get("five_minute_bucket_timestamp"),
+            "five_minute_expected_next_timestamp": aggregation_symbol.get("five_minute_expected_next"),
+            "accepted_1m_count_for_active_5m": len(accepted_1m_rows),
+            "accepted_1m_timestamps_for_active_5m": [
+                int(row["timestamp"]) for row in accepted_1m_rows
+                if isinstance(row, dict) and row.get("timestamp") is not None
+            ],
+            "processed_1m_total": int(aggregation_state.get("processed_1m") or 0),
+            "dequeued_1m_total": int(aggregation_state.get("dequeued_1m") or 0),
+            "last_error": aggregation_state.get("last_error"),
+        }
         symbol_health[symbol] = {
             "local_1m_session_continuity": minute_continuity,
+            "one_minute_builder_diagnostic": one_minute_builder_diagnostic,
+            "aggregation_handoff": aggregation_handoff,
             "candle_trace": trace,
             "candle_pipeline": {
                 "messages_by_type": dict(trace.get("messages_by_type") or {}),
