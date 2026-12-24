@@ -1352,11 +1352,34 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  set('candle-build-summary',phase
   ?((validating?'VALIDATING ':'PROCESSING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+(total||'—')+' symbols checked · '+fmtCoverage(phase))
   :(passComplete?'ALL 3 PASSES PROCESSED · '+(total||'—')+' symbols each · OUTPUT: '+fmtCoverage('1m')+' · '+fmtCoverage('5m')+' · '+fmtCoverage('15m'):('INITIAL PASS · '+Number(progress.initial_pass_symbols_checked||0)+' / '+(total||'—')+' symbols processed · '+stage.replaceAll('_',' '))));
- [['1m','candle-build-1m','candle-build-1m-fill'],['5m','candle-build-5m','candle-build-5m-fill'],['15m','candle-build-15m','candle-build-15m-fill']].forEach(([tf,label,fill])=>{
-  const pct=Math.max(0,Math.min(100,Number(percentages[tf])||0));
-  set(label,String(counts[tf]??0)+' / '+(coverageTotal||'—')+' · '+pct.toFixed(1)+'%');
-  const bar=$(fill);if(bar)bar.style.width=pct+'%';
+ const expectedForTimeframe=(tf)=>{
+  const explicit=Number(
+   progress.timeframe_expected_symbols?.[tf] ??
+   progress.expected_symbols_by_timeframe?.[tf] ??
+   quality[tf]?.symbols_expected ??
+   quality[tf]?.expected_symbols
+  );
+  if(Number.isFinite(explicit)&&explicit>0)return explicit;
+  // INDIAVIX is a 5m-only instrument; do not count a 15m task for it.
+  return tf==='15m'?Math.max(0,coverageTotal-1):coverageTotal;
+ };
+ const progressParts=['1m','5m','15m'].map(tf=>{
+  const denominator=expectedForTimeframe(tf);
+  const raw=Number(counts[tf]);
+  const fallback=Number(percentages[tf]);
+  const completed=Number.isFinite(raw)?Math.max(0,Math.min(denominator,raw)):
+   (Number.isFinite(fallback)?Math.round(denominator*Math.max(0,Math.min(100,fallback))/100):0);
+  return {tf,completed,denominator};
  });
+ const workCompleted=progressParts.reduce((sum,item)=>sum+item.completed,0);
+ const workExpected=progressParts.reduce((sum,item)=>sum+item.denominator,0);
+ const overallPct=workExpected>0?Math.max(0,Math.min(100,workCompleted/workExpected*100)):0;
+ set('candle-build-overall',workCompleted+' / '+(workExpected||'—')+' · '+overallPct.toFixed(1)+'%');
+ set('candle-build-progress-detail',progressParts.map(item=>item.tf+' '+item.completed+'/'+item.denominator).join('  ·  '));
+ const overallBar=$('candle-build-overall-fill');
+ if(overallBar)overallBar.style.width=overallPct.toFixed(2)+'%';
+ const progressTrack=document.querySelector('.candles-feed-progress-track');
+ if(progressTrack)progressTrack.setAttribute('aria-valuenow',overallPct.toFixed(1));
  set('datafeed-asof','UPDATED '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
  const feedStartedAt=Number(socket.last_connect_at);
  const feedStartedLabel=Number.isFinite(feedStartedAt)&&feedStartedAt>0
