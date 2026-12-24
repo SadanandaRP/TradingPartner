@@ -1491,3 +1491,11 @@ td{color:#b8c4ce}
 #page-datafeed #candle-build-overall-fill{height:100%;width:0%;border-radius:inherit;background:linear-gradient(90deg,#3989bd,#56c5b0);transition:width .35s ease}
 #page-datafeed .candles-feed-progress-foot{display:flex;justify-content:space-between;gap:10px;margin-top:9px;color:#8298ad;font:8px 'DM Mono',monospace}
 @media(max-width:650px){#page-datafeed .candles-feed-progress-heading,#page-datafeed .candles-feed-progress-foot{align-items:flex-start;flex-direction:column}}
+
+#page-datafeed .candles-store-table{min-width:1180px}
+#page-datafeed .store-boundary-cell{min-width:300px}
+#page-datafeed .store-boundary{display:inline-block;font:600 9px 'DM Mono',monospace;letter-spacing:.035em}
+#page-datafeed .store-boundary.pass{color:#68c9a0}
+#page-datafeed .store-boundary.warn{color:#e6b66b}
+#page-datafeed .store-boundary.neutral{color:#91a5b8}
+#page-datafeed .store-boundary-cell small{display:block;margin-top:4px;color:#8298ad;font:9px 'DM Mono',monospace}
