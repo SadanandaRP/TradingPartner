@@ -1523,7 +1523,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             for key in sorted(set(symbol_skip_reasons.values()))}},
       "watchlist_only_count":sum(1 for row in results if row.get("status")=="WATCHLIST_ONLY"),
       "sector_cap":None,"sector_cap_enabled":False,"entry_authorized":False,"live_orders_enabled":False,
-      "margin_and_mis_leverage":"NOT_VERIFIED","exchange_calendar":calendar.get("path"),"exchange_calendar_available":calendar_available,"instrument_master":master["path"],"signals":results,
+      "margin_and_mis_leverage":"PAPER_MIS_4X_CEILING_BROKER_MARGIN_NOT_VERIFIED","exchange_calendar":calendar.get("path"),"exchange_calendar_available":calendar_available,"instrument_master":master["path"],"signals":results,
       "warning":"Scanner uses live FYERS data and point-in-time filters. It remains research-only until margin/leverage, holiday calendar, costs and validation gates are independently verified."}
 
 
@@ -1793,7 +1793,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             paper_context["entry_policy"]={"order_terms":order_terms,"quantity":qty,
                 "economics":executable_economics,"portfolio_risk":portfolio_risk}
             # Final central authority runs after quote and active-bar checks,
-            # cash/participation sizing, stop-risk limits and net reward/risk.
+            # MIS-margin/participation sizing, stop-risk limits and net reward/risk.
             paper_stage="CENTRAL_ENTRY_AUTHORITY"
             authority=authorize_paper_entry(quote=q,phase="PHASE_1_VALIDATION",
                 instrument_valid=(symbol in WATCHLIST and q.get("fyers_symbol")==WATCHLIST.get(symbol)),
@@ -1857,7 +1857,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
         "not_attempted":not_attempted,
         "open_positions":sum(1 for p in positions() if p["status"]=="OPEN"),
         "live_orders_enabled":False,"data_access":"FYERS_READ_ONLY",
-        "note":"Automatic paper execution after objective gates. No per-trade owner approval; cash-funded sizing; no leverage or broker order routing."}
+        "note":"Automatic paper execution after objective gates. Simulated MIS sizing is capped at 4x with margin reserved; actual FYERS instrument eligibility and broker margin remain unverified. No broker order routing."}
 
 
 @router.post("/paper-run")
