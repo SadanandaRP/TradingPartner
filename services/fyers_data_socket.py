@@ -2993,7 +2993,7 @@ def snapshot():
         queue_shard_diagnostics = {key: dict(value) for key, value in _queue_shard_diagnostics.items()}
         depth_queue_diagnostics = dict(_DEPTH_QUEUE_DIAGNOSTICS)
     from services.exchange_calendar import load_nse_holidays
-    from services.candle_store import diagnostics as candle_store_diagnostics, read_bundle as read_candle_bundle
+    from services.candle_store import diagnostics as candle_store_diagnostics, read_candles
     nse_calendar = load_nse_holidays()
     store_diagnostics = candle_store_diagnostics(expected_symbols=_SYMBOLS, now_epoch=now)
     store_per_symbol = store_diagnostics.get("per_symbol") or {}
@@ -3015,40 +3015,29 @@ def snapshot():
             socket_diagnostics.get("symbol_subscriptions", {}).get(f"SymbolUpdate:{symbol}") or {}
         )
         frames = {}
-        store_bundle = read_candle_bundle(symbol, now_epoch=now)
+        store_1m_rows = read_candles(symbol, 1, now_epoch=now, limit=400)
         for minutes in (1, 5, 15):
-            bars = store_bundle.get(f"{minutes}m") or []
-            completed = list(bars)
-            latest = completed[-1] if completed else None
-            in_progress = []
+            store_frame = store_per_symbol.get(symbol, {}).get(f"{minutes}m") or {}
+            bars_count = int(store_frame.get("stored_rows") or 0)
+            completed_count = int(store_frame.get("completed_candles") or 0)
+            history_completed_count = int(store_frame.get("history_completed_candles") or 0)
+            latest = store_frame.get("latest_row")
+            latest_socket = store_frame.get("socket_latest_row")
             latest_observed = latest
-            history_completed = [
-                bar for bar in completed
-                if bar.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
-            ]
-            history_latest = history_completed[-1] if history_completed else None
-            qualities = [
+            history_latest_timestamp = store_frame.get("history_latest_completed_timestamp")
+            history_latest_age = store_frame.get("history_latest_completed_age_seconds")
+            history_latest_timestamp_source = store_frame.get("history_latest_timestamp_source")
+            latest_quality = (
                 classify_candle(
-                    bar, minutes, now_epoch=now, is_index=symbol in _INDEX_SYMBOLS,
+                    latest, minutes, now_epoch=now, is_index=symbol in _INDEX_SYMBOLS,
                     max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
-                )
-                for bar in completed
-            ]
-            latest_quality = qualities[-1] if qualities else {
-                "price_quality": "UNKNOWN", "volume_quality": "UNKNOWN",
-                "coverage_status": "UNKNOWN", "freshness": "UNKNOWN",
-                "source_provenance": "UNKNOWN", "price_only_usable": False,
-                "strategy_eligible": False, "reasons": ["CANDLE_STORE_EMPTY"],
-            }
-            quality_counts = {
-                "VALID": sum(1 for item in qualities if item.get("price_quality") == "VALID"),
-                "INVALID": sum(1 for item in qualities if item.get("price_quality") == "INVALID"),
-            }
-            socket_completed = [
-                bar for bar in completed
-                if bar.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
-            ]
-            latest_socket = socket_completed[-1] if socket_completed else None
+                ) if latest else {
+                    "price_quality": "UNKNOWN", "volume_quality": "UNKNOWN",
+                    "coverage_status": "UNKNOWN", "freshness": "UNKNOWN",
+                    "source_provenance": "UNKNOWN", "price_only_usable": False,
+                    "strategy_eligible": False, "reasons": ["CANDLE_STORE_EMPTY"],
+                }
+            )
             latest_socket_quality = (
                 classify_candle(
                     latest_socket, minutes, now_epoch=now,
@@ -3061,6 +3050,7 @@ def snapshot():
                     "strategy_eligible": False, "reasons": ["NO_SOCKET_CANDLE_IN_STORE"],
                 }
             )
+            quality_counts = dict(store_frame.get("price_quality_counts") or {"VALID": 0, "INVALID": 0})
             construction_diagnostic = {}
             if minutes in (5, 15):
                 source_minutes = 1 if minutes == 5 else 5
@@ -3088,65 +3078,64 @@ def snapshot():
                 **({"construction_diagnostic": construction_diagnostic} if minutes in (5, 15) else {}),
                 **({
                     "history_derived_from_5m": _history_derived_15m_quality(
-                        symbol, now_epoch=now,
+                        symbol, now_epoch=now, store_frame=store_frame,
                     )
                 } if minutes == 15 else {}),
-                "candles": len(bars),
-                "completed_candles": len(completed),
-                "in_progress_candles": len(in_progress),
+                "candles": bars_count,
+                "completed_candles": completed_count,
+                "in_progress_candles": 0,
                 "latest_observed_timestamp": latest_observed["timestamp"] if latest_observed else None,
                 "latest_observed_age_seconds": round(now - latest_observed["timestamp"], 1) if latest_observed else None,
-                "latest_completed_timestamp": latest["timestamp"] if latest else None,
-                "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
-                "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
+                "latest_completed_timestamp": store_frame.get("latest_completed_timestamp"),
+                "latest_completed_age_seconds": store_frame.get("latest_completed_age_seconds"),
+                "latest_volume_baseline_valid": bool(latest_socket and latest_socket.get("volume_baseline_valid")),
                 "latest_quality": latest_quality,
                 "latest_socket_quality": latest_socket_quality,
                 "quality_counts": quality_counts,
                 "all_constituents_socket_observed": bool(
-                    latest and (
-                        latest.get("all_constituents_socket_observed") is True
+                    latest_socket and (
+                        latest_socket.get("all_constituents_socket_observed") is True
                         if minutes > 1
-                        else latest.get("source") == "FYERS_SOCKET_1M"
-                        and isinstance(latest.get("ticks"), int)
-                        and not isinstance(latest.get("ticks"), bool)
-                        and latest.get("ticks", 0) > 0
+                        else latest_socket.get("source") == "FYERS_SOCKET_1M"
+                        and isinstance(latest_socket.get("ticks"), int)
+                        and not isinstance(latest_socket.get("ticks"), bool)
+                        and latest_socket.get("ticks", 0) > 0
                     )
                 ),
                 "socket_observed_constituent_count": (
-                    latest.get("socket_observed_constituent_count")
-                    if latest and minutes > 1
-                    else (1 if latest and latest.get("source") == "FYERS_SOCKET_1M" else 0)
+                    latest_socket.get("socket_observed_constituent_count")
+                    if latest_socket and minutes > 1
+                    else (1 if latest_socket and latest_socket.get("source") == "FYERS_SOCKET_1M" else 0)
                 ),
                 "history_constituent_count": (
-                    latest.get("history_constituent_count")
-                    if latest and minutes > 1
-                    else (1 if latest and latest.get("source") == "FYERS_HISTORY_BOOTSTRAP_1M" else 0)
+                    store_frame.get("history_current_session_latest_constituent_count", 0)
+                    if minutes > 1 else 0
                 ),
-                "latest_volume_source": latest.get("volume_source") if latest else None,
+                "latest_volume_source": latest_socket.get("volume_source") if latest_socket else None,
                 "latest_volume_baseline_reason": (
                     "NOT_APPLICABLE_INDEX" if symbol in _INDEX_SYMBOLS
-                    else str(latest.get("volume_baseline_reason") or (
-                        "VALIDATED" if latest.get("volume_baseline_valid") is True
-                        else "INTEGRITY_INVALIDATED" if latest.get("volume_integrity_invalidated") is True
-                        else latest.get("volume_source") or "BASELINE_UNAVAILABLE"
-                    )) if latest else None
+                    else str(latest_socket.get("volume_baseline_reason") or (
+                        "VALIDATED" if latest_socket.get("volume_baseline_valid") is True
+                        else "INTEGRITY_INVALIDATED" if latest_socket.get("volume_integrity_invalidated") is True
+                        else latest_socket.get("volume_source") or "BASELINE_UNAVAILABLE"
+                    )) if latest_socket else None
                 ),
                 "latest_volume_observation_diagnostic": dict(
-                    (latest_observed or latest or {}).get("volume_observation_diagnostic") or {}
+                    (latest_observed or {}).get("volume_observation_diagnostic") or {}
                 ),
                 "latest_timestamp_source": latest.get("timestamp_source") if latest else None,
-                "latest_completed_constituents": list(latest.get("constituent_diagnostics") or []) if latest else [],
+                "latest_completed_constituents": list(latest_socket.get("constituent_diagnostics") or []) if latest_socket else [],
                 "latest_observed_constituents": list(latest_observed.get("constituent_diagnostics") or []) if latest_observed else [],
                 "history_bootstrap": {
-                    "completed_candles": len(history_completed),
-                    "latest_completed_timestamp": history_latest["timestamp"] if history_latest else None,
-                    "latest_completed_age_seconds": round(now - (history_latest["timestamp"] + minutes * 60), 1) if history_latest else None,
-                    "source": "FYERS_HISTORY_BOOTSTRAP" if history_latest else None,
-                    "timestamp_source": history_latest.get("timestamp_source") if history_latest else None,
+                    "completed_candles": history_completed_count,
+                    "latest_completed_timestamp": history_latest_timestamp,
+                    "latest_completed_age_seconds": history_latest_age,
+                    "source": "FYERS_HISTORY_BOOTSTRAP" if history_latest_timestamp is not None else None,
+                    "timestamp_source": history_latest_timestamp_source,
                 },
             }
         minute_continuity = _one_minute_session_continuity_diagnostic(
-            store_bundle.get("1m") or [],
+            store_1m_rows,
             callback_minute_observations.get(symbol, {}),
             socket_diagnostics.get("last_disconnect_at"),
             now,
