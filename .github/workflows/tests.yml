@@ -60,6 +60,8 @@ jobs:
           tests/test_api_safety_connections.py::test_quote_sse_stream_emits_a_valid_reconnect_and_data_frame
           tests/test_dashboard_market_intelligence.py::test_socket_quote_endpoint_exposes_level_one_bid_ask_without_entry_authority
           tests/test_dashboard_market_intelligence.py::test_quote_snapshot_store_covers_equities_and_both_index_instruments
+          tests/test_market_breadth_ltp.py
+          tests/test_market_data_diagnostics.py::test_active_bar_observation_uses_only_canonical_completed_candle_store
           tests/test_dashboard_market_intelligence.py::test_dashboard_quote_snapshot_uses_store_and_leaves_depth_for_independent_rotation
           tests/test_dashboard_market_intelligence.py::test_dashboard_quote_snapshot_uses_canonical_store_without_rest_during_scanner_priority
           tests/test_dashboard_market_intelligence.py::test_dashboard_depth_endpoint_yields_while_scanner_has_priority
