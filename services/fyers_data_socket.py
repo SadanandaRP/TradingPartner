@@ -3086,8 +3086,6 @@ def snapshot():
         state_snapshot = dict(_state)
         quotes = {key: dict(value) for key, value in _quotes.items()}
         depth_quotes = {key: dict(value) for key, value in _depth_quotes.items()}
-        candles = {key: {stamp: dict(row) for stamp, row in rows.items()} for key, rows in _candles.items()}
-        history_candles = {key: {stamp: dict(row) for stamp, row in rows.items()} for key, rows in _history_candles.items()}
         candle_trace = {
             **_candle_trace,
             "messages_by_type": dict(_candle_trace.get("messages_by_type") or {}),
@@ -3134,7 +3132,10 @@ def snapshot():
         queue_shard_diagnostics = {key: dict(value) for key, value in _queue_shard_diagnostics.items()}
         depth_queue_diagnostics = dict(_DEPTH_QUEUE_DIAGNOSTICS)
     from services.exchange_calendar import load_nse_holidays
+    from services.candle_store import diagnostics as candle_store_diagnostics, read_bundle as read_candle_bundle
     nse_calendar = load_nse_holidays()
+    store_diagnostics = candle_store_diagnostics(expected_symbols=_SYMBOLS, now_epoch=now)
+    store_per_symbol = store_diagnostics.get("per_symbol") or {}
     symbol_health = {}
     for symbol in _SYMBOLS:
         quote = quotes.get(symbol)
@@ -3153,26 +3154,35 @@ def snapshot():
             socket_diagnostics.get("symbol_subscriptions", {}).get(f"SymbolUpdate:{symbol}") or {}
         )
         frames = {}
+        store_bundle = read_candle_bundle(symbol, now_epoch=now)
         for minutes in (1, 5, 15):
-            bars = sorted(candles.get((symbol, minutes), {}).values(),
-                          key=lambda row: row["timestamp"])
-            completed = [
-                bar for bar in bars
-                if bar["timestamp"] + minutes * 60 <= now
-                and bar.get("complete") is True
-            ]
+            bars = store_bundle.get(f"{minutes}m") or []
+            completed = list(bars)
             latest = completed[-1] if completed else None
-            in_progress = [bar for bar in bars if bar["timestamp"] + minutes * 60 > now]
-            latest_observed = bars[-1] if bars else None
-            history_rows = sorted(
-                history_candles.get((symbol, minutes), {}).values(),
-                key=lambda row: row["timestamp"],
-            )
+            in_progress = []
+            latest_observed = latest
             history_completed = [
-                bar for bar in history_rows
-                if bar["timestamp"] + minutes * 60 <= now
+                bar for bar in completed
+                if bar.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
             ]
             history_latest = history_completed[-1] if history_completed else None
+            qualities = [
+                classify_candle(
+                    bar, minutes, now_epoch=now, is_index=symbol in _INDEX_SYMBOLS,
+                    max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
+                )
+                for bar in completed
+            ]
+            latest_quality = qualities[-1] if qualities else {
+                "price_quality": "UNKNOWN", "volume_quality": "UNKNOWN",
+                "coverage_status": "UNKNOWN", "freshness": "UNKNOWN",
+                "source_provenance": "UNKNOWN", "price_only_usable": False,
+                "strategy_eligible": False, "reasons": ["CANDLE_STORE_EMPTY"],
+            }
+            quality_counts = {
+                "VALID": sum(1 for item in qualities if item.get("price_quality") == "VALID"),
+                "INVALID": sum(1 for item in qualities if item.get("price_quality") == "INVALID"),
+            }
             construction_diagnostic = {}
             if minutes in (5, 15):
                 source_minutes = 1 if minutes == 5 else 5
@@ -3199,20 +3209,8 @@ def snapshot():
             frames[f"{minutes}m"] = {
                 **({"construction_diagnostic": construction_diagnostic} if minutes in (5, 15) else {}),
                 **({
-                    "history_derived_from_5m": (
-                        candle_validation_state.get("results", {}).get(symbol, {}).get("15m", {}).get("history_derived_from_5m", {
-                            "completed_candles": 0, "latest_completed_timestamp": None,
-                            "latest_completed_age_seconds": None, "source": None,
-                            "constituent_count": 0, "status": "WAITING",
-                            "reason": "POST_BUILD_VALIDATION_PENDING",
-                        })
-                        if candle_validation_state.get("status") == "COMPLETE"
-                        else {
-                            "completed_candles": 0, "latest_completed_timestamp": None,
-                            "latest_completed_age_seconds": None, "source": None,
-                            "constituent_count": 0, "status": "WAITING",
-                            "reason": "POST_BUILD_VALIDATION_PENDING",
-                        }
+                    "history_derived_from_5m": _history_derived_15m_quality(
+                        symbol, now_epoch=now,
                     )
                 } if minutes == 15 else {}),
                 "candles": len(bars),
@@ -3223,22 +3221,8 @@ def snapshot():
                 "latest_completed_timestamp": latest["timestamp"] if latest else None,
                 "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
                 "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
-                "latest_quality": (
-                    candle_validation_state.get("results", {}).get(symbol, {}).get(f"{minutes}m", {}).get("latest_quality")
-                    if candle_validation_state.get("status") == "COMPLETE"
-                    else {
-                        "price_quality": "UNKNOWN", "volume_quality": "UNKNOWN",
-                        "coverage_status": "UNKNOWN", "freshness": "UNKNOWN",
-                        "source_provenance": "UNKNOWN", "price_only_usable": False,
-                        "strategy_eligible": False,
-                        "reasons": ["POST_BUILD_VALIDATION_PENDING"],
-                    }
-                ),
-                "quality_counts": (
-                    candle_validation_state.get("results", {}).get(symbol, {}).get(f"{minutes}m", {}).get("quality_counts", {"VALID": 0, "INVALID": 0})
-                    if candle_validation_state.get("status") == "COMPLETE"
-                    else {"VALID": 0, "INVALID": 0}
-                ),
+                "latest_quality": latest_quality,
+                "quality_counts": quality_counts,
                 "all_constituents_socket_observed": bool(
                     latest and (
                         latest.get("all_constituents_socket_observed") is True
@@ -3283,7 +3267,7 @@ def snapshot():
                 },
             }
         minute_continuity = _one_minute_session_continuity_diagnostic(
-            candles.get((symbol, 1), {}).values(),
+            store_bundle.get("1m") or [],
             callback_minute_observations.get(symbol, {}),
             socket_diagnostics.get("last_disconnect_at"),
             now,
@@ -3332,23 +3316,30 @@ def snapshot():
         "symbols_seen": len(quotes),
         "fresh_symbols": sum(1 for item in symbol_health.values() if item["quote_fresh"]),
         "symbol_health": symbol_health,
-        "local_1m_candle_symbols": sum(1 for symbol in _SYMBOLS if any(
-            bar.get("source") == "FYERS_SOCKET_1M"
-            and int(bar.get("ticks") or 0) > 0
-            for bar in candles.get((symbol, 1), {}).values())),
-        "local_5m_candle_symbols": sum(1 for (symbol, minutes), bars in candles.items() if minutes == 5 and bars),
-        "local_15m_candle_symbols": sum(1 for (symbol, minutes), bars in candles.items() if minutes == 15 and bars),
-        "local_1m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
-            bar["timestamp"] + 60 <= now
-            and bar.get("source") == "FYERS_SOCKET_1M"
-            and int(bar.get("ticks") or 0) > 0
-            for bar in candles.get((symbol, 1), {}).values())),
-        "local_5m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
-            bar.get("complete") is True and bar["timestamp"] + 300 <= now
-            for bar in candles.get((symbol, 5), {}).values())),
-        "local_15m_completed_symbols": sum(1 for symbol in _SYMBOLS if any(
-            bar.get("complete") is True and bar["timestamp"] + 900 <= now
-            for bar in candles.get((symbol, 15), {}).values())),
+        "local_1m_candle_symbols": sum(
+            1 for row in store_per_symbol.values()
+            if row.get("1m", {}).get("socket_completed_candles", 0) > 0
+        ),
+        "local_5m_candle_symbols": sum(
+            1 for row in store_per_symbol.values()
+            if row.get("5m", {}).get("socket_completed_candles", 0) > 0
+        ),
+        "local_15m_candle_symbols": sum(
+            1 for row in store_per_symbol.values()
+            if row.get("15m", {}).get("socket_completed_candles", 0) > 0
+        ),
+        "local_1m_completed_symbols": sum(
+            1 for row in store_per_symbol.values()
+            if row.get("1m", {}).get("socket_completed_candles", 0) > 0
+        ),
+        "local_5m_completed_symbols": sum(
+            1 for row in store_per_symbol.values()
+            if row.get("5m", {}).get("socket_completed_candles", 0) > 0
+        ),
+        "local_15m_completed_symbols": sum(
+            1 for row in store_per_symbol.values()
+            if row.get("15m", {}).get("socket_completed_candles", 0) > 0
+        ),
         "candle_build_progress": {
             **dict(candle_build_state),
             "mode": "SEQUENTIAL",
@@ -3436,7 +3427,11 @@ def snapshot():
             "bars_created": candle_trace["bars_created"],
             "last_event_at": candle_trace["last_event_at"],
         },
-        "symbols_with_local_candles": sorted({key[0] for key, bars in candles.items() if bars}),
+        "symbols_with_local_candles": sorted(
+            symbol for symbol, frames in store_per_symbol.items()
+            if any(frames.get(f"{minutes}m", {}).get("completed_candles", 0) for minutes in (1, 5, 15))
+        ),
+        "candle_store": store_diagnostics,
         "rest_fallback_enabled": True,
         "note": "FYERS events and candle aggregation are processed sequentially. Per-symbol feed freshness and candle coverage are diagnostics. Gaps or invalid volume baselines never authorize entries.",
     }
