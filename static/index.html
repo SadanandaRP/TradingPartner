@@ -165,6 +165,19 @@
   <article class="candles-kpi-card candles-kpi-timeframe"><div class="candles-kpi-top"><span>03 / FIFTEEN MINUTES</span><em>15M</em></div><b id="datafeed-15m-symbols">—</b><small>3 completed 5m constituents</small></article>
  </div>
 
+ <article class="candles-workspace-panel startup-alignment-panel">
+  <div class="candles-section-heading">
+   <div><div class="candles-section-index">STARTUP COORDINATION</div><h3>Authenticated worker launch alignment</h3><p>After FYERS authentication, socket and history-preload workers are dispatched independently at the same next future 5-minute wall-clock boundary. This scheduler does not alter socket, tick or candle-construction internals.</p></div>
+   <span class="candles-readonly-tag" id="startup-alignment-status">WAITING FOR AUTHENTICATION</span>
+  </div>
+  <div class="candles-execution-strip">
+   <div class="candles-execution-cell"><small>NEXT 5M BOUNDARY · IST</small><b id="startup-boundary-at">—</b></div>
+   <div class="candles-execution-cell"><small>FYERS SOCKET WORKER</small><b id="startup-socket-status">—</b></div>
+   <div class="candles-execution-cell"><small>HISTORY PRELOAD WORKER</small><b id="startup-history-status">—</b></div>
+  </div>
+  <div class="candles-cycle-foot"><span>INDEPENDENT STARTS · SHARED BOUNDARY</span><b id="startup-dispatch-detail">Waiting for authenticated startup.</b></div>
+ </article>
+
  <article class="candles-workspace-panel">
   <div class="candles-feed-progress">
    <div class="candles-feed-progress-heading"><b>READ-ONLY CANDLE VALIDATION PROGRESS</b><strong id="candle-build-overall">0 / — · 0.0%</strong></div>
