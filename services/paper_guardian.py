@@ -62,7 +62,7 @@ def _close_with_verified_depth(position,quote,reason):
     except Exception:
         l2_valid = False
     if not l2_valid:
-        if reason not in {"AUTO_STOP","AUTO_TARGET","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}:
+        if reason not in {"AUTO_STOP","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}:
             raise ValueError("VERIFIED_L2_REQUIRED_FOR_NON_AUTOMATIC_EXIT")
         # Do not reuse depth-derived prices after the depth book failed validation.
         snapshot = dict(l1_snapshot)
@@ -174,8 +174,6 @@ def manage_strategy_positions(quotes_by_symbol):
             eod_freeze=(now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time())
             # The shared protective-management policy already evaluated this exact mark/current-stop pair.
             stop_hit=management["stop_hit"]
-            target=Decimal(p["target_price"])
-            target_hit=(mark>=target if side=="LONG" else mark<=target)
             candidate=management["candidate_stop"]
             improves=management["improves"]
             tightened_stop_hit=management["tightened_stop_hit"]
@@ -184,9 +182,8 @@ def manage_strategy_positions(quotes_by_symbol):
             if not time_exit_allowed and not recovery_exit_due and not (stop_hit or tightened_stop_hit):
                 actions.append({"position_id":p["position_id"],"action":"TIME_BASED_EXIT_UNAVAILABLE",
                     "reason":"CLOCK_SYNC_UNVERIFIED" if not clock_ok else "OPENED_AT_TIMESTAMP_INVALID"})
-            if stop_hit or tightened_stop_hit or target_hit or recovery_exit_due or (time_exit_allowed and eod_freeze):
+            if stop_hit or tightened_stop_hit or recovery_exit_due or (time_exit_allowed and eod_freeze):
                 reason=("AUTO_STOP" if stop_hit or tightened_stop_hit else
-                        "AUTO_TARGET" if target_hit else
                         "RECOVERY_PRIOR_SESSION" if prior_session else "EOD_SQUARE_OFF")
                 result=_close_with_verified_depth(p,q,reason)
                 actions.append({"position_id":p["position_id"],"action":"CLOSED","reason":reason,"result":result})
