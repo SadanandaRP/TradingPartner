@@ -358,7 +358,10 @@ function renderMonitor(m,gold){
  const guardianActions=Array.isArray(m?.management_actions)?m.management_actions:[];
  const guardianStatus=first(m,['management_actions_worker_status'],'STOPPED');
  const guardianCycle=m?.management_actions_cycle_at?time(m.management_actions_cycle_at):'No completed cycle';
- set('guardian-actions-status',String(guardianStatus)+' · '+guardianCycle+' · '+Number(m?.management_actions_cycles_completed||0)+' cycles');
+ const riskStatus=String(m?.guardian_risk_snapshot_status||'UNKNOWN');
+ const riskAge=m?.guardian_risk_snapshot_at?Math.max(0,Math.round(Date.now()/1000-Number(m.guardian_risk_snapshot_at)))+'s':'—';
+ const drawdown=m?.guardian_peak_drawdown_pct==null?'—':pct(m.guardian_peak_drawdown_pct);
+ set('guardian-actions-status',String(guardianStatus)+' · '+guardianCycle+' · '+Number(m?.management_actions_cycles_completed||0)+' cycles · RISK '+riskStatus+' '+riskAge+' · PEAK DD '+drawdown+(m?.guardian_peak_drawdown_active===true?' ACTIVE':''));
  const guardianTable=$('guardian-actions-table');
  if(guardianTable)guardianTable.innerHTML=guardianActions.map(a=>{
   const reason=a.reason||a.detail||a.result?.reason||a.result?.status||'—';
