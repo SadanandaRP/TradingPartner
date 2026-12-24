@@ -339,6 +339,14 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             account_equity=starting_capital+realised_total+account_unrealized
             if account_equity<=0:
                 raise ValueError("PAPER_ACCOUNT_EQUITY_DEPLETED")
+            carried=db.execute(
+                "SELECT position_id FROM positions WHERE status='OPEN' AND opened_at<? "
+                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
+                "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%' LIMIT 1",
+                (day_start,),
+            ).fetchone()
+            if carried:
+                raise ValueError("CARRIED_POSITION_RECOVERY_REQUIRED")
             daily_rows=db.execute(
                 "SELECT net_pnl FROM positions WHERE status='CLOSED' AND closed_at>=? AND closed_at<? "
                 "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
@@ -549,7 +557,7 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
             # still the latest ones before committing the paper fill.
             exit_check=_validate_exit_snapshot(
                 p,bid_d,ask_d,quote_snapshot,
-                allow_clock_unverified=(reason in {"AUTO_STOP","AUTO_TARGET"}),
+                allow_clock_unverified=(reason in {"AUTO_STOP","AUTO_TARGET","RECOVERY_PRIOR_SESSION"}),
                 allow_l1_fallback=(reason in {"AUTO_STOP","AUTO_TARGET","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}),
             )
             from services.quote_snapshot_store import read_quotes, read_depths
