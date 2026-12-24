@@ -1429,22 +1429,22 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const bucket=diag.latest_closed_bucket||{};
    const result=bucket.status||diag.status||candle.status||'WAITING';
    const reason=bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'';
-   const source=constructionCell([
-    'Observed <b>'+escHtml(observed)+'</b>',
-    'Consecutive <b>'+escHtml(diag.consecutive_completed_source_count??'—')+' / '+expected+'</b>',
+   const cell=constructionCell([
+    'Observed <b>'+escHtml(observed)+'</b> · Consecutive <b>'+escHtml(diag.consecutive_completed_source_count??'—')+' / '+expected+'</b>',
     'Source times <b>'+escHtml(sourceTimes)+'</b>',
-    escHtml(missing)
+    escHtml(missing),
+    chainStatus(result),
+    escHtml(reason)
    ]);
-   const output=constructionCell([chainStatus(result),escHtml(reason)]);
    const built=Math.max(0,Number(publication.builder_output_count||0));
    const published=publication.publication_submitted_at?built:0;
    const builderStamp=Number(publication.builder_output_timestamp||0);
    const storedStamp=Number(publication.stored_latest_timestamp||0);
    const committed=storedStamp>0&&builderStamp>0&&storedStamp>=builderStamp?1:0;
-   return {source,output,built,published,committed,storeTitle:reason||result};
+   return {cell,built,published,committed,storeTitle:reason||result};
   };
   const five=stageCell('5m'),fifteen=stageCell('15m');
-  constructionRows.push('<tr><td class="construction-symbol"><b>'+escHtml(symbol)+'</b></td><td>'+oneOutput+'</td><td>'+five.source+'</td><td>'+five.output+'</td><td>'+fifteen.source+'</td><td>'+fifteen.output+'</td></tr>');
+  constructionRows.push('<tr><td class="construction-symbol"><b>'+escHtml(symbol)+'</b></td><td>'+oneOutput+'</td><td>'+five.cell+'</td><td>'+fifteen.cell+'</td></tr>');
   const publicationFor=(tf)=>{
    const publication=item.candles?.[tf]?.publication_chain||{};
    const built=Math.max(0,Number(publication.builder_output_count||0));
@@ -1463,7 +1463,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   }
  });
  const constructionBody=$('candle-construction-table');
- if(constructionBody)constructionBody.innerHTML=constructionRows.join('')||'<tr><td colspan="6" class="empty-cell">No candle construction diagnostics available.</td></tr>';
+ if(constructionBody)constructionBody.innerHTML=constructionRows.join('')||'<tr><td colspan="4" class="empty-cell">No candle construction diagnostics available.</td></tr>';
  const storePublicationBody=$('candle-store-publication-table');
  if(storePublicationBody)storePublicationBody.innerHTML=storePublicationRows.join('')||'<tr><td colspan="5" class="empty-cell">No Candle Store publication diagnostics available.</td></tr>';
 
