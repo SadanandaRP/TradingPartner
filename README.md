@@ -40,16 +40,28 @@ The read-only API exposes FYERS connection status and quote endpoints under `/ap
 
 1. The application acquires an OS-level single-instance lock beside the configured SQLite database.
 2. It initializes the database and clears ephemeral historical market-data caches from the prior process. Durable paper positions, journal records, risk state and operator configuration are not deleted by this market-history reset.
-3. It starts the paper guardian, rolling-indicator worker and one FYERS read-only Data Socket, then starts the startup history preload and scanner workers.
-4. The preload fetches fresh provider history for the configured equities and index context: daily history (35 calendar days) and 5-minute history (23 calendar-day request window for equities/index context). It validates prior-session coverage, including the trailing 20 expected NSE sessions for 5-minute data. Per-symbol failures remain visible; a single equity history failure is not a blanket scanner block.
-5. Scanner history reads use the locally persisted preload data. The scanner does not dispatch historical-candle REST requests. Quote/depth checks remain separate market-data operations.
-6. Current-session candles are built only from observed FYERS socket ticks: 1-minute candles, then 5-minute candles, then 15-minute candles in sequential passes. No synthetic candles are created. Historical provider candles remain provenance-separated from socket-built current-session candles.
+3. It starts the Candle Store writer first, then the paper guardian, rolling-indicator worker and startup coordinators. After successful FYERS authentication, the WebSocket, candle-construction pipeline and history preload start independently at the next future 5-minute wall-clock boundary.
+4. The preload fetches fresh provider history for the configured equities and index context: daily history (35 calendar days) and 5-minute history (23 calendar-day request window for equities/index context). It validates prior-session coverage, including the trailing 20 expected NSE sessions for 5-minute data, then publishes validated 5-minute history and its real 15-minute aggregation into Candle Store with explicit history provenance. Per-symbol failures remain visible; a single equity history failure is not a blanket scanner block.
+5. Intraday scanner, integrity, rolling-indicator and candle-diagnostic reads come from Candle Store. Daily history remains in the local preload database. The scanner does not dispatch historical-candle REST requests. Quote/depth checks remain separate market-data operations.
+6. Current-session candles are built only from observed FYERS socket ticks: 1-minute candles, then 5-minute candles, then 15-minute candles in sequential passes. Completed rows are handed off to Candle Store through a bounded non-blocking queue; the socket/candle builder never waits for store processing. No synthetic candles are created. Historical provider candles remain provenance-separated from socket-built current-session candles.
 
 Startup preload is asynchronous: the worker is launched before the scanner worker, and symbols can continue warming after scanner startup. Index context and instrument metadata are checked separately from individual equity readiness.
 
+## Canonical Candle Store
+
+`services/candle_store.py` is the single downstream source for completed 1m, 5m and 15m candles and their rolling indexes.
+
+- The live candle builder publishes completed rows only. Its publication call is bounded and non-blocking; it does not acquire the store lock, wait for the writer, or run indicator/integrity work.
+- The startup history-preload worker is the only provider-history writer. It publishes validated 5m rows and real 15m aggregates tagged `FYERS_HISTORY_BOOTSTRAP`.
+- All other processes receive detached read-only copies. Scanner preparation, rolling indicators, integrity checks, API feed readiness and candle diagnostics cannot mutate the store.
+- Live builder rows retain their candle provenance and are tagged separately from history ingestion. A live row takes precedence over a history row at the same timestamp.
+- Duplicate/corrected rows are handled by the single store writer. A feed-generation change invalidates stale same-session live rows across all three timeframes while preserving historical warm-up.
+- The store contains completed candles only; forming candles remain owned by the live builder and are never represented as completed store rows.
+- Queue overflow or writer failure latches the store as DEGRADED and blocks Data Feed Quality. No missing batch is silently treated as complete.
+
 ## Rolling indicators
 
-A separate bounded-queue worker receives detached completed-candle snapshots after the candle-builder pipeline. It does not call FYERS or run in the socket callback. The worker seeds from locally preloaded history and calculates:
+A separate worker polls full read-only Candle Store revisions and calculates indicators asynchronously. It does not call FYERS, read socket candle caches, or run in the socket callback. The worker seeds from history rows in Candle Store and calculates:
 - EMA20, ATR14, session-reset VWAP and RVOL20 from completed 5-minute candles.
 - Conventional Wilder ADX14 from completed 15-minute candles.
 
@@ -58,7 +70,7 @@ Indicator snapshots are diagnostic inputs, not independent entry authorization. 
 ## Scanner and paper risk
 
 - Automatic scanner cadence: 5 minutes (300 seconds), single-flight.
-- Scanner history comes from the startup cache; per-symbol missing history is diagnosed rather than triggering scanner-side historical REST calls.
+- Intraday scanner history comes from Candle Store; daily context comes from the startup preload cache. Per-symbol missing history is diagnosed rather than triggering scanner-side historical REST calls.
 - Each symbol is evaluated independently where valid data is available. Missing or rejected symbols are reported as skips and do not automatically invalidate other symbols.
 - Strategy signals are proposals. The paper broker performs a separate serialized final check before creating a local simulated position.
 - Current Phase-1 limits in `services/paper_risk_config.py`: 2.00% equity risk per trade; 6.00% daily loss limit; 5.00% weekly warning (alert only); 8.00% weekly hard halt; 4.00% combined active stop-risk limit; maximum 2 open positions; maximum 3 daily losses; 98% cash-utilization cap; 2% participation cap; minimum 2.00R reward/risk.
