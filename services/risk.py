@@ -233,11 +233,10 @@ def active_position_stop_risk(positions, *, include_details=False, quote_rows=No
     total=Decimal("0");issues=[];legacy_proxy_symbols=[]
     active=[p for p in positions if p.get("status")=="OPEN"]
     current_spreads={}
-    canonical_by_symbol={}
+    from services.market_data import canonical_symbol,validate_quote
     if active:
         try:
             from services.quote_snapshot_store import read_quotes
-            from services.market_data import canonical_symbol,validate_quote
             canonical_symbols=list(dict.fromkeys(
                 canonical_symbol(p.get("symbol") or "") for p in active
             ))
@@ -261,13 +260,6 @@ def active_position_stop_risk(positions, *, include_details=False, quote_rows=No
                     current_spreads[symbol]=(ask-bid)/midpoint*Decimal("100")
         except (ImportError,KeyError,TypeError,ValueError,ArithmeticError):
             current_spreads={}
-        for position in active:
-            try:
-                canonical_by_symbol[str(position.get("symbol") or "")]=canonical_symbol(
-                    position.get("symbol") or ""
-                )
-            except (NameError,TypeError,ValueError):
-                pass
 
     for p in active:
         try:
@@ -291,7 +283,6 @@ def active_position_stop_risk(positions, *, include_details=False, quote_rows=No
             if residual<=0:
                 reserve=initial_r*Decimal(".35")
                 effective_stop=(entry-reserve if side=="LONG" else entry+reserve)
-            from services.market_data import canonical_symbol
             symbol=canonical_symbol(p.get("symbol") or "")
             current_spread=current_spreads.get(symbol)
             if current_spread is None:
