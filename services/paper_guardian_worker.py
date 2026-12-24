@@ -1,4 +1,4 @@
-"""Local daemon for strategy-managed PAPER position protection; scanner owns automatic entries."""
+"""Local daemon for all open PAPER position protection; scanner owns automatic entries."""
 import logging
 import threading
 import time
@@ -73,7 +73,7 @@ def _run():
     while not _stop.is_set():
         _update(last_heartbeat_at=time.time())
         try:
-            active = [p for p in positions() if p["status"] == "OPEN" and p.get("strategy_managed")]
+            active = [p for p in positions() if p["status"] == "OPEN"]
             if active:
                 mapping = _build_position_quote_map(active)
                 actions = manage_strategy_positions(mapping)
