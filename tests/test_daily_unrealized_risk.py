@@ -42,13 +42,22 @@ def _open_position():
 
 
 def test_daily_paper_stats_includes_open_position_unrealized_loss(monkeypatch):
-    import services.fyers_data_socket as socket
+    import time
     import services.market_data as market_data
+    from services import quote_snapshot_store
 
     monkeypatch.setattr(risk, "connect", lambda: _DB([_open_position()]))
-    monkeypatch.setattr(socket, "quote_snapshot", lambda symbol: {
-        "bid": "90", "ask": "90.1", "ltp": "90", "volume": 10000,
-        "last_trade_timestamp": 1796702400, "received_at": 1796702400,
+    monkeypatch.setattr(risk, "consecutive_paper_loss_count", lambda db: 0)
+    monkeypatch.setattr(risk, "update_peak_equity_drawdown_state", lambda *args, **kwargs: {
+        "peak_equity": "100000", "drawdown_pct": "0", "limit_pct": "10",
+        "threshold_active": False,
+    })
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda symbols, max_age_seconds=15: {
+        "NSE:TCS-EQ": {
+            "bid": "90", "ask": "90.1", "ltp": "90", "volume": 10000,
+            "last_trade_timestamp": time.time(), "received_at": time.time(),
+            "source": "FYERS_DATA_SOCKET",
+        }
     })
     monkeypatch.setattr(market_data, "canonical_symbol", lambda symbol: symbol)
     monkeypatch.setattr(market_data, "validate_quote", lambda **kwargs: {
@@ -74,10 +83,10 @@ def test_daily_paper_stats_includes_open_position_unrealized_loss(monkeypatch):
 
 
 def test_daily_paper_stats_fails_closed_when_open_position_mark_is_missing(monkeypatch):
-    import services.fyers_data_socket as socket
+    from services import quote_snapshot_store
 
     monkeypatch.setattr(risk, "connect", lambda: _DB([_open_position()]))
-    monkeypatch.setattr(socket, "quote_snapshot", lambda symbol: None)
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda symbols, max_age_seconds=15: {})
 
     result = risk.daily_paper_stats(
         datetime(2026, 12, 8, 10, 0, tzinfo=IST)
@@ -107,8 +116,13 @@ def test_daily_risk_ignores_test_and_demo_positions(monkeypatch):
             if "status='OPEN'" in query: return _Rows(opened)
             return _Rows([{"n": 0}])
     monkeypatch.setattr(risk, "connect", lambda: _RiskDB())
-    import services.fyers_data_socket as socket
-    monkeypatch.setattr(socket, "quote_snapshot", lambda symbol: (_ for _ in ()).throw(
+    from services import quote_snapshot_store
+    monkeypatch.setattr(risk, "consecutive_paper_loss_count", lambda db: 0)
+    monkeypatch.setattr(risk, "update_peak_equity_drawdown_state", lambda *args, **kwargs: {
+        "peak_equity": "100000", "drawdown_pct": "0", "limit_pct": "10",
+        "threshold_active": False,
+    })
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda *args, **kwargs: (_ for _ in ()).throw(
         AssertionError("Test/demo open positions must not affect account marks")))
     monkeypatch.setattr(risk, "paper_performance", lambda: {
         "capital_configured": True, "balance": 100000,
@@ -144,6 +158,7 @@ def test_assess_new_entry_blocks_when_realized_plus_unrealized_loss_hits_daily_c
         "journal_available": True, "mark_available": True,
         "consecutive_losses": 0, "weekly_available": True,
         "weekly_halted": False, "weekly_loss_pct": 0,
+        "peak_drawdown_active": False,
     })
 
     result = risk.assess_new_entry(
