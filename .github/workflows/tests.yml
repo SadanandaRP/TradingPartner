@@ -67,6 +67,7 @@ jobs:
           tests/test_dashboard_market_intelligence.py::test_dashboard_quote_snapshot_uses_canonical_store_without_rest_during_scanner_priority
           tests/test_dashboard_market_intelligence.py::test_dashboard_depth_endpoint_yields_while_scanner_has_priority
           tests/test_api_safety_connections.py::test_fastapi_lifespan_starts_and_stops_all_background_services
+          tests/test_api_safety_connections.py::test_healthz_exposes_safe_worker_diagnostics_without_tokens
       - name: Run automated tests
         run: python -m pytest -q --cov=services.scanner --cov=services.scan_validation --cov-branch --cov-report=term-missing --cov-fail-under=100
       - name: Measure research scanner worker coverage
