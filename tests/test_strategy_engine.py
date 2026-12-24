@@ -320,7 +320,7 @@ def test_strategy_signal_preserves_tick_size_for_executable_entry_contract(monke
     session[-5].update({"open":"100", "high":"101", "low":"99", "close":"100.5"})
     session[-4].update({"open":"100.5", "high":"102", "low":"100", "close":"101.5"})
     session[-3].update({"open":"101.5", "high":"103", "low":"101", "close":"102.5"})
-    session[-2].update({"open":"102.5", "high":"102.8", "low":"101", "close":"101.5"})
+    session[-2].update({"open":"102.5", "high":"102.8", "low":"101.7", "close":"101.8"})
     session[-1].update({"open":"101.5", "high":"103", "low":"101.2", "close":"102.5"})
     impulse = session[-5:-2]
     pullback = session[-2:-1]
@@ -334,8 +334,8 @@ def test_strategy_signal_preserves_tick_size_for_executable_entry_contract(monke
     monkeypatch.setattr(engine, "trigger_diagnostic", lambda *args: {"passed": True, "failed_checks": []})
     monkeypatch.setattr(engine, "score_signal", lambda parts: Decimal("90"))
     monkeypatch.setattr(engine, "stop_and_runway_diagnostic", lambda *args: (
-        {"stop": Decimal("100.5"), "one_r": Decimal("2"), "runway": Decimal("6"),
-         "r_available": Decimal("3"), "target": Decimal("102")}, None))
+        {"stop": Decimal("101.2"), "one_r": Decimal("1.3"), "runway": Decimal("6"),
+         "r_available": Decimal("4.6"), "target": Decimal("105.1")}, None))
 
     result = engine.evaluate_setup("TEST", bars(60), bars(60), tick_size="0.05",
         obstacles=["110"], adr_abs="20", day_range="3", day_open="100",
