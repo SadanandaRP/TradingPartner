@@ -202,16 +202,28 @@
 
 <article class="candles-coverage-panel candles-source-chain-panel">
   <div class="candles-section-heading">
-   <div><div class="candles-section-index">02 / SOURCE-TO-STORE TRACE</div><h3>Builder → publication → committed store row</h3><p>Each interval is shown in dependency order. Compare source timestamps, builder output, queue submission, writer acknowledgement, committed output timestamp, stored row, provenance and exact blockers.</p></div>
+   <div><div class="candles-section-index">02 / CANDLE CONSTRUCTION</div><h3>Per-symbol candle construction</h3><p>Construction evidence only: completed 1m output, five completed 1m constituents for each 5m candle, and three completed 5m constituents for each 15m candle.</p></div>
    <span class="candles-readonly-tag">PER SYMBOL · LIVE</span>
   </div>
   <div class="table-scroll candles-construction-scroll">
    <table class="wide-table candles-construction-table">
     <thead>
-     <tr><th rowspan="2">SYMBOL</th><th colspan="2">01 / 1-MINUTE CONSTRUCTION</th><th colspan="2">02 / 5-MINUTE CONSTRUCTION</th><th colspan="2">03 / 15-MINUTE CONSTRUCTION</th></tr>
-     <tr><th>TICK SOURCE</th><th>1M OUTPUT</th><th>5 × COMPLETED 1M SOURCES</th><th>5M OUTPUT / STORE</th><th>3 × COMPLETED 5M SOURCES</th><th>15M OUTPUT / STORE</th></tr>
+     <tr><th>SYMBOL</th><th>01 / 1M OUTPUT</th><th>02 / 5M SOURCE CHAIN</th><th>02 / 5M CONSTRUCTION</th><th>03 / 15M SOURCE CHAIN</th><th>03 / 15M CONSTRUCTION</th></tr>
     </thead>
-    <tbody id="candle-construction-table"><tr><td colspan="7" class="empty-cell">Waiting for unified candle construction diagnostics.</td></tr></tbody>
+    <tbody id="candle-construction-table"><tr><td colspan="6" class="empty-cell">Waiting for candle construction diagnostics.</td></tr></tbody>
+   </table>
+  </div>
+ </article>
+
+ <article class="candles-coverage-panel candles-store-publication-panel">
+  <div class="candles-section-heading">
+   <div><div class="candles-section-index">03 / CANDLE STORE</div><h3>Builder → publication → committed store</h3><p>Separate publication ledger for each symbol and timeframe. Counts show builder rows, submitted rows and latest-row commit confirmation.</p></div>
+   <span class="candles-readonly-tag">CANONICAL STORE · READ ONLY</span>
+  </div>
+  <div class="table-scroll candles-construction-scroll">
+   <table class="wide-table candles-construction-table candles-store-table">
+    <thead><tr><th>SYMBOL</th><th>INTERVAL</th><th>BUILT</th><th>PUBLISHED</th><th>COMMITTED</th></tr></thead>
+    <tbody id="candle-store-publication-table"><tr><td colspan="5" class="empty-cell">Waiting for Candle Store publication diagnostics.</td></tr></tbody>
    </table>
   </div>
  </article>
