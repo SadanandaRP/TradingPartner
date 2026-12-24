@@ -9,7 +9,6 @@ from decimal import Decimal,InvalidOperation
 from math import sqrt
 from zoneinfo import ZoneInfo
 from core.time_utils import require_aware,normalize_epoch_seconds,epoch_ist_date,epoch_datetime
-from services.fyers_history import fetch_history
 from services.market_data import (
     MarketDataUnavailable,canonical_symbol,fetch_live_quotes_with_depth,fetch_live_depth,attach_market_depth
 )
@@ -27,38 +26,50 @@ def current_5m_bar_observation(symbol, *, now=None):
     bar_local=epoch_datetime(bar_start).astimezone(IST)
     if bar_local.date()!=local.date() or not (time(9,15)<=bar_local.time().replace(tzinfo=None)<time(15,30)):
         raise MarketDataUnavailable("Current 5m interval is outside the NSE regular session.")
-    # Prefer the active local 5m candle when its cumulative-volume baseline
-    # is known and the socket has no unresolved reconnect gap. Otherwise retain
-    # the existing broker-history observation as the recovery path.
+    # Active-bar volume is live transport evidence, not completed candle history.
+    # Read it only from the current socket observation. Never issue a REST history
+    # request from the candidate/portfolio path; missing evidence fails closed.
     try:
         from services.fyers_data_socket import snapshot as socket_snapshot, candle_snapshot
-        feed=socket_snapshot()
-        if (feed.get("connected") and not feed.get("recovery_required")
-                and not feed.get("reconnect_gap_detected")):
-            local_bars=candle_snapshot(canonical_symbol(symbol),5,completed_only=False)
-            local_active=[x for x in local_bars if x["timestamp"]==bar_start]
-            if len(local_active)==1:
-                bar=local_active[0]
-                if bar.get("volume_baseline_valid") and bar.get("ticks",0)>0:
-                    volume=Decimal(str(bar["volume"]))
-                    if volume>0:
-                        return {"symbol":canonical_symbol(symbol),"bar_start":bar_start,
-                            "bar_end":bar_start+300,"observed_at_utc":moment.astimezone(timezone.utc).isoformat(),
-                            "volume":format(volume,"f"),"source":"FYERS_DATA_SOCKET_ACTIVE_5M_BAR"}
-    except (ImportError,ValueError,TypeError,KeyError,InvalidOperation):
-        pass
-    rows=fetch_history(symbol,"5",1,use_cache=False)
-    active=[x for x in rows if normalize_epoch_seconds(x["timestamp"])==bar_start]
-    if len(active)!=1:
-        raise MarketDataUnavailable("FYERS has not supplied the current active 5m candle; participation is unknown.")
-    try:volume=Decimal(str(active[0]["volume"]))
-    except (InvalidOperation,TypeError,ValueError) as exc:
-        raise MarketDataUnavailable("Current FYERS 5m volume is invalid.") from exc
-    if not volume.is_finite() or volume<=0:
-        raise MarketDataUnavailable("Current FYERS 5m cumulative volume is zero or invalid.")
-    return {"symbol":canonical_symbol(symbol),"bar_start":bar_start,
-        "bar_end":bar_start+300,"observed_at_utc":moment.astimezone(timezone.utc).isoformat(),
-        "volume":format(volume,"f"),"source":"FYERS_CURRENT_5M_BAR"}
+        feed = socket_snapshot()
+        if (
+            not feed.get("connected")
+            or feed.get("recovery_required")
+            or feed.get("reconnect_gap_detected")
+        ):
+            raise MarketDataUnavailable("LIVE_SOCKET_NOT_READY_FOR_ACTIVE_5M_VOLUME")
+        local_bars = candle_snapshot(
+            canonical_symbol(symbol), 5, completed_only=False,
+        )
+        local_active = [
+            row for row in local_bars
+            if int(row.get("timestamp", -1)) == bar_start
+        ]
+        if len(local_active) != 1:
+            raise MarketDataUnavailable("FYERS_CURRENT_ACTIVE_5M_CANDLE_UNAVAILABLE")
+        bar = local_active[0]
+        if (
+            bar.get("volume_baseline_valid") is not True
+            or int(bar.get("ticks") or 0) <= 0
+        ):
+            raise MarketDataUnavailable("FYERS_CURRENT_ACTIVE_5M_VOLUME_UNVERIFIED")
+        volume = Decimal(str(bar.get("volume")))
+        if not volume.is_finite() or volume <= 0:
+            raise MarketDataUnavailable("FYERS_CURRENT_ACTIVE_5M_VOLUME_INVALID")
+        return {
+            "symbol": canonical_symbol(symbol),
+            "bar_start": bar_start,
+            "bar_end": bar_start + 300,
+            "observed_at_utc": moment.astimezone(timezone.utc).isoformat(),
+            "volume": format(volume, "f"),
+            "source": "FYERS_DATA_SOCKET_ACTIVE_5M_BAR",
+        }
+    except MarketDataUnavailable:
+        raise
+    except (ImportError, ValueError, TypeError, KeyError, InvalidOperation) as exc:
+        raise MarketDataUnavailable(
+            "FYERS_CURRENT_ACTIVE_5M_VOLUME_UNAVAILABLE:" + type(exc).__name__
+        ) from exc
 
 def build_portfolio_liquidity_book(open_positions, candidate):
     """Build observed exit depth and active 5m volume for every open/proposed position."""

@@ -29,7 +29,7 @@ The startup preload worker owns FYERS historical-candle requests. After successf
 
 The 5-minute history is checked against the trailing 20 expected NSE sessions. Daily history is checked for sufficient prior-session coverage. Preload runs asynchronously and reports readiness/errors per symbol. NIFTY 50 and India VIX index context are loaded first; equity preloads then run with bounded concurrency. An individual equity history failure is a symbol-level diagnostic, not a blanket failure for all other symbols.
 
-Intraday scanner, integrity, rolling-indicator and candle-diagnostic reads come only from Candle Store. Daily context reads the local preload cache. Scanner cycles do not issue historical REST requests. Quote/depth REST operations are separate and remain subject to the shared provider limiter.
+Intraday scanner, integrity, rolling-indicator and candle-diagnostic reads come only from Candle Store. Daily context reads the local preload cache. Scanner cycles do not issue historical REST requests. Quote/depth REST operations are separate and remain subject to the shared provider limiter. Candidate and portfolio evaluation must not dispatch historical REST requests; an unavailable live active-5m volume observation fails closed rather than falling back to history.
 
 ## Rolling-indicator worker
 
