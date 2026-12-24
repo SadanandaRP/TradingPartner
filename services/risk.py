@@ -146,8 +146,14 @@ def daily_paper_stats(now=None):
                     "weekly_available":False,"weekly_halted":None,"weekly_warning":False}
     unrealized=Decimal("0")
     try:
-        from services.fyers_data_socket import quote_snapshot
+        from services.quote_snapshot_store import read_quotes
         from services.market_data import canonical_symbol,validate_quote
+        open_symbols = [
+            canonical_symbol(position["symbol"])
+            for position in open_rows
+            if not _is_test_or_demo_symbol(position["symbol"])
+        ]
+        quote_rows = read_quotes(open_symbols)
         for position in open_rows:
             if _is_test_or_demo_symbol(position["symbol"]):
                 continue
@@ -155,7 +161,7 @@ def daily_paper_stats(now=None):
             # A carried position is abnormal, but excluding it could permit new
             # risk while the existing book is already deeply underwater.
             symbol=canonical_symbol(position["symbol"])
-            quote=quote_snapshot(symbol)
+            quote=quote_rows.get(symbol)
             if not quote:
                 raise ValueError("OPEN_POSITION_MARK_UNAVAILABLE")
             check=validate_quote(bid=quote.get("bid"),ask=quote.get("ask"),
