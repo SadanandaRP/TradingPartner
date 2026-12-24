@@ -1644,7 +1644,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     from core.database import connect
     from core.journal import append_event
     from services.paper_broker import open_position,positions
-    from services.paper_performance import paper_performance
+    from services.paper_performance import paper_performance, is_test_or_demo_trade
     from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MINIMUM_REWARD_RISK
     scan_started_at=datetime.now(timezone.utc).isoformat()
     result=scan(symbols)
@@ -1712,7 +1712,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
         # checks. The broker remains the atomic final authority at commit.
         current_positions=[]
         try:
-            current_positions=positions()
+            current_positions=[p for p in positions() if not is_test_or_demo_trade(p)]
             paper_stage="FRESH_QUOTE_CHECK"
             q=next((x for x in fetch_live_quotes_with_depth([symbol], include_depth=False, allow_rest_fallback=False) if x["symbol"]==symbol),None)
             paper_context["quote"]={
