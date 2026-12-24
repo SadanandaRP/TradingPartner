@@ -3103,6 +3103,11 @@ def snapshot():
                 )
             publication_chain = {
                 "status": publication_state,
+                "store_health_status": store_diagnostics.get("status"),
+                "store_worker_alive": store_diagnostics.get("worker_alive"),
+                "store_queue_depth": store_diagnostics.get("queue_depth"),
+                "store_overflow_latched": store_diagnostics.get("overflow_latched"),
+                "store_last_error": store_diagnostics.get("last_error"),
                 "builder_output_timestamp": builder_output_timestamp,
                 "builder_output_count": submitted.get("row_count"),
                 "publication_id": publication_id,
