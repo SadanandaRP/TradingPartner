@@ -38,7 +38,7 @@ def test_rest_dispatch_uses_one_central_budget_gate(monkeypatch):
     monkeypatch.setattr(market_data, "_wait_for_depth_rate_slot",
                         lambda *, max_wait_seconds: calls.append(("slot", max_wait_seconds)))
     monkeypatch.setattr(fyers_connection, "_invoke_fyers_rest",
-                        lambda method, args, kwargs: {"s": "ok", "method": method, "kwargs": kwargs})
+                        lambda method, args, kwargs, dispatch_timestamp_callback: {"s": "ok", "method": method, "kwargs": kwargs})
 
     result = fyers_connection.run_fyers_rest_call(
         "history", {"symbol": "NSE:RELIANCE-EQ"},
@@ -64,7 +64,7 @@ def test_rest_dispatch_waits_for_short_cooldown_within_history_budget(monkeypatc
     )
     monkeypatch.setattr(
         fyers_connection, "_invoke_fyers_rest",
-        lambda method, args, kwargs: {"s": "ok"},
+        lambda method, args, kwargs, dispatch_timestamp_callback: {"s": "ok"},
     )
 
     result = fyers_connection.run_fyers_rest_call(
