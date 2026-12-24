@@ -709,6 +709,7 @@ def _reconcile_from_store_locked() -> None:
                 "feed_generation": _GENERATION, "submitted_at": time.time(),
             }
             if not _SUBMIT_LOCK.acquire(blocking=False):
+                _LAST_RECONCILE_REVISION.pop(symbol, None)
                 _OVERFLOW_EVENT.set()
                 continue
             try:
@@ -720,6 +721,7 @@ def _reconcile_from_store_locked() -> None:
                     _STATE["reconciled_1m"] += 1
                 except queue.Full:
                     _SCHEDULED.discard(key)
+                    _LAST_RECONCILE_REVISION.pop(symbol, None)
                     _OVERFLOW_EVENT.set()
             finally:
                 _SUBMIT_LOCK.release()
