@@ -1392,9 +1392,9 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.priceValid+' / '+(expected||'—')+'</td><td>'+row.sourceValid+' / '+(expected||'—')+'</td><td>'+row.feedValid+' / '+(row.feedRequired||'—')+'</td><td>'+gapCell+'</td></tr>';
  }).join('')||'<tr><td colspan="6">No candle quality snapshot has been published yet. Waiting for the next completed build and validation cycle.</td></tr>';
 
- const chainTimeList=(values)=>Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—';
+ const chainTimeList=(values)=>Array.isArray(values)&&values.length?values.map(fmtTime).join(' · '):'—';
  const chainRows=Array.isArray(p.feed_diagnostics?.candles?.per_symbol_candle_diagnostics)?p.feed_diagnostics.candles.per_symbol_candle_diagnostics:[];
- const chainCell=value=>'<span class="candles-chain-value">'+escHtml(value||'—')+'</span>';
+ const chainStatus=(value)=>{const v=String(value||'UNKNOWN').toUpperCase();const tone=['READY','ACKNOWLEDGED','STORED','COMPLETE','VALID'].includes(v)?'pass':['BLOCKED','REJECTED','ERROR','FAILED','MISMATCH'].some(x=>v.includes(x))?'fail':'pending';return '<span class="candle-clean-state '+tone+'">'+escHtml(v.replaceAll('_',' '))+'</span>';};
  const chainBody=(tf)=>{
   const body=$('candle-chain-'+tf);if(!body)return;
   const rows=symbols.map(item=>{
@@ -1402,78 +1402,31 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const candle=item.candles?.[tf]||{};
    const diag=candle.construction_diagnostic||{};
    const audit=chainRows.find(entry=>entry.symbol===symbol)?.[tf]||{};
-   const constituents=Array.isArray(audit.constituents)?audit.constituents:[];
-   const constituentTimes=constituents.map(source=>fmtTime(source.timestamp)).filter(value=>value!=='—');
    const publication=candle.publication_chain||{};
-   const builderOutput=publication.builder_output_timestamp?fmtTime(publication.builder_output_timestamp)+' · '+Number(publication.builder_output_count||0)+' row(s)':'—';
-   const publicationText=String(publication.status||'WAITING_FOR_BUILDER_OUTPUT')+' · STORE '+String(publication.store_health_status||'UNKNOWN')+(publication.store_worker_alive===true?' / WORKER ALIVE':' / WORKER NOT ALIVE')+' · Q '+Number(publication.store_queue_depth||0)+(publication.store_overflow_latched?' · OVERFLOW LATCHED':'')+(publication.store_last_error?' · '+String(publication.store_last_error):'')+(publication.publication_submitted_at?' · submitted '+fmtTime(publication.publication_submitted_at):'');
-   const storeAcceptance=publication.status==='PUBLICATION_QUEUE_REJECTED'?'QUEUE REJECTED · OVERFLOW':publication.status==='STORE_NOT_RUNNING'?'STORE NOT RUNNING':publication.status==='STORE_REJECTED_ROWS'?'REJECTED '+Number(publication.store_rejected_rows||0)+' row(s)':publication.status==='STORE_TIMESTAMP_MISMATCH'?'ACK TIMESTAMP MISMATCH':publication.store_acknowledged_at?'WRITER ACK '+fmtTime(publication.store_acknowledged_at)+' · COMMITTED OUTPUT '+fmtTime(publication.store_acknowledged_timestamp)+' · '+Number(publication.publication_lag_ms||0).toFixed(1)+' ms · inserted '+Number(publication.store_inserted_rows||0)+' / corrected '+Number(publication.store_corrected_rows||0)+' / duplicate '+Number(publication.store_duplicate_rows||0):publication.status==='QUEUED_FOR_STORE'?'QUEUED · PUB '+String(publication.publication_id||'—')+' · WAITING FOR WRITER':'NO STORE ACK';
-   const storedOutput=publication.stored_latest_timestamp?'LATEST STORED '+fmtTime(publication.stored_latest_timestamp)+' · '+String(publication.stored_latest_provenance||'UNKNOWN')+(publication.stored_latest_published_at?' · published '+fmtTime(publication.stored_latest_published_at):'')+(publication.stored_latest_ingested_at?' · ingested '+fmtTime(publication.stored_latest_ingested_at):''):'NO LIVE ROW IN STORE';
-   const expectedSources=Number(diag.expected_source_count)||(tf==='5m'?5:tf==='15m'?3:0);
-   const observed=diag.observed_source_count!==null && diag.observed_source_count!==undefined && Number.isFinite(Number(diag.observed_source_count))?Number(diag.observed_source_count):null;
-   const count=expectedSources?(observed===null?'—':String(observed))+'/'+expectedSources:(observed===null?'—':String(observed));
-   if(tf==='15m' && diag.required_for_scanner===false){
-    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>N/R</td><td>N/R</td><td>N/R</td><td>N/R</td><td>N/R</td><td>N/R</td><td>Not required for scanner</td><td>NOT REQUIRED · INDIAVIX IS 5M-ONLY</td></tr>';
-   }
-   const missing=chainTimeList(diag.missing_source_timestamps);
-   const unconfirmed=chainTimeList(diag.unconfirmed_source_timestamps);
-   const forming=chainTimeList(diag.forming_source_timestamps);
-   const pending=chainTimeList(diag.pending_source_timestamps);
-   const auditReason=(audit.reasons||[]).join(', ');
-   const bucket=diag.latest_closed_bucket||{};
-   // An active bucket is incomplete until its close; ignore stale audit reasons.
-   const isBuilding=diag.status==='WAITING';
-   const buildState=isBuilding
-    ? 'BUILDING · '+(diag.reason||'WAITING_FOR_BUCKET_CLOSE')
-    : bucket.status
-     ? bucket.status+(bucket.reason?' · '+bucket.reason:'')
-     : diag.status==='BLOCKED' || diag.status==='READY'
-      ? diag.status+(diag.reason?' · '+diag.reason:'')
-      : auditReason||diag.reason||diag.status||candle.status||'No rejection reason reported';
    if(tf==='1m'){
     const socket=socketRows.find(entry=>entry.symbol===symbol)||{};
-    const pipe=socket.candle_pipeline||{};
-    const continuity=socket.local_1m_session_continuity||{};
-    const last=pipe.last_exchange_timestamp||diag.latest_source_timestamp||null;
-    const status=(continuity.status||'UNVERIFIED')+' · '+(diag.reason||diag.status||candle.status||'Source capture active');
-    const recentExpected=Number(continuity.recent_expected_minutes||0);
-    const recentCompleted=Number(continuity.recent_completed_minutes||0);
-    const recentForming=Number(continuity.recent_forming_minutes||0);
-    const recentUnconfirmed=Number(continuity.recent_unconfirmed_minutes||0);
-    const recentMissing=Number(continuity.recent_missing_minutes||0);
-    const recentFeedGaps=Number(continuity.recent_feed_gap_minutes||0);
-    const recentObserved=Number(continuity.recent_observed_minutes||0);
-    const range=continuity.recent_window_start&&continuity.recent_window_end
-      ? fmtTime(continuity.recent_window_start)+' – '+fmtTime(continuity.recent_window_end)
-      : (continuity.recent_window_status||'No closed session minutes');
-    const unconfirmedReasons=Object.fromEntries((continuity.recent_unconfirmed_details||[]).map(item=>[item.timestamp,item.reason||'UNCONFIRMED']));
-    const unconfirmedLine=Array.isArray(continuity.recent_unconfirmed_timestamps)&&continuity.recent_unconfirmed_timestamps.length
-      ?continuity.recent_unconfirmed_timestamps.map(stamp=>fmtTime(stamp)+' '+(unconfirmedReasons[stamp]||'NO_COMPLETED_SOURCE_ROW_OR_INSUFFICIENT_CALLBACK_EVIDENCE')).join(', ')
-      :'—';
-    const detailTimes=[
-      ['Completed',continuity.recent_completed_timestamps],
-      ['Unconfirmed',unconfirmedLine],
-      ['Missing / no trade',continuity.recent_missing_timestamps],
-      ['Feed gap',continuity.recent_feed_gap_timestamps],
-      ['Forming',continuity.recent_forming_timestamps]
-    ].map(([label,values])=>label+': '+(typeof values==='string'?values:Array.isArray(values)&&values.length?values.map(fmtTime).join(', '):'—')).join('\\n');
-    const recentRowUnconfirmed=Number(continuity.recent_row_unconfirmed_minutes||0);
-    const recentUnobserved=Number(continuity.recent_unobserved_unconfirmed_minutes||0);
-    const coverage='Last closed minutes '+recentObserved+'/'+recentExpected+' observed · completed '+recentCompleted+' · unconfirmed '+recentUnconfirmed+' (rows '+recentRowUnconfirmed+', no row '+recentUnobserved+') · no-trade '+recentMissing+' · feed gaps '+recentFeedGaps+' · forming '+recentForming+' · '+range;
-    const bars=Number(pipe.one_minute_bars_created||0)+' created';
-    const barTitle='Recent window status: '+(continuity.recent_status||continuity.status||'—')+'\\nFull-session status: '+(continuity.session_status||'—')+'\\nCompleted session minutes: '+Number(continuity.completed_minutes||0)+' / '+Number(continuity.expected_minutes_from_open||0)+'\\nUnconfirmed elapsed minutes: '+Number(continuity.unconfirmed_minutes||0)+'\\nRaw callbacks: '+Number(socket.raw_callback_count||0)+'\\nLast callback: '+fmtTime(socket.last_raw_callback_at)+'\\nLast rejection: '+(pipe.last_rejection_reason||'None reported')+'\\n'+detailTimes;
-    const reason=status+(continuity.session_reason?' · '+continuity.session_reason:'');
-     return '<tr><td><b>'+escHtml(symbol)+'</b></td><td title="'+escHtml(barTitle)+'">'+escHtml(bars)+'</td><td>'+escHtml(fmtTime(last))+'</td><td title="Accepted socket updates / rejected socket updates">'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</td><td>'+chainCell(builderOutput)+'</td><td>'+chainCell(publicationText)+'</td><td>'+chainCell(storeAcceptance+' · '+storedOutput)+'</td><td title="'+escHtml(detailTimes)+'">'+chainCell(reason+' · '+coverage)+'</td></tr>';
+    const pipe=socket.candle_pipeline||{};const continuity=socket.local_1m_session_continuity||{};
+    const state=continuity.status||diag.status||candle.status||'WAITING';
+    const coverage='Completed '+Number(continuity.recent_completed_minutes||0)+' · Unconfirmed '+Number(continuity.recent_unconfirmed_minutes||0)+' · No trade '+Number(continuity.recent_no_trade_minutes||continuity.recent_missing_minutes||0)+' · Feed gaps '+Number(continuity.recent_feed_gap_minutes||0)+' · Forming '+Number(continuity.recent_forming_minutes||0);
+    const latest=pipe.last_exchange_timestamp||diag.latest_source_timestamp;
+    const detail=[continuity.session_reason,pipe.last_rejection_reason].filter(Boolean).join(' · ');
+    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td class="num">'+Number(socket.raw_callback_count||0)+'</td><td class="num">'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</td><td class="num">'+Number(pipe.one_minute_bars_created||0)+'</td><td>'+escHtml(fmtTime(latest))+'</td><td>'+escHtml(coverage)+'</td><td>'+chainStatus(state)+'</td><td>'+escHtml(detail||'—')+'</td></tr>';
    }
-   const activeSourceTimes=Array.isArray(diag.observed_source_timestamps)?diag.observed_source_timestamps:diag.source_timestamps;
-   const sourceTimes=chainTimeList(activeSourceTimes);
-   const missingText=diag.diagnostic_available===false?'Awaiting source-chain diagnostic':['Missing: '+missing,'Unconfirmed: '+unconfirmed,'Forming: '+forming,'Pending close: '+pending].filter(value=>!value.endsWith('—')).join(' · ')||'None reported';
-   const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?Number(diag.consecutive_completed_source_count):'—';
-   const completion=diag.latest_closed_bucket?.status||diag.status||candle.status||'NOT VERIFIED';
-   const resultText=isBuilding?buildState:(completion+' · '+buildState);
-    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td>'+escHtml(count)+'</td><td>'+escHtml(consecutive)+'</td><td>'+chainCell(sourceTimes)+'</td><td>'+chainCell(builderOutput)+'</td><td>'+chainCell(publicationText)+'</td><td>'+chainCell(storeAcceptance+' · '+storedOutput)+'</td><td>'+chainCell(missingText)+'</td><td>'+chainCell(resultText)+'</td></tr>';
+   if(tf==='15m'&&diag.required_for_scanner===false)return '<tr><td><b>'+escHtml(symbol)+'</b></td><td colspan="7">NOT REQUIRED · VIX IS 5M-ONLY</td></tr>';
+   const expected=Number(diag.expected_source_count)||(tf==='5m'?5:3);
+   const observed=diag.observed_source_count===null||diag.observed_source_count===undefined?'—':String(diag.observed_source_count)+' / '+expected;
+   const sourceTimes=chainTimeList(diag.observed_source_timestamps||diag.source_timestamps||audit.constituents?.map(x=>x.timestamp));
+   const builder=publication.builder_output_timestamp?fmtTime(publication.builder_output_timestamp)+' · '+Number(publication.builder_output_count||0)+' row(s)':'—';
+   const submitted=publication.publication_submitted_at?fmtTime(publication.publication_submitted_at):'—';
+   const ack=publication.store_acknowledged_at?fmtTime(publication.store_acknowledged_at)+' · '+Number(publication.publication_lag_ms||0).toFixed(1)+' ms':'—';
+   const stored=publication.stored_latest_timestamp?fmtTime(publication.stored_latest_timestamp)+' · '+String(publication.stored_latest_provenance||'—'):'—';
+   const pubStatus=publication.status||'WAITING';
+   const missing=[['Missing',diag.missing_source_timestamps],['Unconfirmed',diag.unconfirmed_source_timestamps],['Forming',diag.forming_source_timestamps],['Pending',diag.pending_source_timestamps]].filter(([,v])=>Array.isArray(v)&&v.length).map(([k,v])=>k+' '+chainTimeList(v)).join(' · ')||'None';
+   const bucket=diag.latest_closed_bucket||{};const result=bucket.status||diag.status||candle.status||'WAITING';
+   const reason=bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'';
+   return '<tr><td><b>'+escHtml(symbol)+'</b></td><td class="num">'+escHtml(observed)+'</td><td class="num">'+escHtml(diag.consecutive_completed_source_count??'—')+' / '+expected+'</td><td>'+escHtml(sourceTimes)+'</td><td>'+escHtml(builder)+'</td><td>'+escHtml(submitted)+'<small>'+chainStatus(pubStatus)+'</small></td><td>'+escHtml(ack)+'<small>'+escHtml(stored)+'</small></td><td>'+escHtml(missing)+'</td><td>'+chainStatus(result)+(reason?'<small>'+escHtml(reason)+'</small>':'')+'</td></tr>';
   }).join('');
-  body.innerHTML=rows||'<tr><td colspan="'+(tf==='1m'?8:9)+'" class="empty-cell">No symbol diagnostics returned.</td></tr>';
+  body.innerHTML=rows||'<tr><td colspan="9" class="empty-cell">No source diagnostics available.</td></tr>';
  };
  ['1m','5m','15m'].forEach(chainBody);
 
