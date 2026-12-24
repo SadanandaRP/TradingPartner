@@ -1458,12 +1458,16 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  const transportGrid=$('datafeed-transport-health');
  if(transportGrid){
   const fields=[
-   ['Transport',transport],['Connected',flag(transportDiag.connected??p.transport_connected)],['Recovery required',flag(transportDiag.recovery_required??p.recovery_required)],
-   ['Reconnect gap',flag(transportDiag.reconnect_gap_detected??p.reconnect_gap_detected)],['L1 queue gap',flag(transportDiag.local_queue_data_gap??socket.local_queue_data_gap)],
-   ['Depth queue gap',flag(transportDiag.depth_queue_data_gap??socket.depth_queue_data_gap)],['Feed generation',transportDiag.feed_generation??socket.feed_generation??'—'],
-   ['Last error',transportDiag.last_error||socket.last_error||'None reported']
+   ['Connection',flag(transportDiag.connected??p.transport_connected),'FYERS WebSocket transport'],
+   ['Recovery required',flag(transportDiag.recovery_required??p.recovery_required),'Recovery gate'],
+   ['Reconnect gap',flag(transportDiag.reconnect_gap_detected??p.reconnect_gap_detected),'Observed reconnect discontinuity'],
+   ['L1 queue gap',flag(transportDiag.local_queue_data_gap??socket.local_queue_data_gap),'Market quote queue'],
+   ['Depth queue gap',flag(transportDiag.depth_queue_data_gap??socket.depth_queue_data_gap),'Optional depth queue'],
+   ['Feed generation',transportDiag.feed_generation??socket.feed_generation??'—','Current transport generation'],
+   ['Last error',transportDiag.last_error||socket.last_error||'None reported','Latest transport error detail']
   ];
-  transportGrid.innerHTML=fields.map(([label,value])=>'<div><small>'+escHtml(label)+'</small><b>'+escHtml(value)+'</b></div>').join('');
+  const transportTone=(label,value)=>{const v=String(value).toUpperCase();if(label==='Connection')return ['TRUE','CONNECTED','HEALTHY','YES'].some(x=>v.includes(x))?'PASS':'CHECK';if(label==='Recovery required'||label==='Reconnect gap'||label==='L1 queue gap'||label==='Depth queue gap')return ['TRUE','YES','REQUIRED','DETECTED'].some(x=>v.includes(x))?'CHECK':'PASS';if(label==='Last error')return v==='NONE REPORTED'?'PASS':'CHECK';return 'INFO';};
+  transportGrid.innerHTML=fields.map(([label,value,meaning])=>'<tr><td><b>'+escHtml(label)+'</b></td><td>'+escHtml(value)+'</td><td><span class="candle-clean-state '+(transportTone(label,value)==='PASS'?'pass':transportTone(label,value)==='CHECK'?'pending':'')+'">'+transportTone(label,value)+'</span> <small>'+escHtml(meaning)+'</small></td></tr>').join('');
  }
  const rolling=p.rolling_indicators||{};
  const rollingSymbols=rolling.symbols||{};
