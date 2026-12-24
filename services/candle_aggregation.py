@@ -224,6 +224,7 @@ def _aggregate_5m(symbol: str, state: dict, feed_generation: int) -> dict | None
         row.get("complete") is True
         and row.get("minute_coverage_valid") is True
         and row.get("source") == "FYERS_SOCKET_1M"
+        and int(row.get("feed_generation") or 0) == int(feed_generation)
         for row in rows
     ):
         return None
@@ -319,6 +320,7 @@ def _aggregate_15m(symbol: str, state: dict, feed_generation: int) -> dict | Non
     if actual != expected or not all(
         row.get("complete") is True
         and row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+        and int(row.get("feed_generation") or 0) == int(feed_generation)
         and row.get("all_constituents_socket_observed") is True
         for row in rows
     ):
@@ -401,6 +403,7 @@ def _process_1m_locked(payload: dict) -> None:
         return
     if (
         stamp % 60 or row.get("source") != "FYERS_SOCKET_1M"
+        or int(row.get("feed_generation") or 0) != generation
         or row.get("complete") is not True
         or row.get("minute_coverage_valid") is not True
         or not _valid_ohlcv(row)
@@ -736,9 +739,16 @@ def _worker() -> None:
                     symbol = payload.get("symbol")
                     stamp = int((payload.get("row") or {}).get("timestamp") or 0)
                     if symbol and stamp:
-                        _SEEN_1M.get(symbol, {}).pop(stamp, None)
+                        bucket = _floor(stamp, 300)
+                        seen = _SEEN_1M.get(symbol, {})
+                        for seen_stamp in tuple(seen):
+                            if _floor(seen_stamp, 300) == bucket:
+                                seen.pop(seen_stamp, None)
+                        _FIVE_STATE[symbol] = _empty_window()
+                        _LAST_RECONCILE_REVISION.pop(symbol, None)
                     _STATE["last_error"] = f"AGGREGATION_{type(exc).__name__}"
                     _STATE["status"] = "DEGRADED"
+                next_reconcile = 0.0
                 _logger.exception("Event-driven candle aggregation failed.")
             finally:
                 _QUEUE.task_done()
