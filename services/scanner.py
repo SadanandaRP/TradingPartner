@@ -365,6 +365,8 @@ def load_instrument_tick_sizes(*, allow_network: bool = True):
         return {
             "valid": True,
             "tick_sizes": cached["tick_sizes"],
+            "security_controls": cached.get("security_controls") or {},
+            "security_controls_missing": list(cached.get("security_controls_missing") or []),
             "missing_watchlist_symbols": list(cached.get("missing_watchlist_symbols") or []),
             "path": str(path),
             "active_equity_count": cached["active_equity_count"],
