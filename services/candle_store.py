@@ -110,8 +110,18 @@ def publish_completed_from_history(
     """
     if timeframe_minutes not in (5, 15):
         return False
+    # History is not on the live producer path, so validate its full rows before
+    # accepting the asynchronous batch. The writer repeats validation at commit.
+    now = time.time()
+    validated_rows = [
+        row for row in (rows or ())
+        if isinstance(row, dict)
+        and _valid_row(row, timeframe_minutes, now, "FYERS_HISTORY_BOOTSTRAP") is not None
+    ]
+    if not validated_rows:
+        return False
     return _publish(
-        symbol, timeframe_minutes, rows, feed_generation=feed_generation,
+        symbol, timeframe_minutes, validated_rows, feed_generation=feed_generation,
         source="FYERS_HISTORY_BOOTSTRAP",
     )
 
