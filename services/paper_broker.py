@@ -478,7 +478,9 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 }
                 for row in active_rows
             ]
-            active_stop_risk, active_risk_issues, legacy_spread_proxy_symbols = active_position_stop_risk(active_risk_rows, include_details=True)
+            active_stop_risk, active_risk_issues, legacy_spread_proxy_symbols = active_position_stop_risk(
+                active_risk_rows, include_details=True, quote_rows=quote_rows,
+            )
             if active_risk_issues:
                 raise ValueError("ACTIVE_POSITION_STOP_RISK_UNAVAILABLE")
             if active_stop_risk+candidate_stop_risk>account_equity*GLOBAL_ACTIVE_STOP_RISK_PCT/Decimal("100"):
