@@ -268,10 +268,24 @@ def dashboard():
  quotes,market_indices,quote_error=_dashboard_quote_snapshot()
  data_quality=_socket_diagnostics_unavailable()
  from services.candle_store import diagnostics as candle_store_diagnostics
- data_quality["candle_store"]=candle_store_diagnostics(
+ store_diagnostics=candle_store_diagnostics(
   expected_symbols=list(WATCHLIST.values())+list(_DASHBOARD_INDEX_SYMBOLS)
  )
+ store_per_symbol=store_diagnostics.get("per_symbol") or {}
+ data_quality["candle_store"]=store_diagnostics
  data_quality["candle_diagnostics_source"]="CANDLE_STORE_READ_ONLY"
+ data_quality["candle_diagnostics_available"]=True
+ data_quality["per_symbol"]=store_per_symbol
+ data_quality["symbols"]=list(store_per_symbol)
+ data_quality["symbols_expected"]=store_diagnostics.get("symbols_expected",0)
+ data_quality["fresh_symbols"]=sum(
+  1 for frames in store_per_symbol.values()
+  if frames.get("5m",{}).get("socket_completed_candles",0)>0
+ )
+ data_quality["items"]=[
+  {"symbol":symbol,"candles":frames}
+  for symbol,frames in store_per_symbol.items()
+ ]
  data_quality.update({
   "stock_universe":{"equity_symbols":list(WATCHLIST.keys()),
    "configured_equity_count":len(WATCHLIST),"equity_symbols_expected":len(WATCHLIST),
