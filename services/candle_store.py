@@ -375,6 +375,7 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                     history_rows, key=lambda row: int(row["timestamp"]),
                 ) if history_rows else None
                 frames[f"{minutes}m"] = {
+                    "feed_generation": int(_SERIES_GENERATIONS.get((symbol, minutes), 0)),
                     "stored_rows": len(_ROWS.get((symbol, minutes), {})),
                     "completed_candles": len(completed),
                     "socket_completed_candles": len(socket_rows),
