@@ -507,10 +507,8 @@ def data_feed_quality():
   reasons.append("CANDLE_STORE_BACKLOG_EXCESSIVE")
  missing_5m = list(audit.get("symbols_missing_live_5m") or [])
  missing_15m = list(audit.get("symbols_missing_15m") or [])
- if missing_5m:
-  reasons.append("LIVE_5M_NOT_READY_FOR_"+str(len(missing_5m))+"_SYMBOLS")
- if missing_15m:
-  reasons.append("LIVE_15M_NOT_READY_FOR_"+str(len(missing_15m))+"_SYMBOLS")
+ # Candle coverage is intentionally per-symbol, not a universe-wide transport
+ # gate. Candidate admission still requires that symbol's own 5m/15m readiness.
  store_ok = (
   store.get("status") == "RUNNING"
   and store.get("worker_alive") is True
@@ -524,8 +522,7 @@ def data_feed_quality():
  )
  if not quote_store_ok:
   reasons.append("QUOTE_SNAPSHOT_STORE_NOT_READY")
- candle_gate_valid = not missing_5m and not missing_15m
- scanner_valid = audit.get("status") == "VALID" and store_ok and candle_gate_valid and quote_store_ok
+ scanner_valid = audit.get("status") == "VALID" and store_ok and quote_store_ok
  snapshot.update({
   "status": "VALID" if scanner_valid else "DEGRADED",
   "scanner_feed_status": "VALID" if scanner_valid else "DEGRADED",
