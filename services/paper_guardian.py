@@ -89,18 +89,36 @@ def manage_strategy_positions(quotes_by_symbol):
                 actions.append({"position_id":p["position_id"],"action":"EXIT_DATA_UNAVAILABLE",
                     "reason":"FRESH_FYERS_SOCKET_OR_DEPTH_QUOTE_REQUIRED","detail":str(exc)[:160]})
                 continue
+            # Protective decisions and marks must use original L1, never the
+            # L2-replaced bid/ask in the combined snapshot. Preserve q unchanged
+            # for the later independent L2 close attempt.
+            from services.market_data import validate_l1_executable_exit_quote
+            l1_bid=q.get("l1_bid",q.get("bid"))
+            l1_ask=q.get("l1_ask",q.get("ask"))
+            management_quote=dict(q)
+            management_quote.update({
+                "bid":l1_bid,"ask":l1_ask,"source":"FYERS_DATA_SOCKET",
+                "depth_valid":False,"depth_source":None,
+                "bid_levels":[],"ask_levels":[],
+                "bid_top_qty":None,"ask_top_qty":None,
+            })
             side=p["side"]
-            spread_midpoint=(Decimal(str(q["bid"]))+Decimal(str(q["ask"])))/Decimal("2")
+            spread_midpoint=(Decimal(str(l1_bid))+Decimal(str(l1_ask)))/Decimal("2")
             if spread_midpoint<=0:
                 raise ValueError("PROTECTIVE_STOP_SPREAD_MIDPOINT_INVALID")
-            spread_pct=(Decimal(str(q["spread_pct"])) if q.get("spread_pct") is not None
-                        else (((Decimal(str(q["ask"]))-Decimal(str(q["bid"])))/spread_midpoint)*Decimal("100")))
+            spread_pct=((Decimal(str(l1_ask))-Decimal(str(l1_bid)))/spread_midpoint*Decimal("100"))
             if not spread_pct.is_finite() or spread_pct<0:
                 raise ValueError("PROTECTIVE_STOP_OBSERVED_SPREAD_INVALID")
-            mark=Decimal(str(q["bid"] if side=="LONG" else q["ask"]))
+            mark=Decimal(str(l1_bid if side=="LONG" else l1_ask))
             entry=Decimal(p["entry_price"]);initial=Decimal(p["initial_stop_loss"] or p["stop_loss"])
             one_r=abs(entry-initial)
-            if one_r<=0:continue
+            if not one_r.is_finite() or one_r<=0:
+                actions.append({
+                    "position_id":p["position_id"],
+                    "action":"POSITION_MANAGEMENT_ERROR",
+                    "reason":"INVALID_INITIAL_STOP_DISTANCE",
+                })
+                continue
             from services.execution_management_policy import evaluate_protective_management
             management=evaluate_protective_management(
                 side=side,entry=entry,initial_stop=initial,current_stop=p["stop_loss"],
