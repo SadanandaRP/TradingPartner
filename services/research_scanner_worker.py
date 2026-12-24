@@ -643,5 +643,10 @@ def stop_research_scanner():
     with _lifecycle_lock:
         thread = _thread
     if thread and thread.is_alive():
-        thread.join(timeout=3.0)
-    return snapshot()
+        # A scan may be in the middle of a quota-paced, read-only FYERS cycle.
+        # Give it a bounded opportunity to observe shutdown and release its
+        # scan slot before the application evaluates remaining workers.
+        thread.join(timeout=18.0)
+    result = snapshot()
+    result["worker_alive"] = bool(thread and thread.is_alive())
+    return result
