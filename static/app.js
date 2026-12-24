@@ -1396,22 +1396,18 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  const chainRows=Array.isArray(p.feed_diagnostics?.candles?.per_symbol_candle_diagnostics)?p.feed_diagnostics.candles.per_symbol_candle_diagnostics:[];
  const chainStatus=(value)=>{const v=String(value||'UNKNOWN').toUpperCase();const tone=['READY','ACKNOWLEDGED','STORED','COMPLETE','VALID','HEALTHY','BUILT','PASSED'].some(x=>v.includes(x))?'pass':['BLOCKED','REJECTED','ERROR','FAILED','MISMATCH','INVALID','DEGRADED'].some(x=>v.includes(x))?'fail':'pending';return '<span class="candle-clean-state '+tone+'">'+escHtml(v.replaceAll('_',' '))+'</span>';};
  const constructionCell=(lines)=>lines.filter(Boolean).map((line,i)=>'<div class="construction-fact'+(i===0?' primary':'')+'">'+line+'</div>').join('');
- const constructionRows=symbols.map(item=>{
+ const constructionRows=[];
+ const storePublicationRows=[];
+ symbols.forEach(item=>{
   const symbol=String(item.symbol||'—');
-  const socket=socketRows.find(entry=>entry.symbol===symbol)||{};
-  const pipe=socket.candle_pipeline||{};
-  const continuity=socket.local_1m_session_continuity||{};
   const candle1=item.candles?.['1m']||{};
   const diag1=candle1.construction_diagnostic||{};
+  const continuity=socketRows.find(entry=>entry.symbol===symbol)?.local_1m_session_continuity||{};
+  const pipe=socketRows.find(entry=>entry.symbol===symbol)?.candle_pipeline||{};
   const state1=continuity.status||diag1.status||candle1.status||'WAITING';
   const coverage1='Completed '+Number(continuity.recent_completed_minutes||0)+' · Unconfirmed '+Number(continuity.recent_unconfirmed_minutes||0)+' · No trade '+Number(continuity.recent_no_trade_minutes||continuity.recent_missing_minutes||0)+' · Gaps '+Number(continuity.recent_feed_gap_minutes||0)+' · Forming '+Number(continuity.recent_forming_minutes||0);
-  const oneSource=constructionCell([
-   'Callbacks <b>'+Number(socket.raw_callback_count||0)+'</b>',
-   'Accepted / rejected <b>'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</b>',
-   'Last exchange <b>'+escHtml(fmtTime(pipe.last_exchange_timestamp||diag1.latest_source_timestamp))+'</b>'
-  ]);
   const oneOutput=constructionCell([
-   '1m bars created <b>'+Number(pipe.one_minute_bars_created||0)+'</b>',
+   'Bars created <b>'+Number(pipe.one_minute_bars_created||0)+'</b>',
    escHtml(coverage1),
    chainStatus(state1),
    escHtml([continuity.session_reason,pipe.last_rejection_reason].filter(Boolean).join(' · ')||'')
@@ -1421,7 +1417,11 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const diag=candle.construction_diagnostic||{};
    const audit=chainRows.find(entry=>entry.symbol===symbol)?.[tf]||{};
    const publication=candle.publication_chain||{};
-   if(tf==='15m'&&diag.required_for_scanner===false)return {source:constructionCell(['Not required for this instrument']),output:constructionCell(['VIX is 5m-only'])};
+   if(tf==='15m'&&diag.required_for_scanner===false)return {
+    source:constructionCell(['Not required for this instrument']),
+    output:constructionCell(['VIX is 5m-only']),
+    built:0,published:0,committed:0,storeTitle:'Not required for this instrument'
+   };
    const expected=Number(diag.expected_source_count)||(tf==='5m'?5:3);
    const observed=diag.observed_source_count===null||diag.observed_source_count===undefined?'—':String(diag.observed_source_count)+' / '+expected;
    const sourceTimes=chainTimeList(diag.observed_source_timestamps||diag.source_timestamps||audit.constituents?.map(x=>x.timestamp));
@@ -1435,25 +1435,37 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     'Source times <b>'+escHtml(sourceTimes)+'</b>',
     escHtml(missing)
    ]);
-   const builtRows=Math.max(0,Number(publication.builder_output_count||0));
-   const submittedRows=publication.publication_submitted_at?builtRows:0;
+   const output=constructionCell([chainStatus(result),escHtml(reason)]);
+   const built=Math.max(0,Number(publication.builder_output_count||0));
+   const published=publication.publication_submitted_at?built:0;
    const builderStamp=Number(publication.builder_output_timestamp||0);
    const storedStamp=Number(publication.stored_latest_timestamp||0);
-   const committedRows=storedStamp>0&&builderStamp>0&&storedStamp>=builderStamp?1:0;
-   const output='<div class="candle-publish-flow">'+
-    '<div class="candle-publish-step"><span>BUILT</span><b>'+builtRows+'</b><small>rows</small></div>'+
-    '<i aria-hidden="true">›</i>'+
-    '<div class="candle-publish-step"><span>PUBLISHED</span><b>'+submittedRows+'</b><small>rows</small></div>'+
-    '<i aria-hidden="true">›</i>'+
-    '<div class="candle-publish-step"><span>COMMITTED</span><b>'+committedRows+'</b><small>latest row</small></div>'+
-    '</div>';
-   return {source,output};
+   const committed=storedStamp>0&&builderStamp>0&&storedStamp>=builderStamp?1:0;
+   return {source,output,built,published,committed,storeTitle:reason||result};
   };
   const five=stageCell('5m'),fifteen=stageCell('15m');
-  return '<tr><td class="construction-symbol"><b>'+escHtml(symbol)+'</b></td><td>'+oneSource+'</td><td>'+oneOutput+'</td><td>'+five.source+'</td><td>'+five.output+'</td><td>'+fifteen.source+'</td><td>'+fifteen.output+'</td></tr>';
- }).join('');
+  constructionRows.push('<tr><td class="construction-symbol"><b>'+escHtml(symbol)+'</b></td><td>'+oneOutput+'</td><td>'+five.source+'</td><td>'+five.output+'</td><td>'+fifteen.source+'</td><td>'+fifteen.output+'</td></tr>');
+  const publicationFor=(tf)=>{
+   const publication=item.candles?.[tf]?.publication_chain||{};
+   const built=Math.max(0,Number(publication.builder_output_count||0));
+   const published=publication.publication_submitted_at?built:0;
+   const builderStamp=Number(publication.builder_output_timestamp||0);
+   const storedStamp=Number(publication.stored_latest_timestamp||0);
+   const committed=storedStamp>0&&builderStamp>0&&storedStamp>=builderStamp?1:0;
+   return {built,published,committed,reason:publication.store_last_error||''};
+  };
+  for(const tf of ['1m','5m','15m']){
+   const candle=item.candles?.[tf]||{};
+   const diag=candle.construction_diagnostic||{};
+   if(tf==='15m'&&diag.required_for_scanner===false)continue;
+   const metrics=publicationFor(tf);
+   storePublicationRows.push('<tr><td class="construction-symbol"><b>'+escHtml(symbol)+'</b></td><td>'+tf.toUpperCase()+'</td><td class="indicator-number">'+metrics.built+'</td><td class="indicator-number">'+metrics.published+'</td><td class="indicator-number" title="'+escHtml(metrics.reason||'1 means latest builder output timestamp is present in store; 0 means not confirmed')+'">'+metrics.committed+'</td></tr>');
+  }
+ });
  const constructionBody=$('candle-construction-table');
- if(constructionBody)constructionBody.innerHTML=constructionRows||'<tr><td colspan="7" class="empty-cell">No candle construction diagnostics available.</td></tr>';
+ if(constructionBody)constructionBody.innerHTML=constructionRows.join('')||'<tr><td colspan="6" class="empty-cell">No candle construction diagnostics available.</td></tr>';
+ const storePublicationBody=$('candle-store-publication-table');
+ if(storePublicationBody)storePublicationBody.innerHTML=storePublicationRows.join('')||'<tr><td colspan="5" class="empty-cell">No Candle Store publication diagnostics available.</td></tr>';
 
  const transportGrid=$('datafeed-transport-health');
  if(transportGrid){
