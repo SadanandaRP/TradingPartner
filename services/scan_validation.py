@@ -48,6 +48,19 @@ def _independent_intraday_structure_evidence(candles_5m, candles_15m):
                     and all(lows[index] <= value for value in right_lows)):
                 evidence.append((timeframe, "CONFIRMED_SWING_LOW",
                                  stamps[index], lows[index]))
+        # Independently reconstruct provisional extremes from the five
+        # completed bars preceding the latest trigger bar. The latest bar is
+        # excluded to avoid treating its own wick as an obstacle to its close.
+        provisional_end = len(rows) - 1
+        provisional_start = max(0, provisional_end - 5)
+        if provisional_end > provisional_start:
+            window = range(provisional_start, provisional_end)
+            high_index = max(window, key=lambda item: highs[item])
+            low_index = min(window, key=lambda item: lows[item])
+            evidence.append((timeframe, "PROVISIONAL_RECENT_HIGH",
+                             stamps[high_index], highs[high_index]))
+            evidence.append((timeframe, "PROVISIONAL_RECENT_LOW",
+                             stamps[low_index], lows[low_index]))
     return set(evidence)
 
 
@@ -464,7 +477,7 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
             raise ValueError("INTRADAY_STRUCTURE_EVIDENCE_DOES_NOT_MATCH_COMPLETED_CANDLES")
         obstacle_values = set(obstacles)
         if any(price not in obstacle_values for _tf, _kind, _stamp, price in expected_structure):
-            raise ValueError("CONFIRMED_INTRADAY_STRUCTURE_MISSING_FROM_RUNWAY_OBSTACLES")
+            raise ValueError("INTRADAY_STRUCTURE_MISSING_FROM_RUNWAY_OBSTACLES")
         if atr14 <= 0 or adr_abs <= 0 or day_open <= 0 or session_high < session_low or spread_pct < 0:
             raise ValueError("RUNWAY_CONSTRAINT_INPUT_INVALID")
         if not session_rows:
