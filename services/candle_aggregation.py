@@ -184,11 +184,13 @@ def submit_completed_1m(
         _OVERFLOW_EVENT.set()
         return False
     try:
-        if key in _SCHEDULED and _SCHEDULED_FINGERPRINTS.get(key) == fingerprint:
-            return True
-        if key not in _SCHEDULED:
-            _SCHEDULED.add(key)
-            _SCHEDULED_FINGERPRINTS[key] = fingerprint
+        if key in _SCHEDULED:
+            # Keep at most one queued event per symbol/minute. If the builder
+            # has a newer revision, let this enqueue finish and retry the latest
+            # row on the next finalizer pass rather than flooding the queue.
+            return _SCHEDULED_FINGERPRINTS.get(key) == fingerprint
+        _SCHEDULED.add(key)
+        _SCHEDULED_FINGERPRINTS[key] = fingerprint
         try:
             _QUEUE.put_nowait(payload)
             return True
@@ -464,8 +466,15 @@ def _process_1m_locked(payload: dict) -> None:
                     _STATE["revised_1m"] += 1
                     status = _symbol_status(symbol)
                     status["last_1m_timestamp"] = max(int(status.get("last_1m_timestamp") or 0), stamp)
-                    status["five_minute_last_blocker"] = None
-                    status["last_blocker"] = None
+                    status["five_minute_last_blocker"] = (
+                        "WAITING_FOR_5M_CLOSE_AND_LATE_TICK_GRACE"
+                        if len(active_rows) == 5 else None
+                    )
+                    status["five_minute_status"] = (
+                        "WAITING_FOR_LATE_TICK_GRACE"
+                        if len(active_rows) == 5 else f"BUILDING_{len(active_rows)}_OF_5"
+                    )
+                    status["last_blocker"] = status["five_minute_last_blocker"]
                 return
             _set_blocker(symbol, 5, "CONFLICTING_COMPLETED_1M_REVISION")
             with _LOCK:
