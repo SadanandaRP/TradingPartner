@@ -11,7 +11,7 @@ from services.paper_performance import paper_performance
 from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_WARNING_PCT, WEEKLY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MINIMUM_REWARD_RISK)
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
-from services.candidate_economics import round_trip_net_reward_risk
+from services.candidate_economics import round_trip_net_reward_risk, stop_risk_rupees
 
 IST=ZoneInfo("Asia/Kolkata")
 
@@ -218,7 +218,12 @@ def daily_paper_stats(now=None):
       "session_date":current.date().isoformat(),**weekly_state}
 
 def active_position_stop_risk(positions):
-    """Estimate current open stop risk; BE/profit-locked positions retain 0.35 initial R."""
+    """Estimate open stop risk with the same spread/slippage model as new entries.
+
+    Breakeven/profit-locked stops retain the existing 0.35R residual reserve.
+    Positions without a persisted entry spread assumption are unavailable rather
+    than silently treated as zero-spread risk.
+    """
     total=Decimal("0");issues=[]
     for p in positions:
         if p.get("status")!="OPEN":continue
@@ -230,12 +235,24 @@ def active_position_stop_risk(positions):
             side=str(p["side"]).upper()
             if side not in {"LONG","SHORT"} or min(entry,stop,initial,qty)<=0:
                 raise ValueError("invalid open position risk fields")
+            if qty != qty.to_integral_value():
+                raise ValueError("open position quantity must be an integer")
             initial_r=abs(entry-initial)
-            if initial_r<=0:raise ValueError("initial stop distance unavailable")
+            if initial_r<=0:
+                raise ValueError("initial stop distance unavailable")
             residual=max(Decimal("0"),entry-stop) if side=="LONG" else max(Decimal("0"),stop-entry)
-            if residual<=0:residual=initial_r*Decimal(".35")
-            costs=Decimal(calculate_equity_intraday_charges(entry_price=entry,exit_price=stop,quantity=int(qty),side=side)["total_charges"])
-            total+=residual*qty+costs
+            effective_stop=(entry-residual if side=="LONG" else entry+residual)
+            if residual<=0:
+                reserve=initial_r*Decimal(".35")
+                effective_stop=(entry-reserve if side=="LONG" else entry+reserve)
+            spread=p.get("entry_spread_pct")
+            if spread is None:
+                raise ValueError("persisted entry spread assumption unavailable")
+            economics=stop_risk_rupees(
+                entry_price=entry,stop_price=effective_stop,quantity=int(qty),side=side,
+                spread_pct=spread,slippage_multiplier=p.get("stop_slippage_multiplier"),
+            )
+            total+=Decimal(str(economics["risk_rupees"]))
         except (KeyError,TypeError,ValueError,ArithmeticError):
             issues.append(str(p.get("symbol","UNKNOWN")))
     return total,issues
