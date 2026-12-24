@@ -1769,7 +1769,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 instrument_valid=(symbol in WATCHLIST and q.get("fyers_symbol")==WATCHLIST.get(symbol)),
                 candles_complete=True,
                 expected_trigger_bar_timestamp=signal["trigger_bar_timestamp"],
-                automatic_paper_mode=True)
+                expected_signal=signal, automatic_paper_mode=True)
             paper_context["entry_authority"]={"authorized":authority.get("authorized"),
                 "mode":authority.get("mode"),"failed_gates":authority.get("failed_gates",[])}
             if not authority["authorized"]:
@@ -1785,7 +1785,11 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 entry_metadata={"score":signal["score"],"module_scores":signal.get("module_scores",{}),
                     "indicators":signal.get("indicators",{}),"risk_checks":signal.get("risk_checks",{}),
                     "runway_r":signal.get("runway_r"),"cost_economics":executable_economics,
-                    "portfolio_risk":portfolio_risk,"execution_contract":order_terms})
+                    "portfolio_risk":portfolio_risk,"execution_contract":order_terms,
+                    "signal_evidence":{"side":signal["side"],"setup_window":signal.get("setup_window"),
+                        "indicators":signal.get("indicators"),"entry_reference":signal.get("entry_reference"),
+                        "stop_loss":signal.get("stop_loss"),"tick_size":signal.get("tick_size"),
+                        "trigger_bar_timestamp":signal.get("trigger_bar_timestamp")}})
             opened.append(position)
             current_positions.append(position)
             _record_paper_entry(symbol,{"status":"OPENED","attempted":True,
