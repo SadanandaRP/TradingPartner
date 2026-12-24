@@ -179,6 +179,28 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                     matches = False
             if not matches:
                 raise ValueError("STRATEGY_ENTRY_EXECUTION_CONTRACT_MISMATCH:" + field)
+        from services.execution_contract import build_executable_order_terms
+        recomputed_contract = build_executable_order_terms(
+            entry_metadata["signal_evidence"], quote_snapshot,
+        )
+        for field in ("side","entry_price","stop_loss","target_price","one_r",
+                      "target_r","executable_available_runway",
+                      "executable_available_runway_r","tick_size"):
+            expected_value = recomputed_contract.get(field)
+            actual_value = contract.get(field)
+            if field == "side":
+                matches = actual_value == expected_value
+            else:
+                try:
+                    actual_decimal = Decimal(str(actual_value))
+                    expected_decimal = Decimal(str(expected_value))
+                    matches = actual_decimal.is_finite() and actual_decimal == expected_decimal
+                except (InvalidOperation, TypeError, ValueError):
+                    matches = False
+            if not matches:
+                raise ValueError("STRATEGY_ENTRY_EXECUTION_CONTRACT_RECOMPUTE_MISMATCH:" + field)
+        if contract.get("quote_source") != recomputed_contract.get("quote_source"):
+            raise ValueError("STRATEGY_ENTRY_EXECUTION_CONTRACT_RECOMPUTE_QUOTE_SOURCE_MISMATCH")
     if entry_metadata is not None and (not strategy_managed or not isinstance(entry_metadata,dict)):
         raise ValueError("entry_metadata is only accepted as a strategy-managed dictionary")
     if require_market_session:
