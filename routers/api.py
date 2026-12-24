@@ -267,6 +267,11 @@ def data_feed_quality():
 def dashboard():
  quotes,market_indices,quote_error=_dashboard_quote_snapshot()
  data_quality=_socket_diagnostics_unavailable()
+ from services.candle_store import diagnostics as candle_store_diagnostics
+ data_quality["candle_store"]=candle_store_diagnostics(
+  expected_symbols=list(WATCHLIST.values())+list(_DASHBOARD_INDEX_SYMBOLS)
+ )
+ data_quality["candle_diagnostics_source"]="CANDLE_STORE_READ_ONLY"
  data_quality.update({
   "stock_universe":{"equity_symbols":list(WATCHLIST.keys()),
    "configured_equity_count":len(WATCHLIST),"equity_symbols_expected":len(WATCHLIST),
