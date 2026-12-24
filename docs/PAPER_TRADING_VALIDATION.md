@@ -10,7 +10,7 @@ This plan validates the local paper workflow. It does not enable broker orders, 
 - The scanner runs every 300 seconds and produces per-symbol research decisions.
 - The paper broker performs a separate serialized final validation before writing a local simulated position.
 - The guardian monitors strategy-managed paper positions approximately every five seconds.
-- Cash-funded sizing is 1×; current risk limits are 2% per trade, 6% daily loss, 5% weekly warning (no size reduction), 8% weekly hard halt, 4% combined active stop risk, two open positions, three daily losses, 98% cash utilization and 2% participation cap.
+- Paper MIS sizing uses a simulated maximum 4× gross-notional multiplier and reserves at least 25% of notional as margin; the 98% cap applies to reserved margin. Actual FYERS leverage, stock eligibility and dynamic exchange/broker margin are not verified by this paper model. Risk limits remain 2% per trade, 6% daily loss, 5% weekly warning, 8% weekly hard halt, 4% combined active stop risk, two open positions, three daily losses and 2% trigger-volume participation.
 - `PAPER_STARTING_CAPITAL` must be explicitly configured. Live order placement remains disabled.
 
 ## Stop, trailing-stop and target behavior
@@ -40,7 +40,9 @@ This plan validates the local paper workflow. It does not enable broker orders, 
 
 Do not mark portfolio risk protection complete by checking individual constants in isolation. Verify every control end-to-end:
 
-- [ ] Per-trade 2% risk is reflected in final paper quantity and stop-based exposure.
+- [ ] Per-trade 2% risk is reflected in final paper quantity and stop-based exposure, independently of the 4× simulated MIS buying-power ceiling.
+- [ ] Margin sizing uses the remaining 98% simulated margin budget, reserves at least 25% of gross notional, never exceeds 4× leverage, and is rechecked in the serialized broker transaction.
+- [ ] Do not treat simulated 4× as FYERS approval: before any future live adapter, require the current FYERS order-level margin calculation, product eligibility, exchange surveillance/price-band checks and available broker funds.
 - [ ] Combined active stop risk is capped at 4% across open positions.
 - [ ] Daily 6% loss includes realised results and executable-side marked open-position P&L with costs; verify the final broker gate cannot bypass the daily halt.
 - [ ] Three losing trades in the IST session block further entries for that session.
