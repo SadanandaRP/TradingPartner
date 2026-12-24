@@ -94,5 +94,7 @@ def test_security_control_rejects_price_outside_published_circuit_band():
 
 def test_security_control_requires_valid_side_and_positive_price():
     control = {"trade_status": 1, "series": "EQ", "surveillance_status": ""}
-    assert evaluate_security_control(control, side="BUY", ltp="100")["allowed"] is True
+    invalid_side = evaluate_security_control(control, side="BUY", ltp="100")
+    assert invalid_side["allowed"] is False
+    assert "SECURITY_SIDE_INVALID" in invalid_side["reasons"]
     assert evaluate_security_control(control, side="LONG", ltp="NaN")["allowed"] is False
