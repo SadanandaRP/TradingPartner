@@ -326,6 +326,12 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         return {"valid": False, "reason": "CANDLE_STORE_1M_TO_5M_OHLCV_RECOMPUTE_INVALID"}
     if five_minute_ohlcv != one_minute_ohlcv:
         return {"valid": False, "reason": "CANDLE_STORE_5M_OHLCV_DOES_NOT_MATCH_1M_CONSTITUENTS"}
+    try:
+        trigger_bar_volume = Decimal(str(latest_five.get("volume")))
+        if not trigger_bar_volume.is_finite() or trigger_bar_volume <= 0:
+            raise ValueError("trigger bar volume must be positive and finite")
+    except (InvalidOperation, TypeError, ValueError):
+        return {"valid": False, "reason": "CANDLE_STORE_TRIGGER_BAR_VOLUME_INVALID"}
 
     return {
         "valid": True, "reason": None, "symbol": symbol,
@@ -334,6 +340,7 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         "trigger_bar_source": latest_five.get("source"),
         "trigger_bar_store_source": latest_five.get("store_ingest_source"),
         "trigger_bar_constituents": 5,
+        "trigger_bar_volume": str(trigger_bar_volume),
         "latest_15m_timestamp": int(latest_fifteen["timestamp"]),
         "15m_constituent_timestamps": fifteen_constituent_stamps,
         "rolling_indicator_generation": int(rolling.get("generation") or 0),
