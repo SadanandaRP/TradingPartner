@@ -223,7 +223,7 @@ def data_feed_quality():
  reasons = []
  if audit.get("status") != "VALID":
   reasons.append("TRANSPORT_OR_QUOTE_AUDIT_DEGRADED")
- if store.get("status") != "RUNNING":
+ if store.get("status") != "RUNNING" or store.get("worker_alive") is not True:
   reasons.append("CANDLE_STORE_NOT_RUNNING")
  if store.get("overflow_latched") is True:
   reasons.append("CANDLE_STORE_PUBLICATION_OVERFLOW_REQUIRES_RECONCILIATION")
@@ -237,6 +237,7 @@ def data_feed_quality():
   reasons.append("LIVE_15M_NOT_READY_FOR_"+str(len(missing_15m))+"_SYMBOLS")
  store_ok = (
   store.get("status") == "RUNNING"
+  and store.get("worker_alive") is True
   and store.get("overflow_latched") is not True
   and not store.get("last_error")
  )
