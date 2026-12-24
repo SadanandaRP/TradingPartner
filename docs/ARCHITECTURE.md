@@ -22,7 +22,7 @@ TradingPartner is a local-first FastAPI modular monolith:
 
 ## Startup history preload
 
-The startup preload worker owns FYERS historical-candle requests. It is launched after the socket and before the scanner worker. It loads:
+The startup preload worker owns FYERS historical-candle requests. After successful FYERS authentication, it starts independently at the same next future 5-minute wall-clock boundary as the WebSocket and candle-construction pipeline. The scanner worker may already be running, but its Data Feed Quality gate remains closed until required live Candle Store coverage is present. It loads:
 - 35 calendar days of daily history;
 - a fresh 23-calendar-day request window of 5-minute history for configured equities and index context;
 - validated daily history is persisted locally; validated 5m history and real 15m aggregates are published into Candle Store for read-only scanner and indicator access.
