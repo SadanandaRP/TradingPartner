@@ -19,6 +19,16 @@ _STATE = {"last_poll_at": None, "last_new_quote_at": None, "poll_count": 0,
           "new_quote_count": 0, "last_error": None}
 _MAX_AGE_SECONDS = 15.0
 _POLL_INTERVAL_SECONDS = 5.0
+_INDEX_SYMBOLS = ("NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX")
+
+
+def _expected_symbols():
+    try:
+        from services.market_data import WATCHLIST
+        equities = list(WATCHLIST.values())
+    except Exception:
+        equities = []
+    return equities + [symbol for symbol in _INDEX_SYMBOLS if symbol not in equities]
 
 
 def publish_quote(row: dict) -> bool:
@@ -134,11 +144,7 @@ def read_quotes(symbols: Iterable[str] | None = None, *, max_age_seconds: float 
 
 def snapshot() -> dict:
     """Return compact worker and quote-coverage diagnostics without socket access."""
-    try:
-        from services.market_data import WATCHLIST
-        expected = list(WATCHLIST.values())
-    except Exception:
-        expected = []
+    expected = _expected_symbols()
     fresh = read_quotes(expected)
     fresh_depth = read_depths(expected)
     now = time.time()
@@ -172,9 +178,14 @@ def snapshot() -> dict:
         })
     alive = bool(thread and thread.is_alive())
     status = "RUNNING" if alive and fresh else "WAITING_FOR_QUOTES" if alive else "STOPPED"
+    equity_expected = len(expected) - len([x for x in _INDEX_SYMBOLS if x in expected])
     return {"status": status, "source": "FYERS_QUOTE_SNAPSHOT_STORE",
         "upstream_source": "FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT", "worker_alive": alive,
         "symbols_expected": len(expected), "symbols_fresh": len(fresh), "symbols_stored": stored,
+        "equity_symbols_expected": equity_expected,
+        "equity_symbols_fresh": sum(1 for symbol in expected if symbol not in _INDEX_SYMBOLS and symbol in fresh),
+        "index_symbols_expected": len([x for x in _INDEX_SYMBOLS if x in expected]),
+        "index_symbols_fresh": sum(1 for symbol in _INDEX_SYMBOLS if symbol in fresh),
         "symbols_with_fresh_depth": len(fresh_depth),
         "per_symbol": per_symbol,
         "max_quote_age_seconds": _MAX_AGE_SECONDS, "poll_interval_seconds": _POLL_INTERVAL_SECONDS,
@@ -186,8 +197,7 @@ def snapshot() -> dict:
 
 def _run() -> None:
     try:
-        from services.market_data import WATCHLIST
-        symbols = list(WATCHLIST.values())
+        symbols = _expected_symbols()
     except Exception as exc:
         with _LOCK:
             _STATE["last_error"] = "UNIVERSE_LOAD_FAILED:" + type(exc).__name__
