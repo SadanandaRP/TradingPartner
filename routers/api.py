@@ -1286,6 +1286,12 @@ def create_position(req:Trade):
  if not master.get("valid") or symbol_key not in master.get("tick_sizes",{}):
   raise HTTPException(409,{'message':'A valid reviewed FYERS instrument master entry is required.','instrument_master':master})
  tick=master["tick_sizes"][symbol_key]
+ from services.security_controls import evaluate_security_control
+ security_decision=evaluate_security_control(
+     (master.get("security_controls") or {}).get(symbol_key),side=side,ltp=q.get("ltp"))
+ if not security_decision["allowed"]:
+  raise HTTPException(409,{"message":"Daily FYERS security-control gate rejected the paper entry.",
+      "reason":"SECURITY_REGULATORY_CONTROL_BLOCKED","security_control":security_decision})
  observed_spread_bps=str(Decimal(str(q["spread_pct"]))*Decimal("100"))
  risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,current_positions,target_price=req.target_price,
      side=side,symbol=q["symbol"],sector=SECTOR_MAP.get(q["symbol"]),
