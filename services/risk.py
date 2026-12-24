@@ -7,7 +7,7 @@ import sqlite3
 from core.database import connect
 from core.journal import append_event_in_transaction
 from core.time_utils import require_aware,parse_utc_datetime
-from services.paper_performance import paper_performance
+from services.paper_performance import paper_performance, is_test_or_demo_trade
 from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_WARNING_PCT, WEEKLY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MINIMUM_REWARD_RISK, get_starting_capital)
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
@@ -338,7 +338,7 @@ def active_position_stop_risk(positions, *, include_details=False, quote_rows=No
     entry cannot silently understate the account's current stop-risk exposure.
     """
     total=Decimal("0");issues=[];legacy_proxy_symbols=[]
-    active=[p for p in positions if p.get("status")=="OPEN"]
+    active=[p for p in positions if p.get("status")=="OPEN" and not is_test_or_demo_trade(p)]
     current_spreads={}
     from services.market_data import canonical_symbol,validate_quote
     if active:
@@ -434,19 +434,19 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
             capital_missing = True
     e,sl,q=_decimal(entry,"entry"),_decimal(stop,"stop"),_decimal(qty,"quantity")
     reasons=[]
+    real_positions=[p for p in positions if p.get("status")=="OPEN" and not is_test_or_demo_trade(p)]
     if capital_missing:
         reasons.append("PAPER_CAPITAL_NOT_CONFIGURED")
     if eq<=0 or e<=0 or sl<=0 or q<=0:reasons.append("INVALID_EQUITY_OR_ORDER")
     if not isinstance(max_open_positions,int) or isinstance(max_open_positions,bool) or not 1<=max_open_positions<=4:
         raise ValueError("max_open_positions must be between 1 and 4")
-    if sum(p.get("status")=="OPEN" for p in positions)>=max_open_positions:reasons.append("MAX_SLOTS")
+    if len(real_positions)>=max_open_positions:reasons.append("MAX_SLOTS")
     concentration=None
     if symbol and side in {"LONG","SHORT"} and eq>0 and q>0 and e>0:
         from risk.concentration_guard import assess_concentration
         from services.market_data import SECTOR_MAP
         book=[]
-        for position in positions:
-            if position.get("status")!="OPEN":continue
+        for position in real_positions:
             raw_symbol=str(position["symbol"])
             from services.market_data import canonical_symbol
             existing_symbol=canonical_symbol(raw_symbol)
@@ -495,7 +495,7 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
         estimated_exit_costs=Decimal("0")
         reasons.append("STOP_RISK_ECONOMICS_UNAVAILABLE")
     risk_pct=(risk/eq*100) if eq>0 else Decimal("999")
-    active_risk,active_risk_issues=active_position_stop_risk(positions)
+    active_risk,active_risk_issues=active_position_stop_risk(real_positions)
     total_active_risk=active_risk+risk
     global_active_risk_cap=eq*GLOBAL_ACTIVE_STOP_RISK_PCT/100
     if active_risk_issues:reasons.append("OPEN_POSITION_RISK_DATA_MISSING")
