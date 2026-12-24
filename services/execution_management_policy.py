@@ -74,16 +74,18 @@ def evaluate_protective_management(
     observed_spread=Decimal(str(spread_pct))
     if not observed_spread.is_finite() or observed_spread<0:
         raise ValueError("PROTECTIVE_STOP_OBSERVED_SPREAD_INVALID")
+    stop_half_spread=e*observed_spread/Decimal("200")
     stop_extra_slippage=e*observed_spread/Decimal("100")*PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER
-    trailing = target_stop_r(peak, e, one_r, side, friction_per_share=stop_extra_slippage, peak_cap_r=10)
-    stop_friction = stop_extra_slippage
+    stop_execution_friction=stop_half_spread+stop_extra_slippage
+    trailing = target_stop_r(peak, e, one_r, side, friction_per_share=stop_execution_friction, peak_cap_r=10)
+    stop_friction = stop_execution_friction
     candidate = stop
     if trailing:
         for _ in range(8):
             candidate = round_protective_stop(trailing["stop_price"], tick_size, side) if tick_size else trailing["stop_price"]
             stop_friction = round_trip_cost_per_share(
                 entry_price=e, exit_price=candidate, quantity=int(quantity), side=side
-            ) + stop_extra_slippage
+            ) + stop_execution_friction
             revised = target_stop_r(peak, e, one_r, side, friction_per_share=stop_friction, peak_cap_r=10)
             if revised["stop_price"] == trailing["stop_price"]:
                 trailing = revised
@@ -94,7 +96,7 @@ def evaluate_protective_management(
         # friction corresponds to the executable protective level.
         stop_friction = round_trip_cost_per_share(
             entry_price=e, exit_price=candidate, quantity=int(quantity), side=side
-        ) + stop_extra_slippage
+        ) + stop_execution_friction
     # The strategy's structural stop remains authoritative. A fixed percentage
     # stop is available only when an explicit policy caller requests one.
     if hard_stop_pct is not None:
@@ -102,7 +104,7 @@ def evaluate_protective_management(
         candidate = max(candidate, hard_stop) if side == "LONG" else min(candidate, hard_stop)
     stop_friction = round_trip_cost_per_share(
         entry_price=e, exit_price=candidate, quantity=int(quantity), side=side
-    ) + stop_extra_slippage
+    ) + stop_execution_friction
     improves = candidate > stop if side == "LONG" else candidate < stop
     stop_hit = executable_mark <= stop if side == "LONG" else executable_mark >= stop
     tightened_stop_hit = (executable_mark <= candidate if side == "LONG" else executable_mark >= candidate) if improves else False
@@ -111,6 +113,7 @@ def evaluate_protective_management(
     return {
         "one_r": one_r, "net_peak_r": net_peak, "peak_r": peak,
         "friction_per_share": mark_friction, "protective_stop_friction_per_share": stop_friction,
+        "protective_stop_spread_per_share": stop_half_spread,
         "protective_stop_slippage_per_share": stop_extra_slippage, "candidate_stop": candidate,
         "improves": improves, "improvement": improvement,
         "minimum_step": minimum_step, "stop_hit": stop_hit,
