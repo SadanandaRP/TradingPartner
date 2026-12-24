@@ -463,6 +463,8 @@ def validate_executable_exit_quote(snapshot: dict, *, symbol: str, side: str,
                         reasons.append("EXIT_DEPTH_LEVEL_INVALID")
                         continue
                     parsed.append((price, size))
+                if not parsed:
+                    reasons.append("EXIT_DEPTH_LEVELS_EMPTY_OR_ZERO")
                 if parsed:
                     expected_order = sorted(parsed, key=lambda x: x[0], reverse=(side == "LONG"))
                     if parsed != expected_order:
