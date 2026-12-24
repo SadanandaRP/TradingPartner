@@ -1674,7 +1674,22 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
         item=symbol_diagnostics.setdefault(symbol,{"symbol":symbol,"stages":{},
             "outcome":{"status":"DIAGNOSTIC_ONLY","reason":"PAPER_ENTRY_DECISION"}})
         item["paper_entry"]=details
-    equity=Decimal(paper_performance()["balance"])
+    account_snapshot = paper_performance()
+    if not account_snapshot.get("capital_configured") or account_snapshot.get("balance") is None:
+        return {"status":"NO_ENTRIES","reason":"PAPER_CAPITAL_NOT_CONFIGURED",
+            "scan":result,"opened":[],"rejected":[]}
+    from services.risk import daily_paper_stats
+    mark_snapshot = daily_paper_stats()
+    if not mark_snapshot.get("journal_available") or not mark_snapshot.get("mark_available", True):
+        return {"status":"NO_ENTRIES","reason":"PAPER_ACCOUNT_EQUITY_MARK_UNAVAILABLE",
+            "scan":result,"opened":[],"rejected":[]}
+    equity = (
+        Decimal(str(account_snapshot["balance"]))
+        + Decimal(str(mark_snapshot.get("unrealized_net_pnl") or 0))
+    )
+    if not equity.is_finite() or equity <= 0:
+        return {"status":"NO_ENTRIES","reason":"PAPER_ACCOUNT_EQUITY_INVALID",
+            "scan":result,"opened":[],"rejected":[]}
     scan_signals=result.get("signals",[])
     for signal_index,signal in enumerate(scan_signals):
         if signal.get("status")!="SIGNAL":
