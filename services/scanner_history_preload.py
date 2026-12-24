@@ -1,8 +1,9 @@
 """Startup-owned FYERS history preload for scanner cache reads.
 
 All provider history requests are dispatched by this worker, never by the scanner.
-Validated historical windows are persisted by services.fyers_history to SQLite.
-Current-session candles remain exclusively owned by the WebSocket candle pipeline.
+Validated history is persisted to SQLite and published read-only to Candle Store.
+Current-session historical candles remain marked as history; live socket-built
+candles retain source precedence and are the only rows used for live readiness.
 """
 from __future__ import annotations
 
@@ -366,8 +367,9 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
     )
 
     # ADX14 needs 28 complete 15m candles. A seed also requires a fresh provider
-    # fetch, successful SQLite readback, contiguous real sessions and committed
-    # Candle Store rows; cached remnants alone cannot satisfy readiness.
+    # fetch, successful SQLite readback, valid aligned timestamps, and committed
+    # Candle Store rows. Missing intervals are counted as diagnostics, not filled
+    # with synthetic bars or treated as automatic seed failure.
     rolling_ready = (
         fetch_error is None and read_error is None and continuity_valid
         and publication_ready and len(regular_rows) >= 84 and len(fifteen) >= 28
