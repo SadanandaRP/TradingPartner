@@ -385,6 +385,12 @@ def read_revision(symbol: str) -> int:
         return int(_SYMBOL_REVISIONS.get(str(symbol), 0))
 
 
+def health() -> dict:
+    """Return lightweight read-only writer health without candle-row copies."""
+    with _LOCK:
+        return _state_copy_unlocked()
+
+
 def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None = None) -> dict:
     """Read-only store health, provenance, coverage and latest-candle diagnostics."""
     now = time.time() if now_epoch is None else float(now_epoch)
