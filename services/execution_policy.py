@@ -4,7 +4,7 @@ Only per-trade price/stop validity, risk-based quantity, available MIS margin,
 configured position count and the strategy reward/risk floor are evaluated.
 Final broker commit independently checks socket L2 size, candle participation and account risk.
 """
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from services.execution_contract import build_executable_order_terms
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
@@ -46,7 +46,17 @@ def evaluate_entry_policy(
         (Decimal(str(p["entry_price"])) * Decimal(str(p["quantity"])) for p in open_positions),
         Decimal("0"),
     )
-    committed_margin = committed_notional / MIS_MAX_LEVERAGE
+    committed_margin = Decimal("0")
+    for position in open_positions:
+        try:
+            position_leverage = Decimal(str(position.get("mis_leverage_factor") or "1.00"))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("OPEN_POSITION_MIS_LEVERAGE_STATE_INVALID")
+        if (not position_leverage.is_finite() or position_leverage < 1
+                or position_leverage > MIS_MAX_LEVERAGE):
+            raise ValueError("OPEN_POSITION_MIS_LEVERAGE_STATE_INVALID")
+        position_notional = Decimal(str(position["entry_price"])) * Decimal(str(position["quantity"]))
+        committed_margin += position_notional / position_leverage
     margin_budget = max(Decimal("0"), account_equity * CASH_UTILIZATION_CAP - committed_margin)
     if margin_budget <= 0:
         raise ValueError("INSUFFICIENT_PAPER_MIS_MARGIN")
