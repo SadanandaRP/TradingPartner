@@ -949,7 +949,9 @@ def gold_dashboard_snapshot():
     simulated_margin_used=Decimal("0")
     for position in open_rows:
         try:
-            position_leverage=Decimal(str(position.get("mis_leverage_factor") or "1.00"))
+            raw_leverage=position.get("mis_leverage_factor")
+            raw_leverage="1.00" if raw_leverage is None or str(raw_leverage).strip()=="" else raw_leverage
+            position_leverage=Decimal(str(raw_leverage))
         except (InvalidOperation,TypeError,ValueError):
             position_leverage=Decimal("1.00")
             risk_issues.append("OPEN_POSITION_MIS_LEVERAGE_STATE_INVALID")
@@ -968,7 +970,8 @@ def gold_dashboard_snapshot():
         performance=paper_performance()
         balance=performance.get("balance")
         unrealized=Decimal(str(daily.get("unrealized_net_pnl") or "0"))
-        equity=(Decimal(str(balance))+unrealized) if balance is not None and daily.get("mark_available") else None
+        marks_sufficient = daily.get("mark_available") is True or not open_rows
+        equity=(Decimal(str(balance))+unrealized) if balance is not None and marks_sufficient else None
         if equity is not None and (not equity.is_finite() or equity<=0):
             equity=None
             risk_data_issues.append("PAPER_ACCOUNT_EQUITY_INVALID")
