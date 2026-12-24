@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation
 CIRCUIT_PROXIMITY_BUFFER_PCT = Decimal("0.50")
 _CLEAN_SURVEILLANCE_VALUES = {
     "", "0", "NA", "N/A", "NONE", "NIL", "NO", "NORMAL", "-",
-    "NULL", "FALSE", "NOT APPLICABLE", "NOT UNDER SURVEILLANCE",
+    "NULL", "FALSE", "N", "NOT APPLICABLE", "NOT UNDER SURVEILLANCE",
 }
 
 
