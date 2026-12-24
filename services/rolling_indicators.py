@@ -251,11 +251,15 @@ def _poll_candle_store_updates():
     from services.candle_store import known_symbols, read_bundle, read_revision
     for symbol in known_symbols():
         revision = read_revision(symbol)
-        if revision <= int(_STORE_REVISIONS.get(symbol) or 0):
+        with _LOCK:
+            known_revision = int(_STORE_REVISIONS.get(symbol) or 0)
+        if revision <= known_revision:
             continue
         bundle = read_bundle(symbol)
         revision = int(bundle.get("store_revision") or 0)
-        if revision <= int(_STORE_REVISIONS.get(symbol) or 0):
+        with _LOCK:
+            known_revision = int(_STORE_REVISIONS.get(symbol) or 0)
+        if revision <= known_revision:
             continue
         if (
             bundle.get("store_status") != "RUNNING"
