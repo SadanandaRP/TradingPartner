@@ -67,7 +67,6 @@ _depth_quotes: dict[str, dict] = {}
 _candles: dict[tuple[str, int], dict[int, dict]] = {}
 # Validated provider candles are tracked separately from tick-built local bars.
 # They are a read-only bootstrap/fallback, never mislabeled as socket-built data.
-_history_candles: dict[tuple[str, int], dict[int, dict]] = {}
 _last_day_volume: dict[str, int] = {}
 _last_volume_date: dict[str, str] = {}
 _last_volume_timestamp: dict[str, int] = {}
@@ -2551,147 +2550,6 @@ def depth_snapshot(symbol: str, *, max_age_seconds: float = 30.0):
 
 
 
-def record_history_bootstrap(*args, **kwargs):
-    """Serialize provider-history writes and 1m seeding with live candle construction."""
-    with _CANDLE_BUILD_LOCK:
-        return _record_history_bootstrap_locked(*args, **kwargs)
-
-def _record_history_bootstrap_locked(
-    symbol: str, minutes: int, rows, *, replace_existing: bool = False
-) -> int:
-    """Cache validated, completed same-session FYERS history without REST calls.
-
-    With replace_existing=True, atomically merge a validated provider refresh
-    into the existing same-session bootstrap. New rows replace matching
-    timestamps, while previously validated rows remain available when a
-    bounded refresh omits older opening-prefix candles. Empty or invalid
-    responses never erase the last known validated bootstrap.
-
-    Validated provider bars remain exclusively in a provenance-aware history
-    cache. They never seed the canonical live 1m candle cache; live 5m and 15m
-    construction can therefore consume only the observed WebSocket candle chain.
-    Provider history remains available separately for historical strategy context.
-    """
-    if minutes not in (1, 5, 15) or not isinstance(rows, (list, tuple)) or symbol not in _SYMBOLS:
-        return 0
-    now = time.time()
-    today = datetime.fromtimestamp(now, timezone.utc).astimezone(_IST).date()
-    interval = minutes * 60
-    accepted = {}
-    allowed_dates = {today}
-    if minutes == 1:
-        observed_dates = sorted({
-            local.date()
-            for row in rows
-            if isinstance(row, dict)
-            and str(row.get("timestamp", "")).lstrip("-").isdigit()
-            and int(row["timestamp"]) > 0
-            for local in [datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(_IST)]
-            if local.weekday() < 5 and (local.hour, local.minute) >= (9, 15)
-            and (local.hour, local.minute) < (15, 30)
-        })
-        allowed_dates = set(observed_dates[-2:])
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        try:
-            stamp = int(row["timestamp"])
-            values = [float(row[key]) for key in ("open", "high", "low", "close", "volume")]
-            op, high, low, close, volume = values
-        except (KeyError, TypeError, ValueError, OverflowError):
-            continue
-        local_stamp = datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST) if stamp > 0 else None
-        if (stamp <= 0 or stamp % interval or stamp + interval > now
-                or local_stamp is None or local_stamp.weekday() >= 5
-                or (local_stamp.hour, local_stamp.minute) < (9, 15)
-                or (local_stamp.hour, local_stamp.minute) >= (15, 30)
-                or local_stamp.date() not in allowed_dates
-                or not all(math.isfinite(value) for value in values)
-                or min(op, high, low, close) <= 0 or volume < 0
-                or high < max(op, close, low) or low > min(op, close, high)):
-            continue
-        accepted[stamp] = {
-            "timestamp": stamp, "open": op, "high": high, "low": low,
-            "close": close, "volume": volume, "complete": True,
-            # Provider OHLCV volume is useful strategy history, but a single
-            # bar does not establish a time-of-day volume baseline.
-            "volume_baseline_valid": False,
-            "volume_source": "FYERS_HISTORY_VOLUME_NOT_TOD_BASELINE",
-            "timestamp_source": "FYERS_HISTORY_CANDLE_TIMESTAMP",
-            "source": "FYERS_HISTORY_BOOTSTRAP",
-        }
-    key = (str(symbol), minutes)
-    with _LOCK:
-        if replace_existing:
-            # Build the replacement off to the side, then publish it in one
-            # lock-held assignment. Merge by timestamp so a short provider
-            # tail refresh cannot discard a previously validated 09:15 prefix.
-            target = dict(_history_candles.get(key, {}))
-            if minutes == 1:
-                target = {
-                    stamp: row for stamp, row in target.items()
-                    if datetime.fromtimestamp(stamp, timezone.utc).astimezone(_IST).date() in allowed_dates
-                }
-            if accepted:
-                target.update(accepted)
-                if len(target) > 1200:
-                    for old in sorted(target)[:-1000]:
-                        target.pop(old, None)
-                _history_candles[key] = target
-        else:
-            target = _history_candles.setdefault(key, {})
-            target.update(accepted)
-            if len(target) > 1200:
-                for old in sorted(target)[:-1000]:
-                    target.pop(old, None)
-    # Provider history remains isolated in _history_candles. It must never
-    # enter the canonical 1m cache: every live 1m constituent used for 5m
-    # construction must have originated from an observed FYERS socket tick.
-    return len(accepted)
-
-
-def history_bootstrap_snapshot(symbol: str, minutes: int = 5):
-    """Compatibility read adapter backed exclusively by Candle Store."""
-    if minutes not in (1, 5, 15):
-        raise ValueError("Only 1-minute, 5-minute and 15-minute history bootstrap is supported.")
-    from services.candle_store import read_candles
-    now = time.time()
-    rows = [
-        row for row in read_candles(symbol, minutes, now_epoch=now)
-        if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
-    ]
-    latest = rows[-1] if rows else None
-    session_dates = sorted({
-        datetime.fromtimestamp(row["timestamp"], timezone.utc).astimezone(_IST).date().isoformat()
-        for row in rows
-    })
-    return {
-        "completed_candles": len(rows),
-        "session_dates": session_dates,
-        "sessions_covered": len(session_dates),
-        "latest_completed_timestamp": latest["timestamp"] if latest else None,
-        "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
-        "source": "FYERS_HISTORY_BOOTSTRAP" if latest else None,
-        "read_only": True,
-    }
-
-
-def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = True):
-    """Compatibility read adapter; Candle Store is the only candle source."""
-    if minutes not in (1, 5, 15):
-        raise ValueError("Only local 1-minute, 5-minute and 15-minute candles are supported.")
-    from services.candle_store import read_candles
-    now = time.time()
-    rows = read_candles(symbol, minutes, completed_only=completed_only, now_epoch=now)
-    max_age = {1: 120.0, 5: 360.0, 15: 1200.0}[minutes]
-    for row in rows:
-        row["quality"] = classify_candle(
-            row, minutes, now_epoch=now, is_index=symbol in _INDEX_SYMBOLS,
-            max_age_seconds=max_age,
-        )
-    return rows
-
-
 def request_candle_rebuild() -> bool:
     """Wake the existing single candle builder after an explicit history repair.
 
@@ -3846,7 +3704,6 @@ def _reset_active_candle_state_locked():
     """
     with _LOCK:
         _candles.clear()
-        _history_candles.clear()
         _last_finalized_minute_boundary.clear()
         _last_day_volume.clear()
         _last_volume_date.clear()
