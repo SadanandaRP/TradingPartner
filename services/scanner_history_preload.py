@@ -164,6 +164,71 @@ def _intraday_history_validation(symbol, rows, local_date):
     return result
 
 
+def _rolling_session_continuity(rows, minutes: int):
+    """Validate each observed prior-session series as a contiguous real-bar prefix."""
+    interval = int(minutes) * 60
+    minimum, maximum = (72, 75) if minutes == 5 else (24, 25)
+    by_day = {}
+    for row in rows or []:
+        stamp = int(row["timestamp"])
+        local = datetime.fromtimestamp(stamp, IST)
+        if local.second or local.microsecond or stamp % interval:
+            return {"valid": False, "session_count": len(by_day),
+                    "invalid_sessions": {local.date().isoformat(): "MISALIGNED_TIMESTAMP"},
+                    "reason": "MISALIGNED_TIMESTAMP"}
+        by_day.setdefault(local.date().isoformat(), []).append(stamp)
+    invalid = {}
+    for day, stamps in sorted(by_day.items()):
+        ordered = sorted(stamps)
+        first = datetime.fromtimestamp(ordered[0], IST)
+        if (first.hour, first.minute) != (9, 15):
+            invalid[day] = "SESSION_DOES_NOT_START_AT_09_15"
+        elif not minimum <= len(ordered) <= maximum:
+            invalid[day] = f"SESSION_BAR_COUNT_OUTSIDE_{minimum}_TO_{maximum}"
+        elif any(b - a != interval for a, b in zip(ordered, ordered[1:])):
+            invalid[day] = "MISSING_OR_DUPLICATE_INTERVAL_IN_SESSION"
+    return {"valid": not invalid, "session_count": len(by_day),
+            "invalid_sessions": invalid,
+            "reason": None if not invalid else "HISTORICAL_SESSION_CONTINUITY_FAILED"}
+
+
+def _confirm_history_store_publication(symbol, minutes, rows, *, timeout_seconds=20.0):
+    """Wait for writer acknowledgement and verify every submitted timestamp is readable."""
+    from services.candle_store import publication_status, read_candles, health
+    expected = {int(row["timestamp"]) for row in (rows or [])}
+    if not expected:
+        return {"status": "NO_ROWS", "committed_rows": 0, "missing_rows": 0}
+    deadline = time.monotonic() + max(0.1, float(timeout_seconds))
+    latest_receipt = {}
+    while time.monotonic() < deadline:
+        latest_receipt = publication_status(symbol, minutes)
+        status = str(latest_receipt.get("status") or "").upper()
+        if status in {"QUEUE_REJECTED", "STORE_NOT_RUNNING"}:
+            return {"status": status, "committed_rows": 0,
+                    "missing_rows": len(expected), "receipt": latest_receipt}
+        if status == "STORED":
+            processed = latest_receipt.get("processed") or {}
+            rejected = int(processed.get("rejected_rows") or 0)
+            visible = {int(row["timestamp"]) for row in
+                       read_candles(symbol, minutes, completed_only=True)}
+            missing = expected - visible
+            if not missing and rejected == 0:
+                return {"status": "COMMITTED", "committed_rows": len(expected),
+                        "missing_rows": 0, "receipt": latest_receipt}
+            if rejected:
+                return {"status": "COMMIT_REJECTED_ROWS",
+                        "committed_rows": len(expected) - len(missing),
+                        "missing_rows": len(missing), "rejected_rows": rejected,
+                        "receipt": latest_receipt}
+        store = health()
+        if store.get("worker_alive") is not True or store.get("status") not in {"RUNNING", "DEGRADED"}:
+            return {"status": "STORE_WRITER_UNAVAILABLE", "committed_rows": 0,
+                    "missing_rows": len(expected), "receipt": latest_receipt}
+        time.sleep(0.05)
+    return {"status": "COMMIT_ACK_TIMEOUT", "committed_rows": 0,
+            "missing_rows": len(expected), "receipt": latest_receipt}
+
+
 def _fetch_full_intraday(symbol: str, days: int, end_date):
     """Fetch the fresh 5m history window in one FYERS request.
 
@@ -266,21 +331,55 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
         if datetime.fromtimestamp(int(row["timestamp"]), IST).date() < local_date
     ]
     from services.candle_store import publish_completed_from_history
-    if not publish_completed_from_history(symbol, 5, store_rows):
-        raise RuntimeError("CANDLE_STORE_5M_HISTORY_PUBLICATION_FAILED")
-    if store_fifteen and not publish_completed_from_history(symbol, 15, store_fifteen):
-        raise RuntimeError("CANDLE_STORE_15M_HISTORY_PUBLICATION_FAILED")
-
-    # adx_wilder_state(period=14) needs 28 complete 15m candles to produce
-    # its first ADX value. Each 15m candle requires 3 contiguous real 5m bars.
-    rolling_ready = len(regular_rows) >= 84 and len(fifteen) >= 28
-    rolling_error = None if rolling_ready else (
-        (fetch_error + "; ") if fetch_error else ""
-    ) + (
-        "INSUFFICIENT_ROLLING_SEED_HISTORY: "
-        f"valid_5m={len(regular_rows)} required>=84; "
-        f"complete_15m={len(fifteen)} required>=28"
+    published_5m = publish_completed_from_history(symbol, 5, store_rows)
+    published_15m = publish_completed_from_history(symbol, 15, store_fifteen) if store_fifteen else True
+    publication_5m = (_confirm_history_store_publication(symbol, 5, store_rows)
+                      if published_5m else {"status": "QUEUE_REJECTED",
+                                             "committed_rows": 0, "missing_rows": len(store_rows)})
+    publication_15m = (_confirm_history_store_publication(symbol, 15, store_fifteen)
+                       if published_15m and store_fifteen else {
+                           "status": "QUEUE_REJECTED" if not published_15m else "NO_ROWS",
+                           "committed_rows": 0, "missing_rows": len(store_fifteen)})
+    publication_ready = (
+        publication_5m["status"] == "COMMITTED"
+        and publication_15m["status"] in {"COMMITTED", "NO_ROWS"}
     )
+
+    five_continuity = _rolling_session_continuity(regular_rows, 5)
+    fifteen_continuity = _rolling_session_continuity(fifteen, 15)
+    continuity_valid = five_continuity["valid"] and fifteen_continuity["valid"]
+    continuity_error = None if continuity_valid else (
+        "HISTORICAL_SESSION_CONTINUITY_FAILED: "
+        f"5m_invalid={five_continuity['invalid_sessions']}; "
+        f"15m_invalid={fifteen_continuity['invalid_sessions']}"
+    )
+
+    # ADX14 needs 28 complete 15m candles. A seed also requires a fresh provider
+    # fetch, successful SQLite readback, contiguous real sessions and committed
+    # Candle Store rows; cached remnants alone cannot satisfy readiness.
+    rolling_ready = (
+        fetch_error is None and read_error is None and continuity_valid
+        and publication_ready and len(regular_rows) >= 84 and len(fifteen) >= 28
+    )
+    rolling_reasons = []
+    if fetch_error:
+        rolling_reasons.append("FRESH_PROVIDER_FETCH_FAILED: " + fetch_error)
+    if read_error:
+        rolling_reasons.append("SQLITE_READBACK_FAILED: " + read_error)
+    if continuity_error:
+        rolling_reasons.append(continuity_error)
+    if not publication_ready:
+        rolling_reasons.append(
+            "CANDLE_STORE_HISTORY_NOT_COMMITTED: "
+            f"5m={publication_5m['status']} 15m={publication_15m['status']}"
+        )
+    if len(regular_rows) < 84 or len(fifteen) < 28:
+        rolling_reasons.append(
+            "INSUFFICIENT_ROLLING_SEED_HISTORY: "
+            f"valid_5m={len(regular_rows)} required>=84; "
+            f"complete_15m={len(fifteen)} required>=28"
+        )
+    rolling_error = "; ".join(rolling_reasons) if rolling_reasons else None
 
     scanner_validation_error = None
     try:
@@ -292,8 +391,10 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
             f"{type(exc).__name__}: {str(exc)[:240]}"
         )
     scanner_error = scanner_validation_error
-    if fetch_error and scanner_error is None and not validation["valid"]:
-        scanner_error = "INTRADAY_HISTORY_FETCH_INCOMPLETE: " + fetch_error
+    if fetch_error and scanner_error is None:
+        scanner_error = "INTRADAY_HISTORY_FRESH_FETCH_FAILED: " + fetch_error
+    if read_error and scanner_error is None:
+        scanner_error = "INTRADAY_HISTORY_SQLITE_READBACK_FAILED: " + read_error
     if not validation["valid"] and scanner_error is None:
         detail = {
             "symbol": symbol,
@@ -318,7 +419,7 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
         "provider_unique_candles": request_diagnostics.get("unique_candles", provider_rows or None),
         "duplicate_rows_collapsed": request_diagnostics.get("duplicate_rows_collapsed"),
         "fetch_duration_seconds": fetch_duration,
-        "persistence_status": "FAILED" if fetch_error and "HISTORY_SQLITE_PERSIST_FAILED" in fetch_error else "COMPLETED" if provider_rows else "NOT_CONFIRMED",
+        "persistence_status": "COMPLETED" if fetch_error is None else "FAILED",
         "readback_status": "FAILED" if read_error else "COMPLETED",
         "readback_error": read_error,
         "readback_rows": len(rows),
@@ -333,6 +434,17 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
         "rolling_seed_error": rolling_error,
         "rolling_seed_5m_count": len(regular_rows),
         "rolling_seed_15m_count": len(fifteen),
+        "history_continuity_status": "VALID" if continuity_valid else "INVALID",
+        "history_continuity_error": continuity_error,
+        "history_continuity_5m_sessions": five_continuity["session_count"],
+        "history_continuity_15m_sessions": fifteen_continuity["session_count"],
+        "history_continuity_invalid_5m_sessions": five_continuity["invalid_sessions"],
+        "history_continuity_invalid_15m_sessions": fifteen_continuity["invalid_sessions"],
+        "store_5m_publication_status": publication_5m["status"],
+        "store_15m_publication_status": publication_15m["status"],
+        "store_5m_committed_rows": publication_5m["committed_rows"],
+        "store_15m_committed_rows": publication_15m["committed_rows"],
+        "store_commit_status": "COMMITTED" if publication_ready else "NOT_COMMITTED",
     }
 
 
@@ -419,6 +531,17 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
             intraday_readback_duration_seconds=intraday_summary["readback_duration_seconds"],
             intraday_valid_regular_5m_rows=intraday_summary["valid_regular_5m_rows"],
             intraday_derived_complete_15m_rows=intraday_summary["derived_complete_15m_rows"],
+            intraday_history_continuity_status=intraday_summary["history_continuity_status"],
+            intraday_history_continuity_error=intraday_summary["history_continuity_error"],
+            intraday_history_continuity_5m_sessions=intraday_summary["history_continuity_5m_sessions"],
+            intraday_history_continuity_15m_sessions=intraday_summary["history_continuity_15m_sessions"],
+            intraday_history_continuity_invalid_5m_sessions=intraday_summary["history_continuity_invalid_5m_sessions"],
+            intraday_history_continuity_invalid_15m_sessions=intraday_summary["history_continuity_invalid_15m_sessions"],
+            intraday_store_5m_publication_status=intraday_summary["store_5m_publication_status"],
+            intraday_store_15m_publication_status=intraday_summary["store_15m_publication_status"],
+            intraday_store_5m_committed_rows=intraday_summary["store_5m_committed_rows"],
+            intraday_store_15m_committed_rows=intraday_summary["store_15m_committed_rows"],
+            intraday_store_commit_status=intraday_summary["store_commit_status"],
         )
     except Exception as exc:
         intraday_error = _error_text(exc)
@@ -428,6 +551,10 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
             intraday_request_status="FAILED", intraday_request_error=intraday_error,
             intraday_persistence_status="UNKNOWN",
             intraday_readback_status="NOT_REACHED",
+            intraday_history_continuity_status="NOT_REACHED",
+            intraday_store_5m_publication_status="NOT_REACHED",
+            intraday_store_15m_publication_status="NOT_REACHED",
+            intraday_store_commit_status="NOT_COMMITTED",
         )
 
     # Notify immediately after the intraday state is committed. This remains
