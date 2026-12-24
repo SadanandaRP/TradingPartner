@@ -300,7 +300,10 @@ def read_candles(
         raise ValueError("Candle Store supports only 1m, 5m and 15m series.")
     now = time.time() if now_epoch is None else float(now_epoch)
     with _LOCK:
-        copied = deepcopy(list(_ROWS.get((str(symbol), timeframe_minutes), {}).values()))
+        stored = list(_ROWS.get((str(symbol), timeframe_minutes), {}).values())
+        if limit is not None:
+            stored = stored[-max(0, int(limit)):]
+        copied = deepcopy(stored)
     if completed_only:
         copied = [
             row for row in copied
@@ -308,8 +311,6 @@ def read_candles(
             and int(row.get("timestamp", 0)) + timeframe_minutes * 60 <= now
         ]
     copied.sort(key=lambda row: int(row["timestamp"]))
-    if limit is not None:
-        copied = copied[-max(0, int(limit)):]
     return copied
 
 
@@ -381,10 +382,38 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                 history_latest = max(
                     history_rows, key=lambda row: int(row["timestamp"]),
                 ) if history_rows else None
+                today = datetime.fromtimestamp(now, _IST).date()
+                history_current = [
+                    row for row in history_rows
+                    if datetime.fromtimestamp(int(row["timestamp"]), _IST).date() == today
+                ]
+                history_current_latest = history_current[-1] if history_current else None
+                valid_prices = 0
+                invalid_prices = 0
+                for row in completed:
+                    try:
+                        op, high, low, close = [
+                            float(row[field]) for field in ("open", "high", "low", "close")
+                        ]
+                        price_valid = (
+                            all(math.isfinite(value) for value in (op, high, low, close))
+                            and min(op, high, low, close) > 0
+                            and high >= max(op, close, low)
+                            and low <= min(op, close, high)
+                        )
+                    except (KeyError, TypeError, ValueError, OverflowError):
+                        price_valid = False
+                    if price_valid:
+                        valid_prices += 1
+                    else:
+                        invalid_prices += 1
                 frames[f"{minutes}m"] = {
                     "feed_generation": int(_SERIES_GENERATIONS.get((symbol, minutes), 0)),
                     "stored_rows": len(_ROWS.get((symbol, minutes), {})),
                     "completed_candles": len(completed),
+                    "price_quality_counts": {"VALID": valid_prices, "INVALID": invalid_prices},
+                    "latest_row": deepcopy(latest) if latest else None,
+                    "socket_latest_row": deepcopy(socket_latest) if socket_latest else None,
                     "socket_completed_candles": len(socket_rows),
                     "history_completed_candles": len(history_rows),
                     "latest_completed_timestamp": latest.get("timestamp") if latest else None,
@@ -417,6 +446,18 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                     "history_latest_completed_age_seconds": (
                         round(now - (int(history_latest["timestamp"]) + minutes * 60), 3)
                         if history_latest else None
+                    ),
+                    "history_current_session_completed_candles": len(history_current),
+                    "history_current_session_latest_timestamp": (
+                        history_current_latest.get("timestamp") if history_current_latest else None
+                    ),
+                    "history_current_session_latest_age_seconds": (
+                        round(now - (int(history_current_latest["timestamp"]) + minutes * 60), 3)
+                        if history_current_latest else None
+                    ),
+                    "history_current_session_latest_constituent_count": (
+                        int(history_current_latest.get("constituent_count") or 0)
+                        if history_current_latest else 0
                     ),
                 }
             per_symbol[symbol] = frames
