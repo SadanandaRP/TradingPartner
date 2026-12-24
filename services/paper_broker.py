@@ -131,7 +131,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         if parsed_day.isoformat() != key_parts[1]:
             raise ValueError("STRATEGY_ENTRY_SESSION_KEY_DATE_INVALID")
         from services.market_data import canonical_symbol
-        if key_parts[2] != canonical_symbol(symbol):
+        if canonical_symbol(key_parts[2]) != canonical_symbol(symbol):
             raise ValueError("STRATEGY_ENTRY_SESSION_KEY_SYMBOL_MISMATCH")
         metadata_types = {
             "module_scores": dict, "indicators": dict, "risk_checks": dict,
