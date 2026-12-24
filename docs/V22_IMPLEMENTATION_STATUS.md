@@ -21,7 +21,11 @@ These controls are not a broker order gateway. Later application code has integr
 - Startup-owned fresh history preload and local cache reads by scanner/rolling indicators.
 - Separate rolling-indicator, 300-second scanner and five-second guardian workers.
 - Local simulated paper positions with independent final risk/market-data checks.
-- 1× cash-funded sizing; no MIS leverage simulation.
+- Current Phase-1 paper risk configuration: 2 maximum open positions and 2.00% equity risk per trade.
+- New paper positions use a simulated MIS ceiling of 4× with a 25% minimum margin reserve; this is not a broker-margin guarantee or proof of actual FYERS/exchange eligibility. Existing legacy paper positions retain their stored conservative margin treatment.
+- The active paper-account limits come from `services/paper_risk_config.py`; the separate `services/portfolio_risk_engine.py` phase-promotion tiers are release-governance controls and do not override the active two-position broker limit.
+
+The original v22 tranche's 1× sizing description is historical and is superseded by the current paper MIS simulation described above. Do not treat that original value as the active configuration.
 
 ## Not implemented or not independently verified
 
