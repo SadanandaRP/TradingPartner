@@ -54,6 +54,18 @@ def entry_readiness(*, active_positions=None, max_cycle_age_seconds=12):
         age = None
     if age is None or age < 0 or age > max_cycle_age_seconds:
         reasons.append("GUARDIAN_CYCLE_STALE")
+    if age is not None:
+        from datetime import datetime
+        for position in active:
+            raw_opened = position.get("opened_at")
+            try:
+                opened_at = datetime.fromisoformat(str(raw_opened).replace("Z", "+00:00")).timestamp()
+            except (TypeError, ValueError, OverflowError):
+                reasons.append("GUARDIAN_POSITION_OPEN_TIME_INVALID")
+                continue
+            if float(state.get("last_cycle_at") or 0) < opened_at:
+                reasons.append("GUARDIAN_HAS_NOT_OBSERVED_ALL_OPEN_POSITIONS")
+                break
     if state.get("last_error"):
         reasons.append("GUARDIAN_LAST_CYCLE_FAILED")
     unsafe = {"EXIT_DATA_UNAVAILABLE", "POSITION_MANAGEMENT_ERROR", "TIME_BASED_EXIT_UNAVAILABLE"}
