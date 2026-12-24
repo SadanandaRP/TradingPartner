@@ -27,6 +27,7 @@ _SEEN_1M: dict[str, OrderedDict[int, tuple]] = {}
 _FIVE_STATE: dict[str, dict] = {}
 _FIFTEEN_STATE: dict[str, dict] = {}
 _SCHEDULED: set[tuple[str, int]] = set()
+_SCHEDULED_FINGERPRINTS: dict[tuple[str, int], tuple] = {}
 _PENDING_5M_PUBLICATIONS: dict[tuple[str, int], dict] = {}
 _WAITING_5M_COMMIT: dict[tuple[str, int], dict] = {}
 _PENDING_15M_PUBLICATIONS: dict[tuple[str, int], dict] = {}
@@ -91,6 +92,7 @@ def start_worker(symbols, feed_generation: int, *, on_output=None) -> dict:
             _FIFTEEN_STATE.clear()
             with _SUBMIT_LOCK:
                 _SCHEDULED.clear()
+                _SCHEDULED_FINGERPRINTS.clear()
             _OVERFLOW_EVENT.clear()
             _PENDING_5M_PUBLICATIONS.clear()
             _WAITING_5M_COMMIT.clear()
@@ -169,6 +171,7 @@ def submit_completed_1m(
         "submitted_at": time.time(),
     }
     key = (str(symbol), stamp)
+    fingerprint = _source_fingerprint(payload["row"])
     if payload["feed_generation"] != _GENERATION:
         return False
     # The producer never waits for the aggregator's state lock or a store lock.
@@ -178,14 +181,18 @@ def submit_completed_1m(
         _OVERFLOW_EVENT.set()
         return False
     try:
-        if key in _SCHEDULED:
+        if key in _SCHEDULED and _SCHEDULED_FINGERPRINTS.get(key) == fingerprint:
             return True
-        _SCHEDULED.add(key)
+        if key not in _SCHEDULED:
+            _SCHEDULED.add(key)
+            _SCHEDULED_FINGERPRINTS[key] = fingerprint
         try:
             _QUEUE.put_nowait(payload)
             return True
         except queue.Full:
-            _SCHEDULED.discard(key)
+            if _SCHEDULED_FINGERPRINTS.get(key) == fingerprint:
+                _SCHEDULED.discard(key)
+                _SCHEDULED_FINGERPRINTS.pop(key, None)
             _OVERFLOW_EVENT.set()
             return False
     finally:
@@ -716,11 +723,13 @@ def _reconcile_from_store_locked() -> None:
                 if key in _SCHEDULED:
                     continue
                 _SCHEDULED.add(key)
+                _SCHEDULED_FINGERPRINTS[key] = _source_fingerprint(row)
                 try:
                     _QUEUE.put_nowait(payload)
                     _STATE["reconciled_1m"] += 1
                 except queue.Full:
                     _SCHEDULED.discard(key)
+                    _SCHEDULED_FINGERPRINTS.pop(key, None)
                     _LAST_RECONCILE_REVISION.pop(symbol, None)
                     _OVERFLOW_EVENT.set()
             finally:
@@ -742,6 +751,7 @@ def _worker() -> None:
             key = (payload["symbol"], int(payload["row"]["timestamp"]))
             with _SUBMIT_LOCK:
                 _SCHEDULED.discard(key)
+                _SCHEDULED_FINGERPRINTS.pop(key, None)
             try:
                 with _LOCK:
                     _STATE["dequeued_1m"] += 1
