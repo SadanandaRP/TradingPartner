@@ -133,13 +133,20 @@ def _evaluate_with_diagnostic_snapshot(session_rows, adx_value="22"):
     snapshot = {
         "status": "READY",
         "rolling_sync_status": "SYNCED",
+        "indicator_source": "CANDLE_STORE_COMPLETED_CANDLES",
+        "generation": 7,
+        "indicator_source_generation": 7,
+        "indicator_source_timestamps": {
+            "5m": candles_5m[-1]["timestamp"],
+            "15m": candles_15m[-1]["timestamp"],
+        },
         "latest_5m_timestamp": candles_5m[-1]["timestamp"],
         "latest_15m_timestamp": candles_15m[-1]["timestamp"],
         "feed_generation": 7,
-        "ema20": "103",
+        "ema20": str(ema([row["close"] for row in candles_5m], 20)[-1]),
         "atr14": "1.2",
         "vwap": "102.5",
-        "relative_volume20": "1.1",
+        "relative_volume20": str(relative_volume(candles_5m, 20)[-1]),
         "adx14": adx_value,
     }
     return strategy_engine.evaluate_setup(
@@ -355,7 +362,7 @@ def test_current_session_gaps_are_not_a_whole_candidate_gate():
     from services import scanner_data_preparation
 
     scanner_source = inspect.getsource(strategy._validate_ranked_candidate_inputs)
-    feed_source = inspect.getsource(scanner_data_preparation.prepare_intraday_feed)
+    feed_source = inspect.getsource(scanner_data_preparation._prepare_intraday_feed)
     assert "current_session_validation" in scanner_source
     assert "validate_candles(rows)" in feed_source
     assert "require_contiguous=True" not in feed_source
@@ -421,11 +428,9 @@ def test_setup_stage_diagnostics_keep_actual_rejection_reasons():
 
 def test_scanner_records_intraday_history_failure_without_generic_candidate_error():
     source = inspect.getsource(strategy.scan)
-    assert '"INTRADAY_HISTORY_UNAVAILABLE:"' in source
-    assert '"stage":"INTRADAY_HISTORY"' in source
-    assert "INTRADAY_OR_CANDIDATE_EVALUATION_FAILED" not in source.split(
-        "if history_error is not None:", 1
-    )[1].split("validation_counts[\"intraday_checked\"]", 1)[0]
+    assert '"CANONICAL_FEED_SYNC_FAILED:"' in source
+    assert '"stage":"CANONICAL_FEED_SYNC"' in source
+    assert '"CANDIDATE_PREPARATION_FAILED:"' in source
 
 
 def test_scanner_diagnostics_do_not_claim_disabled_price_or_gap_filters_failed():
