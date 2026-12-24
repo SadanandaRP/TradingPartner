@@ -38,7 +38,7 @@ def _validate_quantity(value):
     return value
 
 
-def _fresh_open_position_unrealized_pnl(db, *, opened_since=None):
+def _fresh_open_position_unrealized_pnl(db, *, opened_since=None, quote_rows=None):
     """Mark open paper positions from fresh socket quotes; optionally restrict to this session."""
     sql = ("SELECT symbol,side,quantity,entry_price FROM positions WHERE status='OPEN' "
            "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
@@ -53,7 +53,7 @@ def _fresh_open_position_unrealized_pnl(db, *, opened_since=None):
     from services.market_data import canonical_symbol, validate_quote
     from services.quote_snapshot_store import read_quotes
     symbols = list(dict.fromkeys(canonical_symbol(row["symbol"]) for row in rows))
-    quotes = read_quotes(symbols, max_age_seconds=15)
+    quotes = quote_rows if quote_rows is not None else read_quotes(symbols, max_age_seconds=15)
     unrealized = Decimal("0")
     for position in rows:
         symbol = canonical_symbol(position["symbol"])
@@ -229,6 +229,14 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             received_at=quote_snapshot.get("response_received_at") or quote_snapshot.get("snapshot_received_at"),max_age_seconds=15)
         if not check["entry_eligible"]:
             raise ValueError("FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID:"+",".join(check["entry_rejection_reasons"]))
+        if strategy_managed:
+            from services.quote_snapshot_store import read_depths
+            from services.market_data import validate_entry_top_of_book_depth
+            depth=read_depths([canonical_symbol(symbol)],max_age_seconds=15).get(canonical_symbol(symbol))
+            depth_check=validate_entry_top_of_book_depth(
+                quote_snapshot,depth,side=side,quantity=qty,max_age_seconds=15)
+            if not depth_check.get("valid"):
+                raise ValueError("FINAL_ENTRY_DEPTH_SIZE_NOT_VERIFIED:"+",".join(depth_check.get("reasons",[])))
         if Decimal(str(quote_snapshot.get("bid")))!=bid_d or Decimal(str(quote_snapshot.get("ask")))!=ask_d:
             raise ValueError("FINAL_FYERS_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
         from services.market_session import market_session_status
@@ -334,8 +342,18 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             # Account equity and weekly risk include every open position. Daily
             # loss includes only positions opened in this NSE session, avoiding
             # charging carried overnight P&L to today's loss budget.
-            account_unrealized=_fresh_open_position_unrealized_pnl(db)
-            daily_unrealized=_fresh_open_position_unrealized_pnl(db,opened_since=day_start)
+            # Both account equity and daily P&L use the same detached quote snapshot.
+            from services.market_data import canonical_symbol
+            from services.quote_snapshot_store import read_quotes
+            open_mark_rows=db.execute(
+                "SELECT symbol FROM positions WHERE status='OPEN' "
+                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
+                "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
+            ).fetchall()
+            mark_symbols=list(dict.fromkeys(canonical_symbol(row["symbol"]) for row in open_mark_rows))
+            quote_rows=read_quotes(mark_symbols,max_age_seconds=15) if mark_symbols else {}
+            account_unrealized=_fresh_open_position_unrealized_pnl(db,quote_rows=quote_rows)
+            daily_unrealized=_fresh_open_position_unrealized_pnl(db,opened_since=day_start,quote_rows=quote_rows)
             account_equity=starting_capital+realised_total+account_unrealized
             if account_equity<=0:
                 raise ValueError("PAPER_ACCOUNT_EQUITY_DEPLETED")
@@ -405,11 +423,16 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 raise ValueError("THREE_CONSECUTIVE_LOSSES")
             active_rows=db.execute(
                 "SELECT symbol,entry_price,quantity,side,stop_loss,initial_stop_loss,entry_spread_pct,"
-                "stop_slippage_multiplier,COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
+                "stop_slippage_multiplier,tick_size,COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
                 "FROM positions WHERE status='OPEN' "
                 "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
                 "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
             ).fetchall()
+            if strategy_managed and active_rows:
+                from services.paper_guardian_worker import entry_readiness
+                guardian_gate=entry_readiness()
+                if not guardian_gate.get("ready"):
+                    raise ValueError("PAPER_GUARDIAN_NOT_READY:" + str(guardian_gate.get("reason") or "UNKNOWN"))
             committed_notional=sum((
                 Decimal(str(row["entry_price"]))*Decimal(str(row["quantity"]))
                 for row in active_rows
@@ -427,6 +450,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             candidate_stop_economics=round_trip_net_reward_risk(
                 entry_price=entry,stop_price=sl,target_price=tp,quantity=qty,side=side,
                 spread_pct=observed_spread_pct,entry_price_is_executable=True,
+                tick_size=tick,
             )
             candidate_stop_risk=Decimal(str(candidate_stop_economics["net_risk_rupees"]))
             if candidate_stop_risk>account_equity*RISK_PER_TRADE_PCT/Decimal("100"):
@@ -442,6 +466,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                     "side": row["side"],
                     "symbol": row["symbol"], "entry_spread_pct": row["entry_spread_pct"],
                     "stop_slippage_multiplier": row["stop_slippage_multiplier"],
+                    "tick_size": row["tick_size"],
                 }
                 for row in active_rows
             ]
@@ -464,7 +489,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                     raise ValueError("Invalid strategy session reservation key")
                 if db.execute("SELECT 1 FROM app_state WHERE key=?",(session_key,)).fetchone():
                     raise ValueError("ONE_ENTRY_PER_SYMBOL_PER_DAY")
-            entry_liquidity_mode = "L1_BEST_BID_ASK" if strategy_managed else (
+            entry_liquidity_mode = "L2_TOP_OF_BOOK_SIZE_VERIFIED" if strategy_managed else (
                 "L2_DEPTH_VERIFIED" if quote_snapshot and quote_snapshot.get("depth_source") in {"FYERS_DEPTH_SOCKET","FYERS_DEPTH"}
                 else "L1_BEST_BID_ASK"
             )
