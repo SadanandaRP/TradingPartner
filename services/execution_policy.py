@@ -39,7 +39,7 @@ def evaluate_entry_policy(
     if len(open_positions) >= max_open_positions:
         raise ValueError("MAX_OPEN_POSITIONS_REACHED")
     from services.risk import active_position_stop_risk
-    active_stop_risk, risk_issues = active_position_stop_risk(open_positions)
+    active_stop_risk, risk_issues, legacy_spread_proxy_symbols = active_position_stop_risk(open_positions, include_details=True)
     if risk_issues:
         raise ValueError("ACTIVE_POSITION_STOP_RISK_UNAVAILABLE:" + ",".join(risk_issues))
     committed = sum(
@@ -83,5 +83,6 @@ def evaluate_entry_policy(
         "available_cash": str(available_cash), "committed_notional": str(committed),
         "position_snapshot_count": len(positions), "canonical_spread_pct": str(canonical_spread_pct),
         "active_stop_risk_rupees": str(active_stop_risk + candidate_stop_risk),
+        "legacy_spread_proxy_symbols": legacy_spread_proxy_symbols,
         "active_stop_risk_pct": str(active_stop_risk_pct),
     }
