@@ -281,6 +281,8 @@ def dashboard():
  data_quality["fresh_symbols"]=sum(
   1 for frames in store_per_symbol.values()
   if frames.get("5m",{}).get("socket_completed_candles",0)>0
+  and isinstance(frames.get("5m",{}).get("socket_latest_completed_age_seconds"),(int,float))
+  and frames.get("5m",{}).get("socket_latest_completed_age_seconds")<=360
  )
  data_quality["items"]=[
   {"symbol":symbol,"candles":frames}
