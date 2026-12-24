@@ -1732,12 +1732,16 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 raise ValueError("FRESH_SYMBOL_QUOTE_REQUIRED:"+(",".join(reasons) or "NO_VALID_QUOTE"))
             if not q.get("bid") or not q.get("ask") or Decimal(str(q["bid"])) <= 0 or Decimal(str(q["ask"])) < Decimal(str(q["bid"])):
                 raise ValueError("VALID_TWO_SIDED_SYMBOL_QUOTE_REQUIRED")
-            try:
-                observed_spread = Decimal(str(q.get("spread_pct")))
-            except Exception:
+            bid_value=Decimal(str(q["bid"]));ask_value=Decimal(str(q["ask"]))
+            midpoint=(ask_value+bid_value)/Decimal("2")
+            if midpoint<=0 or ask_value<bid_value:
+                raise ValueError("VALID_TWO_SIDED_SYMBOL_QUOTE_REQUIRED")
+            observed_spread=(ask_value-bid_value)/midpoint*Decimal("100")
+            if not observed_spread.is_finite() or observed_spread<0:
                 raise ValueError("VALID_OBSERVED_SPREAD_REQUIRED")
-            if not observed_spread.is_finite() or observed_spread < 0:
-                raise ValueError("VALID_OBSERVED_SPREAD_REQUIRED")
+            # Canonical spread comes from the validated executable bid/ask pair.
+            q["spread_pct"]=str(observed_spread)
+            paper_context["quote"]["spread_pct"]=str(observed_spread)
             from services.entry_authority import authorize_paper_entry
             from services.portfolio_observations import current_5m_bar_observation
             paper_stage="LATEST_COMPLETED_CANDLE_CHECK"
