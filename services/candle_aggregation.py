@@ -461,7 +461,9 @@ def _process_1m_locked(payload: dict) -> None:
     if payload.get("volume_state"):
         state["volume_state"] = deepcopy(payload["volume_state"])
     with _LOCK:
-        _symbol_status(symbol)["five_minute_status"] = f"BUILDING_{len(state['rows'])}_OF_5"
+        symbol_status = _symbol_status(symbol)
+        symbol_status["five_minute_status"] = f"BUILDING_{len(state['rows'])}_OF_5"
+        symbol_status["last_blocker"] = None
     if len(state["rows"]) < 5:
         return
     with _LOCK:
