@@ -43,6 +43,20 @@ jobs:
         run: python -m compileall -q .
       - name: Check dashboard JavaScript syntax
         run: node --check static/app.js
+      - name: Run focused paper MIS and execution regression tests
+        run: >-
+          pytest -q
+          tests/test_candidate_economics.py
+          tests/test_execution_policy.py
+          tests/test_execution_contract.py
+          tests/test_paper_broker_limits.py
+          tests/test_candle_quality_coverage.py
+          tests/test_risk_budget.py
+          tests/test_strategy_engine.py
+          tests/test_execution_management_policy.py
+          tests/test_paper_readiness_acceptance.py::test_legacy_position_margin_migration_defaults_to_cash_funded
+          tests/test_api_safety_connections.py::test_quote_sse_stream_is_bounded_for_graceful_shutdown
+          tests/test_api_safety_connections.py::test_quote_sse_stream_emits_a_valid_reconnect_and_data_frame
       - name: Run automated tests
         run: python -m pytest -q --cov=services.scanner --cov=services.scan_validation --cov-branch --cov-report=term-missing --cov-fail-under=100
       - name: Measure research scanner worker coverage
