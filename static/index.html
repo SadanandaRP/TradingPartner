@@ -196,12 +196,12 @@
 
  <article class="candles-coverage-panel candles-store-publication-panel">
   <div class="candles-section-heading">
-   <div><div class="candles-section-index">03 / CANDLE STORE</div><h3>Builder → publication → committed store</h3><p>Publication counts and the boundary between the latest historical candle and the first live socket-built candle. Gaps count same-session interval discontinuities; overnight session breaks are not counted.</p></div>
+   <div><div class="candles-section-index">03 / CANDLE STORE</div><h3>Builder → publication → committed store</h3><p>Latest publication-batch counts and the boundary between the latest historical candle and the first live socket-built candle. These are receipt counts for the latest batch, not cumulative builder-memory totals. Gaps count same-session interval discontinuities; overnight session breaks are not counted.</p></div>
    <span class="candles-readonly-tag">CANONICAL STORE · READ ONLY</span>
   </div>
   <div class="table-scroll candles-construction-scroll">
    <table class="wide-table candles-construction-table candles-store-table">
-    <thead><tr><th>SYMBOL</th><th>INTERVAL</th><th>BUILT</th><th>PUBLISHED</th><th>COMMITTED</th><th>HISTORY → LIVE BOUNDARY</th></tr></thead>
+    <thead><tr><th>SYMBOL</th><th>INTERVAL</th><th>LATEST BATCH BUILT</th><th>QUEUED</th><th>STORE ACK</th><th>HISTORY → LIVE BOUNDARY</th></tr></thead>
     <tbody id="candle-store-publication-table"><tr><td colspan="6" class="empty-cell">Waiting for Candle Store publication diagnostics.</td></tr></tbody>
    </table>
   </div>
