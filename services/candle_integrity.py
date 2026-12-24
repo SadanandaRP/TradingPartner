@@ -82,8 +82,16 @@ def classify_candle(row, timeframe_minutes, *, now_epoch, is_index=False,
         except (KeyError, TypeError, ValueError, OverflowError):
             exact_constituents = False
     clock_complete = stamp is not None and aligned and stamp + interval <= float(now_epoch)
+    provider_history = (
+        row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
+        or str(row.get("source") or "").startswith("FYERS_HISTORY")
+    )
     if timeframe_minutes == 1:
         coverage_complete = clock_complete and count >= 1
+    elif provider_history:
+        # A validated provider OHLCV bar is a complete historical candle in
+        # its own right; it must not pretend to contain socket constituents.
+        coverage_complete = clock_complete and row.get("complete") is True
     else:
         coverage_complete = clock_complete and row.get("complete") is True and exact_constituents
     coverage_status = "COMPLETE" if coverage_complete else ("PARTIAL" if count > 0 else "UNKNOWN")
