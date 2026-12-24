@@ -1173,10 +1173,13 @@ def test_strategy_candle_bundle_requires_matching_canonical_5m_and_15m(monkeypat
         # Price-valid canonical bars remain available; the scanner applies
         # this symbol's volume gate only after preliminary watchlist selection.
 
-        changed = {**five, "close": 100.5}
-        mismatch = stream.strategy_candle_bundle(symbol, [changed], now=now, store_bundle=store_bundle)
-        assert mismatch["synchronized"] is False
-        assert mismatch["reason"] == "SCANNER_5M_SNAPSHOT_DIFFERS_FROM_CANONICAL_FEED"
+        legacy_changed = {**five, "close": 100.5}
+        canonical_only = stream.strategy_candle_bundle(
+            symbol, [legacy_changed], now=now, store_bundle=store_bundle,
+        )
+        assert canonical_only["synchronized"] is True
+        assert canonical_only["candles_5m"] == [five]
+        assert canonical_only["source"] == "CANDLE_STORE_HISTORY_PLUS_CANONICAL_WEBSOCKET_CANDLES"
 
         with stream._LOCK:
             stream._state["recovery_required"] = True

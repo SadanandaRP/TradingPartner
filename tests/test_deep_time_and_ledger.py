@@ -19,7 +19,7 @@ def _paper_guardian_ready(monkeypatch):
     monkeypatch.setattr(guardian_worker, "entry_readiness", lambda **kwargs: {"ready": True, "reason": None})
 
 
-def _mock_daily_security_master(monkeypatch, tmp_path, symbol_key="ABC"):
+def _mock_daily_security_master(monkeypatch, tmp_path, symbol_key="NSE:ABC-EQ"):
     import services.scanner as scanner
     master_path = tmp_path / "daily-security-master.json"
     master_path.write_text("stable test master", encoding="utf-8")

@@ -481,8 +481,6 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
             raise ValueError("INTRADAY_STRUCTURE_MISSING_FROM_RUNWAY_OBSTACLES")
         if atr14 <= 0 or adr_abs <= 0 or day_open <= 0 or session_high < session_low or spread_pct < 0:
             raise ValueError("RUNWAY_CONSTRAINT_INPUT_INVALID")
-        if not session_rows:
-            raise ValueError("CURRENT_SESSION_CANDLES_UNAVAILABLE_FOR_RUNWAY")
         observed_high=max(_number(row["high"],"SESSION_CANDLE_HIGH") for row in session_rows)
         observed_low=min(_number(row["low"],"SESSION_CANDLE_LOW") for row in session_rows)
         if session_high != observed_high or session_low != observed_low:

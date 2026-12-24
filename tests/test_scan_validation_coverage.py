@@ -447,3 +447,79 @@ def test_setup_decision_rejects_independent_setup_and_runway_mutations(mutation,
     )
     assert result["valid"] is False
     assert result["failure_reason"] == reason
+
+
+
+def _optional_short_setup_fixture():
+    from services.scan_validation import _independent_intraday_structure_evidence
+
+    base = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
+    rows = [
+        candle(base, o="110", h="111", low="109", c="109.5"),
+        candle(base + 300, o="109.5", h="110", low="107", c="108"),
+        candle(base + 600, o="108", h="109", low="105", c="106"),
+        candle(base + 900, o="106", h="106.5", low="105.5", c="106.2"),
+        candle(base + 1200, o="106", h="106.2", low="103.8", c="104.2"),
+    ]
+    fifteen_base = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
+    fifteen = [
+        candle(fifteen_base + index * 900,
+               o=str(120 + index / 100), h=str(121 + index / 100),
+               low=str(119 + index / 100), c=str(120.5 + index / 100))
+        for index in range(30)
+    ]
+    evidence = sorted(_independent_intraday_structure_evidence(rows, fifteen))
+    reported = [
+        {"timeframe": tf, "kind": kind, "timestamp": stamp, "price": str(price)}
+        for tf, kind, stamp, price in evidence
+    ]
+    obstacles = [str(price) for _tf, _kind, _stamp, price in evidence]
+    pullback_low, pullback_high = Decimal("105.5"), Decimal("106.5")
+    atr = Decimal("1")
+    entry, stop, target = Decimal("104.2"), Decimal("107.0"), Decimal("98.6")
+    one_r = stop - entry
+    session_high = max(Decimal(row["high"]) for row in rows)
+    session_low = min(Decimal(row["low"]) for row in rows)
+    available = Decimal("0.85") * Decimal("30") - (session_high - session_low)
+    signal = {
+        "status": "SIGNAL", "side": "SHORT",
+        "trigger_bar_timestamp": rows[-1]["timestamp"],
+        "entry_reference": str(entry), "stop_loss": str(stop),
+        "target_price": str(target), "one_r": str(one_r),
+        "runway_r": str(available / one_r), "score": "100",
+        "module_scores": {
+            "adx_momentum": "100", "dual_relative_strength": "100",
+            "time_of_day_rvol": "100", "golden_retracement": "100",
+            "candle_conviction_spread": "100",
+        },
+        "setup_window": {"impulse_bars": 3, "pullback_bars": 1},
+        "runway_constraints": {
+            "pullback_low": str(pullback_low), "pullback_high": str(pullback_high),
+            "atr14": str(atr), "adr_abs": "30", "day_open": "110",
+            "session_high": str(session_high), "session_low": str(session_low),
+            "spread_pct": "0", "obstacles": obstacles,
+            "intraday_obstacle_evidence": reported,
+        },
+    }
+    reference = {"atr14": "1", "vwap": "106", "adx14_15m": "22"}
+    return rows, fifteen, signal, reference
+
+
+def test_setup_decision_reconstructs_short_impulse_pullback_and_runway():
+    rows, fifteen, signal, reference = _optional_short_setup_fixture()
+    result = validate_setup_decision(
+        signal, rows, candles_15m=fifteen, reference_indicators=reference,
+        minimum_score=75, tick_size="0.05",
+    )
+    assert result["valid"] is True
+    assert result["checks"]["impulse_pullback_reconstruction"] == "PASS"
+    assert result["checks"]["independent_15m_adx"] == "PASS"
+    assert result["checks"]["independent_2r_runway"] == "PASS"
+
+
+def test_two_r_outcome_rejects_negative_costs_with_positive_risk():
+    rows = series(2)
+    signal = {"side": "LONG", "entry_price": "100", "stop_loss": "99",
+              "trigger_bar_timestamp": rows[-1]["timestamp"]}
+    with pytest.raises(ValueError, match="INVALID_OUTCOME_RISK_OR_COSTS"):
+        evaluate_two_r_outcome(signal, [], costs_per_share="-0.01")

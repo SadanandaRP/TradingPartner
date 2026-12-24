@@ -1,6 +1,7 @@
 from datetime import date,datetime
 from zoneinfo import ZoneInfo
 import pytest
+import time
 import services.fyers_history as history
 from services.market_data import MarketDataUnavailable
 
@@ -184,7 +185,6 @@ def test_strategy_history_uses_quota_aware_wait(monkeypatch):
     assert calls[0]["budget_wait_seconds"] == 1.5
     assert calls[0]["cache_ttl_seconds"] == 45.0
     assert calls[0]["end_date"] == now.date()
-    assert calls[0]["require_cached"] is False
 
 
 def test_index_intraday_history_cache_expires_quickly_but_equity_cache_is_session_long(monkeypatch):

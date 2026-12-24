@@ -236,7 +236,7 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
             "high": max(Decimal(str(row["high"])) for row in fifteen_constituents),
             "low": min(Decimal(str(row["low"])) for row in fifteen_constituents),
             "close": Decimal(str(fifteen_constituents[-1]["close"])),
-            "volume": sum(int(row["volume"]) for row in fifteen_constituents),
+            "volume": Decimal(sum(int(row["volume"]) for row in fifteen_constituents)),
         }
         stored_fifteen_ohlcv = {
             field: Decimal(str(latest_fifteen[field]))
