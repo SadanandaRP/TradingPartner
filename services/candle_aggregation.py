@@ -171,6 +171,7 @@ def submit_completed_1m(
             if len(_PENDING_EVENTS) < 16384:
                 _PENDING_EVENTS[key] = payload
             else:
+                _SCHEDULED.discard(key)
                 _STATE["last_error"] = "AGGREGATION_EVENT_QUEUE_AND_RECOVERY_BUFFER_FULL"
                 _STATE["status"] = "DEGRADED"
         return False
@@ -589,6 +590,11 @@ def _poll_committed_5m_locked() -> None:
 
 
 def _poll_committed_15m() -> None:
+    with _LOCK:
+        _poll_committed_15m_locked()
+
+
+def _poll_committed_15m_locked() -> None:
     if not _WAITING_15M_COMMIT:
         return
     from services.candle_store import read_candles
@@ -683,7 +689,12 @@ def _reconcile_from_store_locked() -> None:
                 _QUEUE.put_nowait(payload)
             except queue.Full:
                 with _LOCK:
-                    _PENDING_EVENTS[key] = payload
+                    if len(_PENDING_EVENTS) < 16384:
+                        _PENDING_EVENTS[key] = payload
+                    else:
+                        _SCHEDULED.discard(key)
+                        _STATE["last_error"] = "AGGREGATION_RECOVERY_BUFFER_FULL"
+                        _STATE["status"] = "DEGRADED"
 
 
 def _worker() -> None:
@@ -710,7 +721,8 @@ def _worker() -> None:
             finally:
                 _QUEUE.task_done()
         try:
-            _drain_recovery_events()
+            if _QUEUE.empty():
+                _drain_recovery_events()
             _retry_publications()
             _poll_committed_5m()
             _poll_committed_15m()
