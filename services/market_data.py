@@ -498,6 +498,30 @@ def validate_executable_exit_quote(snapshot: dict, *, symbol: str, side: str,
 
 
 
+def validate_l1_executable_exit_quote(snapshot: dict, *, symbol: str, side: str,
+                                      quantity: int,
+                                      max_age_seconds: float = MAX_QUOTE_AGE_SECONDS,
+                                      now=None) -> dict:
+    """Validate the original fresh L1 quote without allowing attached L2 to veto it."""
+    if not isinstance(snapshot, dict):
+        return {"valid": False, "reasons": ["EXIT_SNAPSHOT_NOT_OBJECT"]}
+    l1_snapshot = dict(snapshot)
+    l1_snapshot.update({
+        "depth_valid": False,
+        "depth_source": None,
+        "depth_snapshot_received_at": None,
+        "bid_levels": [],
+        "ask_levels": [],
+        "bid_top_qty": None,
+        "ask_top_qty": None,
+    })
+    return validate_executable_exit_quote(
+        l1_snapshot, symbol=symbol, side=side, quantity=quantity,
+        require_depth=False, max_age_seconds=max_age_seconds, now=now,
+    )
+
+
+
 def validate_entry_top_of_book_depth(quote: dict, depth: dict | None, *, side: str,
                                      quantity: int, max_age_seconds: float = 15) -> dict:
     """Require fresh socket L2 at the L1 executable price with enough top-level size."""
