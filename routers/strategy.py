@@ -9,7 +9,7 @@ import math
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
-from services.fyers_history import fetch_history, fetch_strategy_history
+from services.fyers_history import fetch_history
 from services.strategy_engine import evaluate_setup
 from services.fyers_data_socket import strategy_candle_bundle
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth
@@ -545,12 +545,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     index5=[];index15=[];index_context_ready=False;index_context_issue=None
     vix5=[];vix_intraday_fresh=False;vix_context_issue=None
     try:
-        progress("INDEX_CONTEXT", "Reading preloaded NIFTY 5m history and current-session local WebSocket candles.")
-        index5=_completed(fetch_strategy_history(
-            "NSE:NIFTY50-INDEX", "5", 20, now=now,
-            socket_only_current_session=True, require_cached=True,
-        ),5,now)
-        index_bundle=strategy_candle_bundle("NSE:NIFTY50-INDEX",index5,now=now)
+        progress("INDEX_CONTEXT", "Reading NIFTY 5m/15m candles from the canonical read-only Candle Store.")
+        index_bundle=strategy_candle_bundle("NSE:NIFTY50-INDEX",None,now=now)
+        index5=_completed(index_bundle.get("candles_5m"),5,now)
         if not index_bundle.get("synchronized"):
             index_context_issue="NIFTY_CANONICAL_FEED_SYNC_FAILED:"+str(index_bundle.get("reason") or "UNKNOWN")
             index15=[]
@@ -564,12 +561,12 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     except Exception as exc:
         index_context_issue="NIFTY_INTRADAY_CONTEXT_UNAVAILABLE: "+type(exc).__name__+": "+str(exc)[:140]
     try:
-        progress("VIX_CONTEXT", "Reading preloaded India VIX history; current-session context remains WebSocket-only.")
-        vix5=_completed(fetch_strategy_history(
-            "NSE:INDIAVIX-INDEX", "5", 20, now=now,
-            socket_only_current_session=True, require_cached=True,
-        ),5,now)
-        vix_intraday_fresh=_bar_feed_fresh(vix5,5,now,360)
+        progress("VIX_CONTEXT", "Reading India VIX 5m candles from the canonical read-only Candle Store.")
+        vix_bundle=strategy_candle_bundle("NSE:INDIAVIX-INDEX",None,now=now,
+                                         include_volume_diagnostics=False)
+        vix5=_completed(vix_bundle.get("candles_5m"),5,now)
+        vix_intraday_fresh=bool(vix_bundle.get("synchronized")
+                                and _bar_feed_fresh(vix5,5,now,360))
     except Exception as exc:
         vix5=[]
         vix_context_issue="VIX_INTRADAY_CACHE_OR_SOCKET_UNAVAILABLE: "+type(exc).__name__+": "+str(exc)[:180]
@@ -763,22 +760,21 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         symbol,_daily=item
         with _measure_symbol_stage(symbol_scan_timings, symbol, "intraday_history_fetch"):
             progress("CANDIDATE_RANKING",
-                f"Reading {symbol} 5m history from the startup SQLite cache and current-session local WebSocket candles.")
+                f"Reading {symbol} completed 5m candles from the canonical read-only Candle Store.")
             try:
                 observed_at=datetime.now(timezone.utc)
-                rows=fetch_strategy_history(
-                    symbol, "5", 23, now=observed_at,
-                    socket_only_current_session=True, require_cached=True,
+                bundle=strategy_candle_bundle(
+                    symbol,None,now=observed_at,include_volume_diagnostics=False,
                 )
                 observed_at=datetime.now(timezone.utc)
                 intraday_observed_at[symbol]=observed_at
-                outcome=(_completed(rows,5,observed_at),None)
+                outcome=(_completed(bundle.get("candles_5m"),5,observed_at),None)
             except Exception as exc:
                 intraday_observed_at[symbol]=datetime.now(timezone.utc)
                 outcome=(None,exc)
             return outcome
     with ThreadPoolExecutor(max_workers=min(4,len(daily_items)) or 1,
-                            thread_name_prefix="tp-intraday-cache-read") as pool:
+                            thread_name_prefix="tp-intraday-store-read") as pool:
         intraday_history_results=list(pool.map(_intraday_history_result,daily_items))
     performance["intraday_history_fetch_seconds"]=round(time.monotonic()-intraday_history_started,3)
     candidate_evaluation_started=time.monotonic()
