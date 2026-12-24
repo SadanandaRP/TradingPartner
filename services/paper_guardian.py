@@ -99,7 +99,7 @@ def manage_strategy_positions(quotes_by_symbol):
             if spread_midpoint<=0:
                 raise ValueError("PROTECTIVE_STOP_SPREAD_MIDPOINT_INVALID")
             spread_pct=(Decimal(str(q["spread_pct"])) if q.get("spread_pct") is not None
-                        else (((Decimal(str(q["ask"]))-Decimal(str(q["bid"]))/spread_midpoint)*Decimal("100"))))
+                        else (((Decimal(str(q["ask"]))-Decimal(str(q["bid"])))/spread_midpoint)*Decimal("100")))
             if not spread_pct.is_finite() or spread_pct<0:
                 raise ValueError("PROTECTIVE_STOP_OBSERVED_SPREAD_INVALID")
             mark=Decimal(str(q["bid"] if side=="LONG" else q["ask"]))
