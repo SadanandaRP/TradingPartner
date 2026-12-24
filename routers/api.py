@@ -1178,6 +1178,13 @@ def gold_dashboard_snapshot():
         daily_remaining=max(Decimal("0"),daily_cap+daily_net_pnl)
     else:
         global_cap=daily_cap=global_remaining=daily_remaining=None
+    security_master = load_instrument_tick_sizes(allow_network=False)
+    security_controls = security_master.get("security_controls") or {}
+    security_controls_complete = bool(security_master.get("valid")) and not security_master.get("security_controls_missing")
+    surveillance_status = (
+        "FYERS_DAILY_MASTER_CHECKS_ACTIVE" if security_controls_complete
+        else "NOT_VERIFIED_PAPER_ONLY"
+    )
     risk_snapshot={
         "equity":str(equity) if equity is not None else None,
         "capital_configured":capital_configured,
@@ -1207,7 +1214,11 @@ def gold_dashboard_snapshot():
             "margin_utilization_cap_pct":str(CASH_UTILIZATION_CAP*Decimal("100")),
             "max_participation_pct":str(MAX_PARTICIPATION_PCT),
             "broker_mis_eligibility":"NOT_VERIFIED_PAPER_ONLY",
-            "nse_surveillance_status":"NOT_VERIFIED_PAPER_ONLY",
+            "nse_surveillance_status":surveillance_status,
+            "security_control_source":security_master.get("source") if security_master.get("valid") else None,
+            "security_control_master_date":security_master.get("session_date") if security_master.get("valid") else None,
+            "security_control_symbols":len(security_controls),
+            "security_control_missing_symbols":security_master.get("security_controls_missing") or [],
             "risk_per_trade_pct":str(RISK_PER_TRADE_PCT),"daily_loss_limit_pct":str(DAILY_LOSS_LIMIT_PCT),
             "max_daily_losses":MAX_DAILY_LOSSES,"max_open_positions":MAX_OPEN_POSITIONS,
             "global_active_stop_risk_pct":str(GLOBAL_ACTIVE_STOP_RISK_PCT),
