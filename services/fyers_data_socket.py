@@ -27,6 +27,8 @@ _LOCK = threading.RLock()
 _CANDLE_BUILD_LOCK = threading.RLock()
 # Fingerprints for completed 1m rows already accepted by the asynchronous store writer.
 _STORE_PUBLISHED_1M = {}
+# Track aggregator acceptance independently from Candle Store queue acceptance.
+_AGGREGATOR_PUBLISHED_1M = {}
 _CANDLE_BUILD_STATE = {
     "active_symbol": None, "stage": "EVENT_DRIVEN_AGGREGATION",
     "completed_at": None,
@@ -618,7 +620,13 @@ def _finalize_completed_one_minute_bars(
 def _publish_completed_one_minute_store_rows(
     now_epoch: float, finalized_rows=(),
 ) -> None:
-    """Publish detached completed 1m rows and enqueue them for isolated aggregation."""
+    """Publish completed 1m rows through independently retried store and aggregator handoffs.
+
+    A successful Candle Store enqueue does not prove that the separate
+    non-blocking aggregator queue accepted the same row. Keep independent
+    fingerprints so a transient aggregator rejection is retried on the next
+    finalizer pass instead of being permanently hidden by store success.
+    """
     pending = {}
     finalized_by_symbol = {}
     for symbol, row in finalized_rows or ():
@@ -641,29 +649,58 @@ def _publish_completed_one_minute_store_rows(
                     and stamp + 60 <= now_epoch
                 ):
                     candidates[stamp] = dict(row)
-            previous = _STORE_PUBLISHED_1M.get(symbol) or {"fingerprints": {}}
-            fingerprints = dict(previous.get("fingerprints") or {})
-            rows_to_publish = []
+
+            store_previous = _STORE_PUBLISHED_1M.get(symbol) or {"fingerprints": {}}
+            store_fingerprints = dict(store_previous.get("fingerprints") or {})
+            aggregator_previous = _AGGREGATOR_PUBLISHED_1M.get(symbol) or {"fingerprints": {}}
+            aggregator_fingerprints = dict(aggregator_previous.get("fingerprints") or {})
+            store_rows = []
+            aggregator_rows = []
+
             for stamp, row in sorted(candidates.items()):
                 bucket = int(stamp) - (int(stamp) % 300)
                 volume_state = dict(_five_minute_volume_buckets.get((symbol, bucket)) or {})
                 published_row = dict(row)
                 published_row["feed_generation"] = feed_generation
                 published_row["five_minute_volume_observation"] = volume_state
-                fingerprint = tuple(
+
+                store_fingerprint = tuple(
                     str(published_row.get(field)) for field in (
                         "timestamp", "open", "high", "low", "close", "volume",
                         "ticks", "complete", "minute_coverage_valid",
                         "feed_generation", "five_minute_volume_observation",
                     )
                 )
-                if fingerprints.get(stamp) != fingerprint:
-                    rows_to_publish.append(published_row)
-                    fingerprints[stamp] = fingerprint
-            if rows_to_publish:
-                if len(fingerprints) > 1000:
-                    fingerprints = dict(sorted(fingerprints.items())[-1000:])
-                pending[symbol] = (rows_to_publish, fingerprints)
+                if store_fingerprints.get(stamp) != store_fingerprint:
+                    store_rows.append(published_row)
+                    store_fingerprints[stamp] = store_fingerprint
+
+                # Match candle_aggregation._source_fingerprint. Do not include
+                # mutable volume-observation metadata in the event identity.
+                aggregator_fingerprint = tuple(
+                    str(published_row.get(field)) for field in (
+                        "timestamp", "open", "high", "low", "close", "volume",
+                        "ticks", "complete", "minute_coverage_valid",
+                        "timestamp_source", "timestamp_sources",
+                        "volume_baseline_valid", "volume_integrity_invalidated",
+                        "volume_baseline_reason", "volume_source", "completion_reason",
+                    )
+                )
+                if aggregator_fingerprints.get(stamp) != aggregator_fingerprint:
+                    aggregator_rows.append(published_row)
+
+            if len(store_fingerprints) > 1000:
+                store_fingerprints = dict(sorted(store_fingerprints.items())[-1000:])
+            if len(aggregator_fingerprints) > 1000:
+                aggregator_fingerprints = dict(sorted(aggregator_fingerprints.items())[-1000:])
+            if store_rows or aggregator_rows:
+                pending[symbol] = {
+                    "store_rows": store_rows,
+                    "store_fingerprints": store_fingerprints,
+                    "aggregator_rows": aggregator_rows,
+                    "aggregator_fingerprints": aggregator_fingerprints,
+                }
+
     if not pending:
         return
     try:
@@ -676,28 +713,49 @@ def _publish_completed_one_minute_store_rows(
     except Exception:
         submit_completed_1m = None
         _logger.exception("Event-driven candle aggregation handoff is unavailable.")
-    for symbol, (rows, fingerprints) in pending.items():
-        # Both paths are independent bounded handoffs. A Candle Store failure
-        # must not prevent the aggregation worker from receiving completed 1m.
+
+    for symbol, handoffs in pending.items():
         store_queued = False
-        if publish_completed_from_builder is not None:
+        store_rows = handoffs["store_rows"]
+        if store_rows and publish_completed_from_builder is not None:
             try:
                 store_queued = bool(publish_completed_from_builder(
-                    symbol, 1, rows, feed_generation=feed_generation,
+                    symbol, 1, store_rows, feed_generation=feed_generation,
                 ))
             except Exception:
                 _logger.exception("Completed 1m Candle Store publication failed for %s.", symbol)
-        if submit_completed_1m is not None:
-            for row in rows:
+
+        if store_queued:
+            with _LOCK:
+                _STORE_PUBLISHED_1M[symbol] = {
+                    "fingerprints": handoffs["store_fingerprints"],
+                }
+
+        accepted_fingerprints = {}
+        aggregator_rows = handoffs["aggregator_rows"]
+        if aggregator_rows and submit_completed_1m is not None:
+            for row in aggregator_rows:
+                stamp = int(row["timestamp"])
                 try:
-                    submit_completed_1m(
+                    accepted = bool(submit_completed_1m(
                         symbol, row, feed_generation=feed_generation,
                         volume_state=row.get("five_minute_volume_observation"),
-                    )
+                    ))
                 except Exception:
+                    accepted = False
                     _logger.exception("Completed 1m aggregation handoff failed for %s.", symbol)
-        if store_queued:
-            _STORE_PUBLISHED_1M[symbol] = {"fingerprints": fingerprints}
+                if accepted:
+                    accepted_fingerprints[stamp] = handoffs["aggregator_fingerprints"][stamp]
+
+        if accepted_fingerprints:
+            with _LOCK:
+                previous = _AGGREGATOR_PUBLISHED_1M.get(symbol) or {"fingerprints": {}}
+                fingerprints = dict(previous.get("fingerprints") or {})
+                fingerprints.update(accepted_fingerprints)
+                if len(fingerprints) > 1000:
+                    fingerprints = dict(sorted(fingerprints.items())[-1000:])
+                _AGGREGATOR_PUBLISHED_1M[symbol] = {"fingerprints": fingerprints}
+
     _CANDLE_VALIDATION_WAKEUP.set()
 
 def _finalize_due_candles():
@@ -3162,6 +3220,7 @@ def _reset_active_candle_state_locked():
                       status="BOOTSTRAPPING", last_error=None,
                       feed_generation=int(_state.get("feed_generation") or 0) + 1)
         _STORE_PUBLISHED_1M.clear()
+        _AGGREGATOR_PUBLISHED_1M.clear()
     # A new feed generation starts with empty queues/caches, so old queue-loss
     # latches can be cleared. The socket transport itself is never restarted
     # merely because a local queue overflow occurred.
