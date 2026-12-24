@@ -117,6 +117,29 @@ def validate_candles(candles, *, interval_seconds=None, require_contiguous=False
             "candles_checked": checked, "error_count": len(errors), "errors": samples}
 
 
+def _reference_ema(candles, period=20):
+    """Independent EMA seeded with the first-period simple moving average."""
+    if len(candles) < period:
+        return None
+    closes = [_number(row["close"], "CLOSE") for row in candles]
+    value = sum(closes[:period], D(0)) / D(period)
+    alpha = D(2) / D(period + 1)
+    for close in closes[period:]:
+        value = close * alpha + value * (D(1) - alpha)
+    return value
+
+
+def _reference_relative_volume(candles, lookback=20):
+    """Current completed-bar volume divided by the preceding lookback average."""
+    if len(candles) <= lookback:
+        return None
+    baseline = sum(
+        (_number(row["volume"], "VOLUME") for row in candles[-lookback-1:-1]), D(0)
+    ) / D(lookback)
+    current = _number(candles[-1]["volume"], "VOLUME")
+    return current / baseline if baseline else None
+
+
 def _reference_atr(candles, period=14):
     if len(candles) < period:
         return None
@@ -195,21 +218,29 @@ def verify_indicators(candles_5m, candles_15m, *, indicator_snapshot=None):
     """Verify the exact rolling snapshot consumed by Strategy against independent formulas."""
     try:
         reference_values = {
+            "ema20": _reference_ema(candles_5m, 20),
             "atr14": _reference_atr(candles_5m, 14),
             "vwap": _reference_vwap(candles_5m),
+            "relative_volume20": _reference_relative_volume(candles_5m, 20),
             "adx14_15m": _reference_adx(candles_15m, 14),
         }
         snapshot = indicator_snapshot if isinstance(indicator_snapshot, dict) else {}
         synchronized = (
             snapshot.get("status") == "READY"
             and snapshot.get("rolling_sync_status") == "SYNCED"
+            and snapshot.get("indicator_source") == "CANDLE_STORE_COMPLETED_CANDLES"
+            and int((snapshot.get("indicator_source_timestamps") or {}).get("5m") or 0)
+                == normalize_epoch_seconds(candles_5m[-1]["timestamp"])
+            and int((snapshot.get("indicator_source_timestamps") or {}).get("15m") or 0)
+                == normalize_epoch_seconds(candles_15m[-1]["timestamp"])
             and int(snapshot.get("latest_5m_timestamp") or 0)
                 == normalize_epoch_seconds(candles_5m[-1]["timestamp"])
             and int(snapshot.get("latest_15m_timestamp") or 0)
                 == normalize_epoch_seconds(candles_15m[-1]["timestamp"])
         )
         snapshot_fields = {
-            "atr14": "atr14", "vwap": "vwap", "adx14_15m": "adx14",
+            "ema20": "ema20", "atr14": "atr14", "vwap": "vwap",
+            "relative_volume20": "relative_volume20", "adx14_15m": "adx14",
         }
         checks = {}
         for key, expected in reference_values.items():
