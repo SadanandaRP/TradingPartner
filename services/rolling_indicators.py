@@ -19,7 +19,6 @@ from core.time_utils import epoch_ist_date
 # Socket/candle-builder callers only perform a non-blocking put into this
 # handoff queue. All rolling-state locks, merging, diagnostics and calculations
 # are owned by the rolling-indicator worker, never by the candle-builder thread.
-_PUBLISH_QUEUE = queue.Queue(maxsize=4096)
 _QUEUE = queue.Queue(maxsize=256)
 _PENDING_PAYLOADS = {}
 _QUEUED_SYMBOLS = set()
@@ -203,7 +202,7 @@ def snapshot():
             symbols.setdefault(key, {"symbol": key, "status": "WAITING"})
         result["worker_alive"] = bool(_THREAD and _THREAD.is_alive())
         result["queue_depth"] = _QUEUE.qsize()
-        result["publish_queue_depth"] = _PUBLISH_QUEUE.qsize()
+        result["publish_queue_depth"] = 0
         result["pending_symbols"] = len(_PENDING_PAYLOADS)
         result["queued_symbols"] = len(_QUEUED_SYMBOLS)
         result["processing_symbols"] = len(_PROCESSING_SYMBOLS)
@@ -221,187 +220,82 @@ def _set_symbol(symbol, **values):
         _STATE["symbols"][symbol] = row
 
 
-def _record_published_updates(payload):
-    """Track the builder's latest completed timestamps and repeated/corrected updates."""
-    symbol = payload["symbol"]
+def _record_store_snapshot(payload):
+    """Expose the latest builder timestamps observed in the canonical store."""
+    symbol = str(payload["symbol"])
+    five = payload.get("five") or ()
+    fifteen = payload.get("fifteen") or ()
     with _LOCK:
         previous = _PUBLISH_DIAGNOSTICS.get(symbol) or {}
-        generation = int(payload.get("feed_generation") or 0)
-        if previous and int(previous.get("feed_generation") or 0) != generation:
-            previous = {}
-        latest_five = previous.get("builder_latest_5m_timestamp")
-        latest_fifteen = previous.get("builder_latest_15m_timestamp")
-        duplicates = int(previous.get("duplicate_update_count") or 0)
-        corrected = int(previous.get("corrected_update_count") or 0)
-        known_payload = _LATEST_PAYLOADS.get(symbol) or {}
-        pending_payload = _PENDING_PAYLOADS.get(symbol) or {}
-        with _symbol_lock(symbol):
-            state = _ROLLING_STATES.get(symbol)
-            state_five = dict(state.five_rows_by_timestamp) if state else {}
-            state_fifteen = dict(state.fifteen_rows_by_timestamp) if state else {}
-        for frame, latest_key, known_rows in (
-            ("five", "builder_latest_5m_timestamp", state_five),
-            ("fifteen", "builder_latest_15m_timestamp", state_fifteen),
-        ):
-            known = dict(known_rows)
-            for source in (known_payload, pending_payload):
-                known.update({int(row["timestamp"]): row for row in source.get(frame, ())})
-            for row in payload.get(frame, ()):
-                stamp = int(row["timestamp"])
-                old = known.get(stamp)
-                if old is not None:
-                    duplicates += 1
-                    if dict(old) != dict(row):
-                        corrected += 1
-                if latest_key == "builder_latest_5m_timestamp":
-                    latest_five = max(int(latest_five or stamp), stamp)
-                else:
-                    latest_fifteen = max(int(latest_fifteen or stamp), stamp)
         _PUBLISH_DIAGNOSTICS[symbol] = {
-            "feed_generation": generation,
+            "feed_generation": int(payload.get("feed_generation") or 0),
             "builder_candle_generation": int(payload.get("generation") or 0),
-            "builder_latest_5m_timestamp": latest_five,
-            "builder_latest_15m_timestamp": latest_fifteen,
-            "last_published_at": payload.get("published_at") or time.time(),
-            "duplicate_update_count": duplicates,
-            "corrected_update_count": corrected,
+            "builder_latest_5m_timestamp": max(
+                (int(row["timestamp"]) for row in five), default=None,
+            ),
+            "builder_latest_15m_timestamp": max(
+                (int(row["timestamp"]) for row in fifteen), default=None,
+            ),
+            "last_published_at": time.time(),
+            "duplicate_update_count": int(previous.get("duplicate_update_count") or 0),
+            "corrected_update_count": int(previous.get("corrected_update_count") or 0),
+            "publication_source": "CANDLE_STORE_READ_ONLY_POLL",
         }
 
 
-def _merge_payloads(previous, incoming):
-    """Merge completed updates, retaining this session's candles across reconnects."""
-    if not previous:
-        return incoming
-    previous_generation = int(previous.get("feed_generation") or 0)
-    incoming_generation = int(incoming.get("feed_generation") or 0)
-    if previous_generation != incoming_generation:
-        from core.time_utils import IST
-        incoming_stamps = [
-            int(row["timestamp"])
-            for frame in ("five", "fifteen")
-            for row in incoming.get(frame, ())
-        ]
-        session_day = (
-            epoch_ist_date(max(incoming_stamps))
-            if incoming_stamps else datetime.now(IST).date()
-        )
-        previous_rows = {
-            frame: tuple(row for row in previous.get(frame, ())
-                         if epoch_ist_date(row["timestamp"]) == session_day)
-            for frame in ("five", "fifteen")
-        }
-        incoming_rows = {
-            frame: tuple(row for row in incoming.get(frame, ())
-                         if epoch_ist_date(row["timestamp"]) == session_day)
-            for frame in ("five", "fifteen")
-        }
-    else:
-        previous_rows, incoming_rows = previous, incoming
-    merged = dict(previous)
-    for frame in ("five", "fifteen"):
-        rows = {int(row["timestamp"]): dict(row) for row in previous_rows.get(frame, ())}
-        rows.update({int(row["timestamp"]): dict(row) for row in incoming_rows.get(frame, ())})
-        merged[frame] = tuple(rows[key] for key in sorted(rows))
-    merged["generation"] = max(
-        int(previous.get("generation") or 0),
-        int(incoming.get("generation") or 0),
-    )
-    merged["feed_generation"] = incoming_generation
-    merged["published_at"] = incoming.get("published_at") or previous.get("published_at")
-    return merged
-
-
-def _enqueue_payload(payload):
-    """Coalesce incremental snapshots per symbol without blocking the publisher."""
+def _poll_candle_store_updates():
+    """Poll full read-only store snapshots and enqueue changed symbols for calculation."""
     if _STOP.is_set():
-        return False
-    symbol = str(payload["symbol"])
-    with _LOCK:
-        _PENDING_PAYLOADS[symbol] = _merge_payloads(
-            _PENDING_PAYLOADS.get(symbol), payload,
+        return
+    from services.candle_store import known_symbols, read_bundle
+    for symbol in known_symbols():
+        bundle = read_bundle(symbol)
+        revision = int(bundle.get("store_revision") or 0)
+        if revision <= int(_STORE_REVISIONS.get(symbol) or 0):
+            continue
+        five = tuple(
+            row for row in (bundle.get("5m") or ())
+            if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
         )
-        if symbol in _QUEUED_SYMBOLS:
+        fifteen = tuple(
+            row for row in (bundle.get("15m") or ())
+            if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+        )
+        payload = {
+            "symbol": str(symbol),
+            "five": five,
+            "fifteen": fifteen,
+            "generation": revision,
+            "feed_generation": max(
+                int(bundle.get("5m_generation") or 0),
+                int(bundle.get("15m_generation") or 0),
+            ),
+            "published_at": time.time(),
+            "store_revision": revision,
+        }
+        _record_store_snapshot(payload)
+        with _LOCK:
+            _LATEST_PAYLOADS[symbol] = payload
+            _PENDING_PAYLOADS[symbol] = payload
+            if symbol not in _QUEUED_SYMBOLS:
+                try:
+                    _QUEUE.put_nowait(symbol)
+                except queue.Full:
+                    _STATE["dropped"] += 1
+                    continue
+                _QUEUED_SYMBOLS.add(symbol)
+            _STORE_REVISIONS[symbol] = revision
             _STATE["published"] += 1
-            return True
-        try:
-            _QUEUE.put_nowait(symbol)
-        except queue.Full:
-            _STATE["dropped"] += 1
-            return False
-        _QUEUED_SYMBOLS.add(symbol)
-        _STATE["published"] += 1
-    return True
-
-
-def publish_completed_candles(symbol, five_minute_rows, fifteen_minute_rows, generation, feed_generation=0):
-    """Queue detached, completed canonical candle rows without waiting for the worker."""
-    if _STOP.is_set():
-        return False
-    payload = {
-        "symbol": str(symbol),
-        "five": tuple(dict(row) for row in five_minute_rows
-                      if row.get("complete") is True),
-        "fifteen": tuple(dict(row) for row in fifteen_minute_rows
-                         if row.get("complete") is True),
-        "generation": int(generation),
-        "feed_generation": int(feed_generation),
-        "published_at": time.time(),
-    }
-    # The caller may be the sequential candle-builder thread. Do not acquire
-    # rolling locks, merge payloads, inspect indicator state, or calculate here.
-    # The worker performs all of that after this bounded non-blocking handoff.
-    try:
-        _PUBLISH_QUEUE.put_nowait(payload)
-        return True
-    except queue.Full:
-        return False
-
-
-
-def publish_completed_candle_updates(
-    symbol, *, five_rows=(), fifteen_rows=(), generation=0, feed_generation=0,
-):
-    """Non-blocking incremental handoff of builder-produced completed candles."""
-    if _STOP.is_set():
-        return False
-    payload = {
-        "symbol": str(symbol),
-        "five": tuple(dict(row) for row in five_rows if row.get("complete") is True),
-        "fifteen": tuple(dict(row) for row in fifteen_rows if row.get("complete") is True),
-        "generation": int(generation),
-        "feed_generation": int(feed_generation),
-        "published_at": time.time(),
-    }
-    if not payload["five"] and not payload["fifteen"]:
-        return True
-    # Keep the candle-builder path independent from rolling-indicator locks.
-    try:
-        _PUBLISH_QUEUE.put_nowait(payload)
-        return True
-    except queue.Full:
-        return False
 
 
 def notify_history_preload_complete(symbol):
-    """Initialize rolling indicators from history even before a live bar closes."""
+    """Invalidate the historical seed cache; the worker rereads Candle Store."""
     key = str(symbol)
     with _LOCK:
         _HISTORY_SEEDS.pop(key, None)
         _ROLLING_STATES.pop(key, None)
-        payload = _LATEST_PAYLOADS.get(key)
-    if _STOP.is_set():
-        return False
-    if payload is None:
-        # A fresh-start preload can finish before the first completed live
-        # candle. Queue an empty live payload so the worker calculates and
-        # publishes historical indicator values immediately. Readiness remains
-        # WARMING until current-session completed candles satisfy its gates.
-        payload = {
-            "symbol": key, "five": (), "fifteen": (),
-            "generation": 0, "feed_generation": 0,
-            "published_at": time.time(),
-        }
-    return _enqueue_payload(dict(payload))
+        _STORE_REVISIONS.pop(key, None)
+    return not _STOP.is_set()
 
 
 def get_indicator_snapshot(symbol):
@@ -415,8 +309,9 @@ def get_indicator_snapshot(symbol):
 
 
 def _history_seed(symbol):
-    """Read fully preloaded prior-session 5m candles; never dispatch REST."""
+    """Read prior-session 5m/15m history exclusively from Candle Store."""
     from core.time_utils import IST
+    from services.candle_store import read_candles
     today = datetime.now(IST).date()
     cached = _HISTORY_SEEDS.get(symbol)
     if cached is not None and cached[0] == today:
@@ -430,33 +325,25 @@ def _history_seed(symbol):
         if detail:
             reason += ": " + detail[:180]
         return ([], []), reason
-    from services.fyers_history import read_history_candles
-    from services.strategy_engine import aggregate_15m
-    rows = read_history_candles(
-        symbol, "5", today - timedelta(days=70), today - timedelta(days=1),
-    )
-    rows = [row for row in rows if datetime.fromtimestamp(
-        int(row["timestamp"]), IST
-    ).date() < today]
-    regular_rows = []
-    for row in rows:
-        local = datetime.fromtimestamp(int(row["timestamp"]), IST)
-        clock = local.time().replace(tzinfo=None)
-        if (
-            clock.second == 0 and clock.microsecond == 0
-            and clock.minute % 5 == 0
-            and (clock.hour, clock.minute) >= (9, 15)
-            and (clock.hour, clock.minute) <= (15, 25)
-        ):
-            regular_rows.append(row)
-    fifteen = aggregate_15m(regular_rows)
-    if len(regular_rows) < 84 or len(fifteen) < 28:
+    five_rows = read_candles(symbol, 5)
+    fifteen_rows = read_candles(symbol, 15)
+    regular_five = [
+        row for row in five_rows
+        if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
+        and datetime.fromtimestamp(int(row["timestamp"]), IST).date() < today
+    ]
+    regular_fifteen = [
+        row for row in fifteen_rows
+        if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
+        and datetime.fromtimestamp(int(row["timestamp"]), IST).date() < today
+    ]
+    if len(regular_five) < 84 or len(regular_fifteen) < 28:
         return ([], []), (
-            "INSUFFICIENT_PRELOADED_ROLLING_HISTORY: "
-            f"valid_5m={len(regular_rows)} required>=84; "
-            f"complete_15m={len(fifteen)} required>=28"
+            "CANDLE_STORE_HISTORY_INSUFFICIENT: "
+            f"valid_5m={len(regular_five)} required>=84; "
+            f"complete_15m={len(regular_fifteen)} required>=28"
         )
-    seed = (regular_rows, fifteen)
+    seed = (regular_five, regular_fifteen)
     _HISTORY_SEEDS[symbol] = (today, seed)
     return seed, None
 
@@ -787,17 +674,12 @@ def _calculate_unlocked(payload):
 
 
 def _calculate(payload):
-    """Serialize per-symbol mutations and rebuild from all published live rows."""
+    """Serialize per-symbol state changes against the latest store revision."""
     symbol = str(payload["symbol"])
     with _LOCK:
         latest_payload = _LATEST_PAYLOADS.get(symbol)
-    if latest_payload is not None:
-        if int(latest_payload.get("feed_generation") or 0) != int(payload.get("feed_generation") or 0):
-            # The publisher's retained payload is authoritative when a newer
-            # reconnect generation arrived while this older queue item waited.
-            payload = latest_payload
-        else:
-            payload = _merge_payloads(latest_payload, payload)
+    if latest_payload is not None and int(latest_payload.get("generation") or 0) > int(payload.get("generation") or 0):
+        payload = latest_payload
     with _symbol_lock(symbol):
         return _calculate_unlocked(payload)
 
@@ -806,51 +688,16 @@ def _worker():
     with _LOCK:
         _STATE.update(status="RUNNING", last_error=None)
     while not _STOP.is_set():
-        # Drain the publisher handoff on this worker. The producer (the candle
-        # builder) never waits for _LOCK, per-symbol locks, history reads, or
-        # indicator calculations.
         try:
-            published_payload = _PUBLISH_QUEUE.get_nowait()
-        except queue.Empty:
-            published_payload = None
-        if published_payload is not None:
-            try:
-                ingest_started = time.monotonic()
-                _record_published_updates(published_payload)
-                symbol_key = str(published_payload["symbol"])
-                with _LOCK:
-                    _LATEST_PAYLOADS[symbol_key] = _merge_payloads(
-                        _LATEST_PAYLOADS.get(symbol_key), published_payload,
-                    )
-                _enqueue_payload(published_payload)
-                ingest_ms = round((time.monotonic() - ingest_started) * 1000, 3)
-                with _LOCK:
-                    _STATE["last_publish_ingest_duration_ms"] = ingest_ms
-                    _STATE["publish_queue_depth"] = _PUBLISH_QUEUE.qsize()
-                    _STATE["max_publish_queue_depth"] = max(
-                        float(_STATE.get("max_publish_queue_depth") or 0),
-                        float(_PUBLISH_QUEUE.qsize()),
-                    )
-            except Exception as exc:
-                with _LOCK:
-                    _STATE["failed_symbols"] += 1
-                    _STATE["last_error"] = (
-                        f"PUBLISH_INGEST_{type(exc).__name__}: {str(exc)[:160]}"
-                    )
-            finally:
-                _PUBLISH_QUEUE.task_done()
-
-        # Do not begin a potentially expensive full-history indicator rebuild
-        # while completed-candle publications are waiting. The builder only
-        # enqueues these snapshots; this worker drains them independently.
-        if not _PUBLISH_QUEUE.empty():
-            continue
-
+            _poll_candle_store_updates()
+        except Exception as exc:
+            with _LOCK:
+                _STATE["last_error"] = f"CANDLE_STORE_POLL_{type(exc).__name__}"
+                _STATE["status"] = "DEGRADED"
         try:
-            symbol = _QUEUE.get(timeout=0.0 if published_payload is not None else 0.25)
+            symbol = _QUEUE.get(timeout=0.25)
         except queue.Empty:
-            # Retry any snapshots retained after queue saturation. This makes
-            # overflow recoverable even if that symbol receives no new tick.
+            # Retry retained work after internal calculation-queue saturation.
             with _LOCK:
                 for pending_symbol in tuple(_PENDING_PAYLOADS):
                     if pending_symbol in _QUEUED_SYMBOLS:
@@ -886,9 +733,7 @@ def _worker():
                     float(_STATE.get("max_calculation_duration_ms") or 0),
                     calculation_ms,
                 )
-                _STATE["publish_queue_depth"] = _PUBLISH_QUEUE.qsize()
                 previous = _STATE["symbols"].get(symbol) or {}
-                # Never let an older queued generation overwrite a newer one.
                 if int(result["generation"]) >= int(previous.get("generation") or 0):
                     _STATE["symbols"][symbol] = result
                 _STATE["processed"] += 1
@@ -898,15 +743,12 @@ def _worker():
                 _STATE["failed_symbols"] += 1
                 _STATE["last_error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
                 if payload is not None:
-                    latest_payload = _LATEST_PAYLOADS.get(symbol) or payload
-                    _PENDING_PAYLOADS[symbol] = _merge_payloads(
-                        _PENDING_PAYLOADS.get(symbol), latest_payload,
-                    )
+                    _PENDING_PAYLOADS[symbol] = _LATEST_PAYLOADS.get(symbol) or payload
                     _RETRY_NOT_BEFORE[symbol] = time.monotonic() + 2.0
             _set_symbol(
-                payload.get("symbol", "UNKNOWN"), status="ERROR",
-                last_error=f"{type(exc).__name__}: {str(exc)[:200]}",
-                generation=payload.get("generation"),
+                payload.get("symbol", "UNKNOWN") if payload else "UNKNOWN",
+                status="ERROR", last_error=f"{type(exc).__name__}: {str(exc)[:200]}",
+                generation=payload.get("generation") if payload else None,
                 adx14=None, ema20=None, atr14=None, vwap=None,
                 relative_volume20=None,
             )
@@ -914,8 +756,6 @@ def _worker():
             with _LOCK:
                 _PROCESSING_SYMBOLS.discard(symbol)
             _QUEUE.task_done()
-            # Yield the GIL after each symbol calculation so socket/message
-            # and candle workers receive prompt scheduling opportunities.
             time.sleep(0)
     with _LOCK:
         _STATE["status"] = "STOPPED"
@@ -929,8 +769,9 @@ def start_rolling_indicator_worker():
         _STOP.clear()
         _HISTORY_SEEDS.clear()
         _ROLLING_STATES.clear()
-        # Preserve this process's accumulated canonical completed rows across
-        # worker restarts. The worker will rebuild its indicator state from them.
+        _LATEST_PAYLOADS.clear()
+        _PENDING_PAYLOADS.clear()
+        _STORE_REVISIONS.clear()
         _QUEUED_SYMBOLS.clear()
         _PROCESSING_SYMBOLS.clear()
         _RETRY_NOT_BEFORE.clear()
@@ -940,7 +781,7 @@ def start_rolling_indicator_worker():
             failed_symbols=0, last_error=None, last_processed_at=None, symbols={},
             last_calculation_duration_ms=None, max_calculation_duration_ms=0.0,
             last_publish_ingest_duration_ms=None, max_publish_queue_depth=0,
-            publish_queue_depth=_PUBLISH_QUEUE.qsize(),
+            publish_queue_depth=0,
         )
         while True:
             try:
@@ -948,16 +789,6 @@ def start_rolling_indicator_worker():
                 _QUEUE.task_done()
             except queue.Empty:
                 break
-        for symbol, latest in tuple(_LATEST_PAYLOADS.items()):
-            _PENDING_PAYLOADS[symbol] = _merge_payloads(
-                _PENDING_PAYLOADS.get(symbol), latest,
-            )
-        for symbol in tuple(_PENDING_PAYLOADS):
-            try:
-                _QUEUE.put_nowait(symbol)
-            except queue.Full:
-                break
-            _QUEUED_SYMBOLS.add(symbol)
         _THREAD = threading.Thread(
             target=_worker, name="TradingPartnerRollingIndicatorWorker", daemon=True,
         )
