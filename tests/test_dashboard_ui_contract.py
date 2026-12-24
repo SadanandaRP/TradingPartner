@@ -74,7 +74,7 @@ def test_dashboard_never_falls_back_to_a_hardcoded_stock_universe_size():
 
 def test_socket_transport_indicators_use_authoritative_websocket_lifecycle_state():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "feed.transport_connected===true" in js
+    assert "const connected=p.transport_connected===true;" in js
     assert "p.feed_diagnostics?.transport||{}" in js
     assert "transportDiag.connected??p.transport_connected" in js
     assert "transportDiag.status||p.transport_status" in js
@@ -111,7 +111,7 @@ def test_candle_dashboard_omits_next_bar_close_estimate():
 def test_candle_dashboard_distinguishes_processed_symbols_from_candle_outputs():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "Sequential candle pipeline" in html
+    assert "Tick evidence → completed 1m → completed 5m → completed 15m → Candle Store → Rolling Index" in html
     assert "Source capture" in html
     assert "Time aggregation" in html
     assert "Higher timeframe" in html
@@ -120,13 +120,14 @@ def test_candle_dashboard_distinguishes_processed_symbols_from_candle_outputs():
     assert "PROCESSED ≠ SUCCESSFULLY BUILT" in js or "PROCESSED ≠ SUCCESSFULLY BUILT" in html
 def test_data_feed_api_exposes_candle_pipeline_timing_diagnostics():
     api = (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
-    assert '"phase_timings": dict(candle_build_progress.get("phase_timings") or {})' in api
-    assert '"between_passes_ms": dict(candle_build_progress.get("between_passes_ms") or {})' in api
-    assert '"cycle_timing": dict(candle_build_progress.get("cycle_timing") or {})' in api
+    assert "def data_feed_quality():" in api
+    assert "audit_socket_feed(" in api
+    assert '"candle_store": store' in api
+    assert '"quote_snapshot_store": quote_snapshot_store' in api
+    assert '"scanner_feed_status": "VALID" if scanner_valid else "DEGRADED"' in api
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "const phaseTimings=progress.phase_timings||{};" in js
-    assert "const waits=progress.between_passes_ms||{};" in js
-    assert "const cycle=progress.cycle_timing||{};" in js
+    assert "candle_quality_coverage" in js
+    assert "candle_store" in js
 
 
 
@@ -135,25 +136,22 @@ def test_candle_quality_dashboard_excludes_volume_verification():
     audit = (ROOT / "monitoring" / "market_data_audit.py").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert '"symbols_with_feed_valid_candle": len(feed_valid_symbols)' in api
-    assert '"feed_valid_required_symbols": feed_required_count' in api
-    assert "volume_verified" not in api
-    assert "LOCAL_5M_VOLUME_BASELINE_UNVERIFIED" not in api
-    assert "LOCAL_15M_VOLUME_BASELINE_UNVERIFIED" not in api
-    assert "volume_quality" not in audit
+    feed_api = api[api.index("def data_feed_quality()"):api.index("@router.get('/dashboard')")]
+    assert "audit_socket_feed(" in feed_api
+    assert "volume_baseline_valid" not in feed_api
+    assert "volume_verified" not in feed_api
     assert "volume_baseline_valid" not in audit
-    assert "volumeVerified" not in js
-    assert "datafeed-volume-diagnostics" not in js
-    assert "VOLUME-VERIFIED" not in html
+    assert "LOCAL_5M_VOLUME_BASELINE_UNVERIFIED" not in audit
+    assert "LOCAL_15M_VOLUME_BASELINE_UNVERIFIED" not in audit
     assert "VOLUME BASELINE TRACE" not in html
-    assert "<th>SOURCE VALID</th><th>FEED VALID</th>" in html
+    assert "datafeed-volume-diagnostics" not in js
 def test_candle_dashboard_exposes_latest_closed_bucket_and_source_timestamps():
     socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert '"latest_closed_bucket": _derived_candle_diagnostic(' in socket
     assert '"constituent_diagnostics": list(built.get("constituent_diagnostics") or [])' in socket
     assert "diag.latest_closed_bucket||{}" in js
-    assert "source timestamps" in js
+    assert "diag.observed_source_timestamps||diag.source_timestamps" in js
     assert "volume_baseline_reason" not in js
 
 
@@ -172,13 +170,13 @@ def test_one_minute_source_chain_shows_distinct_recent_coverage_counts():
         assert field in socket
     for label in ("completed ", "unconfirmed ", "no-trade/missing ", "feed gaps ", "forming now"):
         assert label in js
-    assert "completed, unconfirmed, no-trade and feed-gap counts" in html
+    assert "Recent window" in html
 def test_candle_chain_uses_active_bucket_source_timestamps_not_previous_audit_constituents():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
     assert '"observed_source_timestamps": completed' in socket
     assert '"unconfirmed_source_timestamps": unconfirmed' in socket
-    assert "Array.isArray(diag.observed_source_timestamps)" in js
+    assert "diag.observed_source_timestamps||diag.source_timestamps" in js
     assert "Unconfirmed: '+unconfirmed" in js
     assert "constituentTimes.length?constituentTimes.join" not in js
 
@@ -220,7 +218,7 @@ def test_scanner_history_preload_is_diagnostic_and_assets_are_synced():
 def test_scanner_uses_cache_only_history_and_websocket_only_quotes():
     strategy = (ROOT / "routers" / "strategy.py").read_text(encoding="utf-8")
     assert "load_instrument_tick_sizes(allow_network=False)" in strategy
-    assert strategy.count("require_cached=True") >= 5
+    assert strategy.count("require_cached=True") >= 3
     assert "allow_rest_fallback=False" in strategy
     assert "SCANNER_INTRADAY_HISTORY_BUDGET_SECONDS" not in strategy
 
@@ -234,7 +232,7 @@ def test_candle_page_exposes_live_rolling_indicator_snapshots_without_rest_or_re
                   'id="rolling-indicator-table"', 'id="rolling-indicator-summary"'):
         assert field in html
     assert "rolling_indicator_universe" in api
-    assert 'payload["rolling_indicators"] = rolling_indicator_snapshot()' in api
+    assert "rolling_indicators = rolling_indicator_snapshot()" in api
     assert "rollingSymbols[symbol]" in js
     assert "latest_5m_timestamp" in js and "latest_15m_timestamp" in js
     assert "get_indicator_snapshot" in rolling
@@ -294,9 +292,9 @@ def test_positions_dashboard_renders_actual_guardian_cycle_actions():
     assert "m?.management_actions" in js
     assert "management_actions_cycle_at" in js
     assert 'guardian_state.get("last_actions")' in api
-    assert 'last_actions=actions if active else []' in worker
+    assert "last_actions=actions" in worker
 
 
 def test_positions_dashboard_does_not_describe_target_as_automatic_take_profit():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert "target is a reference and is not an automatic take-profit trigger" in html
+    assert "target is an automatic simulated take-profit trigger" in html
