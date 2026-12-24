@@ -154,6 +154,7 @@ def test_regime_guard_rejects_session_date_mismatch(tmp_path,monkeypatch):
 def test_paper_open_and_close_journal_are_atomic_and_close_is_idempotent(tmp_path,monkeypatch):
     monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"paper.db")})())
     initialize_database()
+    _seed_weekly_risk_state()
     from services.paper_broker import open_position,close_position
     from core.journal import verify_chain
     import services.market_session as market_session
