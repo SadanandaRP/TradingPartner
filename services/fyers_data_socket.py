@@ -3089,6 +3089,8 @@ def snapshot():
             builder_output_timestamp = submitted.get("latest_output_timestamp")
             publication_state = (
                 "WAITING_FOR_BUILDER_OUTPUT" if not submitted
+                else "PUBLICATION_QUEUE_REJECTED" if submitted.get("status") == "QUEUE_REJECTED"
+                else "STORE_NOT_RUNNING" if submitted.get("status") == "STORE_NOT_RUNNING"
                 else "QUEUED_FOR_STORE" if processed_id != publication_id
                 else "STORE_REJECTED_ROWS" if int(processed.get("rejected_rows") or 0) > 0
                 else "STORE_TIMESTAMP_MISMATCH"
