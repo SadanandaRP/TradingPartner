@@ -251,6 +251,26 @@ def confirmed_intraday_structure(candles_5m, candles_15m, *, five_minute_lookbac
                     "confirmation_bars": pivot_width,
                     "source": "CANDLE_STORE_COMPLETED_CANDLES",
                 })
+        # Provisional recent extremes supplement confirmed pivots. For 5m,
+        # exclude the latest trigger candle so its own wick is not treated as
+        # forward resistance/support. All inputs are completed Candle Store bars.
+        provisional_end = len(bars) - 1
+        provisional_start = max(0, provisional_end - 5)
+        if provisional_end > provisional_start:
+            window = range(provisional_start, provisional_end)
+            high_index = max(window, key=lambda item: bars[item]["high"])
+            low_index = min(window, key=lambda item: bars[item]["low"])
+            evidence.append({
+                "timeframe": timeframe, "kind": "PROVISIONAL_RECENT_HIGH",
+                "timestamp": stamps[high_index], "price": str(bars[high_index]["high"]),
+                "confirmation_bars": 0, "source": "CANDLE_STORE_COMPLETED_CANDLES",
+            })
+            evidence.append({
+                "timeframe": timeframe, "kind": "PROVISIONAL_RECENT_LOW",
+                "timestamp": stamps[low_index], "price": str(bars[low_index]["low"]),
+                "confirmation_bars": 0, "source": "CANDLE_STORE_COMPLETED_CANDLES",
+            })
+
     # Stable de-duplication avoids counting the same level repeatedly while
     # retaining timeframe provenance when a 5m and 15m pivot coincide.
     unique = {}
