@@ -307,7 +307,12 @@ def paper_trade_monitor():
  guardian_state=guardian_snapshot()
  symbols=list(dict.fromkeys(str(p.get("symbol") or "") for p in opened if p.get("symbol")))
  store_state=candle_store_diagnostics(expected_symbols=symbols)
- store_ok=store_state.get("status")=="RUNNING" and store_state.get("worker_alive") is True and store_state.get("overflow_latched") is not True
+ store_ok=(
+  store_state.get("status")=="RUNNING"
+  and store_state.get("worker_alive") is True
+  and store_state.get("overflow_latched") is not True
+  and int(store_state.get("queue_depth") or 0)<=1024
+ )
  unavailable=[{"position_id":p.get("position_id"),"symbol":p.get("symbol"),"reason":"LIVE_MARK_UNAVAILABLE_IN_LOCK_ISOLATED_MODE"} for p in opened]
  result=[]
  now=time.time()
