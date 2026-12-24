@@ -340,30 +340,49 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
     import time
     import services.market_session as market_session
     import services.clock_health as clock_health
+    import services.rolling_indicators as rolling_indicators
+    import services.portfolio_observations as portfolio_observations
+    from services import quote_snapshot_store
+    from services.paper_broker import open_position
+
     monkeypatch.setattr(clock_health,"get_clock_health",lambda:{"status":"VALID"})
     monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"final-entry-block.db")})())
     initialize_database()
-    from services.paper_broker import open_position
+    _mock_daily_security_master(monkeypatch,tmp_path)
+    _seed_weekly_risk_state()
     now=time.time()
-    quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS","bid":"99.95","ask":"100.00","ltp":"99.98","volume":1000,
-        "timestamp":now-30,"response_received_at":now}
-    import services.rolling_indicators as rolling_indicators
-    monkeypatch.setattr(rolling_indicators,"get_indicator_snapshot",lambda symbol: {
-        "indicator_source":"CANDLE_STORE_COMPLETED_CANDLES","atr14":"1.0"})
-    monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
-        "calendar_verified":True,"is_trading_day":True,
-        "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
+    symbol="NSE:ABC-EQ"
+    quote={"symbol":"ABC","fyers_symbol":symbol,"source":"FYERS","bid":"99.95","ask":"100.00",
+        "ltp":"99.98","volume":10000,"timestamp":now,"response_received_at":now}
+    store_quote={**quote,"source":"FYERS_DATA_SOCKET","last_trade_timestamp":now-30,"received_at":now}
+    monkeypatch.setattr(quote_snapshot_store,"read_quotes",lambda symbols,max_age_seconds=15:{symbol:store_quote})
+    valid_session={"calendar_verified":True,"is_trading_day":True,"market_open":True,
+        "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"}
+    monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs:valid_session)
     with pytest.raises(ValueError,match="FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID"):
-        open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","98.60","110.00",
+        open_position(symbol,"LONG",100,"99.95","100.00","98.60","125.00",
             session_key="paper_entry:2026-12-07:ABC",tick_size=".05",
             quote_snapshot=quote,require_market_session=True)
-    quote["timestamp"]=now
-    monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
-        "calendar_verified":True,"is_trading_day":False,"market_open":False,
-        "entry_window_allowed_by_clock":False,"session_date":"2026-12-05"})
+
+    store_quote={**quote,"source":"FYERS_DATA_SOCKET","last_trade_timestamp":now,"received_at":now}
+    monkeypatch.setattr(quote_snapshot_store,"read_quotes",lambda symbols,max_age_seconds=15:{symbol:store_quote})
+    monkeypatch.setattr(quote_snapshot_store,"read_depths",lambda symbols,max_age_seconds=15:{
+        symbol:{"valid":True,"source":"FYERS_DEPTH_SOCKET","fyers_symbol":symbol,
+            "bid":"99.95","ask":"100.00","bid_size":100,"ask_size":100,
+            "bids":[{"price":"99.95","size":100}],"asks":[{"price":"100.00","size":100}],
+            "received_at":now}})
+    monkeypatch.setattr(portfolio_observations,"current_5m_bar_observation",lambda requested:{
+        "volume":10000,"feed_generation":7,"latest_completed_timestamp":12345})
+    monkeypatch.setattr(rolling_indicators,"get_indicator_snapshot",lambda requested:{
+        "status":"READY","indicator_source":"CANDLE_STORE_COMPLETED_CANDLES",
+        "atr14":"1.0","feed_generation":7,"latest_5m_timestamp":12345})
+    closed_session={"calendar_verified":True,"is_trading_day":False,"market_open":False,
+        "entry_window_allowed_by_clock":False,"session_date":"2026-12-07"}
+    statuses=iter([valid_session,closed_session])
+    monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs:next(statuses))
     with pytest.raises(ValueError,match="FINAL_NSE_MARKET_SESSION_NOT_OPEN"):
-        open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","95.00","110.00",
-            session_key="paper_entry:2026-12-05:ABC",tick_size=".05",
+        open_position(symbol,"LONG",100,"99.95","100.00","98.60","125.00",
+            session_key="paper_entry:2026-12-07:ABC",tick_size=".05",
             quote_snapshot=quote,require_market_session=True)
 
 
