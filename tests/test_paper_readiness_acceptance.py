@@ -260,13 +260,23 @@ def test_paper_broker_final_gate_includes_unrealized_daily_loss(isolated_db, mon
         open_position("NSE:RELIANCE-EQ", "LONG", 100, "100", "100.05", "98", "125", tick_size="0.05")
 
 
-def test_paper_broker_enforces_phase_one_slot_limit(isolated_db):
+def test_paper_broker_enforces_phase_one_slot_limit(isolated_db, monkeypatch):
+    import time
     from services.paper_broker import open_position
+    import services.quote_snapshot_store as quote_store
 
-    open_position("NSE:AAA", "LONG", 1, "100", "100.05", "98", "105", tick_size="0.05")
-    open_position("NSE:BBB", "LONG", 1, "100", "100.05", "98", "105", tick_size="0.05")
+    def fresh_marks(symbols, max_age_seconds=15):
+        now = time.time()
+        return {symbol: {
+            "symbol": symbol, "fyers_symbol": symbol, "source": "FYERS_DATA_SOCKET",
+            "bid": "100", "ask": "100.05", "ltp": "100.02", "volume": 10000,
+            "last_trade_timestamp": int(now), "received_at": now,
+        } for symbol in symbols}
+    monkeypatch.setattr(quote_store, "read_quotes", fresh_marks)
+    open_position("NSE:AAA-EQ", "LONG", 100, "100", "100.05", "95", "125", tick_size="0.05")
+    open_position("NSE:BBB-EQ", "LONG", 100, "100", "100.05", "95", "125", tick_size="0.05")
     with pytest.raises(ValueError, match="max two open slots"):
-        open_position("NSE:CCC", "LONG", 1, "100", "100.05", "98", "105", tick_size="0.05")
+        open_position("NSE:CCC-EQ", "LONG", 100, "100", "100.05", "95", "125", tick_size="0.05")
 
 
 # 5. Actual paper result accounting -----------------------------------------
