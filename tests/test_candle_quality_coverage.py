@@ -118,3 +118,13 @@ def test_derived_continuity_requires_observed_complete_source_chain():
     result = _candle_quality_coverage(symbols, ["A", "B"])
     assert result["5m"]["symbols_with_continuous_source"] == 1
     assert result["5m"]["symbols_missing_continuous_source_reasons"]["B"] == "MISSING_1M_INTERVALS"
+
+
+def test_candle_coverage_handles_missing_and_malformed_frames():
+    result = _candle_quality_coverage(
+        {"A": {"candles": {"1m": None}}, "B": None},
+        ["A", "B", "MISSING"],
+    )
+    assert result["1m"]["symbols_with_any_completed_candle"] == 0
+    assert result["1m"]["symbols_with_continuous_source"] == 0
+    assert result["1m"]["symbols_missing_continuous_source_reasons"]["MISSING"] == "NO_OBSERVED_1M_CANDLES"
