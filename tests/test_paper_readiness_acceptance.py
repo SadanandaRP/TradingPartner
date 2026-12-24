@@ -107,7 +107,7 @@ def test_paper_broker_rejects_strategy_entry_without_required_session_context(
     with pytest.raises(ValueError, match="STRATEGY_MANAGED_ENTRY_REQUIRES_SESSION_AND_FINAL_MARKET_VALIDATION"):
         open_position(
             "NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "104",
-            strategy_managed=True, require_market_session=True,
+            strategy_managed=True, require_market_session=True, tick_size="0.05",
         )
 
 
