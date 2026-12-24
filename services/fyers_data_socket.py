@@ -2637,8 +2637,6 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
                 "CANDLE_STORE_PUBLICATION_OVERFLOW"
                 if store_bundle.get("overflow_latched") is True
                 else "CANDLE_STORE_NOT_RUNNING"
-                if store_bundle.get("store_worker_alive") is not True
-                else "CANDLE_STORE_NOT_RUNNING"
             ),
             "feed_generation": state["feed_generation"],
             "candles_5m": list(local_5m), "candles_15m": [],
