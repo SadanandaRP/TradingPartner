@@ -1718,7 +1718,12 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             continue
         symbol=signal["symbol"];side=signal["side"]
         paper_stage="ONE_ENTRY_PER_DAY_CHECK"
-        paper_context={}
+        paper_context={"market_context":{
+            "regime":regime.get("regime"),
+            "entries_allowed":regime.get("entries_allowed"),
+            "hysteresis":regime.get("hysteresis"),
+            "signal_gate":regime.get("signal_gate"),
+        }}
         with connect() as db:
             key="paper_entry:"+datetime.now(IST).date().isoformat()+":"+symbol
             prior=db.execute("SELECT value FROM app_state WHERE key=?",(key,)).fetchone()
