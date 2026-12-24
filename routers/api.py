@@ -908,7 +908,22 @@ def socket_quotes():
 def socket_quote_stream():
  import json
  def events():
-  yield "data: "+json.dumps(socket_quotes(),separators=(",",":"),allow_nan=False)+"\\n\\n"
+  # EventSource reconnects after this bounded one-snapshot response.
+  yield "retry: 1000\\n\\n"
+  try:
+   max_seconds=float(_QUOTE_STREAM_MAX_SECONDS)
+  except (TypeError,ValueError,OverflowError):
+   max_seconds=0.0
+  if not max_seconds>0:
+   return
+  started=time.monotonic()
+  try:
+   payload=socket_quotes()
+   encoded=json.dumps(payload,separators=(",",":"),allow_nan=False)
+  except (TypeError,ValueError,OverflowError):
+   encoded=json.dumps({"status":"UNAVAILABLE","reason":"QUOTE_STREAM_SNAPSHOT_INVALID"},separators=(",",":"))
+  if time.monotonic()-started<=max_seconds:
+   yield "data: "+encoded+"\\n\\n"
  return StreamingResponse(events(),media_type="text/event-stream",headers={"Cache-Control":"no-cache, no-transform","Connection":"keep-alive","X-Accel-Buffering":"no"})
 
 @router.get('/dashboard/gold')
