@@ -1,4 +1,4 @@
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_CEILING
 from datetime import datetime,timezone,timedelta
 import uuid
 import json
@@ -10,7 +10,7 @@ from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import finalize_excursion_metrics
 from services.paper_risk_config import (MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,
     DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, RISK_PER_TRADE_PCT,
-    CASH_UTILIZATION_CAP, get_starting_capital)
+    CASH_UTILIZATION_CAP, PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER, get_starting_capital)
 
 def positions():
     with connect() as db:return [dict(r) for r in db.execute("SELECT * FROM positions ORDER BY opened_at DESC")]
@@ -398,8 +398,8 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             if streak_policy["halt"]:
                 raise ValueError("THREE_CONSECUTIVE_LOSSES")
             active_rows=db.execute(
-                "SELECT entry_price,quantity,side,stop_loss,initial_stop_loss,"
-                "COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
+                "SELECT entry_price,quantity,side,stop_loss,initial_stop_loss,entry_spread_pct,"
+                "stop_slippage_multiplier,COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
                 "FROM positions WHERE status='OPEN' "
                 "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
                 "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
@@ -434,6 +434,8 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                     "initial_stop_loss": row["initial_stop_loss"] or row["risk_stop"],
                     "quantity": row["quantity"],
                     "side": row["side"],
+                    "entry_spread_pct": row["entry_spread_pct"],
+                    "stop_slippage_multiplier": row["stop_slippage_multiplier"],
                 }
                 for row in active_rows
             ]
@@ -456,13 +458,28 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                     raise ValueError("Invalid strategy session reservation key")
                 if db.execute("SELECT 1 FROM app_state WHERE key=?",(session_key,)).fetchone():
                     raise ValueError("ONE_ENTRY_PER_SYMBOL_PER_DAY")
-            db.execute("""INSERT INTO positions(position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,initial_stop_loss,peak_r,strategy_managed,tick_size)
-              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",(pid,symbol,side,qty,str(entry),str(sl),str(tp),"OPEN",now,str(sl),"0",1 if strategy_managed else 0,str(tick) if tick is not None else None))
+            entry_liquidity_mode = "L1_BEST_BID_ASK" if strategy_managed else (
+                "L2_DEPTH_VERIFIED" if quote_snapshot and quote_snapshot.get("depth_source") in {"FYERS_DEPTH_SOCKET","FYERS_DEPTH"}
+                else "L1_BEST_BID_ASK"
+            )
+            db.execute("""INSERT INTO positions(
+                position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,
+                opened_at,initial_stop_loss,peak_r,strategy_managed,tick_size,
+                entry_spread_pct,stop_slippage_multiplier,entry_liquidity_mode
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(
+                pid,symbol,side,qty,str(entry),str(sl),str(tp),"OPEN",now,str(sl),"0",
+                1 if strategy_managed else 0,str(tick) if tick is not None else None,
+                str(observed_spread_pct),str(PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER),
+                entry_liquidity_mode
+            ))
             if session_key:
                 db.execute("INSERT INTO app_state(key,value) VALUES(?,?)",(session_key,pid))
             ev=append_event_in_transaction(db,"PAPER_ORDER_FILLED",{
                 "position_id":pid,"symbol":symbol,"side":side,"qty":qty,"fill":str(entry),
-                "strategy_managed":bool(strategy_managed),"session_key":session_key})
+                "strategy_managed":bool(strategy_managed),"session_key":session_key,
+                "entry_spread_pct":str(observed_spread_pct),
+                "stop_slippage_multiplier":str(PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER),
+                "entry_liquidity_mode":entry_liquidity_mode})
             strategy_ev=None
             if strategy_managed:
                 metadata=entry_metadata or {}
@@ -548,10 +565,39 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
                 if (not latest_depth
                         or str(latest_depth.get("received_at"))!=str(quote_snapshot.get("depth_snapshot_received_at"))):
                     raise ValueError("FINAL_EXIT_DEPTH_SNAPSHOT_SUPERSEDED_BEFORE_COMMIT")
-            exitp=exit_check.get("executable_price") or (bid_d if p["side"]=="LONG" else ask_d)
+            observed_exitp=Decimal(str(exit_check.get("executable_price") or (
+                bid_d if p["side"]=="LONG" else ask_d
+            )))
+            exitp=observed_exitp
+            modeled_exit_slippage=Decimal("0")
+            if reason=="AUTO_STOP":
+                midpoint=(bid_d+ask_d)/Decimal("2")
+                if midpoint<=0:
+                    raise ValueError("AUTO_STOP_SPREAD_MIDPOINT_INVALID")
+                observed_spread_pct=(ask_d-bid_d)/midpoint*Decimal("100")
+                multiplier=Decimal(str(p["stop_slippage_multiplier"] or PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER))
+                modeled_exit_slippage=Decimal(p["entry_price"])*observed_spread_pct/Decimal("100")*multiplier
+                raw_fill=(observed_exitp-modeled_exit_slippage if p["side"]=="LONG"
+                          else observed_exitp+modeled_exit_slippage)
+                if p["tick_size"]:
+                    tick=Decimal(p["tick_size"])
+                    rounding=ROUND_FLOOR if p["side"]=="LONG" else ROUND_CEILING
+                    exitp=(raw_fill/tick).to_integral_value(rounding=rounding)*tick
+                else:
+                    exitp=raw_fill
+                if exitp<=0:
+                    raise ValueError("AUTO_STOP_MODELED_FILL_NON_POSITIVE")
+                modeled_exit_slippage=abs(observed_exitp-exitp)
             entry=Decimal(p["entry_price"]);qty=int(p["quantity"])
             gross=(exitp-entry)*qty if p["side"]=="LONG" else (entry-exitp)*qty
             charge_breakdown=calculate_equity_intraday_charges(entry_price=entry,exit_price=exitp,quantity=qty,side=p["side"])
+            charge_breakdown.update({
+                "observed_exit_quote_price":str(observed_exitp),
+                "modeled_exit_price":str(exitp),
+                "modeled_exit_slippage_per_share":str(modeled_exit_slippage),
+                "exit_reason":reason,
+                "exit_execution_model":"ADVERSE_STOP_SLIPPAGE_MODEL" if reason=="AUTO_STOP" else "EXECUTABLE_QUOTE",
+            })
             costs=Decimal(charge_breakdown["total_charges"]);net=gross-costs
             closed_at=datetime.now(timezone.utc).isoformat()
             try:
@@ -562,19 +608,33 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
             excursion=finalize_excursion_metrics(
                 excursion_state,realised_net_pnl=net,one_r=one_r,quantity=qty
             )
+            exit_liquidity_mode=quote_snapshot.get("exit_liquidity_mode") or (
+                "L2_VERIFIED" if quote_snapshot.get("depth_source") in {"FYERS_DEPTH_SOCKET","FYERS_DEPTH"}
+                else "L1_VERIFIED"
+            )
             updated=db.execute("""UPDATE positions SET status='CLOSED',closed_at=?,exit_price=?,
               gross_pnl=?,net_pnl=?,costs_json=?,mfe_r=?,mae_r=?,realised_r=?,
-              profit_given_back_r=?,excursion_json=?
+              profit_given_back_r=?,excursion_json=?,observed_exit_price=?,
+              modeled_exit_slippage_per_share=?,exit_liquidity_mode=?,exit_reason=?
               WHERE position_id=? AND status='OPEN'""",
               (closed_at,str(exitp),str(gross),str(net),json.dumps(charge_breakdown,sort_keys=True),
                excursion["mfe_r"],excursion["mae_r"],excursion["realised_r"],
-               excursion["profit_given_back_r"],json.dumps(excursion_state,sort_keys=True),pid))
+               excursion["profit_given_back_r"],json.dumps(excursion_state,sort_keys=True),
+               str(observed_exitp),str(modeled_exit_slippage),exit_liquidity_mode,reason,pid))
             if updated.rowcount!=1:raise ValueError("Position close lost a concurrent state race")
             ev=append_event_in_transaction(db,"PAPER_POSITION_CLOSED",{
                 "position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),
-                "estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"reason":reason,"exit_liquidity_mode":quote_snapshot.get("exit_liquidity_mode") or ("L2_VERIFIED" if quote_snapshot.get("depth_source") in {"FYERS_DEPTH_SOCKET","FYERS_DEPTH"} else "L1_VERIFIED"),"excursion_metrics":excursion},created_at=closed_at)
+                "estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"reason":reason,
+                "observed_exit_quote_price":str(observed_exitp),
+                "modeled_exit_price":str(exitp),
+                "modeled_exit_slippage_per_share":str(modeled_exit_slippage),
+                "exit_liquidity_mode":exit_liquidity_mode,"excursion_metrics":excursion},created_at=closed_at)
             db.execute("COMMIT")
         except Exception:
             db.execute("ROLLBACK")
             raise
-    return {"position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),"estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_liquidity_mode":quote_snapshot.get("exit_liquidity_mode") or ("L2_VERIFIED" if quote_snapshot.get("depth_source") in {"FYERS_DEPTH_SOCKET","FYERS_DEPTH"} else "L1_VERIFIED"),"excursion_metrics":excursion,"journal":ev}
+    return {"position_id":pid,"exit_price":str(exitp),"observed_exit_quote_price":str(observed_exitp),
+        "modeled_exit_slippage_per_share":str(modeled_exit_slippage),
+        "gross_pnl":str(gross),"estimated_costs":str(costs),"charge_breakdown":charge_breakdown,
+        "net_pnl":str(net),"exit_liquidity_mode":exit_liquidity_mode,
+        "excursion_metrics":excursion,"journal":ev}
