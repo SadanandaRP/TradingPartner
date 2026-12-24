@@ -256,34 +256,6 @@
 
  
 
- <div class="candles-secondary-grid">
-  <details class="candles-disclosure candles-timing-details">
-   <summary><span class="candles-disclosure-icon">T</span><span class="candles-disclosure-title"><b>Aggregation worker diagnostics</b><small>Event queue, pending publications and Candle Store acknowledgements</small></span><span class="candles-disclosure-chevron">⌄</span></summary>
-   <div class="candles-disclosure-body"><div class="candles-timing-grid" id="candle-timing-rows"><div class="candle-timing-card"><b>Waiting for aggregation worker status</b></div></div></div>
-  </details>
-  <details class="candles-disclosure candles-transport-details">
-   <summary><span class="candles-disclosure-icon">N</span><span class="candles-disclosure-title"><b>Transport integrity</b><small>Connection, recovery, quote stream and queue health</small></span><span class="candles-disclosure-chevron">⌄</span></summary>
-   <div class="candles-disclosure-body">
-    <div class="candles-global-checks" id="datafeed-global-checks">
-     <div><small>FYERS WEBSOCKET</small><b id="datafeed-global-socket">WAITING</b></div>
-     <div><small>RECOVERY STATE</small><b id="datafeed-global-recovery">WAITING</b></div>
-     <div><small>QUOTE STREAM</small><b id="datafeed-global-quotes">WAITING</b></div>
-     <div><small>MESSAGE QUEUE</small><b id="datafeed-global-queue">WAITING</b></div>
-    </div>
-    <div class="table-scroll candles-transport-table-wrap"><table class="wide-table candles-transport-table"><thead><tr><th>TRANSPORT CHECK</th><th>OBSERVED VALUE</th><th>INTERPRETATION</th></tr></thead><tbody id="datafeed-transport-health"><tr><td colspan="3" class="empty-cell">Waiting for transport diagnostics.</td></tr></tbody></table></div>
-   </div>
-  </details>
- </div>
-
- <details class="candles-disclosure candles-advanced">
-  <summary><span class="candles-disclosure-icon">+</span><span class="candles-disclosure-title"><b>Advanced diagnostics</b><small>Per-symbol callbacks · accepted/rejected ticks · missing-minute evidence</small></span><span class="candles-disclosure-chevron">⌄</span></summary>
-  <div class="candles-disclosure-body">
-   <div class="candles-diagnostic-heading"><div><div class="candles-section-index">03 / SOCKET OBSERVABILITY</div><h3>Per-symbol activity</h3><p>Expand a symbol to inspect its callback and candle-construction trace.</p></div></div>
-   <div class="socket-summary-grid" id="datafeed-socket-summary"><div>Waiting for socket diagnostics.</div></div>
-   <div class="socket-symbol-grid" id="datafeed-symbol-health"><div class="empty-cell">Waiting for per-symbol socket diagnostics.</div></div>
-  </div>
- </details>
- <footer class="candles-footer"><span>TRADINGPARTNER / MARKET DATA</span><span>FYERS READ-ONLY <i></i> PAPER ENVIRONMENT <i></i> LIVE ORDERS DISABLED</span></footer>
 </section>
 <section class="page-view" id="page-positions">
   <div class="page-guide"><div class="page-guide-mark">05</div><div class="page-guide-copy"><b>Understanding paper positions</b><p>Open positions show current simulated exposure. Unrealized net P&amp;L is an estimate based on current market data and itemised estimated costs; it can change before exit. Stop loss is the protective exit level; target is a reference and is not an automatic take-profit trigger. Closing here closes the simulated position only—no broker order is sent.</p><div class="page-guide-points"><span><b>OPEN</b> Mark-to-market exposure</span><span><b>CLOSED</b> Finalized trade result with recorded costs</span></div></div></div>
