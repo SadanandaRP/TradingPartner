@@ -418,9 +418,9 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                 # All rows enter through the writer as completed, closed candles.
                 # Keep diagnostics allocation-light while holding the writer lock.
                 latest = next((
-                    row for row in reversed(rows)
-                    if row.get("complete") is True
-                    and int(row.get("timestamp", 0)) + minutes * 60 <= now
+                    series[stamp] for stamp in reversed(series)
+                    if series[stamp].get("complete") is True
+                    and int(series[stamp].get("timestamp", 0)) + minutes * 60 <= now
                 ), None)
                 completed_count = 0
                 socket_count = 0
