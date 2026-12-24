@@ -54,30 +54,38 @@ def test_strategy_analytics_returns_manual_closed_trade_for_audit_visibility(tmp
     assert result["excluded_trades"][0]["closed_at"] == "2026-12-01T05:00:00+00:00"
 
 
-def test_dashboard_quote_snapshot_leaves_depth_for_fast_independent_rotation(monkeypatch):
-    rows = [{
-        "symbol": "RELIANCE",
-        "fyers_symbol": "NSE:RELIANCE-EQ",
-        "ltp": 1327.2,
-        "bid": None,
-        "ask": None,
-        "quote_valid": False,
-        "entry_eligible": False,
-        "quality_reasons": [],
-        "entry_rejection_reasons": [],
-    }]
-    monkeypatch.setattr(api, "fetch_live_quotes", lambda: [dict(rows[0])])
-    monkeypatch.setattr(
-        api, "fetch_live_depth",
-        lambda symbol: (_ for _ in ()).throw(AssertionError("dashboard snapshot must not make depth calls")),
-    )
+def test_dashboard_quote_snapshot_uses_store_and_leaves_depth_for_independent_rotation(monkeypatch):
+    import time
+    from services import quote_snapshot_store
 
-    snapshot, quality = api._dashboard_quote_snapshot()
+    symbol = "NSE:RELIANCE-EQ"
+    now = time.time()
+    monkeypatch.setattr(api, "WATCHLIST", {"RELIANCE": symbol})
+    monkeypatch.setattr(api, "_DASHBOARD_INDEX_SYMBOLS", ())
+    monkeypatch.setattr(quote_snapshot_store, "snapshot", lambda: {
+        "worker_alive": True, "last_error": None,
+    })
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda symbols, max_age_seconds=15: {
+        symbol: {
+            "symbol": symbol, "fyers_symbol": symbol, "ltp": 1327.2,
+            "bid": None, "ask": None, "volume": 1000,
+            "last_trade_timestamp": now, "received_at": now,
+            "source": "FYERS_DATA_SOCKET",
+        }
+    })
+    monkeypatch.setattr(api, "fetch_live_quotes",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("dashboard must not dispatch REST")))
 
-    assert snapshot[0]["depth_status"] == "NOT_CHECKED"
-    assert snapshot[0]["depth_valid"] is False
-    assert quality["depth_pending_symbols"] == 1
-    assert quality["entry_authorized"] is False
+    equities, indices, error = api._dashboard_quote_snapshot()
+
+    assert indices == []
+    assert error is None
+    assert equities[0]["ltp"] == 1327.2
+    assert equities[0]["depth_status"] == "NOT_CHECKED"
+    assert equities[0]["depth_valid"] is False
+    assert equities[0]["breadth_valid"] is True
+    assert equities[0]["entry_eligible"] is False
+
 
 
 def test_dashboard_depth_scheduler_round_robins_and_enforces_seven_second_gate(monkeypatch):
@@ -170,34 +178,37 @@ def test_market_quote_stream_pushes_coalesced_snapshot_events(monkeypatch):
     assert '"live_orders_enabled":false' in event
 
 
-def test_dashboard_uses_socket_without_rest_while_scanner_has_priority(monkeypatch):
+def test_dashboard_quote_snapshot_uses_canonical_store_without_rest_during_scanner_priority(monkeypatch):
     import time
+    from services import quote_snapshot_store
 
     now = time.time()
+    symbol = "NSE:RELIANCE-EQ"
     monkeypatch.setattr(api, "_scanner_priority_active", lambda: True)
-    monkeypatch.setattr(api, "socket_quotes", lambda: {
-        "items": [{
-            "symbol": "RELIANCE", "fyers_symbol": "NSE:RELIANCE-EQ",
-            "bid": 99.95, "ask": 100.05, "ltp": 100.0, "volume": 1000,
-            "last_trade_timestamp": now, "received_at": now,
-            "socket_fresh": True, "depth_valid": False, "depth_fresh": False,
-            "change": 1.0, "change_pct": 1.01,
-        }],
-        "entry_authorized": False, "live_orders_enabled": False,
+    monkeypatch.setattr(api, "WATCHLIST", {"RELIANCE": symbol})
+    monkeypatch.setattr(api, "_DASHBOARD_INDEX_SYMBOLS", ())
+    monkeypatch.setattr(quote_snapshot_store, "snapshot", lambda: {
+        "worker_alive": True, "last_error": None,
     })
-    monkeypatch.setattr(
-        api, "fetch_live_quotes",
-        lambda: (_ for _ in ()).throw(AssertionError("scanner-priority dashboard must not call REST")),
-    )
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda symbols, max_age_seconds=15: {
+        symbol: {
+            "symbol": symbol, "fyers_symbol": symbol, "bid": 99.95, "ask": 100.05,
+            "ltp": 100.0, "volume": 1000, "last_trade_timestamp": now,
+            "received_at": now, "source": "FYERS_DATA_SOCKET",
+        }
+    })
+    monkeypatch.setattr(api, "fetch_live_quotes",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("dashboard must not call REST")))
 
-    rows, quality = api._dashboard_quote_snapshot()
+    rows, indices, error = api._dashboard_quote_snapshot()
 
     assert rows[0]["ltp"] == 100.0
     assert rows[0]["breadth_valid"] is True
     assert rows[0]["entry_eligible"] is False
     assert rows[0]["depth_status"] == "NOT_CHECKED"
-    assert quality["display_mode"] == "FYERS_WEBSOCKET_DURING_SCANNER_PRIORITY"
-    assert quality["entry_authorized"] is False
+    assert indices == []
+    assert error is None
+
 
 
 def test_dashboard_depth_endpoint_yields_while_scanner_has_priority(monkeypatch):
