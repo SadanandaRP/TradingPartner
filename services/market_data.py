@@ -510,7 +510,16 @@ def validate_l1_executable_exit_quote(snapshot: dict, *, symbol: str, side: str,
     l1_bid = snapshot.get("l1_bid", snapshot.get("bid"))
     l1_ask = snapshot.get("l1_ask", snapshot.get("ask"))
     l1_snapshot = dict(snapshot)
+    # Quote Snapshot Store observations expose their authoritative receive time
+    # as received_at. The generic exit validator accepts the older REST aliases,
+    # so normalize the detached-store timestamp before validating L1; otherwise
+    # genuine socket-store observations are rejected as missing their quote time.
+    quote_received_at = (snapshot.get("response_received_at")
+                         or snapshot.get("quote_received_at")
+                         or snapshot.get("received_at"))
     l1_snapshot.update({
+        "response_received_at": quote_received_at,
+        "quote_received_at": quote_received_at,
         "bid": l1_bid, "ask": l1_ask, "source": "FYERS_DATA_SOCKET",
         "depth_valid": False,
         "depth_source": None,
