@@ -115,7 +115,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
     if side=="LONG" and not sl<entry<tp:raise ValueError("LONG requires stop < entry < target")
     if side=="SHORT" and not tp<entry<sl:raise ValueError("SHORT requires target < entry < stop")
     # Refresh the weekly mark-to-market gate before taking the final write lock.
-    # This reads local socket snapshots only and does not issue FYERS REST requests.
+    # This reads the independent Quote Snapshot Store and does not issue FYERS REST requests.
     from services.risk import daily_paper_stats
     weekly_snapshot=daily_paper_stats()
     if not weekly_snapshot.get("weekly_available") or not weekly_snapshot.get("journal_available"):
@@ -186,7 +186,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 raise ValueError("PAPER_ACCOUNT_EQUITY_DEPLETED")
             # The final broker gate must include marked open-position losses,
             # not only closed-trade P&L. The snapshot is freshly obtained from
-            # local socket quotes before this serialized transaction.
+            # Quote Snapshot Store marks before this serialized transaction.
             daily_realized=Decimal(str(weekly_snapshot.get("realized_net_pnl") or 0))
             daily_unrealized=Decimal(str(weekly_snapshot.get("unrealized_net_pnl") or 0))
             daily_mtm_loss=max(Decimal("0"),-(daily_realized+daily_unrealized))
