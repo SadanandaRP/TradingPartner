@@ -281,17 +281,6 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
     security_master = None
     security_master_mtime_ns = None
     if require_market_session:
-        # Load and validate the daily symbol master before acquiring the SQLite
-        # write lock. The final transaction checks the file identity is unchanged.
-        from pathlib import Path
-        from services.scanner import load_instrument_tick_sizes
-        security_master = load_instrument_tick_sizes(allow_network=False)
-        if not security_master.get("valid") or not security_master.get("path"):
-            raise ValueError("SECURITY_CONTROL_MASTER_UNAVAILABLE_OR_STALE")
-        try:
-            security_master_mtime_ns = Path(security_master["path"]).stat().st_mtime_ns
-        except OSError as exc:
-            raise ValueError("SECURITY_CONTROL_MASTER_UNAVAILABLE_OR_STALE") from exc
         if not isinstance(quote_snapshot,dict):
             raise ValueError("A fresh FYERS quote snapshot is required for a final paper-entry check")
         from services.market_data import canonical_symbol,validate_quote
@@ -339,6 +328,18 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             parts=session_key.split(":")
             if len(parts)>=3 and parts[0] in {"paper_entry","strategy_entry"} and parts[1]!=session["session_date"]:
                 raise ValueError("PAPER_ENTRY_SESSION_KEY_DATE_MISMATCH")
+        # Load the daily security master after quote/session diagnostics, but
+        # still before the serialized write transaction. The final transaction
+        # rechecks file identity and symbol controls before committing.
+        from pathlib import Path
+        from services.scanner import load_instrument_tick_sizes
+        security_master = load_instrument_tick_sizes(allow_network=False)
+        if not security_master.get("valid") or not security_master.get("path"):
+            raise ValueError("SECURITY_CONTROL_MASTER_UNAVAILABLE_OR_STALE")
+        try:
+            security_master_mtime_ns = Path(security_master["path"]).stat().st_mtime_ns
+        except OSError as exc:
+            raise ValueError("SECURITY_CONTROL_MASTER_UNAVAILABLE_OR_STALE") from exc
     if side=="LONG" and not sl<entry<tp:raise ValueError("LONG requires stop < entry < target")
     if side=="SHORT" and not tp<entry<sl:raise ValueError("SHORT requires target < entry < stop")
     # Refresh the weekly mark-to-market gate before taking the final write lock.
@@ -386,6 +387,26 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 )
                 if not final_quote_check["entry_eligible"]:
                     raise ValueError("FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID:"+",".join(final_quote_check["entry_rejection_reasons"]))
+                # The final serialized check requires current socket top-of-book
+                # size for both strategy and operator-authorized paper entries.
+                from services.quote_snapshot_store import read_depths
+                from services.market_data import validate_entry_top_of_book_depth
+                final_depth=read_depths([canonical_symbol(symbol)],max_age_seconds=15).get(canonical_symbol(symbol))
+                final_depth_check=validate_entry_top_of_book_depth(
+                    latest_quote,final_depth,side=side,quantity=qty,max_age_seconds=15,
+                )
+                if not final_depth_check.get("valid"):
+                    raise ValueError("FINAL_ENTRY_DEPTH_SIZE_NOT_VERIFIED:"+",".join(final_depth_check.get("reasons",[])))
+                if (Decimal(str(latest_quote.get("bid"))) != bid_d
+                        or Decimal(str(latest_quote.get("ask"))) != ask_d
+                        or Decimal(str(latest_quote.get("ltp"))) != Decimal(str(quote_snapshot.get("ltp")))):
+                    raise ValueError("FINAL_FYERS_EXECUTABLE_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
+                final_session=market_session_status(clock_report=final_clock_report)
+                if not (final_session.get("calendar_verified") and final_session.get("is_trading_day")
+                        and final_session.get("market_open")):
+                    raise ValueError("FINAL_NSE_MARKET_SESSION_NOT_OPEN")
+                if not final_session.get("entry_window_allowed_by_clock"):
+                    raise ValueError("FINAL_NSE_ENTRY_WINDOW_CLOSED_OR_UNVERIFIED")
                 # Recheck daily exchange security controls from the local,
                 # validated FYERS NSE-CM master inside the serialized commit.
                 # This path is local-file only: it never consumes FYERS REST quota.
@@ -412,26 +433,6 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 if not security_decision["allowed"]:
                     raise ValueError("FINAL_SECURITY_REGULATORY_CONTROL_BLOCKED:"
                                      + ",".join(security_decision["reasons"]))
-                # The final serialized check requires current socket top-of-book
-                # size for both strategy and operator-authorized paper entries.
-                from services.quote_snapshot_store import read_depths
-                from services.market_data import validate_entry_top_of_book_depth
-                final_depth=read_depths([canonical_symbol(symbol)],max_age_seconds=15).get(canonical_symbol(symbol))
-                final_depth_check=validate_entry_top_of_book_depth(
-                    latest_quote,final_depth,side=side,quantity=qty,max_age_seconds=15,
-                )
-                if not final_depth_check.get("valid"):
-                    raise ValueError("FINAL_ENTRY_DEPTH_SIZE_NOT_VERIFIED:"+",".join(final_depth_check.get("reasons",[])))
-                if (Decimal(str(latest_quote.get("bid"))) != bid_d
-                        or Decimal(str(latest_quote.get("ask"))) != ask_d
-                        or Decimal(str(latest_quote.get("ltp"))) != Decimal(str(quote_snapshot.get("ltp")))):
-                    raise ValueError("FINAL_FYERS_EXECUTABLE_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
-                final_session=market_session_status(clock_report=final_clock_report)
-                if not (final_session.get("calendar_verified") and final_session.get("is_trading_day")
-                        and final_session.get("market_open")):
-                    raise ValueError("FINAL_NSE_MARKET_SESSION_NOT_OPEN")
-                if not final_session.get("entry_window_allowed_by_clock"):
-                    raise ValueError("FINAL_NSE_ENTRY_WINDOW_CLOSED_OR_UNVERIFIED")
                 if strategy_managed:
                     from services.entry_authority import _validated_local_candle_evidence
                     evidence = _validated_local_candle_evidence(
