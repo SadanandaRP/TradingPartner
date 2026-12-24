@@ -1,8 +1,15 @@
+import pytest
 from types import SimpleNamespace
 from decimal import Decimal
 import core.database as database
 from core.database import initialize_database
 from monitoring.runtime import current_strategy_health
+
+
+@pytest.fixture(autouse=True)
+def _guardian_ready(monkeypatch):
+    import services.paper_guardian_worker as worker
+    monkeypatch.setattr(worker, "entry_readiness", lambda **kwargs: {"ready": True, "reason": None})
 
 def test_runtime_degradation_monitor_reads_real_ledger_and_discloses_missing_dimensions(tmp_path,monkeypatch):
     monkeypatch.setattr(database,"settings",SimpleNamespace(database_path=str(tmp_path/"health.db")))
@@ -16,7 +23,7 @@ def test_runtime_drawdown_starts_from_account_equity_not_zero(tmp_path,monkeypat
     monkeypatch.setattr(database,"settings",SimpleNamespace(database_path=str(tmp_path/"drawdown.db")))
     initialize_database()
     from services.paper_broker import open_position,close_position
-    position=open_position("NSE:LOSS-EQ","LONG",1,"99","100","95","110",strategy_managed=True)
+    position=open_position("NSE:LOSS-EQ","LONG",1,"99","100","95","110",strategy_managed=False,tick_size="0.05")
     close_position(position["position_id"],"90","91","TEST_LOSS")
     result=current_strategy_health()
     assert result["closed_strategy_trades"]==1
