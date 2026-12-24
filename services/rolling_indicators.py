@@ -247,7 +247,15 @@ def _poll_candle_store_updates():
     """Poll full read-only store snapshots and enqueue changed symbols for calculation."""
     if _STOP.is_set():
         return
-    from services.candle_store import known_symbols, read_bundle, read_revision
+    from services.candle_store import health as candle_store_health, known_symbols, read_bundle, read_revision
+    health = candle_store_health()
+    if (
+        health.get("status") != "RUNNING"
+        or health.get("worker_alive") is not True
+        or health.get("overflow_latched") is True
+        or int(health.get("queue_depth") or 0) > 1024
+    ):
+        return
     for symbol in known_symbols():
         revision = read_revision(symbol)
         with _LOCK:
