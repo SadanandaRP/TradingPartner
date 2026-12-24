@@ -87,13 +87,13 @@ jobs:
           tests/test_api_safety_connections.py::test_fastapi_lifespan_starts_and_stops_all_background_services
           tests/test_api_safety_connections.py::test_healthz_exposes_safe_worker_diagnostics_without_tokens
       - name: Run automated tests
-        run: python -m pytest -q --cov=services.scanner --cov=services.scan_validation --cov-branch --cov-report=term-missing --cov-fail-under=100
+        run: mkdir -p artifacts && python -m pytest -q --junitxml=artifacts/pytest-junit.xml --cov=services.scanner --cov=services.scan_validation --cov-branch --cov-report=term-missing --cov-fail-under=100
       - name: Measure research scanner worker coverage
         run: python -m pytest -q tests/test_research_scanner_worker.py --cov=services.research_scanner_worker --cov-branch --cov-report=term-missing
       - name: Run scanner performance regression tests
         run: python -m pytest -q tests/test_scanner_performance.py
       - name: Run paper-readiness automation
-        run: python scripts/paper_readiness.py --report-dir artifacts
+        run: python scripts/paper_readiness.py --report-dir artifacts --reuse-pytest-report
       - name: Upload readiness evidence
         if: always()
         uses: actions/upload-artifact@v4
