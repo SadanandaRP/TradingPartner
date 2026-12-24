@@ -93,7 +93,7 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
     today = prepared["today"]
     intraday_obstacle_evidence = confirmed_intraday_structure(m5, m15)
     obstacles = (list(ctx["obstacles"]) + [prepared["day_high"], prepared["day_low"]]
-                 + [float(item["price"]) for item in intraday_obstacle_evidence])
+                 + [Decimal(item["price"]) for item in intraday_obstacle_evidence])
     minimum_score = 82 if regime["regime"] in {"WEAK_BULLISH", "WEAK_BEARISH"} else 75
     rolling_snapshot = prepared.get("indicator_snapshot")
     setup_args = {"tick_size": tick_size, "obstacles": obstacles,
