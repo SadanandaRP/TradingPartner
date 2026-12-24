@@ -29,7 +29,7 @@ def current_5m_bar_observation(symbol, *, now=None):
     try:
         from services.candle_store import read_bundle
         canonical = canonical_symbol(symbol)
-        bundle = read_bundle(canonical, now_epoch=moment.timestamp(), timeframes=(5,))
+        bundle = read_bundle(canonical, now_epoch=moment.timestamp(), timeframes=(1, 5))
         if bundle.get("store_status") != "RUNNING" or bundle.get("store_worker_alive") is not True:
             raise MarketDataUnavailable("CANDLE_STORE_NOT_RUNNING_FOR_PARTICIPATION")
         if bundle.get("overflow_latched") is True or bundle.get("store_last_error"):
@@ -43,6 +43,21 @@ def current_5m_bar_observation(symbol, *, now=None):
         if len(rows) != 1:
             raise MarketDataUnavailable("CANDLE_STORE_LATEST_COMPLETED_5M_BAR_UNAVAILABLE")
         bar = rows[0]
+        active_generation = int(bundle.get("active_feed_generation") or 0)
+        if active_generation <= 0 or int(bar.get("feed_generation") or 0) != active_generation:
+            raise MarketDataUnavailable("CANDLE_STORE_5M_ACTIVE_FEED_GENERATION_MISMATCH")
+        one_by_stamp = {
+            int(row.get("timestamp") or 0): row for row in (bundle.get("1m") or [])
+        }
+        constituents = [one_by_stamp.get(bar_start - 300 + offset * 60) for offset in range(5)]
+        if any(
+            row is None or row.get("complete") is not True
+            or row.get("source") != "FYERS_SOCKET_1M"
+            or row.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
+            or int(row.get("feed_generation") or 0) != active_generation
+            for row in constituents
+        ):
+            raise MarketDataUnavailable("CANDLE_STORE_1M_CONSTITUENTS_GENERATION_OR_PROVENANCE_INVALID")
         if (
             bar.get("complete") is not True
             or bar.get("source") != "LOCAL_1M_AGGREGATION"
