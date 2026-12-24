@@ -223,14 +223,14 @@ def daily_paper_stats(now=None):
       "consecutive_losses":consecutive_losses,"mark_available":True,"journal_available":True,
       "session_date":current.date().isoformat(),**weekly_state}
 
-def active_position_stop_risk(positions):
+def active_position_stop_risk(positions, *, include_details=False):
     """Estimate open stop risk with the same spread/slippage model as new entries.
 
     Breakeven/profit-locked stops retain the existing 0.35R residual reserve.
-    Positions without a persisted entry spread assumption are unavailable rather
-    than silently treated as zero-spread risk.
+    Legacy rows without entry spread use a fresh socket quote's current spread
+    as an explicitly identified proxy; missing/stale quotes still fail closed.
     """
-    total=Decimal("0");issues=[]
+    total=Decimal("0");issues=[];legacy_proxy_symbols=[]
     legacy_symbols=list(dict.fromkeys(
         str(p.get("symbol") or "").strip() for p in positions
         if p.get("status")=="OPEN" and p.get("entry_spread_pct") is None and p.get("symbol")
@@ -282,6 +282,7 @@ def active_position_stop_risk(positions):
                 spread=legacy_spreads.get(canonical_symbol(p.get("symbol") or ""))
                 if spread is None:
                     raise ValueError("legacy position has no fresh quote for current-spread risk proxy")
+                legacy_proxy_symbols.append(str(p.get("symbol") or "UNKNOWN"))
             economics=stop_risk_rupees(
                 entry_price=entry,stop_price=effective_stop,quantity=int(qty),side=side,
                 spread_pct=spread,slippage_multiplier=p.get("stop_slippage_multiplier"),
@@ -289,6 +290,8 @@ def active_position_stop_risk(positions):
             total+=Decimal(str(economics["risk_rupees"]))
         except (KeyError,TypeError,ValueError,ArithmeticError):
             issues.append(str(p.get("symbol","UNKNOWN")))
+    if include_details:
+        return total,issues,list(dict.fromkeys(legacy_proxy_symbols))
     return total,issues
 
 def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None,
