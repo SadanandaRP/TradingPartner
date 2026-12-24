@@ -11,7 +11,7 @@ from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
 from services.fyers_history import fetch_history
 from services.strategy_engine import evaluate_setup
-from services.fyers_data_socket import strategy_candle_bundle
+from services.candle_store_scanner_bundle import strategy_candle_bundle
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth
 from services.session_guard import session_policy,is_nse_trading_day
 from services.market_context import (relative_strength_score, market_regime,
