@@ -13,6 +13,12 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from services import fyers_data_socket as stream
+
+
+@pytest.fixture(autouse=True)
+def _guardian_ready(monkeypatch):
+    import services.paper_guardian_worker as worker
+    monkeypatch.setattr(worker, "entry_readiness", lambda **kwargs: {"ready": True, "reason": None})
 from services import market_data
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -305,10 +311,14 @@ def test_paper_broker_requires_final_fyers_snapshot_when_session_gate_enabled(
         SimpleNamespace(database_path=str(tmp_path / "final-gate.db")),
     )
     initialize_database()
+    import services.rolling_indicators as rolling
+    monkeypatch.setattr(rolling, "get_indicator_snapshot", lambda symbol: {
+        "indicator_source": "CANDLE_STORE_COMPLETED_CANDLES", "atr14": "1.0",
+    })
     with pytest.raises(ValueError, match="fresh FYERS quote snapshot"):
         open_position(
-            "NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "104",
-            require_market_session=True,
+            "NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98.60", "104",
+            require_market_session=True, tick_size="0.05",
         )
 
 
@@ -360,9 +370,9 @@ def test_paper_broker_enforces_two_open_position_limit(tmp_path, monkeypatch):
         "weekly_available": True, "weekly_halted": False,
         "journal_available": True, "realized_net_pnl": 0,
         "unrealized_net_pnl": 0, "losing_trades": 0,
-        "consecutive_losses": 0, "weekly_loss_pct": 0,
+        "consecutive_losses": 0, "weekly_loss_pct": 0, "peak_drawdown_active": False,
     })
-    open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "104")
-    open_position("NSE:TCS-EQ", "LONG", 1, "200", "200.05", "196", "208")
+    open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "104", tick_size="0.05")
+    open_position("NSE:TCS-EQ", "LONG", 1, "200", "200.05", "196", "208", tick_size="0.05")
     with pytest.raises(ValueError, match="max two open slots"):
-        open_position("NSE:INFY-EQ", "LONG", 1, "300", "300.05", "294", "312")
+        open_position("NSE:INFY-EQ", "LONG", 1, "300", "300.05", "294", "312", tick_size="0.05")
