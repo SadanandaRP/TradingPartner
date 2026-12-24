@@ -1454,8 +1454,8 @@ const expectedForTimeframe=(tf)=>{
    const built=Math.max(0,Number(publication.builder_output_count||0));
    const published=publication.publication_submitted_at?built:0;
    const builderStamp=Number(publication.builder_output_timestamp||0);
-   const storedStamp=Number(publication.stored_latest_timestamp||0);
-   const committed=storedStamp>0&&builderStamp>0&&storedStamp===builderStamp?1:0;
+   const storedStamp=Number(publication.store_acknowledged_timestamp||0);
+   const committed=Boolean(publication.store_acknowledged_at)&&storedStamp===builderStamp?1:0;
    return {cell,built,published,committed,storeTitle:reason||result};
   };
   const five=stageCell('5m'),fifteen=stageCell('15m');
@@ -1465,8 +1465,8 @@ const expectedForTimeframe=(tf)=>{
    const built=Math.max(0,Number(publication.builder_output_count||0));
    const published=publication.publication_submitted_at?built:0;
    const builderStamp=Number(publication.builder_output_timestamp||0);
-   const storedStamp=Number(publication.stored_latest_timestamp||0);
-   const committed=storedStamp>0&&builderStamp>0&&storedStamp>=builderStamp?1:0;
+   const storedStamp=Number(publication.store_acknowledged_timestamp||0);
+   const committed=Boolean(publication.store_acknowledged_at)&&storedStamp===builderStamp?1:0;
    return {built,published,committed,reason:publication.store_last_error||''};
   };
   const storeFrames=socket.candle_store?.per_symbol?.[symbol]||p.candle_store?.per_symbol?.[symbol]||{};
