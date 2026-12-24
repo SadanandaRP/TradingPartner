@@ -38,13 +38,16 @@ def _validate_quantity(value):
     return value
 
 
-def _fresh_open_position_unrealized_pnl(db):
-    """Mark every existing paper position from fresh socket quotes while the DB write lock is held."""
-    rows = db.execute(
-        "SELECT symbol,side,quantity,entry_price FROM positions WHERE status='OPEN' "
-        "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
-        "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
-    ).fetchall()
+def _fresh_open_position_unrealized_pnl(db, *, opened_since=None):
+    """Mark open paper positions from fresh socket quotes; optionally restrict to this session."""
+    sql = ("SELECT symbol,side,quantity,entry_price FROM positions WHERE status='OPEN' "
+           "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
+           "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'")
+    params = ()
+    if opened_since is not None:
+        sql += " AND opened_at>=?"
+        params = (opened_since,)
+    rows = db.execute(sql, params).fetchall()
     if not rows:
         return Decimal("0")
     from services.market_data import canonical_symbol, validate_quote
@@ -316,33 +319,34 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             starting_capital=Decimal(str(capital_row["value"])) if capital_row else get_starting_capital()
             if starting_capital is None or not starting_capital.is_finite() or starting_capital<=0:
                 raise ValueError("PAPER_STARTING_CAPITAL_NOT_CONFIGURED")
-            realised_row=db.execute(
-                "SELECT COALESCE(SUM(CAST(net_pnl AS REAL)),0) AS pnl FROM positions "
-                "WHERE status='CLOSED' AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
-            ).fetchone()
-            # Re-mark the complete open book while the SQLite write lock is
-            # held, then use that same mark for equity and all daily/weekly risk
-            # calculations below.
-            daily_unrealized = _fresh_open_position_unrealized_pnl(db)
-            account_equity = (
-                starting_capital
-                + Decimal(str(realised_row["pnl"] or 0))
-                + daily_unrealized
-            )
-            if account_equity<=0:
-                raise ValueError("PAPER_ACCOUNT_EQUITY_DEPLETED")
+            # Preserve Decimal precision for all monetary aggregation.
+            realised_rows=db.execute(
+                "SELECT net_pnl FROM positions WHERE status='CLOSED' "
+                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
+                "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
+            ).fetchall()
+            realised_total=sum((Decimal(str(row["net_pnl"] or "0")) for row in realised_rows),Decimal("0"))
             from zoneinfo import ZoneInfo
             ist=ZoneInfo("Asia/Kolkata")
             session_day=datetime.now(ist).date()
             day_start=datetime.combine(session_day,datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
             day_end=datetime.combine(session_day+timedelta(days=1),datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
-            daily_pnl_row=db.execute(
-                "SELECT COALESCE(SUM(CAST(net_pnl AS REAL)),0) AS net_pnl FROM positions "
-                "WHERE status='CLOSED' AND closed_at>=? AND closed_at<? "
-                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'",
-                (day_start, day_end),
-            ).fetchone()
-            daily_realized=Decimal(str(daily_pnl_row["net_pnl"] or 0))
+            # Account equity and weekly risk include every open position. Daily
+            # loss includes only positions opened in this NSE session, avoiding
+            # charging carried overnight P&L to today's loss budget.
+            account_unrealized=_fresh_open_position_unrealized_pnl(db)
+            daily_unrealized=_fresh_open_position_unrealized_pnl(db,opened_since=day_start)
+            account_equity=starting_capital+realised_total+account_unrealized
+            if account_equity<=0:
+                raise ValueError("PAPER_ACCOUNT_EQUITY_DEPLETED")
+            daily_rows=db.execute(
+                "SELECT net_pnl FROM positions WHERE status='CLOSED' AND closed_at>=? AND closed_at<? "
+                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
+                "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'",
+                (day_start,day_end),
+            ).fetchall()
+            daily_values=[Decimal(str(row["net_pnl"] or "0")) for row in daily_rows]
+            daily_realized=sum(daily_values,Decimal("0"))
             daily_mtm_loss=max(Decimal("0"),-(daily_realized+daily_unrealized))
             if daily_mtm_loss>=account_equity*DAILY_LOSS_LIMIT_PCT/Decimal("100"):
                 raise ValueError("DAILY_LOSS_LIMIT_REACHED")
@@ -366,26 +370,20 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 raise ValueError("WEEKLY_RISK_STATE_STALE")
             week_start=session_day-timedelta(days=session_day.weekday())
             week_start_utc=datetime.combine(week_start,datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
-            weekly_realized_row=db.execute(
-                "SELECT COALESCE(SUM(CAST(net_pnl AS REAL)),0) AS net_pnl FROM positions "
-                "WHERE status='CLOSED' AND closed_at>=? "
-                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'",
+            weekly_rows=db.execute(
+                "SELECT net_pnl FROM positions WHERE status='CLOSED' AND closed_at>=? "
+                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
+                "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'",
                 (week_start_utc,),
-            ).fetchone()
-            weekly_net=Decimal(str(weekly_realized_row["net_pnl"] or 0))+daily_unrealized
+            ).fetchall()
+            weekly_realized=sum((Decimal(str(row["net_pnl"] or "0")) for row in weekly_rows),Decimal("0"))
+            weekly_net=weekly_realized+account_unrealized
             weekly_loss_pct=max(Decimal("0"),-weekly_net)/weekly_start_equity*Decimal("100")
             if weekly_state.get("halted") or weekly_loss_pct>=WEEKLY_LOSS_LIMIT_PCT:
                 raise ValueError("WEEKLY_LOSS_LIMIT_REACHED")
-            daily_row=db.execute(
-                "SELECT SUM(CASE WHEN CAST(net_pnl AS REAL)<0 THEN 1 ELSE 0 END) AS losses, "
-                "COALESCE(SUM(CAST(net_pnl AS REAL)),0) AS net_pnl FROM positions "
-                "WHERE status='CLOSED' AND closed_at>=? AND closed_at<? "
-                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'",
-                (day_start,day_end)
-            ).fetchone()
-            if int(daily_row["losses"] or 0)>=MAX_DAILY_LOSSES:
+            if sum(1 for value in daily_values if value<0)>=MAX_DAILY_LOSSES:
                 raise ValueError("MAX_DAILY_LOSSES_REACHED")
-            daily_loss=max(Decimal("0"),-Decimal(str(daily_row["net_pnl"] or 0)))
+            daily_loss=max(Decimal("0"),-daily_realized)
             if daily_loss>=account_equity*DAILY_LOSS_LIMIT_PCT/Decimal("100"):
                 raise ValueError("DAILY_LOSS_LIMIT_REACHED")
             # Independent final transaction check: the strategy-level risk
@@ -398,7 +396,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             if streak_policy["halt"]:
                 raise ValueError("THREE_CONSECUTIVE_LOSSES")
             active_rows=db.execute(
-                "SELECT entry_price,quantity,side,stop_loss,initial_stop_loss,entry_spread_pct,"
+                "SELECT symbol,entry_price,quantity,side,stop_loss,initial_stop_loss,entry_spread_pct,"
                 "stop_slippage_multiplier,COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
                 "FROM positions WHERE status='OPEN' "
                 "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
@@ -434,7 +432,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                     "initial_stop_loss": row["initial_stop_loss"] or row["risk_stop"],
                     "quantity": row["quantity"],
                     "side": row["side"],
-                    "entry_spread_pct": row["entry_spread_pct"],
+                    "symbol": row["symbol"], "entry_spread_pct": row["entry_spread_pct"],
                     "stop_slippage_multiplier": row["stop_slippage_multiplier"],
                 }
                 for row in active_rows
@@ -537,7 +535,7 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
     with connect() as read_db:
         pre=read_db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
     if not pre:raise ValueError("Open paper position not found or already closed")
-    _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason in {"AUTO_STOP","AUTO_TARGET"}),allow_l1_fallback=(reason in {"AUTO_STOP","AUTO_TARGET","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}))
+    _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason in {"AUTO_STOP","AUTO_TARGET","RECOVERY_PRIOR_SESSION"}),allow_l1_fallback=(reason in {"AUTO_STOP","AUTO_TARGET","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}))
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
