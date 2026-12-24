@@ -13,6 +13,14 @@ This plan validates the local paper workflow. It does not enable broker orders, 
 - Paper MIS sizing uses a simulated maximum 4× gross-notional multiplier and reserves at least 25% of notional as margin; the 98% cap applies to reserved margin. Actual FYERS leverage, stock eligibility and dynamic exchange/broker margin are not verified by this paper model. Existing positions migrate with a conservative 1× margin factor; new paper positions persist the 4× simulation factor. Risk limits remain 2% per trade, 6% daily loss, 5% weekly warning, 8% weekly hard halt, 4% combined active stop risk, two open positions, three daily losses and 2% trigger-volume participation.
 - `PAPER_STARTING_CAPITAL` must be explicitly configured. Live order placement remains disabled.
 
+## Exchange, surveillance and capital-capacity boundaries
+
+The 4x MIS factor is only the local paper simulator's maximum buying-power assumption. It is not a representation of a broker's offer or a blanket entitlement. NSE's cash-market upfront margin floor does not cap the margin a broker or exchange may require for a specific security. GSM stages can impose 100% margin, trade-to-trade settlement, additional surveillance deposits, restricted trading frequency or no upward price movement; ASM and price-band controls can also change dynamically. The paper simulator does not currently ingest and enforce the live per-security ASM/GSM/ESM, trade-to-trade, price-band or broker MIS eligibility feeds. Therefore it must not be represented as exchange-compliant live order authorization.
+
+Before any live adapter is considered, add and verify: (1) current FYERS order-level margin and available-funds checks for the exact symbol, side, quantity and INTRADAY product; (2) broker-side MIS eligibility and RMS limits; (3) current NSE surveillance classification, trading series, price bands/circuit limits, periodic call-auction/suspension status and any security-specific restrictions; (4) dynamic margin/ASD requirements and order quantity/price validation; and (5) exchange/broker rejection, partial-fill, cancel/modify and forced-square-off reconciliation. Missing, stale, conflicting or unavailable regulatory/broker data must block live order submission. The FYERS margin calculator is an estimate and does not itself validate product eligibility.
+
+Capacity controls already enforced by the paper path are independent: risk-based quantity, persisted per-position margin factor, 4x maximum simulated leverage, 98% margin-utilization cap, two-position limit, 2% of current 5m volume participation and final socket top-of-book size recheck. A higher paper account balance does not bypass these caps; quantity is reduced or the candidate is rejected when any cap is reached.
+
 ## Stop, trailing-stop and target behavior
 
 - Initial stop is based on the pullback extreme plus/minus 0.5 × ATR14, subject to the strategy's minimum and maximum stop-distance checks and instrument tick rounding.
