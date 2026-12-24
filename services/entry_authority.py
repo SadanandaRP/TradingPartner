@@ -185,7 +185,10 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     # The 5m trigger is not sufficient by itself: the active strategy also
     # consumes 15m trend confirmation. Recheck the exact latest completed
     # 15m Candle Store bar and its three committed 5m constituents at commit.
-    expected_fifteen_stamp = ((expected - 1) // 900) * 900
+    # expected is the 5m trigger bar's start; its close is expected+300.
+    # The 15m bar must itself have closed by that instant, so its start is
+    # the latest 15m boundary no later than expected-600.
+    expected_fifteen_stamp = ((expected - 600) // 900) * 900
     fifteen_rows = list(bundle.get("15m") or [])
     today_fifteen = [
         row for row in fifteen_rows
