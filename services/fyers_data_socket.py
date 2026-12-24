@@ -2595,7 +2595,7 @@ def request_candle_rebuild() -> bool:
     return True
 
 
-def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
+def strategy_candle_bundle(symbol: str, five_minute_history=None, *, now=None,
                            include_volume_diagnostics: bool = True) -> dict:
     """Build a generation-consistent Candle Store read bundle for scanner use.
 
@@ -2623,8 +2623,8 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
     store_bundle = read_bundle(symbol, now_epoch=observed_at.timestamp())
     local_5m = store_bundle["5m"]
     local_15m = store_bundle["15m"]
-    # Caller-provided history is deliberately ignored: all candle inputs,
-    # including prior-session warm-up, must originate from Candle Store.
+    # Legacy argument is accepted for compatibility but never read. All candle
+    # inputs, including prior-session warm-up, originate from Candle Store.
     five_minute_history = local_5m
     if (
         store_bundle.get("store_status") != "RUNNING"
