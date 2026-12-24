@@ -283,7 +283,7 @@ def _poll_candle_store_updates():
             known_revision = int(_STORE_REVISIONS.get(symbol) or 0)
         if revision <= known_revision:
             continue
-        bundle = read_bundle(symbol)
+        bundle = read_bundle(symbol, timeframes=(5, 15))
         revision = int(bundle.get("store_revision") or 0)
         with _LOCK:
             known_revision = int(_STORE_REVISIONS.get(symbol) or 0)
