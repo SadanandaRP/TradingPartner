@@ -821,8 +821,9 @@ def gold_dashboard_snapshot():
     open_rows=[p for p in position_rows if p.get("status")=="OPEN"]
     closed_rows=[p for p in position_rows if p.get("status")=="CLOSED"]
     from services.risk import daily_paper_stats,active_position_stop_risk
-    from services.paper_risk_config import (DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT,
-        MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, RISK_PER_TRADE_PCT, CASH_UTILIZATION_CAP)
+    from services.paper_risk_config import (DAILY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT,
+        GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,
+        RISK_PER_TRADE_PCT, CASH_UTILIZATION_CAP)
     risk_positions=positions()
     active_risk,risk_issues=active_position_stop_risk(risk_positions)
     daily=daily_paper_stats()
@@ -831,7 +832,8 @@ def gold_dashboard_snapshot():
     try:
         performance=paper_performance()
         balance=performance.get("balance")
-        equity=Decimal(str(balance)) if balance is not None else None
+        unrealized=Decimal(str(daily.get("unrealized_net_pnl") or "0"))
+        equity=(Decimal(str(balance))+unrealized) if balance is not None and daily.get("mark_available") else None
         if equity is not None and (not equity.is_finite() or equity<=0):
             equity=None
             risk_data_issues.append("PAPER_ACCOUNT_EQUITY_INVALID")
@@ -862,11 +864,19 @@ def gold_dashboard_snapshot():
         "daily_loss_limit":str(daily_cap) if daily_cap is not None else None,
         "daily_loss_remaining":str(daily_remaining) if daily_remaining is not None else None,
         "losing_trades_today":daily.get("losing_trades"),
+        "peak_equity":daily.get("peak_equity"),
+        "peak_drawdown_pct":daily.get("peak_drawdown_pct"),
+        "peak_drawdown_limit_pct":daily.get("peak_drawdown_limit_pct",str(MAX_PEAK_DRAWDOWN_PCT)),
+        "peak_drawdown_active":daily.get("peak_drawdown_active"),
+        "peak_drawdown_remaining_pct":(
+            str(max(Decimal("0"),MAX_PEAK_DRAWDOWN_PCT-Decimal(str(daily.get("peak_drawdown_pct") or "0"))))
+            if daily.get("peak_drawdown_pct") is not None else None),
         "risk_data_status":"INSUFFICIENT_DATA" if risk_data_issues or not daily.get("journal_available") else "ESTIMATED_FROM_PAPER_LEDGER",
         "risk_data_issues":list(dict.fromkeys(risk_data_issues)),
         "policy":{"risk_per_trade_pct":str(RISK_PER_TRADE_PCT),"daily_loss_limit_pct":str(DAILY_LOSS_LIMIT_PCT),
             "max_daily_losses":MAX_DAILY_LOSSES,"max_open_positions":MAX_OPEN_POSITIONS,
             "global_active_stop_risk_pct":str(GLOBAL_ACTIVE_STOP_RISK_PCT),
+            "max_peak_drawdown_pct":str(MAX_PEAK_DRAWDOWN_PCT),
             "cash_utilization_cap_pct":str(CASH_UTILIZATION_CAP*Decimal("100"))},
         "note":"Risk budgets use the configured paper limits and local paper ledger; they are not broker margin or live account risk."
     }
