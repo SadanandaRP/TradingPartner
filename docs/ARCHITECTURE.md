@@ -95,7 +95,7 @@ The trailing-stop levels are intended protection logic, not guaranteed realized 
 
 - Host is loopback-only; FYERS is read-only; live order placement is hard-disabled.
 - Paper positions/fills are local simulations, not broker executions.
-- Cash sizing is 1×; no MIS leverage is simulated.
+- Paper MIS sizing is simulated at a maximum 4× gross-notional multiplier with a 25% minimum margin reserve; the 98% utilization cap applies to reserved margin. This is a local paper assumption, not a live FYERS margin quote or an eligibility decision. Broker/exchange requirements can be higher and the live order adapter remains disabled.
 - A local SQLite lock is single-host process protection, not distributed fencing or active-active failover.
 - The opt-in candle-recovery coordinator is disabled by default. A reconnect does not imply automatic gap repair.
 - Historical data availability, sample evidence and software tests do not establish profitability, licensing, production readiness or broker reconciliation.
