@@ -2654,7 +2654,6 @@ def snapshot():
             row for row in one_minute_builder_rows.get(symbol, [])
             if (
                 row.get("source") == "FYERS_SOCKET_1M"
-                and int(row.get("feed_generation") or 0) == current_generation
                 and isinstance(row.get("timestamp"), (int, float))
                 and not isinstance(row.get("timestamp"), bool)
             )
