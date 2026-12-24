@@ -257,6 +257,13 @@ def _poll_candle_store_updates():
         revision = int(bundle.get("store_revision") or 0)
         if revision <= int(_STORE_REVISIONS.get(symbol) or 0):
             continue
+        if (
+            bundle.get("store_status") != "RUNNING"
+            or bundle.get("store_worker_alive") is not True
+            or bundle.get("overflow_latched") is True
+            or int(bundle.get("store_queue_depth") or 0) > 1024
+        ):
+            continue
         five = tuple(
             row for row in (bundle.get("5m") or ())
             if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
