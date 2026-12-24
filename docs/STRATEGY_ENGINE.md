@@ -94,8 +94,9 @@ Source: `services/paper_risk_config.py` and the paper broker.
 | Combined active stop-risk limit | 4.00% |
 | Maximum open positions | 2 |
 | Maximum daily losses | 3 |
-| Cash utilization cap | 98% |
-| Participation cap | 2% |
+| MIS margin utilization cap | 98% of paper equity |
+| Maximum simulated MIS leverage | 4× (25% minimum margin reserve) |
+| Participation cap | 2% of current 5m volume |
 | Minimum reward/risk | 2.00R |
 | Starting capital | Required from `PAPER_STARTING_CAPITAL`; no silent default |
 
