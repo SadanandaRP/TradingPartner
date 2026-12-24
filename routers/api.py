@@ -828,6 +828,8 @@ def gold_dashboard_snapshot():
     active_risk,risk_issues=active_position_stop_risk(risk_positions)
     daily=daily_paper_stats()
     daily_pnl=daily.get("realized_net_pnl",Decimal("0"))
+    daily_unrealized=daily.get("session_unrealized_net_pnl",Decimal("0"))
+    daily_net_pnl=Decimal(str(daily_pnl))+Decimal(str(daily_unrealized))
     risk_data_issues=list(risk_issues)
     if daily.get("peak_drawdown_pct") is None or daily.get("peak_drawdown_active") is None:
         risk_data_issues.append("PAPER_PEAK_DRAWDOWN_STATE_UNAVAILABLE")
@@ -850,10 +852,10 @@ def gold_dashboard_snapshot():
         global_cap=equity*GLOBAL_ACTIVE_STOP_RISK_PCT/Decimal("100")
         # Match the entry risk engine: the daily loss budget is based on
         # start-of-day equity, not the current balance after today's P&L.
-        day_start_equity=max(Decimal("0"),equity-daily_pnl)
+        day_start_equity=max(Decimal("0"),equity-daily_net_pnl)
         daily_cap=day_start_equity*DAILY_LOSS_LIMIT_PCT/Decimal("100")
         global_remaining=max(Decimal("0"),global_cap-active_risk)
-        daily_remaining=max(Decimal("0"),daily_cap+daily_pnl)
+        daily_remaining=max(Decimal("0"),daily_cap+daily_net_pnl)
     else:
         global_cap=daily_cap=global_remaining=daily_remaining=None
     risk_snapshot={
@@ -863,6 +865,8 @@ def gold_dashboard_snapshot():
         "global_active_risk_limit":str(global_cap) if global_cap is not None else None,
         "global_risk_remaining":str(global_remaining) if global_remaining is not None else None,
         "daily_realized_pnl":str(daily_pnl),
+        "daily_unrealized_net_pnl":str(daily_unrealized),
+        "daily_net_pnl":str(daily_net_pnl),
         "daily_loss_limit":str(daily_cap) if daily_cap is not None else None,
         "daily_loss_remaining":str(daily_remaining) if daily_remaining is not None else None,
         "losing_trades_today":daily.get("losing_trades"),
