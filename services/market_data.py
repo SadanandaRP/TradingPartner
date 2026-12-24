@@ -408,7 +408,8 @@ def validate_executable_exit_quote(snapshot: dict, *, symbol: str, side: str,
         bid = ask = Decimal("0")
         reasons.append("EXIT_BID_ASK_INVALID")
 
-    quote_received = snapshot.get("response_received_at") or snapshot.get("quote_received_at")
+    quote_received = (snapshot.get("response_received_at") or snapshot.get("quote_received_at")
+                      or snapshot.get("snapshot_received_at") or snapshot.get("received_at"))
     quote_age = quote_age_seconds(quote_received, now=now)
     if quote_age is None:
         reasons.append("EXIT_QUOTE_TIME_INVALID")
