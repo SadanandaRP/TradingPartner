@@ -1707,6 +1707,17 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     if not result.get("signals"):
         return {"status":"NO_ENTRIES","reason":"NO_VALID_RESEARCH_SIGNALS",
             "scan":result,"opened":[]}
+    # Market regime is an independent execution veto, not merely a scanner
+    # score adjustment. Missing context is treated as unknown and blocks entry.
+    market_context = result.get("market_regime")
+    market_context = market_context if isinstance(market_context, dict) else {}
+    regime = str(market_context.get("regime") or "UNKNOWN").strip().upper()
+    if (market_context.get("entries_allowed") is not True
+            or regime in {"SIDEWAYS", "HIGH_VOLATILITY", "ABNORMAL_MARKET"}):
+        reason = "MARKET_REGIME_ENTRY_BLOCKED:" + regime
+        return {"status":"NO_ENTRIES","reason":reason,
+            "market_regime":market_context,"scan":result,"opened":[],
+            "rejected":[{"reason":reason,"entries_allowed":market_context.get("entries_allowed")}]}
     opened=[];rejected=[];not_attempted=[]
     symbol_diagnostics=result.setdefault("symbol_diagnostics",{})
     def _record_paper_entry(symbol, details):
