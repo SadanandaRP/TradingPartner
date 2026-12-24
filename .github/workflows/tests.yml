@@ -52,6 +52,7 @@ jobs:
           tests/test_execution_contract.py
           tests/test_fyers_candle_inspection.py
           tests/test_data_feed_quality_start_endpoint.py
+          tests/test_nse_2027_holiday_calendar.py
           tests/test_paper_broker_limits.py
           tests/test_paper_broker_limits.py::test_manual_paper_stop_policy_enforces_atr_floor_and_1_5_percent_cap
           tests/test_candle_quality_coverage.py
