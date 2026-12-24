@@ -104,10 +104,11 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
     entry=ask_d if side=="LONG" else bid_d
     sl=_positive_decimal(stop,"stop");tp=_positive_decimal(target,"target")
     tick=_positive_decimal(tick_size,"tick_size") if tick_size is not None else None
-    if tick is not None:
-        for name,price in (("bid",bid_d),("ask",ask_d),("entry",entry),("stop",sl),("target",tp)):
-            if price % tick != 0:
-                raise ValueError(f"{name} price is not aligned to instrument tick size")
+    if tick is None:
+        raise ValueError("PAPER_ENTRY_REQUIRES_INSTRUMENT_TICK_SIZE")
+    for name,price in (("bid",bid_d),("ask",ask_d),("entry",entry),("stop",sl),("target",tp)):
+        if price % tick != 0:
+            raise ValueError(f"{name} price is not aligned to instrument tick size")
     if strategy_managed:
         if not require_market_session or not isinstance(session_key, str) or not session_key.strip():
             raise ValueError("STRATEGY_MANAGED_ENTRY_REQUIRES_SESSION_AND_FINAL_MARKET_VALIDATION")
