@@ -11,6 +11,12 @@ import core.database as database
 
 IST=ZoneInfo("Asia/Kolkata")
 
+
+@pytest.fixture(autouse=True)
+def _paper_guardian_ready(monkeypatch):
+    import services.paper_guardian_worker as guardian_worker
+    monkeypatch.setattr(guardian_worker, "entry_readiness", lambda **kwargs: {"ready": True, "reason": None})
+
 def test_epoch_normalization_and_timezone_rules():
     stamp=int(datetime(2026,12,7,9,15,tzinfo=IST).timestamp())
     assert normalize_epoch_seconds(stamp*1000)==stamp
@@ -83,7 +89,7 @@ def test_paper_open_and_close_journal_are_atomic_and_close_is_idempotent(tmp_pat
     initialize_database()
     from services.paper_broker import open_position,close_position
     from core.journal import verify_chain
-    pos=open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",session_key="strategy_entry:2026-12-07:ABC")
+    pos=open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",session_key="strategy_entry:2026-12-07:ABC",tick_size=".05")
     close_position(pos["position_id"],"105","106","TEST_CLOSE")
     with pytest.raises(ValueError,match="already closed"):
         close_position(pos["position_id"],"105","106","DUPLICATE_CLOSE")
@@ -101,7 +107,7 @@ def test_failed_open_journal_append_rolls_back_position_and_event(tmp_path,monke
     def fail(*args,**kwargs):raise RuntimeError("journal unavailable")
     monkeypatch.setattr(broker,"append_event_in_transaction",fail)
     with pytest.raises(RuntimeError,match="journal unavailable"):
-        broker.open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110")
+        broker.open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",tick_size=".05")
     with connect() as db:
         assert db.execute("SELECT COUNT(*) FROM positions").fetchone()[0]==0
         assert db.execute("SELECT COUNT(*) FROM journal").fetchone()[0]==0
@@ -208,7 +214,7 @@ def test_strategy_entry_evidence_is_atomic_with_position_and_fill(tmp_path,monke
     monkeypatch.setattr(broker,"append_event_in_transaction",fail_strategy_event)
     with pytest.raises(RuntimeError,match="strategy evidence"):
         broker.open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",
-            strategy_managed=True,entry_metadata={"score":"80","module_scores":{"momentum":"90"}})
+            strategy_managed=True,tick_size=".05",entry_metadata={"score":"80","module_scores":{"momentum":"90"}})
     with connect() as db:
         assert db.execute("SELECT COUNT(*) FROM positions").fetchone()[0]==0
         assert db.execute("SELECT COUNT(*) FROM journal").fetchone()[0]==0
@@ -225,7 +231,7 @@ def test_strategy_entry_metadata_is_written_in_same_fill_transaction(tmp_path,mo
         "execution_contract":{"entry_price":"100","stop_loss":"95","target_price":"110"},
     }
     pos=open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",
-        strategy_managed=True,entry_metadata=metadata)
+        strategy_managed=True,tick_size=".05",entry_metadata=metadata)
     with connect() as db:
         events=db.execute("SELECT event_type,payload FROM journal ORDER BY seq").fetchall()
     assert [x["event_type"] for x in events]==["PAPER_ORDER_FILLED","STRATEGY_PAPER_ENTRY"]
