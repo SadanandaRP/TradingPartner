@@ -31,6 +31,8 @@ _WAITING_5M_COMMIT: dict[tuple[str, int], dict] = {}
 _PENDING_15M_PUBLICATIONS: dict[tuple[str, int], dict] = {}
 _WAITING_15M_COMMIT: dict[tuple[str, int], dict] = {}
 _LAST_RECONCILE_REVISION: dict[str, int] = {}
+_LAST_5M_TIMESTAMP: dict[str, int] = {}
+_LAST_15M_TIMESTAMP: dict[str, int] = {}
 _ON_OUTPUT = None
 _STATE = {
     "status": "STOPPED", "worker_alive": False, "feed_generation": 0,
@@ -91,13 +93,15 @@ def start_worker(symbols, feed_generation: int, *, on_output=None) -> dict:
             _PENDING_15M_PUBLICATIONS.clear()
             _WAITING_15M_COMMIT.clear()
             _LAST_RECONCILE_REVISION.clear()
+            _LAST_5M_TIMESTAMP.clear()
+            _LAST_15M_TIMESTAMP.clear()
             _STATE.update(
                 status="STARTING", worker_alive=False, feed_generation=generation,
                 submitted_1m=0, processed_1m=0, built_5m=0, built_15m=0,
                 blocked_5m=0, blocked_15m=0, duplicate_1m=0,
                 conflicting_1m=0, queue_overflows=0, reconciled_1m=0,
                 queue_depth=0, pending_events=0, pending_5m_publications=0,
-                waiting_5m_commit=0, pending_15m_publications=0,
+                waiting_5m_commit=0, pending_15m_publications=0, waiting_15m_commit=0,
                 last_input_at=None, last_5m_at=None, last_15m_at=None,
                 last_error=None, last_blocker=None,
                 symbols={symbol: {
@@ -269,7 +273,10 @@ def _aggregate_5m(symbol: str, state: dict, feed_generation: int) -> dict | None
         "ticks": sum(int(row.get("ticks") or 0) for row in rows),
         "update_count": sum(int(row.get("update_count", row.get("ticks")) or 0) for row in rows),
         "count_semantics": "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES",
-        "complete": True, "contiguous_from_previous": True,
+        "complete": True, "contiguous_from_previous": (
+            _LAST_5M_TIMESTAMP.get(symbol) is None
+            or start == int(_LAST_5M_TIMESTAMP[symbol]) + 300
+        ),
         "volume_baseline_valid": baseline_valid,
         "volume_integrity_invalidated": invalidated,
         "volume_baseline_reason": (
@@ -341,7 +348,10 @@ def _aggregate_15m(symbol: str, state: dict, feed_generation: int) -> dict | Non
         "ticks": sum(int(row.get("ticks") or 0) for row in rows),
         "update_count": sum(int(row.get("update_count", row.get("ticks")) or 0) for row in rows),
         "count_semantics": "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES",
-        "complete": True, "contiguous_from_previous": True,
+        "complete": True, "contiguous_from_previous": (
+            _LAST_15M_TIMESTAMP.get(symbol) is None
+            or start == int(_LAST_15M_TIMESTAMP[symbol]) + 900
+        ),
         "volume_baseline_valid": baseline_valid,
         "volume_integrity_invalidated": invalidated,
         "volume_source": (
@@ -585,6 +595,7 @@ def _poll_committed_5m_locked() -> None:
                     status = _symbol_status(symbol)
                     status["last_5m_timestamp"] = stamp
                     status["five_minute_status"] = "COMMITTED"
+                    _LAST_5M_TIMESTAMP[symbol] = stamp
                 _notify_output(symbol, 5, stamp)
                 _process_committed_5m(symbol, stored[stamp], _GENERATION)
 
@@ -624,6 +635,7 @@ def _poll_committed_15m_locked() -> None:
                     status = _symbol_status(symbol)
                     status["last_15m_timestamp"] = stamp
                     status["fifteen_minute_status"] = "COMMITTED"
+                    _LAST_15M_TIMESTAMP[symbol] = stamp
                     status["last_blocker"] = None
                     _STATE["last_blocker"] = None
                 _notify_output(symbol, 15, stamp)
@@ -665,8 +677,8 @@ def _reconcile_from_store_locked() -> None:
         revision = read_revision(symbol)
         if _LAST_RECONCILE_REVISION.get(symbol) == revision:
             continue
-        _LAST_RECONCILE_REVISION[symbol] = revision
         rows = read_candles(symbol, 1, completed_only=True, limit=500)
+        _LAST_RECONCILE_REVISION[symbol] = revision
         for row in rows:
             if (
                 row.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
@@ -715,6 +727,10 @@ def _worker() -> None:
                 _process_1m(payload)
             except Exception as exc:
                 with _LOCK:
+                    symbol = payload.get("symbol")
+                    stamp = int((payload.get("row") or {}).get("timestamp") or 0)
+                    if symbol and stamp:
+                        _SEEN_1M.get(symbol, {}).pop(stamp, None)
                     _STATE["last_error"] = f"AGGREGATION_{type(exc).__name__}"
                     _STATE["status"] = "DEGRADED"
                 _logger.exception("Event-driven candle aggregation failed.")
