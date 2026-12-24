@@ -533,28 +533,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
 
 def _capture_history_sample(symbol, resolution, candles, *, source, requested_days,
                             allow_socket_bootstrap=True):
-    """Capture validated history for research and feed diagnostics, best effort."""
-    if allow_socket_bootstrap and resolution in {"1", "5", "15"}:
-        try:
-            # Historical-only REST fetches must not acquire the socket candle
-            # builder lock. The bootstrap cache accepts current-session rows
-            # only, so calling it with prior-session-only data would add lock
-            # contention without adding any usable candle.
-            current_session = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-            has_current_session_rows = any(
-                epoch_ist_date(row.get("timestamp")) == current_session
-                for row in (candles or [])
-                if isinstance(row, dict) and row.get("timestamp") is not None
-            )
-            if has_current_session_rows:
-                from services.fyers_data_socket import record_history_bootstrap
-                record_history_bootstrap(
-                    canonical_symbol(symbol), int(resolution), candles,
-                    replace_existing=(resolution == "1"),
-                )
-        except Exception:
-            # Diagnostics must never interrupt validated broker data delivery.
-            pass
+    """Capture validated history for research; Candle Store ingestion is preload-only."""
     try:
         from services.market_sample_store import capture_history_sample
         capture_history_sample(symbol, resolution, candles, source=source,
@@ -675,7 +654,8 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     """
     from datetime import datetime, timezone
     from zoneinfo import ZoneInfo
-    from services.fyers_data_socket import snapshot as socket_snapshot, candle_snapshot
+    from services.fyers_data_socket import snapshot as socket_snapshot
+    from services.candle_store import read_candles
 
     moment = now or datetime.now(timezone.utc)
     if moment.tzinfo is None or moment.utcoffset() is None:
@@ -733,8 +713,9 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
                 "CANONICAL_SOCKET_UNAVAILABLE_FOR_CURRENT_SESSION_CANDLES"
             )
         minutes = int(resolution)
-        local_bars = candle_snapshot(
-            canonical_symbol(symbol), minutes, completed_only=True
+        local_bars = read_candles(
+            canonical_symbol(symbol), minutes, completed_only=True,
+            now_epoch=moment.timestamp(),
         )
         expected_source = (
             "LOCAL_1M_AGGREGATION" if minutes == 5
@@ -792,7 +773,10 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     # the historical cache can be hours old even while FYERS REST is available.
     minutes = int(resolution)
     local_bars = (
-        candle_snapshot(canonical_symbol(symbol), minutes, completed_only=True)
+        read_candles(
+            canonical_symbol(symbol), minutes, completed_only=True,
+            now_epoch=moment.timestamp(),
+        )
         if socket_usable else []
     )
     session_bars = [
