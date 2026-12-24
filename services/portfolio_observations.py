@@ -17,59 +17,61 @@ from services.market_data import (
 IST=ZoneInfo("Asia/Kolkata")
 
 def current_5m_bar_observation(symbol, *, now=None):
-    """Return the actual current, still-forming FYERS 5m bar's cumulative volume."""
-    moment=datetime.now(timezone.utc) if now is None else require_aware(now,field="now")
-    epoch=moment.timestamp()
-    local=moment.astimezone(IST)
-    if not (time(9,15)<=local.time().replace(tzinfo=None)<time(15,30)):
-        raise MarketDataUnavailable("Current active 5m volume is available only during the NSE regular session.")
-    bar_start=(int(epoch)//300)*300
-    bar_local=epoch_datetime(bar_start).astimezone(IST)
-    if bar_local.date()!=local.date() or not (time(9,15)<=bar_local.time().replace(tzinfo=None)<time(15,30)):
+    """Return the latest completed, socket-built 5m Candle Store bar for participation sizing."""
+    moment = datetime.now(timezone.utc) if now is None else require_aware(now, field="now")
+    local = moment.astimezone(IST)
+    if not (time(9, 15) <= local.time().replace(tzinfo=None) < time(15, 30)):
+        raise MarketDataUnavailable("Current 5m participation evidence is available only during the NSE regular session.")
+    bar_start = (int(moment.timestamp()) // 300) * 300
+    bar_local = epoch_datetime(bar_start).astimezone(IST)
+    if bar_local.date() != local.date() or not (time(9, 15) <= bar_local.time().replace(tzinfo=None) < time(15, 30)):
         raise MarketDataUnavailable("Current 5m interval is outside the NSE regular session.")
-    # Active-bar volume is live transport evidence, not completed candle history.
-    # Read it only from the current socket observation. Never issue a REST history
-    # request from the candidate/portfolio path; missing evidence fails closed.
     try:
-        from services.fyers_data_socket import snapshot as socket_snapshot, candle_snapshot
-        feed = socket_snapshot()
-        if (
-            not feed.get("connected")
-            or feed.get("recovery_required")
-            or feed.get("reconnect_gap_detected")
-        ):
-            raise MarketDataUnavailable("LIVE_SOCKET_NOT_READY_FOR_ACTIVE_5M_VOLUME")
-        local_bars = candle_snapshot(
-            canonical_symbol(symbol), 5, completed_only=False,
-        )
-        local_active = [
-            row for row in local_bars
-            if int(row.get("timestamp", -1)) == bar_start
+        from services.candle_store import read_bundle
+        canonical = canonical_symbol(symbol)
+        bundle = read_bundle(canonical, now_epoch=moment.timestamp(), timeframes=(5,))
+        if bundle.get("store_status") != "RUNNING" or bundle.get("store_worker_alive") is not True:
+            raise MarketDataUnavailable("CANDLE_STORE_NOT_RUNNING_FOR_PARTICIPATION")
+        if bundle.get("overflow_latched") is True or bundle.get("store_last_error"):
+            raise MarketDataUnavailable("CANDLE_STORE_DEGRADED_FOR_PARTICIPATION")
+        if int(bundle.get("store_queue_depth") or 0) > 1024:
+            raise MarketDataUnavailable("CANDLE_STORE_BACKLOG_EXCESSIVE_FOR_PARTICIPATION")
+        rows = [
+            row for row in (bundle.get("5m") or [])
+            if int(row.get("timestamp", -1)) == bar_start - 300
         ]
-        if len(local_active) != 1:
-            raise MarketDataUnavailable("FYERS_CURRENT_ACTIVE_5M_CANDLE_UNAVAILABLE")
-        bar = local_active[0]
+        if len(rows) != 1:
+            raise MarketDataUnavailable("CANDLE_STORE_LATEST_COMPLETED_5M_BAR_UNAVAILABLE")
+        bar = rows[0]
         if (
-            bar.get("volume_baseline_valid") is not True
-            or int(bar.get("ticks") or 0) <= 0
+            bar.get("complete") is not True
+            or bar.get("source") != "LOCAL_1M_AGGREGATION"
+            or bar.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
+            or bar.get("constituent_count") != 5
+            or bar.get("expected_constituent_count") != 5
+            or bar.get("all_constituents_socket_observed") is not True
+            or bar.get("volume_baseline_valid") is not True
+            or bar.get("volume_integrity_invalidated") is True
         ):
-            raise MarketDataUnavailable("FYERS_CURRENT_ACTIVE_5M_VOLUME_UNVERIFIED")
+            raise MarketDataUnavailable("CANDLE_STORE_LATEST_COMPLETED_5M_BAR_INVALID")
         volume = Decimal(str(bar.get("volume")))
         if not volume.is_finite() or volume <= 0:
-            raise MarketDataUnavailable("FYERS_CURRENT_ACTIVE_5M_VOLUME_INVALID")
+            raise MarketDataUnavailable("CANDLE_STORE_LATEST_COMPLETED_5M_VOLUME_INVALID")
         return {
-            "symbol": canonical_symbol(symbol),
+            "symbol": canonical,
             "bar_start": bar_start,
             "bar_end": bar_start + 300,
+            "latest_completed_timestamp": int(bar["timestamp"]),
             "observed_at_utc": moment.astimezone(timezone.utc).isoformat(),
             "volume": format(volume, "f"),
-            "source": "FYERS_DATA_SOCKET_ACTIVE_5M_BAR",
+            "complete": True,
+            "source": "CANDLE_STORE_COMPLETED_5M",
         }
     except MarketDataUnavailable:
         raise
     except (ImportError, ValueError, TypeError, KeyError, InvalidOperation) as exc:
         raise MarketDataUnavailable(
-            "FYERS_CURRENT_ACTIVE_5M_VOLUME_UNAVAILABLE:" + type(exc).__name__
+            "CANDLE_STORE_CURRENT_5M_VOLUME_UNAVAILABLE:" + type(exc).__name__
         ) from exc
 
 def build_portfolio_liquidity_book(open_positions, candidate):
