@@ -761,7 +761,7 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
     with connect() as read_db:
         pre=read_db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
     if not pre:raise ValueError("Open paper position not found or already closed")
-    _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason in {"AUTO_STOP","AUTO_TARGET","RECOVERY_PRIOR_SESSION"}),allow_l1_fallback=(reason in {"AUTO_STOP","AUTO_TARGET","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}))
+    _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason in {"AUTO_STOP","RECOVERY_PRIOR_SESSION"}),allow_l1_fallback=(reason in {"AUTO_STOP","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}))
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
@@ -775,8 +775,8 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
             # still the latest ones before committing the paper fill.
             exit_check=_validate_exit_snapshot(
                 p,bid_d,ask_d,quote_snapshot,
-                allow_clock_unverified=(reason in {"AUTO_STOP","AUTO_TARGET","RECOVERY_PRIOR_SESSION"}),
-                allow_l1_fallback=(reason in {"AUTO_STOP","AUTO_TARGET","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}),
+                allow_clock_unverified=(reason in {"AUTO_STOP","RECOVERY_PRIOR_SESSION"}),
+                allow_l1_fallback=(reason in {"AUTO_STOP","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}),
             )
             from services.quote_snapshot_store import read_quotes, read_depths
             from services.market_data import canonical_symbol
