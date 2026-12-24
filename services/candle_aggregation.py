@@ -18,13 +18,14 @@ _logger = logging.getLogger("tradingpartner.candle_aggregation")
 _QUEUE = queue.Queue(maxsize=16384)
 _STOP = threading.Event()
 _LOCK = threading.RLock()
+_SUBMIT_LOCK = threading.Lock()
+_OVERFLOW_EVENT = threading.Event()
 _THREAD = None
 _SYMBOLS: tuple[str, ...] = ()
 _GENERATION = 0
 _SEEN_1M: dict[str, OrderedDict[int, tuple]] = {}
 _FIVE_STATE: dict[str, dict] = {}
 _FIFTEEN_STATE: dict[str, dict] = {}
-_PENDING_EVENTS: dict[tuple[str, int], dict] = {}
 _SCHEDULED: set[tuple[str, int]] = set()
 _PENDING_5M_PUBLICATIONS: dict[tuple[str, int], dict] = {}
 _WAITING_5M_COMMIT: dict[tuple[str, int], dict] = {}
@@ -41,7 +42,7 @@ _STATE = {
     "submitted_1m": 0, "processed_1m": 0, "built_5m": 0, "built_15m": 0,
     "blocked_5m": 0, "blocked_15m": 0, "duplicate_1m": 0,
     "conflicting_1m": 0, "queue_overflows": 0, "reconciled_1m": 0,
-    "queue_depth": 0, "pending_events": 0, "pending_5m_publications": 0,
+    "queue_depth": 0, "pending_5m_publications": 0,
     "waiting_5m_commit": 0, "pending_15m_publications": 0, "waiting_15m_commit": 0,
     "last_input_at": None, "last_5m_at": None, "last_15m_at": None,
     "last_error": None, "last_blocker": None, "overflow_latched": False, "symbols": {},
@@ -88,8 +89,9 @@ def start_worker(symbols, feed_generation: int, *, on_output=None) -> dict:
             _SEEN_1M.clear()
             _FIVE_STATE.clear()
             _FIFTEEN_STATE.clear()
-            _PENDING_EVENTS.clear()
-            _SCHEDULED.clear()
+            with _SUBMIT_LOCK:
+                _SCHEDULED.clear()
+            _OVERFLOW_EVENT.clear()
             _PENDING_5M_PUBLICATIONS.clear()
             _WAITING_5M_COMMIT.clear()
             _PENDING_15M_PUBLICATIONS.clear()
@@ -104,7 +106,7 @@ def start_worker(symbols, feed_generation: int, *, on_output=None) -> dict:
                 submitted_1m=0, processed_1m=0, built_5m=0, built_15m=0,
                 blocked_5m=0, blocked_15m=0, duplicate_1m=0,
                 conflicting_1m=0, queue_overflows=0, reconciled_1m=0,
-                queue_depth=0, pending_events=0, pending_5m_publications=0,
+                queue_depth=0, pending_5m_publications=0,
                 waiting_5m_commit=0, pending_15m_publications=0, waiting_15m_commit=0,
                 last_input_at=None, last_5m_at=None, last_15m_at=None,
                 last_error=None, last_blocker=None, overflow_latched=False,
@@ -167,30 +169,27 @@ def submit_completed_1m(
         "submitted_at": time.time(),
     }
     key = (str(symbol), stamp)
-    with _LOCK:
-        if payload["feed_generation"] != _GENERATION:
-            return False
+    if payload["feed_generation"] != _GENERATION:
+        return False
+    # The producer never waits for the aggregator's state lock or a store lock.
+    # If this tiny dedupe lock is momentarily busy, Candle Store revision
+    # reconciliation will recover the already-submitted 1m row.
+    if not _SUBMIT_LOCK.acquire(blocking=False):
+        _OVERFLOW_EVENT.set()
+        return False
+    try:
         if key in _SCHEDULED:
-            # The queued event is already sufficient. Store reconciliation will
-            # recover a newer committed copy if the worker restarts.
             return True
         _SCHEDULED.add(key)
-        _STATE["submitted_1m"] += 1
-    try:
-        _QUEUE.put_nowait(payload)
-        return True
-    except queue.Full:
-        with _LOCK:
-            _STATE["queue_overflows"] += 1
-            _STATE["overflow_latched"] = True
-            _STATE["status"] = "DEGRADED"
-            if len(_PENDING_EVENTS) < 16384:
-                _PENDING_EVENTS[key] = payload
-            else:
-                _SCHEDULED.discard(key)
-                _STATE["last_error"] = "AGGREGATION_EVENT_QUEUE_AND_RECOVERY_BUFFER_FULL"
-                _STATE["status"] = "DEGRADED"
-        return False
+        try:
+            _QUEUE.put_nowait(payload)
+            return True
+        except queue.Full:
+            _SCHEDULED.discard(key)
+            _OVERFLOW_EVENT.set()
+            return False
+    finally:
+        _SUBMIT_LOCK.release()
 
 
 def _set_blocker(symbol: str, timeframe: int, reason: str) -> None:
@@ -680,18 +679,6 @@ def _retry_publications_locked() -> None:
         _submit_pending_15m(key)
 
 
-def _drain_recovery_events() -> None:
-    with _LOCK:
-        pending = sorted(
-            _PENDING_EVENTS.items(), key=lambda item: (item[0][0], item[0][1]),
-        )[:256]
-        for key, _payload in pending:
-            _PENDING_EVENTS.pop(key, None)
-            _SCHEDULED.discard(key)
-    for _key, payload in pending:
-        _process_1m(payload)
-
-
 def _reconcile_from_store() -> None:
     with _LOCK:
         _reconcile_from_store_locked()
@@ -714,27 +701,28 @@ def _reconcile_from_store_locked() -> None:
                 continue
             stamp = int(row["timestamp"])
             key = (symbol, stamp)
-            with _LOCK:
-                if key in _SCHEDULED or stamp in _SEEN_1M.get(symbol, {}):
-                    continue
-                _SCHEDULED.add(key)
-                _STATE["reconciled_1m"] += 1
+            if stamp in _SEEN_1M.get(symbol, {}):
+                continue
             payload = {
                 "symbol": symbol, "row": row,
                 "volume_state": dict(row.get("five_minute_volume_observation") or {}),
                 "feed_generation": _GENERATION, "submitted_at": time.time(),
             }
+            if not _SUBMIT_LOCK.acquire(blocking=False):
+                _OVERFLOW_EVENT.set()
+                continue
             try:
-                _QUEUE.put_nowait(payload)
-            except queue.Full:
-                with _LOCK:
-                    if len(_PENDING_EVENTS) < 16384:
-                        _PENDING_EVENTS[key] = payload
-                    else:
-                        _SCHEDULED.discard(key)
-                        _STATE["overflow_latched"] = True
-                        _STATE["last_error"] = "AGGREGATION_RECOVERY_BUFFER_FULL"
-                        _STATE["status"] = "DEGRADED"
+                if key in _SCHEDULED:
+                    continue
+                _SCHEDULED.add(key)
+                try:
+                    _QUEUE.put_nowait(payload)
+                    _STATE["reconciled_1m"] += 1
+                except queue.Full:
+                    _SCHEDULED.discard(key)
+                    _OVERFLOW_EVENT.set()
+            finally:
+                _SUBMIT_LOCK.release()
 
 
 def _worker() -> None:
@@ -750,9 +738,11 @@ def _worker() -> None:
             pass
         if payload is not None:
             key = (payload["symbol"], int(payload["row"]["timestamp"]))
-            with _LOCK:
+            with _SUBMIT_LOCK:
                 _SCHEDULED.discard(key)
             try:
+                with _LOCK:
+                    _STATE["submitted_1m"] += 1
                 _process_1m(payload)
             except Exception as exc:
                 with _LOCK:
@@ -773,8 +763,6 @@ def _worker() -> None:
             finally:
                 _QUEUE.task_done()
         try:
-            if _QUEUE.empty():
-                _drain_recovery_events()
             _retry_publications()
             if time.monotonic() >= next_store_poll:
                 _poll_committed_5m()
@@ -788,9 +776,14 @@ def _worker() -> None:
                 _STATE["last_error"] = f"AGGREGATION_RECOVERY_{type(exc).__name__}"
                 _STATE["status"] = "DEGRADED"
             _logger.exception("Candle aggregation recovery pass failed.")
+        if _OVERFLOW_EVENT.is_set():
+            _OVERFLOW_EVENT.clear()
+            with _LOCK:
+                _STATE["queue_overflows"] += 1
+                _STATE["overflow_latched"] = True
+                _STATE["status"] = "DEGRADED"
         with _LOCK:
             _STATE["queue_depth"] = _QUEUE.qsize()
-            _STATE["pending_events"] = len(_PENDING_EVENTS)
             _STATE["pending_5m_publications"] = len(_PENDING_5M_PUBLICATIONS)
             _STATE["waiting_5m_commit"] = len(_WAITING_5M_COMMIT)
             _STATE["pending_15m_publications"] = len(_PENDING_15M_PUBLICATIONS)
@@ -808,7 +801,6 @@ def snapshot() -> dict:
             **_STATE,
             "symbols": {key: dict(value) for key, value in _STATE["symbols"].items()},
             "queue_depth": _QUEUE.qsize(),
-            "pending_events": len(_PENDING_EVENTS),
             "pending_5m_publications": len(_PENDING_5M_PUBLICATIONS),
             "waiting_5m_commit": len(_WAITING_5M_COMMIT),
             "pending_15m_publications": len(_PENDING_15M_PUBLICATIONS),
