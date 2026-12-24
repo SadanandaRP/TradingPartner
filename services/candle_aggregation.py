@@ -39,7 +39,7 @@ _LAST_15M_POLL_REVISION: dict[str, int] = {}
 _ON_OUTPUT = None
 _STATE = {
     "status": "STOPPED", "worker_alive": False, "feed_generation": 0,
-    "submitted_1m": 0, "processed_1m": 0, "built_5m": 0, "built_15m": 0,
+    "dequeued_1m": 0, "processed_1m": 0, "built_5m": 0, "built_15m": 0,
     "blocked_5m": 0, "blocked_15m": 0, "duplicate_1m": 0,
     "conflicting_1m": 0, "queue_overflows": 0, "reconciled_1m": 0,
     "queue_depth": 0, "pending_5m_publications": 0,
@@ -103,7 +103,7 @@ def start_worker(symbols, feed_generation: int, *, on_output=None) -> dict:
             _LAST_15M_POLL_REVISION.clear()
             _STATE.update(
                 status="STARTING", worker_alive=False, feed_generation=generation,
-                submitted_1m=0, processed_1m=0, built_5m=0, built_15m=0,
+                dequeued_1m=0, processed_1m=0, built_5m=0, built_15m=0,
                 blocked_5m=0, blocked_15m=0, duplicate_1m=0,
                 conflicting_1m=0, queue_overflows=0, reconciled_1m=0,
                 queue_depth=0, pending_5m_publications=0,
@@ -744,7 +744,7 @@ def _worker() -> None:
                 _SCHEDULED.discard(key)
             try:
                 with _LOCK:
-                    _STATE["submitted_1m"] += 1
+                    _STATE["dequeued_1m"] += 1
                 _process_1m(payload)
             except Exception as exc:
                 with _LOCK:
