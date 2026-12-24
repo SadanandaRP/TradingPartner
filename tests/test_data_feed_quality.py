@@ -63,16 +63,19 @@ def test_data_feed_quality_fails_closed_on_candle_store_overflow(monkeypatch):
     assert result["entry_authorized"] is False
 
 
-def test_data_feed_quality_fails_closed_when_any_required_15m_symbol_is_missing(monkeypatch):
+def test_data_feed_quality_keeps_candle_coverage_per_symbol_not_global(monkeypatch):
     _install_feed_dependencies(monkeypatch, audit={
-        "status": "VALID", "symbols_missing_live_5m": [],
+        "status": "VALID", "symbols_missing_live_5m": ["NSE:INFY-EQ"],
         "symbols_missing_15m": ["NSE:RELIANCE-EQ"],
     })
     result = api.data_feed_quality()
 
-    assert result["status"] == "DEGRADED"
-    assert "LIVE_15M_NOT_READY_FOR_1_SYMBOLS" in result["scanner_feed_reason"]
+    assert result["status"] == "VALID"
+    assert result["scanner_feed_status"] == "VALID"
+    assert result["candle_quality_coverage"]["symbols_missing_live_5m"] == ["NSE:INFY-EQ"]
     assert result["candle_quality_coverage"]["symbols_missing_live_15m"] == ["NSE:RELIANCE-EQ"]
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
 
 
 def test_data_feed_quality_does_not_dispatch_rest_and_requires_quote_store(monkeypatch):
