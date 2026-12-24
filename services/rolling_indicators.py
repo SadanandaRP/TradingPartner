@@ -51,8 +51,43 @@ _STATE = {
 
 
 def _required_indicators_available(state):
-    """Only ATR, VWAP and 15m ADX are active strategy readiness requirements."""
-    return all(value is not None for value in (state.atr14, state.vwap, state.adx14))
+    """Require every published rolling indicator before scanner readiness."""
+    return all(value is not None for value in (
+        state.ema20, state.atr14, state.vwap, state.relative_volume20, state.adx14,
+    ))
+
+
+def _validate_seed_series(rows, interval_seconds, minimum_rows, label):
+    """Validate Candle Store history before it is allowed to seed rolling state."""
+    if len(rows) < minimum_rows:
+        return f"{label}_INSUFFICIENT: {len(rows)}<{minimum_rows}"
+    stamps = []
+    by_day = {}
+    for row in rows:
+        try:
+            stamp = int(row["timestamp"])
+            op, high, low, close, volume = (
+                Decimal(str(row[key])) for key in ("open", "high", "low", "close", "volume")
+            )
+            if (row.get("complete") is not True or stamp % interval_seconds
+                    or min(op, high, low, close) <= 0 or volume < 0
+                    or high < max(op, close, low) or low > min(op, close, high)):
+                return f"{label}_INVALID_CANDLE:{stamp}"
+            stamps.append(stamp)
+            by_day.setdefault(epoch_ist_date(stamp), []).append(stamp)
+        except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
+            return f"{label}_MALFORMED_CANDLE"
+    if stamps != sorted(stamps) or len(stamps) != len(set(stamps)):
+        return f"{label}_TIMESTAMPS_NOT_UNIQUE_AND_ORDERED"
+    for day, day_stamps in by_day.items():
+        local = datetime.fromtimestamp(day_stamps[0], timezone.utc)
+        from core.time_utils import IST
+        local = datetime.fromtimestamp(day_stamps[0], IST)
+        if (local.hour, local.minute) != (9, 15):
+            return f"{label}_SESSION_START_MISALIGNED:{day}"
+        if any(right - left != interval_seconds for left, right in zip(day_stamps, day_stamps[1:])):
+            return f"{label}_SESSION_GAP:{day}"
+    return None
 
 
 def _decimal_text(value):
@@ -438,12 +473,12 @@ def _history_seed(symbol):
         if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
         and datetime.fromtimestamp(int(row["timestamp"]), IST).date() < today
     ]
-    if len(regular_five) < 84 or len(regular_fifteen) < 28:
-        return ([], []), (
-            "CANDLE_STORE_HISTORY_INSUFFICIENT: "
-            f"valid_5m={len(regular_five)} required>=84; "
-            f"complete_15m={len(regular_fifteen)} required>=28"
-        )
+    regular_five.sort(key=lambda row: int(row["timestamp"]))
+    regular_fifteen.sort(key=lambda row: int(row["timestamp"]))
+    five_error = _validate_seed_series(regular_five, 300, 84, "HISTORY_5M")
+    fifteen_error = _validate_seed_series(regular_fifteen, 900, 28, "HISTORY_15M")
+    if five_error or fifteen_error:
+        return ([], []), "; ".join(error for error in (five_error, fifteen_error) if error)
     seed = (regular_five, regular_fifteen)
     _HISTORY_SEEDS[symbol] = (today, seed)
     return seed, None
@@ -665,8 +700,15 @@ def _calculate_unlocked(payload):
     now_epoch = time.time()
     from core.time_utils import IST
     now_local = datetime.fromtimestamp(now_epoch, IST)
+    from services.exchange_calendar import load_nse_holidays, is_nse_trading_day
+    exchange_calendar = load_nse_holidays()
+    calendar_verified = bool(exchange_calendar.get("available"))
+    trading_day = (
+        is_nse_trading_day(now_local.date(), exchange_calendar.get("holidays") or set())
+        if calendar_verified else False
+    )
     in_regular_session = (
-        now_local.weekday() < 5
+        trading_day
         and (now_local.hour, now_local.minute) >= (9, 15)
         and (now_local.hour, now_local.minute) < (15, 30)
     )
@@ -683,7 +725,7 @@ def _calculate_unlocked(payload):
         now_epoch - (latest_fifteen_timestamp + 900)
         if latest_fifteen_timestamp is not None else None
     )
-    # EMA20 and per-bar RVOL remain diagnostic-only, not strategy gates.
+    # EMA20 and RVOL20 are readiness prerequisites, not directional signal filters.
     indicators_available = _required_indicators_available(state)
     readiness_reason = None
     if not indicators_available:
@@ -698,9 +740,23 @@ def _calculate_unlocked(payload):
         list(state.fifteen_rows_by_timestamp.values()), 900, now_local.date(),
     ):
         readiness_reason = "LIVE_GENERATION_15M_CONTINUITY_INCOMPLETE"
-    elif in_regular_session and (five_age is None or five_age < -2 or five_age > 900):
+    elif in_regular_session and (
+        five_age is None or five_age < -2 or five_age > 600
+        or latest_five_timestamp < (
+            int(datetime.combine(now_local.date(), datetime_time(9, 15), tzinfo=IST).timestamp())
+            + max(0, int((now_local.hour * 3600 + now_local.minute * 60 + now_local.second
+                          - (9 * 3600 + 15 * 60)) // 300) - 2) * 300
+        )
+    ):
         readiness_reason = "LATEST_COMPLETED_5M_CANDLE_STALE"
-    elif in_regular_session and (fifteen_age is None or fifteen_age < -2 or fifteen_age > 1800):
+    elif in_regular_session and (
+        fifteen_age is None or fifteen_age < -2 or fifteen_age > 1800
+        or latest_fifteen_timestamp < (
+            int(datetime.combine(now_local.date(), datetime_time(9, 15), tzinfo=IST).timestamp())
+            + max(0, int((now_local.hour * 3600 + now_local.minute * 60 + now_local.second
+                          - (9 * 3600 + 15 * 60)) // 900) - 2) * 900
+        )
+    ):
         readiness_reason = "LATEST_COMPLETED_15M_CANDLE_STALE"
     ready = readiness_reason is None
 
@@ -764,6 +820,13 @@ def _calculate_unlocked(payload):
         "fifteen_minute_count": state.fifteen_count,
         "latest_5m_timestamp": latest_five_timestamp,
         "latest_15m_timestamp": latest_fifteen_timestamp,
+        "indicator_source": "CANDLE_STORE_COMPLETED_CANDLES",
+        "indicator_source_generation": payload["generation"],
+        "indicator_source_feed_generation": incoming_feed_generation,
+        "indicator_source_timestamps": {
+            "5m": latest_five_timestamp,
+            "15m": latest_fifteen_timestamp,
+        },
         "ema20": _decimal_text(state.ema20),
         "atr14": _decimal_text(state.atr14),
         "vwap": _decimal_text(state.vwap),
