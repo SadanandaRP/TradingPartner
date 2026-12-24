@@ -48,7 +48,7 @@ Do not mark portfolio risk protection complete by checking individual constants 
 - [ ] Weekly 5% warning is journaled without changing sizing.
 - [ ] Weekly 8% halt is persisted, survives restart, blocks the final broker transaction, and expires only at the next ISO-week baseline.
 - [ ] Weekly and daily calculations include open-position marks, costs, stale/missing quote fail-closed behaviour, and do not force-liquidate positions.
-- [ ] Verify the persistent peak-equity high-water mark, configurable 10% default drawdown threshold, open-position MTM/cost inclusion, risk-assessment block, final broker recheck, journal transitions and recovery behaviour. This source implementation is present but remains **NOT RUNTIME-VERIFIED** until authorized tests and operational evidence are collected.
+- [ ] Verify the persistent peak-equity high-water mark, configurable 10% default drawdown threshold, five-second guardian MTM sampling and freshness gate, open-position MTM/cost inclusion, risk-assessment block, final broker recheck, journal transitions and recovery behaviour. This source implementation is present but remains **NOT RUNTIME-VERIFIED** until authorized tests and operational evidence are collected.
 - [ ] Every halt has a clear operator-visible reason and journal event; confirm how and when it can be reset.
 
 The previous review missed weekly loss protection because it focused on per-trade/daily/consecutive controls without reconciling the complete portfolio-risk plan against executable entry gates. Future reviews must use this checklist and distinguish verified enforcement from helpers, planned controls and documentation.
