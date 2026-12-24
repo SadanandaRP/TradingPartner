@@ -90,7 +90,7 @@ The paper guardian checks strategy-managed open positions every 5 seconds. It pr
 
 Current entry protections include 2% per-trade risk, 4% combined active stop risk, 6% daily loss, three daily losing trades, three consecutive losing trades, a 5% weekly warning and an 8% weekly new-entry halt. The consecutive-loss count spans sessions; it is separate from the weekly reset. Weekly halts do not liquidate existing positions.
 
-A peak-to-trough equity drawdown/high-water-mark halt is **not currently verified as implemented**. Do not treat daily or weekly loss limits as a substitute. See [Strategy engine](docs/STRATEGY_ENGINE.md), [Architecture](docs/ARCHITECTURE.md) and [Paper validation](docs/PAPER_TRADING_VALIDATION.md) for the complete control inventory and verification checklist.
+A persistent peak-equity drawdown circuit breaker is implemented in source with a configurable 10% default threshold, MTM/cost-aware equity and a final broker recheck; it remains **NOT RUNTIME-VERIFIED** until authorized tests and operational evidence are collected. The guardian also has an executable-side automatic target-hit close path. See [Strategy engine](docs/STRATEGY_ENGINE.md), [Architecture](docs/ARCHITECTURE.md) and [Paper validation](docs/PAPER_TRADING_VALIDATION.md).
 
 ## Evidence and release status
 
