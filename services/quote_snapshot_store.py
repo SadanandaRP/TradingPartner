@@ -86,8 +86,16 @@ def read_depths(symbols: Iterable[str] | None = None, *, max_age_seconds: float 
     now = time.time()
     with _LOCK:
         requested = list(symbols) if symbols is not None else list(_DEPTHS)
-        rows = {str(value or "").strip().upper(): dict(_DEPTHS[str(value or "").strip().upper()])
-                for value in requested if str(value or "").strip().upper() in _DEPTHS}
+        rows = {}
+        for value in requested:
+            symbol = str(value or "").strip().upper()
+            if symbol in _DEPTHS:
+                stored = _DEPTHS[symbol]
+                rows[symbol] = {
+                    **stored,
+                    "bids": [dict(level) for level in stored.get("bids", [])],
+                    "asks": [dict(level) for level in stored.get("asks", [])],
+                }
     fresh = {}
     for symbol, row in rows.items():
         try:
