@@ -60,6 +60,22 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
     # preparation must all inspect the same canonical read-only Candle Store.
     from services.candle_store import read_bundle
     store_bundle = read_bundle(symbol, now_epoch=observed_at.timestamp(), timeframes=(5, 15))
+    store_failure = (
+        "CANDLE_STORE_PUBLICATION_OVERFLOW"
+        if store_bundle.get("overflow_latched") is True
+        else "CANDLE_STORE_BACKLOG_EXCESSIVE"
+        if int(store_bundle.get("store_queue_depth") or 0) > 1024
+        else "CANDLE_STORE_NOT_RUNNING"
+        if store_bundle.get("store_status") != "RUNNING"
+        or store_bundle.get("store_worker_alive") is not True
+        else None
+    )
+    if store_failure:
+        return {
+            "status": "FEED_SYNC_FAILED", "reason": store_failure,
+            "feed_generation": feed_generation,
+            "feed_sync": {"synchronized": False, "reason": store_failure},
+        }
     rows = list(store_bundle.get("5m") or [])
     latest = str(rows[-1].get("timestamp")) if rows else "NO_5M_CANDLE"
     fingerprint = tuple(
