@@ -1435,18 +1435,16 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     'Source times <b>'+escHtml(sourceTimes)+'</b>',
     escHtml(missing)
    ]);
-   const builderTime=publication.builder_output_timestamp?fmtTime(publication.builder_output_timestamp):'—';
-   const publishTime=publication.publication_submitted_at?fmtTime(publication.publication_submitted_at):'—';
-   const storedTime=publication.stored_latest_timestamp?fmtTime(publication.stored_latest_timestamp):'—';
-   const lag=publication.publication_lag_ms===null||publication.publication_lag_ms===undefined?'':Number(publication.publication_lag_ms).toFixed(1)+' ms';
-   const pubState=publication.status||'WAITING';
+   const builtRows=Math.max(0,Number(publication.builder_output_count||0));
+   const submittedRows=publication.publication_submitted_at?builtRows:0;
+   const committedRows=publication.stored_latest_timestamp?1:0;
    const output='<div class="candle-publish-flow">'+
-    '<div class="candle-publish-step"><span>BUILD</span><b>'+escHtml(builderTime)+'</b><small>'+Number(publication.builder_output_count||0)+' row(s)</small></div>'+
+    '<div class="candle-publish-step"><span>BUILT</span><b>'+builtRows+'</b><small>rows</small></div>'+
     '<i aria-hidden="true">›</i>'+
-    '<div class="candle-publish-step"><span>PUBLISH</span><b>'+escHtml(publishTime)+'</b><small>'+chainStatus(pubState)+'</small></div>'+
+    '<div class="candle-publish-step"><span>PUBLISHED</span><b>'+submittedRows+'</b><small>rows</small></div>'+
     '<i aria-hidden="true">›</i>'+
-    '<div class="candle-publish-step"><span>STORE COMMIT</span><b>'+escHtml(storedTime)+'</b><small>'+escHtml(lag?('ACK '+lag):String(publication.stored_latest_provenance||'Awaiting ack'))+'</small></div>'+
-    '</div><div class="candle-publish-foot">'+chainStatus(result)+(reason?'<small>'+escHtml(reason)+'</small>':'')+'</div>';
+    '<div class="candle-publish-step"><span>COMMITTED</span><b>'+committedRows+'</b><small>latest row</small></div>'+
+    '</div>';
    return {source,output};
   };
   const five=stageCell('5m'),fifteen=stageCell('15m');
