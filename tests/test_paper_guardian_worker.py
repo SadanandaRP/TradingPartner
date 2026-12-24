@@ -165,7 +165,7 @@ def test_guardian_trails_past_ten_r_and_does_not_exit_at_reference_target(tmp_pa
     monkeypatch.setattr(paper_broker, "datetime", DaytimeDateTime)
     monkeypatch.setattr(journal, "datetime", DaytimeDateTime)
     opened = open_position(
-        "NSE:AAA-EQ", "LONG", 100, "100.00", "100.05", "98.50", "104.00",
+        "NSE:AAA-EQ", "LONG", 100, "100.00", "100.05", "98.50", "150.00",
         strategy_managed=False, tick_size="0.05",
     )
     monkeypatch.setattr(guardian, "get_clock_health", lambda: {"status": "VALID"})
