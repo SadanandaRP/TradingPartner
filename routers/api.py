@@ -284,27 +284,71 @@ def _age_dashboard_quote_rows(rows, now_epoch):
  return aged
 
 def _dashboard_quote_snapshot():
- now=time.monotonic()
- with _DASHBOARD_QUOTE_CACHE_LOCK:
-  if now < _DASHBOARD_QUOTE_CACHE["expires_at"]:
-   return (_age_dashboard_quote_rows(_DASHBOARD_QUOTE_CACHE["equities"],time.time()),
-           _age_dashboard_quote_rows(_DASHBOARD_QUOTE_CACHE["indices"],time.time()),
-           _DASHBOARD_QUOTE_CACHE["error"])
-  error=None
+ """Build dashboard quotes only from the canonical detached socket quote store."""
+ from services.quote_snapshot_store import read_quotes, snapshot as store_snapshot
+ from services.market_data import validate_quote
+ from datetime import datetime, timezone
+ import math
+ symbols=list(WATCHLIST.values())
+ indices=list(_DASHBOARD_INDEX_SYMBOLS)
+ expected=symbols+indices
+ stored=read_quotes(expected,max_age_seconds=15)
+ store=store_snapshot()
+ now=datetime.now(timezone.utc)
+ by_symbol={}
+ missing=[]
+ for symbol in expected:
+  quote=stored.get(symbol)
+  if not quote:
+   missing.append(symbol)
+   continue
+  quality=validate_quote(
+   bid=quote.get("bid"),ask=quote.get("ask"),ltp=quote.get("ltp"),
+   volume=quote.get("volume"),timestamp=quote.get("last_trade_timestamp"),
+   received_at=quote.get("received_at"),now=now,max_age_seconds=15)
   try:
-   equities=fetch_live_quotes(list(WATCHLIST.values()))
-  except Exception as exc:
-   error=f"EQUITY_QUOTES_UNAVAILABLE:{type(exc).__name__}"
-   equities=_unavailable_dashboard_rows(list(WATCHLIST.values()),error)
-  try:
-   indices=fetch_live_quotes(list(_DASHBOARD_INDEX_SYMBOLS))
-  except Exception as exc:
-   index_error=f"INDEX_QUOTES_UNAVAILABLE:{type(exc).__name__}"
-   error=(error+"; " if error else "")+index_error
-   indices=_unavailable_dashboard_rows(list(_DASHBOARD_INDEX_SYMBOLS),index_error)
-  _DASHBOARD_QUOTE_CACHE.update({"expires_at":now+_DASHBOARD_QUOTE_CACHE_TTL_SECONDS,
-   "equities":[dict(row) for row in equities],"indices":[dict(row) for row in indices],"error":error})
-  return equities,indices,error
+   ltp=float(quote.get("ltp") or 0)
+   breadth_valid=math.isfinite(ltp) and ltp>0 and quality.get("quote_fresh") is True
+  except (TypeError,ValueError,OverflowError):
+   breadth_valid=False
+  by_symbol[symbol]={
+   "symbol":display_symbol(symbol),"fyers_symbol":symbol,
+   "ltp":quote.get("ltp"),"bid":quote.get("bid"),"ask":quote.get("ask"),
+   "open":quote.get("open"),"high":quote.get("high"),"low":quote.get("low"),
+   "previous_close":quote.get("previous_close"),"change":quote.get("change"),
+   "change_pct":quote.get("change_pct"),"volume":quote.get("volume"),
+   "timestamp":quote.get("last_trade_timestamp"),
+   "last_trade_timestamp":quote.get("last_trade_timestamp"),
+   "snapshot_received_at":quote.get("received_at"),
+   "snapshot_age_seconds":quality.get("snapshot_age_seconds"),
+   "last_trade_age_seconds":quality.get("last_trade_age_seconds"),
+   "quote_fresh":quality.get("quote_fresh") is True,
+   "quote_valid":quality.get("quote_valid") is True,
+   "entry_eligible":False,"breadth_valid":breadth_valid,
+   "breadth_fresh":quality.get("quote_fresh") is True,
+   "depth_valid":False,"depth_fresh":False,"depth_status":"NOT_CHECKED",
+   "depth_source":None,"source":"FYERS_QUOTE_SNAPSHOT_STORE",
+   "upstream_source":"FYERS_DATA_SOCKET",
+   "quality_reasons":quality.get("quality_reasons",[]),
+   "entry_rejection_reasons":quality.get("entry_rejection_reasons",[]),
+  }
+ equities=[by_symbol.get(symbol) for symbol in symbols]
+ index_rows=[by_symbol.get(symbol) for symbol in indices]
+ equities=[row for row in equities if row is not None]
+ index_rows=[row for row in index_rows if row is not None]
+ error=None
+ if store.get("worker_alive") is not True:
+  error=store.get("last_error") or "QUOTE_SNAPSHOT_STORE_NOT_RUNNING"
+ elif missing:
+  error="QUOTE_SNAPSHOT_MISSING_SYMBOLS:"+str(len(missing))
+ equities.extend(_unavailable_dashboard_rows(
+  [symbol for symbol in symbols if symbol not in by_symbol],
+  error or "QUOTE_SNAPSHOT_MISSING"))
+ index_rows.extend(_unavailable_dashboard_rows(
+  [symbol for symbol in indices if symbol not in by_symbol],
+  error or "QUOTE_SNAPSHOT_MISSING"))
+ return (_age_dashboard_quote_rows(equities,time.time()),
+         _age_dashboard_quote_rows(index_rows,time.time()),error)
 
 def _next_dashboard_depth_symbol():
  """Return one fair round-robin symbol, enforcing a process-wide 7s cadence."""
