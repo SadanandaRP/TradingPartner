@@ -15,6 +15,7 @@ _state = {
     "status": "STOPPED", "started_at": None, "last_heartbeat_at": None,
     "last_cycle_at": None, "last_cycle_started_at": None, "cycles_completed": 0, "last_error": None,
     "thread_alive": False, "live_orders_enabled": False, "last_actions": [],
+    "last_cycle_position_ids": [],
     "management_status": "UNKNOWN", "management_issues": [],
 }
 _last_clock_warning = 0.0
@@ -74,8 +75,13 @@ def entry_readiness(*, active_positions=None, max_cycle_age_seconds=12):
             or last_cycle_at < worker_started_at):
         reasons.append("GUARDIAN_NO_COMPLETED_CYCLE_AFTER_WORKER_START")
     if active:
+        managed_ids = {str(value) for value in (state.get("last_cycle_position_ids") or [])}
         from datetime import datetime
         for position in active:
+            position_id = position.get("position_id")
+            if not position_id or str(position_id) not in managed_ids:
+                reasons.append("GUARDIAN_HAS_NOT_MANAGED_ALL_OPEN_POSITIONS")
+                break
             raw_opened = position.get("opened_at")
             try:
                 opened_at = datetime.fromisoformat(str(raw_opened).replace("Z", "+00:00")).timestamp()
@@ -170,7 +176,9 @@ def _run():
                 completed = _state["cycles_completed"] + 1
             unsafe = {"EXIT_DATA_UNAVAILABLE", "POSITION_MANAGEMENT_ERROR", "TIME_BASED_EXIT_UNAVAILABLE"}
             issues = [a for a in actions if isinstance(a, dict) and a.get("action") in unsafe]
+            managed_position_ids = [str(p["position_id"]) for p in active if p.get("position_id")]
             _update(last_cycle_at=time.time(), cycles_completed=completed,
+                    last_cycle_position_ids=managed_position_ids,
                     last_error=None, last_actions=actions,
                     management_status="DEGRADED" if issues else "HEALTHY",
                     management_issues=issues, status="RUNNING")
