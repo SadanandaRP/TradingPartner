@@ -55,12 +55,14 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
         )
         if prepared.get("status") != "READY":
             return prepared
+        m5 = list(prepared.get("five_minute_candles") or [])
         research_quote, quote_issue = _research_quote_context(quote, m5)
         if research_quote is None:
             return {"status": "QUOTE_UNAVAILABLE", "reason": quote_issue,
                     "feed_generation": prepared.get("feed_generation")}
         result = {
             "status": "READY",
+            "m5": m5,
             "validation": prepared.get("five_minute_validation"),
             "current_session_validation": prepared.get("current_session_validation"),
             "research_quote": research_quote,
@@ -754,29 +756,16 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     performance["daily_prefiltered_symbols"]=len(daily_by_symbol)-len(daily_items)
     performance["intraday_eligible_symbols"]=len(daily_items)
     candidates=[];inputs={};candidate_observations={}
-    intraday_history_started=time.monotonic()
+    intraday_store_read_started=time.monotonic()
     intraday_observed_at={}
-    def _intraday_history_result(item):
-        symbol,_daily=item
-        with _measure_symbol_stage(symbol_scan_timings, symbol, "intraday_store_read"):
-            progress("CANDIDATE_RANKING",
-                f"Reading {symbol} completed 5m candles from the canonical read-only Candle Store.")
-            try:
-                observed_at=datetime.now(timezone.utc)
-                bundle=strategy_candle_bundle(
-                    symbol,None,now=observed_at,include_volume_diagnostics=False,
-                )
-                observed_at=datetime.now(timezone.utc)
-                intraday_observed_at[symbol]=observed_at
-                outcome=(_completed(bundle.get("candles_5m"),5,observed_at),None)
-            except Exception as exc:
-                intraday_observed_at[symbol]=datetime.now(timezone.utc)
-                outcome=(None,exc)
-            return outcome
-    with ThreadPoolExecutor(max_workers=min(4,len(daily_items)) or 1,
-                            thread_name_prefix="tp-intraday-store-read") as pool:
-        intraday_history_results=list(pool.map(_intraday_history_result,daily_items))
-    performance["intraday_store_read_seconds"]=round(time.monotonic()-intraday_history_started,3)
+    # The shared preparation worker performs the single Candle Store read used
+    # for integrity, 15m synchronization, quote context and strategy evaluation.
+    intraday_history_results=[]
+    for symbol,_daily in daily_items:
+        observed_at=datetime.now(timezone.utc)
+        intraday_observed_at[symbol]=observed_at
+        intraday_history_results.append(([],None))
+    performance["intraday_store_read_seconds"]=0.0
     candidate_evaluation_started=time.monotonic()
     candidate_prep_items=[]
     for (symbol, _daily), history_result in zip(daily_items, intraday_history_results):
@@ -820,6 +809,8 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 validation_counts["intraday_checked"]+=1
                 prepared, preparation_seconds = candidate_preparations.get(
                     symbol, ({"status":"ERROR","reason":"CANDIDATE_PREPARATION_MISSING"}, None))
+                if prepared.get("status") == "READY":
+                    m5 = list(prepared.get("m5") or m5)
                 if preparation_seconds is not None:
                     symbol_scan_timings.setdefault(symbol, {})["candidate_preparation"] = preparation_seconds
                 if prepared["status"]=="FEED_SYNC_FAILED":
