@@ -50,6 +50,15 @@ def _close_with_verified_depth(position,quote,reason):
             quantity=int(position["quantity"]), require_depth=True, max_age_seconds=15,
         )
         l2_valid = bool(l2["valid"])
+        # A valid live book that cannot absorb the full position is a genuine
+        # capacity constraint, not a missing-data case. Never replace a known
+        # insufficient L2 book with a fictitious full-size L1 fill.
+        if not l2_valid and "EXIT_TOTAL_DEPTH_INSUFFICIENT" in (l2.get("reasons") or []):
+            raise ValueError("EXIT_L2_CAPACITY_INSUFFICIENT")
+    except ValueError as exc:
+        if "EXIT_L2_CAPACITY_INSUFFICIENT" in str(exc):
+            raise
+        l2_valid = False
     except Exception:
         l2_valid = False
     if not l2_valid:
