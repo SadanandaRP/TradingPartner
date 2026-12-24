@@ -266,7 +266,7 @@ _DASHBOARD_INDEX_SYMBOLS=("NSE:NIFTY50-INDEX","NSE:INDIAVIX-INDEX")
 def _unavailable_dashboard_rows(symbols, reason):
  return [{"symbol":display_symbol(symbol),"fyers_symbol":symbol,"ltp":None,
           "quote_fresh":False,"quote_valid":False,"entry_eligible":False,
-          "source":"FYERS_REST_UNAVAILABLE","quality_reasons":[reason],
+          "source":"FYERS_QUOTE_SNAPSHOT_STORE_UNAVAILABLE","quality_reasons":[reason],
           "entry_rejection_reasons":[reason]} for symbol in symbols]
 
 def _age_dashboard_quote_rows(rows, now_epoch):
