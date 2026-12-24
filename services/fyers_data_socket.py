@@ -1765,7 +1765,7 @@ def _store_derived_rows(
     try:
         from services.candle_store import publish_completed_from_builder
         publish_completed_from_builder(
-            symbol, minutes, tuple(rows.values()),
+            symbol, minutes, tuple(dict(row) for row in rows.values()),
             feed_generation=feed_generation,
             replace_buckets=replace_buckets or (),
         )
