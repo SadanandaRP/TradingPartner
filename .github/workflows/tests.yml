@@ -64,6 +64,7 @@ jobs:
           tests/test_strategy_engine.py
           tests/test_execution_management_policy.py
           tests/test_paper_readiness_acceptance.py::test_legacy_position_margin_migration_defaults_to_cash_funded
+          tests/test_entry_authority_integration.py
           tests/test_api_safety_connections.py::test_quote_sse_stream_is_bounded_for_graceful_shutdown
           tests/test_api_safety_connections.py::test_quote_sse_stream_emits_a_valid_reconnect_and_data_frame
           tests/test_dashboard_market_intelligence.py::test_socket_quote_endpoint_exposes_level_one_bid_ask_without_entry_authority
