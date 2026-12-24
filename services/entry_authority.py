@@ -201,6 +201,24 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         for row in constituents
     ):
         return {"valid": False, "reason": "CANDLE_STORE_1M_VOLUME_INTEGRITY_INVALID"}
+    try:
+        one_minute_ohlcv = {
+            "open": Decimal(str(constituents[0]["open"])),
+            "high": max(Decimal(str(row["high"])) for row in constituents),
+            "low": min(Decimal(str(row["low"])) for row in constituents),
+            "close": Decimal(str(constituents[-1]["close"])),
+            "volume": sum((Decimal(str(row["volume"])) for row in constituents), Decimal("0")),
+        }
+        five_minute_ohlcv = {
+            field: Decimal(str(latest_five[field]))
+            for field in ("open", "high", "low", "close", "volume")
+        }
+        if any(not value.is_finite() for value in (*one_minute_ohlcv.values(), *five_minute_ohlcv.values())):
+            raise InvalidOperation()
+    except (KeyError, InvalidOperation, TypeError, ValueError):
+        return {"valid": False, "reason": "CANDLE_STORE_1M_TO_5M_OHLCV_RECOMPUTE_INVALID"}
+    if five_minute_ohlcv != one_minute_ohlcv:
+        return {"valid": False, "reason": "CANDLE_STORE_5M_OHLCV_DOES_NOT_MATCH_1M_CONSTITUENTS"}
 
     return {
         "valid": True, "reason": None, "symbol": symbol,
@@ -213,6 +231,7 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         "timeframe": "5m",
         "store_revision": bundle.get("store_revision"),
         "signal_setup": signal_setup,
+        "recomputed_5m_ohlcv": {key: str(value) for key, value in one_minute_ohlcv.items()},
     }
 
 def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
