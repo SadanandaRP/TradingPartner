@@ -73,6 +73,7 @@ def _symbol_status(symbol: str) -> dict:
         "last_1m_timestamp": None, "last_5m_timestamp": None,
         "last_15m_timestamp": None, "five_minute_status": "WAITING",
         "fifteen_minute_status": "WAITING", "last_blocker": None,
+        "five_minute_last_blocker": None, "fifteen_minute_last_blocker": None,
     })
 
 
@@ -116,6 +117,7 @@ def start_worker(symbols, feed_generation: int, *, on_output=None) -> dict:
                     "last_1m_timestamp": None, "last_5m_timestamp": None,
                     "last_15m_timestamp": None, "five_minute_status": "WAITING",
                     "fifteen_minute_status": "WAITING", "last_blocker": None,
+                    "five_minute_last_blocker": None, "fifteen_minute_last_blocker": None,
                 } for symbol in normalized},
             )
             while True:
@@ -205,6 +207,7 @@ def _set_waiting(symbol: str, timeframe: int, reason: str) -> None:
         status = _symbol_status(symbol)
         status["last_blocker"] = reason
         status["five_minute_status" if timeframe == 5 else "fifteen_minute_status"] = "WAITING"
+        status["five_minute_last_blocker" if timeframe == 5 else "fifteen_minute_last_blocker"] = reason
         _STATE["last_blocker"] = f"{symbol}:{timeframe}m:{reason}"
 
 
@@ -213,6 +216,7 @@ def _set_blocker(symbol: str, timeframe: int, reason: str) -> None:
         status = _symbol_status(symbol)
         status["last_blocker"] = reason
         status["five_minute_status" if timeframe == 5 else "fifteen_minute_status"] = "BLOCKED"
+        status["five_minute_last_blocker" if timeframe == 5 else "fifteen_minute_last_blocker"] = reason
         _STATE["last_blocker"] = f"{symbol}:{timeframe}m:{reason}"
         _STATE["blocked_5m" if timeframe == 5 else "blocked_15m"] += 1
 
@@ -452,6 +456,7 @@ def _process_1m_locked(payload: dict) -> None:
         _STATE["processed_1m"] += 1
         _STATE["last_input_at"] = time.time()
         _symbol_status(symbol)["last_1m_timestamp"] = stamp
+        _symbol_status(symbol)["five_minute_last_blocker"] = None
 
     interval_start = _floor(stamp, 300)
     state = _FIVE_STATE.setdefault(symbol, _empty_window())
@@ -473,6 +478,7 @@ def _process_1m_locked(payload: dict) -> None:
         symbol_status = _symbol_status(symbol)
         symbol_status["five_minute_status"] = f"BUILDING_{len(state['rows'])}_OF_5"
         symbol_status["last_blocker"] = None
+        symbol_status["five_minute_last_blocker"] = None
     if len(state["rows"]) < 5:
         return
     with _LOCK:
@@ -600,6 +606,7 @@ def _process_committed_5m_locked(symbol: str, row: dict, generation: int) -> Non
     state["expected_next"] = stamp + 300
     with _LOCK:
         _symbol_status(symbol)["fifteen_minute_status"] = f"BUILDING_{len(state['rows'])}_OF_3"
+        _symbol_status(symbol)["fifteen_minute_last_blocker"] = None
     if len(state["rows"]) < 3:
         return
     if time.time() < interval_start + 900:
@@ -731,6 +738,7 @@ def _poll_committed_15m_locked() -> None:
                     status["fifteen_minute_status"] = "COMMITTED"
                     _LAST_15M_TIMESTAMP[symbol] = stamp
                     status["last_blocker"] = None
+                    status["fifteen_minute_last_blocker"] = None
                     _STATE["last_blocker"] = None
                 _notify_output(symbol, 15, stamp)
 
@@ -814,6 +822,9 @@ def _worker() -> None:
                 _SCHEDULED.discard(key)
                 _SCHEDULED_FINGERPRINTS.pop(key, None)
             try:
+                # Finalize any prior bucket whose close boundary has passed
+                # before the next bucket's first event can replace its state.
+                _finalize_due_windows()
                 with _LOCK:
                     _STATE["dequeued_1m"] += 1
                 _process_1m(payload)
