@@ -6,7 +6,7 @@ the explicit kill switch and paper-only mode. The paper broker separately
 rechecks the NSE session and account risk limits atomically before commit.
 Non-automatic entry paths retain the verified release and calibration gates.
 """
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_CEILING
 from datetime import datetime, timezone
 from core.database import connect
 from monitoring.data_quality import assess_quality
@@ -18,7 +18,99 @@ from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS
 BLOCKING_RISK={"CALIBRATION_FAILURE","STALE","REQUIRES_REVIEW","DEGRADED"}
 BLOCKING_HEALTH={"DEGRADED","SUSPENDED","REVIEW_REQUIRED"}
 
-def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp, *, now=None) -> dict:
+def _validate_signal_setup_from_candles(signal: dict, session_rows: list, expected_timestamp: int, active_generation: int) -> dict:
+    """Independently recompute the proposed impulse/pullback/trigger from Candle Store OHLC."""
+    if not isinstance(signal, dict):
+        return {"valid": False, "reason": "SIGNAL_EVIDENCE_MISSING"}
+    try:
+        side = signal["side"]
+        setup = signal["setup_window"]
+        impulse_len = int(setup["impulse_bars"])
+        pullback_len = int(setup["pullback_bars"])
+        if side not in {"LONG", "SHORT"} or not 3 <= impulse_len <= 5 or not 1 <= pullback_len <= 4:
+            raise ValueError("SIGNAL_SETUP_WINDOW_INVALID")
+        ordered = sorted(
+            [row for row in session_rows if int(row.get("timestamp", -1)) <= expected_timestamp],
+            key=lambda row: int(row["timestamp"]),
+        )
+        needed = impulse_len + pullback_len + 1
+        if len(ordered) < needed or int(ordered[-1]["timestamp"]) != expected_timestamp:
+            return {"valid": False, "reason": "SIGNAL_SETUP_CANDLE_WINDOW_UNAVAILABLE"}
+        window = ordered[-needed:]
+        stamps = [int(row["timestamp"]) for row in window]
+        if any(right-left != 300 for left, right in zip(stamps, stamps[1:])):
+            return {"valid": False, "reason": "SIGNAL_SETUP_CANDLE_GAP"}
+        for row in window:
+            if (row.get("complete") is not True
+                    or row.get("source") != "LOCAL_1M_AGGREGATION"
+                    or row.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
+                    or int(row.get("feed_generation") or 0) != active_generation):
+                return {"valid": False, "reason": "SIGNAL_SETUP_CANDLE_PROVENANCE_INVALID"}
+        impulse = window[:impulse_len]
+        pullback = window[impulse_len:-1]
+        trigger = window[-1]
+        previous = window[-2]
+        impulse_open = Decimal(str(impulse[0]["open"]))
+        impulse_close = Decimal(str(impulse[-1]["close"]))
+        if (side == "LONG" and impulse_close <= impulse_open) or (side == "SHORT" and impulse_close >= impulse_open):
+            return {"valid": False, "reason": "SIGNAL_IMPULSE_DIRECTION_MISMATCH"}
+        impulse_high = max(Decimal(str(row["high"])) for row in impulse)
+        impulse_low = min(Decimal(str(row["low"])) for row in impulse)
+        impulse_range = impulse_high - impulse_low
+        if impulse_range <= 0:
+            return {"valid": False, "reason": "SIGNAL_IMPULSE_RANGE_INVALID"}
+        if side == "LONG":
+            retracement = (impulse_high - min(Decimal(str(row["low"])) for row in pullback)) / impulse_range
+            direction_ok = Decimal(str(trigger["close"])) > Decimal(str(trigger["open"]))
+        else:
+            retracement = (max(Decimal(str(row["high"])) for row in pullback) - impulse_low) / impulse_range
+            direction_ok = Decimal(str(trigger["close"])) < Decimal(str(trigger["open"]))
+        if not Decimal("0.25") <= retracement <= Decimal("0.60"):
+            return {"valid": False, "reason": "SIGNAL_PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"}
+        if not direction_ok:
+            return {"valid": False, "reason": "SIGNAL_TRIGGER_DIRECTION_MISMATCH"}
+        indicators = signal.get("indicators") or {}
+        atr14 = Decimal(str(indicators.get("atr14")))
+        vwap = Decimal(str(indicators.get("vwap")))
+        tick = Decimal(str(signal.get("tick_size")))
+        if not atr14.is_finite() or atr14 <= 0 or not tick.is_finite() or tick <= 0:
+            return {"valid": False, "reason": "SIGNAL_ATR_OR_TICK_INVALID"}
+        from services.strategy_engine import trigger_diagnostic
+        trigger_check = trigger_diagnostic(side, trigger, previous, atr14, vwap)
+        if not trigger_check.get("passed"):
+            return {"valid": False, "reason": "SIGNAL_TRIGGER_CHECK_FAILED:" + ",".join(trigger_check.get("failed_checks", []))}
+        reference = Decimal(str(signal.get("entry_reference")))
+        proposed_stop = Decimal(str(signal.get("stop_loss")))
+        trigger_close = Decimal(str(trigger["close"]))
+        if reference != trigger_close:
+            return {"valid": False, "reason": "SIGNAL_ENTRY_REFERENCE_NOT_TRIGGER_CLOSE"}
+        pull_low = min(Decimal(str(row["low"])) for row in pullback)
+        pull_high = max(Decimal(str(row["high"])) for row in pullback)
+        raw_stop = (pull_low - Decimal("0.5")*atr14 if side == "LONG"
+                    else pull_high + Decimal("0.5")*atr14)
+        rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
+        expected_stop = (raw_stop/tick).to_integral_value(rounding=rounding)*tick
+        from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT
+        minimum_distance = max(atr14, reference*MINIMUM_STOP_DISTANCE_PCT/Decimal("100"))
+        maximum_distance = reference*MAX_STOP_DISTANCE_PCT/Decimal("100")
+        if minimum_distance > maximum_distance:
+            return {"valid": False, "reason": "SIGNAL_STOP_DISTANCE_MINIMUM_EXCEEDS_MAXIMUM"}
+        if abs(reference-expected_stop) < minimum_distance:
+            min_stop = reference-minimum_distance if side == "LONG" else reference+minimum_distance
+            expected_stop = (min_stop/tick).to_integral_value(rounding=rounding)*tick
+        if abs(reference-expected_stop) > maximum_distance:
+            return {"valid": False, "reason": "SIGNAL_STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM"}
+        if proposed_stop != expected_stop:
+            return {"valid": False, "reason": "SIGNAL_STRUCTURAL_STOP_MISMATCH"}
+        return {"valid": True, "reason": None, "side": side,
+            "impulse_bars": impulse_len, "pullback_bars": pullback_len,
+            "retracement": str(retracement), "trigger_timestamp": expected_timestamp,
+            "trigger_check": trigger_check, "structural_stop": str(expected_stop)}
+    except (KeyError, InvalidOperation, TypeError, ValueError, OverflowError) as exc:
+        return {"valid": False, "reason": str(exc) or "SIGNAL_SETUP_EVIDENCE_INVALID"}
+
+
+def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp, *, now=None, expected_signal=None) -> dict:
     """Verify the final trigger exclusively against completed canonical Candle Store rows."""
     from services.market_data import canonical_symbol
     from services.candle_store import read_bundle
@@ -77,6 +169,13 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     ):
         return {"valid": False, "reason": "CANDLE_STORE_5M_PROVENANCE_VOLUME_OR_GENERATION_INVALID"}
 
+    today_five = sorted(today_five, key=lambda row: int(row["timestamp"]))
+    signal_setup = _validate_signal_setup_from_candles(
+        expected_signal, today_five, expected, active_generation,
+    )
+    if not signal_setup.get("valid"):
+        return {"valid": False, "reason": signal_setup.get("reason", "SIGNAL_SETUP_EVIDENCE_INVALID")}
+
     one_rows = list(bundle.get("1m") or [])
     one_by_stamp = {int(row["timestamp"]): row for row in one_rows}
     constituents = [one_by_stamp.get(stamp) for stamp in range(expected, expected + 300, 60)]
@@ -107,6 +206,7 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         "candle_source": "CANONICAL_CANDLE_STORE",
         "timeframe": "5m",
         "store_revision": bundle.get("store_revision"),
+        "signal_setup": signal_setup,
     }
 
 def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
@@ -114,7 +214,7 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                           phase:str="PHASE_1_VALIDATION",
                           instrument_valid:bool=False,
                           candles_complete:bool=False,
-                          expected_trigger_bar_timestamp=None,
+                          expected_trigger_bar_timestamp=None, expected_signal=None,
                           now:datetime|None=None,
                           entry_kind:str="STRATEGY",candles_required:bool=True,automatic_paper_mode:bool=False) -> dict:
     """Return explicit, auditable gate decisions for a proposed paper entry."""
@@ -146,7 +246,10 @@ def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
     age=quote.get("last_trade_age_seconds",quote.get("quote_age_seconds"))
     spread=quote.get("spread_pct")
     candle_evidence = (
-        _validated_local_candle_evidence(quote_symbol, expected_trigger_bar_timestamp, now=now)
+        _validated_local_candle_evidence(
+            quote_symbol, expected_trigger_bar_timestamp, now=now,
+            expected_signal=expected_signal,
+        )
         if candles_required else {"valid": True, "reason": None, "status": "NOT_REQUIRED"}
     )
     actual_candles_complete = candle_evidence.get("valid") is True
