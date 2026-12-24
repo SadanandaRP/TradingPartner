@@ -176,7 +176,7 @@ def test_candle_chain_uses_active_bucket_source_timestamps_not_previous_audit_co
     assert '"observed_source_timestamps": completed' in socket
     assert '"unconfirmed_source_timestamps": unconfirmed' in socket
     assert "diag.observed_source_timestamps||diag.source_timestamps" in js
-    assert "[['Unconfirmed',diag.unconfirmed_source_timestamps]" in js
+    assert "['Unconfirmed',diag.unconfirmed_source_timestamps]" in js
     assert "constituentTimes.length?constituentTimes.join" not in js
 
 
