@@ -40,6 +40,10 @@ def test_paper_broker_rechecks_entry_cutoff_inside_commit(isolated_db, monkeypat
     import services.clock_health as clock_health
     import services.market_session as market_session
     monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
+    import services.rolling_indicators as rolling
+    monkeypatch.setattr(rolling, "get_indicator_snapshot", lambda symbol: {
+        "indicator_source": "CANDLE_STORE_COMPLETED_CANDLES", "atr14": "1.0",
+    })
     states = iter([
         {"calendar_verified": True, "is_trading_day": True, "market_open": True,
          "entry_window_allowed_by_clock": True, "session_date": "2026-12-07"},
@@ -56,8 +60,9 @@ def test_paper_broker_rechecks_entry_cutoff_inside_commit(isolated_db, monkeypat
     }
     with pytest.raises(ValueError, match="FINAL_NSE_ENTRY_WINDOW_CLOSED_OR_UNVERIFIED"):
         open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05",
-            "98", "104", strategy_managed=True, quote_snapshot=quote,
-            require_market_session=True, session_key="paper_entry:2026-12-07:RELIANCE")
+            "98", "104", strategy_managed=False, quote_snapshot=quote,
+            require_market_session=True, tick_size="0.05",
+            session_key="paper_entry:2026-12-07:RELIANCE")
 
 
 def test_paper_broker_enforces_hierarchical_kill_switch(isolated_db):
@@ -65,7 +70,7 @@ def test_paper_broker_enforces_hierarchical_kill_switch(isolated_db):
     with connect() as db:
         activate(db, level="STRATEGY", actor="test", reason="test freeze")
     with pytest.raises(ValueError, match="HIERARCHICAL_KILL_SWITCH"):
-        open_position("NSE:TEST", "LONG", 1, "99", "100", "95", "110")
+        open_position("NSE:TEST", "LONG", 1, "99", "100", "95", "110", tick_size="0.05")
 
 def test_paper_broker_rejects_crossed_or_nonfinite_quotes(isolated_db):
     with pytest.raises(ValueError, match="Crossed quote"):
@@ -109,10 +114,10 @@ def test_operator_recovery_clears_legacy_only_freeze(isolated_db):
 
 
 def test_paper_broker_enforces_two_open_position_slot_limit(isolated_db):
-    open_position("NSE:AAA-EQ", "LONG", 1, "99", "100", "95", "110")
-    open_position("NSE:BBB-EQ", "LONG", 1, "99", "100", "95", "110")
+    open_position("NSE:AAA-EQ", "LONG", 1, "99", "100", "95", "110", tick_size="0.05")
+    open_position("NSE:BBB-EQ", "LONG", 1, "99", "100", "95", "110", tick_size="0.05")
     with pytest.raises(ValueError, match="max two open slots"):
-        open_position("NSE:CCC-EQ", "LONG", 1, "99", "100", "95", "110")
+        open_position("NSE:CCC-EQ", "LONG", 1, "99", "100", "95", "110", tick_size="0.05")
     from services.paper_broker import positions
     assert sum(p["status"] == "OPEN" for p in positions()) == 2
 
