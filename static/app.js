@@ -1320,39 +1320,34 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  else if(validationStatus==='STALE')validationSummary='STALE · waiting for all 15m aggregation passes before validation';
  else validationSummary='WAITING · validation starts after all 15m symbols have been processed';
  set('candle-validation-status',validationSummary);
- const phaseTimings=progress.phase_timings||{};
- const waits=progress.between_passes_ms||{};
- const cycle=progress.cycle_timing||{};
- const durationText=ms=>ms===null||ms===undefined||ms===''?'—':(Number.isFinite(Number(ms))?((Number(ms)>=1000)?(Number(ms)/1000).toFixed(2)+' s':Number(ms).toFixed(1)+' ms'):'—');
- const stampText=value=>{const n=Number(value);return Number.isFinite(n)&&n>0?new Date(n*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'—';};
- const phaseRow=(label,key)=>{
-  const item=phaseTimings[key]||{};
-  const started=Number(item.started_at)||null,completed=Number(item.completed_at)||null;
-  const isRunning=!!started&&!completed&&(key==='validation'?String(validation.status)==='RUNNING':String(progress.stage||'').endsWith('_'+key.toUpperCase()));
-  const elapsed=completed?item.duration_ms:(isRunning?Math.max(0,(Date.now()/1000-started)*1000):item.duration_ms);
-  return [label,completed?'COMPLETE':isRunning?'RUNNING':started?'INTERRUPTED':'WAITING',durationText(elapsed),stampText(started),stampText(completed)];
- };
- const timingRows=[
-  phaseRow('1-minute source audit','1m'),
-  phaseRow('5-minute candle build','5m'),
-  phaseRow('15-minute candle build','15m'),
-  phaseRow('Post-build validation','validation')
- ];
- const cycleStatus=cycle.completed_at?'COMPLETE':cycle.started_at?'RUNNING':'NOT STARTED';
- const cycleDuration=cycle.completed_at?durationText(cycle.duration_ms):(cycle.started_at?durationText(Math.max(0,(Date.now()/1000-Number(cycle.started_at))*1000)):'—');
- const timingBody=$('candle-timing-rows');
- if(timingBody){
-  const cards=timingRows.map(([label,status,duration,started,completed])=>{
-   const tone=status==='COMPLETE'?'good':status==='RUNNING'?'active':status==='INTERRUPTED'?'warn':'muted';
-   return '<div class="candle-timing-card"><div class="candle-timing-card-top"><b>'+escHtml(label)+'</b><span class="candle-phase-status '+tone+'">'+escHtml(status)+'</span></div><strong>'+escHtml(duration)+'</strong><small>Started '+escHtml(started)+' · Finished '+escHtml(completed)+'</small></div>';
-  }).join('');
-  timingBody.innerHTML=cards+'<div class="candle-cycle-total"><span>Latest worker cycle</span><b>'+escHtml(cycleStatus)+' · '+escHtml(cycleDuration)+'</b><small>'+escHtml(stampText(cycle.started_at))+' → '+escHtml(stampText(cycle.completed_at))+'</small></div>';
- }
+   const stampText=fmtTime;
+  const timingBody=$('candle-timing-rows');
+  if(timingBody){
+   const cards=[
+    ['Completed 1m events',Number(aggregation.processed_1m||0),'active'],
+    ['Committed 5m candles',Number(aggregation.built_5m||0),'good'],
+    ['Committed 15m candles',Number(aggregation.built_15m||0),'good'],
+    ['Aggregation event queue',Number(aggregation.queue_depth||0),'active'],
+    ['Pending 5m publications',Number(aggregation.pending_5m_publications||0),'muted'],
+    ['5m awaiting store commit',Number(aggregation.waiting_5m_commit||0),'muted'],
+    ['Pending 15m publications',Number(aggregation.pending_15m_publications||0),'muted'],
+    ['15m awaiting store commit',Number(aggregation.waiting_15m_commit||0),'muted'],
+    ['Queue overflow',aggregation.overflow_latched?'LATCHED':'CLEAR',aggregation.overflow_latched?'warn':'good'],
+    ['Last 5m store commit',stampText(aggregation.last_5m_at),'muted'],
+    ['Last 15m store commit',stampText(aggregation.last_15m_at),'muted'],
+    ['Last aggregation error',aggregation.last_error||'NONE',aggregation.last_error?'warn':'good']
+   ].map(([label,value,tone])=>'<div class="candle-timing-card"><div class="candle-timing-card-top"><b>'+escHtml(label)+'</b><span class="candle-phase-status '+tone+'">'+escHtml(String(value))+'</span></div></div>').join('');
+   timingBody.innerHTML=cards;
+  }
 
- set('candle-build-summary',phase
-  ?((validating?'VALIDATING ':'PROCESSING ')+phase.toUpperCase()+' · '+phaseChecked+' / '+(total||'—')+' symbols checked · '+fmtCoverage(phase))
-  :(passComplete?'ALL 3 PASSES PROCESSED · '+(total||'—')+' symbols each · OUTPUT: '+fmtCoverage('1m')+' · '+fmtCoverage('5m')+' · '+fmtCoverage('15m'):('INITIAL PASS · '+Number(progress.initial_pass_symbols_checked||0)+' / '+(total||'—')+' symbols processed · '+stage.replaceAll('_',' '))));
- const expectedForTimeframe=(tf)=>{
+  set('candle-build-summary',
+   Number(aggregation.processed_1m||0)+' completed 1m events · '+
+   Number(aggregation.built_5m||0)+' committed 5m · '+
+   Number(aggregation.built_15m||0)+' committed 15m · '+
+   'queue '+Number(aggregation.queue_depth||0)+' · '+
+   'overflow '+(aggregation.overflow_latched?'LATCHED':'CLEAR'));
+
+const expectedForTimeframe=(tf)=>{
   const explicit=Number(
    progress.timeframe_expected_symbols?.[tf] ??
    progress.expected_symbols_by_timeframe?.[tf] ??
