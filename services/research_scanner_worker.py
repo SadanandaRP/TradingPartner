@@ -239,14 +239,26 @@ def _run_scan():
         _state["scan_progress"]["started_at"] = datetime.now(timezone.utc).isoformat()
     execution = run_paper_strategy(",".join(WATCHLIST.keys()))
     result = execution.get("scan") or {}
+    expected_feed_symbols = list(WATCHLIST.values()) + [
+        "NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"
+    ]
     try:
         from services.fyers_data_socket import snapshot as socket_snapshot
         feed_snapshot = socket_snapshot()
     except Exception:
         feed_snapshot = {}
-    expected_feed_symbols = list(WATCHLIST.values()) + [
-        "NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"
-    ]
+    # Keep transport/quote evidence socket-owned, but obtain all candle
+    # coverage/provenance independently from the canonical read-only store.
+    try:
+        from services.candle_store import diagnostics as candle_store_diagnostics
+        feed_snapshot["candle_store"] = candle_store_diagnostics(
+            expected_symbols=expected_feed_symbols, now_epoch=time.time(),
+        )
+    except Exception:
+        feed_snapshot["candle_store"] = {
+            "status": "DEGRADED", "worker_alive": False,
+            "per_symbol": {}, "read_only": True,
+        }
     feed_audit = audit_socket_feed(
         feed_snapshot, expected_symbols=expected_feed_symbols,
         required_15m_symbols=list(WATCHLIST.values()) + ["NSE:NIFTY50-INDEX"],
