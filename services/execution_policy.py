@@ -8,7 +8,6 @@ from decimal import Decimal
 
 from services.execution_contract import build_executable_order_terms
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
-from services.trading_costs import calculate_equity_intraday_charges
 from services.paper_risk_config import (CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT,
     GLOBAL_ACTIVE_STOP_RISK_PCT)
 
@@ -56,13 +55,10 @@ def evaluate_entry_policy(
     quantity = int(sizing.get("quantity") or 0)
     if quantity < 1:
         raise ValueError(sizing.get("reason") or "PAPER_QUANTITY_ZERO")
-    candidate_stop_costs = calculate_equity_intraday_charges(
-        entry_price=entry, exit_price=stop, quantity=quantity, side=terms["side"]
-    )
-    candidate_stop_risk = (
-        abs(entry - stop) * Decimal(quantity)
-        + Decimal(str(candidate_stop_costs["total_charges"]))
-    )
+    # Reuse the exact stop-risk estimate from the sizing calculation; it
+    # includes observed spread, the configured adverse stop-slippage allowance,
+    # and itemised charges rather than a cheaper second calculation.
+    candidate_stop_risk = Decimal(str(sizing["estimated_stop_risk_rupees"]))
     active_stop_risk_pct = (active_stop_risk + candidate_stop_risk) / account_equity * Decimal("100")
     if active_stop_risk_pct > GLOBAL_ACTIVE_STOP_RISK_PCT:
         raise ValueError("GLOBAL_ACTIVE_STOP_RISK_CAP_REACHED")
