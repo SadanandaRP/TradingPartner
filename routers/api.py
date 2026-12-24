@@ -273,8 +273,10 @@ def dashboard():
  )
  store_per_symbol=store_diagnostics.get("per_symbol") or {}
  data_quality["candle_store"]=store_diagnostics
+ data_quality["source"]="CANDLE_STORE_READ_ONLY"
  data_quality["candle_diagnostics_source"]="CANDLE_STORE_READ_ONLY"
  data_quality["candle_diagnostics_available"]=True
+ data_quality["socket_lock_acquired"]=False
  data_quality["per_symbol"]=store_per_symbol
  data_quality["symbols"]=list(store_per_symbol)
  data_quality["symbols_expected"]=store_diagnostics.get("symbols_expected",0)
