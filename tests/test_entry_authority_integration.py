@@ -28,6 +28,19 @@ def isolated_db(tmp_path, monkeypatch):
         )
     import services.risk as risk
     import services.paper_guardian_worker as guardian_worker
+    import services.quote_snapshot_store as quote_store
+    import time
+    def fresh_marks(symbols, max_age_seconds=15):
+        now = time.time()
+        return {
+            symbol: {
+                "symbol": symbol, "fyers_symbol": symbol, "source": "FYERS_DATA_SOCKET",
+                "bid": "99.95", "ask": "100.00", "ltp": "99.98", "volume": 10000,
+                "last_trade_timestamp": int(now), "received_at": now,
+            }
+            for symbol in symbols
+        }
+    monkeypatch.setattr(quote_store, "read_quotes", fresh_marks)
     monkeypatch.setattr(guardian_worker, "entry_readiness", lambda **kwargs: {"ready": True, "reason": None})
     monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
         "weekly_available": True, "weekly_halted": False,
