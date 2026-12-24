@@ -6,7 +6,11 @@ Repository: `SadanandaRP/TradingPartner`
 Branch inspected: `main`  
 Source revision reviewed: `90be66fec8ceea1e6fe16c003f0cdda46e013fe5`. Corrective implementation commits are listed in the repository history; this document does not claim those changes passed CI.
 
-This document records a source-level review of the major execution layers and their ownership boundaries. It is not a local Windows runtime test, a live FYERS certification, a complete static call-graph proof, or a passing regression report. The latest reported GitHub Actions run for this revision failed. Individual failing test names were not available in the evidence inspected for this review, so no failure is classified here as fixed or harmless.
+This document records a source-level review of the major execution layers and their ownership boundaries. It is not a local Windows runtime test, a live FYERS certification, a complete static call-graph proof, or a passing regression report.
+
+## Superseding source updates after this review
+
+This dated review is historical. Later source commits added the guardian's executable-side `AUTO_TARGET` close, a persistent MTM-aware paper-equity high-water mark with a configurable 10% default drawdown breaker and final broker recheck, and next-future-5-minute-boundary startup dispatch. Those changes are **source-present, not runtime-verified**; this historical snapshot must not be read as the current implementation status. The latest reported GitHub Actions run for this revision failed. Individual failing test names were not available in the evidence inspected for this review, so no failure is classified here as fixed or harmless.
 
 ## Layer responsibilities and findings
 
