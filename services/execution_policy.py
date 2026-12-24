@@ -22,6 +22,12 @@ def evaluate_entry_policy(
     if not isinstance(positions, list):
         raise ValueError("POSITION_SNAPSHOT_MUST_BE_A_LIST")
     terms = build_executable_order_terms(signal, quote)
+    bid=Decimal(str(quote.get("bid")));ask=Decimal(str(quote.get("ask")))
+    midpoint=(bid+ask)/Decimal("2")
+    if not bid.is_finite() or not ask.is_finite() or bid<=0 or ask<bid or midpoint<=0:
+        raise ValueError("VALID_TWO_SIDED_QUOTE_REQUIRED_FOR_CANONICAL_SPREAD")
+    # Derive spread from the exact executable bid/ask pair rechecked by broker.
+    canonical_spread_pct=(ask-bid)/midpoint*Decimal("100")
     entry = Decimal(terms["entry_price"])
     stop = Decimal(terms["stop_loss"])
     account_equity = Decimal(str(equity))
@@ -50,7 +56,7 @@ def evaluate_entry_policy(
         equity=account_equity, entry_price=entry, stop_price=stop,
         side=terms["side"], risk_pct=risk_pct, available_funds=available_cash,
         participation_cap_pct=participation_cap_pct, bar_volume=volume,
-        spread_pct=quote["spread_pct"], entry_price_is_executable=True,
+        spread_pct=canonical_spread_pct, entry_price_is_executable=True,
     )
     quantity = int(sizing.get("quantity") or 0)
     if quantity < 1:
@@ -64,7 +70,7 @@ def evaluate_entry_policy(
         raise ValueError("GLOBAL_ACTIVE_STOP_RISK_CAP_REACHED")
     economics = round_trip_net_reward_risk(
         entry_price=entry, stop_price=terms["stop_loss"], target_price=terms["target_price"],
-        quantity=quantity, side=terms["side"], spread_pct=quote["spread_pct"],
+        quantity=quantity, side=terms["side"], spread_pct=canonical_spread_pct,
         entry_price_is_executable=True,
     )
     if Decimal(economics["net_reward_risk"]) < Decimal(str(minimum_reward_risk)):
@@ -75,7 +81,7 @@ def evaluate_entry_policy(
         "risk": {"approved": True, "risk_per_trade_pct": str(risk_pct),
                  "max_open_positions": max_open_positions},
         "available_cash": str(available_cash), "committed_notional": str(committed),
-        "position_snapshot_count": len(positions),
+        "position_snapshot_count": len(positions), "canonical_spread_pct": str(canonical_spread_pct),
         "active_stop_risk_rupees": str(active_stop_risk + candidate_stop_risk),
         "active_stop_risk_pct": str(active_stop_risk_pct),
     }
