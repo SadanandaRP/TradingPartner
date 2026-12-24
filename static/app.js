@@ -1226,7 +1226,7 @@ function renderDataFeedQuality(payload){
  const transportDiag=p.feed_diagnostics?.transport||{};
  const socket=p.feed_diagnostics?.socket||{};
  const socketRows=Array.isArray(socket.per_symbol)?socket.per_symbol:[];
- const symbols=Array.isArray(p.symbols)?p.symbols:[];
+ const symbols=Array.isArray(socket.per_symbol)?socket.per_symbol:(Array.isArray(p.symbols)?p.symbols.filter(item=>item&&typeof item==='object'):[]);
  const escHtml=value=>String(value??'—').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
  const fmtTime=stamp=>{const n=Number(stamp);return Number.isFinite(n)&&n>0?new Date(n*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'—';};
  const timeframeRows=['1m','5m','15m'].map(tf=>{
