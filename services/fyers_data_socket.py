@@ -733,6 +733,7 @@ def _validate_completed_candles(symbols, *, now_epoch):
             status="RUNNING", started_at=now_epoch, last_error=None,
             timeframe_symbols_checked={"1m": 0, "5m": 0, "15m": 0},
         )
+        current_feed_generation = int(_state.get("feed_generation") or 0)
         with _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK:
             _CANDLE_CONSTRUCTION_DIAGNOSTICS.clear()
         candle_copy = {
@@ -744,9 +745,14 @@ def _validate_completed_candles(symbols, *, now_epoch):
     from services.candle_store import read_candles
     for symbol in symbols:
         for minutes in (5, 15):
-            candle_copy[(symbol, minutes)] = read_candles(
+            stored_rows = read_candles(
                 symbol, minutes, completed_only=True, now_epoch=now_epoch,
             )
+            candle_copy[(symbol, minutes)] = [
+                row for row in stored_rows
+                if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+                and int(row.get("feed_generation") or 0) == current_feed_generation
+            ]
 
     results = {}
     checked = {"1m": 0, "5m": 0, "15m": 0}
@@ -802,18 +808,24 @@ def _validate_completed_candles(symbols, *, now_epoch):
                 if minutes in (5, 15):
                     source_minutes = 1 if minutes == 5 else 5
                     source_rows = candle_copy.get((symbol, source_minutes), [])
-                    if minutes == 15:
-                        # 15m diagnostics must inspect the same committed 5m
-                        # inputs that the 15m builder consumes, not the mutable
-                        # private 5m construction cache.
-                        from services.candle_store import read_candles
+                    if minutes == 5:
+                        # 5m diagnostics use the same committed 1m rows that
+                        # are recoverable from the canonical Candle Store.
                         source_rows = read_candles(
-                            symbol, 5, completed_only=True, now_epoch=now_epoch,
+                            symbol, 1, completed_only=True, now_epoch=now_epoch,
                         )
                         source_rows = [
                             row for row in source_rows
                             if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
-                            and row.get("complete") is True
+                            and int(row.get("feed_generation") or 0) == current_feed_generation
+                        ]
+                    elif minutes == 15:
+                        # 15m diagnostics inspect the same committed 5m inputs
+                        # consumed by the 15m state machine.
+                        source_rows = candle_copy.get((symbol, 5), [])
+                        source_rows = [
+                            row for row in source_rows
+                            if row.get("complete") is True
                             and row.get("all_constituents_socket_observed") is True
                         ]
                     target_rows = {
