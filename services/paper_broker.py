@@ -381,6 +381,28 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 )
                 if not final_quote_check["entry_eligible"]:
                     raise ValueError("FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID:"+",".join(final_quote_check["entry_rejection_reasons"]))
+                # Recheck daily exchange security controls from the local,
+                # validated FYERS NSE-CM master inside the serialized commit.
+                # This path is local-file only: it never consumes FYERS REST quota.
+                from services.scanner import load_instrument_tick_sizes
+                from services.market_data import display_symbol
+                from services.security_controls import evaluate_security_control
+                security_master = load_instrument_tick_sizes(allow_network=False)
+                symbol_key = display_symbol(symbol)
+                if (not security_master.get("valid")
+                        or symbol_key not in (security_master.get("tick_sizes") or {})
+                        or symbol_key not in (security_master.get("security_controls") or {})):
+                    raise ValueError("FINAL_SECURITY_CONTROL_MASTER_UNAVAILABLE_OR_STALE")
+                master_tick = Decimal(str(security_master["tick_sizes"][symbol_key]))
+                if tick_size is None or master_tick != Decimal(str(tick_size)):
+                    raise ValueError("FINAL_INSTRUMENT_TICK_SIZE_CHANGED")
+                security_decision = evaluate_security_control(
+                    security_master["security_controls"][symbol_key],
+                    side=side, ltp=latest_quote.get("ltp"),
+                )
+                if not security_decision["allowed"]:
+                    raise ValueError("FINAL_SECURITY_REGULATORY_CONTROL_BLOCKED:"
+                                     + ",".join(security_decision["reasons"]))
                 # The final serialized check requires current socket top-of-book
                 # size for both strategy and operator-authorized paper entries.
                 from services.quote_snapshot_store import read_depths
