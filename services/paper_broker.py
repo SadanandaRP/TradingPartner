@@ -571,6 +571,12 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
                     or (latest_quote.get("ltp") is not None
                         and str(latest_quote.get("ltp"))!=str(quote_snapshot.get("ltp")))):
                 raise ValueError("FINAL_EXIT_QUOTE_SNAPSHOT_SUPERSEDED_BEFORE_COMMIT")
+            if quote_snapshot.get("exit_liquidity_mode") == "L1_BEST_BID_ASK_PAPER_FALLBACK":
+                if (str(latest_quote.get("bid")) != str(quote_snapshot.get("l1_bid"))
+                        or str(latest_quote.get("ask")) != str(quote_snapshot.get("l1_ask"))
+                        or str(quote_snapshot.get("bid")) != str(quote_snapshot.get("l1_bid"))
+                        or str(quote_snapshot.get("ask")) != str(quote_snapshot.get("l1_ask"))):
+                    raise ValueError("FINAL_L1_FALLBACK_PRICES_DO_NOT_MATCH_LATEST_SOCKET_QUOTE")
             if quote_snapshot.get("depth_source")=="FYERS_DEPTH_SOCKET":
                 latest_depth=read_depths([canonical],max_age_seconds=15).get(canonical)
                 if (not latest_depth
