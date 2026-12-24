@@ -785,6 +785,7 @@ def start_rolling_indicator_worker():
         _HISTORY_SEEDS.clear()
         _ROLLING_STATES.clear()
         _LATEST_PAYLOADS.clear()
+        _STORE_DIAGNOSTICS.clear()
         _PENDING_PAYLOADS.clear()
         _STORE_REVISIONS.clear()
         _QUEUED_SYMBOLS.clear()
@@ -795,7 +796,6 @@ def start_rolling_indicator_worker():
             status="STARTING", published=0, processed=0, dropped=0,
             failed_symbols=0, last_error=None, last_processed_at=None, symbols={},
             last_calculation_duration_ms=None, max_calculation_duration_ms=0.0,
-
         )
         while True:
             try:
