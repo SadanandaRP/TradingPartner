@@ -222,7 +222,7 @@ def _start_worker(name, target):
             thread.start()
             return True
         except Exception as exc:
-            _LOGGER.exception("Could not launch immediate startup worker: %s", name)
+            _LOGGER.exception("Could not launch boundary-aligned startup worker: %s", name)
             _set_worker(
                 name, status="THREAD_LAUNCH_FAILED",
                 start_invocation_completed_at=_now(),
@@ -345,7 +345,7 @@ def schedule_authenticated_startup():
             _STATE["status"] = "DISPATCH_THREAD_LAUNCH_FAILED"
             _STATE["scheduler_error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
             _STATE["scheduler_completed_at"] = _now()
-            _LOGGER.exception("Could not launch immediate FYERS startup dispatch")
+            _LOGGER.exception("Could not launch five-minute-boundary FYERS startup dispatch")
         return _snapshot_locked()
 
 
