@@ -368,7 +368,7 @@ def next_dashboard_depth():
  """Return one detached depth-store row; never dispatch REST or touch socket internals."""
  if _scanner_priority_active():
   return {"status":"THROTTLED","retry_after_seconds":None,"item":None,
-   "reason":"Scanner priority is active; dashboard depth rotation is paused.",
+   "reason":"SCANNER_REST_PRIORITY",
    "entry_authorized":False,"live_orders_enabled":False}
  symbol,wait=_next_dashboard_depth_symbol()
  if symbol is None:
