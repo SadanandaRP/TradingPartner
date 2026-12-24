@@ -156,6 +156,15 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             raise ValueError("STRATEGY_ENTRY_METADATA_SCORE_OR_RUNWAY_INVALID")
         if not score_value.is_finite() or not Decimal("0") <= score_value <= Decimal("100"):
             raise ValueError("STRATEGY_ENTRY_METADATA_SCORE_INVALID")
+        try:
+            minimum_score=Decimal(str(entry_metadata["risk_checks"].get("minimum_score")))
+        except (InvalidOperation,TypeError,ValueError):
+            raise ValueError("STRATEGY_ENTRY_MINIMUM_SCORE_MISSING")
+        if (not minimum_score.is_finite() or minimum_score<Decimal("75")
+                or minimum_score>Decimal("100") or score_value<minimum_score):
+            raise ValueError("STRATEGY_ENTRY_SCORE_BELOW_REQUIRED_MINIMUM")
+        if entry_metadata["risk_checks"].get("trigger_valid") is not True:
+            raise ValueError("STRATEGY_ENTRY_TRIGGER_NOT_VALIDATED")
         if not runway_value.is_finite() or runway_value < Decimal("2"):
             raise ValueError("STRATEGY_ENTRY_METADATA_RUNWAY_BELOW_2R")
         contract = entry_metadata["execution_contract"]
