@@ -473,9 +473,12 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
 
 def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot,*,allow_clock_unverified=False):
     from services.market_data import validate_executable_exit_quote
+    l1_fallback = quote_snapshot.get("exit_liquidity_mode") == "L1_BEST_BID_ASK_PAPER_FALLBACK"
+    if l1_fallback and not allow_clock_unverified:
+        raise ValueError("L1_ONLY_EXIT_FALLBACK_RESERVED_FOR_AUTOMATIC_PROTECTIVE_EXITS")
     check=validate_executable_exit_quote(
         quote_snapshot, symbol=position["symbol"], side=position["side"],
-        quantity=int(position["quantity"]), require_depth=True, max_age_seconds=15,
+        quantity=int(position["quantity"]), require_depth=not l1_fallback, max_age_seconds=15,
     )
     if (quote_snapshot.get("source") not in {"FYERS","FYERS_DATA_SOCKET"}
             or quote_snapshot.get("quote_source") != "FYERS_QUOTE_SNAPSHOT_STORE"
@@ -561,9 +564,9 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
             if updated.rowcount!=1:raise ValueError("Position close lost a concurrent state race")
             ev=append_event_in_transaction(db,"PAPER_POSITION_CLOSED",{
                 "position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),
-                "estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"reason":reason,"excursion_metrics":excursion},created_at=closed_at)
+                "estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"reason":reason,"exit_liquidity_mode":quote_snapshot.get("exit_liquidity_mode") or ("L2_VERIFIED" if quote_snapshot.get("depth_source") in {"FYERS_DEPTH_SOCKET","FYERS_DEPTH"} else "L1_VERIFIED"),"excursion_metrics":excursion},created_at=closed_at)
             db.execute("COMMIT")
         except Exception:
             db.execute("ROLLBACK")
             raise
-    return {"position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),"estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"excursion_metrics":excursion,"journal":ev}
+    return {"position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),"estimated_costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_liquidity_mode":quote_snapshot.get("exit_liquidity_mode") or ("L2_VERIFIED" if quote_snapshot.get("depth_source") in {"FYERS_DEPTH_SOCKET","FYERS_DEPTH"} else "L1_VERIFIED"),"excursion_metrics":excursion,"journal":ev}
