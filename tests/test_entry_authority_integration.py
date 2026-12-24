@@ -60,7 +60,7 @@ def test_paper_broker_rechecks_entry_cutoff_inside_commit(isolated_db, monkeypat
     }
     with pytest.raises(ValueError, match="FINAL_NSE_ENTRY_WINDOW_CLOSED_OR_UNVERIFIED"):
         open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05",
-            "98", "104", strategy_managed=False, quote_snapshot=quote,
+            "98.60", "104", strategy_managed=False, quote_snapshot=quote,
             require_market_session=True, tick_size="0.05",
             session_key="paper_entry:2026-12-07:RELIANCE")
 
