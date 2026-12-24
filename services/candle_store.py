@@ -444,6 +444,7 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                         socket_latest.get("constituent_diagnostics") or []
                     ) if socket_latest else [],
                     "history_latest_completed_timestamp": history_latest.get("timestamp") if history_latest else None,
+                    "history_latest_timestamp_source": history_latest.get("timestamp_source") if history_latest else None,
                     "history_latest_completed_age_seconds": (
                         round(now - (int(history_latest["timestamp"]) + minutes * 60), 3)
                         if history_latest else None
