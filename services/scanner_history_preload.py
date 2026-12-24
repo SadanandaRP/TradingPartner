@@ -165,31 +165,42 @@ def _intraday_history_validation(symbol, rows, local_date):
 
 
 def _rolling_session_continuity(rows, minutes: int):
-    """Validate each observed prior-session series as a contiguous real-bar prefix."""
+    """Validate observed historical timestamps and count gaps without rejecting sessions."""
     interval = int(minutes) * 60
-    minimum, maximum = (72, 75) if minutes == 5 else (24, 25)
     by_day = {}
-    for row in rows or []:
-        stamp = int(row["timestamp"])
-        local = datetime.fromtimestamp(stamp, IST)
-        if local.second or local.microsecond or stamp % interval:
-            return {"valid": False, "session_count": len(by_day),
-                    "invalid_sessions": {local.date().isoformat(): "MISALIGNED_TIMESTAMP"},
-                    "reason": "MISALIGNED_TIMESTAMP"}
-        by_day.setdefault(local.date().isoformat(), []).append(stamp)
     invalid = {}
+    for row in rows or []:
+        try:
+            stamp = int(row["timestamp"])
+            local = datetime.fromtimestamp(stamp, IST)
+            if local.second or local.microsecond or stamp % interval:
+                invalid[local.date().isoformat()] = "MISALIGNED_TIMESTAMP"
+                continue
+            by_day.setdefault(local.date().isoformat(), []).append(stamp)
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            invalid["UNKNOWN_DATE"] = "MALFORMED_TIMESTAMP"
+    gap_count = 0
+    gap_samples = []
     for day, stamps in sorted(by_day.items()):
         ordered = sorted(stamps)
-        first = datetime.fromtimestamp(ordered[0], IST)
-        if (first.hour, first.minute) != (9, 15):
-            invalid[day] = "SESSION_DOES_NOT_START_AT_09_15"
-        elif not minimum <= len(ordered) <= maximum:
-            invalid[day] = f"SESSION_BAR_COUNT_OUTSIDE_{minimum}_TO_{maximum}"
-        elif any(b - a != interval for a, b in zip(ordered, ordered[1:])):
-            invalid[day] = "MISSING_OR_DUPLICATE_INTERVAL_IN_SESSION"
-    return {"valid": not invalid, "session_count": len(by_day),
-            "invalid_sessions": invalid,
-            "reason": None if not invalid else "HISTORICAL_SESSION_CONTINUITY_FAILED"}
+        if len(ordered) != len(set(ordered)):
+            invalid[day] = "DUPLICATE_TIMESTAMP"
+            continue
+        for left, right in zip(ordered, ordered[1:]):
+            if right - left > interval:
+                missing = max(1, (right - left) // interval - 1)
+                gap_count += missing
+                if len(gap_samples) < 10:
+                    gap_samples.append({
+                        "session": day, "previous_timestamp": left,
+                        "next_timestamp": right, "missing_intervals": missing,
+                    })
+    return {
+        "valid": not invalid, "session_count": len(by_day),
+        "invalid_sessions": invalid, "gap_intervals": gap_count,
+        "gap_samples": gap_samples,
+        "reason": None if not invalid else "HISTORICAL_TIMESTAMP_VALIDATION_FAILED",
+    }
 
 
 def _confirm_history_store_publication(symbol, minutes, rows, *, timeout_seconds=20.0):
@@ -349,7 +360,7 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
     fifteen_continuity = _rolling_session_continuity(fifteen, 15)
     continuity_valid = five_continuity["valid"] and fifteen_continuity["valid"]
     continuity_error = None if continuity_valid else (
-        "HISTORICAL_SESSION_CONTINUITY_FAILED: "
+        "HISTORICAL_TIMESTAMP_VALIDATION_FAILED: "
         f"5m_invalid={five_continuity['invalid_sessions']}; "
         f"15m_invalid={fifteen_continuity['invalid_sessions']}"
     )
@@ -440,6 +451,10 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
         "history_continuity_15m_sessions": fifteen_continuity["session_count"],
         "history_continuity_invalid_5m_sessions": five_continuity["invalid_sessions"],
         "history_continuity_invalid_15m_sessions": fifteen_continuity["invalid_sessions"],
+        "history_continuity_5m_gap_intervals": five_continuity["gap_intervals"],
+        "history_continuity_15m_gap_intervals": fifteen_continuity["gap_intervals"],
+        "history_continuity_5m_gap_samples": five_continuity["gap_samples"],
+        "history_continuity_15m_gap_samples": fifteen_continuity["gap_samples"],
         "store_5m_publication_status": publication_5m["status"],
         "store_15m_publication_status": publication_15m["status"],
         "store_5m_committed_rows": publication_5m["committed_rows"],
@@ -537,6 +552,10 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
             intraday_history_continuity_15m_sessions=intraday_summary["history_continuity_15m_sessions"],
             intraday_history_continuity_invalid_5m_sessions=intraday_summary["history_continuity_invalid_5m_sessions"],
             intraday_history_continuity_invalid_15m_sessions=intraday_summary["history_continuity_invalid_15m_sessions"],
+            intraday_history_continuity_5m_gap_intervals=intraday_summary["history_continuity_5m_gap_intervals"],
+            intraday_history_continuity_15m_gap_intervals=intraday_summary["history_continuity_15m_gap_intervals"],
+            intraday_history_continuity_5m_gap_samples=intraday_summary["history_continuity_5m_gap_samples"],
+            intraday_history_continuity_15m_gap_samples=intraday_summary["history_continuity_15m_gap_samples"],
             intraday_store_5m_publication_status=intraday_summary["store_5m_publication_status"],
             intraday_store_15m_publication_status=intraday_summary["store_15m_publication_status"],
             intraday_store_5m_committed_rows=intraday_summary["store_5m_committed_rows"],
