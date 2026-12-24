@@ -223,41 +223,53 @@ def daily_paper_stats(now=None):
       "consecutive_losses":consecutive_losses,"mark_available":True,"journal_available":True,
       "session_date":current.date().isoformat(),**weekly_state}
 
-def active_position_stop_risk(positions, *, include_details=False):
-    """Estimate open stop risk with the same spread/slippage model as new entries.
+def active_position_stop_risk(positions, *, include_details=False, quote_rows=None):
+    """Estimate open stop risk using the wider of entry and current socket spreads.
 
     Breakeven/profit-locked stops retain the existing 0.35R residual reserve.
-    Legacy rows without entry spread use a fresh socket quote's current spread
-    as an explicitly identified proxy; missing/stale quotes still fail closed.
+    Every active position needs a fresh socket quote so a spread widening since
+    entry cannot silently understate the account's current stop-risk exposure.
     """
     total=Decimal("0");issues=[];legacy_proxy_symbols=[]
-    legacy_symbols=list(dict.fromkeys(
-        str(p.get("symbol") or "").strip() for p in positions
-        if p.get("status")=="OPEN" and p.get("entry_spread_pct") is None and p.get("symbol")
-    ))
-    legacy_spreads={}
-    if legacy_symbols:
+    active=[p for p in positions if p.get("status")=="OPEN"]
+    current_spreads={}
+    canonical_by_symbol={}
+    if active:
         try:
             from services.quote_snapshot_store import read_quotes
             from services.market_data import canonical_symbol,validate_quote
-            canonical=[canonical_symbol(symbol) for symbol in legacy_symbols]
-            quote_rows=read_quotes(canonical,max_age_seconds=15)
-            for symbol in canonical:
-                quote=quote_rows.get(symbol)
-                if not quote: continue
-                check=validate_quote(bid=quote.get("bid"),ask=quote.get("ask"),
-                    ltp=quote.get("ltp"),volume=quote.get("volume"),
-                    timestamp=quote.get("last_trade_timestamp"),
-                    received_at=quote.get("received_at"),max_age_seconds=15)
-                if not check.get("quote_valid"): continue
-                bid=_decimal(quote["bid"],"legacy_bid");ask=_decimal(quote["ask"],"legacy_ask")
+            canonical_symbols=list(dict.fromkeys(
+                canonical_symbol(p.get("symbol") or "") for p in active
+            ))
+            current_quotes=(quote_rows if quote_rows is not None
+                            else read_quotes(canonical_symbols,max_age_seconds=15))
+            for symbol in canonical_symbols:
+                quote=current_quotes.get(symbol)
+                if not quote or quote.get("source")!="FYERS_DATA_SOCKET":
+                    continue
+                check=validate_quote(
+                    bid=quote.get("bid"),ask=quote.get("ask"),ltp=quote.get("ltp"),
+                    volume=quote.get("volume"),timestamp=quote.get("last_trade_timestamp"),
+                    received_at=quote.get("received_at"),max_age_seconds=15,
+                )
+                if not check.get("quote_valid"):
+                    continue
+                bid=_decimal(quote["bid"],"active_position_bid")
+                ask=_decimal(quote["ask"],"active_position_ask")
                 midpoint=(bid+ask)/Decimal("2")
                 if midpoint>0 and ask>=bid:
-                    legacy_spreads[symbol]=(ask-bid)/midpoint*Decimal("100")
+                    current_spreads[symbol]=(ask-bid)/midpoint*Decimal("100")
         except (ImportError,KeyError,TypeError,ValueError,ArithmeticError):
-            legacy_spreads={}
-    for p in positions:
-        if p.get("status")!="OPEN":continue
+            current_spreads={}
+        for position in active:
+            try:
+                canonical_by_symbol[str(position.get("symbol") or "")]=canonical_symbol(
+                    position.get("symbol") or ""
+                )
+            except (NameError,TypeError,ValueError):
+                pass
+
+    for p in active:
         try:
             entry=_decimal(p["entry_price"],"open_entry")
             stop=_decimal(p["stop_loss"],"open_stop")
@@ -279,13 +291,19 @@ def active_position_stop_risk(positions, *, include_details=False):
             if residual<=0:
                 reserve=initial_r*Decimal(".35")
                 effective_stop=(entry-reserve if side=="LONG" else entry+reserve)
-            spread=p.get("entry_spread_pct")
-            if spread is None:
-                from services.market_data import canonical_symbol
-                spread=legacy_spreads.get(canonical_symbol(p.get("symbol") or ""))
-                if spread is None:
-                    raise ValueError("legacy position has no fresh quote for current-spread risk proxy")
+            from services.market_data import canonical_symbol
+            symbol=canonical_symbol(p.get("symbol") or "")
+            current_spread=current_spreads.get(symbol)
+            if current_spread is None:
+                raise ValueError("fresh current socket spread unavailable")
+            stored_spread=p.get("entry_spread_pct")
+            if stored_spread is None:
+                spread=current_spread
                 legacy_proxy_symbols.append(str(p.get("symbol") or "UNKNOWN"))
+            else:
+                # Keep the wider assumption: the stop model must not become
+                # cheaper merely because today's spread temporarily narrowed.
+                spread=max(_decimal(stored_spread,"entry_spread_pct"),current_spread)
             economics=stop_risk_rupees(
                 entry_price=entry,stop_price=effective_stop,quantity=int(qty),side=side,
                 spread_pct=spread,slippage_multiplier=p.get("stop_slippage_multiplier"),
