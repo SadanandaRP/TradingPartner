@@ -37,10 +37,11 @@ def _update(**values):
         _state.update(values)
 
 
-def entry_readiness(*, max_cycle_age_seconds=12):
+def entry_readiness(*, active_positions=None, max_cycle_age_seconds=12):
     """Require a live, recently successful guardian when paper positions are open."""
     state = snapshot()
-    active = [p for p in positions() if p.get("status") == "OPEN"]
+    source_positions = positions() if active_positions is None else active_positions
+    active = [p for p in source_positions if p.get("status") == "OPEN"]
     if not active:
         return {"ready": True, "required": False, "reason": None, "open_positions": 0,
                 "guardian": state}
