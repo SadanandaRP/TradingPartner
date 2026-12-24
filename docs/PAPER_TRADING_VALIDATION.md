@@ -18,7 +18,7 @@ This plan validates the local paper workflow. It does not enable broker orders, 
 - Initial stop is based on the pullback extreme plus/minus 0.5 × ATR14, subject to the strategy's minimum and maximum stop-distance checks and instrument tick rounding.
 - Guardian profit-lock levels use cost-adjusted peak R: below 1.55R no lock; 1.55–2R lock 0R; 2–2.5R lock 1.80R; 2.5–3R lock 2.15R; at/above 3R lock peak R minus 0.45R, minimum 2.15R.
 - A hard 2% adverse-price stop is applied. Stop improvements require at least max(0.25R, ₹0.15) and a three-second cooldown. Stops are not loosened.
-- Strategy target price is calculated from available runway and stored with the paper position. The current guardian does not implement an explicit target-hit/TAKE_PROFIT close trigger. Do not count a stored target as an executed TP.
+- Strategy target price is calculated from available runway and stored with the paper position. The guardian initiates an `AUTO_TARGET` simulated close when the executable-side mark reaches the target; the exit remains subject to fresh quote validation and the paper slippage model.
 - EOD square-off is attempted from 15:12 IST and prior-session positions are handled as recovery exits when clock health is valid.
 - Exits require fresh, valid FYERS executable quote/depth. A data failure is not replaced with an invented fill.
 
@@ -32,7 +32,7 @@ This plan validates the local paper workflow. It does not enable broker orders, 
 | Scanner | Verify 300-second cadence, single-flight ownership, per-symbol diagnostics and complete all-symbol decision ledger. Confirm scanner consumes Data Feed's candle/session-volume/RVOL preparation without repeating those calculations, performs one final ranking pass and evaluates each ranked candidate once. Missing one symbol must not silently drop other symbols or the missing symbol's ledger row. |
 | Paper-entry authority | Trace signal -> final quote/depth -> session/clock/instrument -> kill switch/journal -> daily/consecutive/weekly risk, slots and duplicate checks -> persisted paper position. Confirm rejected candidates record explicit reasons. |
 | Weekly risk circuit breaker | Verify the ISO-week baseline is persisted, 5% warning is journaled without reducing sizing, 8% loss latches the entry halt, open-position marks include costs, restart preserves the halt, new ISO week resets it, and guardian exits remain active. |
-| Guardian and exits | Verify initial stop and target are persisted; exercise long/short executable-side stop triggers, each profit-lock threshold, hard-stop behavior, tick rounding, cooldown, EOD/prior-session exits, stale/missing quote and depth, SQLite contention and one-position failure while other positions remain managed. Explicitly verify that TP is not represented as an automatic exit until its trigger exists. |
+| Guardian and exits | Verify initial stop and target are persisted; exercise long/short executable-side stop triggers, each profit-lock threshold, hard-stop behavior, tick rounding, cooldown, EOD/prior-session exits, stale/missing quote and depth, SQLite contention and one-position failure while other positions remain managed. Verify the long/short executable-side `AUTO_TARGET` path, exit quote validation and persisted close reason. |
 | Persistence and shutdown | Verify journal integrity and durable paper state; stop every worker; confirm the process lock remains held if any worker is still alive. |
 | Evidence and reporting | Reconcile closed strategy-managed paper trades, costs, drawdown, R, MAE/MFE and session evidence from persisted records. Preserve zero-trade and insufficient-evidence sessions. |
 
@@ -48,7 +48,7 @@ Do not mark portfolio risk protection complete by checking individual constants 
 - [ ] Weekly 5% warning is journaled without changing sizing.
 - [ ] Weekly 8% halt is persisted, survives restart, blocks the final broker transaction, and expires only at the next ISO-week baseline.
 - [ ] Weekly and daily calculations include open-position marks, costs, stale/missing quote fail-closed behaviour, and do not force-liquidate positions.
-- [ ] Peak-to-trough drawdown protection is currently **NOT IMPLEMENTED / NOT VERIFIED**. Do not mark this checklist item complete until a high-water mark, drawdown threshold, persistent halt/reset policy, risk-assessment check and independent final broker check are implemented and verified.
+- [ ] Verify the persistent peak-equity high-water mark, configurable 10% default drawdown threshold, open-position MTM/cost inclusion, risk-assessment block, final broker recheck, journal transitions and recovery behaviour. This source implementation is present but remains **NOT RUNTIME-VERIFIED** until authorized tests and operational evidence are collected.
 - [ ] Every halt has a clear operator-visible reason and journal event; confirm how and when it can be reset.
 
 The previous review missed weekly loss protection because it focused on per-trade/daily/consecutive controls without reconciling the complete portfolio-risk plan against executable entry gates. Future reviews must use this checklist and distinguish verified enforcement from helpers, planned controls and documentation.
@@ -106,9 +106,9 @@ Use `docs/LAYER_VALIDATION_2026-12-20.md` as the current source-review snapshot 
 
 Automatic paper mode is explicitly an uncalibrated research experiment. The automatic branch bypasses calibration evidence and release approval only; it still evaluates its other operational and risk gates. Source inspection confirms that this branch requires a fresh, valid two-sided L1 quote and does not require L2 depth. The L2 depth gate belongs to the separate non-automatic authorization path. Keep the branch distinction covered by regression tests.
 
-The source review also confirms that a stored strategy target is not an active automatic take-profit trigger. The guardian currently relies on protective-stop and time-based exit paths. Keep target-hit behavior marked NOT IMPLEMENTED until an explicit close path and long/short regression tests exist.
+The current guardian contains an executable-side target-hit close path (`AUTO_TARGET`) for long and short positions. This implementation must still be covered by authorized long/short regression tests and paper-session evidence.
 
-A peak-equity/high-water-mark drawdown halt remains NOT IMPLEMENTED / NOT VERIFIED. Daily, consecutive-loss and weekly limits are separate controls and do not substitute for it.
+A persistent peak-equity drawdown circuit breaker is now implemented in source with a 10% default threshold and final broker recheck. It remains NOT RUNTIME-VERIFIED until tests and operational evidence are collected.
 
 The latest reported CI run for commit `88b0e38e` failed. The source review is not a test pass. Record individual failure names and classify them as product defect, stale test contract, environment issue or protected socket/candle regression before changing code. Do not weaken assertions or alter socket/candle construction as a cleanup shortcut.
 
