@@ -166,13 +166,25 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         allowed_regimes={"STRONG_BULLISH","WEAK_BULLISH","STRONG_BEARISH","WEAK_BEARISH"}
         hysteresis=market_context.get("hysteresis") or {}
         signal_gate=market_context.get("signal_gate") or {}
+        try:
+            confirmations=int(hysteresis.get("confirmations") or 0)
+            required_confirmations=int(hysteresis.get("required") or 0)
+        except (TypeError,ValueError,OverflowError):
+            confirmations=required_confirmations=0
         if (market_regime not in allowed_regimes
                 or market_context.get("entries_allowed") is not True
                 or hysteresis.get("confirmed") is not True
+                or confirmations<2 or required_confirmations!=2
                 or signal_gate.get("allowed") is not True
                 or str(signal_gate.get("regime") or "").upper()!=market_regime):
             raise ValueError("STRATEGY_ENTRY_MARKET_REGIME_OR_HYSTERESIS_NOT_AUTHORIZED")
         expected_minimum_score=Decimal("82") if market_regime in {"WEAK_BULLISH","WEAK_BEARISH"} else Decimal("75")
+        try:
+            signal_gate_minimum=Decimal(str(signal_gate.get("minimum_score")))
+        except (InvalidOperation,TypeError,ValueError):
+            raise ValueError("STRATEGY_ENTRY_MARKET_REGIME_MINIMUM_SCORE_MISSING")
+        if signal_gate_minimum!=expected_minimum_score:
+            raise ValueError("STRATEGY_ENTRY_MARKET_REGIME_MINIMUM_SCORE_MISMATCH")
         if (not minimum_score.is_finite() or minimum_score!=expected_minimum_score
                 or score_value<minimum_score):
             raise ValueError("STRATEGY_ENTRY_SCORE_BELOW_REGIME_MINIMUM")
