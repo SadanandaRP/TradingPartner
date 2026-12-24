@@ -644,13 +644,13 @@ def session_prefix_diagnostics(session_date=None):
 
 
 def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None, budget_wait_seconds: float = 1.5, wait_deadline_monotonic: float | None = None, require_session_prefix: bool = False, force_history_refresh: bool = False, refresh_incomplete_prefix: bool = True, socket_only_current_session: bool = False, require_cached: bool = False):
-    """Return session history with price-valid local stream bars preferred for today.
+    """Return intraday history exclusively from Candle Store.
 
-    Historical REST candles provide prior-session context. When
-    socket_only_current_session=True, the request ends on the previous calendar
-    day and current-session bars must come exclusively from the canonical local
-    WebSocket candle cache. Missing/stale socket bars fail closed; no REST
-    current-session prefix or fallback is permitted. No candles are synthesized.
+    Historical provider rows are published by scanner_history_preload with
+    FYERS_HISTORY_BOOTSTRAP provenance. Current-session rows must come from the
+    live socket builder's Candle Store publication. This reader never fetches
+    intraday REST data or reads a socket-owned candle cache. Missing/stale live
+    rows fail closed; no synthetic candles or REST fallback are permitted.
     """
     from datetime import datetime, timezone
     from zoneinfo import ZoneInfo
