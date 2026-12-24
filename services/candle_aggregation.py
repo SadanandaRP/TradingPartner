@@ -793,6 +793,7 @@ def _worker() -> None:
             with _LOCK:
                 _STATE["queue_overflows"] += 1
                 _STATE["overflow_latched"] = True
+                _STATE["last_error"] = "AGGREGATION_EVENT_HANDOFF_OVERFLOW"
                 _STATE["status"] = "DEGRADED"
         with _LOCK:
             _STATE["queue_depth"] = _QUEUE.qsize()
