@@ -15,9 +15,12 @@ import math
 import queue
 import threading
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Iterable
 
 _logger = logging.getLogger("tradingpartner.candle_store")
+_IST = ZoneInfo("Asia/Kolkata")
 _TIMEFRAMES = (1, 5, 15)
 _MAX_ROWS_PER_SERIES = 3000
 _PUBLISH_QUEUE = queue.Queue(maxsize=8192)
@@ -158,6 +161,7 @@ def _valid_row(source_row: dict, minutes: int, now: float, source: str):
                   ("open", "high", "low", "close", "volume")]
         op, high, low, close, volume = values
         if (stamp <= 0 or stamp % (minutes * 60)
+                or stamp + minutes * 60 > now
                 or not all(math.isfinite(value) for value in values)
                 or min(op, high, low, close) <= 0 or volume < 0
                 or high < max(op, close, low) or low > min(op, close, high)):
@@ -211,6 +215,20 @@ def _writer_worker() -> None:
                     valid_rows.append(row)
             with _LOCK:
                 series = _ROWS.setdefault(key, OrderedDict())
+                # A newer live-feed generation invalidates old same-session
+                # socket rows, while preserving prior-session history for warm-up.
+                previous_generation = int(_SERIES_GENERATIONS.get(key, 0))
+                if (source == "FYERS_SOCKET_CANDLE_BUILDER"
+                        and int(feed_generation) > previous_generation):
+                    today = datetime.fromtimestamp(now, _IST).date()
+                    series = OrderedDict(
+                        (stamp, row) for stamp, row in series.items()
+                        if not (
+                            row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+                            and datetime.fromtimestamp(int(stamp), _IST).date() == today
+                        )
+                    )
+                    _ROWS[key] = series
                 # A builder rebuild replaces only the affected buckets. History
                 # can never erase or overwrite a socket-built row.
                 for stamp in replacements:
