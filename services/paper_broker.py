@@ -471,10 +471,10 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             raise
     return {"position_id":pid,"symbol":symbol,"side":side,"quantity":qty,"entry_price":str(entry),"stop_loss":str(sl),"target_price":str(tp),"status":"OPEN","strategy_managed":bool(strategy_managed),"journal":ev,"strategy_journal":strategy_ev}
 
-def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot,*,allow_clock_unverified=False):
+def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot,*,allow_clock_unverified=False,allow_l1_fallback=False):
     from services.market_data import validate_executable_exit_quote
     l1_fallback = quote_snapshot.get("exit_liquidity_mode") == "L1_BEST_BID_ASK_PAPER_FALLBACK"
-    if l1_fallback and not allow_clock_unverified:
+    if l1_fallback and not allow_l1_fallback:
         raise ValueError("L1_ONLY_EXIT_FALLBACK_RESERVED_FOR_AUTOMATIC_PROTECTIVE_EXITS")
     check=validate_executable_exit_quote(
         quote_snapshot, symbol=position["symbol"], side=position["side"],
@@ -509,7 +509,7 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
     with connect() as read_db:
         pre=read_db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
     if not pre:raise ValueError("Open paper position not found or already closed")
-    _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason in {"AUTO_STOP","AUTO_TARGET"}))
+    _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason in {"AUTO_STOP","AUTO_TARGET"}),allow_l1_fallback=(reason in {"AUTO_STOP","AUTO_TARGET","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}))
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
@@ -524,6 +524,7 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
             exit_check=_validate_exit_snapshot(
                 p,bid_d,ask_d,quote_snapshot,
                 allow_clock_unverified=(reason in {"AUTO_STOP","AUTO_TARGET"}),
+                allow_l1_fallback=(reason in {"AUTO_STOP","AUTO_TARGET","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}),
             )
             from services.quote_snapshot_store import read_quotes, read_depths
             from services.market_data import canonical_symbol
