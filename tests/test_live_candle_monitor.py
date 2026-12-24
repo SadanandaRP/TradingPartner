@@ -3,7 +3,7 @@ from routers import api
 
 
 def test_paper_candle_monitor_uses_local_socket_cache_only(monkeypatch):
-    from services import fyers_data_socket as stream
+    from services import candle_store
 
     opened = [{
         "position_id": "PAPER-1",
@@ -22,45 +22,38 @@ def test_paper_candle_monitor_uses_local_socket_cache_only(monkeypatch):
     }]
     calls = []
     monkeypatch.setattr(api, "positions", lambda: opened)
-    monkeypatch.setattr(stream, "snapshot", lambda: {
-        "connected": True,
-        "recovery_required": False,
-        "symbol_health": {
-            "NSE:RELIANCE-EQ": {
-                "quote_fresh": True,
-                "last_trade_age_seconds": 1.2,
-            }
-        },
+    monkeypatch.setattr(candle_store, "diagnostics", lambda expected_symbols=None: {
+        "status": "RUNNING", "worker_alive": True, "overflow_latched": False,
+        "queue_depth": 0,
     })
-    monkeypatch.setattr(stream, "candle_snapshot", lambda symbol, minutes, completed_only:
-                        calls.append((symbol, minutes, completed_only)) or bars)
+    monkeypatch.setattr(candle_store, "read_candles", lambda symbol, interval, limit=100:
+                        calls.append((symbol, interval, limit)) or bars)
 
     result = api.paper_candle_monitor()
 
-    assert calls == [("NSE:RELIANCE-EQ", 1, False)]
-    assert result["source"] == "FYERS_WEBSOCKET"
-    assert result["data_access"] == "LOCAL_SOCKET_CACHE"
+    assert calls == [("RELIANCE", 1, 100)]
+    assert result["source"] == "CANDLE_STORE_READ_ONLY"
+    assert result["data_access"] == "READ_ONLY_CANDLE_STORE"
     assert result["live_orders_enabled"] is False
-    assert result["positions"]["PAPER-1"]["status"] == "LIVE"
+    assert result["positions"]["PAPER-1"]["status"] == "AVAILABLE"
     assert result["positions"]["PAPER-1"]["candles"][0]["open"] == 100.0
     assert result["positions"]["PAPER-1"]["candles"][0]["volume"] == 1200.0
 
 
 def test_paper_candle_monitor_reports_waiting_when_socket_is_disconnected(monkeypatch):
-    from services import fyers_data_socket as stream
+    from services import candle_store
 
     monkeypatch.setattr(api, "positions", lambda: [{
         "position_id": "PAPER-2", "symbol": "INFY", "status": "OPEN",
     }])
-    monkeypatch.setattr(stream, "snapshot", lambda: {
-        "connected": False,
-        "recovery_required": False,
-        "symbol_health": {},
+    monkeypatch.setattr(candle_store, "diagnostics", lambda expected_symbols=None: {
+        "status": "RUNNING", "worker_alive": True, "overflow_latched": False,
+        "queue_depth": 0,
     })
-    monkeypatch.setattr(stream, "candle_snapshot", lambda *args, **kwargs: [])
+    monkeypatch.setattr(candle_store, "read_candles", lambda *args, **kwargs: [])
 
     result = api.paper_candle_monitor()
 
-    assert result["connected"] is False
-    assert result["positions"]["PAPER-2"]["status"] == "WAITING"
+    assert result["connected"] is None
+    assert result["positions"]["PAPER-2"]["status"] == "WAITING_FOR_CANDLE_STORE"
     assert result["positions"]["PAPER-2"]["candles"] == []
