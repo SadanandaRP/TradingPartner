@@ -30,6 +30,7 @@ _LOCK = threading.RLock()
 _QUEUE_OVERFLOW_EVENT = threading.Event()
 _ROWS: dict[tuple[str, int], OrderedDict[int, dict]] = {}
 _SERIES_GENERATIONS: dict[tuple[str, int], int] = {}
+_SYMBOL_FEED_GENERATIONS: dict[str, int] = {}
 _SYMBOL_REVISIONS: dict[str, int] = {}
 _STATE = {
     "status": "STOPPED",
@@ -215,20 +216,26 @@ def _writer_worker() -> None:
                     valid_rows.append(row)
             with _LOCK:
                 series = _ROWS.setdefault(key, OrderedDict())
-                # A newer live-feed generation invalidates old same-session
-                # socket rows, while preserving prior-session history for warm-up.
-                previous_generation = int(_SERIES_GENERATIONS.get(key, 0))
+                # A newer live-feed generation invalidates all old same-session
+                # socket rows for this symbol across 1m/5m/15m in one writer
+                # transaction, while preserving historical warm-up rows.
+                previous_generation = int(_SYMBOL_FEED_GENERATIONS.get(symbol, 0))
                 if (source == "FYERS_SOCKET_CANDLE_BUILDER"
                         and int(feed_generation) > previous_generation):
                     today = datetime.fromtimestamp(now, _IST).date()
-                    series = OrderedDict(
-                        (stamp, row) for stamp, row in series.items()
-                        if not (
-                            row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
-                            and datetime.fromtimestamp(int(stamp), _IST).date() == today
+                    for series_key, existing_rows in tuple(_ROWS.items()):
+                        if series_key[0] != symbol:
+                            continue
+                        _ROWS[series_key] = OrderedDict(
+                            (stamp, existing_row)
+                            for stamp, existing_row in existing_rows.items()
+                            if not (
+                                existing_row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+                                and datetime.fromtimestamp(int(stamp), _IST).date() == today
+                            )
                         )
-                    )
-                    _ROWS[key] = series
+                    series = _ROWS.setdefault(key, OrderedDict())
+                    _SYMBOL_FEED_GENERATIONS[symbol] = int(feed_generation)
                 # A builder rebuild replaces only the affected buckets. History
                 # can never erase or overwrite a socket-built row.
                 for stamp in replacements:
