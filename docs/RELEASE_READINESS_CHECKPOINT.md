@@ -3,7 +3,7 @@
 Last updated: 2026-12-25 (IST)
 Working branch: `main`
 Baseline HEAD inspected: `514e90850a7278ba98a02df6377a536f7534407a`
-Latest source HEAD before this checkpoint update: `59d13124e6188b6845f7fa9ed8bef2c85f04479f`
+Latest source HEAD before this checkpoint update: `a270e15d39ce83bab47b7239e133672598308e67`
 
 ## Purpose and recovery rule
 
@@ -70,7 +70,7 @@ FYERS WebSocket ticks -> completed 1m -> completed 5m -> completed 15m -> canoni
 ## Baseline repository state
 
 - Initial inspected `main` HEAD: `514e90850a7278ba98a02df6377a536f7534407a`.
-- Subsequent source commits: `046682b223fcdcccd630423ecb6837215007bfc0`, `574242936f9bccf7e71340a54bf12735dc077e23`.
+- Subsequent source commits: `046682b223fcdcccd630423ecb6837215007bfc0`, `574242936f9bccf7e71340a54bf12735dc077e23`, `59d13124e6188b6845f7fa9ed8bef2c85f04479f`.
   - `59d13124e6188b6845f7fa9ed8bef2c85f04479f`: corrected the historical v22 status document, which incorrectly described 1× cash-only sizing as current; it now records the active 2-position, 4× paper MIS simulation ceiling and clarifies that broker margin eligibility is not verified.
 - Parent: `370bd220c7c5dfb3503dc2506af70f984e771ca1`.
 - Prior parent: `61139c4e0b722b01ccc3028dfbd1bbb9f5e6d8f3`.
@@ -120,8 +120,9 @@ Latest automatically triggered run #4485: `51655706603`, job `159672426189`, com
 - Manual tests: not authorized; do not run.
 - Full layer-by-layer audit: in progress; focused source review now includes paper broker, guardian, risk, execution contract/policy, scanner preparation, rolling indicators, entry authority, history adapter, and lifecycle/docs. Dashboard/API end-to-end contract review remains pending.
 - Two source-level fixes committed on `main` as above; neither has been test-verified because manual tests are not authorized.
-- Root-cause triage of CI failures: pending.
-- Dashboard/API end-to-end verification: pending.
+- Root-cause triage of CI failures: partial. Reviewed detailed failure traces for canonical candle evidence and paper security-master cases; those fixtures omit current required 15m/generation/rolling-indicator evidence or use non-watchlist generic symbols, so they do not justify weakening production gates. Socket/history legacy expectations remain protected/unresolved.
+- Dashboard/API static contract review: inspected the Data Feed Quality API and its global-vs-per-symbol gating, plus `static/app.js` and `static/index.html` references. Missing legacy DOM IDs are guarded or are created dynamically; the current candle construction, Candle Store publication and per-symbol preparation tables have corresponding markup. Dynamic browser/runtime behavior remains unverified.
+- Paper execution/exit review: confirmed the active two-slot ceiling is enforced by the broker, candidate policy and config; 4× MIS is a simulation ceiling with a 25% reserve; final paper commit rechecks net RR after charges/spread/slippage, active stop risk, margin, participation and depth. Guardian L2 exits calculate depth-swept VWAP; insufficient verified L2 capacity blocks rather than falling back to an optimistic L1 fill. AUTO_STOP applies the configured additional adverse slippage model. These are source-level findings, not runtime verification.
 - Final release gates: pending.
 
 ## Next work sequence
@@ -140,4 +141,4 @@ Latest automatically triggered run #4485: `51655706603`, job `159672426189`, com
 ## Change log
 
 - 2026-12-25: Created initial durable checkpoint from the inspected `main` HEAD and latest available CI evidence.
-- 2026-12-25: Triaged CI #4485 failure log; corrected manual paper-entry preflight diagnostic ordering and per-symbol scanner-preparation summary semantics. Reconciled stale v22 documentation with the active paper MIS configuration. No tests were run manually. Current main source HEAD before checkpoint refresh: `59d13124e6188b6845f7fa9ed8bef2c85f04479f`.
+- 2026-12-25: Triaged CI #4485 failure log; corrected manual paper-entry preflight diagnostic ordering and per-symbol scanner-preparation summary semantics. Reconciled stale v22 documentation with the active paper MIS configuration. No tests were run manually. Current main HEAD before checkpoint refresh: `a270e15d39ce83bab47b7239e133672598308e67`.
