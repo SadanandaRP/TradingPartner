@@ -85,16 +85,25 @@ def _candle_quality_coverage(symbols, expected_symbols):
         missing = {}
         for symbol in expected_symbols:
             symbol_data = symbols.get(symbol) or {}
-            frame = ((symbol_data.get("candles") or {}).get(timeframe) or {})
+            if not isinstance(symbol_data, dict):
+                symbol_data = {}
+            candle_map = symbol_data.get("candles") or {}
+            frame = candle_map.get(timeframe) or {}
+            if not isinstance(frame, dict):
+                frame = {}
             try:
-                count = int(frame.get("completed_candles") or 0)
+                count = int(frame.get("completed_candles", frame.get("socket_completed_candles", 0)) or 0)
             except (TypeError, ValueError, OverflowError):
                 count = 0
             quality = frame.get("latest_quality") or {}
+            if not isinstance(quality, dict):
+                quality = {}
             diagnostic = frame.get("construction_diagnostic") or {}
+            if not isinstance(diagnostic, dict):
+                diagnostic = {}
             if count > 0:
                 any_completed.append(symbol)
-            age = frame.get("latest_completed_age_seconds")
+            age = frame.get("socket_latest_completed_age_seconds") if frame.get("socket_latest_completed_age_seconds") is not None else frame.get("latest_completed_age_seconds")
             try:
                 age_value = float(age)
             except (TypeError, ValueError, OverflowError):
@@ -107,11 +116,19 @@ def _candle_quality_coverage(symbols, expected_symbols):
             )
             if recent:
                 recent_valid.append(symbol)
-            source_ok = (
-                recent
-                and quality.get("source_provenance") == "OBSERVED"
-                and diagnostic.get("status") == "READY"
+            source_provenance_ok = (
+                quality.get("source_provenance") == "OBSERVED"
+                or frame.get("latest_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
             )
+            construction_ready = (
+                diagnostic.get("status") == "READY"
+                if diagnostic else (
+                    frame.get("latest_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+                    and (frame.get("socket_latest_all_constituents_observed") is True
+                         or frame.get("all_constituents_socket_observed") is True)
+                )
+            )
+            source_ok = recent and source_provenance_ok and construction_ready
             if source_ok:
                 continuous.append(symbol)
             else:
@@ -459,6 +476,17 @@ def dashboard():
   {"symbol":symbol,"candles":frames}
   for symbol,frames in store_per_symbol.items()
  ]
+ coverage_input={symbol:{"candles":frames} for symbol,frames in store_per_symbol.items()}
+ detailed_coverage=_candle_quality_coverage(coverage_input,list(WATCHLIST.values()))
+ data_quality["candle_quality_coverage"]={
+  "symbols_expected":len(WATCHLIST),
+  "symbols_with_live_5m":detailed_coverage["5m"]["symbols_with_continuous_source"],
+  "symbols_missing_live_5m":detailed_coverage["5m"]["symbols_missing_continuous_source"],
+  "symbols_required_15m":len(WATCHLIST),
+  "symbols_with_live_15m":detailed_coverage["15m"]["symbols_with_continuous_source"],
+  "symbols_missing_live_15m":detailed_coverage["15m"]["symbols_missing_continuous_source"],
+  "by_timeframe":detailed_coverage,
+ }
  data_quality.update({
   "stock_universe":{"equity_symbols":list(WATCHLIST.keys()),
    "configured_equity_count":len(WATCHLIST),"equity_symbols_expected":len(WATCHLIST),
@@ -917,7 +945,6 @@ def gold_dashboard_snapshot():
     gross_open_exposure=sum((Decimal(str(p["entry_price"]))*Decimal(str(p["quantity"]))
         for p in open_rows),Decimal("0"))
     simulated_margin_used=gross_open_exposure/MIS_MAX_LEVERAGE
-    simulated_margin_cap=(equity*CASH_UTILIZATION_CAP if "equity" in locals() and equity is not None else None)
     daily=daily_paper_stats()
     daily_pnl=daily.get("realized_net_pnl",Decimal("0"))
     daily_unrealized=daily.get("session_unrealized_net_pnl",Decimal("0"))
@@ -938,6 +965,9 @@ def gold_dashboard_snapshot():
         equity=None
         risk_data_issues.append("PAPER_CAPITAL_UNAVAILABLE")
     capital_configured=bool(performance.get("capital_configured")) and equity is not None
+    simulated_margin_cap=equity*CASH_UTILIZATION_CAP if equity is not None else None
+    simulated_margin_remaining=(max(Decimal("0"),simulated_margin_cap-simulated_margin_used)
+        if simulated_margin_cap is not None else None)
     if not capital_configured:
         risk_data_issues.append("PAPER_STARTING_CAPITAL_NOT_CONFIGURED")
     if equity is not None:
@@ -954,6 +984,9 @@ def gold_dashboard_snapshot():
         "equity":str(equity) if equity is not None else None,
         "capital_configured":capital_configured,
         "active_stop_risk":str(active_risk),
+        "gross_open_exposure":str(gross_open_exposure),
+        "simulated_margin_used":str(simulated_margin_used),
+        "simulated_margin_remaining":str(simulated_margin_remaining) if simulated_margin_remaining is not None else None,
         "global_active_risk_limit":str(global_cap) if global_cap is not None else None,
         "global_risk_remaining":str(global_remaining) if global_remaining is not None else None,
         "daily_realized_pnl":str(daily_pnl),
