@@ -687,6 +687,9 @@ def _publish_completed_one_minute_store_rows(
                     )
                 )
                 if aggregator_fingerprints.get(stamp) != aggregator_fingerprint:
+                    # Retain the candidate fingerprint with the pending event.
+                    # It becomes published only after submit_completed_1m accepts it.
+                    aggregator_fingerprints[stamp] = aggregator_fingerprint
                     aggregator_rows.append(published_row)
 
             if len(store_fingerprints) > 1000:
