@@ -28,7 +28,7 @@ _THREAD = None
 _HISTORY_SEEDS = {}
 _ROLLING_STATES = {}
 _LATEST_PAYLOADS = {}
-_PUBLISH_DIAGNOSTICS = {}
+_STORE_DIAGNOSTICS = {}
 _STORE_REVISIONS = {}
 _PROCESSING_SYMBOLS = set()
 _RETRY_NOT_BEFORE = {}
@@ -44,9 +44,6 @@ _STATE = {
     "last_processed_at": None,
     "last_calculation_duration_ms": None,
     "max_calculation_duration_ms": 0.0,
-    "last_publish_ingest_duration_ms": None,
-    "max_publish_queue_depth": 0,
-    "publish_queue_depth": 0,
     "symbols": {},
     "entry_authorized": False,
     "live_orders_enabled": False,
@@ -114,7 +111,7 @@ def _session_gap_diagnostics(rows, interval_seconds):
 
 def _symbol_sync_diagnostics(symbol, processed):
     with _LOCK:
-        published = dict(_PUBLISH_DIAGNOSTICS.get(symbol) or {})
+        published = dict(_STORE_DIAGNOSTICS.get(symbol) or {})
         pending = _PENDING_PAYLOADS.get(symbol) or {}
         is_queued = symbol in _QUEUED_SYMBOLS
         is_processing = symbol in _PROCESSING_SYMBOLS
@@ -199,11 +196,13 @@ def snapshot():
     with _LOCK:
         result = dict(_STATE)
         symbols = {key: dict(value) for key, value in _STATE["symbols"].items()}
-        for key in _PUBLISH_DIAGNOSTICS:
+        for key in _STORE_DIAGNOSTICS:
             symbols.setdefault(key, {"symbol": key, "status": "WAITING"})
         result["worker_alive"] = bool(_THREAD and _THREAD.is_alive())
         result["queue_depth"] = _QUEUE.qsize()
         result["publish_queue_depth"] = 0
+        result["calculation_queue_depth"] = _QUEUE.qsize()
+        result["publication_source"] = "CANDLE_STORE_READ_ONLY_POLL"
         result["pending_symbols"] = len(_PENDING_PAYLOADS)
         result["queued_symbols"] = len(_QUEUED_SYMBOLS)
         result["processing_symbols"] = len(_PROCESSING_SYMBOLS)
@@ -227,8 +226,8 @@ def _record_store_snapshot(payload):
     five = payload.get("five") or ()
     fifteen = payload.get("fifteen") or ()
     with _LOCK:
-        previous = _PUBLISH_DIAGNOSTICS.get(symbol) or {}
-        _PUBLISH_DIAGNOSTICS[symbol] = {
+        previous = _STORE_DIAGNOSTICS.get(symbol) or {}
+        _STORE_DIAGNOSTICS[symbol] = {
             "feed_generation": int(payload.get("feed_generation") or 0),
             "builder_candle_generation": int(payload.get("generation") or 0),
             "builder_latest_5m_timestamp": max(
@@ -796,8 +795,7 @@ def start_rolling_indicator_worker():
             status="STARTING", published=0, processed=0, dropped=0,
             failed_symbols=0, last_error=None, last_processed_at=None, symbols={},
             last_calculation_duration_ms=None, max_calculation_duration_ms=0.0,
-            last_publish_ingest_duration_ms=None, max_publish_queue_depth=0,
-            publish_queue_depth=0,
+
         )
         while True:
             try:
