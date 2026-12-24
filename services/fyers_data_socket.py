@@ -3081,7 +3081,50 @@ def snapshot():
                     construction_diagnostic["required_for_scanner"] = (
                         symbol != "NSE:INDIAVIX-INDEX"
                     )
+            publication = store_frame.get("publication_status") or {}
+            submitted = publication.get("submitted") or {}
+            processed = publication.get("processed") or {}
+            publication_id = submitted.get("publication_id")
+            processed_id = processed.get("publication_id")
+            builder_output_timestamp = submitted.get("latest_output_timestamp")
+            publication_state = (
+                "WAITING_FOR_BUILDER_OUTPUT" if not submitted
+                else "QUEUED_FOR_STORE" if processed_id != publication_id
+                else "STORE_REJECTED_ROWS" if int(processed.get("rejected_rows") or 0) > 0
+                else "STORED"
+            )
+            publication_lag_ms = None
+            if processed.get("processed_at") is not None and submitted.get("submitted_at") is not None:
+                publication_lag_ms = round(
+                    max(0.0, float(processed["processed_at"]) - float(submitted["submitted_at"])) * 1000.0,
+                    3,
+                )
+            publication_chain = {
+                "status": publication_state,
+                "builder_output_timestamp": builder_output_timestamp,
+                "builder_output_count": submitted.get("row_count"),
+                "publication_id": publication_id,
+                "publication_submitted_at": submitted.get("submitted_at"),
+                "store_acknowledged_at": processed.get("processed_at") if processed_id == publication_id else None,
+                "store_acknowledged_timestamp": processed.get("latest_output_timestamp") if processed_id == publication_id else None,
+                "store_inserted_rows": processed.get("inserted_rows") if processed_id == publication_id else None,
+                "store_corrected_rows": processed.get("corrected_rows") if processed_id == publication_id else None,
+                "store_duplicate_rows": processed.get("duplicate_rows") if processed_id == publication_id else None,
+                "store_rejected_rows": processed.get("rejected_rows") if processed_id == publication_id else None,
+                "publication_lag_ms": publication_lag_ms if processed_id == publication_id else None,
+                "stored_latest_timestamp": store_frame.get("socket_latest_completed_timestamp"),
+                "stored_latest_ingested_at": (
+                    (store_frame.get("socket_latest_row") or {}).get("store_ingested_at")
+                ),
+                "stored_latest_published_at": (
+                    (store_frame.get("socket_latest_row") or {}).get("store_published_at")
+                ),
+                "stored_latest_provenance": (
+                    (store_frame.get("socket_latest_row") or {}).get("store_ingest_source")
+                ),
+            }
             frames[f"{minutes}m"] = {
+                "publication_chain": publication_chain,
                 **({"construction_diagnostic": construction_diagnostic} if minutes in (5, 15) else {}),
                 **({
                     "history_derived_from_5m": _history_derived_15m_quality(
