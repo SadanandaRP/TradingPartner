@@ -358,7 +358,12 @@ def paper_candle_monitor(interval: int = 1, limit: int = 100):
  opened=[p for p in positions() if p.get("status")=="OPEN"]
  symbols=list(dict.fromkeys(str(p.get("symbol") or "") for p in opened if p.get("symbol")))
  store_state=candle_store_diagnostics(expected_symbols=symbols)
- store_ok=store_state.get("status")=="RUNNING" and store_state.get("worker_alive") is True and store_state.get("overflow_latched") is not True
+ store_ok=(
+  store_state.get("status")=="RUNNING"
+  and store_state.get("worker_alive") is True
+  and store_state.get("overflow_latched") is not True
+  and int(store_state.get("queue_depth") or 0)<=1024
+ )
  rows={}
  now=time.time()
  for position in opened:
