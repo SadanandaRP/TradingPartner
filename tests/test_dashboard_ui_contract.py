@@ -112,11 +112,11 @@ def test_candle_dashboard_distinguishes_processed_symbols_from_candle_outputs():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "Tick evidence → completed 1m → completed 5m → completed 15m → Candle Store → Rolling Index" in html
     assert "UI RECEIVED" in html
-    assert "Time aggregation" in html
-    assert "Higher timeframe" in html
-    assert "PROCESSED ≠ SUCCESSFULLY BUILT" in html
-    assert "POST-BUILD VALIDATION" in html
-    assert "PROCESSED ≠ SUCCESSFULLY BUILT" in js or "PROCESSED ≠ SUCCESSFULLY BUILT" in html
+    assert "5 completed 1m constituents" in html
+    assert "3 completed 5m constituents" in html
+    assert "Candle Store" in html
+    assert "Rolling Index" in html
+    assert "Builder memory:" in js
 def test_data_feed_api_exposes_candle_pipeline_timing_diagnostics():
     api = (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
     assert "def data_feed_quality():" in api
