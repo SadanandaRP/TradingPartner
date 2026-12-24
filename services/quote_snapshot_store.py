@@ -79,13 +79,41 @@ def snapshot() -> dict:
     except Exception:
         expected = []
     fresh = read_quotes(expected)
+    now = time.time()
     with _LOCK:
         thread, state, stored = _THREAD, dict(_STATE), len(_QUOTES)
+        stored_rows = {symbol: dict(_QUOTES[symbol]) for symbol in expected if symbol in _QUOTES}
+    per_symbol = []
+    for symbol in expected:
+        row = stored_rows.get(symbol)
+        if not row:
+            per_symbol.append({"symbol": symbol, "status": "WAITING"})
+            continue
+        try:
+            age = now - float(row.get("received_at"))
+        except (TypeError, ValueError, OverflowError):
+            age = None
+        status = "FRESH" if age is not None and 0 <= age <= _MAX_AGE_SECONDS else "STALE"
+        bid, ask = row.get("bid"), row.get("ask")
+        try:
+            bid_n, ask_n = float(bid), float(ask)
+            spread = round(ask_n - bid_n, 4) if bid_n > 0 and ask_n >= bid_n else None
+            spread_pct = round((spread / ((ask_n + bid_n) / 2)) * 100, 4) if spread is not None and (ask_n + bid_n) > 0 else None
+        except (TypeError, ValueError, OverflowError):
+            spread, spread_pct = None, None
+        per_symbol.append({
+            "symbol": symbol, "status": status, "ltp": row.get("ltp"),
+            "bid": bid, "ask": ask, "spread": spread, "spread_pct": spread_pct,
+            "snapshot_age_seconds": round(age, 2) if age is not None else None,
+            "received_at": row.get("received_at"),
+            "last_trade_timestamp": row.get("last_trade_timestamp"),
+        })
     alive = bool(thread and thread.is_alive())
     status = "RUNNING" if alive and fresh else "WAITING_FOR_QUOTES" if alive else "STOPPED"
     return {"status": status, "source": "FYERS_QUOTE_SNAPSHOT_STORE",
         "upstream_source": "FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT", "worker_alive": alive,
         "symbols_expected": len(expected), "symbols_fresh": len(fresh), "symbols_stored": stored,
+        "per_symbol": per_symbol,
         "max_quote_age_seconds": _MAX_AGE_SECONDS, "poll_interval_seconds": _POLL_INTERVAL_SECONDS,
         "last_poll_at": state.get("last_poll_at"), "last_new_quote_at": state.get("last_new_quote_at"),
         "poll_count": int(state.get("poll_count") or 0), "new_quote_count": int(state.get("new_quote_count") or 0),
