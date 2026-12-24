@@ -303,7 +303,7 @@ def paper_trade_monitor():
    "chart_candles":candles,"chart_interval":"1m",
    "chart_source":"CANDLE_STORE_READ_ONLY",
    "chart_status":"AVAILABLE" if candles and store_ok else "STORE_DEGRADED" if not store_ok else "WAITING_FOR_CANDLE_STORE",
-   "chart_last_tick_age_seconds":age,"chart_last_candle_age_seconds":age,
+   "chart_last_tick_age_seconds":None,"chart_last_candle_age_seconds":age,
   })
  return {
   "source":"CANDLE_STORE_READ_ONLY","data_access":"READ_ONLY_CANDLE_STORE",
@@ -344,7 +344,7 @@ def paper_candle_monitor(interval: int = 1, limit: int = 100):
    "position":{key:position.get(key) for key in ("position_id","symbol","side","quantity","entry_price","stop_loss","initial_stop_loss","target_price","status","opened_at")},
    "candles":candles,
    "status":"AVAILABLE" if candles and store_ok else "STORE_DEGRADED" if not store_ok else "WAITING_FOR_CANDLE_STORE",
-   "last_tick_age_seconds":age,
+   "last_tick_age_seconds":None,
    "latest_completed_age_seconds":age,
   }
  return {
