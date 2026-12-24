@@ -208,8 +208,18 @@ def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,
     sl=(raw/ts).to_integral_value(rounding=mode)*ts
     if (side=="LONG" and sl>=e) or (side=="SHORT" and sl<=e) or sl<=0:
         return None,"STOP_NOT_BEYOND_SETUP_INVALIDATION"
+    from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT
+    minimum_distance=max(a,e*MINIMUM_STOP_DISTANCE_PCT/D(100))
+    maximum_distance=e*MAX_STOP_DISTANCE_PCT/D(100)
+    if minimum_distance>maximum_distance:
+        return None,"STOP_DISTANCE_MINIMUM_EXCEEDS_MAXIMUM"
+    if abs(e-sl)<minimum_distance:
+        min_stop=e-minimum_distance if side=="LONG" else e+minimum_distance
+        sl=(min_stop/ts).to_integral_value(rounding=ROUND_FLOOR if side=="LONG" else ROUND_CEILING)*ts
     one_r=abs(e-sl)
     if one_r<=0:return None,"STOP_DISTANCE_INPUT_INVALID"
+    if one_r>maximum_distance:
+        return None,"STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM"
     levels=[dec(x) for x in obstacles]
     obstacle_buffer=max(ts,e*spread/D(100))
     forward=[max(D(0),x-e-obstacle_buffer) for x in levels if x>e] if side=="LONG" else [max(D(0),e-x-obstacle_buffer) for x in levels if x<e]
@@ -712,7 +722,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 side,entry,pb,a14_value,tick_size,obstacles,adr_abs,
                 session_range_consumed,spread_pct)
             attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14_value),
-                "stop_distance_policy":"STRUCTURAL_STOP_WITH_DYNAMIC_POSITION_SIZING",
+                "stop_distance_policy":"STRUCTURAL_STOP_ATR_FLOOR_0_45_PERCENT_MINIMUM_1_50_PERCENT_MAXIMUM",
                 "day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,"directional_travel":str(travelled),"adr_abs":str(adr_abs),"obstacles":[str(x) for x in obstacles]}
             if not levels:
                 attempt["rejection_stage"]="STOP_RUNWAY"; attempt["rejection_reason"]=level_failure
