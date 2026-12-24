@@ -97,7 +97,7 @@ This document update does not authorize changes to socket ingestion, candle cons
 
 ## Candle Store integration addendum — 2026-12-24
 
-Source revision reviewed: `86c320dd38b03ee3a941f167840a32d7e5a89b23` (`main`). This is a source-level integration review only. No tests were run and no local Windows runtime/dashboard verification was performed.
+Source revision reviewed: `8b728a746b2e87c611d941498be317789d8c4e4a` (`main`). This is a source-level integration review only. No tests were run and no local Windows runtime/dashboard verification was performed.
 
 ### Implemented source flow
 
