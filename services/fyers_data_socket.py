@@ -621,32 +621,62 @@ def _finalize_completed_one_minute_bars(now_epoch: float | None = None) -> int:
 
 
 def _publish_completed_one_minute_store_rows(now_epoch: float) -> None:
-    """Hand off newly completed 1m rows without changing candle construction."""
+    """Publish new and recently corrected completed 1m rows after finalization."""
     pending = {}
     with _LOCK:
         feed_generation = int(_state.get("feed_generation") or 0)
         for symbol in _SYMBOLS:
-            last_stamp = int(_STORE_PUBLISHED_1M.get(symbol) or 0)
-            rows = [
-                dict(row) for stamp, row in _candles.get((symbol, 1), {}).items()
-                if int(stamp) > last_stamp
-                and row.get("source") == "FYERS_SOCKET_1M"
-                and row.get("complete") is True
-                and int(stamp) + 60 <= now_epoch
-            ]
+            completed_rows = sorted(
+                (
+                    row for row in _candles.get((symbol, 1), {}).values()
+                    if row.get("source") == "FYERS_SOCKET_1M"
+                    and row.get("complete") is True
+                    and int(row.get("timestamp") or 0) + 60 <= now_epoch
+                ),
+                key=lambda row: int(row["timestamp"]),
+            )
+            if not completed_rows:
+                continue
+            previous = _STORE_PUBLISHED_1M.get(symbol) or {
+                "latest": 0, "recent": {},
+            }
+            latest_published = int(previous.get("latest") or 0)
+            recent_fingerprints = dict(previous.get("recent") or {})
+            rows = []
+            next_fingerprints = {}
+            for row in completed_rows:
+                stamp = int(row["timestamp"])
+                fingerprint = tuple(
+                    str(row.get(field)) for field in (
+                        "timestamp", "open", "high", "low", "close", "volume",
+                        "ticks", "complete", "minute_coverage_valid",
+                    )
+                )
+                if stamp > latest_published or (
+                    stamp in recent_fingerprints
+                    and recent_fingerprints[stamp] != fingerprint
+                ):
+                    rows.append(dict(row))
+                if stamp + 180 >= int(completed_rows[-1]["timestamp"]):
+                    next_fingerprints[stamp] = fingerprint
             if rows:
-                pending[symbol] = rows
+                pending[symbol] = (
+                    rows,
+                    max(latest_published, int(completed_rows[-1]["timestamp"])),
+                    next_fingerprints,
+                )
     if not pending:
         return
     try:
         from services.candle_store import publish_completed_from_builder
-        for symbol, rows in pending.items():
+        for symbol, (rows, latest_stamp, fingerprints) in pending.items():
             if publish_completed_from_builder(
                 symbol, 1, rows, feed_generation=feed_generation,
             ):
-                _STORE_PUBLISHED_1M[symbol] = max(
-                    int(row["timestamp"]) for row in rows
-                )
+                _STORE_PUBLISHED_1M[symbol] = {
+                    "latest": latest_stamp,
+                    "recent": fingerprints,
+                }
     except Exception:
         _logger.exception("Candle Store 1m publication failed.")
 
