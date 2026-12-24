@@ -187,55 +187,51 @@ def test_guardian_trails_past_ten_r_and_does_not_exit_at_reference_target(tmp_pa
 
 
 
-def test_guardian_prefers_fresh_socket_depth_when_last_trade_time_is_missing(monkeypatch):
-    now = __import__("time").time()
-    symbol = "NSE:RELIANCE-EQ"
-    monkeypatch.setattr(fyers_data_socket, "quote_snapshot", lambda requested: None)
-    monkeypatch.setattr(fyers_data_socket, "depth_snapshot", lambda requested, max_age_seconds=30: {
-        "valid": True, "bid": 100.00, "ask": 100.05,
-        "bid_size": 500, "ask_size": 450,
-        "bids": [{"price": 100.00, "size": 500}],
-        "asks": [{"price": 100.05, "size": 450}],
-        "received_at": now, "ltp": None, "volume": 0,
-    })
-    monkeypatch.setattr(market_data, "fetch_live_quotes",
-        lambda symbols: (_ for _ in ()).throw(AssertionError("fresh socket depth should be used")))
-    monkeypatch.setattr(market_data, "fetch_live_depth",
-        lambda requested: (_ for _ in ()).throw(AssertionError("routine monitoring must not call REST depth")))
-    result = _build_position_quote_map([{"symbol": symbol}])
-    assert result[symbol]["depth_source"] == "FYERS_DEPTH_SOCKET"
-    assert result[symbol]["depth_valid"] is True
-    assert result[symbol]["bid_top_qty"] == 500
-
-
-def test_guardian_falls_back_to_rest_when_socket_quote_is_incomplete(monkeypatch):
+def test_guardian_requires_fresh_l1_quote_even_when_socket_depth_is_available(monkeypatch):
     symbol = "NSE:RELIANCE-EQ"
     now = __import__("time").time()
-    monkeypatch.setattr(fyers_data_socket, "quote_snapshot", lambda requested: {
-        "symbol": requested, "ltp": 100.0, "bid": None, "ask": 100.05,
-        "last_trade_timestamp": int(now), "received_at": now,
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda *a, **k: {})
+    monkeypatch.setattr(quote_snapshot_store, "read_depths", lambda requested, max_age_seconds=15: {
+        symbol: {
+            "valid": True, "source": "FYERS_DEPTH_SOCKET",
+            "bid": 100.00, "ask": 100.05,
+            "bid_size": 500, "ask_size": 450,
+            "bids": [{"price": 100.00, "size": 500}],
+            "asks": [{"price": 100.05, "size": 450}],
+            "received_at": now,
+        }
     })
-    monkeypatch.setattr(fyers_data_socket, "depth_snapshot", lambda *a, **k: None)
-    rest_quote = {
-        "symbol": "RELIANCE", "fyers_symbol": symbol, "source": "FYERS",
-        "bid": 99.95, "ask": 100.05, "ltp": 100.0, "volume": 1000,
-        "response_received_at": now, "received_at": now,
-    }
-    calls = {"quotes": 0, "depth": 0}
-    def fetch_quotes(symbols):
-        calls["quotes"] += 1
-        return [rest_quote]
-    def fetch_depth(requested):
-        calls["depth"] += 1
-        return {"depth_valid": True}
-    monkeypatch.setattr(market_data, "fetch_live_quotes", fetch_quotes)
-    monkeypatch.setattr(market_data, "fetch_live_depth", fetch_depth)
-    monkeypatch.setattr(market_data, "attach_market_depth",
-        lambda q, d: {**q, "depth_valid": True, "depth_source": "FYERS_DEPTH"})
+    monkeypatch.setattr(market_data, "fetch_live_quotes", lambda *a, **k: (
+        (_ for _ in ()).throw(AssertionError("depth alone must not trigger REST L1 fallback"))
+    ))
+    monkeypatch.setattr(market_data, "fetch_live_depth", lambda *a, **k: (
+        (_ for _ in ()).throw(AssertionError("guardian must use only detached depth store"))
+    ))
     result = _build_position_quote_map([{"symbol": symbol, "side": "LONG", "quantity": 1}])
-    assert result[symbol]["source"] == "FYERS"
-    assert result[symbol]["depth_valid"] is True
-    assert calls == {"quotes": 1, "depth": 1}
+    assert result == {}
+
+
+def test_guardian_does_not_fall_back_to_rest_when_quote_store_l1_is_incomplete(monkeypatch):
+    symbol = "NSE:RELIANCE-EQ"
+    now = __import__("time").time()
+    calls = {"quotes": 0, "depth": 0}
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda requested, max_age_seconds=15: {
+        symbol: {
+            "symbol": symbol, "fyers_symbol": symbol, "source": "FYERS_DATA_SOCKET",
+            "ltp": 100.0, "bid": None, "ask": 100.05, "volume": 1000,
+            "last_trade_timestamp": int(now), "received_at": now,
+        }
+    })
+    monkeypatch.setattr(quote_snapshot_store, "read_depths", lambda *a, **k: {})
+    monkeypatch.setattr(market_data, "fetch_live_quotes", lambda *a, **k: (
+        calls.__setitem__("quotes", calls["quotes"] + 1) or []
+    ))
+    monkeypatch.setattr(market_data, "fetch_live_depth", lambda *a, **k: (
+        calls.__setitem__("depth", calls["depth"] + 1) or {}
+    ))
+    result = _build_position_quote_map([{"symbol": symbol, "side": "LONG", "quantity": 1}])
+    assert result == {}
+    assert calls == {"quotes": 0, "depth": 0}
 
 
 def test_guardian_missing_quote_preserves_open_position_without_inventing_exit(
