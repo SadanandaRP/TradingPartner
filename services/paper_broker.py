@@ -411,11 +411,18 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             candidate_notional=entry*Decimal(qty)
             if committed_notional+candidate_notional>account_equity*CASH_UTILIZATION_CAP:
                 raise ValueError("PAPER_CASH_UTILIZATION_CAP_REACHED")
-            candidate_stop_costs=calculate_equity_intraday_charges(
-                entry_price=entry,exit_price=sl,quantity=qty,side=side
+            # Recompute the final candidate stop risk with the same executable
+            # spread and adverse stop-market slippage model used by sizing.
+            # This is intentionally independent of the earlier policy snapshot:
+            # the broker is the final serialized account-risk authority.
+            from services.candidate_economics import round_trip_net_reward_risk
+            midpoint=(ask_d+bid_d)/Decimal("2")
+            observed_spread_pct=((ask_d-bid_d)/midpoint*Decimal("100")) if midpoint>0 else Decimal("0")
+            candidate_stop_economics=round_trip_net_reward_risk(
+                entry_price=entry,stop_price=sl,target_price=tp,quantity=qty,side=side,
+                spread_pct=observed_spread_pct,entry_price_is_executable=True,
             )
-            candidate_stop_risk=(abs(entry-sl)*Decimal(qty)
-                                 +Decimal(str(candidate_stop_costs["total_charges"])))
+            candidate_stop_risk=Decimal(str(candidate_stop_economics["net_risk_rupees"]))
             if candidate_stop_risk>account_equity*RISK_PER_TRADE_PCT/Decimal("100"):
                 raise ValueError("PER_TRADE_RISK_LIMIT_REACHED")
             from services.risk import active_position_stop_risk
