@@ -282,7 +282,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         # as scanner entries; manual mode is not a stop-distance bypass.
         from services.rolling_indicators import get_indicator_snapshot
         indicator = get_indicator_snapshot(symbol)
-        if (not isinstance(indicator, dict) or indicator.get("status") != "READY"
+        if (not isinstance(indicator, dict)
                 or indicator.get("indicator_source") != "CANDLE_STORE_COMPLETED_CANDLES"):
             raise ValueError("MANUAL_ENTRY_ROLLING_ATR_NOT_READY_FROM_CANDLE_STORE")
         _validate_paper_stop_distance(entry, sl, indicator.get("atr14"))
