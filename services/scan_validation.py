@@ -229,6 +229,8 @@ def verify_indicators(candles_5m, candles_15m, *, indicator_snapshot=None):
             snapshot.get("status") == "READY"
             and snapshot.get("rolling_sync_status") == "SYNCED"
             and snapshot.get("indicator_source") == "CANDLE_STORE_COMPLETED_CANDLES"
+            and int(snapshot.get("indicator_source_generation") or 0)
+                == int(snapshot.get("generation") or -1)
             and int((snapshot.get("indicator_source_timestamps") or {}).get("5m") or 0)
                 == normalize_epoch_seconds(candles_5m[-1]["timestamp"])
             and int((snapshot.get("indicator_source_timestamps") or {}).get("15m") or 0)
