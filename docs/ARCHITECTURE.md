@@ -75,9 +75,9 @@ Risk controls are layered, not interchangeable: the paper-entry assessment check
 
 The consecutive-loss count currently scans closed strategy paper positions across sessions and halts at three consecutive losses. It is not a session-only counter. The weekly reset does not clear this separate consecutive-loss condition.
 
-**Known gap:** No verified peak-equity/high-water-mark drawdown circuit breaker is present in the current entry gate. Daily and weekly loss limits do not provide equivalent peak-to-trough protection. This must remain marked NOT IMPLEMENTED until a persistent high-water-mark calculation and final broker enforcement are implemented and verified.
+**Peak-equity drawdown control:** The paper account persists a high-water mark in SQLite and blocks new entries when current marked equity is 10% or more below that peak (configurable with `PAPER_MAX_PEAK_DRAWDOWN_PCT`, constrained to 1–50%). Open-position executable-side marks and estimated costs are included. The final broker transaction independently recomputes the drawdown against the persisted peak. The threshold is recoverable rather than permanently latched: entries remain blocked while drawdown is at/above the threshold and can resume only after marked equity recovers below it. This source implementation still requires authorized tests and runtime evidence before it can be treated as operationally verified.
 
-A complete review must trace each configured limit through both risk assessment and final broker transaction, confirm the data window and reset semantics, and confirm that a halt blocks only new entries while the guardian continues to manage open positions. A helper or documentation entry without a call from the executable entry path is not enforcement.
+A complete review must trace each configured limit through both risk assessment and final broker transaction, confirm the data window and reset semantics, and confirm that a halt blocks only new entries while the guardian continues to manage open positions. The peak-drawdown control is recoverable on marked-equity recovery; daily and weekly circuit breakers retain their own independent reset semantics. A helper or documentation entry without a call from the executable entry path is not enforcement.
 
 ## Guardian stop, target and exit contract
 
@@ -85,7 +85,7 @@ The guardian monitors strategy-managed positions approximately every five second
 
 - It calculates cost-adjusted peak R and applies the profit-lock ladder: below 1.55R no lock; 1.55–2R lock 0R; 2–2.5R lock 1.80R; 2.5–3R lock 2.15R; at/above 3R lock peak R minus 0.45R, with a 2.15R minimum.
 - A hard 2% adverse-price stop is applied. Stop updates are conservative tick-rounded, require at least max(0.25R, ₹0.15) improvement and observe a three-second cooldown. Stops are never loosened.
-- The strategy computes and stores a target price based on available runway, but the current guardian does not explicitly trigger a close when that target is reached. The target is therefore not an active automatic TP rule at present.
+- The strategy computes and stores a target price based on available runway. The guardian checks the executable-side mark (bid for long, ask for short) and initiates an `AUTO_TARGET` simulated close when the target is reached, using the same verified L2 / explicitly labelled L1 paper fallback exit path as other automatic exits.
 - At/after 15:12 IST it attempts EOD square-off; prior-session positions are handled as recovery exits when clock health is valid.
 - Invalid/stale quote or depth prevents an exit from being priced; one position's failure is isolated from others.
 
