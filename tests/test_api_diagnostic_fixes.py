@@ -5,18 +5,38 @@ from services.paper_guardian_worker import _update, snapshot
 from services.trading_costs import calculate_equity_intraday_charges
 
 
-def test_data_preparation_cache_is_invalidated_when_socket_generation_changes(monkeypatch):
-    monkeypatch.setattr(api, "_DATA_PREPARATION_CACHE", {
-        "checked_at": 100.0,
-        "feed_generation": "generation-a",
-        "payload": {"status": "VALID", "symbols_prepared": 50},
+def test_data_preparation_cache_is_invalidated_when_candle_store_generation_changes(monkeypatch):
+    from datetime import datetime, timezone
+    from services import scanner_data_preparation as preparation
+    from services import candle_store
+
+    preparation._CURRENT_FEED_GENERATION = "generation-a"
+    preparation._PREPARED.clear()
+    preparation._VOLUME_BASELINE_CACHE.clear()
+    preparation._PREPARED[("NSE:RELIANCE-EQ", "100", "generation-a", (), None)] = {
+        "status": "VALID",
+    }
+    preparation._VOLUME_BASELINE_CACHE[("NSE:RELIANCE-EQ", "generation-a")] = {
+        "status": "VALID",
+    }
+    monkeypatch.setattr(candle_store, "read_bundle", lambda *args, **kwargs: {
+        "store_status": "STOPPED", "store_worker_alive": False,
+        "overflow_latched": False, "store_last_error": None, "store_queue_depth": 0,
+        "active_feed_generation": 2, "5m": [], "15m": [],
     })
 
-    assert api._cached_preparation_for_generation("generation-a", 103.0) == {
-        "status": "VALID", "symbols_prepared": 50
-    }
-    assert api._cached_preparation_for_generation("generation-b", 103.0) is None
-    assert api._cached_preparation_for_generation("generation-a", 106.0) is None
+    result = preparation._prepare_intraday_feed(
+        "NSE:RELIANCE-EQ", [], datetime.now(timezone.utc),
+        feed_generation="generation-b",
+    )
+
+    assert result["status"] == "FEED_SYNC_FAILED"
+    assert result["reason"] == "CANDLE_STORE_NOT_RUNNING"
+    assert preparation._CURRENT_FEED_GENERATION == "generation-b"
+    assert preparation._PREPARED == {}
+    assert preparation._VOLUME_BASELINE_CACHE == {}
+
+
 
 
 def test_position_monitor_estimated_exit_costs_use_shared_ledger_calculator():
