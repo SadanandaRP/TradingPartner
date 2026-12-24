@@ -129,9 +129,9 @@ def test_paper_broker_rejects_crossed_or_nonfinite_quotes(isolated_db):
         open_position("NSE:TEST", "LONG", 1, "99", "NaN", "95", "110")
 
 def test_paper_broker_enforces_duplicate_symbol_inside_transaction(isolated_db):
-    open_position("NSE:TEST", "LONG", 100, "99", "100", "95", "125", tick_size="0.05")
+    open_position("NSE:RELIANCE-EQ", "LONG", 100, "99", "100", "95", "125", tick_size="0.05")
     with pytest.raises(ValueError, match="SYMBOL_ALREADY_HAS_OPEN_POSITION"):
-        open_position("NSE:TEST", "LONG", 1, "99", "100", "95", "112", tick_size="0.05")
+        open_position("NSE:RELIANCE-EQ", "LONG", 100, "99", "100", "95", "125", tick_size="0.05")
 
 def test_legacy_dashboard_kill_switch_is_seen_by_central_authority(isolated_db):
     from core.database import connect
@@ -164,10 +164,10 @@ def test_operator_recovery_clears_legacy_only_freeze(isolated_db):
 
 
 def test_paper_broker_enforces_two_open_position_slot_limit(isolated_db):
-    open_position("NSE:AAA-EQ", "LONG", 100, "99", "100", "95", "112", tick_size="0.05")
-    open_position("NSE:BBB-EQ", "LONG", 100, "99", "100", "95", "112", tick_size="0.05")
+    open_position("NSE:AAA-EQ", "LONG", 100, "99", "100", "95", "125", tick_size="0.05")
+    open_position("NSE:BBB-EQ", "LONG", 100, "99", "100", "95", "125", tick_size="0.05")
     with pytest.raises(ValueError, match="max two open slots"):
-        open_position("NSE:CCC-EQ", "LONG", 100, "99", "100", "95", "112", tick_size="0.05")
+        open_position("NSE:CCC-EQ", "LONG", 100, "99", "100", "95", "125", tick_size="0.05")
     from services.paper_broker import positions
     assert sum(p["status"] == "OPEN" for p in positions()) == 2
 
