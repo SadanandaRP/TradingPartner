@@ -365,6 +365,8 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                 row for row in completed
                 if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
             ]
+            socket_latest = socket_rows[-1] if socket_rows else None
+            history_latest = history_rows[-1] if history_rows else None
             frames[f"{minutes}m"] = {
                 "stored_rows": len(rows),
                 "completed_candles": len(completed),
@@ -381,6 +383,24 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                     latest and latest.get("all_constituents_socket_observed") is True
                 ),
                 "latest_quality": latest.get("quality") if latest else None,
+                "socket_latest_completed_timestamp": socket_latest.get("timestamp") if socket_latest else None,
+                "socket_latest_completed_age_seconds": (
+                    round(now - (int(socket_latest["timestamp"]) + minutes * 60), 3)
+                    if socket_latest else None
+                ),
+                "socket_latest_all_constituents_observed": bool(
+                    socket_latest and (
+                        socket_latest.get("all_constituents_socket_observed") is True
+                        if minutes > 1 else socket_latest.get("source") == "FYERS_SOCKET_1M"
+                        and int(socket_latest.get("ticks") or 0) > 0
+                    )
+                ),
+                "socket_latest_constituents": list(socket_latest.get("constituent_diagnostics") or []) if socket_latest else [],
+                "history_latest_completed_timestamp": history_latest.get("timestamp") if history_latest else None,
+                "history_latest_completed_age_seconds": (
+                    round(now - (int(history_latest["timestamp"]) + minutes * 60), 3)
+                    if history_latest else None
+                ),
             }
         per_symbol[symbol] = frames
     status = "DEGRADED" if state["overflow_latched"] or state["last_error"] else state["status"]
