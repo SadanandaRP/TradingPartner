@@ -1,16 +1,16 @@
-"""Align authenticated FYERS startup workers to a five-minute wall-clock boundary.
+"""Dispatch authenticated FYERS startup workers immediately and independently.
 
 This module owns startup dispatch coordination and diagnostics only. It does
 not modify the WebSocket implementation, socket/candle locks, ticks or bars.
+Exchange-aligned candle timestamps remain the responsibility of the existing
+candle pipeline; service startup is not delayed to a five-minute boundary.
 """
 from __future__ import annotations
 
 import logging
 import threading
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
-_IST = ZoneInfo("Asia/Kolkata")
 _LOCK = threading.RLock()
 # Serializes worker invocation against shutdown. This is a scheduler-owned lock;
 # it is never passed into or acquired by the socket/candle pipeline.
@@ -54,7 +54,8 @@ def _snapshot_locked():
     result["scheduler_alive"] = bool(
         _SCHEDULER_THREAD and _SCHEDULER_THREAD.is_alive()
     )
-    result["scheduled"] = _SCHEDULED
+    result["scheduled"] = False
+    result["dispatch_pending"] = _SCHEDULED
     result["shutdown_requested"] = _STOP.is_set()
     result["launched"] = any(
         _STATE[name]["start_invocation_started_at"] is not None
@@ -113,10 +114,6 @@ def initialize_startup_alignment():
                 "history": dict(_WORKER_DEFAULT),
             })
             return _snapshot_locked()
-
-
-def _next_boundary(now):
-    return datetime.fromtimestamp((int(now.timestamp() // 300) + 1) * 300, _IST)
 
 
 def _already_started(name):
@@ -243,10 +240,9 @@ def _start_history_only():
     return start_history_preload_worker()
 
 
-def _launch_at_boundary(boundary, workers):
+def _launch_workers(workers):
+    """Check authentication and dispatch both startup workers without clock alignment."""
     global _SCHEDULED
-    if _STOP.wait(max(0.0, (boundary - datetime.now(_IST)).total_seconds())):
-        return
     with _LOCK:
         _STATE["scheduler_started_at"] = _now()
         _STATE["status"] = "CHECKING_AUTH"
@@ -275,7 +271,7 @@ def _launch_at_boundary(boundary, workers):
                 else "WORKERS_NOT_LAUNCHED"
             )
             _STATE["scheduler_completed_at"] = _now()
-        _LOGGER.info("FYERS aligned startup dispatch completed at boundary %s", boundary.isoformat())
+        _LOGGER.info("FYERS immediate authenticated startup dispatch completed")
     except Exception as exc:
         _LOGGER.exception("Authenticated aligned startup failed")
         with _LOCK:
@@ -286,7 +282,7 @@ def _launch_at_boundary(boundary, workers):
 
 
 def schedule_authenticated_startup():
-    """Schedule only missing/failed workers at the next 5-minute boundary."""
+    """Immediately dispatch only missing/failed authenticated workers."""
     global _SCHEDULED, _SCHEDULER_THREAD
     with _LOCK:
         if _STOP.is_set():
@@ -305,28 +301,27 @@ def schedule_authenticated_startup():
             _STATE["status"] = "WORKERS_ALREADY_DISPATCHED"
             return _snapshot_locked()
 
-        boundary = _next_boundary(datetime.now(_IST))
         _SCHEDULED = True
         _STATE.update({
-            "status": "SCHEDULED",
+            "status": "DISPATCHING",
             "scheduled_at": _now(),
-            "boundary_at": boundary.isoformat(),
+            "boundary_at": None,
             "scheduler_started_at": None,
             "scheduler_completed_at": None,
             "scheduler_error": None,
         })
         _SCHEDULER_THREAD = threading.Thread(
-            target=_launch_at_boundary, args=(boundary, tuple(workers)),
-            name="TradingPartnerStartupAlignment", daemon=True,
+            target=_launch_workers, args=(tuple(workers),),
+            name="TradingPartnerAuthenticatedStartupDispatch", daemon=True,
         )
         try:
             _SCHEDULER_THREAD.start()
         except Exception as exc:
             _SCHEDULED = False
-            _STATE["status"] = "SCHEDULER_THREAD_LAUNCH_FAILED"
+            _STATE["status"] = "DISPATCH_THREAD_LAUNCH_FAILED"
             _STATE["scheduler_error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
             _STATE["scheduler_completed_at"] = _now()
-            _LOGGER.exception("Could not launch FYERS startup alignment scheduler")
+            _LOGGER.exception("Could not launch immediate FYERS startup dispatch")
         return _snapshot_locked()
 
 
