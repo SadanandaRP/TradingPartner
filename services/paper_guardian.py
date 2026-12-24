@@ -26,13 +26,23 @@ def _close_with_verified_depth(position,quote,reason):
     """Prefer verified L2; permit a clearly labelled L1 paper fallback for automatic exits."""
     from services.market_data import validate_executable_exit_quote
     symbol=position["symbol"]
+    snapshot = dict(quote)
+    l1_bid, l1_ask = snapshot.get("l1_bid"), snapshot.get("l1_ask")
+    if l1_bid is None or l1_ask is None:
+        raise ValueError("VERIFIED_ORIGINAL_L1_PRICES_UNAVAILABLE")
+    l1_snapshot = dict(snapshot)
+    l1_snapshot.update({
+        "bid": l1_bid, "ask": l1_ask, "source": "FYERS_DATA_SOCKET",
+        "depth_valid": False, "depth_source": None,
+        "bid_levels": [], "ask_levels": [],
+        "bid_top_qty": None, "ask_top_qty": None,
+    })
     l1 = validate_executable_exit_quote(
-        quote, symbol=symbol, side=position["side"],
+        l1_snapshot, symbol=symbol, side=position["side"],
         quantity=int(position["quantity"]), require_depth=False, max_age_seconds=15,
     )
     if not l1["valid"]:
         raise ValueError("EXIT_FRESH_FYERS_L1_QUOTE_UNAVAILABLE:" + ",".join(l1["reasons"]))
-    snapshot = dict(quote)
     l2_valid = False
     try:
         l2 = validate_executable_exit_quote(
@@ -45,19 +55,9 @@ def _close_with_verified_depth(position,quote,reason):
     if not l2_valid:
         if reason not in {"AUTO_STOP","AUTO_TARGET","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}:
             raise ValueError("VERIFIED_L2_REQUIRED_FOR_NON_AUTOMATIC_EXIT")
-        snapshot = dict(quote)
         # Do not reuse depth-derived prices after the depth book failed validation.
-        l1_bid = snapshot.get("l1_bid")
-        l1_ask = snapshot.get("l1_ask")
-        if l1_bid is None or l1_ask is None:
-            raise ValueError("VERIFIED_ORIGINAL_L1_PRICES_UNAVAILABLE")
-        snapshot.update({
-            "bid": l1_bid, "ask": l1_ask, "source": "FYERS_DATA_SOCKET",
-            "depth_valid": False, "depth_source": None,
-            "bid_levels": [], "ask_levels": [],
-            "bid_top_qty": None, "ask_top_qty": None,
-            "exit_liquidity_mode": "L1_BEST_BID_ASK_PAPER_FALLBACK",
-        })
+        snapshot = dict(l1_snapshot)
+        snapshot["exit_liquidity_mode"] = "L1_BEST_BID_ASK_PAPER_FALLBACK"
     return close_position(position["position_id"],str(snapshot["bid"]),str(snapshot["ask"]),
         reason=reason,quote_snapshot=snapshot)
 
