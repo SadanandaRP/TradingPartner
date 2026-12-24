@@ -16,7 +16,8 @@ This document records a source-level review of the major execution layers and th
 | FYERS transport and candles | `services/fyers_data_socket.py` | Read-only quote/depth ingestion, message queues, quote state, sole sequential 1m -> 5m -> 15m live candle builder | Ownership reviewed; regression tests not verified |
 | Historical preload | `services/scanner_history_preload.py`, `services/fyers_history.py` | Own historical REST requests, validate/persist provider history and supply local cache | Ownership reviewed; quota/auth/restart tests pending |
 | Instrument/calendar context | `services/scanner.py`, `services/exchange_calendar.py` | Instrument metadata/tick-size and NSE calendar context | Source reviewed; boundary tests pending |
-| Rolling indicators | `services/rolling_indicators.py` | Consume completed candle snapshots; calculate 5m EMA20/ATR14/VWAP/RVOL20 and 15m ADX14 | Ownership reviewed; numerical/rebuild tests not verified |
+| Candle Store | `services/candle_store.py` | Canonical completed 1m/5m/15m index, provenance, deduplication, correction handling and read-only access | Source-integrated; runtime/overflow recovery evidence pending |
+| Rolling indicators | `services/rolling_indicators.py` | Poll read-only Candle Store revisions; calculate 5m EMA20/ATR14/VWAP/RVOL20 and 15m ADX14 | Source-integrated; numerical/rebuild tests not verified |
 | Shared data preparation | `services/scanner_data_preparation.py` | Own 5m integrity/freshness, current-session validation, canonical 15m synchronization/freshness, session-volume provenance and same-time 20-session RVOL; cache by feed generation, OHLCV fingerprint and session window | Ownership and cache behavior covered by focused regression tests; full suite pending |
 | Scanner orchestration | `routers/strategy.py`, `services/scanner.py` | Consume prepared intraday snapshot; apply candidate-level volume/RVOL qualification, perform one final ranking pass, evaluate each candidate once and persist research outcomes | Source path reviewed; full regression not verified |
 | Independent scan validation | `services/scan_validation.py` | Validate indicator evidence and signal arithmetic independently; no second runtime strategy replay | Source path reviewed; failure-path tests pending |
@@ -32,7 +33,7 @@ This document records a source-level review of the major execution layers and th
 - FYERS is read-only; live order placement remains hard-disabled.
 - Current-session candles are socket-observed and built in strict 1m -> 5m -> 15m order. No synthetic candles are permitted.
 - Historical provider candles remain provenance-separated from current-session socket candles.
-- Rolling indicators consume detached completed-candle snapshots and do not own socket ingestion or historical REST requests.
+- Rolling indicators consume completed Candle Store rows through read-only APIs and do not own socket ingestion or historical REST requests.
 - Scanner signals are research proposals, not entry authorization.
 - The paper broker is the final local-ledger enforcement point; it must never be described as an exchange-order gateway.
 - Per-symbol data failures should remain per-symbol outcomes and should not become a blanket block for unrelated eligible symbols.
