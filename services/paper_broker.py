@@ -483,6 +483,9 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 tick_size=tick,
             )
             candidate_stop_risk=Decimal(str(candidate_stop_economics["net_risk_rupees"]))
+            candidate_net_rr=Decimal(str(candidate_stop_economics["net_reward_risk"]))
+            if not candidate_net_rr.is_finite() or candidate_net_rr<Decimal("2"):
+                raise ValueError("MINIMUM_2R_NET_REWARD_AFTER_COSTS_NOT_MET")
             if candidate_stop_risk>account_equity*RISK_PER_TRADE_PCT/Decimal("100"):
                 raise ValueError("PER_TRADE_RISK_LIMIT_REACHED")
             from services.risk import active_position_stop_risk
