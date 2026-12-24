@@ -435,11 +435,12 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
                 "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
             ).fetchall()
-            if strategy_managed:
-                from services.paper_guardian_worker import entry_readiness
-                guardian_gate=entry_readiness(active_positions=[dict(row) for row in active_rows])
-                if not guardian_gate.get("ready"):
-                    raise ValueError("PAPER_GUARDIAN_NOT_READY:" + str(guardian_gate.get("reason") or "UNKNOWN"))
+            # Every open paper position is managed by the guardian, regardless
+            # of whether it originated from the scanner or the manual paper API.
+            from services.paper_guardian_worker import entry_readiness
+            guardian_gate=entry_readiness(active_positions=[dict(row) for row in active_rows])
+            if not guardian_gate.get("ready"):
+                raise ValueError("PAPER_GUARDIAN_NOT_READY:" + str(guardian_gate.get("reason") or "UNKNOWN"))
             committed_notional=sum((
                 Decimal(str(row["entry_price"]))*Decimal(str(row["quantity"]))
                 for row in active_rows
