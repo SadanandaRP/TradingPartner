@@ -445,16 +445,24 @@ def validate_executable_exit_quote(snapshot: dict, *, symbol: str, side: str,
                 parsed = []
                 for level in levels:
                     try:
+                        size = int(level.get("size") or 0)
+                    except (AttributeError, TypeError, ValueError, OverflowError):
+                        reasons.append("EXIT_DEPTH_LEVEL_INVALID")
+                        continue
+                    if size < 0:
+                        reasons.append("EXIT_DEPTH_LEVEL_INVALID")
+                        continue
+                    if size == 0:
+                        continue
+                    try:
                         price = Decimal(str(level.get("price")))
-                        size = int(level.get("size"))
-                    except (AttributeError, InvalidOperation, TypeError, ValueError, OverflowError):
+                    except (InvalidOperation, TypeError, ValueError):
                         reasons.append("EXIT_DEPTH_LEVEL_INVALID")
                         continue
-                    if not price.is_finite() or price <= 0 or size < 0:
+                    if not price.is_finite() or price <= 0:
                         reasons.append("EXIT_DEPTH_LEVEL_INVALID")
                         continue
-                    if size > 0:
-                        parsed.append((price, size))
+                    parsed.append((price, size))
                 if parsed:
                     expected_order = sorted(parsed, key=lambda x: x[0], reverse=(side == "LONG"))
                     if parsed != expected_order:
