@@ -29,6 +29,7 @@ _SCHEDULED: set[tuple[str, int]] = set()
 _PENDING_5M_PUBLICATIONS: dict[tuple[str, int], dict] = {}
 _WAITING_5M_COMMIT: dict[tuple[str, int], dict] = {}
 _PENDING_15M_PUBLICATIONS: dict[tuple[str, int], dict] = {}
+_ON_OUTPUT = None
 _STATE = {
     "status": "STOPPED", "worker_alive": False, "feed_generation": 0,
     "submitted_1m": 0, "processed_1m": 0, "built_5m": 0, "built_15m": 0,
@@ -65,11 +66,12 @@ def _symbol_status(symbol: str) -> dict:
     })
 
 
-def start_worker(symbols, feed_generation: int) -> dict:
+def start_worker(symbols, feed_generation: int, *, on_output=None) -> dict:
     """Start or re-fence the single aggregation worker for a feed generation."""
-    global _THREAD, _SYMBOLS, _GENERATION
+    global _THREAD, _SYMBOLS, _GENERATION, _ON_OUTPUT
     normalized = tuple(dict.fromkeys(str(symbol) for symbol in symbols))
     generation = int(feed_generation or 0)
+    _ON_OUTPUT = on_output
     with _LOCK:
         changed = generation != _GENERATION or normalized != _SYMBOLS
         if changed:
@@ -435,6 +437,15 @@ def _process_1m(payload: dict) -> None:
     _submit_pending_5m(key)
 
 
+def _notify_output(symbol: str, minutes: int, stamp: int) -> None:
+    callback = _ON_OUTPUT
+    if callback is not None:
+        try:
+            callback(symbol, minutes, stamp)
+        except Exception:
+            _logger.exception("Candle aggregation output notification failed.")
+
+
 def _submit_pending_5m(key) -> None:
     pending = _PENDING_5M_PUBLICATIONS.get(key)
     if not pending:
@@ -453,6 +464,7 @@ def _submit_pending_5m(key) -> None:
                 status = _symbol_status(key[0])
                 status["last_5m_timestamp"] = key[1]
                 status["five_minute_status"] = "PUBLISHED_WAITING_FOR_STORE_COMMIT"
+            _notify_output(key[0], 5, key[1])
         else:
             with _LOCK:
                 _STATE["last_error"] = "CANDLE_STORE_5M_PUBLICATION_NOT_ACCEPTED"
@@ -519,6 +531,7 @@ def _submit_pending_15m(key) -> None:
                 status["last_15m_timestamp"] = key[1]
                 status["fifteen_minute_status"] = "PUBLISHED"
                 status["last_blocker"] = None
+            _notify_output(key[0], 15, key[1])
         else:
             with _LOCK:
                 _STATE["last_error"] = "CANDLE_STORE_15M_PUBLICATION_NOT_ACCEPTED"
@@ -544,7 +557,7 @@ def _poll_committed_5m() -> None:
             if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
             and int(row.get("feed_generation") or 0) == _GENERATION
         }
-        for stamp in stamps:
+        for stamp in sorted(stamps):
             key = (symbol, stamp)
             if stamp not in stored:
                 pending = _WAITING_5M_COMMIT.get(key) or {}
