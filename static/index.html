@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=unified-candle-stages-20261224-r5">
+<link rel="stylesheet" href="/static/styles.css?v=unified-candle-stages-20261224-r6">
 </head>
 <body>
 <div class="app-shell">
@@ -273,7 +273,7 @@
   <div class="metric-grid position-summary"><article class="metric-card"><div class="metric-label">Open positions</div><div class="metric-value" id="position-open-count">—</div></article><article class="metric-card"><div class="metric-label">Unrealized net P&amp;L</div><div class="metric-value" id="position-unrealized">—</div></article><article class="metric-card"><div class="metric-label">Estimated exit costs</div><div class="metric-value" id="position-costs">—</div></article><article class="metric-card"><div class="metric-label">Chart feed</div><div class="metric-value metric-value-small" id="position-feed">—</div></article></div>
   <div id="position-cards" class="position-grid"><div class="panel empty-state">No open positions.</div></div>
   <div class="panel">
-   <div class="panel-header"><div><div class="section-kicker">PROTECTIVE MANAGEMENT</div><h3>Latest guardian actions</h3><small class="snapshot-freshness" id="guardian-actions-status">WAITING FOR GUARDIAN CYCLE</small></div></div>
+   <div class="panel-header"><div><div class="section-kicker">PROTECTIVE MANAGEMENT</div><h3>Latest guardian actions</h3><small class="snapshot-freshness" id="guardian-actions-status">WAITING FOR GUARDIAN CYCLE</small></div></div><p class="scanner-panel-copy">Guardian monitoring reads detached socket L1/L2 snapshots without REST polling. If a fresh L2 book cannot absorb the full position, the guardian reports the capacity blocker and does not fabricate a full-size L1 fill. A labelled L1 fallback is reserved for missing or stale L2 evidence.</p>
    <div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>POSITION ID</th><th>ACTION</th><th>REASON / DETAIL</th><th>STOP LOSS</th><th>PEAK R</th></tr></thead><tbody id="guardian-actions-table"><tr><td colspan="6" class="empty-cell">No guardian management actions reported yet.</td></tr></tbody></table></div>
   </div>
   <div class="panel"><div class="panel-header"><div><div class="section-kicker">TRADE HISTORY</div><h3>Closed positions</h3><small class="snapshot-freshness" id="snapshot-positions-freshness">WAITING FOR OPEN-POSITION SNAPSHOT</small><small class="snapshot-freshness" id="snapshot-closed-positions-freshness">WAITING FOR CLOSED-TRADE SNAPSHOT</small></div></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>SIDE</th><th>QUANTITY</th><th>ENTRY PRICE</th><th>EXIT PRICE</th><th>GROSS P&amp;L</th><th>GROSS−NET DIFFERENCE</th><th>NET P&amp;L</th><th>OPENED</th><th>CLOSED</th></tr></thead><tbody id="closed-table"><tr><td colspan="10" class="empty-cell">No closed position records.</td></tr></tbody></table></div></div>
@@ -353,6 +353,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=unified-candle-stages-20261224-r5" defer></script>
+<script src="/static/app.js?v=unified-candle-stages-20261224-r6" defer></script>
 </body>
 </html>
