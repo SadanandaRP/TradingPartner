@@ -285,7 +285,7 @@ def test_guardian_stale_or_incomplete_quote_never_closes_position(
     initialize_database()
     opened = open_position(
         "NSE:AAA-EQ", "LONG", 1, "100.00", "100.05", "98.50", "104.00",
-        strategy_managed=True,
+        strategy_managed=False, tick_size="0.05",
     )
     monkeypatch.setattr(guardian, "get_clock_health", lambda: {"status": "VALID"})
     # A price alone is insufficient: the guardian needs a fresh executable
