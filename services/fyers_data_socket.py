@@ -2596,7 +2596,8 @@ def request_candle_rebuild() -> bool:
 
 
 def strategy_candle_bundle(symbol: str, five_minute_history=None, *, now=None,
-                           include_volume_diagnostics: bool = True) -> dict:
+                           include_volume_diagnostics: bool = True,
+                           store_bundle: dict | None = None) -> dict:
     """Build a generation-consistent Candle Store read bundle for scanner use.
 
     Price/source validity controls whether completed socket candles can reach
@@ -2619,8 +2620,9 @@ def strategy_candle_bundle(symbol: str, five_minute_history=None, *, now=None,
             "reconnect_gap_detected": bool(_state.get("reconnect_gap_detected")),
             "feed_generation": int(_state.get("feed_generation") or 0),
         }
-    from services.candle_store import read_bundle
-    store_bundle = read_bundle(symbol, now_epoch=observed_at.timestamp())
+    if store_bundle is None:
+        from services.candle_store import read_bundle
+        store_bundle = read_bundle(symbol, now_epoch=observed_at.timestamp())
     local_5m = store_bundle["5m"]
     local_15m = store_bundle["15m"]
     # Legacy argument is accepted for compatibility but never read. All candle
