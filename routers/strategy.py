@@ -756,20 +756,13 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     performance["daily_prefiltered_symbols"]=len(daily_by_symbol)-len(daily_items)
     performance["intraday_eligible_symbols"]=len(daily_items)
     candidates=[];inputs={};candidate_observations={}
-    intraday_observed_at={}
     # The shared preparation worker performs the single Candle Store read used
     # for integrity, 15m synchronization, quote context and strategy evaluation.
-    intraday_history_results=[]
-    for symbol,_daily in daily_items:
-        observed_at=datetime.now(timezone.utc)
-        intraday_observed_at[symbol]=observed_at
-        intraday_history_results.append(([],None))
     candidate_evaluation_started=time.monotonic()
-    candidate_prep_items=[]
-    for (symbol, _daily), history_result in zip(daily_items, intraday_history_results):
-        if history_result[1] is None:
-            candidate_prep_items.append((symbol, history_result[0], quote_map.get(symbol),
-                intraday_observed_at.get(symbol, datetime.now(timezone.utc))))
+    candidate_prep_items=[
+        (symbol, [], quote_map.get(symbol), datetime.now(timezone.utc))
+        for symbol,_daily in daily_items
+    ]
     def _timed_candidate_preparation(item):
         started = time.monotonic()
         try:
@@ -788,27 +781,17 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             symbol: (prepared, elapsed)
             for symbol, prepared, elapsed in pool.map(_timed_candidate_preparation, candidate_prep_items)
         }
-    for symbol_index,((symbol,daily),history_result) in enumerate(zip(daily_items,intraday_history_results),start=1):
+    for symbol_index,(symbol,daily) in enumerate(daily_items,start=1):
         with _measure_symbol_stage(symbol_scan_timings, symbol, "candidate_evaluation"):
             progress("CANDIDATE_RANKING",f"Evaluating completed 5m setup data {symbol_index}/{len(daily_items)} · {symbol}.")
             try:
                 quote=quote_map.get(symbol)
-                m5,history_error=history_result
-                if history_error is not None:
-                    history_reason = (
-                        "INTRADAY_HISTORY_UNAVAILABLE:"
-                        + type(history_error).__name__ + ": " + str(history_error)[:160]
-                    )
-                    symbol_skip_reasons[symbol] = history_reason
-                    validation_failures.append({"symbol":symbol,"stage":"INTRADAY_HISTORY",
-                        "details":[{"reason":type(history_error).__name__,
-                                    "message":str(history_error)[:180]}]})
-                    continue
+                m5=[]
                 validation_counts["intraday_checked"]+=1
                 prepared, preparation_seconds = candidate_preparations.get(
                     symbol, ({"status":"ERROR","reason":"CANDIDATE_PREPARATION_MISSING"}, None))
                 if prepared.get("status") == "READY":
-                    m5 = list(prepared.get("m5") or m5)
+                    m5 = list(prepared.get("m5") or [])
                 if preparation_seconds is not None:
                     symbol_scan_timings.setdefault(symbol, {})["candidate_preparation"] = preparation_seconds
                 if prepared["status"]=="FEED_SYNC_FAILED":
