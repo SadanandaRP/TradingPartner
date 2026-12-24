@@ -50,6 +50,7 @@ def initialize_database():
           "entry_spread_pct":"TEXT",
           "stop_slippage_multiplier":"TEXT",
           "entry_liquidity_mode":"TEXT",
+          "mis_leverage_factor":"TEXT NOT NULL DEFAULT '1.00'",
           "observed_exit_price":"TEXT",
           "modeled_exit_slippage_per_share":"TEXT",
           "exit_liquidity_mode":"TEXT",
