@@ -165,21 +165,29 @@ def fyers_data_socket_candles(
     if resolution not in (1, 5, 15):
         raise HTTPException(status_code=400, detail="resolution must be 1, 5 or 15 minutes.")
     from services.market_data import WATCHLIST, canonical_symbol
-    from services.fyers_data_socket import candle_snapshot
+    from services.candle_store import read_candles, health as candle_store_health
     try:
         fyers_symbol = canonical_symbol(symbol)
         if fyers_symbol not in (*WATCHLIST.values(), "NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"):
             raise ValueError("symbol is not in the configured stream universe")
-        candles = candle_snapshot(fyers_symbol, resolution, completed_only=True)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid NSE watchlist symbol.") from exc
+
+    # Candle Store is the canonical downstream read model. Do not reach back
+    # into the socket module or expose a second candle cache to dashboard APIs.
+    candles = read_candles(fyers_symbol, resolution, completed_only=True, limit=limit)
+    store = candle_store_health()
     return {
-        "source": "FYERS_DATA_SOCKET_LOCAL_AGGREGATION",
+        "source": "CANONICAL_CANDLE_STORE",
         "symbol": symbol.upper(),
         "fyers_symbol": fyers_symbol,
         "resolution_minutes": resolution,
-        "count": min(limit, len(candles)),
-        "candles": candles[-limit:],
+        "count": len(candles),
+        "candles": candles,
+        "candle_store_status": store.get("status"),
+        "candle_store_worker_alive": store.get("worker_alive"),
+        "candle_store_queue_depth": store.get("queue_depth"),
+        "candle_store_last_error": store.get("last_error"),
         "entry_authorized": False,
         "live_orders_enabled": False,
     }
