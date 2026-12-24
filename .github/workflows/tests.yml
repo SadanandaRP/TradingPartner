@@ -45,7 +45,7 @@ jobs:
         run: node --check static/app.js
       - name: Run focused paper MIS and execution regression tests
         run: >-
-          pytest -q
+          python -m pytest -q
           tests/test_candidate_economics.py
           tests/test_execution_policy.py
           tests/test_execution_contract.py
