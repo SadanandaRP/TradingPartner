@@ -829,6 +829,8 @@ def gold_dashboard_snapshot():
     daily=daily_paper_stats()
     daily_pnl=daily.get("realized_net_pnl",Decimal("0"))
     risk_data_issues=list(risk_issues)
+    if daily.get("peak_drawdown_pct") is None or daily.get("peak_drawdown_active") is None:
+        risk_data_issues.append("PAPER_PEAK_DRAWDOWN_STATE_UNAVAILABLE")
     try:
         performance=paper_performance()
         balance=performance.get("balance")
