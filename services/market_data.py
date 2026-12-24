@@ -857,6 +857,7 @@ def attach_quote_store_depth_snapshot(quote: dict, depth: dict | None) -> dict:
         "quote_source": "FYERS_QUOTE_SNAPSHOT_STORE",
         "upstream_source": "FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT",
         "bid": quote.get("bid"), "ask": quote.get("ask"), "ltp": quote.get("ltp"),
+        "l1_bid": quote.get("bid"), "l1_ask": quote.get("ask"),
         "volume": quote.get("volume"),
         "last_trade_timestamp": quote.get("last_trade_timestamp"),
         "timestamp": quote.get("last_trade_timestamp"),
