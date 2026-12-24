@@ -164,9 +164,12 @@ def test_local_candles_aggregate_ohlcv_without_inventing_initial_volume(monkeypa
     assert fifteen[0]["volume_source"] == "DERIVED_FROM_5M_BASELINE_UNVERIFIED"
 
 
-def test_candle_snapshot_rejects_unsupported_resolution():
-    with pytest.raises(ValueError, match="Only local"):
-        stream.candle_snapshot("NSE:RELIANCE-EQ", 3)
+def test_candle_inspection_endpoint_rejects_unsupported_resolution():
+    from fastapi import HTTPException
+    from services.fyers_connection import fyers_data_socket_candles
+
+    with pytest.raises(HTTPException, match="resolution must be 1, 5 or 15"):
+        fyers_data_socket_candles(symbol="RELIANCE", resolution=3, limit=20)
 
 
 def test_websocket_quote_depth_composite_satisfies_final_fyers_snapshot_contract():
