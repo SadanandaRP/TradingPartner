@@ -56,7 +56,8 @@ async def lifespan(app: FastAPI):
         start_quote_snapshot_store_worker()
         start_guardian_worker()
         start_rolling_indicator_worker()
-        # Authenticated socket and history workers start together at the next 5-minute boundary.
+        # Authenticated socket and history workers dispatch immediately after OAuth.
+        # Their data coverage is reconciled by timestamps, not service start time.
         defer_history_preload_until_auth()
         start_research_scanner()
         start_premarket_worker()
