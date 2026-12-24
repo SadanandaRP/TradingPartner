@@ -234,19 +234,30 @@ def test_paper_broker_rejects_unaligned_tick_prices(isolated_db):
 
 
 def test_paper_broker_final_gate_includes_unrealized_daily_loss(isolated_db, monkeypatch):
+    import time
     from services.paper_broker import open_position
-    from services.paper_risk_config import DAILY_LOSS_LIMIT_PCT
-    import services.risk as risk
+    from core.database import connect
+    import services.quote_snapshot_store as quote_store
 
-    loss_at_limit = Decimal("100000") * DAILY_LOSS_LIMIT_PCT / Decimal("100")
-    monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
-        "weekly_available": True, "weekly_halted": False,
-        "journal_available": True, "realized_net_pnl": 0,
-        "unrealized_net_pnl": -loss_at_limit, "losing_trades": 0, "peak_drawdown_active": False,
-        "consecutive_losses": 0, "weekly_loss_pct": 0,
-    })
+    now = time.time()
+    symbol = "NSE:LOSS-EQ"
+    with connect() as db:
+        db.execute("""INSERT INTO positions(
+            position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,
+            opened_at,initial_stop_loss,mis_leverage_factor,strategy_managed
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",(
+            "PAPER-UNREALIZED-LOSS",symbol,"LONG",700,"100","95","120","OPEN",
+            datetime.now(timezone.utc).isoformat(),"95","4.00",0,
+        ))
+    quote = {
+        "symbol": symbol, "fyers_symbol": symbol, "source": "FYERS_DATA_SOCKET",
+        "bid": "90", "ask": "91", "ltp": "90.5", "volume": 10000,
+        "last_trade_timestamp": int(now), "received_at": now,
+    }
+    monkeypatch.setattr(quote_store, "read_quotes",
+        lambda symbols, max_age_seconds=15: {symbol: quote})
     with pytest.raises(ValueError, match="DAILY_LOSS_LIMIT_REACHED"):
-        open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "105", tick_size="0.05")
+        open_position("NSE:RELIANCE-EQ", "LONG", 100, "100", "100.05", "98", "125", tick_size="0.05")
 
 
 def test_paper_broker_enforces_phase_one_slot_limit(isolated_db):
