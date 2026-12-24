@@ -125,7 +125,7 @@ The separate non-automatic authorization path applies the L2 depth gate. The aut
 
 ### Current validation boundary
 
-The layer review is a source-level inspection, not an end-to-end runtime certification. The scanner/data-preparation refactor has focused regression coverage, but the full GitHub Actions readiness workflow for the current main commit must pass before scanner behavior is called regression-verified. The socket/candle and rolling-indicator source modules were not modified by this refactor. A documentation update does not change that status.
+The layer review is a source-level inspection, not an end-to-end runtime certification. The Candle Store integration modifies only the authorized post-construction publication boundary and downstream read paths in the socket module; tick parsing, socket callbacks, socket/candle locks and 1m/5m/15m candle-construction algorithms remain outside the change. Rolling indicators now poll the store rather than receiving builder snapshots. No tests or local runtime verification were run for this integration; do not call it regression-verified until the user authorizes the tests and the evidence is collected.
 
 Known policy/implementation limitations remain explicit: no verified persistent peak-equity/high-water-mark drawdown halt is present; the guardian has no explicit target-hit take-profit close; and the automatic-paper depth contract above needs runtime/test reconciliation. These are not to be represented as implemented controls.
 
