@@ -267,19 +267,26 @@ def test_final_entry_candle_evidence_uses_only_canonical_candle_store(monkeypatc
     from datetime import datetime
     from zoneinfo import ZoneInfo
     import services.entry_authority as authority
+    import services.rolling_indicators as rolling_indicators
     from services.entry_authority import _validated_local_candle_evidence
     from services import candle_store
 
     moment = datetime(2026, 12, 7, 10, 5, tzinfo=ZoneInfo("Asia/Kolkata"))
     expected = int(datetime(2026, 12, 7, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
     fifteen_stamp = int(datetime(2026, 12, 7, 9, 45, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    one_ohlcv = [
+        (100, 101, 99, 100.5), (100.5, 102, 100, 101),
+        (101, 102, 100, 101), (101, 102, 100, 101),
+        (101, 102, 100, 101),
+    ]
     one_rows = [{
-        "timestamp": expected + offset, "complete": True,
-        "source": "FYERS_SOCKET_1M",
+        "timestamp": expected + index * 60, "open": str(o), "high": str(h),
+        "low": str(low), "close": str(close), "volume": "100",
+        "complete": True, "source": "FYERS_SOCKET_1M",
         "store_ingest_source": "FYERS_SOCKET_CANDLE_BUILDER",
         "volume_baseline_valid": True, "volume_integrity_invalidated": False,
         "feed_generation": 7,
-    } for offset in (0, 60, 120, 180, 240)]
+    } for index, (o, h, low, close) in enumerate(one_ohlcv)]
     def five_row(stamp):
         return {
             "timestamp": stamp, "open": "100", "high": "102",
@@ -306,6 +313,16 @@ def test_final_entry_candle_evidence_uses_only_canonical_candle_store(monkeypatc
     # Isolate canonical-store provenance; setup recomputation is tested separately.
     monkeypatch.setattr(authority, "_validate_signal_setup_from_candles",
         lambda *args, **kwargs: {"valid": True, "reason": None})
+    monkeypatch.setattr(rolling_indicators, "get_indicator_snapshot", lambda symbol: {
+        "status": "READY", "indicator_source": "CANDLE_STORE_COMPLETED_CANDLES",
+        "feed_generation": 7, "indicator_source_feed_generation": 7,
+        "indicator_source_generation": 17, "generation": 17,
+        "rolling_sync_status": "SYNCED",
+        "indicator_source_timestamps": {"5m": expected, "15m": fifteen_stamp},
+        "latest_5m_timestamp": expected, "latest_15m_timestamp": fifteen_stamp,
+        "adx14": "22", "ema20": "100", "atr14": "1", "vwap": "101",
+        "relative_volume20": "1.2",
+    })
     monkeypatch.setattr(candle_store, "read_bundle", lambda *args, **kwargs: {
         "1m": one_rows, "5m": five_rows, "15m": [fifteen_row],
         "active_feed_generation": 7,
@@ -313,7 +330,13 @@ def test_final_entry_candle_evidence_uses_only_canonical_candle_store(monkeypatc
         "overflow_latched": False, "store_last_error": None,
         "store_queue_depth": 0, "store_revision": 17,
     })
-    result = _validated_local_candle_evidence("NSE:RELIANCE-EQ", expected, now=moment)
+    expected_signal = {"indicators": {
+        "ema20": "100", "atr14": "1", "vwap": "101",
+        "rvol_per_bar": "1.2", "adx15": "22",
+    }}
+    result = _validated_local_candle_evidence(
+        "NSE:RELIANCE-EQ", expected, now=moment, expected_signal=expected_signal,
+    )
     assert result["valid"] is True
     assert result["candle_source"] == "CANONICAL_CANDLE_STORE"
     assert result["store_revision"] == 17
