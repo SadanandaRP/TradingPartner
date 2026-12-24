@@ -973,7 +973,7 @@ def socket_quotes():
   from services.quote_snapshot_store import read_quotes, read_depths, snapshot as store_snapshot
   from services.market_data import validate_quote
   from datetime import datetime, timezone
-  symbols=list(WATCHLIST.values())
+  symbols=list(WATCHLIST.values())+list(_DASHBOARD_INDEX_SYMBOLS)
   quote_rows=read_quotes(symbols,max_age_seconds=15)
   depth_rows=read_depths(symbols,max_age_seconds=15)
   store=store_snapshot()
@@ -1034,7 +1034,7 @@ def socket_quotes():
    "recovery_required":transport.get("recovery_required"),
    "fresh_symbols":len(items),"symbols_expected":len(symbols),
    "symbols_returned":len(items),"equity_universe_size":len(WATCHLIST),
-   "equity_symbols_expected":len(WATCHLIST),"equity_symbols_returned":len(items),
+   "equity_symbols_expected":len(WATCHLIST),"equity_symbols_returned":sum(1 for item in items if item.get("fyers_symbol") in WATCHLIST.values()),\n   "index_symbols_returned":sum(1 for item in items if item.get("fyers_symbol") in _DASHBOARD_INDEX_SYMBOLS),
    "index_symbols_expected":2,"total_subscription_count":len(WATCHLIST)+2,
    "universe_complete":len(items)==len(symbols),"items":items,
    "quote_store":store,"feed_diagnostics":transport.get("feed_diagnostics",{}),
