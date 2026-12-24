@@ -73,6 +73,8 @@ def entry_readiness(*, active_positions=None, max_cycle_age_seconds=12):
         age = None
     if age is None or age < 0 or age > max_cycle_age_seconds:
         reasons.append("GUARDIAN_CYCLE_STALE")
+    if not state.get("risk_thread_alive"):
+        reasons.append("GUARDIAN_RISK_SAMPLER_NOT_RUNNING")
     risk_snapshot_age=None
     try:
         risk_snapshot_at=float(state.get("risk_snapshot_at"))
