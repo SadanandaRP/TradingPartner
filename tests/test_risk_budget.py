@@ -1,16 +1,23 @@
 from decimal import Decimal
+import time
+from services.market_data import canonical_symbol
 from services.risk import active_position_stop_risk
 
 def test_active_stop_risk_uses_current_stop_and_be_residual():
     rows=[
       {"status":"OPEN","symbol":"LONG1","side":"LONG","entry_price":"100",
-       "stop_loss":"98","initial_stop_loss":"98","quantity":10},
+       "stop_loss":"98","initial_stop_loss":"98","quantity":10,"tick_size":"0.05"},
       {"status":"OPEN","symbol":"LONG2","side":"LONG","entry_price":"100",
-       "stop_loss":"100","initial_stop_loss":"98","quantity":10},
+       "stop_loss":"100","initial_stop_loss":"98","quantity":10,"tick_size":"0.05"},
       {"status":"OPEN","symbol":"SHORT1","side":"SHORT","entry_price":"100",
-       "stop_loss":"100","initial_stop_loss":"102","quantity":10},
+       "stop_loss":"100","initial_stop_loss":"102","quantity":10,"tick_size":"0.05"},
     ]
-    total,issues=active_position_stop_risk(rows)
+    now=time.time()
+    quote_rows={canonical_symbol(symbol):{
+        "source":"FYERS_DATA_SOCKET","bid":"99.95","ask":"100.05","ltp":"100",
+        "volume":1000,"last_trade_timestamp":now,"received_at":now,
+    } for symbol in ("LONG1","LONG2","SHORT1")}
+    total,issues=active_position_stop_risk(rows,quote_rows=quote_rows)
     # 20 + 7 + 7 base stop-risk rupees, plus estimated exit costs.
     assert total>Decimal("34")
     assert issues==[]
