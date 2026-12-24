@@ -65,3 +65,19 @@ def test_missing_research_spread_is_reported_as_unknown_not_fabricated():
     assert result["spread_observed"] is False
     assert result["spread_pct_assumption"] is None
     assert Decimal(result["slippage_allowance_rupees"]) == 0
+
+
+def test_mis_leverage_expands_margin_buying_power_without_changing_risk_budget():
+    cash_sized = size_quantity_for_risk(
+        equity="100000", entry_price="100", stop_price="99", side="LONG",
+        risk_pct="2.00", available_funds="98000",
+    )
+    mis_sized = size_quantity_for_risk(
+        equity="100000", entry_price="100", stop_price="99", side="LONG",
+        risk_pct="2.00", available_funds="98000", leverage_factor="4",
+    )
+    assert mis_sized["quantity"] >= cash_sized["quantity"]
+    assert Decimal(mis_sized["estimated_margin_rupees"]) == (
+        Decimal(mis_sized["notional_rupees"]) / Decimal("4")
+    )
+    assert Decimal(mis_sized["estimated_stop_risk_rupees"]) <= Decimal("2000")
