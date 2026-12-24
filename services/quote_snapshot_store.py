@@ -14,6 +14,7 @@ _LOCK = threading.RLock()
 _STOP = threading.Event()
 _THREAD: threading.Thread | None = None
 _QUOTES: dict[str, dict] = {}
+_DEPTHS: dict[str, dict] = {}
 _STATE = {"last_poll_at": None, "last_new_quote_at": None, "poll_count": 0,
           "new_quote_count": 0, "last_error": None}
 _MAX_AGE_SECONDS = 15.0
@@ -38,6 +39,7 @@ def publish_quote(row: dict) -> bool:
         "open", "high", "low", "previous_close", "change", "change_pct", "source",
         "candle_eligible", "candle_skip_reason")
     detached = {key: row.get(key) for key in fields}
+    detached["fyers_symbol"] = symbol
     with _LOCK:
         previous = _QUOTES.get(symbol)
         if previous and received_at <= float(previous.get("received_at") or 0):
@@ -46,6 +48,57 @@ def publish_quote(row: dict) -> bool:
         _STATE["new_quote_count"] += 1
         _STATE["last_new_quote_at"] = received_at
     return True
+
+
+def publish_depth(row: dict) -> bool:
+    """Publish a detached FYERS socket depth observation without touching socket state."""
+    if not isinstance(row, dict) or row.get("source") != "FYERS_DEPTH_SOCKET":
+        return False
+    symbol = str(row.get("symbol") or "").strip().upper()
+    try:
+        received_at = float(row.get("received_at"))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not symbol or not math.isfinite(received_at) or received_at <= 0:
+        return False
+    bids, asks = row.get("bids"), row.get("asks")
+    if not isinstance(bids, list) or not isinstance(asks, list):
+        return False
+    detached = {
+        "symbol": symbol, "fyers_symbol": symbol,
+        "bids": [dict(level) for level in bids if isinstance(level, dict)],
+        "asks": [dict(level) for level in asks if isinstance(level, dict)],
+        "bid": row.get("bid"), "ask": row.get("ask"),
+        "bid_size": row.get("bid_size"), "ask_size": row.get("ask_size"),
+        "received_at": received_at, "valid": row.get("valid") is True,
+        "source": "FYERS_DEPTH_SOCKET",
+    }
+    with _LOCK:
+        previous = _DEPTHS.get(symbol)
+        if previous and received_at <= float(previous.get("received_at") or 0):
+            return False
+        _DEPTHS[symbol] = detached
+    return True
+
+
+def read_depths(symbols: Iterable[str] | None = None, *, max_age_seconds: float = _MAX_AGE_SECONDS) -> dict[str, dict]:
+    """Return fresh detached L2 observations; stale depth is never made fresh by reading."""
+    now = time.time()
+    with _LOCK:
+        requested = list(symbols) if symbols is not None else list(_DEPTHS)
+        rows = {str(value or "").strip().upper(): dict(_DEPTHS[str(value or "").strip().upper()])
+                for value in requested if str(value or "").strip().upper() in _DEPTHS}
+    fresh = {}
+    for symbol, row in rows.items():
+        try:
+            age = now - float(row.get("received_at"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(age) or age < 0 or age > max_age_seconds:
+            continue
+        row["snapshot_store_age_seconds"] = round(age, 6)
+        fresh[symbol] = row
+    return fresh
 
 
 def read_quotes(symbols: Iterable[str] | None = None, *, max_age_seconds: float = _MAX_AGE_SECONDS) -> dict[str, dict]:
@@ -79,6 +132,7 @@ def snapshot() -> dict:
     except Exception:
         expected = []
     fresh = read_quotes(expected)
+    fresh_depth = read_depths(expected)
     now = time.time()
     with _LOCK:
         thread, state, stored = _THREAD, dict(_STATE), len(_QUOTES)
@@ -113,6 +167,7 @@ def snapshot() -> dict:
     return {"status": status, "source": "FYERS_QUOTE_SNAPSHOT_STORE",
         "upstream_source": "FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT", "worker_alive": alive,
         "symbols_expected": len(expected), "symbols_fresh": len(fresh), "symbols_stored": stored,
+        "symbols_with_fresh_depth": len(fresh_depth),
         "per_symbol": per_symbol,
         "max_quote_age_seconds": _MAX_AGE_SECONDS, "poll_interval_seconds": _POLL_INTERVAL_SECONDS,
         "last_poll_at": state.get("last_poll_at"), "last_new_quote_at": state.get("last_new_quote_at"),
@@ -131,7 +186,7 @@ def _run() -> None:
         symbols = []
     while not _STOP.is_set():
         try:
-            from services.fyers_data_socket import quote_snapshot
+            from services.fyers_data_socket import quote_snapshot, depth_snapshot
             for symbol in symbols:
                 if _STOP.is_set():
                     break
@@ -139,6 +194,9 @@ def _run() -> None:
                     row = quote_snapshot(symbol, max_age_seconds=_MAX_AGE_SECONDS)
                     if row:
                         publish_quote(row)
+                    depth = depth_snapshot(symbol, max_age_seconds=_MAX_AGE_SECONDS)
+                    if depth:
+                        publish_depth(depth)
                 except Exception as exc:
                     with _LOCK:
                         _STATE["last_error"] = "QUOTE_READ_FAILED:" + type(exc).__name__
