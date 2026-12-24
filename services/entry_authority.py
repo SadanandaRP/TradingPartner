@@ -24,6 +24,8 @@ def _validate_signal_setup_from_candles(signal: dict, session_rows: list, expect
         return {"valid": False, "reason": "SIGNAL_EVIDENCE_MISSING"}
     try:
         side = signal["side"]
+        if int(signal.get("trigger_bar_timestamp") or 0) != expected_timestamp:
+            return {"valid": False, "reason": "SIGNAL_TRIGGER_TIMESTAMP_MISMATCH"}
         setup = signal["setup_window"]
         impulse_len = int(setup["impulse_bars"])
         pullback_len = int(setup["pullback_bars"])
@@ -50,6 +52,10 @@ def _validate_signal_setup_from_candles(signal: dict, session_rows: list, expect
         pullback = window[impulse_len:-1]
         trigger = window[-1]
         previous = window[-2]
+        for row in window:
+            o, h, low, close = (Decimal(str(row[key])) for key in ("open", "high", "low", "close"))
+            if not all(value.is_finite() and value > 0 for value in (o, h, low, close)) or h < max(o, close) or low > min(o, close) or h < low:
+                return {"valid": False, "reason": "SIGNAL_SETUP_OHLC_INVALID"}
         impulse_open = Decimal(str(impulse[0]["open"]))
         impulse_close = Decimal(str(impulse[-1]["close"]))
         if (side == "LONG" and impulse_close <= impulse_open) or (side == "SHORT" and impulse_close >= impulse_open):
