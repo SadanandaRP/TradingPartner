@@ -1103,6 +1103,20 @@ def _validate_completed_candles(symbols, *, now_epoch):
                 if minutes in (5, 15):
                     source_minutes = 1 if minutes == 5 else 5
                     source_rows = candle_copy.get((symbol, source_minutes), [])
+                    if minutes == 15:
+                        # 15m diagnostics must inspect the same committed 5m
+                        # inputs that the 15m builder consumes, not the mutable
+                        # private 5m construction cache.
+                        from services.candle_store import read_candles
+                        source_rows = read_candles(
+                            symbol, 5, completed_only=True, now_epoch=now_epoch,
+                        )
+                        source_rows = [
+                            row for row in source_rows
+                            if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+                            and row.get("complete") is True
+                            and row.get("all_constituents_socket_observed") is True
+                        ]
                     target_rows = {
                         int(row["timestamp"]): row
                         for row in rows
@@ -1856,16 +1870,30 @@ def _symbols_missing_usable_15m_candles(symbols, *, now_epoch=None) -> list[str]
 
 
 def _rebuild_15m_candles_unlocked(symbol: str) -> None:
-    """Incrementally build 15m buckets from the completed local 5m cache."""
+    """Build 15m candles only from committed, completed canonical 5m store rows.
+
+    The 5m builder publishes asynchronously. Reading its private cache here
+    allowed 15m construction to race the store writer and disagree with the
+    canonical downstream read model. The normal 5-second derived-work retry
+    revisits this stage after the 5m publication has been committed.
+    """
     symbol_lock = _SYMBOL_EVENT_LOCKS.get(symbol)
     if symbol_lock is None:
         return
     with symbol_lock:
+        from services.candle_store import read_candles
+        five_minute_rows = {
+            int(row["timestamp"]): dict(row)
+            for row in read_candles(
+                symbol, 5, completed_only=True, now_epoch=time.time(),
+            )
+            if (
+                row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+                and row.get("complete") is True
+                and row.get("all_constituents_socket_observed") is True
+            )
+        }
         with _LOCK:
-            five_minute_rows = {
-                stamp: dict(row)
-                for stamp, row in _candles.get((symbol, 5), {}).items()
-            }
             existing = dict(_candles.get((symbol, 15), {}))
         if not five_minute_rows:
             return
