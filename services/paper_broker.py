@@ -400,7 +400,9 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             active_rows=db.execute(
                 "SELECT entry_price,quantity,side,stop_loss,initial_stop_loss,"
                 "COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
-                "FROM positions WHERE status='OPEN'"
+                "FROM positions WHERE status='OPEN' "
+                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
+                "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
             ).fetchall()
             committed_notional=sum((
                 Decimal(str(row["entry_price"]))*Decimal(str(row["quantity"]))
@@ -433,7 +435,11 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 raise ValueError("ACTIVE_POSITION_STOP_RISK_UNAVAILABLE")
             if active_stop_risk+candidate_stop_risk>account_equity*GLOBAL_ACTIVE_STOP_RISK_PCT/Decimal("100"):
                 raise ValueError("GLOBAL_ACTIVE_STOP_RISK_CAP_REACHED")
-            if db.execute("SELECT COUNT(*) n FROM positions WHERE status='OPEN'").fetchone()["n"]>=max_open_positions:
+            if db.execute(
+                "SELECT COUNT(*) n FROM positions WHERE status='OPEN' "
+                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
+                "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
+            ).fetchone()["n"]>=max_open_positions:
                 limit_label={1:"one",2:"two",3:"three",4:"four"}[max_open_positions]
                 raise ValueError(f"max {limit_label} open slots")
             if db.execute("SELECT 1 FROM positions WHERE status='OPEN' AND symbol=?",(symbol,)).fetchone():
