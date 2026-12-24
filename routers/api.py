@@ -550,6 +550,34 @@ def data_feed_quality():
  })
  return snapshot
 
+
+@router.post('/data-feed/quality/start')
+def start_data_feed_quality_check():
+ """Start a bounded read-only refresh of the current Data Feed Quality snapshot."""
+ started = start_automatic_data_feed_quality_check()
+ with _DATA_FEED_CHECK_LOCK:
+  state = dict(_DATA_FEED_CHECK)
+  worker_alive = bool(
+   _DATA_FEED_CHECK_THREAD is not None
+   and _DATA_FEED_CHECK_THREAD.is_alive()
+  )
+ status = "RUNNING" if worker_alive else str(state.get("status") or "NOT_STARTED")
+ return {
+  "status": status,
+  "started": started,
+  "expected_symbols": len(WATCHLIST) + len(_DASHBOARD_INDEX_SYMBOLS),
+  "started_at": state.get("started_at"),
+  "completed_at": state.get("completed_at"),
+  "message": (
+   "Fresh Data Feed Quality observation started."
+   if started else "A fresh Data Feed Quality observation is already running."
+   if worker_alive else "Fresh Data Feed Quality observation completed; refresh the diagnostics snapshot."
+  ),
+  "entry_authorized": False,
+  "live_orders_enabled": False,
+ }
+
+
 @router.get('/dashboard')
 def dashboard():
  quotes,market_indices,quote_error=_dashboard_quote_snapshot()
