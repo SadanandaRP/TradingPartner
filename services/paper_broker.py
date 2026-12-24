@@ -411,7 +411,23 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                     # controls. Use the latest completed 5m Candle Store bar;
                     # never substitute LTP volume or an unverified REST candle.
                     from services.portfolio_observations import current_5m_bar_observation
-                    trigger_volume = current_5m_bar_observation(symbol)["volume"]
+                    active_bar = current_5m_bar_observation(symbol)
+                    trigger_volume = active_bar["volume"]
+                    from services.rolling_indicators import get_indicator_snapshot
+                    indicator = get_indicator_snapshot(symbol)
+                    try:
+                        indicator_feed = int(indicator.get("feed_generation"))
+                        bar_feed = int(active_bar.get("feed_generation"))
+                        indicator_bar = int(indicator.get("latest_5m_timestamp"))
+                        completed_bar = int(active_bar.get("latest_completed_timestamp"))
+                    except (AttributeError,TypeError,ValueError,OverflowError):
+                        indicator_feed = bar_feed = indicator_bar = completed_bar = 0
+                    if (not isinstance(indicator,dict) or indicator.get("status")!="READY"
+                            or indicator.get("indicator_source")!="CANDLE_STORE_COMPLETED_CANDLES"
+                            or indicator_feed<=0 or indicator_feed!=bar_feed
+                            or indicator_bar<=0 or indicator_bar!=completed_bar):
+                        raise ValueError("MANUAL_ENTRY_ROLLING_ATR_STALE_OR_MISALIGNED")
+                    _validate_paper_stop_distance(entry, sl, indicator.get("atr14"))
                 _validate_paper_participation(qty, trigger_volume)
                 final_session=market_session_status(clock_report=final_clock_report)
                 if not (final_session.get("calendar_verified") and final_session.get("is_trading_day")
