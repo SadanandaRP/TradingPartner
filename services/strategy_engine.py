@@ -18,6 +18,9 @@ def dec(x):
     return value
 
 def ema(values: list[Decimal], period: int) -> list[Decimal|None]:
+    # Candle Store and validation adapters may supply canonical numeric strings.
+    # Normalize at this pure-calculation boundary so Decimal arithmetic is stable.
+    values = [dec(value) for value in values]
     out=[None]*len(values)
     if period<1 or len(values)<period:return out
     seed=sum(values[:period],D(0))/period;out[period-1]=seed
