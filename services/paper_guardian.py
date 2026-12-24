@@ -24,7 +24,7 @@ def executable_net_peak_r(side,entry,mark,one_r,quantity):
 
 def _close_with_verified_depth(position,quote,reason):
     """Prefer verified L2; permit a clearly labelled L1 paper fallback for automatic exits."""
-    from services.market_data import attach_market_depth,fetch_live_depth,validate_executable_exit_quote
+    from services.market_data import validate_executable_exit_quote
     symbol=position["symbol"]
     l1 = validate_executable_exit_quote(
         quote, symbol=symbol, side=position["side"],
@@ -42,21 +42,6 @@ def _close_with_verified_depth(position,quote,reason):
         l2_valid = bool(l2["valid"])
     except Exception:
         l2_valid = False
-    if not l2_valid:
-        try:
-            depth=fetch_live_depth(symbol,force_refresh=True)
-            candidate=attach_market_depth(quote,depth)
-            candidate["quote_source"]="FYERS_QUOTE_SNAPSHOT_STORE"
-            candidate["upstream_source"]="FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT"
-            candidate_check=validate_executable_exit_quote(
-                candidate, symbol=symbol, side=position["side"],
-                quantity=int(position["quantity"]), require_depth=True, max_age_seconds=15,
-            )
-            if candidate_check["valid"]:
-                snapshot=candidate
-                l2_valid=True
-        except Exception:
-            l2_valid=False
     if not l2_valid:
         if reason not in {"AUTO_STOP","AUTO_TARGET","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}:
             raise ValueError("VERIFIED_L2_REQUIRED_FOR_NON_AUTOMATIC_EXIT")
@@ -158,10 +143,11 @@ def manage_strategy_positions(quotes_by_symbol):
             improves=management["improves"]
             tightened_stop_hit=management["tightened_stop_hit"]
             time_exit_allowed=clock_ok and not timestamp_error
-            if not time_exit_allowed and not (stop_hit or tightened_stop_hit):
+            recovery_exit_due=prior_session and not timestamp_error
+            if not time_exit_allowed and not recovery_exit_due and not (stop_hit or tightened_stop_hit):
                 actions.append({"position_id":p["position_id"],"action":"TIME_BASED_EXIT_UNAVAILABLE",
                     "reason":"CLOCK_SYNC_UNVERIFIED" if not clock_ok else "OPENED_AT_TIMESTAMP_INVALID"})
-            if stop_hit or tightened_stop_hit or target_hit or (time_exit_allowed and (eod_freeze or prior_session)):
+            if stop_hit or tightened_stop_hit or target_hit or recovery_exit_due or (time_exit_allowed and eod_freeze):
                 reason=("AUTO_STOP" if stop_hit or tightened_stop_hit else
                         "AUTO_TARGET" if target_hit else
                         "RECOVERY_PRIOR_SESSION" if prior_session else "EOD_SQUARE_OFF")
