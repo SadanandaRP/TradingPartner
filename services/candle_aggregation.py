@@ -29,6 +29,7 @@ _SCHEDULED: set[tuple[str, int]] = set()
 _PENDING_5M_PUBLICATIONS: dict[tuple[str, int], dict] = {}
 _WAITING_5M_COMMIT: dict[tuple[str, int], dict] = {}
 _PENDING_15M_PUBLICATIONS: dict[tuple[str, int], dict] = {}
+_WAITING_15M_COMMIT: dict[tuple[str, int], dict] = {}
 _LAST_RECONCILE_REVISION: dict[str, int] = {}
 _ON_OUTPUT = None
 _STATE = {
@@ -37,7 +38,7 @@ _STATE = {
     "blocked_5m": 0, "blocked_15m": 0, "duplicate_1m": 0,
     "conflicting_1m": 0, "queue_overflows": 0, "reconciled_1m": 0,
     "queue_depth": 0, "pending_events": 0, "pending_5m_publications": 0,
-    "waiting_5m_commit": 0, "pending_15m_publications": 0,
+    "waiting_5m_commit": 0, "pending_15m_publications": 0, "waiting_15m_commit": 0,
     "last_input_at": None, "last_5m_at": None, "last_15m_at": None,
     "last_error": None, "last_blocker": None, "symbols": {},
 }
@@ -88,6 +89,7 @@ def start_worker(symbols, feed_generation: int, *, on_output=None) -> dict:
             _PENDING_5M_PUBLICATIONS.clear()
             _WAITING_5M_COMMIT.clear()
             _PENDING_15M_PUBLICATIONS.clear()
+            _WAITING_15M_COMMIT.clear()
             _LAST_RECONCILE_REVISION.clear()
             _STATE.update(
                 status="STARTING", worker_alive=False, feed_generation=generation,
@@ -467,12 +469,8 @@ def _submit_pending_5m(key) -> None:
             _WAITING_5M_COMMIT[key] = pending
             _PENDING_5M_PUBLICATIONS.pop(key, None)
             with _LOCK:
-                _STATE["built_5m"] += 1
-                _STATE["last_5m_at"] = time.time()
                 status = _symbol_status(key[0])
-                status["last_5m_timestamp"] = key[1]
-                status["five_minute_status"] = "PUBLISHED_WAITING_FOR_STORE_COMMIT"
-            _notify_output(key[0], 5, key[1])
+                status["five_minute_status"] = "QUEUED_WAITING_FOR_STORE_COMMIT"
         else:
             with _LOCK:
                 _STATE["last_error"] = "CANDLE_STORE_5M_PUBLICATION_NOT_ACCEPTED"
@@ -536,15 +534,10 @@ def _submit_pending_15m(key) -> None:
     pending["last_submit_at"] = now
     try:
         if _queue_publication(key[0], 15, pending["row"], pending["generation"]):
+            _WAITING_15M_COMMIT[key] = pending
             _PENDING_15M_PUBLICATIONS.pop(key, None)
             with _LOCK:
-                _STATE["built_15m"] += 1
-                _STATE["last_15m_at"] = time.time()
-                status = _symbol_status(key[0])
-                status["last_15m_timestamp"] = key[1]
-                status["fifteen_minute_status"] = "PUBLISHED"
-                status["last_blocker"] = None
-            _notify_output(key[0], 15, key[1])
+                _symbol_status(key[0])["fifteen_minute_status"] = "QUEUED_WAITING_FOR_STORE_COMMIT"
         else:
             with _LOCK:
                 _STATE["last_error"] = "CANDLE_STORE_15M_PUBLICATION_NOT_ACCEPTED"
@@ -585,7 +578,49 @@ def _poll_committed_5m_locked() -> None:
                 continue
             pending = _WAITING_5M_COMMIT.pop(key, None)
             if pending:
+                with _LOCK:
+                    _STATE["built_5m"] += 1
+                    _STATE["last_5m_at"] = time.time()
+                    status = _symbol_status(symbol)
+                    status["last_5m_timestamp"] = stamp
+                    status["five_minute_status"] = "COMMITTED"
+                _notify_output(symbol, 5, stamp)
                 _process_committed_5m(symbol, stored[stamp], _GENERATION)
+
+
+def _poll_committed_15m() -> None:
+    if not _WAITING_15M_COMMIT:
+        return
+    from services.candle_store import read_candles
+    by_symbol = {}
+    for symbol, _stamp in tuple(_WAITING_15M_COMMIT):
+        by_symbol.setdefault(symbol, set()).add(_stamp)
+    for symbol, stamps in by_symbol.items():
+        rows = read_candles(symbol, 15, completed_only=True, limit=100)
+        stored = {
+            int(row["timestamp"]): row for row in rows
+            if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+            and int(row.get("feed_generation") or 0) == _GENERATION
+        }
+        for stamp in sorted(stamps):
+            key = (symbol, stamp)
+            if stamp not in stored:
+                pending = _WAITING_15M_COMMIT.get(key) or {}
+                if time.monotonic() - float(pending.get("last_submit_at") or 0) > 3.0:
+                    _WAITING_15M_COMMIT.pop(key, None)
+                    _PENDING_15M_PUBLICATIONS[key] = pending
+                continue
+            pending = _WAITING_15M_COMMIT.pop(key, None)
+            if pending:
+                with _LOCK:
+                    _STATE["built_15m"] += 1
+                    _STATE["last_15m_at"] = time.time()
+                    status = _symbol_status(symbol)
+                    status["last_15m_timestamp"] = stamp
+                    status["fifteen_minute_status"] = "COMMITTED"
+                    status["last_blocker"] = None
+                    _STATE["last_blocker"] = None
+                _notify_output(symbol, 15, stamp)
 
 
 def _retry_publications() -> None:
@@ -678,6 +713,7 @@ def _worker() -> None:
             _drain_recovery_events()
             _retry_publications()
             _poll_committed_5m()
+            _poll_committed_15m()
             if time.monotonic() >= next_reconcile:
                 _reconcile_from_store()
                 next_reconcile = time.monotonic() + 1.0
@@ -692,6 +728,7 @@ def _worker() -> None:
             _STATE["pending_5m_publications"] = len(_PENDING_5M_PUBLICATIONS)
             _STATE["waiting_5m_commit"] = len(_WAITING_5M_COMMIT)
             _STATE["pending_15m_publications"] = len(_PENDING_15M_PUBLICATIONS)
+            _STATE["waiting_15m_commit"] = len(_WAITING_15M_COMMIT)
             _STATE["worker_alive"] = True
             if not _STATE.get("last_error"):
                 _STATE["status"] = "RUNNING"
@@ -709,6 +746,7 @@ def snapshot() -> dict:
             "pending_5m_publications": len(_PENDING_5M_PUBLICATIONS),
             "waiting_5m_commit": len(_WAITING_5M_COMMIT),
             "pending_15m_publications": len(_PENDING_15M_PUBLICATIONS),
+            "waiting_15m_commit": len(_WAITING_15M_COMMIT),
             "worker_alive": bool(_THREAD is not None and _THREAD.is_alive()),
             "mode": "EVENT_DRIVEN_SEQUENTIAL",
             "five_minute_source": "COMPLETED_1M_EVENTS",
