@@ -96,25 +96,6 @@ def _symbol_lock(symbol):
         return _SYMBOL_LOCKS.setdefault(str(symbol), threading.RLock())
 
 
-def _session_prefix_complete(rows, interval_seconds, session_date):
-    """Require contiguous live-session candles from the generation's first full bucket.
-
-    Prior-session history is supplied separately as the indicator seed. A
-    mid-session restart must not require unavailable pre-restart candles back
-    to 09:15, but gaps after the first complete live bucket remain blockers.
-    """
-    stamps = sorted({
-        int(row["timestamp"]) for row in rows
-        if row.get("complete") is True
-        and epoch_ist_date(row.get("timestamp")) == session_date
-    })
-    if not stamps:
-        return False
-    generation_start = stamps[0]
-    expected = list(range(generation_start, stamps[-1] + 1, interval_seconds))
-    return stamps == expected
-
-
 def _session_gap_diagnostics(rows, interval_seconds):
     """Report timestamp gaps within today's IST session without filling candles."""
     from core.time_utils import IST
