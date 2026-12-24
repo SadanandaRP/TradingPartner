@@ -490,18 +490,13 @@ def test_final_paper_exit_uses_fresh_l2_receive_time_without_recent_last_trade(t
     })
     from services.paper_broker import open_position, close_position, positions
     position = open_position(
-        "NSE:ABC-EQ", "LONG", 1, "99.95", "100.00", "98.00", "104.00",
+        "NSE:ABC-EQ", "LONG", 100, "99.95", "100.00", "98.00", "125.00",
         tick_size="0.05",
     )
     now = time.time()
-    snapshot = {
-        "source": "FYERS", "fyers_symbol": "NSE:ABC-EQ",
-        "bid": "99.95", "ask": "100.00", "ltp": None, "volume": 0,
-        "timestamp": None, "last_trade_timestamp": None,
-        "response_received_at": now, "depth_snapshot_received_at": now,
-        "depth_valid": True, "depth_source": "FYERS_DEPTH_SOCKET",
-        "bid_top_qty": 10, "ask_top_qty": 10,
-    }
+    snapshot = _mock_exit_observation(
+        monkeypatch, "NSE:ABC-EQ", "99.95", "100.00", now, ltp=None, size=1000,
+    )
     result = close_position(
         position["position_id"], "99.95", "100.00", "TEST_EXIT",
         quote_snapshot=snapshot,
@@ -524,18 +519,14 @@ def test_final_paper_exit_rejects_stale_depth_even_if_quote_fields_are_present(t
     })
     from services.paper_broker import open_position, close_position
     position = open_position(
-        "NSE:ABC-EQ", "LONG", 1, "99.95", "100.00", "98.00", "104.00",
+        "NSE:ABC-EQ", "LONG", 100, "99.95", "100.00", "98.00", "125.00",
         tick_size="0.05",
     )
     now = time.time()
-    snapshot = {
-        "source": "FYERS", "fyers_symbol": "NSE:ABC-EQ",
-        "bid": "99.95", "ask": "100.00", "ltp": None, "volume": 0,
-        "timestamp": None, "last_trade_timestamp": None,
-        "response_received_at": now, "depth_snapshot_received_at": now - 30,
-        "depth_valid": True, "depth_source": "FYERS_DEPTH_SOCKET",
-        "bid_top_qty": 10, "ask_top_qty": 10,
-    }
+    snapshot = _mock_exit_observation(
+        monkeypatch, "NSE:ABC-EQ", "99.95", "100.00", now,
+        depth_received_at=now - 30, ltp=None, size=1000,
+    )
     with pytest.raises(ValueError, match="EXIT_SNAPSHOT_STALE"):
         close_position(
             position["position_id"], "99.95", "100.00", "TEST_EXIT",
@@ -580,18 +571,13 @@ def test_protective_auto_stop_can_close_with_clock_health_unverified_but_verifie
     })
     from services.paper_broker import open_position, close_position, positions
     position = open_position(
-        "NSE:ABC-EQ", "LONG", 1, "99.95", "100.00", "98.00", "104.00",
+        "NSE:ABC-EQ", "LONG", 100, "99.95", "100.00", "98.00", "125.00",
         tick_size="0.05",
     )
     now = time.time()
-    snapshot = {
-        "source": "FYERS_DATA_SOCKET", "fyers_symbol": "NSE:ABC-EQ",
-        "bid": "97.95", "ask": "98.00", "ltp": None, "volume": 0,
-        "timestamp": None, "last_trade_timestamp": None,
-        "response_received_at": now, "depth_snapshot_received_at": now,
-        "depth_valid": True, "depth_source": "FYERS_DEPTH_SOCKET",
-        "bid_top_qty": 10, "ask_top_qty": 10,
-    }
+    snapshot = _mock_exit_observation(
+        monkeypatch, "NSE:ABC-EQ", "97.95", "98.00", now, ltp="97.98", size=1000,
+    )
     result = close_position(
         position["position_id"], "97.95", "98.00", "AUTO_STOP",
         quote_snapshot=snapshot,
