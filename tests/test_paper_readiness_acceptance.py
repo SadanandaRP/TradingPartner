@@ -39,11 +39,14 @@ def isolated_db(tmp_path, monkeypatch):
             ("paper_account_starting_capital", "100000"),
         )
     import services.risk as risk
+    import services.paper_guardian_worker as guardian_worker
+    monkeypatch.setattr(guardian_worker, "entry_readiness", lambda **kwargs: {"ready": True, "reason": None})
     monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
         "weekly_available": True, "weekly_halted": False,
         "journal_available": True, "realized_net_pnl": 0,
         "unrealized_net_pnl": 0, "losing_trades": 0,
         "consecutive_losses": 0, "weekly_loss_pct": 0,
+        "peak_drawdown_active": False, "peak_equity": "100000",
     })
 
 
