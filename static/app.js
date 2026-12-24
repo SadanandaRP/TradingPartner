@@ -1431,7 +1431,7 @@ const expectedForTimeframe=(tf)=>{
   const unconfirmedBuilder1=(builder1.unconfirmed_details||[]).map(row=>fmtTime(row.timestamp)+' '+String(row.reason||'')).join(' · ');
   const oneOutput=constructionCell([
    'Socket buckets created <b>'+Number(builder1.buckets_created_cumulative??pipe.one_minute_bars_created??0)+'</b> <span class="muted">· generation '+Number(builder1.feed_generation??0)+'</span>',
-   'Retained in builder <b>'+Number(builder1.buckets_retained_in_builder||0)+'</b> · '+escHtml(builderState1),
+   'Recent builder rows inspected <b>'+Number(builder1.recent_buckets_inspected||0)+'</b> · '+escHtml(builderState1),
    escHtml(coverage1),
    chainStatus(state1)+' <span class="muted">recent window</span> · '+chainStatus(continuity.session_status||'WAITING')+' <span class="muted">session</span>',
    escHtml([unconfirmedBuilder1,continuity.session_reason,pipe.last_rejection_reason].filter(Boolean).join(' · ')||'')
