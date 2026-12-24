@@ -52,3 +52,11 @@ def test_paper_participation_limit_never_rounds_fractional_capacity_up():
 
     with pytest.raises(ValueError, match="PAPER_PARTICIPATION_CAP_EXCEEDED"):
         _validate_paper_participation(1, "49")
+
+
+def test_paper_mis_leverage_and_minimum_margin_reserve_are_consistent():
+    from services.paper_risk_config import MIS_MAX_LEVERAGE, MIS_MIN_MARGIN_PCT
+
+    assert MIS_MAX_LEVERAGE == 4
+    assert MIS_MIN_MARGIN_PCT == 25
+    assert MIS_MIN_MARGIN_PCT == 100 / MIS_MAX_LEVERAGE
