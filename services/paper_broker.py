@@ -41,7 +41,9 @@ def _validate_quantity(value):
 def _fresh_open_position_unrealized_pnl(db):
     """Mark every existing paper position from fresh socket quotes while the DB write lock is held."""
     rows = db.execute(
-        "SELECT symbol,side,quantity,entry_price FROM positions WHERE status='OPEN'"
+        "SELECT symbol,side,quantity,entry_price FROM positions WHERE status='OPEN' "
+        "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
+        "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
     ).fetchall()
     if not rows:
         return Decimal("0")
@@ -445,13 +447,17 @@ def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot,*,allow_clock_un
         quote_snapshot, symbol=position["symbol"], side=position["side"],
         quantity=int(position["quantity"]), require_depth=True, max_age_seconds=15,
     )
-    if quote_snapshot.get("source") not in {"FYERS","FYERS_DATA_SOCKET"} or not check["valid"]:
+    if (quote_snapshot.get("source") not in {"FYERS","FYERS_DATA_SOCKET"}
+            or quote_snapshot.get("quote_source") != "FYERS_QUOTE_SNAPSHOT_STORE"
+            or quote_snapshot.get("upstream_source") != "FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT"
+            or not check["valid"]):
         raise ValueError("FINAL_EXIT_FYERS_EXECUTABLE_BOOK_INVALID:" + ",".join(check["reasons"]))
     if check["bid"]!=bid_d or check["ask"]!=ask_d:
         raise ValueError("FINAL_EXIT_QUOTE_CHANGED_BEFORE_COMMIT")
     exit_price=bid_d if position["side"]=="LONG" else ask_d
     if position["tick_size"] and exit_price%Decimal(position["tick_size"])!=0:
         raise ValueError("FINAL_EXIT_PRICE_NOT_TICK_ALIGNED")
+    return check
     from services.market_session import market_session_status
     session=market_session_status()
     session_valid=bool(session.get("calendar_verified") and session.get("is_trading_day")
@@ -465,12 +471,12 @@ def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot,*,allow_clock_un
 def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
     bid_d=_positive_decimal(bid,"bid");ask_d=_positive_decimal(ask,"ask")
     if bid_d>ask_d:raise ValueError("Crossed quote: bid cannot exceed ask")
-    pre=None
-    if quote_snapshot is not None:
-        with connect() as read_db:
-            pre=read_db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
-        if not pre:raise ValueError("Open paper position not found or already closed")
-        _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason=="AUTO_STOP"))
+    if not isinstance(quote_snapshot,dict):
+        raise ValueError("FINAL_EXIT_REQUIRES_VERIFIED_QUOTE_SNAPSHOT_STORE_OBSERVATION")
+    with connect() as read_db:
+        pre=read_db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
+    if not pre:raise ValueError("Open paper position not found or already closed")
+    _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason in {"AUTO_STOP","AUTO_TARGET"}))
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
@@ -479,11 +485,29 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
             if pre is not None and (p["symbol"]!=pre["symbol"] or p["side"]!=pre["side"]
                     or int(p["quantity"])!=int(pre["quantity"]) or p["tick_size"]!=pre["tick_size"]):
                 raise ValueError("POSITION_CHANGED_DURING_EXIT_VALIDATION")
-            if quote_snapshot is not None:
-                # Revalidate after acquiring SQLite's write lock. The initial
-                # check may be stale by the time this serialized close commits.
-                _validate_exit_snapshot(p,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason=="AUTO_STOP"))
-            exitp=bid_d if p["side"]=="LONG" else ask_d;entry=Decimal(p["entry_price"]);qty=int(p["quantity"])
+            # Revalidate the exact detached L1/L2 observation after acquiring
+            # SQLite's write lock, then require that both store observations are
+            # still the latest ones before committing the paper fill.
+            exit_check=_validate_exit_snapshot(
+                p,bid_d,ask_d,quote_snapshot,
+                allow_clock_unverified=(reason in {"AUTO_STOP","AUTO_TARGET"}),
+            )
+            from services.quote_snapshot_store import read_quotes, read_depths
+            from services.market_data import canonical_symbol
+            canonical=canonical_symbol(p["symbol"])
+            latest_quote=read_quotes([canonical],max_age_seconds=15).get(canonical)
+            expected_quote_time=quote_snapshot.get("response_received_at")
+            if (not latest_quote or latest_quote.get("source")!="FYERS_DATA_SOCKET"
+                    or str(latest_quote.get("received_at"))!=str(expected_quote_time)
+                    or str(latest_quote.get("ltp"))!=str(quote_snapshot.get("ltp"))):
+                raise ValueError("FINAL_EXIT_QUOTE_SNAPSHOT_SUPERSEDED_BEFORE_COMMIT")
+            if quote_snapshot.get("depth_source")=="FYERS_DEPTH_SOCKET":
+                latest_depth=read_depths([canonical],max_age_seconds=15).get(canonical)
+                if (not latest_depth
+                        or str(latest_depth.get("received_at"))!=str(quote_snapshot.get("depth_snapshot_received_at"))):
+                    raise ValueError("FINAL_EXIT_DEPTH_SNAPSHOT_SUPERSEDED_BEFORE_COMMIT")
+            exitp=exit_check.get("executable_price") or (bid_d if p["side"]=="LONG" else ask_d)
+            entry=Decimal(p["entry_price"]);qty=int(p["quantity"])
             gross=(exitp-entry)*qty if p["side"]=="LONG" else (entry-exitp)*qty
             charge_breakdown=calculate_equity_intraday_charges(entry_price=entry,exit_price=exitp,quantity=qty,side=p["side"])
             costs=Decimal(charge_breakdown["total_charges"]);net=gross-costs
