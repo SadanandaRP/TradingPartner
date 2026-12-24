@@ -105,7 +105,7 @@ def test_verify_indicators_reports_unavailable_and_catches_engine_input_errors()
     short = series(5)
     result = verify_indicators(short, short)
     assert not result["valid"]
-    assert set(result["checks"]) == {"atr14", "vwap", "adx14_15m"}
+    assert set(result["checks"]) == {"ema20", "atr14", "vwap", "relative_volume20", "adx14_15m"}
     assert result["checks"]["atr14"]["status"] == "UNAVAILABLE"
     assert result["checks"]["atr14"]["status"] == "UNAVAILABLE"
     assert result["checks"]["adx14_15m"]["status"] == "UNAVAILABLE"
@@ -115,6 +115,14 @@ def test_verify_indicators_reports_unavailable_and_catches_engine_input_errors()
     result = verify_indicators(malformed, series(30))
     assert not result["valid"]
     assert result["failure_reason"]
+
+
+def _structure_evidence(rows):
+    from services.scan_validation import _independent_intraday_structure_evidence
+    observed = sorted(_independent_intraday_structure_evidence(rows, None))
+    evidence = [{"timeframe": tf, "kind": kind, "timestamp": stamp, "price": str(price)}
+                for tf, kind, stamp, price in observed]
+    return evidence, [str(price) for _tf, _kind, _stamp, price in observed]
 
 
 def _valid_signal(side="LONG"):
@@ -138,6 +146,7 @@ def _valid_signal(side="LONG"):
                     if side == "LONG" else Decimal("101.50"))
     pullback_high = (Decimal("108.00") if side == "LONG"
                      else Decimal("103.50") - Decimal("0.5") * atr14)
+    structure_evidence, structure_obstacles = _structure_evidence(rows)
     signal = {"status":"SIGNAL","side":side,"trigger_bar_timestamp":rows[-1]["timestamp"],
               "entry_reference":entry,"stop_loss":stop,"target_price":target,
               "one_r":"1.00","runway_r":"2.45","score":"100","module_scores":modules,
@@ -146,7 +155,9 @@ def _valid_signal(side="LONG"):
                   "pullback_high":str(pullback_high),
                   "atr14":str(atr14),"adr_abs":"20.00","day_open":"100.00",
                   "session_high":str(session_high),"session_low":str(session_low),
-                  "spread_pct":"0.00","obstacles":["110.00" if side=="LONG" else "100.00"]}}
+                  "spread_pct":"0.00",
+                  "obstacles":structure_obstacles + (["110.00"] if side=="LONG" else ["100.00"]),
+                  "intraday_obstacle_evidence":structure_evidence}}
     return rows, signal
 
 
