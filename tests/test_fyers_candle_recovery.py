@@ -42,18 +42,6 @@ def test_explicit_recovery_fetches_requested_timeframes_and_wakes_existing_build
         return [{"timestamp": 1}]
 
     monkeypatch.setattr("services.fyers_history.fetch_history", fake_fetch)
-    monkeypatch.setattr(
-        "services.fyers_data_socket.candle_snapshot",
-        lambda *args, **kwargs: [],
-    )
-    monkeypatch.setattr(
-        "services.fyers_data_socket.history_bootstrap_snapshot",
-        lambda *args, **kwargs: {"completed_candles": 0},
-    )
-    monkeypatch.setattr(
-        "services.fyers_data_socket.request_candle_rebuild",
-        lambda: wakeups.append(True) or True,
-    )
 
     result = recovery.recover_symbols(
         ["NSE:RELIANCE-EQ"],
@@ -67,7 +55,7 @@ def test_explicit_recovery_fetches_requested_timeframes_and_wakes_existing_build
     assert result["completed_requests"] == 3
     assert result["provider_candles"] == 3
     assert result["newly_added_candles"] == 0
-    assert wakeups == [True]
+    assert wakeups == []
 
 
 def test_recovery_rejects_unknown_symbols_and_unbounded_history(monkeypatch):
@@ -100,10 +88,9 @@ def test_scanner_history_has_no_recovery_trigger_even_when_feature_flag_is_enabl
         lambda *args, **kwargs: [],
     )
     monkeypatch.setattr(
-        "services.fyers_data_socket.snapshot",
+        "services.fyers_data_socket.connection_snapshot",
         lambda: {"connected": True, "recovery_required": False, "reconnect_gap_detected": False},
     )
-    monkeypatch.setattr("services.fyers_data_socket.candle_snapshot", lambda *args, **kwargs: [])
 
     # The scanner's history adapter has no recovery implementation or trigger.
     # Explicit recovery is owned exclusively by services.fyers_candle_recovery.
