@@ -80,7 +80,6 @@ def _validate_seed_series(rows, interval_seconds, minimum_rows, label):
     if stamps != sorted(stamps) or len(stamps) != len(set(stamps)):
         return f"{label}_TIMESTAMPS_NOT_UNIQUE_AND_ORDERED"
     for day, day_stamps in by_day.items():
-        local = datetime.fromtimestamp(day_stamps[0], timezone.utc)
         from core.time_utils import IST
         local = datetime.fromtimestamp(day_stamps[0], IST)
         if (local.hour, local.minute) != (9, 15):
