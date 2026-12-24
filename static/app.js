@@ -119,7 +119,7 @@ function renderDashboard(d){
  set('metric-trades',String(first(p,['closed_trades','total_trades','trade_count'],0))+' closed · sample size');
  const regime=first(reg,['regime','name'],'UNKNOWN');set('regime-value',String(regime).replaceAll('_',' '));set('regime-badge',regime);
  set('regime-copy',first(reg,['reason','description'],'Market context is provided by the market-intelligence service.'));
- set('regime-entry',reg.entries_allowed?'Allowed by regime':'Restricted / not authorized');
+ set('regime-entry',reg.entries_allowed?'Directional context only · scanner 15m hysteresis and all entry gates still required':'Restricted · no entry authorization');
  set('regime-session',first(d?.market_session,['status','session','state'],'—'));
  renderQuotes(state.quotes);renderCompactPositions(d?.positions||[]);
  const health=d?.health||state.health||{};renderHealthOverview(health);
