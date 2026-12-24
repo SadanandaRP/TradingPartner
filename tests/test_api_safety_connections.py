@@ -49,30 +49,52 @@ def test_fastapi_lifespan_starts_and_stops_all_background_services(monkeypatch):
     import asyncio
     import app as application
     import services.paper_guardian_worker as guardian
-    import services.fyers_data_socket as socket
     import services.research_scanner_worker as scanner
     import services.premarket_intelligence as premarket
+    import services.candle_store as candle_store
+    import services.quote_snapshot_store as quote_store
+    import services.rolling_indicators as rolling
+    import services.scanner_history_preload as history
+    import services.deferred_research_scheduler as scheduler
+    import services.startup_alignment as alignment
+    import services.fyers_data_socket as socket
 
     started = []
     stopped = []
 
+    monkeypatch.setattr(candle_store, "start_worker", lambda: started.append("candle_store"))
+    monkeypatch.setattr(alignment, "initialize_startup_alignment", lambda: started.append("startup_alignment"))
+    monkeypatch.setattr(quote_store, "start_worker", lambda: started.append("quote_store"))
     monkeypatch.setattr(guardian, "start_guardian_worker", lambda: started.append("guardian"))
-    monkeypatch.setattr(socket, "start_fyers_data_socket", lambda: started.append("socket"))
+    monkeypatch.setattr(rolling, "start_rolling_indicator_worker", lambda: started.append("rolling"))
+    monkeypatch.setattr(history, "defer_history_preload_until_auth", lambda: started.append("history_deferred"))
     monkeypatch.setattr(scanner, "start_research_scanner", lambda: started.append("scanner"))
     monkeypatch.setattr(premarket, "start_premarket_worker", lambda: started.append("premarket"))
-    monkeypatch.setattr(guardian, "stop_guardian_worker", lambda: stopped.append("guardian"))
-    monkeypatch.setattr(socket, "stop_fyers_data_socket", lambda: stopped.append("socket"))
-    monkeypatch.setattr(scanner, "stop_research_scanner", lambda: stopped.append("scanner"))
-    monkeypatch.setattr(premarket, "stop_premarket_worker", lambda: stopped.append("premarket"))
+    monkeypatch.setattr(scheduler, "start_scheduler", lambda: started.append("scheduler"))
+
+    monkeypatch.setattr(alignment, "stop_startup_alignment", lambda: stopped.append("startup_alignment"))
+    monkeypatch.setattr(quote_store, "stop_worker", lambda **kwargs: stopped.append("quote_store") or {"worker_alive": False})
+    monkeypatch.setattr(socket, "stop_fyers_data_socket", lambda: stopped.append("socket") or {})
+    monkeypatch.setattr(rolling, "stop_rolling_indicator_worker", lambda: stopped.append("rolling") or {})
+    monkeypatch.setattr(guardian, "stop_guardian_worker", lambda: stopped.append("guardian") or {})
+    monkeypatch.setattr(scanner, "stop_research_scanner", lambda: stopped.append("scanner") or {})
+    monkeypatch.setattr(history, "stop_history_preload_worker", lambda: stopped.append("history") or {})
+    monkeypatch.setattr(premarket, "stop_premarket_worker", lambda: stopped.append("premarket") or {})
+    monkeypatch.setattr(scheduler, "stop_scheduler", lambda: stopped.append("scheduler") or {})
+    monkeypatch.setattr(candle_store, "stop_worker", lambda **kwargs: {"worker_alive": False})
 
     async def exercise_lifespan():
         async with application.app.router.lifespan_context(application.app):
-            assert started == ["guardian", "socket", "scanner", "premarket"]
+            assert started == [
+                "candle_store", "startup_alignment", "quote_store", "guardian",
+                "rolling", "history_deferred", "scanner", "premarket", "scheduler",
+            ]
 
     asyncio.run(exercise_lifespan())
-    assert set(stopped) == {"guardian", "socket", "scanner", "premarket"}
-    assert len(stopped) == 4
-
+    assert set(stopped) == {
+        "startup_alignment", "quote_store", "socket", "rolling", "guardian",
+        "scanner", "history", "premarket", "scheduler",
+    }
 
 
 
