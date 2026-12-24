@@ -245,6 +245,8 @@ def test_final_paper_commit_rechecks_fresh_quote_depth_and_exchange_session(tmp_
     now=time.time()
     quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS","bid":"99.95","ask":"100.00","ltp":"99.98","volume":1000,
         "timestamp":now,"response_received_at":now}
+    store_quote={**quote,"source":"FYERS_DATA_SOCKET","last_trade_timestamp":now,"received_at":now}
+    monkeypatch.setattr(quote_snapshot_store,"read_quotes",lambda symbols,max_age_seconds=15: {"NSE:ABC-EQ":store_quote})
     monkeypatch.setattr(rolling_indicators,"get_indicator_snapshot",lambda symbol: {
         "status":"READY","indicator_source":"CANDLE_STORE_COMPLETED_CANDLES","atr14":"1.0",
         "feed_generation":7,"latest_5m_timestamp":12345})
@@ -337,6 +339,7 @@ def test_final_paper_commit_enforces_four_x_mis_margin_cap_after_l2_and_volume_c
     quote={"symbol":"ABC","fyers_symbol":symbol,"source":"FYERS",
         "bid":"99.95","ask":"100.00","ltp":"99.98","volume":200000,
         "timestamp":now,"response_received_at":now}
+    store_quote={**quote,"source":"FYERS_DATA_SOCKET","last_trade_timestamp":now,"received_at":now}
     monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"cash-cap.db")})())
     initialize_database()
     import services.clock_health as clock_health
@@ -347,6 +350,7 @@ def test_final_paper_commit_enforces_four_x_mis_margin_cap_after_l2_and_volume_c
     monkeypatch.setattr(rolling_indicators,"get_indicator_snapshot",lambda requested: {
         "status":"READY","indicator_source":"CANDLE_STORE_COMPLETED_CANDLES",
         "atr14":"0.45","feed_generation":7,"latest_5m_timestamp":12345})
+    monkeypatch.setattr(quote_snapshot_store,"read_quotes",lambda symbols,max_age_seconds=15: {symbol:store_quote})
     monkeypatch.setattr(portfolio_observations,"current_5m_bar_observation",lambda requested: {
         "volume":200000,"feed_generation":7,"latest_completed_timestamp":12345})
     monkeypatch.setattr(quote_snapshot_store,"read_depths",lambda symbols,max_age_seconds=15: {
