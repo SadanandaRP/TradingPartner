@@ -50,7 +50,7 @@ def isolated_db(tmp_path, monkeypatch):
         "consecutive_losses": 0, "weekly_loss_pct": 0,
     })
 
-def test_paper_broker_rechecks_entry_cutoff_inside_commit(isolated_db, monkeypatch):
+def test_paper_broker_rechecks_entry_cutoff_inside_commit(isolated_db, tmp_path, monkeypatch):
     import time
     import services.clock_health as clock_health
     import services.market_session as market_session
@@ -76,8 +76,11 @@ def test_paper_broker_rechecks_entry_cutoff_inside_commit(isolated_db, monkeypat
         lambda requested, max_age_seconds=15: {symbol: quote})
     monkeypatch.setattr(quote_store, "read_depths",
         lambda requested, max_age_seconds=15: {symbol: depth})
+    master_path = tmp_path / "daily-master.json"
+    master_path.write_text("unchanged", encoding="utf-8")
     monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda **kwargs: {
-        "valid": True, "tick_sizes": {"RELIANCE": "0.05"},
+        "valid": True, "path": str(master_path),
+        "tick_sizes": {"RELIANCE": "0.05"},
         "security_controls": {"RELIANCE": {
             "trade_status": 1, "series": "EQ", "surveillance_status": "",
             "upper_price": "110", "lower_price": "90",
