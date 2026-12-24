@@ -30,8 +30,8 @@ def update_peak_equity_drawdown_state(db, *, current_equity, starting_equity, no
     if row:
         try:
             previous=json.loads(row["value"])
-            if not isinstance(previous,dict):
-                raise ValueError("state must be an object")
+            if not isinstance(previous,dict) or previous.get("schema_version") != 1:
+                raise ValueError("unsupported state schema")
             peak=_decimal(previous.get("peak_equity"),"paper_peak_equity")
             if peak<=0:
                 raise ValueError("peak must be positive")
@@ -526,4 +526,4 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
       "global_active_stop_risk_limit_rupees":str(global_active_risk_cap),
       "active_risk_data_issues":active_risk_issues,
       "reward_risk":str(rr),"gross_reward_risk":str(gross_rr) if target_price is not None else "0","net_cost_economics":net_economics if target_price is not None else None,"concentration":concentration,"portfolio_liquidity":liquidity,"phase":"PHASE_1_VALIDATION","reasons":list(dict.fromkeys(reasons)),
-      "note":"Paper equity is starting capital plus realized paper P&L; FYERS cash is not used."}
+      "note":"Paper balance is configured starting capital plus realized net P&L; executable-side open-position marks and estimated costs are included separately in daily and peak-drawdown controls. FYERS cash is not used."}
