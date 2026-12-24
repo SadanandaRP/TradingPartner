@@ -1476,18 +1476,39 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const committed=storedStamp>0&&builderStamp>0&&storedStamp>=builderStamp?1:0;
    return {built,published,committed,reason:publication.store_last_error||''};
   };
+  const storeFrames=socket.candle_store?.per_symbol?.[symbol]||p.candle_store?.per_symbol?.[symbol]||{};
+  const boundaryFor=(tf)=>{
+   const frame=storeFrames[tf]||{};
+   const historyStamp=Number(frame.history_latest_completed_timestamp||0);
+   const liveStart=Number(frame.socket_earliest_completed_timestamp||0);
+   const interval=Number.parseInt(tf,10);
+   const stamp=value=>value>0?new Date(value*1000).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hour12:false}):'—';
+   if(!historyStamp&&!liveStart)return '<span class="store-boundary neutral">NO HISTORY / LIVE DATA</span>';
+   if(!historyStamp)return '<span class="store-boundary neutral" title="No historical candle timestamp is available">HISTORY NOT FOUND</span><small>Live starts '+stamp(liveStart)+'</small>';
+   if(!liveStart)return '<span class="store-boundary neutral">WAITING FOR LIVE</span><small>History ends '+stamp(historyStamp)+'</small>';
+   const historyDate=new Date(historyStamp*1000).toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+   const liveDate=new Date(liveStart*1000).toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+   if(historyDate!==liveDate)return '<span class="store-boundary neutral">SESSION BREAK</span><small>'+stamp(historyStamp)+' → '+stamp(liveStart)+'</small>';
+   const delta=liveStart-historyStamp;
+   if(delta<=0)return '<span class="store-boundary warn">OVERLAP / ORDER CHECK</span><small>'+stamp(historyStamp)+' → '+stamp(liveStart)+'</small>';
+   const missing=Math.max(0,Math.round(delta/(interval*60))-1);
+   return missing===0
+    ?'<span class="store-boundary pass">CONTIGUOUS · 0 GAP</span><small>'+stamp(historyStamp)+' → '+stamp(liveStart)+'</small>'
+    :'<span class="store-boundary warn">GAP · '+missing+' '+tf.toUpperCase()+' INTERVAL'+(missing===1?'':'S')+'</span><small>'+stamp(historyStamp)+' → '+stamp(liveStart)+'</small>';
+  };
   for(const tf of ['1m','5m','15m']){
    const candle=item.candles?.[tf]||{};
    const diag=candle.construction_diagnostic||{};
    if(tf==='15m'&&diag.required_for_scanner===false)continue;
    const metrics=publicationFor(tf);
-   storePublicationRows.push('<tr><td class="construction-symbol"><b>'+escHtml(symbol)+'</b></td><td>'+tf.toUpperCase()+'</td><td class="indicator-number">'+metrics.built+'</td><td class="indicator-number">'+metrics.published+'</td><td class="indicator-number" title="'+escHtml(metrics.reason||'1 means latest builder output timestamp is present in store; 0 means not confirmed')+'">'+metrics.committed+'</td></tr>');
+   const boundary=boundaryFor(tf);
+   storePublicationRows.push('<tr><td class="construction-symbol"><b>'+escHtml(symbol)+'</b></td><td>'+tf.toUpperCase()+'</td><td class="indicator-number">'+metrics.built+'</td><td class="indicator-number">'+metrics.published+'</td><td class="indicator-number" title="'+escHtml(metrics.reason||'1 means latest builder output timestamp is present in store; 0 means not confirmed')+'">'+metrics.committed+'</td><td class="store-boundary-cell">'+boundary+'</td></tr>');
   }
  });
  const constructionBody=$('candle-construction-table');
  if(constructionBody)constructionBody.innerHTML=constructionRows.join('')||'<tr><td colspan="4" class="empty-cell">No candle construction diagnostics available.</td></tr>';
  const storePublicationBody=$('candle-store-publication-table');
- if(storePublicationBody)storePublicationBody.innerHTML=storePublicationRows.join('')||'<tr><td colspan="5" class="empty-cell">No Candle Store publication diagnostics available.</td></tr>';
+ if(storePublicationBody)storePublicationBody.innerHTML=storePublicationRows.join('')||'<tr><td colspan="6" class="empty-cell">No Candle Store publication diagnostics available.</td></tr>';
 
  const transportGrid=$('datafeed-transport-health');
  if(transportGrid){
