@@ -1,15 +1,14 @@
-"""Dispatch authenticated FYERS startup workers immediately and independently.
+"""Dispatch authenticated FYERS workers independently at the next 5m boundary.
 
-This module owns startup dispatch coordination and diagnostics only. It does
-not modify the WebSocket implementation, socket/candle locks, ticks or bars.
-Exchange-aligned candle timestamps remain the responsibility of the existing
-candle pipeline; service startup is not delayed to a five-minute boundary.
+This coordinator owns scheduling and diagnostics only. It never modifies the
+WebSocket implementation, socket/candle locks, tick processing or candle bars.
 """
+
 from __future__ import annotations
 
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 _IST = ZoneInfo("Asia/Kolkata")
@@ -218,7 +217,7 @@ def _start_worker(name, target):
         try:
             thread = threading.Thread(
                 target=_invoke_worker, args=(name, target),
-                name=f"TradingPartnerImmediateStart-{name}", daemon=True,
+                name=f"TradingPartnerAlignedStart-{name}", daemon=True,
             )
             thread.start()
             return True
@@ -243,8 +242,16 @@ def _start_history_only():
     return start_history_preload_worker()
 
 
+def _next_five_minute_boundary(now=None):
+    """Return the strictly next exchange wall-clock 5-minute boundary in IST."""
+    current = (now or datetime.now(_IST)).astimezone(_IST)
+    minute_floor = current.replace(second=0, microsecond=0)
+    minutes = 5 - (current.minute % 5)
+    return minute_floor + timedelta(minutes=minutes)
+
+
 def _launch_workers(workers):
-    """Check authentication and dispatch both startup workers without clock alignment."""
+    """Check authentication, then independently dispatch workers at one shared boundary."""
     global _SCHEDULED
     with _LOCK:
         _STATE["scheduler_started_at"] = _now()
@@ -256,8 +263,19 @@ def _launch_workers(workers):
                 _SCHEDULED = False
                 _STATE["status"] = "AUTH_NOT_AVAILABLE"
                 _STATE["scheduler_completed_at"] = _now()
-            _LOGGER.warning("FYERS auth unavailable during immediate startup dispatch.")
+            _LOGGER.warning("FYERS auth unavailable during startup boundary scheduling.")
             return
+
+        boundary = _next_five_minute_boundary()
+        with _LOCK:
+            _STATE["boundary_at"] = boundary.isoformat()
+            _STATE["status"] = "WAITING_FOR_NEXT_5M_BOUNDARY"
+        while not _STOP.is_set():
+            remaining = (boundary - datetime.now(_IST)).total_seconds()
+            if remaining <= 0:
+                break
+            if _STOP.wait(min(remaining, 1.0)):
+                break
 
         launched = []
         for name, target in workers:
@@ -269,14 +287,17 @@ def _launch_workers(workers):
 
         with _LOCK:
             _SCHEDULED = False
-            _STATE["status"] = (
-                "WORKERS_LAUNCH_REQUESTED" if any(launched)
-                else "WORKERS_NOT_LAUNCHED"
-            )
+            if _STOP.is_set():
+                _STATE["status"] = "CANCELLED_BY_SHUTDOWN"
+            else:
+                _STATE["status"] = (
+                    "WORKERS_LAUNCH_REQUESTED" if any(launched)
+                    else "WORKERS_NOT_LAUNCHED"
+                )
             _STATE["scheduler_completed_at"] = _now()
-        _LOGGER.info("FYERS immediate authenticated startup dispatch completed")
+        _LOGGER.info("FYERS authenticated workers dispatched at shared next 5m boundary")
     except Exception as exc:
-        _LOGGER.exception("Authenticated aligned startup failed")
+        _LOGGER.exception("Authenticated boundary startup dispatch failed")
         with _LOCK:
             _SCHEDULED = False
             _STATE["status"] = "SCHEDULER_FAILED"
@@ -285,7 +306,7 @@ def _launch_workers(workers):
 
 
 def schedule_authenticated_startup():
-    """Immediately dispatch only missing/failed authenticated workers."""
+    """Schedule missing/failed authenticated workers for the next future 5m boundary."""
     global _SCHEDULED, _SCHEDULER_THREAD
     with _LOCK:
         if _STOP.is_set():
@@ -315,7 +336,7 @@ def schedule_authenticated_startup():
         })
         _SCHEDULER_THREAD = threading.Thread(
             target=_launch_workers, args=(tuple(workers),),
-            name="TradingPartnerAuthenticatedStartupDispatch", daemon=True,
+            name="TradingPartnerFiveMinuteBoundaryDispatch", daemon=True,
         )
         try:
             _SCHEDULER_THREAD.start()
