@@ -1218,9 +1218,9 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
                 symbol, "5", candidate_input.get("m5") or [],
                 "CANDLE_STORE_READ_ONLY", 23,
             )
-        _record_history_ref("NSE:NIFTY50-INDEX", "5", index5, "SCANNER_INPUT", 20)
-        _record_history_ref("NSE:NIFTY50-INDEX", "15", index15, "AGGREGATED_FROM_5M", 20)
-        _record_history_ref("NSE:INDIAVIX-INDEX", "5", vix5, "SCANNER_INPUT", 20)
+        _record_history_ref("NSE:NIFTY50-INDEX", "5", index5, "CANDLE_STORE_READ_ONLY", 20)
+        _record_history_ref("NSE:NIFTY50-INDEX", "15", index15, "CANDLE_STORE_READ_ONLY", 20)
+        _record_history_ref("NSE:INDIAVIX-INDEX", "5", vix5, "CANDLE_STORE_READ_ONLY", 20)
         _record_history_ref("NSE:NIFTY50-INDEX", "D", index_daily, "SCANNER_INPUT", 35)
         _record_history_ref("NSE:INDIAVIX-INDEX", "D", vix_daily, "SCANNER_INPUT", 35)
         capture_scan_sample({
