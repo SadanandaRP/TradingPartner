@@ -1422,15 +1422,23 @@ const expectedForTimeframe=(tf)=>{
    const sourceTimes=chainTimeList(diag.observed_source_timestamps||diag.source_timestamps||audit.constituents?.map(x=>x.timestamp));
    const missing=[['Missing',diag.missing_source_timestamps],['Unconfirmed',diag.unconfirmed_source_timestamps],['Forming',diag.forming_source_timestamps],['Pending',diag.pending_source_timestamps]].filter(([,v])=>Array.isArray(v)&&v.length).map(([k,v])=>k+' '+chainTimeList(v)).join(' · ')||'No reported source blockers';
    const bucket=diag.latest_closed_bucket||{};
-   const result=bucket.status||diag.status||candle.status||'WAITING';
+   let result=bucket.status||diag.status||candle.status||'WAITING';
    const workerStatus=diag.worker_status||handoff.five_minute_status||'NOT_REPORTED';
    const workerAccepted=diag.worker_accepted_1m_count??handoff.accepted_1m_count_for_active_5m;
    const workerLast=diag.worker_last_1m_timestamp??handoff.last_1m_timestamp;
    const workerNext=diag.worker_expected_next_timestamp??handoff.five_minute_expected_next_timestamp;
    const workerBlocker=diag.worker_last_blocker||handoff.last_blocker||'';
-   const reason=tf==='5m'
+   let reason=tf==='5m'
     ?(workerBlocker||bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'')
     :(bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'');
+   // A missing 5m source is an expected downstream wait while the first 5m
+   // bucket is still collecting constituents or awaiting its Store commit.
+   // Do not report 15m as BLOCKED until the upstream 5m stage has actually failed.
+   const upstream5mPending=/^(WAITING|BUILDING|QUEUED_WAITING_FOR_STORE_COMMIT)/i.test(String(workerStatus));
+   if(tf==='15m'&&String(reason).includes('NO_5M_SOURCE_CANDLES')&&upstream5mPending){
+    result='WAITING';
+    reason='WAITING_FOR_FIRST_COMMITTED_5M_CANDLE · upstream 5m '+String(workerStatus);
+   }
    const handoffLine=tf==='5m'
     ?'Aggregator '+workerStatus+' · accepted '+(workerAccepted??'—')+'/5 · last 1m '+(workerLast?fmtTime(workerLast):'—')+' · expected next '+(workerNext?fmtTime(workerNext):'—')
     :'';
@@ -1447,7 +1455,7 @@ const expectedForTimeframe=(tf)=>{
    const published=publication.publication_submitted_at?built:0;
    const builderStamp=Number(publication.builder_output_timestamp||0);
    const storedStamp=Number(publication.stored_latest_timestamp||0);
-   const committed=storedStamp>0&&builderStamp>0&&storedStamp>=builderStamp?1:0;
+   const committed=storedStamp>0&&builderStamp>0&&storedStamp===builderStamp?1:0;
    return {cell,built,published,committed,storeTitle:reason||result};
   };
   const five=stageCell('5m'),fifteen=stageCell('15m');
