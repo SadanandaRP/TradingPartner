@@ -464,6 +464,10 @@ def _process_1m_locked(payload: dict) -> None:
         _symbol_status(symbol)["five_minute_status"] = f"BUILDING_{len(state['rows'])}_OF_5"
     if len(state["rows"]) < 5:
         return
+    with _LOCK:
+        worker_status = _symbol_status(symbol)
+        worker_status["last_five_minute_bucket_timestamp"] = interval_start
+        worker_status["last_five_minute_source_rows"] = [dict(item) for item in state["rows"]]
     if time.time() < interval_start + 300:
         _set_blocker(symbol, 5, "WAITING_FOR_5M_INTERVAL_CLOSE")
         return
@@ -820,13 +824,16 @@ def snapshot() -> dict:
                     # Candle Store visibility for worker acceptance.
                     "five_minute_bucket_timestamp": (
                         _FIVE_STATE.get(key, {}).get("start")
+                        if _FIVE_STATE.get(key, {}).get("rows")
+                        else value.get("last_five_minute_bucket_timestamp")
                     ),
                     "five_minute_expected_next": (
                         _FIVE_STATE.get(key, {}).get("expected_next")
                     ),
                     "five_minute_source_rows": [
                         dict(row) for row in (
-                            _FIVE_STATE.get(key, {}).get("rows") or []
+                            _FIVE_STATE.get(key, {}).get("rows")
+                            or value.get("last_five_minute_source_rows") or []
                         )
                     ],
                 }
