@@ -335,6 +335,16 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 )
                 if not final_quote_check["entry_eligible"]:
                     raise ValueError("FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID:"+",".join(final_quote_check["entry_rejection_reasons"]))
+                # The final serialized check requires current socket top-of-book
+                # size for both strategy and operator-authorized paper entries.
+                from services.quote_snapshot_store import read_depths
+                from services.market_data import validate_entry_top_of_book_depth
+                final_depth=read_depths([canonical_symbol(symbol)],max_age_seconds=15).get(canonical_symbol(symbol))
+                final_depth_check=validate_entry_top_of_book_depth(
+                    latest_quote,final_depth,side=side,quantity=qty,max_age_seconds=15,
+                )
+                if not final_depth_check.get("valid"):
+                    raise ValueError("FINAL_ENTRY_DEPTH_SIZE_NOT_VERIFIED:"+",".join(final_depth_check.get("reasons",[])))
                 if (Decimal(str(latest_quote.get("bid"))) != bid_d
                         or Decimal(str(latest_quote.get("ask"))) != ask_d
                         or Decimal(str(latest_quote.get("ltp"))) != Decimal(str(quote_snapshot.get("ltp")))):
