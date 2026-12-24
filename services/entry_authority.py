@@ -248,6 +248,39 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     except (KeyError, InvalidOperation, TypeError, ValueError, ArithmeticError, OverflowError):
         return {"valid": False, "reason": "CANDLE_STORE_15M_OHLCV_RECOMPUTE_INVALID"}
 
+    # Recheck the rolling-indicator worker against the exact Candle Store
+    # revisions used by this signal. A valid candle bundle alone does not prove
+    # that EMA/ATR/VWAP/RVOL20/ADX14 were calculated from those same revisions.
+    try:
+        from services.rolling_indicators import get_indicator_snapshot
+        rolling = get_indicator_snapshot(symbol)
+    except Exception as exc:
+        return {"valid": False, "reason": "ROLLING_INDICATOR_SNAPSHOT_UNAVAILABLE:" + type(exc).__name__}
+    if not isinstance(rolling, dict) or rolling.get("status") != "READY":
+        return {"valid": False, "reason": str((rolling or {}).get("readiness_reason") or "ROLLING_INDICATORS_NOT_READY")}
+    if (int(rolling.get("feed_generation") or 0) != active_generation
+            or int(rolling.get("indicator_source_feed_generation") or 0) != active_generation):
+        return {"valid": False, "reason": "ROLLING_INDICATOR_FEED_GENERATION_MISMATCH"}
+    if rolling.get("rolling_sync_status") != "SYNCED":
+        return {"valid": False, "reason": "ROLLING_INDICATORS_NOT_SYNCHRONIZED_WITH_CANDLE_STORE"}
+    indicator_timestamps = rolling.get("indicator_source_timestamps") or {}
+    if (int(indicator_timestamps.get("5m") or 0) != expected
+            or int(indicator_timestamps.get("15m") or 0) != expected_fifteen_stamp):
+        return {"valid": False, "reason": "ROLLING_INDICATOR_SOURCE_TIMESTAMPS_STALE"}
+    signal_indicators = (expected_signal or {}).get("indicators") or {}
+    for rolling_field, signal_field in (
+        ("ema20", "ema20"), ("atr14", "atr14"), ("vwap", "vwap"),
+        ("relative_volume20", "rvol_per_bar"), ("adx14", "adx15"),
+    ):
+        try:
+            current_value = Decimal(str(rolling.get(rolling_field)))
+            signal_value = Decimal(str(signal_indicators.get(signal_field)))
+        except (InvalidOperation, TypeError, ValueError):
+            return {"valid": False, "reason": "SIGNAL_ROLLING_INDICATOR_MISSING:" + signal_field}
+        if (not current_value.is_finite() or not signal_value.is_finite()
+                or current_value != signal_value):
+            return {"valid": False, "reason": "SIGNAL_ROLLING_INDICATOR_MISMATCH:" + signal_field}
+
     one_rows = list(bundle.get("1m") or [])
     one_by_stamp = {int(row["timestamp"]): row for row in one_rows}
     constituents = [one_by_stamp.get(stamp) for stamp in range(expected, expected + 300, 60)]
@@ -297,6 +330,8 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         "trigger_bar_constituents": 5,
         "latest_15m_timestamp": int(latest_fifteen["timestamp"]),
         "15m_constituent_timestamps": fifteen_constituent_stamps,
+        "rolling_indicator_generation": int(rolling.get("generation") or 0),
+        "rolling_indicator_source_timestamps": indicator_timestamps,
         "candle_source": "CANONICAL_CANDLE_STORE",
         "timeframe": "5m",
         "store_revision": bundle.get("store_revision"),
