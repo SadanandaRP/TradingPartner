@@ -8,7 +8,7 @@ from core.database import connect
 from core.journal import append_event_in_transaction
 from core.time_utils import require_aware,parse_utc_datetime
 from services.paper_performance import paper_performance
-from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_WARNING_PCT, WEEKLY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MINIMUM_REWARD_RISK)
+from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_WARNING_PCT, WEEKLY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MINIMUM_REWARD_RISK, get_starting_capital)
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.candidate_economics import round_trip_net_reward_risk, stop_risk_rupees
@@ -63,6 +63,46 @@ def update_peak_equity_drawdown_state(db, *, current_equity, starting_equity, no
         "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         (json.dumps(state,sort_keys=True),))
     return state
+
+
+def refresh_peak_equity_drawdown_state():
+    """Sample the complete paper account mark for the guardian's 5-second loop."""
+    from services.market_data import canonical_symbol
+    from services.quote_snapshot_store import read_quotes
+    from services.paper_broker import _fresh_open_position_unrealized_pnl
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            capital_row=db.execute(
+                "SELECT value FROM app_state WHERE key='paper_account_starting_capital'"
+            ).fetchone()
+            starting=(Decimal(str(capital_row["value"])) if capital_row
+                      else get_starting_capital())
+            if starting is None or not starting.is_finite() or starting<=0:
+                raise ValueError("PAPER_STARTING_CAPITAL_NOT_CONFIGURED")
+            realised_rows=db.execute(
+                "SELECT net_pnl FROM positions WHERE status='CLOSED' "
+                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
+                "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
+            ).fetchall()
+            realised=sum((Decimal(str(row["net_pnl"] or "0")) for row in realised_rows),Decimal("0"))
+            open_rows=db.execute(
+                "SELECT symbol FROM positions WHERE status='OPEN' "
+                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
+                "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
+            ).fetchall()
+            symbols=list(dict.fromkeys(canonical_symbol(row["symbol"]) for row in open_rows))
+            quotes=read_quotes(symbols,max_age_seconds=15) if symbols else {}
+            unrealized=_fresh_open_position_unrealized_pnl(db,quote_rows=quotes)
+            current_equity=starting+realised+unrealized
+            state=update_peak_equity_drawdown_state(
+                db,current_equity=current_equity,starting_equity=starting,
+            )
+            db.execute("COMMIT")
+            return state
+        except Exception:
+            db.execute("ROLLBACK")
+            raise
 
 
 def _decimal(value,name):
