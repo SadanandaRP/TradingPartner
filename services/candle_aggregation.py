@@ -119,7 +119,7 @@ def start_worker(symbols, feed_generation: int, *, on_output=None) -> dict:
         _STOP.clear()
         if _THREAD is None or not _THREAD.is_alive():
             _THREAD = threading.Thread(
-                target=_worker, name="TradingPartnerEventDrivenCandleAggregator",
+                target=_worker, name="TradingPartnerFyersEventDrivenCandleAggregator",
                 daemon=True,
             )
             _THREAD.start()
@@ -132,10 +132,16 @@ def stop_worker(timeout: float = 0.25) -> dict:
     thread = _THREAD
     if thread is not None and thread.is_alive():
         thread.join(timeout=max(0.0, float(timeout)))
-    with _LOCK:
-        _STATE["worker_alive"] = bool(thread is not None and thread.is_alive())
-        _STATE["status"] = "STOPPING" if _STATE["worker_alive"] else "STOPPED"
+    alive = bool(thread is not None and thread.is_alive())
+    acquired = _LOCK.acquire(timeout=0.05)
+    if not acquired:
+        return {"status": "STOPPING", "worker_alive": alive}
+    try:
+        _STATE["worker_alive"] = alive
+        _STATE["status"] = "STOPPING" if alive else "STOPPED"
         return snapshot()
+    finally:
+        _LOCK.release()
 
 
 def submit_completed_1m(
