@@ -250,6 +250,15 @@ def _writer_worker() -> None:
                                 and datetime.fromtimestamp(int(stamp), _IST).date() == today
                             )
                         )
+                        retained_rows = _ROWS[series_key]
+                        valid_prices = sum(
+                            1 for retained_row in retained_rows.values()
+                            if _price_is_valid(retained_row)
+                        )
+                        _QUALITY_COUNTS[series_key] = {
+                            "VALID": valid_prices,
+                            "INVALID": max(0, len(retained_rows) - valid_prices),
+                        }
                     series = _ROWS.setdefault(key, OrderedDict())
                     _SYMBOL_FEED_GENERATIONS[symbol] = int(feed_generation)
                 # A builder rebuild replaces only the affected buckets. History
