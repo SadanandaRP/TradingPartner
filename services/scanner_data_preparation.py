@@ -83,7 +83,9 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
             if cached.get("checked_at_epoch") is not None:
                 age = max(0.0, observed_at.timestamp() - float(cached["checked_at_epoch"]))
                 if age <= 5.0:
-                    return deepcopy(cached)
+                    cached_result = deepcopy(cached)
+                    cached_result["five_minute_candles"] = rows
+                    return cached_result
 
     validation_key = (symbol, fingerprint)
     with _CACHE_LOCK:
@@ -188,6 +190,7 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
         "checked_at": observed_at.isoformat(),
         "checked_at_epoch": observed_at.timestamp(),
         "input_fingerprint": fingerprint,
+        "five_minute_candles": rows,
         "feed_generation": bundle.get("feed_generation"),
         "latest_5m_timestamp": rows[-1].get("timestamp") if rows else None,
         "latest_5m_age_seconds": age,
@@ -221,7 +224,9 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
     key = (symbol, latest, str(bundle.get("feed_generation") or ""), fingerprint,
            expected_sessions_key)
     with _CACHE_LOCK:
-        _PREPARED[key] = deepcopy(prepared)
+        cached_prepared = deepcopy(prepared)
+        cached_prepared.pop("five_minute_candles", None)
+        _PREPARED[key] = cached_prepared
         # Bound cache growth while retaining a short recent history.
         while len(_PREPARED) > 512:
             _PREPARED.pop(next(iter(_PREPARED)))
