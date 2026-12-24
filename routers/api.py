@@ -24,8 +24,52 @@ _QUOTE_STREAM_MAX_SECONDS = 3.0
 
 # A fresh check observes post-start WebSocket quotes without restarting the socket.
 _DATA_FEED_CHECK_LOCK=threading.Lock()
-_DATA_FEED_CHECK=None
+_DATA_FEED_CHECK={"status":"NOT_STARTED","started_at":None,"completed_at":None,"result":None,"error":None}
+_DATA_FEED_CHECK_THREAD=None
 _DATA_FEED_CHECK_TIMEOUT_SECONDS=60.0
+
+
+def _run_automatic_data_feed_quality_check():
+    """Run one post-connect feed-quality observation outside the socket callback."""
+    global _DATA_FEED_CHECK
+    started_at=time.time()
+    with _DATA_FEED_CHECK_LOCK:
+        _DATA_FEED_CHECK={
+            "status":"RUNNING","started_at":started_at,
+            "completed_at":None,"result":None,"error":None,
+        }
+    try:
+        result=data_feed_quality()
+        with _DATA_FEED_CHECK_LOCK:
+            _DATA_FEED_CHECK={
+                "status":str(result.get("status") or "COMPLETED"),
+                "started_at":started_at,"completed_at":time.time(),
+                "result":result,"error":None,
+            }
+    except Exception as exc:
+        with _DATA_FEED_CHECK_LOCK:
+            _DATA_FEED_CHECK={
+                "status":"FAILED","started_at":started_at,
+                "completed_at":time.time(),"result":None,
+                "error":type(exc).__name__,
+            }
+
+
+def start_automatic_data_feed_quality_check():
+    """Schedule a single fresh feed-quality observation after socket recovery."""
+    global _DATA_FEED_CHECK_THREAD
+    with _DATA_FEED_CHECK_LOCK:
+        if (_DATA_FEED_CHECK_THREAD is not None
+                and _DATA_FEED_CHECK_THREAD.is_alive()):
+            return False
+        worker=threading.Thread(
+            target=_run_automatic_data_feed_quality_check,
+            name="TradingPartnerFreshDataFeedQualityCheck",
+            daemon=True,
+        )
+        _DATA_FEED_CHECK_THREAD=worker
+        worker.start()
+        return True
 def _estimate_position_exit_costs(entry, mark, quantity, side):
  """Use the ledger's published NSE intraday charge model for monitor estimates."""
  from services.trading_costs import calculate_equity_intraday_charges
