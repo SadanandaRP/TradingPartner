@@ -1,7 +1,11 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from services.scan_validation import validate_candles, verify_indicators
+from services.scan_validation import (
+    _independent_intraday_structure_evidence,
+    validate_candles,
+    verify_indicators,
+)
 from services.strategy_engine import aggregate_15m
 
 
