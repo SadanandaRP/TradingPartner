@@ -496,7 +496,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 raise ValueError("THREE_CONSECUTIVE_LOSSES")
             active_rows=db.execute(
                 "SELECT position_id,symbol,entry_price,quantity,side,stop_loss,initial_stop_loss,entry_spread_pct,"
-                "stop_slippage_multiplier,tick_size,opened_at,COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
+                "stop_slippage_multiplier,tick_size,mis_leverage_factor,opened_at,COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
                 "FROM positions WHERE status='OPEN' "
                 "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
                 "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
@@ -515,7 +515,17 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             # 4x is the maximum simulated MIS exposure. The 98% cap applies
             # to reserved margin, never to gross notional. Stop-risk, depth and
             # participation caps remain independent and can reduce quantity.
-            committed_margin=committed_notional/MIS_MAX_LEVERAGE
+            committed_margin=Decimal("0")
+            for active_position in active_rows:
+                try:
+                    position_leverage=Decimal(str(active_position["mis_leverage_factor"] or "1.00"))
+                except (InvalidOperation,TypeError,ValueError):
+                    raise ValueError("OPEN_POSITION_MIS_LEVERAGE_STATE_INVALID")
+                if (not position_leverage.is_finite() or position_leverage<1
+                        or position_leverage>MIS_MAX_LEVERAGE):
+                    raise ValueError("OPEN_POSITION_MIS_LEVERAGE_STATE_INVALID")
+                position_notional=Decimal(str(active_position["entry_price"]))*Decimal(str(active_position["quantity"]))
+                committed_margin+=position_notional/position_leverage
             candidate_margin=candidate_notional/MIS_MAX_LEVERAGE
             if committed_margin+candidate_margin>account_equity*CASH_UTILIZATION_CAP:
                 raise ValueError("PAPER_MIS_MARGIN_UTILIZATION_CAP_REACHED")
@@ -580,12 +590,12 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             db.execute("""INSERT INTO positions(
                 position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,
                 opened_at,initial_stop_loss,peak_r,strategy_managed,tick_size,
-                entry_spread_pct,stop_slippage_multiplier,entry_liquidity_mode
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(
+                entry_spread_pct,stop_slippage_multiplier,entry_liquidity_mode,mis_leverage_factor
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(
                 pid,symbol,side,qty,str(entry),str(sl),str(tp),"OPEN",now,str(sl),"0",
                 1 if strategy_managed else 0,str(tick) if tick is not None else None,
                 str(observed_spread_pct),str(PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER),
-                entry_liquidity_mode
+                entry_liquidity_mode,str(MIS_MAX_LEVERAGE)
             ))
             if session_key:
                 db.execute("INSERT INTO app_state(key,value) VALUES(?,?)",(session_key,pid))
@@ -596,6 +606,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 "stop_slippage_multiplier":str(PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER),
                 "entry_liquidity_mode":entry_liquidity_mode,
                 "mis_product_type":"INTRADAY","mis_max_leverage":str(MIS_MAX_LEVERAGE),
+                "mis_leverage_factor":str(MIS_MAX_LEVERAGE),
                 "simulated_margin_used":str(candidate_margin),
                 "gross_position_notional":str(candidate_notional),
                 "active_risk_legacy_spread_proxy_symbols":legacy_spread_proxy_symbols})
@@ -616,7 +627,9 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         "stop_loss":str(sl),"target_price":str(tp),"status":"OPEN",
         "strategy_managed":bool(strategy_managed),"entry_spread_pct":str(observed_spread_pct),
         "stop_slippage_multiplier":str(PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER),
-        "entry_liquidity_mode":entry_liquidity_mode,"journal":ev,"strategy_journal":strategy_ev}
+        "entry_liquidity_mode":entry_liquidity_mode,"mis_leverage_factor":str(MIS_MAX_LEVERAGE),
+        "simulated_margin_used":str(candidate_margin),"gross_position_notional":str(candidate_notional),
+        "journal":ev,"strategy_journal":strategy_ev}
 
 def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot,*,allow_clock_unverified=False,allow_l1_fallback=False):
     from services.market_data import validate_executable_exit_quote
