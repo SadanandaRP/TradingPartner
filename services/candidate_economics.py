@@ -1,5 +1,5 @@
 """Cost-inclusive candidate economics shared by scanner and paper-entry gates."""
-from decimal import Decimal, ROUND_FLOOR
+from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
 from services.trading_costs import calculate_equity_intraday_charges
 from services.paper_risk_config import (CASH_UTILIZATION_CAP, PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER)
 
@@ -21,6 +21,18 @@ def _execution_prices(entry, stop, target, side, spread_pct, entry_price_is_exec
     return entry - entry_slip, stop + exit_slip, target + exit_slip, entry_slip, exit_slip
 
 
+def _adverse_tick_fill(price, side, tick_size=None):
+    """Round a modeled stop-market fill adversely to the instrument tick."""
+    value = D(str(price))
+    if tick_size is None:
+        return value
+    tick = D(str(tick_size))
+    if not tick.is_finite() or tick <= 0:
+        raise ValueError("STOP_RISK_TICK_SIZE_INVALID")
+    rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
+    return (value / tick).to_integral_value(rounding=rounding) * tick
+
+
 def _additional_stop_slippage(entry, spread_pct):
     """Adverse stop-market allowance beyond the ordinary exit half-spread."""
     spread = D("0") if spread_pct is None else D(str(spread_pct))
@@ -28,7 +40,7 @@ def _additional_stop_slippage(entry, spread_pct):
 
 
 def stop_risk_rupees(*, entry_price, stop_price, quantity, side,
-                     spread_pct, slippage_multiplier=None):
+                     spread_pct, slippage_multiplier=None, tick_size=None):
     """Return cost-inclusive adverse stop risk for an already-open position.
 
     Entry is an executed price. The stop exit includes the ordinary half-spread,
@@ -49,8 +61,9 @@ def stop_risk_rupees(*, entry_price, stop_price, quantity, side,
         raise ValueError("OPEN_POSITION_SPREAD_OR_SLIPPAGE_ASSUMPTION_INVALID")
     half_spread = entry * spread / D(200)
     extra_slippage = entry * spread / D(100) * multiplier
-    stop_fill = (stop - half_spread - extra_slippage if side == "LONG"
-                 else stop + half_spread + extra_slippage)
+    raw_stop_fill = (stop - half_spread - extra_slippage if side == "LONG"
+                     else stop + half_spread + extra_slippage)
+    stop_fill = _adverse_tick_fill(raw_stop_fill, side, tick_size)
     if stop_fill <= 0:
         raise ValueError("OPEN_POSITION_STOP_FILL_NON_POSITIVE")
     charges = calculate_equity_intraday_charges(
@@ -60,6 +73,7 @@ def stop_risk_rupees(*, entry_price, stop_price, quantity, side,
     return {
         "risk_rupees": str(gross_risk + D(str(charges["total_charges"]))),
         "stop_fill_price": str(stop_fill),
+        "tick_size": str(tick_size) if tick_size is not None else None,
         "stop_extra_slippage_per_share": str(extra_slippage),
         "stop_exit_charges_rupees": str(charges["total_charges"]),
         "spread_pct": str(spread),
@@ -68,7 +82,7 @@ def stop_risk_rupees(*, entry_price, stop_price, quantity, side,
 
 
 def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantity, side,
-                               spread_pct=None, entry_price_is_executable=False):
+                               spread_pct=None, entry_price_is_executable=False, tick_size=None):
     """Calculate net reward/risk after itemised charges and observed-spread slippage."""
     entry, stop, target = (D(str(v)) for v in (entry_price, stop_price, target_price))
     if min(entry, stop, target) <= 0 or not all(v.is_finite() for v in (entry, stop, target)):
@@ -82,7 +96,8 @@ def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantit
     entry_fill, stop_fill, target_fill, entry_slip, exit_slip = _execution_prices(
         entry, stop, target, side, spread_pct, entry_price_is_executable)
     stop_extra_slip = _additional_stop_slippage(entry, spread_pct)
-    stop_fill = stop_fill - stop_extra_slip if side == "LONG" else stop_fill + stop_extra_slip
+    raw_stop_fill = stop_fill - stop_extra_slip if side == "LONG" else stop_fill + stop_extra_slip
+    stop_fill = _adverse_tick_fill(raw_stop_fill, side, tick_size)
     if min(entry_fill, stop_fill, target_fill) <= 0:
         raise ValueError("Slippage-adjusted execution price must remain positive")
     stop_costs = calculate_equity_intraday_charges(entry_price=entry_fill, exit_price=stop_fill, quantity=quantity, side=side)
@@ -108,7 +123,7 @@ def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantit
 
 def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="2.00",
                            available_funds=None, participation_cap_pct=None, bar_volume=None,
-                           spread_pct=None, entry_price_is_executable=False):
+                           spread_pct=None, entry_price_is_executable=False, tick_size=None):
     """Size using Phase-1 risk budget, available cash and volume participation."""
     eq, entry, stop = (D(str(v)) for v in (equity, entry_price, stop_price))
     if min(eq, entry, stop) <= 0 or not all(v.is_finite() for v in (eq, entry, stop)):
@@ -130,7 +145,8 @@ def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="2
         entry_fill, stop_fill, _, entry_slip, exit_slip = _execution_prices(
             entry, stop, stop, side, spread_pct, entry_price_is_executable)
         stop_extra_slip = _additional_stop_slippage(entry, spread_pct)
-        stop_fill = stop_fill - stop_extra_slip if side == "LONG" else stop_fill + stop_extra_slip
+        raw_stop_fill = stop_fill - stop_extra_slip if side == "LONG" else stop_fill + stop_extra_slip
+        stop_fill = _adverse_tick_fill(raw_stop_fill, side, tick_size)
         costs = calculate_equity_intraday_charges(entry_price=entry_fill, exit_price=stop_fill, quantity=qty, side=side)
         total_risk = abs(entry_fill-stop_fill)*qty + D(costs["total_charges"])
         if total_risk <= budget:
