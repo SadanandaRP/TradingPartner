@@ -2629,6 +2629,7 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
     if (
         store_bundle.get("store_status") != "RUNNING"
         or store_bundle.get("store_worker_alive") is not True
+        or int(store_bundle.get("store_queue_depth") or 0) > 1024
         or store_bundle.get("overflow_latched") is True
     ):
         return {
