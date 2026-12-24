@@ -437,6 +437,8 @@ def test_final_paper_commit_enforces_four_x_mis_margin_cap_after_l2_and_volume_c
     initialize_database()
     _mock_daily_security_master(monkeypatch,tmp_path)
     _seed_weekly_risk_state()
+    import services.paper_risk_config as paper_risk_config
+    monkeypatch.setattr(paper_risk_config,"PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER",Decimal("0"))
     import services.clock_health as clock_health
     monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
     monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
