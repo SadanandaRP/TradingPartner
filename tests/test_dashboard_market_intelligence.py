@@ -227,3 +227,13 @@ def test_dashboard_depth_endpoint_yields_while_scanner_has_priority(monkeypatch)
     assert result["status"] == "THROTTLED"
     assert result["reason"] == "SCANNER_REST_PRIORITY"
     assert result["entry_authorized"] is False
+
+
+def test_quote_snapshot_store_covers_equities_and_both_index_instruments():
+    from services.quote_snapshot_store import _expected_symbols
+    from services.market_data import WATCHLIST
+
+    expected = _expected_symbols()
+    assert expected[:len(WATCHLIST)] == list(WATCHLIST.values())
+    assert expected[-2:] == ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"]
+    assert len(expected) == len(WATCHLIST) + 2
