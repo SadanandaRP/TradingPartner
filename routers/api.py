@@ -399,7 +399,8 @@ def dashboard():
 def paper_trade_monitor():
  from services.paper_guardian_worker import snapshot as guardian_snapshot
  from services.candle_store import diagnostics as candle_store_diagnostics, read_candles
- opened=[p for p in positions() if p['status']=='OPEN']
+ from services.paper_performance import is_test_or_demo_trade
+ opened=[p for p in positions() if p['status']=='OPEN' and not is_test_or_demo_trade(p)]
  guardian_state=guardian_snapshot()
  symbols=list(dict.fromkeys(str(p.get("symbol") or "") for p in opened if p.get("symbol")))
  store_state=candle_store_diagnostics(expected_symbols=symbols)
@@ -456,9 +457,10 @@ def paper_trade_monitor():
 @router.get('/paper/candles')
 def paper_candle_monitor(interval: int = 1, limit: int = 100):
  from services.candle_store import diagnostics as candle_store_diagnostics, read_candles
+ from services.paper_performance import is_test_or_demo_trade
  if interval not in (1,5,15): interval=1
  limit=max(1,min(500,int(limit)))
- opened=[p for p in positions() if p.get("status")=="OPEN"]
+ opened=[p for p in positions() if p.get("status")=="OPEN" and not is_test_or_demo_trade(p)]
  symbols=list(dict.fromkeys(str(p.get("symbol") or "") for p in opened if p.get("symbol")))
  store_state=candle_store_diagnostics(expected_symbols=symbols)
  store_ok=(
@@ -825,8 +827,9 @@ def gold_dashboard_snapshot():
             "stage":payload.get("stage") or payload.get("failed_stage") or payload.get("completed_stage"),
             "status":payload.get("status"),"reason":payload.get("reason") or payload.get("message"),
             "payload":payload})
-    open_rows=[p for p in position_rows if p.get("status")=="OPEN"]
-    closed_rows=[p for p in position_rows if p.get("status")=="CLOSED"]
+    from services.paper_performance import is_test_or_demo_trade
+    open_rows=[p for p in position_rows if p.get("status")=="OPEN" and not is_test_or_demo_trade(p)]
+    closed_rows=[p for p in position_rows if p.get("status")=="CLOSED" and not is_test_or_demo_trade(p)]
     from services.risk import daily_paper_stats,active_position_stop_risk
     from services.paper_risk_config import (DAILY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT,
         GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,
