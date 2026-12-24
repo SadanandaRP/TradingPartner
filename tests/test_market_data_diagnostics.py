@@ -107,21 +107,51 @@ def test_fyers_depth_rejects_fractional_or_stale_book_data(monkeypatch):
     with pytest.raises(market_data.MarketDataUnavailable):
         market_data.fetch_live_depth("RELIANCE")
 
-def test_active_bar_observation_uses_uncached_current_fyers_candle(monkeypatch):
+def test_active_bar_observation_uses_only_canonical_completed_candle_store(monkeypatch):
     from datetime import datetime
     from zoneinfo import ZoneInfo
     import services.portfolio_observations as observations
-    ist=ZoneInfo("Asia/Kolkata")
-    now=datetime(2026,12,7,10,2,tzinfo=ist)
-    start=int(datetime(2026,12,7,10,0,tzinfo=ist).timestamp())
-    def history(symbol,resolution,days,*,use_cache=True):
-        assert resolution=="5" and use_cache is False
-        return [{"timestamp":start,"open":"100","high":"101","low":"99","close":"100.5","volume":"120"}]
-    monkeypatch.setattr(observations,"fetch_history",history)
-    result=observations.current_5m_bar_observation("RELIANCE",now=now)
-    assert result["bar_start"]==start
-    assert result["volume"]=="120"
-    assert result["source"]=="FYERS_CURRENT_5M_BAR"
+
+    ist = ZoneInfo("Asia/Kolkata")
+    now = datetime(2026, 12, 7, 10, 2, tzinfo=ist)
+    bar_start = int(datetime(2026, 12, 7, 10, 0, tzinfo=ist).timestamp())
+    latest = bar_start - 300
+    one_minute = [
+        {"timestamp": latest + offset * 60, "complete": True,
+         "source": "FYERS_SOCKET_1M",
+         "store_ingest_source": "FYERS_SOCKET_CANDLE_BUILDER",
+         "feed_generation": 7}
+        for offset in range(5)
+    ]
+    five_minute = [{
+        "timestamp": latest, "open": "100", "high": "101", "low": "99",
+        "close": "100.5", "volume": "120", "complete": True,
+        "source": "LOCAL_1M_AGGREGATION",
+        "store_ingest_source": "FYERS_SOCKET_CANDLE_BUILDER",
+        "feed_generation": 7, "constituent_count": 5,
+        "expected_constituent_count": 5, "all_constituents_socket_observed": True,
+        "volume_baseline_valid": True, "volume_integrity_invalidated": False,
+    }]
+    monkeypatch.setattr(observations, "read_bundle", lambda *args, **kwargs: {
+        "store_status": "RUNNING", "store_worker_alive": True,
+        "overflow_latched": False, "store_last_error": None,
+        "store_queue_depth": 0, "active_feed_generation": 7,
+        "5m": five_minute, "1m": one_minute,
+    }, raising=False)
+    from services import candle_store
+    monkeypatch.setattr(candle_store, "read_bundle", lambda *args, **kwargs: {
+        "store_status": "RUNNING", "store_worker_alive": True,
+        "overflow_latched": False, "store_last_error": None,
+        "store_queue_depth": 0, "active_feed_generation": 7,
+        "5m": five_minute, "1m": one_minute,
+    })
+
+    result = observations.current_5m_bar_observation("RELIANCE", now=now)
+    assert result["bar_start"] == bar_start
+    assert result["volume"] == "120"
+    assert result["source"] == "CANDLE_STORE_COMPLETED_5M"
+    assert result["feed_generation"] == 7
+
 
 def test_pairwise_correlations_require_aligned_daily_and_consecutive_15m_data(monkeypatch):
     from datetime import datetime,timedelta
