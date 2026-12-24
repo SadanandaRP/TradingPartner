@@ -49,6 +49,7 @@ def strategy_candle_bundle(
     now_epoch = observed_at.timestamp()
     session_date = observed_at.astimezone(IST).date()
     is_index = symbol in _INDEX_SYMBOLS
+    is_vix = symbol == "NSE:INDIAVIX-INDEX"
 
     if store_bundle is None:
         from services.candle_store import read_bundle
@@ -83,7 +84,7 @@ def strategy_candle_bundle(
             store_bundle=store_bundle,
             feed_generation=generation_5m,
         )
-    if not is_index and generation_15m != generation_5m:
+    if not is_vix and generation_15m != generation_5m:
         return _blocked(
             "CANDLE_STORE_TIMEFRAME_GENERATIONS_MISMATCH",
             store_bundle=store_bundle,
