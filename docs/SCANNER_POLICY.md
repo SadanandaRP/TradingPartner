@@ -23,6 +23,10 @@ Global Data Feed Quality represents shared transport/feed health; it is not a pr
 
 Current-session candles are constructed from observed FYERS WebSocket ticks in the sequential 1m -> 5m -> 15m pipeline. Historical provider candles remain provenance-separated. No synthetic candles are permitted. The candle recovery coordinator is opt-in and disabled by default (`FYERS_CANDLE_RECOVERY_ENABLED=false`); reconnect does not mean automatic history repair.
 
+## Market regime and hysteresis
+
+Only `STRONG_BULLISH`, `WEAK_BULLISH`, `STRONG_BEARISH` and `WEAK_BEARISH` may produce new signals, and only when `entries_allowed` is explicitly true. `SIDEWAYS`, `HIGH_VOLATILITY`, `ABNORMAL_MARKET`, incomplete market context and missing/stale breadth or VIX evidence block all new signals. A directional regime must also be confirmed on two distinct completed 15-minute bars by the persisted hysteresis guard; the first observation is diagnostic only and cannot authorize a signal.
+
 ## Decision ledger
 
 The all-symbol decision ledger should retain the union of requested/configured symbols, coverage skip keys, symbol diagnostics and returned outcomes. If a symbol has no outcome row, expose it as an explicit skipped/diagnostic row rather than dropping it. Signal, watchlist-only, skipped and ranked outcomes are distinct states. Every row must remain research/paper-only and must not imply broker execution.
