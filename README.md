@@ -53,7 +53,7 @@ Startup preload is asynchronous: the worker is launched before the scanner worke
 
 - The live candle builder publishes completed rows only. Its publication call is bounded and non-blocking; it does not acquire the store lock, wait for the writer, or run indicator/integrity work.
 - The startup history-preload worker is the only provider-history writer. It publishes validated 5m rows and real 15m aggregates tagged `FYERS_HISTORY_BOOTSTRAP`.
-- All other processes receive detached read-only copies. Scanner preparation, rolling indicators, integrity checks, API feed readiness and candle diagnostics cannot mutate the store.
+- All other processes receive detached read-only copies. Scanner preparation, rolling indicators, integrity checks, API feed readiness, dashboard diagnostics and paper-position candle charts cannot mutate the store.
 - Live builder rows retain their candle provenance and are tagged separately from history ingestion. A live row takes precedence over a history row at the same timestamp.
 - Duplicate/corrected rows are handled by the single store writer. A feed-generation change invalidates stale same-session live rows across all three timeframes while preserving historical warm-up.
 - The store contains completed candles only; forming candles remain owned by the live builder and are never represented as completed store rows.
