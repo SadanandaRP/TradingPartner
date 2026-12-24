@@ -902,7 +902,6 @@ def socket_quotes():
   from services.quote_snapshot_store import read_quotes, read_depths, snapshot as store_snapshot
   from services.market_data import validate_quote
   from datetime import datetime, timezone
-  import time as clock_time
   symbols=list(WATCHLIST.values())
   quote_rows=read_quotes(symbols,max_age_seconds=15)
   depth_rows=read_depths(symbols,max_age_seconds=15)
