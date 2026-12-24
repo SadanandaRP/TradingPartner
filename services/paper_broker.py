@@ -430,7 +430,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             ).fetchall()
             if strategy_managed and active_rows:
                 from services.paper_guardian_worker import entry_readiness
-                guardian_gate=entry_readiness()
+                guardian_gate=entry_readiness(active_positions=[dict(row) for row in active_rows])
                 if not guardian_gate.get("ready"):
                     raise ValueError("PAPER_GUARDIAN_NOT_READY:" + str(guardian_gate.get("reason") or "UNKNOWN"))
             committed_notional=sum((
