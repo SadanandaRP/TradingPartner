@@ -202,16 +202,18 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     ):
         return {"valid": False, "reason": "CANDLE_STORE_1M_VOLUME_INTEGRITY_INVALID"}
     try:
+        # The builder derives 5m OHLC from the five 1m rows, but equity 5m
+        # volume is independently verified from FYERS cumulative-volume evidence.
+        # Therefore reconcile OHLC exactly here and validate volume provenance separately.
         one_minute_ohlcv = {
             "open": Decimal(str(constituents[0]["open"])),
             "high": max(Decimal(str(row["high"])) for row in constituents),
             "low": min(Decimal(str(row["low"])) for row in constituents),
             "close": Decimal(str(constituents[-1]["close"])),
-            "volume": sum((Decimal(str(row["volume"])) for row in constituents), Decimal("0")),
         }
         five_minute_ohlcv = {
             field: Decimal(str(latest_five[field]))
-            for field in ("open", "high", "low", "close", "volume")
+            for field in ("open", "high", "low", "close")
         }
         if any(not value.is_finite() for value in (*one_minute_ohlcv.values(), *five_minute_ohlcv.values())):
             raise InvalidOperation()
