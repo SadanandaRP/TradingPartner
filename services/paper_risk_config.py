@@ -19,6 +19,16 @@ MINIMUM_STOP_DISTANCE_PCT = Decimal("0.45")
 MAX_STOP_DISTANCE_PCT = Decimal("1.50")
 MINIMUM_REWARD_RISK = Decimal("2.00")
 
+# Additional adverse slippage allowance for stop-market exits, expressed as
+# multiples of the observed full bid/ask spread beyond the normal exit half-spread.
+# This is a conservative paper-model assumption, not a guarantee of live fills.
+PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER = Decimal(
+    os.getenv("PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER", "1.00")
+)
+if (not PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER.is_finite()
+        or PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER < 0):
+    raise RuntimeError("PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER must be finite and non-negative.")
+
 # Research fill assumption only; override with HISTORICAL_SLIPPAGE_PER_SHARE in .env.
 # Applied adversely per executed side. This is not a measured FYERS spread.
 HISTORICAL_SLIPPAGE_PER_SHARE = Decimal(os.getenv("HISTORICAL_SLIPPAGE_PER_SHARE", "0.05"))
