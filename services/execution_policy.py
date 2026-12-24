@@ -1,6 +1,6 @@
 """Minimal paper-entry sizing and risk policy.
 
-Only per-trade price/stop validity, risk-based quantity, available cash,
+Only per-trade price/stop validity, risk-based quantity, available MIS margin,
 configured position count and the strategy reward/risk floor are evaluated.
 No L2 depth, breadth, correlation, portfolio-liquidity or market-wide gates.
 """
@@ -9,7 +9,7 @@ from decimal import Decimal
 from services.execution_contract import build_executable_order_terms
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
 from services.paper_risk_config import (CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT,
-    GLOBAL_ACTIVE_STOP_RISK_PCT)
+    GLOBAL_ACTIVE_STOP_RISK_PCT, MIS_MAX_LEVERAGE)
 
 
 def evaluate_entry_policy(
@@ -42,19 +42,21 @@ def evaluate_entry_policy(
     active_stop_risk, risk_issues, legacy_spread_proxy_symbols = active_position_stop_risk(open_positions, include_details=True)
     if risk_issues:
         raise ValueError("ACTIVE_POSITION_STOP_RISK_UNAVAILABLE:" + ",".join(risk_issues))
-    committed = sum(
+    committed_notional = sum(
         (Decimal(str(p["entry_price"])) * Decimal(str(p["quantity"])) for p in open_positions),
         Decimal("0"),
     )
-    available_cash = max(Decimal("0"), account_equity * CASH_UTILIZATION_CAP - committed)
-    if available_cash <= 0:
-        raise ValueError("INSUFFICIENT_PAPER_CASH")
+    committed_margin = committed_notional / MIS_MAX_LEVERAGE
+    margin_budget = max(Decimal("0"), account_equity * CASH_UTILIZATION_CAP - committed_margin)
+    if margin_budget <= 0:
+        raise ValueError("INSUFFICIENT_PAPER_MIS_MARGIN")
     volume = Decimal(str(active_bar.get("volume") or 0))
     if not volume.is_finite() or volume <= 0:
         raise ValueError("CURRENT_SYMBOL_5M_VOLUME_UNAVAILABLE")
     sizing = size_quantity_for_risk(
         equity=account_equity, entry_price=entry, stop_price=stop,
-        side=terms["side"], risk_pct=risk_pct, available_funds=available_cash,
+        side=terms["side"], risk_pct=risk_pct, available_funds=margin_budget,
+        leverage_factor=MIS_MAX_LEVERAGE,
         participation_cap_pct=participation_cap_pct, bar_volume=volume,
         spread_pct=canonical_spread_pct, entry_price_is_executable=True,
         tick_size=terms["tick_size"],
@@ -81,7 +83,11 @@ def evaluate_entry_policy(
         "sizing": sizing, "economics": economics,
         "risk": {"approved": True, "risk_per_trade_pct": str(risk_pct),
                  "max_open_positions": max_open_positions},
-        "available_cash": str(available_cash), "committed_notional": str(committed),
+        "mis_product_type":"INTRADAY", "mis_max_leverage":str(MIS_MAX_LEVERAGE),
+        "available_margin":str(margin_budget), "committed_notional":str(committed_notional),
+        "committed_margin":str(committed_margin),
+        "candidate_notional":str(entry*Decimal(quantity)),
+        "candidate_margin":str(entry*Decimal(quantity)/MIS_MAX_LEVERAGE),
         "position_snapshot_count": len(positions), "canonical_spread_pct": str(canonical_spread_pct),
         "active_stop_risk_rupees": str(active_stop_risk + candidate_stop_risk),
         "legacy_spread_proxy_symbols": legacy_spread_proxy_symbols,
