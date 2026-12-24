@@ -435,6 +435,8 @@ def test_final_paper_commit_enforces_four_x_mis_margin_cap_after_l2_and_volume_c
     store_quote={**quote,"source":"FYERS_DATA_SOCKET","last_trade_timestamp":now,"received_at":now}
     monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"cash-cap.db")})())
     initialize_database()
+    _mock_daily_security_master(monkeypatch,tmp_path)
+    _seed_weekly_risk_state()
     import services.clock_health as clock_health
     monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
     monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
@@ -452,7 +454,7 @@ def test_final_paper_commit_enforces_four_x_mis_margin_cap_after_l2_and_volume_c
             "bids":[{"price":"99.95","size":5000}],
             "asks":[{"price":"100.00","size":5000}],"received_at":now}})
     with pytest.raises(ValueError,match="PAPER_MIS_MARGIN_UTILIZATION_CAP_REACHED"):
-        open_position(symbol,"LONG",4000,"99.95","100.00","99.50","102.00",
+        open_position(symbol,"LONG",4000,"99.95","100.00","99.55","102.00",
             tick_size=".05",quote_snapshot=quote,require_market_session=True,
             session_key=f"paper_entry:{session_day}:ABC")
 
