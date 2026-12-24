@@ -11,6 +11,7 @@ from services.trade_excursion_analytics import finalize_excursion_metrics
 from services.paper_risk_config import (MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,
     DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, RISK_PER_TRADE_PCT,
     CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT, MIS_MAX_LEVERAGE,
+    MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT,
     PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER, get_starting_capital)
 
 def positions():
@@ -37,6 +38,23 @@ def _validate_quantity(value):
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
         raise ValueError("Quantity must be a positive integer")
     return value
+
+
+def _validate_paper_stop_distance(entry, stop, atr14):
+    """Enforce ATR/0.45% minimum and 1.50% maximum on manual paper entries."""
+    entry_value = _positive_decimal(entry, "entry")
+    stop_value = _positive_decimal(stop, "stop")
+    atr_value = _positive_decimal(atr14, "atr14")
+    distance = abs(entry_value - stop_value)
+    minimum = max(atr_value, entry_value * MINIMUM_STOP_DISTANCE_PCT / Decimal("100"))
+    maximum = entry_value * MAX_STOP_DISTANCE_PCT / Decimal("100")
+    if minimum > maximum:
+        raise ValueError("PAPER_STOP_DISTANCE_MINIMUM_EXCEEDS_MAXIMUM")
+    if distance < minimum:
+        raise ValueError("PAPER_STOP_DISTANCE_BELOW_ATR_OR_0_45_PERCENT_FLOOR")
+    if distance > maximum:
+        raise ValueError("PAPER_STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM")
+    return {"distance": str(distance), "minimum": str(minimum), "maximum": str(maximum)}
 
 
 def _validate_paper_participation(quantity, bar_volume):
@@ -259,6 +277,15 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             raise ValueError("STRATEGY_ENTRY_EXECUTION_CONTRACT_RECOMPUTE_QUOTE_SOURCE_MISMATCH")
     if entry_metadata is not None and (not strategy_managed or not isinstance(entry_metadata,dict)):
         raise ValueError("entry_metadata is only accepted as a strategy-managed dictionary")
+    if require_market_session and not strategy_managed:
+        # Operator-authorized entries use the same Candle Store ATR stop floor
+        # as scanner entries; manual mode is not a stop-distance bypass.
+        from services.rolling_indicators import get_indicator_snapshot
+        indicator = get_indicator_snapshot(symbol)
+        if (not isinstance(indicator, dict) or indicator.get("status") != "READY"
+                or indicator.get("indicator_source") != "CANDLE_STORE_COMPLETED_CANDLES"):
+            raise ValueError("MANUAL_ENTRY_ROLLING_ATR_NOT_READY_FROM_CANDLE_STORE")
+        _validate_paper_stop_distance(entry, sl, indicator.get("atr14"))
     if require_market_session:
         if not isinstance(quote_snapshot,dict):
             raise ValueError("A fresh FYERS quote snapshot is required for a final paper-entry check")
