@@ -1,8 +1,8 @@
-"""Asynchronous rolling-indicator snapshots derived from completed local candles.
+"""Asynchronous rolling indicators derived from read-only Candle Store revisions.
 
-This service has no FYERS/socket dependency. The candle builder publishes detached
-completed-candle copies after its full 1m -> 5m -> 15m build and validation cycle.
-Indicator calculations run on this worker, never in the tick/message path.
+This service has no FYERS/socket dependency. It polls detached completed-candle
+rows from Candle Store and calculates indicators on its own worker, never in the
+tick/message path. It does not publish or mutate candle data.
 """
 from __future__ import annotations
 
@@ -16,9 +16,9 @@ import time
 from services.strategy_engine import adx_wilder_state, atr, ema, relative_volume, vwap
 from core.time_utils import epoch_ist_date
 
-# Socket/candle-builder callers only perform a non-blocking put into this
-# handoff queue. All rolling-state locks, merging, diagnostics and calculations
-# are owned by the rolling-indicator worker, never by the candle-builder thread.
+# This queue is internal to the rolling-indicator worker. The candle builder
+# never writes to it; the worker polls Candle Store revisions and queues symbol
+# calculations without involving the socket or candle-construction threads.
 _QUEUE = queue.Queue(maxsize=256)
 _PENDING_PAYLOADS = {}
 _QUEUED_SYMBOLS = set()
