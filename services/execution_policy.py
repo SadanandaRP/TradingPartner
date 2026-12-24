@@ -2,7 +2,7 @@
 
 Only per-trade price/stop validity, risk-based quantity, available MIS margin,
 configured position count and the strategy reward/risk floor are evaluated.
-No L2 depth, breadth, correlation, portfolio-liquidity or market-wide gates.
+Final broker commit independently checks socket L2 size, candle participation and account risk.
 """
 from decimal import Decimal
 
@@ -18,7 +18,7 @@ def evaluate_entry_policy(
     minimum_reward_risk="2.00", max_open_positions=2,
     participation_cap_pct=MAX_PARTICIPATION_PCT, daily_stats=None,
 ) -> dict:
-    """Calculate a cash-funded paper position using only essential trade limits."""
+    """Calculate a 4x-capped simulated MIS position using essential trade limits."""
     if not isinstance(positions, list):
         raise ValueError("POSITION_SNAPSHOT_MUST_BE_A_LIST")
     terms = build_executable_order_terms(signal, quote)
