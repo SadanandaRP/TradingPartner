@@ -1420,15 +1420,21 @@ const expectedForTimeframe=(tf)=>{
   const symbol=String(item.symbol||'—');
   const candle1=item.candles?.['1m']||{};
   const diag1=candle1.construction_diagnostic||{};
-  const continuity=socketRows.find(entry=>entry.symbol===symbol)?.local_1m_session_continuity||{};
-  const pipe=socketRows.find(entry=>entry.symbol===symbol)?.candle_pipeline||{};
-  const state1=continuity.status||diag1.status||candle1.status||'WAITING';
-  const coverage1='Completed '+Number(continuity.recent_completed_minutes||0)+' · Unconfirmed '+Number(continuity.recent_unconfirmed_minutes||0)+' · No trade '+Number(continuity.recent_no_trade_minutes||continuity.recent_missing_minutes||0)+' · Gaps '+Number(continuity.recent_feed_gap_minutes||0)+' · Forming '+Number(continuity.recent_forming_minutes||0);
+  const socketSymbol=socketRows.find(entry=>entry.symbol===symbol)||{};
+  const continuity=socketSymbol.local_1m_session_continuity||{};
+  const pipe=socketSymbol.candle_pipeline||{};
+  const builder1=socketSymbol.one_minute_builder_diagnostic||{};
+  const handoff=socketSymbol.aggregation_handoff||{};
+  const state1=continuity.recent_status||continuity.status||diag1.status||candle1.status||'WAITING';
+  const coverage1='Recent window '+Number(continuity.recent_completed_minutes||0)+' / '+Number(continuity.recent_expected_minutes||0)+' completed · Session '+Number(continuity.completed_minutes||0)+' / '+Number(continuity.expected_minutes_from_capture_start||0)+' completed';
+  const builderState1='Builder memory: '+Number(builder1.completed_buckets_in_builder||0)+' completed · '+Number(builder1.forming_buckets_in_builder||0)+' forming · '+Number(builder1.unconfirmed_elapsed_buckets_in_builder||0)+' elapsed unconfirmed';
+  const unconfirmedBuilder1=(builder1.unconfirmed_details||[]).map(row=>fmtTime(row.timestamp)+' '+String(row.reason||'')).join(' · ');
   const oneOutput=constructionCell([
-   'Bars created <b>'+Number(pipe.one_minute_bars_created||0)+'</b>',
+   'Socket buckets created <b>'+Number(builder1.buckets_created_cumulative??pipe.one_minute_bars_created??0)+'</b> <span class="muted">· generation '+Number(builder1.feed_generation??0)+'</span>',
+   'Retained in builder <b>'+Number(builder1.buckets_retained_in_builder||0)+'</b> · '+escHtml(builderState1),
    escHtml(coverage1),
-   chainStatus(state1),
-   escHtml([continuity.session_reason,pipe.last_rejection_reason].filter(Boolean).join(' · ')||'')
+   chainStatus(state1)+' <span class="muted">recent window</span> · '+chainStatus(continuity.session_status||'WAITING')+' <span class="muted">session</span>',
+   escHtml([unconfirmedBuilder1,continuity.session_reason,pipe.last_rejection_reason].filter(Boolean).join(' · ')||'')
   ]);
   const stageCell=(tf)=>{
    const candle=item.candles?.[tf]||{};
@@ -1445,11 +1451,23 @@ const expectedForTimeframe=(tf)=>{
    const missing=[['Missing',diag.missing_source_timestamps],['Unconfirmed',diag.unconfirmed_source_timestamps],['Forming',diag.forming_source_timestamps],['Pending',diag.pending_source_timestamps]].filter(([,v])=>Array.isArray(v)&&v.length).map(([k,v])=>k+' '+chainTimeList(v)).join(' · ')||'No reported source blockers';
    const bucket=diag.latest_closed_bucket||{};
    const result=bucket.status||diag.status||candle.status||'WAITING';
-   const reason=bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'';
+   const workerStatus=diag.worker_status||handoff.five_minute_status||'NOT_REPORTED';
+   const workerAccepted=diag.worker_accepted_1m_count??handoff.accepted_1m_count_for_active_5m;
+   const workerLast=diag.worker_last_1m_timestamp??handoff.last_1m_timestamp;
+   const workerNext=diag.worker_expected_next_timestamp??handoff.five_minute_expected_next_timestamp;
+   const workerBlocker=diag.worker_last_blocker||handoff.last_blocker||'';
+   const reason=tf==='5m'
+    ?(workerBlocker||bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'')
+    :(bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'');
+   const handoffLine=tf==='5m'
+    ?'Aggregator '+workerStatus+' · accepted '+(workerAccepted??'—')+'/5 · last 1m '+(workerLast?fmtTime(workerLast):'—')+' · expected next '+(workerNext?fmtTime(workerNext):'—')
+    :'';
    const cell=constructionCell([
     'Observed <b>'+escHtml(observed)+'</b> · Consecutive <b>'+escHtml(diag.consecutive_completed_source_count??'—')+' / '+expected+'</b>',
     'Source times <b>'+escHtml(sourceTimes)+'</b>',
     escHtml(missing),
+    handoffLine?escHtml(handoffLine):'',
+    workerBlocker?'<span class="muted">Worker blocker: '+escHtml(workerBlocker)+'</span>':'',
     chainStatus(result),
     escHtml(reason)
    ]);
