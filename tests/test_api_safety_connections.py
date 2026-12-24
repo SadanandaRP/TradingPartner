@@ -91,3 +91,21 @@ def test_quote_sse_stream_is_bounded_for_graceful_shutdown(monkeypatch):
             await anext(iterator)
 
     asyncio.run(exercise_stream())
+
+
+def test_quote_sse_stream_emits_a_valid_reconnect_and_data_frame(monkeypatch):
+    import asyncio
+    import routers.api as api
+
+    monkeypatch.setattr(api, "_QUOTE_STREAM_MAX_SECONDS", 1.0)
+    monkeypatch.setattr(api, "socket_quotes", lambda: {"status": "VALID"})
+    response = api.socket_quote_stream()
+
+    async def exercise_stream():
+        iterator = response.body_iterator
+        assert await anext(iterator) == "retry: 1000\\n\\n"
+        assert await anext(iterator) == 'data: {"status":"VALID"}\\n\\n'
+        with pytest.raises(StopAsyncIteration):
+            await anext(iterator)
+
+    asyncio.run(exercise_stream())
