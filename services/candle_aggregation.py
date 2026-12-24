@@ -690,7 +690,7 @@ def _reconcile_from_store_locked() -> None:
             continue
         rows = read_candles(symbol, 1, completed_only=True, limit=500)
         _LAST_RECONCILE_REVISION[symbol] = revision
-        for row in rows:
+        for row in sorted(rows, key=lambda item: int(item.get("timestamp") or 0)):
             if (
                 row.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
                 or int(row.get("feed_generation") or 0) != _GENERATION
