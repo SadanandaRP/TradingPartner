@@ -167,20 +167,20 @@
 
  <article class="candles-workspace-panel">
   <div class="candles-section-heading">
-   <div><div class="candles-section-index">01 / BUILDER EXECUTION</div><h3>Sequential candle pipeline</h3><p>One worker processes the complete universe in timeframe order. Validation begins after all three passes.</p></div>
-   <div class="candles-engine-state"><span class="candles-engine-led"></span><b id="candle-build-mode">SEQUENTIAL</b></div>
+   <div><div class="candles-section-index">01 / BUILDER EXECUTION</div><h3>Event-driven candle pipeline</h3><p>Completed 1m events feed the isolated 5m accumulator. Committed 5m Candle Store rows feed the 15m accumulator. Validation runs separately.</p></div>
+   <div class="candles-engine-state"><span class="candles-engine-led"></span><b id="candle-build-mode">EVENT-DRIVEN</b></div>
   </div>
   <div class="candles-feed-progress">
    <div class="candles-feed-progress-heading"><b>OVERALL CANDLE-FEED PROGRESS</b><strong id="candle-build-overall">0 / — · 0.0%</strong></div>
    <div class="candles-feed-progress-track" role="progressbar" aria-label="Overall candle construction progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="candle-build-overall-fill"></div></div>
-   <div class="candles-feed-progress-foot"><span id="candle-build-progress-detail">1m + 5m + 15m required symbol passes</span><span>PROCESSED WORK · NOT READINESS</span></div>
+   <div class="candles-feed-progress-foot"><span id="candle-build-progress-detail">Completed 1m events → 5m commits → 15m commits</span><span>COMMITTED OUTPUTS · NOT READINESS</span></div>
   </div>
   <div class="candles-execution-strip">
-   <div class="candles-execution-cell candles-execution-wide"><small>WORKER ACTIVITY</small><b id="candle-build-active">Waiting for socket ticks</b></div>
-   <div class="candles-execution-cell"><small>PASS AUDIT</small><b id="candle-build-audit-status">WAITING</b></div>
-   <div class="candles-execution-cell candles-execution-validation"><small>POST-BUILD VALIDATION</small><b id="candle-validation-status">WAITING FOR COMPLETE 15M PASS</b></div>
+   <div class="candles-execution-cell candles-execution-wide"><small>AGGREGATION WORKER</small><b id="candle-build-active">Waiting for completed 1m events</b></div>
+   <div class="candles-execution-cell"><small>SOURCE-CHAIN AUDIT</small><b id="candle-build-audit-status">WAITING</b></div>
+   <div class="candles-execution-cell candles-execution-validation"><small>READ-ONLY VALIDATION</small><b id="candle-validation-status">WAITING FOR CANDLE PUBLICATIONS</b></div>
   </div>
-  <div class="candles-cycle-foot"><span>PROCESSED ≠ SUCCESSFULLY BUILT</span><b id="candle-build-summary">Waiting for initial pass</b></div>
+  <div class="candles-cycle-foot"><span>PROCESSED ≠ SUCCESSFULLY BUILT</span><b id="candle-build-summary">Waiting for completed 1m events</b></div>
  </article>
 
 <article class="candles-coverage-panel candles-source-chain-panel">
@@ -251,8 +251,8 @@
 
  <div class="candles-secondary-grid">
   <details class="candles-disclosure candles-timing-details">
-   <summary><span class="candles-disclosure-icon">T</span><span class="candles-disclosure-title"><b>Worker performance</b><small>Measured stage durations and latest cycle timing</small></span><span class="candles-disclosure-chevron">⌄</span></summary>
-   <div class="candles-disclosure-body"><div class="candles-timing-grid" id="candle-timing-rows"><div class="candle-timing-card"><b>Waiting for first completed worker cycle</b></div></div></div>
+   <summary><span class="candles-disclosure-icon">T</span><span class="candles-disclosure-title"><b>Aggregation worker diagnostics</b><small>Event queue, pending publications and Candle Store acknowledgements</small></span><span class="candles-disclosure-chevron">⌄</span></summary>
+   <div class="candles-disclosure-body"><div class="candles-timing-grid" id="candle-timing-rows"><div class="candle-timing-card"><b>Waiting for aggregation worker status</b></div></div></div>
   </details>
   <details class="candles-disclosure candles-transport-details">
    <summary><span class="candles-disclosure-icon">N</span><span class="candles-disclosure-title"><b>Transport integrity</b><small>Connection, recovery, quote stream and queue health</small></span><span class="candles-disclosure-chevron">⌄</span></summary>
