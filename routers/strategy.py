@@ -120,8 +120,9 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
                 security_control, side=result.get("side"),
                 ltp=(ctx.get("research_quote") or {}).get("price"),
             )
+            result = dict(result)
+            result["security_control"] = security_decision
             if not security_decision["allowed"]:
-                result = dict(result)
                 result["status"] = "REJECTED"
                 result["reason"] = "SECURITY_REGULATORY_CONTROL_BLOCKED:" + ",".join(security_decision["reasons"])
         return {"setup_args": setup_args, "result": result,
