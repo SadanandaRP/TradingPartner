@@ -10,7 +10,7 @@ from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import finalize_excursion_metrics
 from services.paper_risk_config import (MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,
     DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, RISK_PER_TRADE_PCT,
-    CASH_UTILIZATION_CAP, PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER, get_starting_capital)
+    CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT, PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER, get_starting_capital)
 
 def positions():
     with connect() as db:return [dict(r) for r in db.execute("SELECT * FROM positions ORDER BY opened_at DESC")]
@@ -322,6 +322,12 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                         raise ValueError("FINAL_CANDLE_STORE_EVIDENCE_REJECTED:" + str(evidence.get("reason")))
                     if int(evidence.get("active_feed_generation") or 0) != int(expected_feed_generation):
                         raise ValueError("FINAL_CANDLE_STORE_FEED_GENERATION_CHANGED")
+                    trigger_volume=Decimal(str(evidence.get("trigger_bar_volume")))
+                    if not trigger_volume.is_finite() or trigger_volume<=0:
+                        raise ValueError("FINAL_TRIGGER_BAR_VOLUME_UNAVAILABLE")
+                    maximum_participation=trigger_volume*Decimal(str(MAX_PARTICIPATION_PCT))/Decimal("100")
+                    if Decimal(qty)>maximum_participation:
+                        raise ValueError("PAPER_PARTICIPATION_CAP_EXCEEDED")
                 final_session=market_session_status(clock_report=final_clock_report)
                 if not (final_session.get("calendar_verified") and final_session.get("is_trading_day")
                         and final_session.get("market_open")):
