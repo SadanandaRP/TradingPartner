@@ -11,6 +11,9 @@ RISK_PER_TRADE_PCT = Decimal("2.00")
 DAILY_LOSS_LIMIT_PCT = Decimal("6.00")
 WEEKLY_LOSS_WARNING_PCT = Decimal("5.00")
 WEEKLY_LOSS_LIMIT_PCT = Decimal("8.00")
+MAX_PEAK_DRAWDOWN_PCT = Decimal(os.getenv("PAPER_MAX_PEAK_DRAWDOWN_PCT", "10.00"))
+if not MAX_PEAK_DRAWDOWN_PCT.is_finite() or not Decimal("1") <= MAX_PEAK_DRAWDOWN_PCT <= Decimal("50"):
+    raise RuntimeError("PAPER_MAX_PEAK_DRAWDOWN_PCT must be between 1 and 50.")
 MAX_OPEN_POSITIONS = 2
 MAX_DAILY_LOSSES = 3
 GLOBAL_ACTIVE_STOP_RISK_PCT = Decimal("4.00")
