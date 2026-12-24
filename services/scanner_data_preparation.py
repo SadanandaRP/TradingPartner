@@ -13,7 +13,7 @@ from typing import Any
 
 from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date
 from services.scan_validation import validate_candles
-from services.fyers_data_socket import strategy_candle_bundle
+from services.candle_store_scanner_bundle import strategy_candle_bundle
 
 _MAX_5M_AGE_SECONDS = 360.0
 _CACHE_LOCK = threading.RLock()
