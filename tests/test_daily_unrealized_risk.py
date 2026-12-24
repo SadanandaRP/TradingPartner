@@ -117,13 +117,13 @@ def test_daily_risk_ignores_test_and_demo_positions(monkeypatch):
             return _Rows([{"n": 0}])
     monkeypatch.setattr(risk, "connect", lambda: _RiskDB())
     from services import quote_snapshot_store
+    requested_symbols = []
     monkeypatch.setattr(risk, "consecutive_paper_loss_count", lambda db: 0)
     monkeypatch.setattr(risk, "update_peak_equity_drawdown_state", lambda *args, **kwargs: {
         "peak_equity": "100000", "drawdown_pct": "0", "limit_pct": "10",
         "threshold_active": False,
     })
-    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda *args, **kwargs: (_ for _ in ()).throw(
-        AssertionError("Test/demo open positions must not affect account marks")))
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda symbols, max_age_seconds=15: requested_symbols.extend(symbols) or {})
     monkeypatch.setattr(risk, "paper_performance", lambda: {
         "capital_configured": True, "balance": 100000,
     })
@@ -137,6 +137,7 @@ def test_daily_risk_ignores_test_and_demo_positions(monkeypatch):
     assert result["realized_net_pnl"] == 0
     assert result["unrealized_net_pnl"] == 0
     assert result["journal_available"] is True
+    assert requested_symbols == []
 
 
 def test_assess_new_entry_blocks_when_realized_plus_unrealized_loss_hits_daily_cap(monkeypatch):
