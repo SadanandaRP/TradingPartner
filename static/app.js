@@ -1382,34 +1382,6 @@ const expectedForTimeframe=(tf)=>{
   :'FEED STARTED · WAITING FOR FYERS CONNECTION';
  set('datafeed-started-at',feedStartedLabel);
 
- const qualityBody=$('datafeed-symbols');
- if(qualityBody)qualityBody.innerHTML=timeframeRows.map(row=>{
-  const reasonMap=row.m.symbols_missing_continuous_source_reasons||{};
-  const qualityMap=row.m.symbols_with_quality_exceptions||{};
-  const feedMissing=Array.isArray(row.m.symbols_missing_feed_valid_candle)?row.m.symbols_missing_feed_valid_candle:[];
-  const issueSymbols=[...new Set([...row.missing,...feedMissing,...Object.keys(qualityMap)])];
-  const auditRows=Array.isArray(p.feed_diagnostics?.candles?.per_symbol_candle_diagnostics)?p.feed_diagnostics.candles.per_symbol_candle_diagnostics:[];
-  const entries=issueSymbols.map(symbol=>{
-   const item=symbols.find(entry=>entry.symbol===symbol);
-   const diag=item?.candles?.[row.tf]?.construction_diagnostic||{};
-   const symbolAudit=auditRows.find(entry=>entry.symbol===symbol)?.[row.tf]||{};
-   const quality=qualityMap[symbol]||{};
-    const qualityText=quality.price||quality.source||quality.freshness?'PRICE '+(quality.price||'UNKNOWN')+' · SOURCE '+(quality.source||'UNKNOWN')+' · COVERAGE '+(quality.coverage||'UNKNOWN')+' · FRESHNESS '+(quality.freshness||'UNKNOWN')+(quality.age_seconds!==null&&quality.age_seconds!==undefined?' · age '+Number(quality.age_seconds).toFixed(1)+'s':''):' ';
-    const reason=[(symbolAudit.reasons||[]).join(', ')||diag.reason||diag.status||reasonMap[symbol]||'SOURCE_NOT_VERIFIED',qualityText,(quality.reasons||[]).join(', '),quality.construction_reason].filter(Boolean).join(' · ');
-   const observed=Number.isFinite(Number(diag.observed_source_count))?' · source '+Number(diag.observed_source_count)+'/'+Number(diag.expected_source_count||0):'';
-   const consecutive=Number.isFinite(Number(diag.consecutive_completed_source_count))?' · consecutive '+Number(diag.consecutive_completed_source_count):'';
-   const missing=Array.isArray(diag.missing_source_timestamps)&&diag.missing_source_timestamps.length?' · missing '+diag.missing_source_timestamps.map(fmtTime).join(', '):'';
-   const forming=Array.isArray(diag.forming_source_timestamps)&&diag.forming_source_timestamps.length?' · forming '+diag.forming_source_timestamps.map(fmtTime).join(', '):'';
-   const pending=Array.isArray(diag.pending_source_timestamps)&&diag.pending_source_timestamps.length?' · pending close '+diag.pending_source_timestamps.map(fmtTime).join(', '):'';
-   const constituents=Array.isArray(symbolAudit.constituents)&&symbolAudit.constituents.length?' · source timestamps '+symbolAudit.constituents.map(c=>fmtTime(c.timestamp)).join(', '):'';
-   const closed=diag.latest_closed_bucket||{};
-   const closedText=closed.reason?' · latest closed '+fmtTime(closed.bucket_timestamp)+' '+closed.status+': '+closed.reason:'';
-   return '<li><b>'+escHtml(symbol)+'</b><span>'+escHtml(reason+observed+consecutive+missing+forming+pending+closedText+constituents)+'</span></li>';
-  });
-  const gapCell=entries.length?'<details class="candle-gap-details"><summary>'+entries.length+' symbols · inspect exact reasons</summary><ul>'+entries.join('')+'</ul></details>':'<span class="candle-no-gaps">No reported gaps</span>';
-  return '<tr><td><b>'+row.tf+'</b></td><td>'+row.completed+' / '+(expected||'—')+'</td><td>'+row.priceValid+' / '+(expected||'—')+'</td><td>'+row.sourceValid+' / '+(expected||'—')+'</td><td>'+row.feedValid+' / '+(row.feedRequired||'—')+'</td><td>'+gapCell+'</td></tr>';
- }).join('')||'<tr><td colspan="6">No candle quality snapshot has been published yet. Waiting for the next completed build and validation cycle.</td></tr>';
-
  const chainTimeList=(values)=>Array.isArray(values)&&values.length?values.map(fmtTime).join(' · '):'—';
  const chainRows=Array.isArray(p.feed_diagnostics?.candles?.per_symbol_candle_diagnostics)?p.feed_diagnostics.candles.per_symbol_candle_diagnostics:[];
  const chainStatus=(value)=>{const v=String(value||'UNKNOWN').toUpperCase();const tone=['READY','ACKNOWLEDGED','STORED','COMPLETE','VALID','HEALTHY','BUILT','PASSED'].some(x=>v.includes(x))?'pass':['BLOCKED','REJECTED','ERROR','FAILED','MISMATCH','INVALID','DEGRADED'].some(x=>v.includes(x))?'fail':'pending';return '<span class="candle-clean-state '+tone+'">'+escHtml(v.replaceAll('_',' '))+'</span>';};
