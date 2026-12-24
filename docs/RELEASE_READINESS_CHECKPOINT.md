@@ -3,7 +3,7 @@
 Last updated: 2026-12-25 (IST)
 Working branch: `main`
 Baseline HEAD inspected: `514e90850a7278ba98a02df6377a536f7534407a`
-Latest source HEAD before this checkpoint update: `a270e15d39ce83bab47b7239e133672598308e67`
+Latest source HEAD before this checkpoint update: `c85dccbde0430bd5c222428e2696674d91826f37`
 
 ## Purpose and recovery rule
 
@@ -98,7 +98,7 @@ Latest automatically triggered run #4485: `51655706603`, job `159672426189`, com
 - A genuine diagnostic-order defect was identified: manual paper entry checked Candle Store ATR readiness before validating the fresh quote and exchange session. It was corrected in `046682b...` so quote/session blockers are reported first; the ATR requirement remains mandatory.
 - A genuine reporting-boundary defect was identified: `snapshot_status` treated missing diagnostic stage detail for a READY preparation row as a readiness failure, allowing another symbol's failure to downgrade the summary. It was corrected in `5742429...`; this summary remains explicitly non-authoritative (`global_gate=false`, `entry_authorized=false`).
 - Rolling indicator readiness currently requires EMA20 and RVOL20 as readiness prerequisites. This is consistent with the user-approved scanner contract; the failing test expecting these to be optional is treated as a stale/contradictory test expectation and has not been used to weaken readiness.
-- The current CI failures have not been re-run or re-verified after the two source fixes; no manual tests were run.
+- CI #4490 ran after the two source fixes: the stale-quote/closed-session preflight test no longer appears in the failure list, and the scanner-preparation summary contract failure no longer appears. This is CI evidence for those narrow changes only, not whole-app verification. No manual tests were run.
 - This CI run was automatically triggered by a prior commit. No manual test command was initiated as part of this checkpoint.
 - Failing groups include:
   - Candle/socket contract and diagnostics tests in `tests/test_fyers_data_socket.py`.
@@ -118,10 +118,11 @@ Latest automatically triggered run #4485: `51655706603`, job `159672426189`, com
 - Syntax: latest CI syntax checks passed; whole-project readiness still not established.
 - Automated regression: latest CI failed (31 failures, 1007 passes).
 - Manual tests: not authorized; do not run.
-- Full layer-by-layer audit: in progress; focused source review now includes paper broker, guardian, risk, execution contract/policy, scanner preparation, rolling indicators, entry authority, history adapter, and lifecycle/docs. Dashboard/API end-to-end contract review remains pending.
+- Full layer-by-layer audit: in progress; focused source review includes paper broker, guardian, risk, execution contract/policy, scanner preparation, rolling indicators, entry authority, history adapter, startup/shutdown, Candle Store and static dashboard/API contracts. The protected WebSocket implementation was not modified. Runtime behavior remains unverified.
 - Two source-level fixes committed on `main` as above; neither has been test-verified because manual tests are not authorized.
 - Root-cause triage of CI failures: partial. Reviewed detailed failure traces for canonical candle evidence and paper security-master cases; those fixtures omit current required 15m/generation/rolling-indicator evidence or use non-watchlist generic symbols, so they do not justify weakening production gates. Socket/history legacy expectations remain protected/unresolved.
-- Dashboard/API static contract review: inspected the Data Feed Quality API and its global-vs-per-symbol gating, plus `static/app.js` and `static/index.html` references. Missing legacy DOM IDs are guarded or are created dynamically; the current candle construction, Candle Store publication and per-symbol preparation tables have corresponding markup. Dynamic browser/runtime behavior remains unverified.
+- Dashboard/API static contract review: inspected the Data Feed Quality API and its global-vs-per-symbol gating, plus `static/app.js` and `static/index.html` references. Missing legacy DOM IDs are guarded or are created dynamically; the current candle construction, Candle Store publication and per-symbol preparation tables have corresponding markup. Route registrations are distributed across the API, strategy, market and FYERS routers; no confirmed missing route was found. Dynamic browser/runtime behavior remains unverified.
+- Protected pipeline static review: Candle Store exposes bounded non-blocking builder publication, a single writer, detached reads, generation-aware invalidation, and a latched queue-overflow failure state. Rolling indicators consume Candle Store revisions asynchronously and require EMA20/RVOL20/ATR14/VWAP/ADX14 readiness plus current-session 5m/15m freshness. No protected socket/candle/rolling-index code was changed.
 - Paper execution/exit review: confirmed the active two-slot ceiling is enforced by the broker, candidate policy and config; 4× MIS is a simulation ceiling with a 25% reserve; final paper commit rechecks net RR after charges/spread/slippage, active stop risk, margin, participation and depth. Guardian L2 exits calculate depth-swept VWAP; insufficient verified L2 capacity blocks rather than falling back to an optimistic L1 fill. AUTO_STOP applies the configured additional adverse slippage model. These are source-level findings, not runtime verification.
 - Final release gates: pending.
 
@@ -141,4 +142,4 @@ Latest automatically triggered run #4485: `51655706603`, job `159672426189`, com
 ## Change log
 
 - 2026-12-25: Created initial durable checkpoint from the inspected `main` HEAD and latest available CI evidence.
-- 2026-12-25: Triaged CI #4485 failure log; corrected manual paper-entry preflight diagnostic ordering and per-symbol scanner-preparation summary semantics. Reconciled stale v22 documentation with the active paper MIS configuration. No tests were run manually. Current main HEAD before checkpoint refresh: `a270e15d39ce83bab47b7239e133672598308e67`.
+- 2026-12-25: Triaged CI #4485 failure log; corrected manual paper-entry preflight diagnostic ordering and per-symbol scanner-preparation summary semantics. Reconciled stale v22 documentation with the active paper MIS configuration. No tests were run manually. Current main HEAD before checkpoint refresh: `c85dccbde0430bd5c222428e2696674d91826f37`.
