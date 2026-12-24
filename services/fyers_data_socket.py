@@ -34,6 +34,8 @@ _CANDLE_BUILD_STATE = {
     "initial_15m_construction_complete": False,
     "initial_15m_symbols_missing": [],
     "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
+    "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
+    "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
 }
 # Read-only candle validation runs independently of live 1m finalization and aggregation.
 # Results are published atomically; snapshots only read this completed audit.
@@ -564,7 +566,7 @@ def _candle_builder_worker():
         try:
             _finalize_due_candles()
         except Exception:
-            _logger.exception("Sequential FYERS candle pass failed.")
+            _logger.exception("FYERS 1m finalizer worker failed.")
 
 def _message_queue_for_symbol(symbol):
     """Return the stable FIFO shard assigned to a symbol."""
@@ -575,8 +577,8 @@ def _initial_1m_history_pass_ready() -> bool:
     """Keep live candle construction independent of the optional REST bootstrap.
 
     The canonical live pipeline is built from observed socket ticks. A slow,
-    rate-limited, or retrying history bootstrap must never hold the sequential
-    1m -> 5m -> 15m audit hostage. Validated provider history remains isolated
+    rate-limited, or retrying history bootstrap must never hold the event-driven
+    1m -> 5m -> 15m pipeline hostage. Validated provider history remains isolated
     in its own cache and is not required to start the live candle passes.
     """
     return True
@@ -726,6 +728,8 @@ def _validate_completed_candles(symbols, *, now_epoch):
         _CANDLE_VALIDATION_STATE.update(
             status="RUNNING", started_at=now_epoch, last_error=None,
             timeframe_symbols_checked={"1m": 0, "5m": 0, "15m": 0},
+            timeframe_failures={"1m": 0, "5m": 0, "15m": 0},
+            last_pass_failed_symbols={"1m": [], "5m": [], "15m": []},
         )
         current_feed_generation = int(_state.get("feed_generation") or 0)
         with _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK:
@@ -1679,17 +1683,17 @@ def _update_candles_locked(
             _last_day_volume[symbol] = volume_total
             _last_volume_date[symbol] = session_date
             _last_volume_timestamp[symbol] = stamp
-    # Derived 5m/15m bars are built only by the dedicated sequential
-    # candle-builder worker. Never rebuild derived timeframes per tick.
+    # Derived 5m/15m bars are built only by the dedicated event-driven
+    # aggregation worker. Never rebuild derived timeframes per tick.
     _trace_candle(symbol, "accepted", stamp=stamp)
 
 
 def handle_message(message):
-    """Process one FYERS event without taking the derived-builder lock.
+    """Process one FYERS event without waiting for derived-timeframe work.
 
-    Tick updates serialize on the short-lived shared-data lock. The builder
-    snapshots source rows under that lock and aggregates outside it, allowing
-    live 1m updates to continue while 5m/15m passes run.
+    Tick updates serialize on the short-lived shared-data lock. Completed 1m
+    rows are handed off as detached events; 5m/15m aggregation and Candle Store
+    publication run on independent workers.
     """
     return _handle_message_ordered(message)
 
