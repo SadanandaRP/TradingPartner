@@ -33,6 +33,10 @@ _QUALITY_COUNTS: dict[tuple[str, int], dict] = {}
 _SERIES_GENERATIONS: dict[tuple[str, int], int] = {}
 _SYMBOL_FEED_GENERATIONS: dict[str, int] = {}
 _SYMBOL_REVISIONS: dict[str, int] = {}
+# Immutable publication receipts are assigned without a producer-side lock.
+# The writer acknowledges the same batch token after its store transaction.
+_PUBLICATION_SUBMITTED: dict[tuple[str, int, str], dict] = {}
+_PUBLICATION_PROCESSED: dict[tuple[str, int, str], dict] = {}
 _STATE = {
     "status": "STOPPED",
     "worker_alive": False,
@@ -158,14 +162,38 @@ def _publish(
         replacements = ()
     if not accepted and not replacements:
         return True
+    symbol_key = str(symbol)
+    timeframe = int(timeframe_minutes)
+    latest_timestamp = max(
+        (int(row["timestamp"]) for row in accepted), default=None,
+    )
+    publication_id = f"{symbol_key}:{timeframe}:{int(feed_generation or 0)}:{time.time_ns()}"
+    receipt = {
+        "publication_id": publication_id,
+        "source": source,
+        "feed_generation": int(feed_generation or 0),
+        "submitted_at": now,
+        "latest_output_timestamp": latest_timestamp,
+        "row_count": len(accepted),
+        "status": "QUEUED",
+    }
+    # Keep the receipt immutable and update it by one dictionary assignment.
+    # No store lock, socket lock, or blocking operation is used by producers.
+    for row in accepted:
+        row["store_publication_id"] = publication_id
+        row["store_published_at"] = now
+    receipt_key = (symbol_key, timeframe, source)
+    _PUBLICATION_SUBMITTED[receipt_key] = receipt
     payload = (
-        str(symbol), int(timeframe_minutes), tuple(accepted),
-        int(feed_generation or 0), now, source, replacements,
+        symbol_key, timeframe, tuple(accepted),
+        int(feed_generation or 0), now, source, replacements, publication_id,
     )
     try:
         _PUBLISH_QUEUE.put_nowait(payload)
         return True
     except queue.Full:
+        if _PUBLICATION_SUBMITTED.get(receipt_key, {}).get("publication_id") == publication_id:
+            _PUBLICATION_SUBMITTED.pop(receipt_key, None)
         # Event.set is independent of the store lock. A dropped batch remains a
         # permanent readiness blocker until the feed is rebuilt/reconciled.
         _QUEUE_OVERFLOW_EVENT.set()
@@ -235,7 +263,7 @@ def _writer_worker() -> None:
                 _STATE["worker_alive"] = True
             continue
         try:
-            symbol, minutes, rows, feed_generation, published_at, source, replacements = payload
+            symbol, minutes, rows, feed_generation, published_at, source, replacements, publication_id = payload
             key = (symbol, minutes)
             inserted = corrected = duplicates = rejected = 0
             now = time.time()
@@ -245,6 +273,7 @@ def _writer_worker() -> None:
                 if row is None:
                     rejected += 1
                 else:
+                    row["store_ingested_at"] = now
                     valid_rows.append(row)
             with _LOCK:
                 series = _ROWS.setdefault(key, OrderedDict())
@@ -323,6 +352,15 @@ def _writer_worker() -> None:
                 _STATE["last_processed_at"] = now
                 _STATE["last_ingest_source"] = source
                 _STATE["queue_depth"] = _PUBLISH_QUEUE.qsize()
+                receipt_key = (symbol, minutes, source)
+                submitted = _PUBLICATION_SUBMITTED.get(receipt_key) or {}
+                if submitted.get("publication_id") == publication_id:
+                    _PUBLICATION_PROCESSED[receipt_key] = {
+                        **submitted, "status": "STORED",
+                        "processed_at": now, "inserted_rows": inserted,
+                        "corrected_rows": corrected, "duplicate_rows": duplicates,
+                        "rejected_rows": rejected,
+                    }
                 _STATE["worker_alive"] = True
                 if not _STATE["overflow_latched"] and not _STATE["last_error"]:
                     _STATE["status"] = "RUNNING"
@@ -464,6 +502,10 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                     "completed_candles": completed_count,
                     "price_quality_counts": price_counts,
                     "latest_row": deepcopy(latest) if latest else None,
+                    "publication_status": {
+                        "submitted": deepcopy(_PUBLICATION_SUBMITTED.get((symbol, minutes, "FYERS_SOCKET_CANDLE_BUILDER"))),
+                        "processed": deepcopy(_PUBLICATION_PROCESSED.get((symbol, minutes, "FYERS_SOCKET_CANDLE_BUILDER"))),
+                    },
                     "socket_latest_row": deepcopy(socket_latest) if socket_latest else None,
                     "socket_completed_candles": socket_count,
                     "history_completed_candles": history_count,
