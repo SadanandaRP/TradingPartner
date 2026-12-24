@@ -281,20 +281,82 @@ def dashboard():
 @router.get('/paper/monitor')
 def paper_trade_monitor():
  from services.paper_guardian_worker import snapshot as guardian_snapshot
+ from services.candle_store import diagnostics as candle_store_diagnostics, read_candles
  opened=[p for p in positions() if p['status']=='OPEN']
  guardian_state=guardian_snapshot()
+ symbols=list(dict.fromkeys(str(p.get("symbol") or "") for p in opened if p.get("symbol")))
+ store_state=candle_store_diagnostics(expected_symbols=symbols)
+ store_ok=store_state.get("status")=="RUNNING" and store_state.get("worker_alive") is True and store_state.get("overflow_latched") is not True
  unavailable=[{"position_id":p.get("position_id"),"symbol":p.get("symbol"),"reason":"LIVE_MARK_UNAVAILABLE_IN_LOCK_ISOLATED_MODE"} for p in opened]
- result=[{**p,"current_price":None,"quote_source":"UNAVAILABLE","unrealized_gross_pnl":None,"estimated_exit_costs":None,"unrealized_net_pnl":None,"target_progress_pct":0,"distance_to_stop_pct":None,"distance_to_target_pct":None,"chart_candles":[],"chart_interval":"1m","chart_source":"UNAVAILABLE","chart_status":"DIAGNOSTICS_UNAVAILABLE","chart_last_tick_age_seconds":None} for p in opened]
- return {"source":"LOCK_ISOLATED","data_access":"NO_LIVE_SOCKET_READ","refresh_interval_seconds":5,"positions":result,"unavailable_positions":unavailable,"management_actions":guardian_state.get("last_actions") or [],"management_actions_cycle_at":guardian_state.get("last_cycle_at"),"management_actions_cycles_completed":guardian_state.get("cycles_completed",0),"management_actions_worker_status":guardian_state.get("status","STOPPED"),"chart_feed":{"source":"UNAVAILABLE","interval":"1m","connected":None,"recovery_required":None,"socket_lock_acquired":False,"live_orders_enabled":False}}
- 
+ result=[]
+ now=time.time()
+ for position in opened:
+  symbol=str(position.get("symbol") or "")
+  candles=read_candles(symbol,1,limit=60) if symbol else []
+  latest=candles[-1] if candles else None
+  age=round(now-(int(latest["timestamp"])+60),1) if latest else None
+  result.append({
+   **position,"current_price":None,"quote_source":"UNAVAILABLE",
+   "unrealized_gross_pnl":None,"estimated_exit_costs":None,
+   "unrealized_net_pnl":None,"target_progress_pct":0,
+   "distance_to_stop_pct":None,"distance_to_target_pct":None,
+   "chart_candles":candles,"chart_interval":"1m",
+   "chart_source":"CANDLE_STORE_READ_ONLY",
+   "chart_status":"AVAILABLE" if candles and store_ok else "STORE_DEGRADED" if not store_ok else "WAITING_FOR_CANDLE_STORE",
+   "chart_last_tick_age_seconds":age,"chart_last_candle_age_seconds":age,
+  })
+ return {
+  "source":"CANDLE_STORE_READ_ONLY","data_access":"READ_ONLY_CANDLE_STORE",
+  "refresh_interval_seconds":5,"positions":result,
+  "unavailable_positions":unavailable,
+  "management_actions":guardian_state.get("last_actions") or [],
+  "management_actions_cycle_at":guardian_state.get("last_cycle_at"),
+  "management_actions_cycles_completed":guardian_state.get("cycles_completed",0),
+  "management_actions_worker_status":guardian_state.get("status","STOPPED"),
+  "chart_feed":{
+   "source":"CANDLE_STORE_READ_ONLY","interval":"1m","connected":None,
+   "store_status":store_state.get("status"),
+   "store_worker_alive":store_state.get("worker_alive"),
+   "store_queue_depth":store_state.get("queue_depth"),
+   "overflow_latched":store_state.get("overflow_latched"),
+   "socket_lock_acquired":False,"read_only":True,"live_orders_enabled":False,
+  },
+ }
+
+
 @router.get('/paper/candles')
-def paper_candle_monitor(interval: int = 1):
+def paper_candle_monitor(interval: int = 1, limit: int = 100):
+ from services.candle_store import diagnostics as candle_store_diagnostics, read_candles
  if interval not in (1,5,15): interval=1
+ limit=max(1,min(500,int(limit)))
+ opened=[p for p in positions() if p.get("status")=="OPEN"]
+ symbols=list(dict.fromkeys(str(p.get("symbol") or "") for p in opened if p.get("symbol")))
+ store_state=candle_store_diagnostics(expected_symbols=symbols)
+ store_ok=store_state.get("status")=="RUNNING" and store_state.get("worker_alive") is True and store_state.get("overflow_latched") is not True
  rows={}
- for p in positions():
-  if p.get("status")!="OPEN": continue
-  rows[p["position_id"]]={"position":{key:p.get(key) for key in ("position_id","symbol","side","quantity","entry_price","stop_loss","initial_stop_loss","target_price","status","opened_at")},"candles":[],"status":"DIAGNOSTICS_UNAVAILABLE","last_tick_age_seconds":None}
- return {"source":"LOCK_ISOLATED","interval":str(interval)+"m","interval_minutes":interval,"data_access":"NO_LIVE_SOCKET_READ","connected":None,"socket_lock_acquired":False,"live_orders_enabled":False,"positions":rows,"reason":"Candle diagnostics unavailable; no live candle snapshot was requested."}
+ now=time.time()
+ for position in opened:
+  symbol=str(position.get("symbol") or "")
+  candles=read_candles(symbol,interval,limit=limit) if symbol else []
+  latest=candles[-1] if candles else None
+  age=round(now-(int(latest["timestamp"])+interval*60),1) if latest else None
+  rows[position["position_id"]]={
+   "position":{key:position.get(key) for key in ("position_id","symbol","side","quantity","entry_price","stop_loss","initial_stop_loss","target_price","status","opened_at")},
+   "candles":candles,
+   "status":"AVAILABLE" if candles and store_ok else "STORE_DEGRADED" if not store_ok else "WAITING_FOR_CANDLE_STORE",
+   "last_tick_age_seconds":age,
+   "latest_completed_age_seconds":age,
+  }
+ return {
+  "source":"CANDLE_STORE_READ_ONLY","interval":str(interval)+"m",
+  "interval_minutes":interval,"data_access":"READ_ONLY_CANDLE_STORE",
+  "connected":None,"socket_lock_acquired":False,"read_only":True,
+  "store_status":store_state.get("status"),
+  "store_worker_alive":store_state.get("worker_alive"),
+  "store_queue_depth":store_state.get("queue_depth"),
+  "overflow_latched":store_state.get("overflow_latched"),
+  "live_orders_enabled":False,"positions":rows,
+ }
 
 
 @router.get('/analytics')
