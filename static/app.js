@@ -1530,8 +1530,9 @@ const expectedForTimeframe=(tf)=>{
  const rollingErrors=rollingUniverse.filter(symbol=>String(rollingSymbols[symbol]?.status||'').toUpperCase()==='ERROR').length;
  const rollingWarming=Math.max(0,rollingUniverse.length-rollingReady-rollingErrors);
  const preloadReady=rollingUniverse.filter(symbol=>String(preloadSymbols[symbol]?.rolling_seed_status||'').toUpperCase()==='READY').length;
+ const storeCommitted=rollingUniverse.filter(symbol=>String(preloadSymbols[symbol]?.intraday_store_commit_status||'').toUpperCase()==='COMMITTED').length;
  const snapshotUpdated=rolling.last_processed_at?new Date(rolling.last_processed_at).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'NO PROCESSED SNAPSHOT';
- set('rolling-indicator-summary',String(rolling.status||'STOPPED').toUpperCase()+' · READY '+rollingReady+'/'+rollingUniverse.length+' · SEED READY '+preloadReady+' · WARMING '+rollingWarming+' · ERROR '+rollingErrors+' · UPDATED '+snapshotUpdated);
+ set('rolling-indicator-summary',String(rolling.status||'STOPPED').toUpperCase()+' · READY '+rollingReady+'/'+rollingUniverse.length+' · SEED READY '+preloadReady+' · STORE COMMITTED '+storeCommitted+' · WARMING '+rollingWarming+' · ERROR '+rollingErrors+' · UPDATED '+snapshotUpdated);
  const indicatorValue=(value,digits=2)=>{
   if(value===null||value===undefined||value==='')return '—';
   const number=Number(value);
@@ -1600,6 +1601,13 @@ const expectedForTimeframe=(tf)=>{
   const persistedRows=preload.intraday_readback_rows??'—';
   const validFive=preload.intraday_valid_regular_5m_rows??'—';
   const derivedFifteen=preload.intraday_derived_complete_15m_rows??'—';
+  const continuityStatus=preload.intraday_history_continuity_status||'UNKNOWN';
+  const continuityError=preload.intraday_history_continuity_error||'';
+  const storeCommitStatus=preload.intraday_store_commit_status||'UNKNOWN';
+  const storeFiveStatus=preload.intraday_store_5m_publication_status||'UNKNOWN';
+  const storeFifteenStatus=preload.intraday_store_15m_publication_status||'UNKNOWN';
+  const storeFiveRows=preload.intraday_store_5m_committed_rows??'—';
+  const storeFifteenRows=preload.intraday_store_15m_committed_rows??'—';
   const persistStatus=preload.intraday_persistence_status||'UNKNOWN';
   const readStatus=preload.intraday_readback_status||'UNKNOWN';
   const readError=preload.intraday_readback_error||'';
@@ -1610,6 +1618,8 @@ const expectedForTimeframe=(tf)=>{
     'request '+requestStatus,'provider rows '+providerRows+' (unique '+uniqueRows+')',
     'SQLite persist '+persistStatus,'SQLite readback '+readStatus+' rows '+persistedRows,
     'valid 5m '+validFive,'derived 15m '+derivedFifteen,
+    'continuity '+continuityStatus,'store '+storeCommitStatus+' (5m '+storeFiveStatus+' / 15m '+storeFifteenStatus+')',
+    'committed rows '+storeFiveRows+' / '+storeFifteenRows,continuityError,
     'fetch '+fetchSeconds+'s','readback '+readSeconds+'s',
     requestError,readError,dailyError,seedError,scannerError].filter(Boolean).join(' · ');
   return '<tr><td><b>'+escHtml(symbol.replace(/^NSE:/,''))+'</b></td>'+
@@ -1639,13 +1649,15 @@ const expectedForTimeframe=(tf)=>{
     'Provider '+(preload.intraday_request_source||'—')+' rows '+providerRows+' / unique '+uniqueRows+' / duplicates '+(preload.intraday_duplicate_rows_collapsed??'—'),
     'SQLite '+persistStatus+' / readback '+readStatus+' / rows '+persistedRows+(readError?' / '+readError:''),
     'Seed valid 5m '+validFive+' / derived 15m '+derivedFifteen,
+    'Session continuity '+continuityStatus+(continuityError?' / '+continuityError:''),
+    'Candle Store commit '+storeCommitStatus+' / 5m '+storeFiveStatus+' '+storeFiveRows+' rows / 15m '+storeFifteenStatus+' '+storeFifteenRows+' rows',
     'Timing fetch '+fetchSeconds+'s / readback '+readSeconds+'s',
     'Indicator '+status+(readinessReason?' / '+readinessReason:''),
     'Indicator diagnostics '+indicatorDiagnosticSummary,
     'Rolling seed '+seedStatus+(seedError?' / '+seedError:''),
     'Scanner '+scannerStatus+(scannerError?' / '+scannerError:''),
     dailyError?'Daily '+dailyError:''
-   ].filter(Boolean).join(' · '))+'">'+escHtml('REQ '+requestStatus+' · FYERS '+providerStatus+'/'+providerCode+' · '+requestFailureStage+' · '+(providerMessage!=='—'?providerMessage:(requestError||'—'))+' · SQL '+persistStatus+'/'+readStatus+' ('+persistedRows+') · SEED '+seedStatus+' · '+validFive+'×5m/'+derivedFifteen+'×15m · '+fetchSeconds+'s/'+readSeconds+'s · IND '+indicatorDiagnosticSummary)+'</td></tr>';
+   ].filter(Boolean).join(' · '))+'">'+escHtml('REQ '+requestStatus+' · FYERS '+providerStatus+'/'+providerCode+' · '+requestFailureStage+' · '+(providerMessage!=='—'?providerMessage:(requestError||'—'))+' · SQL '+persistStatus+'/'+readStatus+' ('+persistedRows+') · CONT '+continuityStatus+' · STORE '+storeCommitStatus+' ('+storeFiveRows+'/'+storeFifteenRows+') · SEED '+seedStatus+' · '+validFive+'×5m/'+derivedFifteen+'×15m · '+fetchSeconds+'s/'+readSeconds+'s · IND '+indicatorDiagnosticSummary)+'</td></tr>';
  }).join('')||'<tr><td colspan="21" class="empty-cell">No instruments are configured for the rolling indicator monitor.</td></tr>';
  const healthBody=$('datafeed-symbol-health');
  const summaryBody=$('datafeed-socket-summary');
