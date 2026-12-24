@@ -1360,7 +1360,7 @@ const expectedForTimeframe=(tf)=>{
  };
  const progressParts=['1m','5m','15m'].map(tf=>{
   const denominator=expectedForTimeframe(tf);
-  const raw=Number(counts[tf]);
+  const raw=Number(counts[tf] ?? progress.timeframe_symbols_checked?.[tf] ?? quality[tf]?.symbols_with_any_completed_candle);
   const fallback=Number(percentages[tf]);
   const completed=Number.isFinite(raw)?Math.max(0,Math.min(denominator,raw)):
    (Number.isFinite(fallback)?Math.round(denominator*Math.max(0,Math.min(100,fallback))/100):0);
