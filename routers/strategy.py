@@ -1670,9 +1670,6 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             "scan_validation_status":validation_status,"scan":result,"opened":[],
             "rejected":[{"reason":"SCAN_VALIDATION_NOT_PASSED",
                          "validation_status":validation_status}]}
-    if not scan_rows and validation_status=="NOT_RUN":
-        return {"status":"NO_ENTRIES","reason":"NO_VALID_RESEARCH_SIGNALS",
-            "scan":result,"opened":[],"rejected":[]}
     # Scanner output is a research proposal, never an authorization. Always run
     # each proposal through the independent paper-entry authority below.
     if not result.get("signals"):
