@@ -3049,6 +3049,23 @@ def snapshot():
                 "VALID": sum(1 for item in qualities if item.get("price_quality") == "VALID"),
                 "INVALID": sum(1 for item in qualities if item.get("price_quality") == "INVALID"),
             }
+            socket_completed = [
+                bar for bar in completed
+                if bar.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+            ]
+            latest_socket = socket_completed[-1] if socket_completed else None
+            latest_socket_quality = (
+                classify_candle(
+                    latest_socket, minutes, now_epoch=now,
+                    is_index=symbol in _INDEX_SYMBOLS,
+                    max_age_seconds={1: 120.0, 5: 360.0, 15: 1200.0}[minutes],
+                ) if latest_socket else {
+                    "price_quality": "UNKNOWN", "volume_quality": "UNKNOWN",
+                    "coverage_status": "UNKNOWN", "freshness": "UNKNOWN",
+                    "source_provenance": "UNKNOWN", "price_only_usable": False,
+                    "strategy_eligible": False, "reasons": ["NO_SOCKET_CANDLE_IN_STORE"],
+                }
+            )
             construction_diagnostic = {}
             if minutes in (5, 15):
                 source_minutes = 1 if minutes == 5 else 5
@@ -3088,6 +3105,7 @@ def snapshot():
                 "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
                 "latest_volume_baseline_valid": bool(latest and latest.get("volume_baseline_valid")),
                 "latest_quality": latest_quality,
+                "latest_socket_quality": latest_socket_quality,
                 "quality_counts": quality_counts,
                 "all_constituents_socket_observed": bool(
                     latest and (
