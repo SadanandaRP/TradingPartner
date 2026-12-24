@@ -206,8 +206,61 @@ def stock_universe_configuration():
 
 @router.get('/data-feed/quality')
 def data_feed_quality():
- """Return one read-only socket snapshot for transport and per-symbol observability."""
- return _socket_diagnostics_snapshot()
+ """Combine socket transport health with Candle Store-owned feed readiness."""
+ snapshot = _socket_diagnostics_snapshot()
+ feed = ((snapshot.get("feed_diagnostics") or {}).get("socket") or {})
+ expected = list(WATCHLIST.values()) + list(_DASHBOARD_INDEX_SYMBOLS)
+ required_15m = list(WATCHLIST.values()) + ["NSE:NIFTY50-INDEX"]
+ try:
+  from monitoring.market_data_audit import audit_socket_feed
+  audit = audit_socket_feed(
+   feed, expected_symbols=expected, required_15m_symbols=required_15m,
+   required_trade_symbols=list(WATCHLIST.values()), now_epoch=time.time(),
+  )
+ except Exception as exc:
+  audit = {"status":"DEGRADED","reason":"FEED_AUDIT_FAILED:"+type(exc).__name__}
+ store = feed.get("candle_store") if isinstance(feed.get("candle_store"),dict) else {}
+ reasons = []
+ if audit.get("status") != "VALID":
+  reasons.append("TRANSPORT_OR_QUOTE_AUDIT_DEGRADED")
+ if store.get("status") != "RUNNING":
+  reasons.append("CANDLE_STORE_NOT_RUNNING")
+ if store.get("overflow_latched") is True:
+  reasons.append("CANDLE_STORE_PUBLICATION_OVERFLOW_REQUIRES_RECONCILIATION")
+ if store.get("last_error"):
+  reasons.append("CANDLE_STORE_WRITER_ERROR")
+ missing_5m = list(audit.get("symbols_missing_live_5m") or [])
+ missing_15m = list(audit.get("symbols_missing_15m") or [])
+ if missing_5m:
+  reasons.append("LIVE_5M_NOT_READY_FOR_"+str(len(missing_5m))+"_SYMBOLS")
+ if missing_15m:
+  reasons.append("LIVE_15M_NOT_READY_FOR_"+str(len(missing_15m))+"_SYMBOLS")
+ store_ok = (
+  store.get("status") == "RUNNING"
+  and store.get("overflow_latched") is not True
+  and not store.get("last_error")
+ )
+ candle_gate_valid = not missing_5m and not missing_15m
+ scanner_valid = audit.get("status") == "VALID" and store_ok and candle_gate_valid
+ snapshot.update({
+  "status": "VALID" if scanner_valid else "DEGRADED",
+  "scanner_feed_status": "VALID" if scanner_valid else "DEGRADED",
+  "live_feed_status": "VALID" if scanner_valid else "DEGRADED",
+  "scanner_feed_reason": None if scanner_valid else "; ".join(reasons or ["CANDLE_STORE_FEED_NOT_READY"]),
+  "feed_audit": audit,
+  "candle_store": store,
+  "candle_quality_coverage": {
+   "symbols_expected": len(expected),
+   "symbols_with_live_5m": len(expected) - len(missing_5m),
+   "symbols_missing_live_5m": missing_5m,
+   "symbols_required_15m": len(required_15m),
+   "symbols_with_live_15m": len(required_15m) - len(missing_15m),
+   "symbols_missing_live_15m": missing_15m,
+  },
+  "entry_authorized": False,
+  "live_orders_enabled": False,
+ })
+ return snapshot
 
 @router.get('/dashboard')
 def dashboard():
