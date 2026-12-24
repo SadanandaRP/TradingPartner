@@ -54,6 +54,12 @@ jobs:
           tests/test_candle_quality_coverage.py
           tests/test_risk_budget.py
           tests/test_risk_concentration_integration.py
+          tests/test_data_feed_quality.py
+          tests/test_api_diagnostic_fixes.py
+          tests/test_candle_store_scanner_bundle.py
+          tests/test_historical_validation.py
+          tests/test_fyers_rest_rate_limits.py
+          tests/test_coverage_gap_launcher_portfolio_risk.py::test_launcher_main_uses_manual_oauth_browser_and_graceful_keyboard_interrupt
           tests/test_strategy_engine.py
           tests/test_execution_management_policy.py
           tests/test_paper_readiness_acceptance.py::test_legacy_position_margin_migration_defaults_to_cash_funded
