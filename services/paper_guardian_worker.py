@@ -38,97 +38,33 @@ def _update(**values):
 
 
 def _build_position_quote_map(active):
-    """Use fresh socket L2/quotes for monitoring; REST depth is exit-only fallback."""
-    from services.market_data import canonical_symbol, display_symbol, fetch_live_quotes, fetch_live_depth, attach_market_depth
-    from services.fyers_data_socket import quote_snapshot, depth_snapshot
+    """Build exit observations only from the detached quote/depth stores."""
+    from services.market_data import canonical_symbol, attach_quote_store_depth_snapshot, validate_executable_exit_quote
+    from services.quote_snapshot_store import read_quotes, read_depths
 
+    symbols = list(dict.fromkeys(canonical_symbol(p["symbol"]) for p in active))
+    quote_rows = read_quotes(symbols, max_age_seconds=15)
+    depth_rows = read_depths(symbols, max_age_seconds=15)
     mapping = {}
-    fallback = []
     for position in active:
         try:
-            original = position["symbol"]
-            symbol = canonical_symbol(original)
-            depth = depth_snapshot(symbol, max_age_seconds=15)
-            quote = quote_snapshot(symbol)
-    
-            if depth and depth.get("valid"):
-                bids = depth.get("bids") or []
-                asks = depth.get("asks") or []
-                mapping[original] = {
-                    "symbol": display_symbol(symbol), "fyers_symbol": symbol,
-                    "source": "FYERS", "quote_source": "FYERS_DATA_SOCKET",
-                    "bid": depth.get("bid"), "ask": depth.get("ask"),
-                    "ltp": (quote or {}).get("ltp") or depth.get("ltp"),
-                    "volume": (quote or {}).get("volume") or depth.get("volume") or 0,
-                    "response_received_at": depth.get("received_at"),
-                    "received_at": depth.get("received_at"),
-                    "depth_snapshot_received_at": depth.get("received_at"),
-                    "depth_valid": True, "depth_source": "FYERS_DEPTH_SOCKET",
-                    "bid_top_qty": depth.get("bid_size"), "ask_top_qty": depth.get("ask_size"),
-                    "bid_depth_qty": sum(int(row.get("size") or 0) for row in bids),
-                    "ask_depth_qty": sum(int(row.get("size") or 0) for row in asks),
-                    "bid_levels": bids, "ask_levels": asks,
-                }
+            symbol = canonical_symbol(position["symbol"])
+            quote = quote_rows.get(symbol)
+            if not quote:
                 continue
-    
-            if quote:
-                candidate = {
-                    "symbol": display_symbol(symbol), "fyers_symbol": symbol,
-                    "source": "FYERS_DATA_SOCKET",
-                    "bid": quote.get("bid"), "ask": quote.get("ask"),
-                    "ltp": quote.get("ltp"), "volume": quote.get("volume"),
-                    "timestamp": quote.get("last_trade_timestamp"),
-                    "last_trade_timestamp": quote.get("last_trade_timestamp"),
-                    "response_received_at": quote.get("received_at"),
-                    "received_at": quote.get("received_at"),
-                    "quote_valid": True,
-                }
-                from services.market_data import validate_executable_exit_quote
-                check = validate_executable_exit_quote(
-                    candidate, symbol=original, side=position["side"],
-                    quantity=int(position["quantity"]), require_depth=False,
-                    max_age_seconds=15,
-                )
-                if check["valid"]:
-                    mapping[original] = candidate
-                    continue
-            # An incomplete/invalid socket L1 quote is not sufficient to monitor
-            # a position. Try the read-only REST quote + depth path instead.
-            fallback.append(position)
-    
+            snapshot = attach_quote_store_depth_snapshot(quote, depth_rows.get(symbol))
+            check = validate_executable_exit_quote(
+                snapshot, symbol=symbol, side=position["side"],
+                quantity=int(position["quantity"]), require_depth=False,
+                max_age_seconds=15,
+            )
+            if check["valid"]:
+                mapping[position["symbol"]] = snapshot
         except Exception as exc:
             _logger.warning(
-                "Guardian socket quote lookup unavailable for %s (%s).",
+                "Guardian Quote Snapshot Store observation unavailable for %s (%s).",
                 position.get("symbol", "UNKNOWN"), type(exc).__name__,
             )
-            fallback.append(position)
-            continue
-    if fallback:
-        try:
-            rows = fetch_live_quotes([p["symbol"] for p in fallback])
-        except Exception as exc:
-            _logger.warning(
-                "Guardian batched quote fallback failed; retaining valid socket quotes (%s).",
-                type(exc).__name__,
-            )
-            rows = []
-        by_symbol = {row.get("fyers_symbol"): row for row in rows}
-        for position in fallback:
-            try:
-                symbol = canonical_symbol(position["symbol"])
-                quote = by_symbol.get(symbol)
-                if not quote:
-                    continue
-                depth = fetch_live_depth(symbol)
-                if not depth:
-                    continue
-                mapping[position["symbol"]] = attach_market_depth(quote, depth)
-            except Exception as exc:
-                _logger.warning(
-                    "Guardian quote/depth fallback unavailable for %s (%s).",
-                    position.get("symbol", "UNKNOWN"), type(exc).__name__,
-                )
-                continue
     return mapping
 
 def _run():
