@@ -29,6 +29,8 @@ def evaluate_security_control(control, *, side, ltp,
                                circuit_buffer_pct=CIRCUIT_PROXIMITY_BUFFER_PCT):
     """Validate current daily-master eligibility and avoid entries near circuits."""
     reasons = []
+    if side not in {"LONG", "SHORT"}:
+        reasons.append("SECURITY_SIDE_INVALID")
     if not isinstance(control, dict):
         return {"status": "NOT_VERIFIED", "allowed": False,
                 "reasons": ["SECURITY_CONTROL_MASTER_MISSING"]}
