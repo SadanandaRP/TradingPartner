@@ -1482,3 +1482,12 @@ td{color:#b8c4ce}
 #page-datafeed .candle-publish-flow>i{color:#6f8da9;font:normal 15px 'DM Mono',monospace;text-align:center}
 #page-datafeed .candle-publish-foot{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px}
 #page-datafeed .candle-publish-foot>small{color:#8498ac;font-size:8px;line-height:1.35}
+
+/* Single weighted candle-feed progress bar. */
+#page-datafeed .candles-feed-progress{padding:17px 18px 14px;border:1px solid var(--candle-line);border-radius:8px;background:rgba(13,27,41,.62)}
+#page-datafeed .candles-feed-progress-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:11px;color:#9db2c7;font:500 9px 'DM Mono',monospace;letter-spacing:.08em}
+#page-datafeed .candles-feed-progress-heading strong{color:#e0eaf4;font-size:12px;letter-spacing:0;font-weight:600}
+#page-datafeed .candles-feed-progress-track{height:12px;overflow:hidden;border-radius:99px;background:#26384a;box-shadow:inset 0 1px 2px rgba(0,0,0,.35)}
+#page-datafeed #candle-build-overall-fill{height:100%;width:0%;border-radius:inherit;background:linear-gradient(90deg,#3989bd,#56c5b0);transition:width .35s ease}
+#page-datafeed .candles-feed-progress-foot{display:flex;justify-content:space-between;gap:10px;margin-top:9px;color:#8298ad;font:8px 'DM Mono',monospace}
+@media(max-width:650px){#page-datafeed .candles-feed-progress-heading,#page-datafeed .candles-feed-progress-foot{align-items:flex-start;flex-direction:column}}
