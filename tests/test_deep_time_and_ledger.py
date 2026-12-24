@@ -531,7 +531,7 @@ def test_final_paper_exit_rejects_stale_depth_even_if_quote_fields_are_present(t
         monkeypatch, "NSE:ABC-EQ", "99.95", "100.00", now,
         depth_received_at=now - 30, ltp=None, size=1000,
     )
-    with pytest.raises(ValueError, match="EXIT_SNAPSHOT_STALE"):
+    with pytest.raises(ValueError, match="EXIT_DEPTH_STALE"):
         close_position(
             position["position_id"], "99.95", "100.00", "TEST_EXIT",
             quote_snapshot=snapshot,
