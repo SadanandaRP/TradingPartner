@@ -504,7 +504,7 @@ def validate_entry_top_of_book_depth(quote: dict, depth: dict | None, *, side: s
     reasons = []
     if side not in {"LONG", "SHORT"} or not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0:
         return {"valid": False, "reasons": ["ENTRY_DEPTH_INPUT_INVALID"]}
-    if not isinstance(quote, dict) or quote.get("source") != "FYERS_QUOTE_SNAPSHOT_STORE":
+    if not isinstance(quote, dict) or quote.get("source") not in {"FYERS_QUOTE_SNAPSHOT_STORE", "FYERS_DATA_SOCKET"}:
         return {"valid": False, "reasons": ["ENTRY_QUOTE_SNAPSHOT_PROVENANCE_INVALID"]}
     if not isinstance(depth, dict) or depth.get("valid") is not True or depth.get("source") != "FYERS_DEPTH_SOCKET":
         return {"valid": False, "reasons": ["ENTRY_SOCKET_DEPTH_UNAVAILABLE"]}
