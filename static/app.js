@@ -1333,8 +1333,8 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     ['Pending 15m publications',Number(aggregation.pending_15m_publications||0),'muted'],
     ['15m awaiting store commit',Number(aggregation.waiting_15m_commit||0),'muted'],
     ['Queue overflow',aggregation.overflow_latched?'LATCHED':'CLEAR',aggregation.overflow_latched?'warn':'good'],
-    ['Last 5m store commit',stampText(aggregation.last_5m_at),'muted'],
-    ['Last 15m store commit',stampText(aggregation.last_15m_at),'muted'],
+    ['Last 5m store commit',fmtTime(aggregation.last_5m_at),'muted'],
+    ['Last 15m store commit',fmtTime(aggregation.last_15m_at),'muted'],
     ['Last aggregation error',aggregation.last_error||'NONE',aggregation.last_error?'warn':'good']
    ].map(([label,value,tone])=>'<div class="candle-timing-card"><div class="candle-timing-card-top"><b>'+escHtml(label)+'</b><span class="candle-phase-status '+tone+'">'+escHtml(String(value))+'</span></div></div>').join('');
    timingBody.innerHTML=cards;
