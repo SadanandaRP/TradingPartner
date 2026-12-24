@@ -1217,7 +1217,7 @@ function renderDataFeedQuality(payload){
  const validation=progress.validation||{};
  const validationCounts=validation.timeframe_symbols_checked||{};
  const stage=String(progress.stage||'EVENT_DRIVEN_AGGREGATION');
-  const validationStatus=String(validation.status||'PENDING');const validationStatus=String(validation.status||'PENDING');
+  const validationStatus=String(validation.status||'PENDING');
  const transportDiag=p.feed_diagnostics?.transport||{};
  const socket=p.feed_diagnostics?.socket||{};
  const socketRows=Array.isArray(socket.per_symbol)?socket.per_symbol:[];
