@@ -369,6 +369,11 @@ def _queue_publication(symbol: str, minutes: int, row: dict, generation: int) ->
 
 
 def _process_1m(payload: dict) -> None:
+    with _LOCK:
+        _process_1m_locked(payload)
+
+
+def _process_1m_locked(payload: dict) -> None:
     symbol = payload["symbol"]
     row = payload["row"]
     generation = int(payload["feed_generation"])
@@ -480,6 +485,11 @@ def _submit_pending_5m(key) -> None:
 
 
 def _process_committed_5m(symbol: str, row: dict, generation: int) -> None:
+    with _LOCK:
+        _process_committed_5m_locked(symbol, row, generation)
+
+
+def _process_committed_5m_locked(symbol: str, row: dict, generation: int) -> None:
     stamp = int(row["timestamp"])
     if generation != _GENERATION:
         return
@@ -547,6 +557,11 @@ def _submit_pending_15m(key) -> None:
 
 
 def _poll_committed_5m() -> None:
+    with _LOCK:
+        _poll_committed_5m_locked()
+
+
+def _poll_committed_5m_locked() -> None:
     if not _WAITING_5M_COMMIT:
         return
     from services.candle_store import read_candles
@@ -574,6 +589,11 @@ def _poll_committed_5m() -> None:
 
 
 def _retry_publications() -> None:
+    with _LOCK:
+        _retry_publications_locked()
+
+
+def _retry_publications_locked() -> None:
     for key in tuple(_PENDING_5M_PUBLICATIONS):
         _submit_pending_5m(key)
     for key in tuple(_PENDING_15M_PUBLICATIONS):
@@ -593,6 +613,11 @@ def _drain_recovery_events() -> None:
 
 
 def _reconcile_from_store() -> None:
+    with _LOCK:
+        _reconcile_from_store_locked()
+
+
+def _reconcile_from_store_locked() -> None:
     """Recover missed queue events and worker restarts from this feed generation."""
     from services.candle_store import read_candles, read_revision
     for symbol in _SYMBOLS:
