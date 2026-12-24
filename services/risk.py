@@ -145,6 +145,7 @@ def daily_paper_stats(now=None):
                     "unrealized_net_pnl":Decimal("0"),"journal_available":False,
                     "weekly_available":False,"weekly_halted":None,"weekly_warning":False}
     unrealized=Decimal("0")
+    session_unrealized=Decimal("0")
     try:
         from services.quote_snapshot_store import read_quotes
         from services.market_data import canonical_symbol,validate_quote
@@ -177,7 +178,11 @@ def daily_paper_stats(now=None):
             charges=Decimal(calculate_equity_intraday_charges(
                 entry_price=entry,exit_price=mark,quantity=quantity,side=position["side"]
             )["total_charges"])
-            unrealized+=gross-charges
+            position_net=gross-charges
+            unrealized+=position_net
+            opened=parse_utc_datetime(position["opened_at"])
+            if opened.astimezone(IST).date()==current.date():
+                session_unrealized+=position_net
     except (ImportError,KeyError,TypeError,ValueError,ArithmeticError,OverflowError):
         return {"closed_trades":len(selected),"losing_trades":sum(1 for x in selected if x<0),
                 "realized_net_pnl":sum(selected,Decimal("0")),
@@ -213,7 +218,8 @@ def daily_paper_stats(now=None):
             "weekly_halted":None,"weekly_warning":False}
     return {"closed_trades":len(selected),"losing_trades":sum(1 for x in selected if x<0),
       "realized_net_pnl":sum(selected,Decimal("0")),"unrealized_net_pnl":unrealized,
-      "session_net_pnl":sum(selected,Decimal("0"))+unrealized,
+      "session_unrealized_net_pnl":session_unrealized,
+      "session_net_pnl":sum(selected,Decimal("0"))+session_unrealized,
       "consecutive_losses":consecutive_losses,"mark_available":True,"journal_available":True,
       "session_date":current.date().isoformat(),**weekly_state}
 
@@ -225,6 +231,31 @@ def active_position_stop_risk(positions):
     than silently treated as zero-spread risk.
     """
     total=Decimal("0");issues=[]
+    legacy_symbols=list(dict.fromkeys(
+        str(p.get("symbol") or "").strip() for p in positions
+        if p.get("status")=="OPEN" and p.get("entry_spread_pct") is None and p.get("symbol")
+    ))
+    legacy_spreads={}
+    if legacy_symbols:
+        try:
+            from services.quote_snapshot_store import read_quotes
+            from services.market_data import canonical_symbol,validate_quote
+            canonical=[canonical_symbol(symbol) for symbol in legacy_symbols]
+            quote_rows=read_quotes(canonical,max_age_seconds=15)
+            for symbol in canonical:
+                quote=quote_rows.get(symbol)
+                if not quote: continue
+                check=validate_quote(bid=quote.get("bid"),ask=quote.get("ask"),
+                    ltp=quote.get("ltp"),volume=quote.get("volume"),
+                    timestamp=quote.get("last_trade_timestamp"),
+                    received_at=quote.get("received_at"),max_age_seconds=15)
+                if not check.get("quote_valid"): continue
+                bid=_decimal(quote["bid"],"legacy_bid");ask=_decimal(quote["ask"],"legacy_ask")
+                midpoint=(bid+ask)/Decimal("2")
+                if midpoint>0 and ask>=bid:
+                    legacy_spreads[symbol]=(ask-bid)/midpoint*Decimal("100")
+        except (ImportError,KeyError,TypeError,ValueError,ArithmeticError):
+            legacy_spreads={}
     for p in positions:
         if p.get("status")!="OPEN":continue
         try:
@@ -247,7 +278,10 @@ def active_position_stop_risk(positions):
                 effective_stop=(entry-reserve if side=="LONG" else entry+reserve)
             spread=p.get("entry_spread_pct")
             if spread is None:
-                raise ValueError("persisted entry spread assumption unavailable")
+                from services.market_data import canonical_symbol
+                spread=legacy_spreads.get(canonical_symbol(p.get("symbol") or ""))
+                if spread is None:
+                    raise ValueError("legacy position has no fresh quote for current-spread risk proxy")
             economics=stop_risk_rupees(
                 entry_price=entry,stop_price=effective_stop,quantity=int(qty),side=side,
                 spread_pct=spread,slippage_multiplier=p.get("stop_slippage_multiplier"),
