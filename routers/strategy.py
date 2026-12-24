@@ -756,7 +756,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     performance["daily_prefiltered_symbols"]=len(daily_by_symbol)-len(daily_items)
     performance["intraday_eligible_symbols"]=len(daily_items)
     candidates=[];inputs={};candidate_observations={}
-    intraday_store_read_started=time.monotonic()
     intraday_observed_at={}
     # The shared preparation worker performs the single Candle Store read used
     # for integrity, 15m synchronization, quote context and strategy evaluation.
@@ -765,7 +764,6 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
         observed_at=datetime.now(timezone.utc)
         intraday_observed_at[symbol]=observed_at
         intraday_history_results.append(([],None))
-    performance["intraday_store_read_seconds"]=0.0
     candidate_evaluation_started=time.monotonic()
     candidate_prep_items=[]
     for (symbol, _daily), history_result in zip(daily_items, intraday_history_results):
