@@ -304,6 +304,8 @@ def healthz():
     from services.fyers_data_socket import snapshot as socket_snapshot
     from services.rolling_indicators import snapshot as rolling_indicator_snapshot
     from services.quote_snapshot_store import snapshot as quote_snapshot_store_snapshot
+    from services.candle_store import health as candle_store_health
+    from services.startup_alignment import startup_alignment_snapshot
     from services.premarket_intelligence import snapshot as premarket_snapshot
 
     guardian = guardian_snapshot()
@@ -311,6 +313,8 @@ def healthz():
     socket = socket_snapshot()
     rolling_indicators = rolling_indicator_snapshot()
     quote_snapshot_store = quote_snapshot_store_snapshot()
+    candle_store = candle_store_health()
+    startup_alignment = startup_alignment_snapshot()
     premarket = premarket_snapshot()
     from services.worker_health import evaluate_worker_health
     worker_health = evaluate_worker_health(
@@ -324,8 +328,14 @@ def healthz():
         "worker_health": worker_health,
         "rolling_indicators": rolling_indicators,
         "quote_snapshot_store": quote_snapshot_store,
+        "candle_store": candle_store,
+        "startup_alignment": startup_alignment,
         "workers": {
             "paper_guardian": guardian,
+            "candle_store": {**candle_store, "live_orders_enabled": False},
+            "quote_snapshot_store": quote_snapshot_store,
+            "rolling_indicators": rolling_indicators,
+            "startup_alignment": {**startup_alignment, "live_orders_enabled": False},
             "research_scanner": {
                 "status": scanner.get("last_status"),
                 "worker_alive": bool(scanner.get("worker_alive")),
