@@ -1461,3 +1461,11 @@ td{color:#b8c4ce}
 .construction-fact b{color:#e0eaf4;font:500 9px 'DM Mono',monospace}
 .construction-fact .candle-clean-state{margin:2px 3px 2px 0}
 #page-datafeed .candles-construction-table td small{display:block;margin-top:4px;color:#8498ac;font:8px/1.4 'DM Mono',monospace}
+
+/* Transport is a first-class feed stage and uses the same audit-table language. */
+#page-datafeed .candles-transport-table{min-width:760px;width:100%;border-collapse:separate;border-spacing:0}
+#page-datafeed .candles-transport-table th{padding:9px 11px;background:#172738;color:#91a9c1;font:500 8px 'DM Mono',monospace;letter-spacing:.08em;text-align:left}
+#page-datafeed .candles-transport-table td{padding:9px 11px;border-bottom:1px solid rgba(145,166,188,.09);color:#c5d1dd;font-size:10px;vertical-align:middle}
+#page-datafeed .candles-transport-table td:first-child{width:190px;color:#dce7f1;font:500 9px 'DM Mono',monospace}
+#page-datafeed .candles-transport-table td:nth-child(2){width:260px;font:9px 'DM Mono',monospace;overflow-wrap:anywhere}
+#page-datafeed .candles-transport-table td small{color:#879bad;font-size:9px}
