@@ -57,6 +57,7 @@ def test_paper_broker_rechecks_entry_cutoff_inside_commit(isolated_db, tmp_path,
     import services.rolling_indicators as rolling
     import services.portfolio_observations as observations
     import services.quote_snapshot_store as quote_store
+    import services.scanner as scanner
     monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
     now = time.time()
     symbol = "NSE:RELIANCE-EQ"
@@ -128,7 +129,7 @@ def test_paper_broker_rejects_crossed_or_nonfinite_quotes(isolated_db):
         open_position("NSE:TEST", "LONG", 1, "99", "NaN", "95", "110")
 
 def test_paper_broker_enforces_duplicate_symbol_inside_transaction(isolated_db):
-    open_position("NSE:TEST", "LONG", 100, "99", "100", "95", "112", tick_size="0.05")
+    open_position("NSE:TEST", "LONG", 100, "99", "100", "95", "125", tick_size="0.05")
     with pytest.raises(ValueError, match="SYMBOL_ALREADY_HAS_OPEN_POSITION"):
         open_position("NSE:TEST", "LONG", 1, "99", "100", "95", "112", tick_size="0.05")
 
