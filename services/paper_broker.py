@@ -277,15 +277,6 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             raise ValueError("STRATEGY_ENTRY_EXECUTION_CONTRACT_RECOMPUTE_QUOTE_SOURCE_MISMATCH")
     if entry_metadata is not None and (not strategy_managed or not isinstance(entry_metadata,dict)):
         raise ValueError("entry_metadata is only accepted as a strategy-managed dictionary")
-    if require_market_session and not strategy_managed:
-        # Operator-authorized entries use the same Candle Store ATR stop floor
-        # as scanner entries; manual mode is not a stop-distance bypass.
-        from services.rolling_indicators import get_indicator_snapshot
-        indicator = get_indicator_snapshot(symbol)
-        if (not isinstance(indicator, dict)
-                or indicator.get("indicator_source") != "CANDLE_STORE_COMPLETED_CANDLES"):
-            raise ValueError("MANUAL_ENTRY_ROLLING_ATR_NOT_READY_FROM_CANDLE_STORE")
-        _validate_paper_stop_distance(entry, sl, indicator.get("atr14"))
     security_decision = None
     security_master = None
     security_master_mtime_ns = None
@@ -348,6 +339,16 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             parts=session_key.split(":")
             if len(parts)>=3 and parts[0] in {"paper_entry","strategy_entry"} and parts[1]!=session["session_date"]:
                 raise ValueError("PAPER_ENTRY_SESSION_KEY_DATE_MISMATCH")
+    if require_market_session and not strategy_managed:
+        # Validate the quote and exchange window before evaluating the manual
+        # entry's ATR stop floor, so a stale quote/session is reported as the
+        # first actionable blocker. The ATR source remains Candle Store only.
+        from services.rolling_indicators import get_indicator_snapshot
+        indicator = get_indicator_snapshot(symbol)
+        if (not isinstance(indicator, dict)
+                or indicator.get("indicator_source") != "CANDLE_STORE_COMPLETED_CANDLES"):
+            raise ValueError("MANUAL_ENTRY_ROLLING_ATR_NOT_READY_FROM_CANDLE_STORE")
+        _validate_paper_stop_distance(entry, sl, indicator.get("atr14"))
     if side=="LONG" and not sl<entry<tp:raise ValueError("LONG requires stop < entry < target")
     if side=="SHORT" and not tp<entry<sl:raise ValueError("SHORT requires target < entry < stop")
     # Refresh the weekly mark-to-market gate before taking the final write lock.
