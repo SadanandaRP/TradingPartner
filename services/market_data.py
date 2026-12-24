@@ -505,8 +505,13 @@ def validate_l1_executable_exit_quote(snapshot: dict, *, symbol: str, side: str,
     """Validate the original fresh L1 quote without allowing attached L2 to veto it."""
     if not isinstance(snapshot, dict):
         return {"valid": False, "reasons": ["EXIT_SNAPSHOT_NOT_OBJECT"]}
+    # The composed exit snapshot may expose L2 prices as bid/ask. Always
+    # restore the original socket L1 prices before validating the L1 fallback.
+    l1_bid = snapshot.get("l1_bid", snapshot.get("bid"))
+    l1_ask = snapshot.get("l1_ask", snapshot.get("ask"))
     l1_snapshot = dict(snapshot)
     l1_snapshot.update({
+        "bid": l1_bid, "ask": l1_ask, "source": "FYERS_DATA_SOCKET",
         "depth_valid": False,
         "depth_source": None,
         "depth_snapshot_received_at": None,
