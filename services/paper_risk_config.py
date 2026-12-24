@@ -14,9 +14,9 @@ WEEKLY_LOSS_LIMIT_PCT = Decimal("8.00")
 MAX_OPEN_POSITIONS = 2
 MAX_DAILY_LOSSES = 3
 GLOBAL_ACTIVE_STOP_RISK_PCT = Decimal("4.00")
-# Legacy compatibility value only; live paper entries intentionally have no fixed stop-distance cap.
-# Position risk is controlled by per-trade risk sizing and the combined active stop-risk limit.
-MAX_STOP_DISTANCE_PCT = Decimal("1.00")
+# Structural stops must be at least max(ATR14, 0.45% of entry) and no wider than 1.50%.
+MINIMUM_STOP_DISTANCE_PCT = Decimal("0.45")
+MAX_STOP_DISTANCE_PCT = Decimal("1.50")
 MINIMUM_REWARD_RISK = Decimal("2.00")
 
 # Research fill assumption only; override with HISTORICAL_SLIPPAGE_PER_SHARE in .env.
