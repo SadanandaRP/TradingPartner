@@ -23,6 +23,7 @@ _OVERFLOW_EVENT = threading.Event()
 _THREAD = None
 _SYMBOLS: tuple[str, ...] = ()
 _GENERATION = 0
+_LATE_1M_REVISION_GRACE_SECONDS = 16.0  # 15s socket acceptance window + worker scheduling margin
 _SEEN_1M: dict[str, OrderedDict[int, tuple]] = {}
 _FIVE_STATE: dict[str, dict] = {}
 _FIFTEEN_STATE: dict[str, dict] = {}
@@ -42,7 +43,7 @@ _STATE = {
     "status": "STOPPED", "worker_alive": False, "feed_generation": 0,
     "dequeued_1m": 0, "processed_1m": 0, "built_5m": 0, "built_15m": 0,
     "blocked_5m": 0, "blocked_15m": 0, "duplicate_1m": 0,
-    "conflicting_1m": 0, "queue_overflows": 0, "reconciled_1m": 0,
+    "conflicting_1m": 0, "revised_1m": 0, "queue_overflows": 0, "reconciled_1m": 0,
     "queue_depth": 0, "pending_5m_publications": 0,
     "waiting_5m_commit": 0, "pending_15m_publications": 0, "waiting_15m_commit": 0,
     "last_input_at": None, "last_5m_at": None, "last_15m_at": None,
@@ -108,7 +109,7 @@ def start_worker(symbols, feed_generation: int, *, on_output=None) -> dict:
                 status="STARTING", worker_alive=False, feed_generation=generation,
                 dequeued_1m=0, processed_1m=0, built_5m=0, built_15m=0,
                 blocked_5m=0, blocked_15m=0, duplicate_1m=0,
-                conflicting_1m=0, queue_overflows=0, reconciled_1m=0,
+                conflicting_1m=0, revised_1m=0, queue_overflows=0, reconciled_1m=0,
                 queue_depth=0, pending_5m_publications=0,
                 waiting_5m_commit=0, pending_15m_publications=0, waiting_15m_commit=0,
                 last_input_at=None, last_5m_at=None, last_15m_at=None,
@@ -440,6 +441,32 @@ def _process_1m_locked(payload: dict) -> None:
     previous = seen.get(stamp)
     if previous is not None:
         if previous != fingerprint:
+            # The socket builder may legitimately enrich the latest completed
+            # minute with a late-arriving trade inside its documented 15s
+            # acceptance window. Replace only the active window's final row;
+            # never rewrite an earlier constituent or an already-published 5m.
+            interval_start = _floor(stamp, 300)
+            active = _FIVE_STATE.get(symbol)
+            active_rows = (active or {}).get("rows") or []
+            is_active_tail_revision = bool(
+                active
+                and active.get("start") == interval_start
+                and active_rows
+                and int(active_rows[-1].get("timestamp") or 0) == stamp
+                and int((active or {}).get("expected_next") or 0) == stamp + 60
+                and time.time() < interval_start + 300 + _LATE_1M_REVISION_GRACE_SECONDS
+            )
+            if is_active_tail_revision:
+                active_rows[-1] = row
+                active["volume_state"] = deepcopy(payload.get("volume_state") or {})
+                seen[stamp] = fingerprint
+                with _LOCK:
+                    _STATE["revised_1m"] += 1
+                    status = _symbol_status(symbol)
+                    status["last_1m_timestamp"] = max(int(status.get("last_1m_timestamp") or 0), stamp)
+                    status["five_minute_last_blocker"] = None
+                    status["last_blocker"] = None
+                return
             _set_blocker(symbol, 5, "CONFLICTING_COMPLETED_1M_REVISION")
             with _LOCK:
                 _STATE["conflicting_1m"] += 1
@@ -485,10 +512,10 @@ def _process_1m_locked(payload: dict) -> None:
         worker_status = _symbol_status(symbol)
         worker_status["last_five_minute_bucket_timestamp"] = interval_start
         worker_status["last_five_minute_source_rows"] = [dict(item) for item in state["rows"]]
-    if time.time() < interval_start + 300:
-        # Keep the full constituent set until the exchange interval has closed.
-        # The worker retries this window on its normal polling cycle.
-        _set_waiting(symbol, 5, "WAITING_FOR_5M_INTERVAL_CLOSE")
+    if time.time() < interval_start + 300 + _LATE_1M_REVISION_GRACE_SECONDS:
+        # Keep the full constituent set until the interval closes and the
+        # socket's 15s late-trade acceptance window has expired.
+        _set_waiting(symbol, 5, "WAITING_FOR_5M_CLOSE_AND_LATE_TICK_GRACE")
         return
     output = _aggregate_5m(symbol, state, generation)
     _FIVE_STATE[symbol] = _empty_window()
@@ -514,7 +541,7 @@ def _finalize_due_windows() -> None:
             if len(state.get("rows") or []) != 5 or state.get("start") is None:
                 continue
             start = int(state["start"])
-            if now_epoch < start + 300:
+            if now_epoch < start + 300 + _LATE_1M_REVISION_GRACE_SECONDS:
                 continue
             output = _aggregate_5m(symbol, state, _GENERATION)
             _FIVE_STATE[symbol] = _empty_window()
