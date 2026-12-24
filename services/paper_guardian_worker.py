@@ -26,6 +26,7 @@ _state = {
 _last_clock_warning = 0.0
 _last_data_warning = 0.0
 _last_unexpected_warning = 0.0
+_last_risk_warning = 0.0
 _logger = logging.getLogger("tradingpartner.guardian")
 
 
@@ -172,6 +173,7 @@ def _build_position_quote_map(active):
 
 def _run_risk_sampler():
     """Refresh account MTM independently so a DB wait cannot delay protective exits."""
+    global _last_risk_warning
     while not _risk_stop.is_set() and not _stop.is_set():
         try:
             from services.risk import refresh_peak_equity_drawdown_state
@@ -184,8 +186,10 @@ def _run_risk_sampler():
             _update(risk_snapshot_at=time.time(),risk_snapshot_status="INSUFFICIENT_DATA",
                     risk_snapshot_error=type(risk_exc).__name__,
                     peak_drawdown_active=None)
-            _logger.warning("Guardian MTM drawdown sample unavailable (%s).",
-                            type(risk_exc).__name__)
+            if time.monotonic()-_last_risk_warning>=60:
+                _last_risk_warning=time.monotonic()
+                _logger.warning("Guardian MTM drawdown sample unavailable (%s).",
+                                type(risk_exc).__name__)
         _risk_stop.wait(5)
 
 
