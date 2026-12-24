@@ -274,6 +274,12 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
             or int(rolling.get("latest_15m_timestamp") or 0) != expected_fifteen_stamp):
         return {"valid": False, "reason": "ROLLING_INDICATOR_SOURCE_TIMESTAMPS_STALE"}
     signal_indicators = (expected_signal or {}).get("indicators") or {}
+    try:
+        current_adx = Decimal(str(rolling.get("adx14")))
+    except (InvalidOperation, TypeError, ValueError):
+        return {"valid": False, "reason": "ROLLING_ADX14_UNAVAILABLE"}
+    if not current_adx.is_finite() or current_adx < Decimal("18"):
+        return {"valid": False, "reason": "ADX_BELOW_18_AT_FINAL_PAPER_ENTRY"}
     for rolling_field, signal_field in (
         ("ema20", "ema20"), ("atr14", "atr14"), ("vwap", "vwap"),
         ("relative_volume20", "rvol_per_bar"), ("adx14", "adx15"),
