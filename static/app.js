@@ -1394,7 +1394,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
 
  const chainTimeList=(values)=>Array.isArray(values)&&values.length?values.map(fmtTime).join(' · '):'—';
  const chainRows=Array.isArray(p.feed_diagnostics?.candles?.per_symbol_candle_diagnostics)?p.feed_diagnostics.candles.per_symbol_candle_diagnostics:[];
- const chainStatus=(value)=>{const v=String(value||'UNKNOWN').toUpperCase();const tone=['READY','ACKNOWLEDGED','STORED','COMPLETE','VALID'].includes(v)?'pass':['BLOCKED','REJECTED','ERROR','FAILED','MISMATCH'].some(x=>v.includes(x))?'fail':'pending';return '<span class="candle-clean-state '+tone+'">'+escHtml(v.replaceAll('_',' '))+'</span>';};
+ const chainStatus=(value)=>{const v=String(value||'UNKNOWN').toUpperCase();const tone=['READY','ACKNOWLEDGED','STORED','COMPLETE','VALID','HEALTHY','BUILT','PASSED'].some(x=>v.includes(x))?'pass':['BLOCKED','REJECTED','ERROR','FAILED','MISMATCH','INVALID','DEGRADED'].some(x=>v.includes(x))?'fail':'pending';return '<span class="candle-clean-state '+tone+'">'+escHtml(v.replaceAll('_',' '))+'</span>';};
  const chainBody=(tf)=>{
   const body=$('candle-chain-'+tf);if(!body)return;
   const rows=symbols.map(item=>{
@@ -1412,7 +1412,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
     const detail=[continuity.session_reason,pipe.last_rejection_reason].filter(Boolean).join(' · ');
     return '<tr><td><b>'+escHtml(symbol)+'</b></td><td class="num">'+Number(socket.raw_callback_count||0)+'</td><td class="num">'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</td><td class="num">'+Number(pipe.one_minute_bars_created||0)+'</td><td>'+escHtml(fmtTime(latest))+'</td><td>'+escHtml(coverage)+'</td><td>'+chainStatus(state)+'</td><td>'+escHtml(detail||'—')+'</td></tr>';
    }
-   if(tf==='15m'&&diag.required_for_scanner===false)return '<tr><td><b>'+escHtml(symbol)+'</b></td><td colspan="7">NOT REQUIRED · VIX IS 5M-ONLY</td></tr>';
+   if(tf==='15m'&&diag.required_for_scanner===false)return '<tr><td><b>'+escHtml(symbol)+'</b></td><td colspan="8">NOT REQUIRED · VIX IS 5M-ONLY</td></tr>';
    const expected=Number(diag.expected_source_count)||(tf==='5m'?5:3);
    const observed=diag.observed_source_count===null||diag.observed_source_count===undefined?'—':String(diag.observed_source_count)+' / '+expected;
    const sourceTimes=chainTimeList(diag.observed_source_timestamps||diag.source_timestamps||audit.constituents?.map(x=>x.timestamp));
