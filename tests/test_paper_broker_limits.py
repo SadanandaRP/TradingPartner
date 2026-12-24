@@ -29,3 +29,26 @@ def test_manual_paper_api_accepts_quantity_above_legacy_1000_share_cap():
         stop_loss="99", target_price="103",
     )
     assert trade.quantity == 25000
+
+
+def test_paper_participation_limit_rejects_manual_and_strategy_oversizing():
+    from services.paper_broker import _validate_paper_participation
+
+    assert _validate_paper_participation(20, "1000")["maximum_quantity"] == "20.00"
+    with pytest.raises(ValueError, match="PAPER_PARTICIPATION_CAP_EXCEEDED"):
+        _validate_paper_participation(21, "1000")
+
+
+@pytest.mark.parametrize("volume", [None, "0", "-1", "NaN", "Infinity", "not-a-volume"])
+def test_paper_participation_limit_fails_closed_on_invalid_volume(volume):
+    from services.paper_broker import _validate_paper_participation
+
+    with pytest.raises(ValueError, match="PAPER_PARTICIPATION_EVIDENCE_INVALID"):
+        _validate_paper_participation(1, volume)
+
+
+def test_paper_participation_limit_never_rounds_fractional_capacity_up():
+    from services.paper_broker import _validate_paper_participation
+
+    with pytest.raises(ValueError, match="PAPER_PARTICIPATION_CAP_EXCEEDED"):
+        _validate_paper_participation(1, "49")
