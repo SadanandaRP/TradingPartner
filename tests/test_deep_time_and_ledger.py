@@ -323,14 +323,19 @@ def test_journal_rejects_backwards_utc_timestamps(tmp_path,monkeypatch):
     assert verify_chain()["valid"] is True
 
 
-def test_final_paper_commit_enforces_cash_utilization_not_l2_depth(tmp_path,monkeypatch):
+def test_final_paper_commit_enforces_four_x_mis_margin_cap_after_l2_and_volume_checks(tmp_path,monkeypatch):
     import pytest
     import services.market_session as market_session
+    import services.rolling_indicators as rolling_indicators
+    import services.portfolio_observations as portfolio_observations
+    from services import quote_snapshot_store
     from services.paper_broker import open_position
 
     now=datetime.now(timezone.utc).timestamp()
-    quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS",
-        "bid":"99.95","ask":"100.00","ltp":"99.98","volume":1000,
+    session_day=datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
+    symbol="NSE:ABC-EQ"
+    quote={"symbol":"ABC","fyers_symbol":symbol,"source":"FYERS",
+        "bid":"99.95","ask":"100.00","ltp":"99.98","volume":200000,
         "timestamp":now,"response_received_at":now}
     monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"cash-cap.db")})())
     initialize_database()
@@ -338,12 +343,21 @@ def test_final_paper_commit_enforces_cash_utilization_not_l2_depth(tmp_path,monk
     monkeypatch.setattr(clock_health, "get_clock_health", lambda: {"status": "VALID"})
     monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
         "calendar_verified":True,"is_trading_day":True,"market_open":True,
-        "entry_window_allowed_by_clock":True,
-        "session_date":datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()})
-    with pytest.raises(ValueError,match="PAPER_CASH_UTILIZATION_CAP_REACHED"):
-        open_position("NSE:ABC-EQ","LONG",2000,"99.95","100.00","99.00","102.00",
-            strategy_managed=True,tick_size=".05",quote_snapshot=quote,require_market_session=True)
-
+        "entry_window_allowed_by_clock":True,"session_date":session_day})
+    monkeypatch.setattr(rolling_indicators,"get_indicator_snapshot",lambda requested: {
+        "status":"READY","indicator_source":"CANDLE_STORE_COMPLETED_CANDLES",
+        "atr14":"0.45","feed_generation":7,"latest_5m_timestamp":12345})
+    monkeypatch.setattr(portfolio_observations,"current_5m_bar_observation",lambda requested: {
+        "volume":200000,"feed_generation":7,"latest_completed_timestamp":12345})
+    monkeypatch.setattr(quote_snapshot_store,"read_depths",lambda symbols,max_age_seconds=15: {
+        symbol:{"valid":True,"source":"FYERS_DEPTH_SOCKET","fyers_symbol":symbol,
+            "bid":"99.95","ask":"100.00","bid_size":5000,"ask_size":5000,
+            "bids":[{"price":"99.95","size":5000}],
+            "asks":[{"price":"100.00","size":5000}],"received_at":now}})
+    with pytest.raises(ValueError,match="PAPER_MIS_MARGIN_UTILIZATION_CAP_REACHED"):
+        open_position(symbol,"LONG",4000,"99.95","100.00","99.50","102.00",
+            tick_size=".05",quote_snapshot=quote,require_market_session=True,
+            session_key=f"paper_entry:{session_day}:ABC")
 
 
 def test_database_context_closes_connection_after_transaction(tmp_path, monkeypatch):
