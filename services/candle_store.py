@@ -347,69 +347,71 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
     now = time.time() if now_epoch is None else float(now_epoch)
     expected = list(dict.fromkeys(str(symbol) for symbol in expected_symbols))
     with _LOCK:
-        series_copy = {
-            key: deepcopy(list(rows.values())) for key, rows in _ROWS.items()
-        }
         state = _state_copy_unlocked()
-    symbols = expected or sorted({key[0] for key in series_copy})
-    per_symbol = {}
-    for symbol in symbols:
-        frames = {}
-        for minutes in _TIMEFRAMES:
-            rows = series_copy.get((symbol, minutes), [])
-            completed = [
-                row for row in rows
-                if row.get("complete") is True
-                and int(row.get("timestamp", 0)) + minutes * 60 <= now
-            ]
-            completed.sort(key=lambda row: int(row["timestamp"]))
-            latest = completed[-1] if completed else None
-            socket_rows = [
-                row for row in completed
-                if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
-            ]
-            history_rows = [
-                row for row in completed
-                if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
-            ]
-            socket_latest = socket_rows[-1] if socket_rows else None
-            history_latest = history_rows[-1] if history_rows else None
-            frames[f"{minutes}m"] = {
-                "stored_rows": len(rows),
-                "completed_candles": len(completed),
-                "socket_completed_candles": len(socket_rows),
-                "history_completed_candles": len(history_rows),
-                "latest_completed_timestamp": latest.get("timestamp") if latest else None,
-                "latest_completed_age_seconds": (
-                    round(now - (int(latest["timestamp"]) + minutes * 60), 3)
-                    if latest else None
-                ),
-                "latest_source": latest.get("source") if latest else None,
-                "latest_ingest_source": latest.get("store_ingest_source") if latest else None,
-                "all_constituents_socket_observed": bool(
-                    latest and latest.get("all_constituents_socket_observed") is True
-                ),
-                "latest_quality": latest.get("quality") if latest else None,
-                "socket_latest_completed_timestamp": socket_latest.get("timestamp") if socket_latest else None,
-                "socket_latest_completed_age_seconds": (
-                    round(now - (int(socket_latest["timestamp"]) + minutes * 60), 3)
-                    if socket_latest else None
-                ),
-                "socket_latest_all_constituents_observed": bool(
-                    socket_latest and (
-                        socket_latest.get("all_constituents_socket_observed") is True
-                        if minutes > 1 else socket_latest.get("source") == "FYERS_SOCKET_1M"
-                        and int(socket_latest.get("ticks") or 0) > 0
-                    )
-                ),
-                "socket_latest_constituents": list(socket_latest.get("constituent_diagnostics") or []) if socket_latest else [],
-                "history_latest_completed_timestamp": history_latest.get("timestamp") if history_latest else None,
-                "history_latest_completed_age_seconds": (
-                    round(now - (int(history_latest["timestamp"]) + minutes * 60), 3)
-                    if history_latest else None
-                ),
-            }
-        per_symbol[symbol] = frames
+        symbols = expected or sorted({key[0] for key in _ROWS})
+        per_symbol = {}
+        for symbol in symbols:
+            frames = {}
+            for minutes in _TIMEFRAMES:
+                rows = _ROWS.get((symbol, minutes), {}).values()
+                completed = [
+                    row for row in rows
+                    if row.get("complete") is True
+                    and int(row.get("timestamp", 0)) + minutes * 60 <= now
+                ]
+                latest = max(completed, key=lambda row: int(row["timestamp"])) if completed else None
+                socket_rows = [
+                    row for row in completed
+                    if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+                ]
+                history_rows = [
+                    row for row in completed
+                    if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
+                ]
+                socket_latest = max(
+                    socket_rows, key=lambda row: int(row["timestamp"]),
+                ) if socket_rows else None
+                history_latest = max(
+                    history_rows, key=lambda row: int(row["timestamp"]),
+                ) if history_rows else None
+                frames[f"{minutes}m"] = {
+                    "stored_rows": len(_ROWS.get((symbol, minutes), {})),
+                    "completed_candles": len(completed),
+                    "socket_completed_candles": len(socket_rows),
+                    "history_completed_candles": len(history_rows),
+                    "latest_completed_timestamp": latest.get("timestamp") if latest else None,
+                    "latest_completed_age_seconds": (
+                        round(now - (int(latest["timestamp"]) + minutes * 60), 3)
+                        if latest else None
+                    ),
+                    "latest_source": latest.get("source") if latest else None,
+                    "latest_ingest_source": latest.get("store_ingest_source") if latest else None,
+                    "all_constituents_socket_observed": bool(
+                        latest and latest.get("all_constituents_socket_observed") is True
+                    ),
+                    "latest_quality": deepcopy(latest.get("quality")) if latest else None,
+                    "socket_latest_completed_timestamp": socket_latest.get("timestamp") if socket_latest else None,
+                    "socket_latest_completed_age_seconds": (
+                        round(now - (int(socket_latest["timestamp"]) + minutes * 60), 3)
+                        if socket_latest else None
+                    ),
+                    "socket_latest_all_constituents_observed": bool(
+                        socket_latest and (
+                            socket_latest.get("all_constituents_socket_observed") is True
+                            if minutes > 1 else socket_latest.get("source") == "FYERS_SOCKET_1M"
+                            and int(socket_latest.get("ticks") or 0) > 0
+                        )
+                    ),
+                    "socket_latest_constituents": deepcopy(
+                        socket_latest.get("constituent_diagnostics") or []
+                    ) if socket_latest else [],
+                    "history_latest_completed_timestamp": history_latest.get("timestamp") if history_latest else None,
+                    "history_latest_completed_age_seconds": (
+                        round(now - (int(history_latest["timestamp"]) + minutes * 60), 3)
+                        if history_latest else None
+                    ),
+                }
+            per_symbol[symbol] = frames
     status = "DEGRADED" if state["overflow_latched"] or state["last_error"] else state["status"]
     return {
         **state,
