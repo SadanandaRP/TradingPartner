@@ -78,11 +78,10 @@ def manage_strategy_positions(quotes_by_symbol):
                     "reason":"FYERS_QUOTE_MISSING"})
                 continue
             try:
-                from services.market_data import validate_executable_exit_quote
-                check=validate_executable_exit_quote(
+                from services.market_data import validate_l1_executable_exit_quote
+                check=validate_l1_executable_exit_quote(
                     q, symbol=p["symbol"], side=p["side"],
-                    quantity=int(p["quantity"]), require_depth=False,
-                    max_age_seconds=15,
+                    quantity=int(p["quantity"]), max_age_seconds=15,
                 )
                 if not check["valid"]:
                     raise ValueError("POSITION_EXIT_BOOK_STALE_OR_INVALID:" + ",".join(check["reasons"]))
