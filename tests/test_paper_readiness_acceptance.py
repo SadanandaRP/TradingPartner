@@ -96,15 +96,15 @@ def test_paper_run_never_enters_when_scanner_has_no_signals(
     result = strategy.run_paper_strategy("RELIANCE")
     assert result["status"] == "NO_ENTRIES"
     assert result["opened"] == []
-    assert result["reason"] == "NO_VALID_RESEARCH_SIGNALS"
+    assert result["reason"] == "SCAN_VALIDATION_NOT_PASSED"
 
 
-def test_paper_broker_rejects_strategy_entry_without_verified_fyers_snapshot(
+def test_paper_broker_rejects_strategy_entry_without_required_session_context(
     isolated_db
 ):
     from services.paper_broker import open_position
 
-    with pytest.raises(ValueError, match="fresh FYERS quote snapshot"):
+    with pytest.raises(ValueError, match="STRATEGY_MANAGED_ENTRY_REQUIRES_SESSION_AND_FINAL_MARKET_VALIDATION"):
         open_position(
             "NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "104",
             strategy_managed=True, require_market_session=True,
@@ -239,20 +239,20 @@ def test_paper_broker_final_gate_includes_unrealized_daily_loss(isolated_db, mon
     monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
         "weekly_available": True, "weekly_halted": False,
         "journal_available": True, "realized_net_pnl": 0,
-        "unrealized_net_pnl": -loss_at_limit, "losing_trades": 0,
+        "unrealized_net_pnl": -loss_at_limit, "losing_trades": 0, "peak_drawdown_active": False,
         "consecutive_losses": 0, "weekly_loss_pct": 0,
     })
     with pytest.raises(ValueError, match="DAILY_LOSS_LIMIT_REACHED"):
-        open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "104")
+        open_position("NSE:RELIANCE-EQ", "LONG", 1, "100", "100.05", "98", "104", tick_size="0.05")
 
 
 def test_paper_broker_enforces_phase_one_slot_limit(isolated_db):
     from services.paper_broker import open_position
 
-    open_position("NSE:AAA", "LONG", 1, "100", "100.05", "98", "104")
-    open_position("NSE:BBB", "LONG", 1, "100", "100.05", "98", "104")
+    open_position("NSE:AAA", "LONG", 1, "100", "100.05", "98", "104", tick_size="0.05")
+    open_position("NSE:BBB", "LONG", 1, "100", "100.05", "98", "104", tick_size="0.05")
     with pytest.raises(ValueError, match="max two open slots"):
-        open_position("NSE:CCC", "LONG", 1, "100", "100.05", "98", "104")
+        open_position("NSE:CCC", "LONG", 1, "100", "100.05", "98", "104", tick_size="0.05")
 
 
 # 5. Actual paper result accounting -----------------------------------------
