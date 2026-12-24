@@ -72,7 +72,7 @@ def entry_readiness(*, active_positions=None, max_cycle_age_seconds=12):
     except (TypeError, ValueError, OverflowError):
         worker_started_at = None
     if (last_cycle_at is None or worker_started_at is None
-            or last_cycle_at < worker_started_at):
+            or last_cycle_at <= worker_started_at):
         reasons.append("GUARDIAN_NO_COMPLETED_CYCLE_AFTER_WORKER_START")
     if active:
         managed_ids = {str(value) for value in (state.get("last_cycle_position_ids") or [])}
