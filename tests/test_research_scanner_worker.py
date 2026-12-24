@@ -717,7 +717,7 @@ def test_history_preload_failure_remains_visible_but_does_not_pause_clean_symbol
     from services import scanner_history_preload
     from services.research_scanner_worker import _check_market_data_readiness
 
-    quality = {"status": "HEALTHY", "scanner_feed_status": "VALID"}
+    quality = {"status": "HEALTHY", "scanner_feed_status": "VALID", "transport_connected": True}
     preload = {
         "status": "DEGRADED",
         "failed_equities": 3,
