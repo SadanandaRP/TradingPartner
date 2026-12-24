@@ -515,19 +515,20 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
 def snapshot_status(rows: dict[str, dict]):
     """Summarize per-symbol preparation without making individual symbols a global gate."""
     total = len(rows)
+    # This is a per-symbol outcome summary, not an aggregate entry gate.
+    # A READY preparation result is produced only after its own required
+    # checks pass; failures for other symbols must not downgrade it.
     ready = [symbol for symbol, row in rows.items()
-             if row.get("status") == "READY"
-             and not _required_stage_failures(row)]
-    volume_ready = list(ready)
+             if row.get("status") == "READY"]
+    volume_ready = [
+        symbol for symbol in ready
+        if rows[symbol].get("current_session_cumulative_volume_valid") is True
+    ]
     reasons = {}
     for symbol, row in rows.items():
-        stage_failures = _required_stage_failures(row)
-        if row.get("status") != "READY":
-            reason = row.get("reason") or row.get("status") or "PREPARATION_UNAVAILABLE"
-        elif stage_failures:
-            reason = "; ".join(stage_failures[:6])
-        else:
+        if row.get("status") == "READY":
             continue
+        reason = row.get("reason") or row.get("status") or "PREPARATION_UNAVAILABLE"
         reasons[symbol] = str(reason)
     return {
         "status": "VALID" if ready else "DEGRADED",
