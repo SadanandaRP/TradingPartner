@@ -1752,13 +1752,18 @@ async function startFreshDataFeedCheck(){
 async function refreshStartupAlignment(){
  try{
   const p=await api('/api/startup/alignment',{},8000);
-  const workerStatus=worker=>worker?.start_result_status
-   ?String(worker.status||'—')+' · '+String(worker.start_result_status)
-   :String(worker?.status||'—');
+  const socketResult=p.socket?.start_result||{};
+  const socketStatus=String(p.socket?.status||'—')+' · '+String(p.socket?.start_result_status||'NO RESULT')
+   +' · CONNECTED '+(socketResult.connected===true?'YES':socketResult.connected===false?'NO':'—')
+   +' · WORKER '+(socketResult.worker_alive===true?'ALIVE':socketResult.worker_alive===false?'STOPPED':'—');
+  const history=p.history_worker||{};
+  const historyStatus=String(history.status||p.history?.status||'—')
+   +' · WORKER '+(history.worker_alive===true?'ALIVE':history.worker_alive===false?'STOPPED':'—')
+   +' · EQUITIES '+(history.completed_equities??'—')+'/'+(history.expected_equities??'—');
   set('startup-alignment-status',String(p.status||'UNKNOWN').replaceAll('_',' '));
   set('startup-boundary-at',p.boundary_at?formatReportTimestamp(p.boundary_at):'NOT SCHEDULED');
-  set('startup-socket-status',workerStatus(p.socket));
-  set('startup-history-status',workerStatus(p.history));
+  set('startup-socket-status',socketStatus);
+  set('startup-history-status',historyStatus);
   const detail=p.scheduler_error||p.socket?.start_invocation_error||p.history?.start_invocation_error
    ||(p.shutdown_requested?'Shutdown requested':p.dispatch_pending?'Dispatch scheduler active':'Independent worker starts are tracked separately.');
   set('startup-dispatch-detail',detail);
