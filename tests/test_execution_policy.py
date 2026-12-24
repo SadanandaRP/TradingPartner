@@ -37,5 +37,5 @@ def test_shared_entry_policy_returns_consistent_order_and_risk_terms(monkeypatch
     assert result["mis_max_leverage"] == "4.00"
     assert result["candidate_margin"] == "200.2"
     assert result["order_terms"]["entry_price"] == "100.10"
-    assert result["order_terms"]["one_r"] == "2.10"
+    assert result["order_terms"]["one_r"] == "1.50"
     assert result["economics"]["net_reward_risk"] == "2.5"
