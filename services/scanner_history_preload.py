@@ -447,7 +447,13 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
         "rolling_seed_error": rolling_error,
         "rolling_seed_5m_count": len(regular_rows),
         "rolling_seed_15m_count": len(fifteen),
-        "history_continuity_status": "VALID" if continuity_valid else "INVALID",
+        "history_continuity_status": (
+            "INVALID" if not continuity_valid
+            else "VALID_WITH_GAPS" if (
+                five_continuity["gap_intervals"] or fifteen_continuity["gap_intervals"]
+            )
+            else "VALID"
+        ),
         "history_continuity_error": continuity_error,
         "history_continuity_5m_sessions": five_continuity["session_count"],
         "history_continuity_15m_sessions": fifteen_continuity["session_count"],
