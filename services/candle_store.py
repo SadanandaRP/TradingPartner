@@ -153,7 +153,7 @@ def _publish(
                     row.get("complete") is True
                     and stamp + timeframe_minutes * 60 <= now
                 ):
-                    accepted.append(row)
+                    accepted.append(dict(row))
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
     try:
