@@ -51,6 +51,9 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     if int(bundle.get("store_queue_depth") or 0) > 1024:
         return {"valid": False, "reason": "CANDLE_STORE_BACKLOG_EXCESSIVE"}
 
+    active_generation = int(bundle.get("active_feed_generation") or 0)
+    if active_generation <= 0:
+        return {"valid": False, "reason": "CANDLE_STORE_ACTIVE_FEED_GENERATION_UNAVAILABLE"}
     five_rows = list(bundle.get("5m") or [])
     today_five = [
         row for row in five_rows
@@ -70,8 +73,9 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         or latest_five.get("all_constituents_socket_observed") is not True
         or latest_five.get("volume_baseline_valid") is not True
         or latest_five.get("volume_integrity_invalidated") is True
+        or int(latest_five.get("feed_generation") or 0) != active_generation
     ):
-        return {"valid": False, "reason": "CANDLE_STORE_5M_PROVENANCE_OR_VOLUME_INVALID"}
+        return {"valid": False, "reason": "CANDLE_STORE_5M_PROVENANCE_VOLUME_OR_GENERATION_INVALID"}
 
     one_rows = list(bundle.get("1m") or [])
     one_by_stamp = {int(row["timestamp"]): row for row in one_rows}
@@ -82,6 +86,7 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         row.get("complete") is not True
         or row.get("source") != "FYERS_SOCKET_1M"
         or row.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
+        or int(row.get("feed_generation") or 0) != active_generation
         for row in constituents
     ):
         return {"valid": False, "reason": "CANDLE_STORE_1M_CONSTITUENT_INCOMPLETE_OR_NONLIVE"}
