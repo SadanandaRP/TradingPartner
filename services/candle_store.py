@@ -203,7 +203,7 @@ def _valid_row(source_row: dict, minutes: int, now: float, source: str):
 def _writer_worker() -> None:
     with _LOCK:
         _STATE.update(status="RUNNING", worker_alive=True)
-    while not _STOP.is_set():
+    while not _STOP.is_set() or not _PUBLISH_QUEUE.empty():
         if _QUEUE_OVERFLOW_EVENT.is_set():
             with _LOCK:
                 _STATE["queue_drops"] += 1
