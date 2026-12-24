@@ -921,18 +921,19 @@ def create_position(req:Trade):
      "side":side,"quantity":req.quantity,"quote":q,"active_bar":active_bar})
  correlation_matrix=build_pairwise_correlation_matrix(
      [p["symbol"] for p in current_positions if p["status"]=="OPEN"]+[q["symbol"]])
- observed_spread_bps=str(Decimal(str(q["spread_pct"]))*Decimal("100"))
- risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,current_positions,target_price=req.target_price,
-     side=side,symbol=q["symbol"],sector=SECTOR_MAP.get(q["symbol"]),
-     liquidity_positions=liquidity_book,observed_spread_bps=observed_spread_bps,
-     correlation_matrix=correlation_matrix)
- if not risk['approved']:raise HTTPException(409,{'message':'Risk approval rejected','risk':risk})
- if req.strategy_managed:
-  raise HTTPException(400,'Strategy-managed entries must originate from the governed strategy scanner.')
  master=load_instrument_tick_sizes()
  symbol_key=display_symbol(symbol)
  if not master.get("valid") or symbol_key not in master.get("tick_sizes",{}):
   raise HTTPException(409,{'message':'A valid reviewed FYERS instrument master entry is required.','instrument_master':master})
+ tick=master["tick_sizes"][symbol_key]
+ observed_spread_bps=str(Decimal(str(q["spread_pct"]))*Decimal("100"))
+ risk=assess_new_entry(req.quantity,str(entry),req.stop_loss,current_positions,target_price=req.target_price,
+     side=side,symbol=q["symbol"],sector=SECTOR_MAP.get(q["symbol"]),
+     liquidity_positions=liquidity_book,observed_spread_bps=observed_spread_bps,
+     correlation_matrix=correlation_matrix,tick_size=tick)
+ if not risk['approved']:raise HTTPException(409,{'message':'Risk approval rejected','risk':risk})
+ if req.strategy_managed:
+  raise HTTPException(400,'Strategy-managed entries must originate from the governed strategy scanner.')
  from services.entry_authority import authorize_paper_entry
  from core.spec_controls import is_tick_aligned
  authority=authorize_paper_entry(quote=q,risk_model_status="INSUFFICIENT_DATA",
