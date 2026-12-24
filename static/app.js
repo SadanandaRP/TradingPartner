@@ -1427,7 +1427,7 @@ const expectedForTimeframe=(tf)=>{
    const workerAccepted=diag.worker_accepted_1m_count??handoff.accepted_1m_count_for_active_5m;
    const workerLast=diag.worker_last_1m_timestamp??handoff.last_1m_timestamp;
    const workerNext=diag.worker_expected_next_timestamp??handoff.five_minute_expected_next_timestamp;
-   const workerBlocker=diag.worker_last_blocker||handoff.last_blocker||'';
+   const workerBlocker=diag.worker_last_blocker||handoff.five_minute_last_blocker||'';
    let reason=tf==='5m'
     ?(workerBlocker||bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'')
     :(bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'');
