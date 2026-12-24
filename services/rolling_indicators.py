@@ -302,10 +302,11 @@ def _poll_candle_store_updates():
 def notify_history_preload_complete(symbol):
     """Invalidate the historical seed cache; the worker rereads Candle Store."""
     key = str(symbol)
-    with _LOCK:
-        _HISTORY_SEEDS.pop(key, None)
-        _ROLLING_STATES.pop(key, None)
-        _STORE_REVISIONS.pop(key, None)
+    with _symbol_lock(key):
+        with _LOCK:
+            _HISTORY_SEEDS.pop(key, None)
+            _ROLLING_STATES.pop(key, None)
+            _STORE_REVISIONS.pop(key, None)
     return not _STOP.is_set()
 
 
