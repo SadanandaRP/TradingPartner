@@ -23,11 +23,9 @@ _INDEX_MAX_FEED_AGE_SECONDS = 60
 _INDEX_FUTURE_TOLERANCE_SECONDS = 2
 _SYMBOLS = tuple(WATCHLIST.values()) + _INDEX_SYMBOLS
 _LOCK = threading.RLock()
-# One global candle-build lock guarantees that only one symbol is aggregated at a time.
+# Startup/reset fence only. Derived timeframe aggregation runs in its own service.
 _CANDLE_BUILD_LOCK = threading.RLock()
-# Own the complete universe cycle: no second caller may interleave timeframe passes.
-# Rolling-indicator handoff is isolated from the socket data lock. Only freshly
-# constructed completed derived bars are copied into this small side buffer.
+# Fingerprints for completed 1m rows already accepted by the asynchronous store writer.
 _STORE_PUBLISHED_1M = {}
 _CANDLE_BUILD_STATE = {
     "active_symbol": None, "last_symbol": None, "stage": "IDLE",
@@ -43,7 +41,7 @@ _CANDLE_BUILD_STATE = {
     "between_passes_ms": {"1m_to_5m": None, "5m_to_15m": None, "15m_to_validation": None},
     "cycle_timing": {"started_at": None, "completed_at": None, "duration_ms": None},
 }
-# Validation is a distinct, universe-wide phase after all 15m construction.
+# Read-only candle validation runs independently of live 1m finalization and aggregation.
 # Results are published atomically; snapshots only read this completed audit.
 _CANDLE_VALIDATION_STATE = {
     "status": "PENDING", "generation": 0, "started_at": None,
@@ -53,8 +51,7 @@ _CANDLE_VALIDATION_STATE = {
     "last_error": None,
 }
 _CANDLE_VALIDATION_WAKEUP = threading.Event()
-# Structural source-chain diagnostics are published incrementally by the
-# candle worker, independently of the all-symbol validation result.
+# Structural source-chain diagnostics are published by the isolated validation worker.
 _CANDLE_CONSTRUCTION_DIAGNOSTICS: dict[str, dict[str, dict]] = {}
 _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK = threading.RLock()
 # Serialize start/stop transitions; the data lock remains dedicated to snapshots.
@@ -675,24 +672,37 @@ def _publish_completed_one_minute_store_rows(
         return
     try:
         from services.candle_store import publish_completed_from_builder
-        from services.candle_aggregation import submit_completed_1m
-        for symbol, (rows, fingerprints) in pending.items():
-            # Store publication and aggregation handoff are independent,
-            # bounded put_nowait operations. Neither acquires a Candle Store
-            # lock or waits for its writer.
-            store_queued = publish_completed_from_builder(
-                symbol, 1, rows, feed_generation=feed_generation,
-            )
-            for row in rows:
-                submit_completed_1m(
-                    symbol, row, feed_generation=feed_generation,
-                    volume_state=row.get("five_minute_volume_observation"),
-                )
-            if store_queued:
-                _STORE_PUBLISHED_1M[symbol] = {"fingerprints": fingerprints}
-        _CANDLE_VALIDATION_WAKEUP.set()
     except Exception:
-        _logger.exception("Completed 1m Candle Store publication or aggregation handoff failed.")
+        publish_completed_from_builder = None
+        _logger.exception("Completed 1m Candle Store publisher is unavailable.")
+    try:
+        from services.candle_aggregation import submit_completed_1m
+    except Exception:
+        submit_completed_1m = None
+        _logger.exception("Event-driven candle aggregation handoff is unavailable.")
+    for symbol, (rows, fingerprints) in pending.items():
+        # Both paths are independent bounded handoffs. A Candle Store failure
+        # must not prevent the aggregation worker from receiving completed 1m.
+        store_queued = False
+        if publish_completed_from_builder is not None:
+            try:
+                store_queued = bool(publish_completed_from_builder(
+                    symbol, 1, rows, feed_generation=feed_generation,
+                ))
+            except Exception:
+                _logger.exception("Completed 1m Candle Store publication failed for %s.", symbol)
+        if submit_completed_1m is not None:
+            for row in rows:
+                try:
+                    submit_completed_1m(
+                        symbol, row, feed_generation=feed_generation,
+                        volume_state=row.get("five_minute_volume_observation"),
+                    )
+                except Exception:
+                    _logger.exception("Completed 1m aggregation handoff failed for %s.", symbol)
+        if store_queued:
+            _STORE_PUBLISHED_1M[symbol] = {"fingerprints": fingerprints}
+    _CANDLE_VALIDATION_WAKEUP.set()
 
 def _finalize_due_candles():
     """Finalize completed 1m rows; derived timeframes run in their own worker."""
@@ -712,16 +722,11 @@ def _finalize_due_candles():
             _CANDLE_VALIDATION_STATE["status"] = "STALE"
 
 
-def _finalize_due_candles_locked():
-    """Compatibility wrapper; all derived construction is delegated."""
-    return _finalize_due_candles()
-
 def _validate_completed_candles(symbols, *, now_epoch):
-    """Validate all completed 1m/5m/15m candles after the full 15m build pass.
+    """Validate completed 1m cache rows and committed 5m/15m Candle Store rows.
 
-    Work is performed against a stable copy outside the live-ingestion lock.
-    A complete result is published in one assignment only after every symbol
-    and timeframe has been processed. Dashboard snapshots never run validation.
+    Work runs on a separate diagnostic worker against detached copies. A complete
+    result is published atomically; dashboard snapshots never run validation.
     """
     with _LOCK:
         _CANDLE_VALIDATION_STATE.update(
@@ -944,7 +949,7 @@ def _ensure_pipeline_workers(*, from_watchdog=False):
             _candle_builder_wakeup.set()
             _candle_builder_thread = threading.Thread(
                 target=_candle_builder_worker,
-                name="TradingPartnerFyersSequentialCandleBuilder",
+                name="TradingPartnerFyersOneMinuteFinalizer",
                 daemon=True,
             )
             _candle_builder_thread.start()
