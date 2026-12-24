@@ -680,7 +680,7 @@ def _publish_completed_one_minute_store_rows(
             # Store publication and aggregation handoff are independent,
             # bounded put_nowait operations. Neither acquires a Candle Store
             # lock or waits for its writer.
-            publish_completed_from_builder(
+            store_queued = publish_completed_from_builder(
                 symbol, 1, rows, feed_generation=feed_generation,
             )
             for row in rows:
@@ -688,7 +688,8 @@ def _publish_completed_one_minute_store_rows(
                     symbol, row, feed_generation=feed_generation,
                     volume_state=row.get("five_minute_volume_observation"),
                 )
-            _STORE_PUBLISHED_1M[symbol] = {"fingerprints": fingerprints}
+            if store_queued:
+                _STORE_PUBLISHED_1M[symbol] = {"fingerprints": fingerprints}
         _CANDLE_VALIDATION_WAKEUP.set()
     except Exception:
         _logger.exception("Completed 1m Candle Store publication or aggregation handoff failed.")
@@ -880,6 +881,8 @@ def _validate_completed_candles(symbols, *, now_epoch):
 
 
 def _request_candle_validation(*_args):
+    with _LOCK:
+        _CANDLE_VALIDATION_STATE["status"] = "STALE"
     _CANDLE_VALIDATION_WAKEUP.set()
 
 
@@ -2282,6 +2285,25 @@ def snapshot():
     from services.candle_store import diagnostics as candle_store_diagnostics, read_candles
     from services.candle_aggregation import snapshot as candle_aggregation_snapshot
     aggregation_state = candle_aggregation_snapshot()
+    aggregation_symbols = aggregation_state.get("symbols") or {}
+    aggregation_checked = {
+        "1m": sum(1 for row in aggregation_symbols.values() if row.get("last_1m_timestamp") is not None),
+        "5m": sum(1 for row in aggregation_symbols.values() if row.get("last_5m_timestamp") is not None),
+        "15m": sum(1 for row in aggregation_symbols.values() if row.get("last_15m_timestamp") is not None),
+    }
+    required_15m_missing = [
+        symbol for symbol in _SYMBOLS
+        if symbol != "NSE:INDIAVIX-INDEX"
+        and (aggregation_symbols.get(symbol) or {}).get("last_15m_timestamp") is None
+    ]
+    candle_build_state.update(
+        stage="EVENT_DRIVEN_AGGREGATION" if aggregation_state.get("worker_alive") else "AGGREGATOR_STOPPED",
+        timeframe_symbols_checked=aggregation_checked,
+        initial_pass_symbols_checked=aggregation_checked["1m"],
+        initial_pass_complete=aggregation_checked["1m"] >= len(_SYMBOLS),
+        initial_15m_construction_complete=not required_15m_missing,
+        initial_15m_symbols_missing=required_15m_missing,
+    )
     nse_calendar = load_nse_holidays()
     store_diagnostics = candle_store_diagnostics(expected_symbols=_SYMBOLS, now_epoch=now)
     store_per_symbol = store_diagnostics.get("per_symbol") or {}
