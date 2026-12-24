@@ -39,6 +39,24 @@ def _validate_quantity(value):
     return value
 
 
+def _validate_paper_participation(quantity, bar_volume):
+    """Apply the same completed-5m participation ceiling to every paper entry path."""
+    if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1:
+        raise ValueError("Quantity must be a positive integer")
+    try:
+        volume = Decimal(str(bar_volume))
+        cap_pct = Decimal(str(MAX_PARTICIPATION_PCT))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError("PAPER_PARTICIPATION_EVIDENCE_INVALID") from exc
+    if not volume.is_finite() or volume <= 0 or not cap_pct.is_finite() or not (0 < cap_pct <= 100):
+        raise ValueError("PAPER_PARTICIPATION_EVIDENCE_INVALID")
+    maximum = volume * cap_pct / Decimal("100")
+    if Decimal(quantity) > maximum:
+        raise ValueError("PAPER_PARTICIPATION_CAP_EXCEEDED")
+    return {"maximum_quantity": str(maximum), "observed_5m_volume": str(volume),
+            "participation_cap_pct": str(cap_pct)}
+
+
 def _fresh_open_position_unrealized_pnl(db, *, opened_since=None, quote_rows=None):
     """Mark open paper positions from fresh socket quotes; optionally restrict to this session."""
     sql = ("SELECT symbol,side,quantity,entry_price FROM positions WHERE status='OPEN' "
@@ -351,13 +369,6 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                         or Decimal(str(latest_quote.get("ltp"))) != Decimal(str(quote_snapshot.get("ltp")))):
                     raise ValueError("FINAL_FYERS_EXECUTABLE_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
                 if strategy_managed:
-                    from services.quote_snapshot_store import read_depths
-                    from services.market_data import validate_entry_top_of_book_depth
-                    latest_depth=read_depths([canonical_symbol(symbol)],max_age_seconds=15).get(canonical_symbol(symbol))
-                    final_depth_check=validate_entry_top_of_book_depth(
-                        latest_quote,latest_depth,side=side,quantity=qty,max_age_seconds=15)
-                    if not final_depth_check.get("valid"):
-                        raise ValueError("FINAL_ENTRY_DEPTH_CHANGED_OR_INSUFFICIENT_BEFORE_COMMIT:"+",".join(final_depth_check.get("reasons",[])))
                     from services.entry_authority import _validated_local_candle_evidence
                     evidence = _validated_local_candle_evidence(
                         symbol, expected_trigger_bar_timestamp,
@@ -367,12 +378,14 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                         raise ValueError("FINAL_CANDLE_STORE_EVIDENCE_REJECTED:" + str(evidence.get("reason")))
                     if int(evidence.get("active_feed_generation") or 0) != int(expected_feed_generation):
                         raise ValueError("FINAL_CANDLE_STORE_FEED_GENERATION_CHANGED")
-                    trigger_volume=Decimal(str(evidence.get("trigger_bar_volume")))
-                    if not trigger_volume.is_finite() or trigger_volume<=0:
-                        raise ValueError("FINAL_TRIGGER_BAR_VOLUME_UNAVAILABLE")
-                    maximum_participation=trigger_volume*Decimal(str(MAX_PARTICIPATION_PCT))/Decimal("100")
-                    if Decimal(qty)>maximum_participation:
-                        raise ValueError("PAPER_PARTICIPATION_CAP_EXCEEDED")
+                    trigger_volume = evidence.get("trigger_bar_volume")
+                else:
+                    # Manual paper entries are not exempt from market-capacity
+                    # controls. Use the latest completed 5m Candle Store bar;
+                    # never substitute LTP volume or an unverified REST candle.
+                    from services.portfolio_observations import current_5m_bar_observation
+                    trigger_volume = current_5m_bar_observation(symbol)["volume"]
+                _validate_paper_participation(qty, trigger_volume)
                 final_session=market_session_status(clock_report=final_clock_report)
                 if not (final_session.get("calendar_verified") and final_session.get("is_trading_day")
                         and final_session.get("market_open")):
