@@ -263,7 +263,7 @@ def daily_paper_stats(now=None):
             db.execute("BEGIN IMMEDIATE")
             try:
                 drawdown_state=update_peak_equity_drawdown_state(
-                    db,current_equity=account_balance,
+                    db,current_equity=account_balance+unrealized,
                     starting_equity=account.get("starting_capital") or account_balance,
                     now=current,
                 )
