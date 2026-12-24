@@ -435,7 +435,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
                 "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
             ).fetchall()
-            if active_rows:
+            if strategy_managed:
                 from services.paper_guardian_worker import entry_readiness
                 guardian_gate=entry_readiness(active_positions=[dict(row) for row in active_rows])
                 if not guardian_gate.get("ready"):
