@@ -739,6 +739,9 @@ def _validate_completed_candles(symbols, *, now_epoch):
             for symbol in symbols
         }
     from services.candle_store import read_candles
+    from services.candle_aggregation import snapshot as aggregation_snapshot
+    aggregation_state_snapshot = aggregation_snapshot()
+    aggregation_symbols = aggregation_state_snapshot.get("symbols") or {}
     for symbol in symbols:
         for minutes in (5, 15):
             stored_rows = read_candles(
@@ -808,16 +811,21 @@ def _validate_completed_candles(symbols, *, now_epoch):
                     source_minutes = 1 if minutes == 5 else 5
                     source_rows = candle_copy.get((symbol, source_minutes), [])
                     if minutes == 5:
-                        # 5m diagnostics use the same committed 1m rows that
-                        # are recoverable from the canonical Candle Store.
-                        source_rows = read_candles(
-                            symbol, 1, completed_only=True, now_epoch=now_epoch,
-                        )
+                        # Report the constituents actually accepted by the
+                        # sequential 5m worker. Candle Store publication is a
+                        # separate handoff and is reported independently.
+                        worker_symbol_state = aggregation_symbols.get(symbol) or {}
                         source_rows = [
-                            row for row in source_rows
-                            if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
-                            and int(row.get("feed_generation") or 0) == current_feed_generation
+                            dict(row) for row in (
+                                worker_symbol_state.get("five_minute_source_rows") or []
+                            )
+                            if int(row.get("feed_generation") or 0) == current_feed_generation
                         ]
+                        active_bucket = worker_symbol_state.get(
+                            "five_minute_bucket_timestamp"
+                        )
+                    else:
+                        active_bucket = None
                     elif minutes == 15:
                         # 15m diagnostics inspect the same committed 5m inputs
                         # consumed by the 15m state machine.
@@ -834,8 +842,19 @@ def _validate_completed_candles(symbols, *, now_epoch):
                     }
                     construction_diagnostic = _derived_candle_diagnostic(
                         symbol, minutes, now_epoch=now_epoch,
+                        bucket_timestamp=active_bucket if minutes == 5 else None,
                         source_rows=source_rows, target_rows=target_rows,
                     )
+                    if minutes == 5:
+                        construction_diagnostic["source_observation"] = (
+                            "SEQUENTIAL_AGGREGATOR_ACCEPTED_1M_EVENTS"
+                        )
+                        construction_diagnostic["worker_status"] = (
+                            worker_symbol_state.get("five_minute_status", "WAITING")
+                        )
+                        construction_diagnostic["worker_expected_next_timestamp"] = (
+                            worker_symbol_state.get("five_minute_expected_next")
+                        )
                     construction_diagnostic["diagnostic_available"] = True
                     if minutes == 15:
                         construction_diagnostic["required_for_scanner"] = (
