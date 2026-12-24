@@ -8,7 +8,7 @@ from core.database import connect
 from core.journal import append_event_in_transaction
 from core.time_utils import require_aware,parse_utc_datetime
 from services.paper_performance import paper_performance, is_test_or_demo_trade
-from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_WARNING_PCT, WEEKLY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MINIMUM_REWARD_RISK, get_starting_capital)
+from services.paper_risk_config import (RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_WARNING_PCT, WEEKLY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, MINIMUM_REWARD_RISK, MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT, get_starting_capital)
 from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.candidate_economics import round_trip_net_reward_risk, stop_risk_rupees
@@ -417,7 +417,7 @@ def active_position_stop_risk(positions, *, include_details=False, quote_rows=No
 def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None,
                      symbol=None,sector=None,liquidity_positions=None,observed_spread_bps=None,
                      correlation_matrix=None,max_open_positions=MAX_OPEN_POSITIONS,
-                     daily_stats_override=None,tick_size=None):
+                     daily_stats_override=None,tick_size=None,atr14=None):
     capital_missing = False
     if equity is not None:
         eq = _decimal(equity, "equity")
@@ -464,6 +464,22 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
         if not concentration["entries_allowed"]:reasons.append("PORTFOLIO_CONCENTRATION_OR_CORRELATION")
     liquidity=None
     if symbol:
+        if atr14 is None:
+            reasons.append("ATR14_UNAVAILABLE_FOR_STOP_DISTANCE_VALIDATION")
+        else:
+            try:
+                atr_value=_decimal(atr14,"atr14")
+                minimum_distance=max(atr_value,e*MINIMUM_STOP_DISTANCE_PCT/Decimal("100"))
+                maximum_distance=e*MAX_STOP_DISTANCE_PCT/Decimal("100")
+                stop_distance=abs(e-sl)
+                if atr_value<=0 or minimum_distance>maximum_distance:
+                    reasons.append("STOP_DISTANCE_LIMITS_UNAVAILABLE_OR_INCONSISTENT")
+                elif stop_distance<minimum_distance:
+                    reasons.append("STOP_DISTANCE_BELOW_ATR_OR_0_45_PERCENT_FLOOR")
+                elif stop_distance>maximum_distance:
+                    reasons.append("STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM")
+            except (TypeError,ValueError,ArithmeticError):
+                reasons.append("ATR14_UNAVAILABLE_FOR_STOP_DISTANCE_VALIDATION")
         if liquidity_positions is None or observed_spread_bps is None:
             liquidity={"status":"INSUFFICIENT_DATA","entries_allowed":False,
                 "reason":"PORTFOLIO_LIQUIDITY_OBSERVATIONS_MISSING"}
