@@ -1661,8 +1661,15 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     if result.get("status")!="RESEARCH_ONLY":
         return {"status":"NO_ENTRIES","reason":"SCANNER_NOT_RESEARCH_READY",
             "scan":result,"opened":[]}
-    validation_status=(result.get("scan_validation") or {}).get("status","NOT_RUN")
+    validation_status=str((result.get("scan_validation") or {}).get("status","NOT_RUN")).upper()
     scan_rows=result.get("signals") or []
+    # A research proposal is not paper-entry authority. Automatic entries require
+    # a complete scan cycle whose independent validation finished successfully.
+    if validation_status != "PASS":
+        return {"status":"NO_ENTRIES","reason":"SCAN_VALIDATION_NOT_PASSED",
+            "scan_validation_status":validation_status,"scan":result,"opened":[],
+            "rejected":[{"reason":"SCAN_VALIDATION_NOT_PASSED",
+                         "validation_status":validation_status}]}
     if not scan_rows and validation_status=="NOT_RUN":
         return {"status":"NO_ENTRIES","reason":"NO_VALID_RESEARCH_SIGNALS",
             "scan":result,"opened":[],"rejected":[]}
