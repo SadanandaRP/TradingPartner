@@ -89,12 +89,12 @@ def test_paper_open_and_close_journal_are_atomic_and_close_is_idempotent(tmp_pat
     initialize_database()
     from services.paper_broker import open_position,close_position
     from core.journal import verify_chain
-    pos=open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",session_key="strategy_entry:2026-12-07:ABC",tick_size=".05")
+    pos=open_position("NSE:ABC-EQ","LONG",1,"99","100","95","115",session_key="strategy_entry:2026-12-07:ABC",tick_size=".05")
     close_position(pos["position_id"],"105","106","TEST_CLOSE")
     with pytest.raises(ValueError,match="already closed"):
         close_position(pos["position_id"],"105","106","DUPLICATE_CLOSE")
     with pytest.raises(ValueError,match="ONE_ENTRY_PER_SYMBOL_PER_DAY"):
-        open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",session_key="strategy_entry:2026-12-07:ABC",tick_size=".05")
+        open_position("NSE:ABC-EQ","LONG",1,"99","100","95","115",session_key="strategy_entry:2026-12-07:ABC",tick_size=".05")
     assert verify_chain()["valid"] is True
     with connect() as db:
         assert db.execute("SELECT COUNT(*) FROM journal").fetchone()[0]==2
@@ -107,7 +107,7 @@ def test_failed_open_journal_append_rolls_back_position_and_event(tmp_path,monke
     def fail(*args,**kwargs):raise RuntimeError("journal unavailable")
     monkeypatch.setattr(broker,"append_event_in_transaction",fail)
     with pytest.raises(RuntimeError,match="journal unavailable"):
-        broker.open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",tick_size=".05")
+        broker.open_position("NSE:ABC-EQ","LONG",1,"99","100","95","115",tick_size=".05")
     with connect() as db:
         assert db.execute("SELECT COUNT(*) FROM positions").fetchone()[0]==0
         assert db.execute("SELECT COUNT(*) FROM journal").fetchone()[0]==0
@@ -207,7 +207,7 @@ def test_strategy_entry_rejects_incomplete_evidence_before_persisting(tmp_path,m
     initialize_database()
     import services.paper_broker as broker
     with pytest.raises(ValueError,match="STRATEGY_MANAGED_ENTRY_REQUIRES_SESSION_AND_FINAL_MARKET_VALIDATION"):
-        broker.open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",
+        broker.open_position("NSE:ABC-EQ","LONG",1,"99","100","95","115",
             strategy_managed=True,tick_size=".05",
             entry_metadata={"score":"80","module_scores":{"momentum":"90"}})
     with connect() as db:
@@ -220,7 +220,7 @@ def test_strategy_entry_requires_final_quote_and_full_evidence_before_persisting
     initialize_database()
     from services.paper_broker import open_position
     with pytest.raises(ValueError,match="STRATEGY_MANAGED_ENTRY_REQUIRES_QUOTE_SNAPSHOT"):
-        open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",
+        open_position("NSE:ABC-EQ","LONG",1,"99","100","95","115",
             strategy_managed=True,tick_size=".05",require_market_session=True,
             session_key="paper_entry:2026-12-07:ABC",
             expected_trigger_bar_timestamp=12345,expected_feed_generation=7,
