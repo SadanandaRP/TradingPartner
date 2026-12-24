@@ -46,7 +46,7 @@ def test_scanner_start_ignores_fresh_check_and_prefix_diagnostics_when_feed_qual
     from services.research_scanner_worker import _data_quality_readiness
 
     result = _data_quality_readiness({
-        "status": "HEALTHY", "scanner_feed_status": "VALID",
+        "status": "HEALTHY", "scanner_feed_status": "VALID", "transport_connected": True,
         "fresh_check_status": "NOT_STARTED",
         "feed_diagnostics": {"strategy_session_prefix": {"status": "INCOMPLETE"}},
     })
@@ -217,7 +217,7 @@ def test_data_quality_readiness_uses_only_overall_and_scanner_quality_status():
     from services.research_scanner_worker import _data_quality_readiness
 
     result = _data_quality_readiness({
-        "status": "HEALTHY", "scanner_feed_status": "VALID",
+        "status": "HEALTHY", "scanner_feed_status": "VALID", "transport_connected": True,
         "fresh_check_status": "NOT_STARTED",
     })
     assert result["status"] == "READY"
@@ -240,7 +240,7 @@ def test_market_data_readiness_uses_data_feed_quality_as_sole_start_gate(monkeyp
     from services.research_scanner_worker import _check_market_data_readiness
 
     monkeypatch.setattr(api, "data_feed_quality", lambda: {
-        "status": "HEALTHY", "scanner_feed_status": "VALID",
+        "status": "HEALTHY", "scanner_feed_status": "VALID", "transport_connected": True,
         "fresh_check_status": "NOT_STARTED",
         "feed_diagnostics": {"strategy_session_prefix": {"status": "INCOMPLETE"}},
     })
@@ -676,7 +676,7 @@ def test_data_quality_readiness_does_not_add_session_prefix_as_a_second_gate():
     from services.research_scanner_worker import _data_quality_readiness
 
     result = _data_quality_readiness({
-        "status": "HEALTHY", "scanner_feed_status": "VALID",
+        "status": "HEALTHY", "scanner_feed_status": "VALID", "transport_connected": True,
         "feed_diagnostics": {"strategy_session_prefix": {"status": "INCOMPLETE"}},
     })
     assert result["status"] == "READY"
@@ -689,7 +689,7 @@ def test_market_data_readiness_exposes_history_preload_without_global_blocking(m
     from services import scanner_history_preload
     from services.research_scanner_worker import _check_market_data_readiness
 
-    quality = {"status": "HEALTHY", "scanner_feed_status": "VALID"}
+    quality = {"status": "HEALTHY", "scanner_feed_status": "VALID", "transport_connected": True}
     preload = {
         "status": "RUNNING",
         "instrument_master_status": "WAITING",
