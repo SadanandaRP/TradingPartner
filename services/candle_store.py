@@ -342,6 +342,12 @@ def known_symbols() -> list[str]:
         return sorted({symbol for symbol, _minutes in _ROWS})
 
 
+def read_revision(symbol: str) -> int:
+    """Return the current per-symbol revision without copying candle rows."""
+    with _LOCK:
+        return int(_SYMBOL_REVISIONS.get(str(symbol), 0))
+
+
 def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None = None) -> dict:
     """Read-only store health, provenance, coverage and latest-candle diagnostics."""
     now = time.time() if now_epoch is None else float(now_epoch)
