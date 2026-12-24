@@ -243,7 +243,7 @@ def test_daily_disk_cache_rejects_corrupt_or_wrong_session_file(monkeypatch, tmp
     assert history._read_daily_disk_cache(key, today.replace(day=max(1,today.day-1)), today) is None
 
 
-def test_strategy_history_uses_short_wait_for_intraday_and_long_wait_for_daily(monkeypatch):
+def test_strategy_history_uses_candle_store_for_intraday_and_configured_daily_wait(monkeypatch):
     calls = []
     now = datetime(2026, 12, 8, 10, 0, tzinfo=IST)
 
@@ -272,7 +272,7 @@ def test_strategy_history_uses_short_wait_for_intraday_and_long_wait_for_daily(m
     history.fetch_strategy_history("NSE:RELIANCE-EQ", "15", 30, now=now)
     history.fetch_strategy_history("NSE:RELIANCE-EQ", "D", 35, now=now)
     assert len(calls) == 1
-    assert calls[0]["budget_wait_seconds"] == 65.0
+    assert calls[0]["budget_wait_seconds"] == 1.5
     assert calls[0]["end_date"] == now.date()
 
 
