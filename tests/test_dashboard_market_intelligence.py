@@ -105,24 +105,34 @@ def test_dashboard_depth_scheduler_round_robins_and_enforces_seven_second_gate(m
 
 
 def test_socket_quote_endpoint_exposes_level_one_bid_ask_without_entry_authority(monkeypatch):
-    from services import fyers_data_socket as stream
+    import time
+    from services import quote_snapshot_store
 
-    monkeypatch.setattr(stream, "snapshot", lambda: {
-        "status": "CONNECTED", "connected": True, "recovery_required": False,
-        "last_message_at": "2026-12-07T04:34:00+00:00",
+    now = time.time()
+    symbol = "NSE:RELIANCE-EQ"
+    monkeypatch.setattr(api, "WATCHLIST", {"RELIANCE": symbol})
+    monkeypatch.setattr(quote_snapshot_store, "snapshot", lambda: {
+        "status": "RUNNING", "worker_alive": True, "symbols_fresh": 1,
     })
-    monkeypatch.setattr(stream, "quote_snapshot", lambda symbol, max_age_seconds=15.0: {
-        "symbol": symbol, "ltp": 100.0, "bid": 99.95, "ask": 100.05,
-        "change": 1.0, "change_pct": 1.01, "volume": 1000,
-        "open": 99.0, "high": 101.0, "low": 98.0,
-        "previous_close": 99.0, "last_trade_timestamp": 1796618040,
-        "received_at": __import__("time").time(), "source": "FYERS_DATA_SOCKET",
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda symbols, max_age_seconds=15: {
+        symbol: {
+            "symbol": symbol, "fyers_symbol": symbol, "ltp": 100.0,
+            "bid": 99.95, "ask": 100.05, "change": 1.0, "change_pct": 1.01,
+            "volume": 1000, "last_trade_timestamp": now, "received_at": now,
+            "source": "FYERS_DATA_SOCKET",
+        }
+    })
+    monkeypatch.setattr(quote_snapshot_store, "read_depths", lambda symbols, max_age_seconds=15: {})
+    monkeypatch.setattr(api, "_socket_diagnostics_snapshot", lambda: {
+        "connected": True, "transport_connected": True,
+        "diagnostic_snapshot_available": True, "feed_diagnostics": {},
     })
 
     result = api.socket_quotes()
     assert result["items"][0]["bid"] == 99.95
     assert result["items"][0]["ask"] == 100.05
     assert result["items"][0]["socket_fresh"] is True
+    assert result["items"][0]["source"] == "FYERS_QUOTE_SNAPSHOT_STORE"
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
