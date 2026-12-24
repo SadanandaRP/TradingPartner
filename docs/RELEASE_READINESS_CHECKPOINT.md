@@ -122,9 +122,11 @@ Latest automatically triggered run #4500: `51658976597`, job `159683336582`, com
 ## Current status
 
 - Overall application readiness: **NOT ESTABLISHED**.
-- Syntax: latest CI syntax checks passed; whole-project readiness still not established.
-- Automated regression: latest CI failed (31 failures, 1007 passes).
-- Manual tests: not authorized; do not run.
+- Syntax: CI #4500 Python and dashboard JavaScript syntax checks passed; whole-project readiness is not established.
+- Focused paper MIS/execution regression suite: passed in CI #4500; its command includes `tests/test_paper_guardian_worker.py`.
+- Full automated regression: CI #4500 failed (**29 failures, 1009 passes**).
+- Scanner worker coverage: **93.29%**, below the configured 100% threshold.
+- Test execution: authorized by the user; continue CI/regression verification.
 - Full layer-by-layer audit: in progress; focused source review includes paper broker, guardian, risk, execution contract/policy, scanner preparation, rolling indicators, entry authority, history adapter, startup/shutdown, Candle Store and static dashboard/API contracts. The protected WebSocket implementation was not modified. Runtime behavior remains unverified.
 - Source fixes are committed on `main`; paper preflight ordering fixes and Auto Target removal have CI evidence as described here. The full suite remains failing and release readiness is not established.
 - Root-cause triage of CI failures: partial. Reviewed all 30 failures in #4492. The stale-quote/closed-session failure exposed a real ordering defect fixed in `7e3627d...`; #4494 then exposed a second masking order defect where an unavailable test security master hid the closed-session diagnostic, corrected in `275e193...` and awaiting #4495. Several other failures are stale or contradictory fixtures: the canonical-candle test supplies only 1m/5m rows and omits the required current-session 15m, feed-generation, rolling-indicator and signal-setup evidence; paper security-master tests use synthetic `ABC` keys not represented by the configured production watchlist; the rolling readiness test treats EMA20/RVOL20 as optional despite their agreed readiness-prerequisite role; and the two-position broker test does not provide fresh marks for existing positions. History tests mock the REST dispatch without invoking the required scheduler dispatch callback and expect direct REST/history fallback behavior that conflicts with the current preload/Candle Store boundary. Socket tests assert legacy helper/callback/fallback contracts; do not alter protected socket/candle code to satisfy them. A remaining paper readiness test expects an older rejection label (`SCAN_VALIDATION_NOT_PASSED`) instead of the current no-signal diagnostic (`NO_VALID_RESEARCH_SIGNALS`); investigate wording contract separately.
