@@ -309,13 +309,15 @@ def test_final_paper_commit_rechecks_fresh_quote_depth_and_exchange_session(tmp_
     monkeypatch.setattr(clock_health,"get_clock_health",lambda:{"status":"VALID"})
     monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"final-entry.db")})())
     initialize_database()
+    _mock_daily_security_master(monkeypatch,tmp_path)
+    _seed_weekly_risk_state()
     monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
         "calendar_verified":True,"is_trading_day":True,"market_open":True,
         "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
     from services.paper_broker import open_position
     from services import quote_snapshot_store, rolling_indicators, portfolio_observations
     now=time.time()
-    quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS","bid":"99.95","ask":"100.00","ltp":"99.98","volume":1000,
+    quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS","bid":"99.95","ask":"100.00","ltp":"99.98","volume":10000,
         "timestamp":now,"response_received_at":now}
     store_quote={**quote,"source":"FYERS_DATA_SOCKET","last_trade_timestamp":now,"received_at":now}
     monkeypatch.setattr(quote_snapshot_store,"read_quotes",lambda symbols,max_age_seconds=15: {"NSE:ABC-EQ":store_quote})
@@ -323,13 +325,13 @@ def test_final_paper_commit_rechecks_fresh_quote_depth_and_exchange_session(tmp_
         "status":"READY","indicator_source":"CANDLE_STORE_COMPLETED_CANDLES","atr14":"1.0",
         "feed_generation":7,"latest_5m_timestamp":12345})
     monkeypatch.setattr(portfolio_observations,"current_5m_bar_observation",lambda symbol: {
-        "volume":1000,"feed_generation":7,"latest_completed_timestamp":12345})
+        "volume":10000,"feed_generation":7,"latest_completed_timestamp":12345})
     monkeypatch.setattr(quote_snapshot_store,"read_depths",lambda symbols,max_age_seconds=15: {
         "NSE:ABC-EQ":{"valid":True,"source":"FYERS_DEPTH_SOCKET","fyers_symbol":"NSE:ABC-EQ",
-            "bid":"99.95","ask":"100.00","bid_size":10,"ask_size":10,
-            "bids":[{"price":"99.95","size":10}],"asks":[{"price":"100.00","size":10}],
+            "bid":"99.95","ask":"100.00","bid_size":100,"ask_size":100,
+            "bids":[{"price":"99.95","size":100}],"asks":[{"price":"100.00","size":100}],
             "received_at":now}})
-    position=open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","98.60","110.00",
+    position=open_position("NSE:ABC-EQ","LONG",100,"99.95","100.00","98.60","125.00",
         session_key="paper_entry:2026-12-07:ABC",tick_size=".05",
         quote_snapshot=quote,require_market_session=True)
     assert position["status"]=="OPEN"
