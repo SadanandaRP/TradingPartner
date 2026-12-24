@@ -43,11 +43,11 @@ def _independent_intraday_structure_evidence(candles_5m, candles_15m):
             if (all(highs[index] > value for value in left_highs)
                     and all(highs[index] >= value for value in right_highs)):
                 evidence.append((timeframe, "CONFIRMED_SWING_HIGH",
-                                 stamps[index], str(highs[index])))
+                                 stamps[index], highs[index]))
             if (all(lows[index] < value for value in left_lows)
                     and all(lows[index] <= value for value in right_lows)):
                 evidence.append((timeframe, "CONFIRMED_SWING_LOW",
-                                 stamps[index], str(lows[index])))
+                                 stamps[index], lows[index]))
     return set(evidence)
 
 
@@ -456,14 +456,14 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         expected_structure = _independent_intraday_structure_evidence(candles_5m, candles_15m)
         reported_structure = {
             (str(item.get("timeframe")), str(item.get("kind")),
-             int(item.get("timestamp")), str(_number(item.get("price"), "STRUCTURE_PRICE")))
+             int(item.get("timestamp")), _number(item.get("price"), "STRUCTURE_PRICE"))
             for item in runway_inputs.get("intraday_obstacle_evidence", [])
             if isinstance(item, dict)
         }
         if reported_structure != expected_structure:
             raise ValueError("INTRADAY_STRUCTURE_EVIDENCE_DOES_NOT_MATCH_COMPLETED_CANDLES")
-        obstacle_strings = {str(value) for value in obstacles}
-        if any(price not in obstacle_strings for _tf, _kind, _stamp, price in expected_structure):
+        obstacle_values = set(obstacles)
+        if any(price not in obstacle_values for _tf, _kind, _stamp, price in expected_structure):
             raise ValueError("CONFIRMED_INTRADAY_STRUCTURE_MISSING_FROM_RUNWAY_OBSTACLES")
         if atr14 <= 0 or adr_abs <= 0 or day_open <= 0 or session_high < session_low or spread_pct < 0:
             raise ValueError("RUNWAY_CONSTRAINT_INPUT_INVALID")
