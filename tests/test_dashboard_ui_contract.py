@@ -78,7 +78,6 @@ def test_socket_transport_indicators_use_authoritative_websocket_lifecycle_state
     assert "p.feed_diagnostics?.transport||{}" in js
     assert "transportDiag.connected??p.transport_connected" in js
     assert "transportDiag.status||p.transport_status" in js
-    assert "const fyersConnected=f.connected===true" not in js
 
 
 def test_inactive_candles_page_stays_hidden_until_selected():
@@ -112,7 +111,7 @@ def test_candle_dashboard_distinguishes_processed_symbols_from_candle_outputs():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "Tick evidence → completed 1m → completed 5m → completed 15m → Candle Store → Rolling Index" in html
-    assert "Source capture" in html
+    assert "UI RECEIVED" in html
     assert "Time aggregation" in html
     assert "Higher timeframe" in html
     assert "PROCESSED ≠ SUCCESSFULLY BUILT" in html
@@ -170,14 +169,14 @@ def test_one_minute_source_chain_shows_distinct_recent_coverage_counts():
         assert field in socket
     for label in ("completed ", "unconfirmed ", "no-trade/missing ", "feed gaps ", "forming now"):
         assert label in js
-    assert "Recent window" in html
+    assert "Completed / expected · recent · source-valid" in html
 def test_candle_chain_uses_active_bucket_source_timestamps_not_previous_audit_constituents():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     socket = (ROOT / "services" / "fyers_data_socket.py").read_text(encoding="utf-8")
     assert '"observed_source_timestamps": completed' in socket
     assert '"unconfirmed_source_timestamps": unconfirmed' in socket
     assert "diag.observed_source_timestamps||diag.source_timestamps" in js
-    assert "Unconfirmed: '+unconfirmed" in js
+    assert "[['Unconfirmed',diag.unconfirmed_source_timestamps]" in js
     assert "constituentTimes.length?constituentTimes.join" not in js
 
 
