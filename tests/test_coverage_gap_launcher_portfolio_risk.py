@@ -134,7 +134,7 @@ def test_launcher_main_uses_manual_oauth_browser_and_graceful_keyboard_interrupt
     monkeypatch.setattr(launch_pc_app.webbrowser, "open", lambda url: events.append(("browser", url)))
     launch_pc_app.main()
     assert ("browser", launch_pc_app.FYERS_LOGIN_URL) in events
-    assert ("wait", 12) in events
+    assert ("wait", 30) in events
     assert ("kill",) not in events
 
 
