@@ -758,7 +758,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     intraday_observed_at={}
     def _intraday_history_result(item):
         symbol,_daily=item
-        with _measure_symbol_stage(symbol_scan_timings, symbol, "intraday_history_fetch"):
+        with _measure_symbol_stage(symbol_scan_timings, symbol, "intraday_store_read"):
             progress("CANDIDATE_RANKING",
                 f"Reading {symbol} completed 5m candles from the canonical read-only Candle Store.")
             try:
@@ -776,7 +776,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
     with ThreadPoolExecutor(max_workers=min(4,len(daily_items)) or 1,
                             thread_name_prefix="tp-intraday-store-read") as pool:
         intraday_history_results=list(pool.map(_intraday_history_result,daily_items))
-    performance["intraday_history_fetch_seconds"]=round(time.monotonic()-intraday_history_started,3)
+    performance["intraday_store_read_seconds"]=round(time.monotonic()-intraday_history_started,3)
     candidate_evaluation_started=time.monotonic()
     candidate_prep_items=[]
     for (symbol, _daily), history_result in zip(daily_items, intraday_history_results):
