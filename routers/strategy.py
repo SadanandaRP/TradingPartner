@@ -1789,6 +1789,8 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                     "signal_evidence":{"side":signal["side"],"setup_window":signal.get("setup_window"),
                         "indicators":signal.get("indicators"),"entry_reference":signal.get("entry_reference"),
                         "stop_loss":signal.get("stop_loss"),"tick_size":signal.get("tick_size"),
+                        "target_price":signal.get("target_price"),"one_r":signal.get("one_r"),
+                        "runway_constraints":signal.get("runway_constraints"),
                         "trigger_bar_timestamp":signal.get("trigger_bar_timestamp")}})
             opened.append(position)
             current_positions.append(position)
