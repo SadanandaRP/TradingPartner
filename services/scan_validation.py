@@ -21,6 +21,36 @@ def _number(value, field):
     return result
 
 
+def _independent_intraday_structure_evidence(candles_5m, candles_15m):
+    """Rebuild the scanner's confirmed 5m/15m pivot evidence independently."""
+    evidence = []
+    for timeframe, source_rows, interval, lookback in (
+        ("5m", candles_5m, 300, 78),
+        ("15m", candles_15m or [], 900, 32),
+    ):
+        rows = list(source_rows or [])[-lookback:]
+        if len(rows) < 5:
+            continue
+        stamps = [normalize_epoch_seconds(row["timestamp"]) for row in rows]
+        if (any(stamp % interval for stamp in stamps)
+                or any(right <= left for left, right in zip(stamps, stamps[1:]))):
+            raise ValueError("INDEPENDENT_INTRADAY_STRUCTURE_CANDLE_ALIGNMENT_FAILED")
+        highs = [_number(row["high"], "STRUCTURE_HIGH") for row in rows]
+        lows = [_number(row["low"], "STRUCTURE_LOW") for row in rows]
+        for index in range(2, len(rows) - 2):
+            left_highs, right_highs = highs[index - 2:index], highs[index + 1:index + 3]
+            left_lows, right_lows = lows[index - 2:index], lows[index + 1:index + 3]
+            if (all(highs[index] > value for value in left_highs)
+                    and all(highs[index] >= value for value in right_highs)):
+                evidence.append((timeframe, "CONFIRMED_SWING_HIGH",
+                                 stamps[index], str(highs[index])))
+            if (all(lows[index] < value for value in left_lows)
+                    and all(lows[index] <= value for value in right_lows)):
+                evidence.append((timeframe, "CONFIRMED_SWING_LOW",
+                                 stamps[index], str(lows[index])))
+    return set(evidence)
+
+
 def evaluate_two_r_outcome(signal, future_candles, *, costs_per_share=0):
     """Offline +2R-before-initial-stop measurement; same-bar touches stay ambiguous."""
     side=str(signal.get("side","")).upper()
@@ -423,6 +453,18 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         spread_raw = runway_inputs.get("spread_pct")
         spread_pct = D(0) if spread_raw is None else _number(spread_raw, "SPREAD_PCT")
         obstacles = [_number(value, "OBSTACLE") for value in runway_inputs.get("obstacles", [])]
+        expected_structure = _independent_intraday_structure_evidence(candles_5m, candles_15m)
+        reported_structure = {
+            (str(item.get("timeframe")), str(item.get("kind")),
+             int(item.get("timestamp")), str(_number(item.get("price"), "STRUCTURE_PRICE")))
+            for item in runway_inputs.get("intraday_obstacle_evidence", [])
+            if isinstance(item, dict)
+        }
+        if reported_structure != expected_structure:
+            raise ValueError("INTRADAY_STRUCTURE_EVIDENCE_DOES_NOT_MATCH_COMPLETED_CANDLES")
+        obstacle_strings = {str(value) for value in obstacles}
+        if any(price not in obstacle_strings for _tf, _kind, _stamp, price in expected_structure):
+            raise ValueError("CONFIRMED_INTRADAY_STRUCTURE_MISSING_FROM_RUNWAY_OBSTACLES")
         if atr14 <= 0 or adr_abs <= 0 or day_open <= 0 or session_high < session_low or spread_pct < 0:
             raise ValueError("RUNWAY_CONSTRAINT_INPUT_INVALID")
         if not session_rows:
