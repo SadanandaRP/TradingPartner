@@ -249,6 +249,8 @@ def _run_scan():
     ]
     feed_audit = audit_socket_feed(
         feed_snapshot, expected_symbols=expected_feed_symbols,
+        required_15m_symbols=list(WATCHLIST.values()) + ["NSE:NIFTY50-INDEX"],
+        required_trade_symbols=list(WATCHLIST.values()),
         now_epoch=time.time(),
     )
     rest_budget = fyers_rest_budget_snapshot()
