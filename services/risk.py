@@ -531,6 +531,8 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
                "weekly_available":False,"weekly_halted":None,"weekly_warning":False,
                "weekly_loss_pct":Decimal("0")}
     if not daily.get("journal_available",False):reasons.append("DATABASE_UNAVAILABLE")
+    if daily.get("peak_drawdown_active") is None:
+        reasons.append("PAPER_PEAK_DRAWDOWN_STATE_UNAVAILABLE")
     if not daily.get("weekly_available",False):reasons.append("WEEKLY_RISK_HISTORY_UNAVAILABLE")
     elif (daily.get("weekly_halted")
           or _decimal(daily["weekly_loss_pct"],"weekly_loss_pct")>=WEEKLY_LOSS_LIMIT_PCT):
