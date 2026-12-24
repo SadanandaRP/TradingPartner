@@ -925,7 +925,8 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, includ
     """Prefer fresh stream quotes; optionally recover missing symbols through REST.
 
     Paper entries use a fresh, valid two-sided FYERS quote for that symbol.
-    L2 depth is optional and is not part of the paper-entry authorization path.
+    This function does not attach L2 to existing stream rows; the final
+    strategy-managed broker gate independently verifies fresh socket L2 size.
     """
     requested = list(dict.fromkeys(canonical_symbol(s) for s in (symbols or WATCHLIST.keys())))
     stream_rows = {}
