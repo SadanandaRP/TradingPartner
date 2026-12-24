@@ -1234,7 +1234,7 @@ def create_position(req:Trade):
  active_bar=current_5m_bar_observation(symbol)
  from services.rolling_indicators import get_indicator_snapshot
  indicator=get_indicator_snapshot(symbol)
- if (not isinstance(indicator,dict) or indicator.get("status")!="READY"
+ if (not isinstance(indicator,dict)
      or indicator.get("indicator_source")!="CANDLE_STORE_COMPLETED_CANDLES"):
   raise HTTPException(409,{"message":"Manual paper entry requires a ready Candle Store rolling ATR snapshot.",
       "reason":"MANUAL_ENTRY_ROLLING_ATR_NOT_READY_FROM_CANDLE_STORE"})
