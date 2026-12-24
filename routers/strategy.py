@@ -1693,8 +1693,25 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     if result.get("status")!="RESEARCH_ONLY":
         return {"status":"NO_ENTRIES","reason":"SCANNER_NOT_RESEARCH_READY",
             "scan":result,"opened":[]}
-    validation_status=str((result.get("scan_validation") or {}).get("status","NOT_RUN")).upper()
     scan_rows=result.get("signals") or []
+    entry_proposals=[
+        row for row in scan_rows
+        if isinstance(row, dict) and row.get("status") == "SIGNAL"
+    ]
+    # Watchlist-only and rejected research rows are not paper-entry proposals.
+    # Preserve their scan-cycle evidence without misreporting them as failed
+    # execution validations or passing them into paper-entry authority.
+    if not entry_proposals:
+        for row in scan_rows:
+            if isinstance(row, dict):
+                append_event("STRATEGY_SCAN_DECISION", {
+                    "symbol": row.get("symbol"), "status": row.get("status"),
+                    "reason": row.get("reason", "NO_SIGNAL"),
+                    "source": "FYERS", "mode": "PAPER",
+                })
+        return {"status":"NO_ENTRIES","reason":"NO_VALID_RESEARCH_SIGNALS",
+            "scan":result,"opened":[],"rejected":[]}
+    validation_status=str((result.get("scan_validation") or {}).get("status","NOT_RUN")).upper()
     # A research proposal is not paper-entry authority. Automatic entries require
     # a complete scan cycle whose independent validation finished successfully.
     if validation_status != "PASS":
@@ -1704,9 +1721,6 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                          "validation_status":validation_status}]}
     # Scanner output is a research proposal, never an authorization. Always run
     # each proposal through the independent paper-entry authority below.
-    if not result.get("signals"):
-        return {"status":"NO_ENTRIES","reason":"NO_VALID_RESEARCH_SIGNALS",
-            "scan":result,"opened":[]}
     # Market regime is an independent execution veto, not merely a scanner
     # score adjustment. Missing context is treated as unknown and blocks entry.
     market_context = result.get("market_regime")
