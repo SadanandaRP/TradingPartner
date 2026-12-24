@@ -1448,7 +1448,9 @@ td{color:#b8c4ce}
 
 /* Unified per-symbol candle construction ledger: all timeframes in one row. */
 #page-datafeed .candles-construction-scroll{max-height:680px;overflow:auto;border:1px solid var(--candle-line);border-radius:8px}
-#page-datafeed .candles-construction-table{width:100%;min-width:1720px;table-layout:fixed;border-collapse:separate;border-spacing:0}
+#page-datafeed .candles-construction-table{width:100%;min-width:1120px;table-layout:fixed;border-collapse:separate;border-spacing:0}
+#page-datafeed .candles-construction-table th:first-child,#page-datafeed .candles-construction-table td:first-child{width:130px}
+#page-datafeed .candles-construction-table th:not(:first-child),#page-datafeed .candles-construction-table td:not(:first-child){width:calc((100% - 130px)/3)}
 #page-datafeed .candles-construction-table th{position:sticky;top:0;z-index:3;padding:10px 11px;background:#172738;color:#9ab1c8;font:500 8px 'DM Mono',monospace;letter-spacing:.075em;text-align:left;white-space:nowrap;border-bottom:1px solid var(--candle-line)}
 #page-datafeed .candles-construction-table thead tr:first-child th{top:0;background:#1b2d40;color:#c2d5e7}
 #page-datafeed .candles-construction-table thead tr:nth-child(2) th{top:32px;z-index:2}
