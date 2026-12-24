@@ -1003,11 +1003,13 @@ function renderRegimeDiagnostics(r){
   ['EMA20 SLOPE',r.index_ema20_slope_up===true?'RISING':r.index_ema20_slope_up===false?'FALLING':'—'],
   ['ADX 14',formatMetric(r.index_adx14_15m)],['+DI 14',formatMetric(r.plus_di14)],['−DI 14',formatMetric(r.minus_di14)],
   ['BREADTH',r.breadth_pct!=null?Number(r.breadth_pct).toFixed(1)+'% ('+(r.breadth_observations??0)+' stocks)':'—'],
-  ['INDIA VIX',r.india_vix??'—'],['ATR PERCENTILE',r.atr_percentile!=null?Number(r.atr_percentile).toFixed(1)+'%':'—']
+  ['INDIA VIX',r.india_vix??'—'],['ATR PERCENTILE',r.atr_percentile!=null?Number(r.atr_percentile).toFixed(1)+'%':'—'],
+  ['15M HYSTERESIS',r.hysteresis?String(r.hysteresis.confirmations??0)+' / '+String(r.hysteresis.required??2)+' confirmations':'—'],
+  ['SIGNAL GATE',r.signal_gate?.allowed===true?'ALLOWED':r.signal_gate?.allowed===false?'BLOCKED':'—']
  ];
  grid.innerHTML=metrics.map(([label,value])=>'<div class="regime-metric"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>').join('');
- status.textContent=String(r.regime).replaceAll('_',' ');
- const reasons=Array.isArray(r.classification_reasons)?r.classification_reasons:[];
+ status.textContent=String(r.regime).replaceAll('_',' ')+(r.hysteresis?.confirmed===true?' · CONFIRMED':' · NOT CONFIRMED');
+ const reasons=Array.isArray(r.block_reasons)?r.block_reasons:(Array.isArray(r.classification_reasons)?r.classification_reasons:[]);
  blockers.innerHTML='<span>BLOCK REASONS</span><b>'+esc(reasons.length?reasons.map(x=>String(x).replaceAll('_',' ')).join(' · '):(r.entries_allowed?'Directional regime conditions passed':'No detailed reason supplied by engine'))+'</b>';
 }
 function renderAudit(g,d){
