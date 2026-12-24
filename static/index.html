@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=candle-clean-tables-20261224-r2">
+<link rel="stylesheet" href="/static/styles.css?v=unified-candle-table-20261224-r1">
 </head>
 <body>
 <div class="app-shell">
@@ -205,10 +205,14 @@
    <div><div class="candles-section-index">02 / SOURCE-TO-STORE TRACE</div><h3>Builder → publication → committed store row</h3><p>Each interval is shown in dependency order. Compare source timestamps, builder output, queue submission, writer acknowledgement, committed output timestamp, stored row, provenance and exact blockers.</p></div>
    <span class="candles-readonly-tag">PER SYMBOL · LIVE</span>
   </div>
-  <div class="candles-chain-stack">
-   <details class="candles-chain-details" open><summary><b>01 · 1-minute · FYERS tick source</b><span>Per-symbol callback and tick counts, latest exchange timestamp, and recent completed / unconfirmed / no-trade / feed-gap / forming minute totals</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>CALLBACKS</th><th>ACCEPTED / REJECTED</th><th>1M BARS</th><th>LAST EXCHANGE</th><th>RECENT SOURCE COVERAGE</th><th>STATE</th><th>DETAIL</th></tr></thead><tbody id="candle-chain-1m"><tr><td colspan="8" class="empty-cell">Waiting for 1m source diagnostics.</td></tr></tbody></table></div></details>
-   <details class="candles-chain-details" open><summary><b>02 · 5-minute · 5 × completed 1m</b><span>Five completed 1m source bars, source timestamps, builder output, writer acknowledgement and stored-row evidence</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>SOURCES</th><th>CONSECUTIVE</th><th>OBSERVED SOURCE TIMES</th><th>BUILDER OUTPUT</th><th>PUBLICATION SUBMITTED</th><th>WRITER ACK / STORED ROW</th><th>MISSING / PENDING SOURCES</th><th>BUILD RESULT</th></tr></thead><tbody id="candle-chain-5m"><tr><td colspan="9" class="empty-cell">Waiting for 5m source-chain diagnostics.</td></tr></tbody></table></div></details>
-   <details class="candles-chain-details" open><summary><b>03 · 15-minute · 3 × completed 5m</b><span>Three completed 5m source bars, source timestamps, builder output, writer acknowledgement and stored-row evidence</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>SOURCES</th><th>CONSECUTIVE</th><th>OBSERVED SOURCE TIMES</th><th>BUILDER OUTPUT</th><th>PUBLICATION</th><th>STORE ACCEPTANCE</th><th>MISSING / PENDING</th><th>BUILD RESULT</th></tr></thead><tbody id="candle-chain-15m"><tr><td colspan="9" class="empty-cell">Waiting for 15m source-chain diagnostics.</td></tr></tbody></table></div></details>
+  <div class="table-scroll candles-construction-scroll">
+   <table class="wide-table candles-construction-table">
+    <thead>
+     <tr><th rowspan="2">SYMBOL</th><th colspan="2">01 / 1-MINUTE CONSTRUCTION</th><th colspan="2">02 / 5-MINUTE CONSTRUCTION</th><th colspan="2">03 / 15-MINUTE CONSTRUCTION</th></tr>
+     <tr><th>TICK SOURCE</th><th>1M OUTPUT</th><th>5 × COMPLETED 1M SOURCES</th><th>5M OUTPUT / STORE</th><th>3 × COMPLETED 5M SOURCES</th><th>15M OUTPUT / STORE</th></tr>
+    </thead>
+    <tbody id="candle-construction-table"><tr><td colspan="7" class="empty-cell">Waiting for unified candle construction diagnostics.</td></tr></tbody>
+   </table>
   </div>
  </article>
 
@@ -365,6 +369,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=candle-clean-tables-20261224-r5" defer></script>
+<script src="/static/app.js?v=unified-candle-table-20261224-r1" defer></script>
 </body>
 </html>
