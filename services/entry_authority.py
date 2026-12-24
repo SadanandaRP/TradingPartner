@@ -67,6 +67,7 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         or latest_five.get("complete") is not True
         or latest_five.get("constituent_count") != 5
         or latest_five.get("expected_constituent_count") != 5
+        or latest_five.get("all_constituents_socket_observed") is not True
         or latest_five.get("volume_baseline_valid") is not True
         or latest_five.get("volume_integrity_invalidated") is True
     ):
@@ -79,6 +80,7 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         return {"valid": False, "reason": "CANDLE_STORE_1M_CONSTITUENTS_MISSING"}
     if any(
         row.get("complete") is not True
+        or row.get("source") != "FYERS_SOCKET_1M"
         or row.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
         for row in constituents
     ):
