@@ -2882,29 +2882,24 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
 
 
 
-def _history_derived_15m_quality(symbol: str, *, now_epoch: float) -> dict:
-    """Describe history-derived 15m rows already indexed in Candle Store."""
-    today = datetime.fromtimestamp(now_epoch, timezone.utc).astimezone(_IST).date()
-    from services.candle_store import read_candles
-    rows = [
-        row for row in read_candles(symbol, 15, now_epoch=now_epoch)
-        if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
-        and datetime.fromtimestamp(
-            int(row["timestamp"]), timezone.utc,
-        ).astimezone(_IST).date() == today
-    ]
-    latest = rows[-1] if rows else None
+def _history_derived_15m_quality(
+    symbol: str, *, now_epoch: float, store_frame: dict | None = None,
+) -> dict:
+    """Describe current-session history-derived 15m rows indexed in Candle Store."""
+    stored = store_frame or {}
+    count = int(stored.get("history_current_session_completed_candles") or 0)
+    latest_timestamp = stored.get("history_current_session_latest_timestamp")
+    latest_age = stored.get("history_current_session_latest_age_seconds")
     return {
-        "completed_candles": len(rows),
-        "latest_completed_timestamp": latest.get("timestamp") if latest else None,
-        "latest_completed_age_seconds": (
-            round(now_epoch - (int(latest["timestamp"]) + 900), 1)
-            if latest else None
+        "completed_candles": count,
+        "latest_completed_timestamp": latest_timestamp,
+        "latest_completed_age_seconds": latest_age,
+        "source": "FYERS_HISTORY_5M_DERIVED_15M" if count else None,
+        "constituent_count": int(
+            stored.get("history_current_session_latest_constituent_count") or 0
         ),
-        "source": "FYERS_HISTORY_5M_DERIVED_15M" if latest else None,
-        "constituent_count": int(latest.get("constituent_count") or 0) if latest else 0,
-        "status": "AVAILABLE" if latest else "WAITING",
-        "reason": None if latest else "NO_HISTORY_DERIVED_15M_IN_CANDLE_STORE",
+        "status": "AVAILABLE" if count else "WAITING",
+        "reason": None if count else "NO_HISTORY_DERIVED_15M_IN_CANDLE_STORE",
     }
 
 
