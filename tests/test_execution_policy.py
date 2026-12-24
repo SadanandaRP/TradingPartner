@@ -5,7 +5,7 @@ def test_shared_entry_policy_returns_consistent_order_and_risk_terms(monkeypatch
     sizing_call = {}
     def capture_sizing(**kwargs):
         sizing_call.update(kwargs)
-        return {"quantity": 8, "reason": "OK"}
+        return {"quantity": 8, "estimated_stop_risk_rupees":"100", "reason": "OK"}
     monkeypatch.setattr(
         "services.execution_policy.size_quantity_for_risk",
         capture_sizing,
@@ -30,9 +30,12 @@ def test_shared_entry_policy_returns_consistent_order_and_risk_terms(monkeypatch
     assert result["quantity"] == 8
     assert sizing_call["risk_pct"] == "2.00"
     assert sizing_call["available_funds"] == 98000
+    assert sizing_call["leverage_factor"] == "4.00"
     assert sizing_call["participation_cap_pct"] == 2
     assert result["position_snapshot_count"] == 0
-    assert result["available_cash"] == "98000.00"
+    assert result["available_margin"] == "98000.00"
+    assert result["mis_max_leverage"] == "4.00"
+    assert result["candidate_margin"] == "200.20"
     assert result["order_terms"]["entry_price"] == "100.10"
     assert result["order_terms"]["one_r"] == "2.10"
     assert result["economics"]["net_reward_risk"] == "2.5"
