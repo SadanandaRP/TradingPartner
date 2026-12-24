@@ -1469,3 +1469,14 @@ td{color:#b8c4ce}
 #page-datafeed .candles-transport-table td:first-child{width:190px;color:#dce7f1;font:500 9px 'DM Mono',monospace}
 #page-datafeed .candles-transport-table td:nth-child(2){width:260px;font:9px 'DM Mono',monospace;overflow-wrap:anywhere}
 #page-datafeed .candles-transport-table td small{color:#879bad;font-size:9px}
+
+
+/* Compact builder → publish → committed-store pipeline. */
+#page-datafeed .candle-publish-flow{display:grid;grid-template-columns:minmax(0,1fr) 10px minmax(0,1fr) 10px minmax(0,1fr);align-items:center;gap:3px;min-width:330px}
+#page-datafeed .candle-publish-step{display:flex;flex-direction:column;gap:2px;min-width:0;padding:5px 6px;border:1px solid rgba(130,157,184,.15);border-radius:5px;background:rgba(16,31,46,.48)}
+#page-datafeed .candle-publish-step>span{color:#7892aa;font:600 7px 'DM Mono',monospace;letter-spacing:.08em;white-space:nowrap}
+#page-datafeed .candle-publish-step>b{color:#dce7f1;font:500 9px 'DM Mono',monospace;white-space:nowrap}
+#page-datafeed .candle-publish-step>small{color:#91a5b8;font:8px 'DM Mono',monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#page-datafeed .candle-publish-flow>i{color:#6f8da9;font:normal 15px 'DM Mono',monospace;text-align:center}
+#page-datafeed .candle-publish-foot{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px}
+#page-datafeed .candle-publish-foot>small{color:#8498ac;font-size:8px;line-height:1.35}
