@@ -339,16 +339,6 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             parts=session_key.split(":")
             if len(parts)>=3 and parts[0] in {"paper_entry","strategy_entry"} and parts[1]!=session["session_date"]:
                 raise ValueError("PAPER_ENTRY_SESSION_KEY_DATE_MISMATCH")
-    if require_market_session and not strategy_managed:
-        # Validate the quote and exchange window before evaluating the manual
-        # entry's ATR stop floor, so a stale quote/session is reported as the
-        # first actionable blocker. The ATR source remains Candle Store only.
-        from services.rolling_indicators import get_indicator_snapshot
-        indicator = get_indicator_snapshot(symbol)
-        if (not isinstance(indicator, dict)
-                or indicator.get("indicator_source") != "CANDLE_STORE_COMPLETED_CANDLES"):
-            raise ValueError("MANUAL_ENTRY_ROLLING_ATR_NOT_READY_FROM_CANDLE_STORE")
-        _validate_paper_stop_distance(entry, sl, indicator.get("atr14"))
     if side=="LONG" and not sl<entry<tp:raise ValueError("LONG requires stop < entry < target")
     if side=="SHORT" and not tp<entry<sl:raise ValueError("SHORT requires target < entry < stop")
     # Refresh the weekly mark-to-market gate before taking the final write lock.
@@ -436,6 +426,12 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                         or Decimal(str(latest_quote.get("ask"))) != ask_d
                         or Decimal(str(latest_quote.get("ltp"))) != Decimal(str(quote_snapshot.get("ltp")))):
                     raise ValueError("FINAL_FYERS_EXECUTABLE_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
+                final_session=market_session_status(clock_report=final_clock_report)
+                if not (final_session.get("calendar_verified") and final_session.get("is_trading_day")
+                        and final_session.get("market_open")):
+                    raise ValueError("FINAL_NSE_MARKET_SESSION_NOT_OPEN")
+                if not final_session.get("entry_window_allowed_by_clock"):
+                    raise ValueError("FINAL_NSE_ENTRY_WINDOW_CLOSED_OR_UNVERIFIED")
                 if strategy_managed:
                     from services.entry_authority import _validated_local_candle_evidence
                     evidence = _validated_local_candle_evidence(
@@ -470,12 +466,6 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                         raise ValueError("MANUAL_ENTRY_ROLLING_ATR_STALE_OR_MISALIGNED")
                     _validate_paper_stop_distance(entry, sl, indicator.get("atr14"))
                 _validate_paper_participation(qty, trigger_volume)
-                final_session=market_session_status(clock_report=final_clock_report)
-                if not (final_session.get("calendar_verified") and final_session.get("is_trading_day")
-                        and final_session.get("market_open")):
-                    raise ValueError("FINAL_NSE_MARKET_SESSION_NOT_OPEN")
-                if not final_session.get("entry_window_allowed_by_clock"):
-                    raise ValueError("FINAL_NSE_ENTRY_WINDOW_CLOSED_OR_UNVERIFIED")
             capital_row=db.execute(
                 "SELECT value FROM app_state WHERE key='paper_account_starting_capital'"
             ).fetchone()
