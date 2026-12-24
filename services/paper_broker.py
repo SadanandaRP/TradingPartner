@@ -142,7 +142,10 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 raise ValueError("STRATEGY_ENTRY_METADATA_INVALID:" + field)
         try:
             score_value = Decimal(str(entry_metadata.get("score")))
-            runway_value = Decimal(str(entry_metadata.get("runway_r")))
+            runway_source = entry_metadata.get("runway_r")
+            if runway_source is None:
+                runway_source = (entry_metadata.get("execution_contract") or {}).get("executable_available_runway_r")
+            runway_value = Decimal(str(runway_source))
         except (InvalidOperation, TypeError, ValueError):
             raise ValueError("STRATEGY_ENTRY_METADATA_SCORE_OR_RUNWAY_INVALID")
         if not score_value.is_finite() or not Decimal("0") <= score_value <= Decimal("100"):
