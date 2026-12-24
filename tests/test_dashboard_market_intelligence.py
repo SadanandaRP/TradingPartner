@@ -237,3 +237,36 @@ def test_quote_snapshot_store_covers_equities_and_both_index_instruments():
     assert expected[:len(WATCHLIST)] == list(WATCHLIST.values())
     assert expected[-2:] == ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"]
     assert len(expected) == len(WATCHLIST) + 2
+
+
+def test_dashboard_index_quotes_use_exchange_observation_time_without_entry_authority(monkeypatch):
+    import time
+    from services import quote_snapshot_store
+
+    now = time.time()
+    equity = "NSE:RELIANCE-EQ"
+    nifty = "NSE:NIFTY50-INDEX"
+    vix = "NSE:INDIAVIX-INDEX"
+    monkeypatch.setattr(api, "WATCHLIST", {"RELIANCE": equity})
+    monkeypatch.setattr(api, "_DASHBOARD_INDEX_SYMBOLS", (nifty, vix))
+    monkeypatch.setattr(quote_snapshot_store, "snapshot", lambda: {
+        "worker_alive": True, "last_error": None,
+    })
+    monkeypatch.setattr(quote_snapshot_store, "read_quotes", lambda symbols, max_age_seconds=15: {
+        equity: {"symbol": equity, "ltp": 100.0, "bid": 99.95, "ask": 100.05,
+                 "volume": 1000, "last_trade_timestamp": now, "received_at": now},
+        nifty: {"symbol": nifty, "ltp": 24000.0, "bid": None, "ask": None,
+                "volume": 0, "last_trade_timestamp": None,
+                "observation_timestamp": now, "exchange_feed_time": now, "received_at": now},
+        vix: {"symbol": vix, "ltp": 14.0, "bid": None, "ask": None,
+              "volume": 0, "last_trade_timestamp": None,
+              "observation_timestamp": now, "exchange_feed_time": now, "received_at": now},
+    })
+
+    equities, indices, error = api._dashboard_quote_snapshot()
+
+    assert error is None
+    assert len(equities) == 1 and equities[0]["quote_fresh"] is True
+    assert len(indices) == 2
+    assert all(row["quote_fresh"] is True and row["breadth_valid"] is True for row in indices)
+    assert all(row["quote_valid"] is False and row["entry_eligible"] is False for row in indices)
