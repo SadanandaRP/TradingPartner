@@ -173,7 +173,7 @@ def _estimate_position_exit_costs(entry, mark, quantity, side):
 
 
 class Trade(BaseModel):
- symbol:str=Field(min_length=1,max_length=40);side:str;quantity:int=Field(ge=1,le=1000);stop_loss:str;target_price:str;strategy_managed:bool=False
+ symbol:str=Field(min_length=1,max_length=40);side:str;quantity:int=Field(ge=1);stop_loss:str;target_price:str;strategy_managed:bool=False
 class Experiment(BaseModel):
  hypothesis:str;parameters:dict;development_period:str='UNSPECIFIED';experiment_count:int=Field(ge=1,le=10000)
 
