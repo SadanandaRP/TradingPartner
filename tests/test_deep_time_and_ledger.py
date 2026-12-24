@@ -24,7 +24,7 @@ def _mock_daily_security_master(monkeypatch, tmp_path, symbol_key="ABC"):
     master_path = tmp_path / "daily-security-master.json"
     master_path.write_text("stable test master", encoding="utf-8")
     monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda **kwargs: {
-        "valid": True, "path": str(master_path), "session_date": "2026-12-24",
+        "valid": True, "path": str(master_path), "session_date": datetime.now(IST).date().isoformat(),
         "tick_sizes": {symbol_key: "0.05"},
         "security_controls": {symbol_key: {
             "trade_status": 1, "series": "EQ", "surveillance_status": "",
