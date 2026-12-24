@@ -459,7 +459,7 @@ def _setup_input_diagnostics(candles_5m, candles_15m, session_rows=None, *,
 
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
                    day_open=None,relative_strength=50,liquidity=50,spread_pct=None,minimum_score=75,
-                   session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None):
+                   session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,\n                   require_indicator_snapshot=False):
     if len(candles_5m)<40 or len(candles_15m)<30:
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_candles,
@@ -485,6 +485,16 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             or int(indicator_snapshot.get("feed_generation") or 0) == int(feed_generation)
         )
     )
+    if require_indicator_snapshot and not snapshot_matches:
+        diagnostic = _setup_input_diagnostics(
+            candles_5m, candles_15m, session_candles,
+            failed_stage="INDICATOR_SNAPSHOT",
+            reason="ROLLING_INDICATOR_SNAPSHOT_NOT_SYNCED",
+            minimum_score=minimum_score,
+        )
+        return {"symbol": symbol, "status": "REJECTED",
+                "reason": "ROLLING_INDICATOR_SNAPSHOT_NOT_SYNCED",
+                "setup_diagnostics": diagnostic}
     if snapshot_matches:
         e20_value=dec(indicator_snapshot["ema20"]) if indicator_snapshot.get("ema20") is not None else None
         a14_value=dec(indicator_snapshot["atr14"]) if indicator_snapshot.get("atr14") is not None else None
@@ -505,9 +515,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         "time_of_day_rvol": str(time_of_day_rvol) if time_of_day_rvol is not None else None,
     }
     session_rows=list(session_candles) if session_candles is not None else list(candles_5m)
-    # EMA20 and per-bar RVOL are diagnostic/readiness outputs, not directional
-    # entry filters in the approved strategy. ATR, VWAP and 15m ADX are required.
-    if None in (a14_value,vw_value,adx_value):
+    # EMA20 and per-bar RVOL are readiness prerequisites, not directional
+    # entry filters. Every scanner candidate must have all five published values.
+    if None in (e20_value,a14_value,vw_value,rv_value,adx_value):
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="INDICATOR_VALIDATION", reason="INDICATOR_WARMUP",
