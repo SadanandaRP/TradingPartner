@@ -2626,12 +2626,18 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
     # Caller-provided history is deliberately ignored: all candle inputs,
     # including prior-session warm-up, must originate from Candle Store.
     five_minute_history = local_5m
-    if store_bundle.get("store_status") != "RUNNING" or store_bundle.get("overflow_latched") is True:
+    if (
+        store_bundle.get("store_status") != "RUNNING"
+        or store_bundle.get("store_worker_alive") is not True
+        or store_bundle.get("overflow_latched") is True
+    ):
         return {
             "synchronized": False, "status": "BLOCKED",
             "reason": (
                 "CANDLE_STORE_PUBLICATION_OVERFLOW"
                 if store_bundle.get("overflow_latched") is True
+                else "CANDLE_STORE_NOT_RUNNING"
+                if store_bundle.get("store_worker_alive") is not True
                 else "CANDLE_STORE_NOT_RUNNING"
             ),
             "feed_generation": state["feed_generation"],
