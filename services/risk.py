@@ -301,7 +301,7 @@ def active_position_stop_risk(positions, *, include_details=False):
 def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None,
                      symbol=None,sector=None,liquidity_positions=None,observed_spread_bps=None,
                      correlation_matrix=None,max_open_positions=MAX_OPEN_POSITIONS,
-                     daily_stats_override=None):
+                     daily_stats_override=None,tick_size=None):
     capital_missing = False
     if equity is not None:
         eq = _decimal(equity, "equity")
@@ -357,8 +357,27 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
             liquidity=portfolio_liquidity_check(liquidity_positions,observed_spread_bps=str(observed_spread_bps))
             if not liquidity.get("entries_allowed"):
                 reasons.append("PORTFOLIO_LIQUIDITY_STRESS_FAILED")
-    estimated_exit_costs=Decimal(calculate_equity_intraday_charges(entry_price=e,exit_price=sl,quantity=int(q),side=side or "LONG")["total_charges"])
-    risk=abs(e-sl)*q+estimated_exit_costs
+    # Keep this preliminary diagnostic on the same adverse stop-fill model
+    # as sizing and the broker's serialized final risk check: observed half-
+    # spread, configured extra stop slippage, adverse tick rounding and charges.
+    risk_economics=None
+    try:
+        spread_pct=(_decimal(observed_spread_bps,"observed_spread_bps")/Decimal("100")
+                    if observed_spread_bps is not None else Decimal("0"))
+        if q != q.to_integral_value():
+            raise ValueError("quantity must be an integer")
+        risk_economics=stop_risk_rupees(
+            entry_price=e,stop_price=sl,quantity=int(q),side=side or "LONG",
+            spread_pct=spread_pct,tick_size=tick_size,
+        )
+        risk=Decimal(str(risk_economics["risk_rupees"]))
+        estimated_exit_costs=Decimal(str(risk_economics["stop_exit_charges_rupees"]))
+    except (KeyError,TypeError,ValueError,ArithmeticError,OverflowError):
+        # This path is already ineligible. Infinity makes the risk diagnostic
+        # explicitly fail closed rather than publishing a deceptively small risk.
+        risk=Decimal("Infinity")
+        estimated_exit_costs=Decimal("0")
+        reasons.append("STOP_RISK_ECONOMICS_UNAVAILABLE")
     risk_pct=(risk/eq*100) if eq>0 else Decimal("999")
     active_risk,active_risk_issues=active_position_stop_risk(positions)
     total_active_risk=active_risk+risk
