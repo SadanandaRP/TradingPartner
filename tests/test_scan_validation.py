@@ -15,6 +15,14 @@ def bars(n=90):
     ]
 
 
+def _structure_evidence(rows):
+    observed = sorted(_independent_intraday_structure_evidence(rows, None))
+    evidence = [{"timeframe": tf, "kind": kind, "timestamp": stamp, "price": str(price)}
+                for tf, kind, stamp, price in observed]
+    obstacles = ["110.00"] + [str(price) for _tf, _kind, _stamp, price in observed]
+    return evidence, obstacles
+
+
 def test_candle_integrity_accepts_valid_ordered_series():
     rows = bars(12)
     result = validate_candles(rows, interval_seconds=300, require_contiguous=True)
@@ -101,6 +109,7 @@ def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
     modules = {"adx_momentum": "100", "dual_relative_strength": "100",
                "time_of_day_rvol": "100", "golden_retracement": "100",
                "candle_conviction_spread": "100"}
+    structure_evidence, structure_obstacles = _structure_evidence(rows)
     signal = {"status": "SIGNAL", "side": "LONG",
               "trigger_bar_timestamp": rows[-1]["timestamp"],
               "entry_reference": "107.50", "stop_loss": "106.50",
@@ -109,7 +118,8 @@ def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
               "runway_constraints": {"pullback_low": str(pullback_low),
                   "pullback_high": str(pullback_low + Decimal("0.50")), "atr14": str(atr14),
                   "adr_abs": "20.00", "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00",
-                  "obstacles": ["110.00"]},
+                  "obstacles": structure_obstacles,
+                  "intraday_obstacle_evidence": structure_evidence},
               "module_scores": modules}
     result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
     assert result["valid"] is True
@@ -263,6 +273,7 @@ def test_independent_runway_validation_rejects_falsified_runway_r():
     modules = {key: "100" for key in (
         "adx_momentum", "dual_relative_strength", "time_of_day_rvol",
         "golden_retracement", "candle_conviction_spread")}
+    structure_evidence, structure_obstacles = _structure_evidence(rows)
     signal = {
         "status": "SIGNAL", "side": "LONG",
         "trigger_bar_timestamp": rows[-1]["timestamp"],
@@ -272,7 +283,9 @@ def test_independent_runway_validation_rejects_falsified_runway_r():
         "runway_constraints": {
             "pullback_low": str(pullback_low), "pullback_high": str(pullback_low + Decimal("0.5")),
             "atr14": str(atr14), "adr_abs": "20.00",
-            "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00", "obstacles": ["110.00"],
+            "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00",
+            "obstacles": structure_obstacles,
+            "intraday_obstacle_evidence": structure_evidence,
         },
     }
     result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
@@ -293,6 +306,7 @@ def test_independent_runway_validation_rejects_target_beyond_obstacle():
     modules = {key: "100" for key in (
         "adx_momentum", "dual_relative_strength", "time_of_day_rvol",
         "golden_retracement", "candle_conviction_spread")}
+    structure_evidence, structure_obstacles = _structure_evidence(rows)
     signal = {
         "status": "SIGNAL", "side": "LONG",
         "trigger_bar_timestamp": rows[-1]["timestamp"],
@@ -302,7 +316,9 @@ def test_independent_runway_validation_rejects_target_beyond_obstacle():
         "runway_constraints": {
             "pullback_low": str(pullback_low), "pullback_high": str(pullback_low + Decimal("0.5")),
             "atr14": str(atr14), "adr_abs": "20.00",
-            "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00", "obstacles": ["110.00"],
+            "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00",
+            "obstacles": structure_obstacles,
+            "intraday_obstacle_evidence": structure_evidence,
         },
     }
     result = validate_setup_decision(signal, rows, minimum_score=75, tick_size=".05")
@@ -346,6 +362,7 @@ def test_independent_validator_rejects_retracement_outside_strategy_band():
     modules = {key: "100" for key in (
         "adx_momentum", "dual_relative_strength", "time_of_day_rvol",
         "golden_retracement", "candle_conviction_spread")}
+    structure_evidence, structure_obstacles = _structure_evidence(rows)
     signal = {
         "status": "SIGNAL", "side": "LONG",
         "trigger_bar_timestamp": rows[-1]["timestamp"],
