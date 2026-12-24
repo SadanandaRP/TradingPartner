@@ -60,3 +60,18 @@ def test_paper_mis_leverage_and_minimum_margin_reserve_are_consistent():
     assert MIS_MAX_LEVERAGE == 4
     assert MIS_MIN_MARGIN_PCT == 25
     assert MIS_MIN_MARGIN_PCT == 100 / MIS_MAX_LEVERAGE
+
+
+def test_manual_paper_stop_policy_enforces_atr_floor_and_1_5_percent_cap():
+    from services.paper_broker import _validate_paper_stop_distance
+
+    result = _validate_paper_stop_distance("100", "98.6", "1.4")
+    assert result["distance"] == "1.4"
+    assert result["minimum"] == "1.4"
+    assert result["maximum"] == "1.5"
+    with pytest.raises(ValueError, match="PAPER_STOP_DISTANCE_BELOW_ATR_OR_0_45_PERCENT_FLOOR"):
+        _validate_paper_stop_distance("100", "99.5", "1.0")
+    with pytest.raises(ValueError, match="PAPER_STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM"):
+        _validate_paper_stop_distance("100", "98.4", "1.0")
+    with pytest.raises(ValueError, match="PAPER_STOP_DISTANCE_MINIMUM_EXCEEDS_MAXIMUM"):
+        _validate_paper_stop_distance("100", "98", "1.6")
