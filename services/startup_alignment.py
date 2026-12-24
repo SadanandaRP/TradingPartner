@@ -10,6 +10,9 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import datetime
+from zoneinfo import ZoneInfo
+
+_IST = ZoneInfo("Asia/Kolkata")
 
 _LOCK = threading.RLock()
 # Serializes worker invocation against shutdown. This is a scheduler-owned lock;
@@ -117,9 +120,9 @@ def initialize_startup_alignment():
 
 
 def _already_started(name):
-    # A re-authentication always requests a socket start at the next aligned
-    # boundary. The socket module's existing lifecycle guard prevents duplicate
-    # SDK workers. This scheduler deliberately does not read socket locks/state.
+    # Re-authentication requests a socket start; the socket module's existing
+    # lifecycle guard prevents duplicate SDK workers. This coordinator never
+    # reads socket locks or mutates socket/candle state.
     if name == "socket":
         return False
     try:
@@ -194,7 +197,7 @@ def _invoke_worker(name, target):
                 dispatch_thread_alive=False,
             )
         except Exception as exc:
-            _LOGGER.exception("Aligned startup worker failed: %s", name)
+            _LOGGER.exception("Authenticated startup worker failed: %s", name)
             _set_worker(
                 name, status="START_FAILED",
                 start_invocation_completed_at=_now(),
@@ -215,12 +218,12 @@ def _start_worker(name, target):
         try:
             thread = threading.Thread(
                 target=_invoke_worker, args=(name, target),
-                name=f"TradingPartnerAlignedStart-{name}", daemon=True,
+                name=f"TradingPartnerImmediateStart-{name}", daemon=True,
             )
             thread.start()
             return True
         except Exception as exc:
-            _LOGGER.exception("Could not launch aligned startup worker: %s", name)
+            _LOGGER.exception("Could not launch immediate startup worker: %s", name)
             _set_worker(
                 name, status="THREAD_LAUNCH_FAILED",
                 start_invocation_completed_at=_now(),
@@ -251,9 +254,9 @@ def _launch_workers(workers):
         if not is_fyers_authenticated():
             with _LOCK:
                 _SCHEDULED = False
-                _STATE["status"] = "AUTH_NOT_AVAILABLE_AT_BOUNDARY"
+                _STATE["status"] = "AUTH_NOT_AVAILABLE"
                 _STATE["scheduler_completed_at"] = _now()
-            _LOGGER.warning("FYERS auth unavailable at aligned startup boundary.")
+            _LOGGER.warning("FYERS auth unavailable during immediate startup dispatch.")
             return
 
         launched = []
@@ -336,8 +339,7 @@ def stop_startup_alignment():
             _SCHEDULED = False
             _STATE["shutdown_started_at"] = _now()
             if _STATE["status"] in {
-                "SCHEDULED", "CHECKING_AUTH", "WORKERS_LAUNCHING",
-                "WORKERS_LAUNCH_REQUESTED",
+                "DISPATCHING", "CHECKING_AUTH", "WORKERS_LAUNCH_REQUESTED",
             }:
                 _STATE["status"] = "STOPPED"
     with _LOCK:
