@@ -56,7 +56,10 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
                 _PREPARED.clear()
                 _VOLUME_BASELINE_CACHE.clear()
                 _CURRENT_FEED_GENERATION = generation_key
-    rows = list(m5 or [])
+    # Ignore caller-supplied candle arrays. Scanner integrity, freshness and
+    # preparation must all inspect the same canonical read-only Candle Store.
+    from services.candle_store import read_candles
+    rows = read_candles(symbol, 5, now_epoch=observed_at.timestamp())
     latest = str(rows[-1].get("timestamp")) if rows else "NO_5M_CANDLE"
     fingerprint = tuple(
         tuple(str(row.get(field)) for field in ("timestamp", "open", "high", "low", "close", "volume"))
