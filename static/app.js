@@ -1207,6 +1207,7 @@ function renderDataFeedQuality(payload){
  state.dataFeedQuality=payload||{};
  const p=payload||{};
  const progress=p.candle_construction_progress||{};
+  const aggregation=progress.aggregation||p.candle_aggregation||p.feed_diagnostics?.candle_aggregation||p.feed_diagnostics?.socket?.candle_aggregation||{};
  const counts=progress.completed_symbols||{};
  const percentages=progress.percentages||{};
  const quality=p.candle_quality_coverage||{};
@@ -1215,14 +1216,8 @@ function renderDataFeedQuality(payload){
  const coverageTotal=Number(progress.coverage_total_symbols??expected);
  const validation=progress.validation||{};
  const validationCounts=validation.timeframe_symbols_checked||{};
- const stage=String(progress.stage||'IDLE');
- const validating=stage.startsWith('VALIDATING_');
- const phase=stage.endsWith('_1M')?'1m':stage.endsWith('_5M')?'5m':stage.endsWith('_15M')?'15m':null;
- const phaseCounts=progress.timeframe_symbols_checked||{};
- const phaseChecked=phase?Number((validating?validationCounts:phaseCounts)[phase]||0):Number(progress.initial_pass_symbols_checked||0);
- const passComplete=progress.initial_pass_complete===true;
- const active=progress.active_symbol||null;
- const validationStatus=String(validation.status||'PENDING');
+ const stage=String(progress.stage||'EVENT_DRIVEN_AGGREGATION');
+  const validationStatus=String(validation.status||'PENDING');const validationStatus=String(validation.status||'PENDING');
  const transportDiag=p.feed_diagnostics?.transport||{};
  const socket=p.feed_diagnostics?.socket||{};
  const socketRows=Array.isArray(socket.per_symbol)?socket.per_symbol:[];
@@ -1305,9 +1300,14 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   visibleReadyCount+' / '+Number(prep.symbols_expected||prepRows.length||0)+' symbols passed all preparation stages · '+visibleFailureCount+' symbols have incomplete or failed stages');
  const prepTable=$('datafeed-preparation-table');
  if(prepTable)prepTable.innerHTML=prepBody||'<tr><td colspan="7" class="empty-cell">No per-symbol preparation results available yet.</td></tr>';
- set('candle-build-mode',String(progress.mode||'SEQUENTIAL'));
- set('candle-build-active',active?((validating?'VALIDATING · ':'BUILDING · ')+active):('LAST SYMBOL · '+(progress.last_symbol||'—')));
- const auditStatus=String(p.candle_missing_symbols_status||'WAITING').replaceAll('_',' ');
+ set('candle-build-mode',String(progress.mode||aggregation.mode||'EVENT_DRIVEN'));
+  const aggregationStatus=String(aggregation.status||'STARTING').replaceAll('_',' ');
+  set('candle-build-active',
+   'AGGREGATOR '+aggregationStatus+
+   ' · QUEUE '+Number(aggregation.queue_depth||0)+
+   ' · 5M ACK WAIT '+Number(aggregation.waiting_5m_commit||0)+
+   ' · 15M ACK WAIT '+Number(aggregation.waiting_15m_commit||0));
+  const auditStatus=String(p.candle_missing_symbols_status||'WAITING').replaceAll('_',' ');
  set('candle-build-audit-status',auditStatus);
  const fmtCoverage=tf=>{
   const row=timeframeRows.find(item=>item.tf===tf);
@@ -1317,8 +1317,8 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  if(validationStatus==='COMPLETE')validationSummary='COMPLETE · checked 1m '+Number(validationCounts['1m']||0)+'/'+(total||'—')+' · 5m '+Number(validationCounts['5m']||0)+'/'+(total||'—')+' · 15m '+Number(validationCounts['15m']||0)+'/'+(total||'—')+' | '+fmtCoverage('1m')+' · '+fmtCoverage('5m')+' · '+fmtCoverage('15m');
  else if(validationStatus==='RUNNING')validationSummary='RUNNING · checked 1m '+Number(validationCounts['1m']||0)+' · 5m '+Number(validationCounts['5m']||0)+' · 15m '+Number(validationCounts['15m']||0)+' | '+fmtCoverage('1m')+' · '+fmtCoverage('5m')+' · '+fmtCoverage('15m');
  else if(validationStatus==='ERROR'||validationStatus==='INTERRUPTED')validationSummary=validationStatus+(validation.last_error?' · '+validation.last_error:'');
- else if(validationStatus==='STALE')validationSummary='STALE · waiting for all 15m aggregation passes before validation';
- else validationSummary='WAITING · validation starts after all 15m symbols have been processed';
+ else if(validationStatus==='STALE')validationSummary='STALE · waiting for committed Candle Store outputs to be revalidated';
+ else validationSummary='WAITING · read-only validation starts after completed candle publications';
  set('candle-validation-status',validationSummary);
    const stampText=fmtTime;
   const timingBody=$('candle-timing-rows');
