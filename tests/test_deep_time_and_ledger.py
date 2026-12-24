@@ -155,10 +155,16 @@ def test_paper_open_and_close_journal_are_atomic_and_close_is_idempotent(tmp_pat
     initialize_database()
     from services.paper_broker import open_position,close_position
     from core.journal import verify_chain
-    pos=open_position("NSE:ABC-EQ","LONG",1,"99","100","95","115",session_key="strategy_entry:2026-12-07:ABC",tick_size=".05")
-    close_position(pos["position_id"],"105","106","TEST_CLOSE")
+    import services.market_session as market_session
+    monkeypatch.setattr(market_session,"market_session_status",lambda *args,**kwargs:{
+        "calendar_verified":True,"is_trading_day":True,"market_open":True,"clock_verified":True})
+    pos=open_position("NSE:ABC-EQ","LONG",100,"99","100","95","125",
+        session_key="strategy_entry:2026-12-07:ABC",tick_size=".05")
+    now=datetime.now(timezone.utc).timestamp()
+    exit_snapshot=_mock_exit_observation(monkeypatch,"NSE:ABC-EQ","105","106",now,ltp="105.5")
+    close_position(pos["position_id"],"105","106","TEST_CLOSE",quote_snapshot=exit_snapshot)
     with pytest.raises(ValueError,match="already closed"):
-        close_position(pos["position_id"],"105","106","DUPLICATE_CLOSE")
+        close_position(pos["position_id"],"105","106","DUPLICATE_CLOSE",quote_snapshot=exit_snapshot)
     with pytest.raises(ValueError,match="ONE_ENTRY_PER_SYMBOL_PER_DAY"):
         open_position("NSE:ABC-EQ","LONG",1,"99","100","95","115",session_key="strategy_entry:2026-12-07:ABC",tick_size=".05")
     assert verify_chain()["valid"] is True
