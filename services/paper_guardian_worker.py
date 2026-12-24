@@ -77,13 +77,22 @@ def entry_readiness(*, active_positions=None, max_cycle_age_seconds=12):
                 if float(state.get("last_cycle_started_at") or 0) < opened_at:
                     reasons.append("GUARDIAN_HAS_NOT_OBSERVED_ALL_OPEN_POSITIONS")
                     break
-        if state.get("last_error"):
-            reasons.append("GUARDIAN_LAST_CYCLE_FAILED")
-        if state.get("management_status") != "HEALTHY":
-            reasons.append("GUARDIAN_POSITION_MANAGEMENT_DEGRADED")
-        unsafe = {"EXIT_DATA_UNAVAILABLE", "POSITION_MANAGEMENT_ERROR", "TIME_BASED_EXIT_UNAVAILABLE"}
-        if any(isinstance(a, dict) and a.get("action") in unsafe for a in (state.get("last_actions") or [])):
-            reasons.append("GUARDIAN_POSITION_MANAGEMENT_INCOMPLETE")
+    # Heartbeat is written before each cycle. It proves the worker is alive,
+    # not that the latest management pass succeeded. A failed first cycle must
+    # therefore block the first entry too.
+    if state.get("last_error"):
+        reasons.append("GUARDIAN_LAST_CYCLE_FAILED")
+    management_status = state.get("management_status")
+    if management_status == "DEGRADED":
+        reasons.append("GUARDIAN_POSITION_MANAGEMENT_DEGRADED")
+    elif active and management_status != "HEALTHY":
+        reasons.append("GUARDIAN_POSITION_MANAGEMENT_DEGRADED")
+    elif not active and management_status not in {"UNKNOWN", "HEALTHY"}:
+        reasons.append("GUARDIAN_POSITION_MANAGEMENT_STATUS_INVALID")
+    unsafe = {"EXIT_DATA_UNAVAILABLE", "POSITION_MANAGEMENT_ERROR", "TIME_BASED_EXIT_UNAVAILABLE",
+              "GUARDIAN_CYCLE_ERROR"}
+    if any(isinstance(a, dict) and a.get("action") in unsafe for a in (state.get("last_actions") or [])):
+        reasons.append("GUARDIAN_POSITION_MANAGEMENT_INCOMPLETE")
 
     return {"ready": not reasons, "required": True, "reason": ",".join(dict.fromkeys(reasons)) or None,
             "open_positions": len(active), "last_cycle_age_seconds": age, "guardian": state}
