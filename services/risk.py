@@ -35,7 +35,7 @@ def update_peak_equity_drawdown_state(db, *, current_equity, starting_equity, no
             peak=_decimal(previous.get("peak_equity"),"paper_peak_equity")
             if peak<=0:
                 raise ValueError("peak must be positive")
-        except (TypeError,ValueError,json.JSONDecodeError) as exc:
+        except (InvalidOperation,TypeError,ValueError,json.JSONDecodeError) as exc:
             raise ValueError("PAPER_PEAK_EQUITY_STATE_INVALID") from exc
         was_active=previous.get("threshold_active") is True
     else:
