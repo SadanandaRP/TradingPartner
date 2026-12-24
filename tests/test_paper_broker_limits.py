@@ -19,3 +19,13 @@ def test_paper_broker_enforces_configured_two_position_limit():
     for value in (3,4,0,-1,True,2.0,"2"):
         with pytest.raises(ValueError,match="max_open_positions"):
             _validate_max_open_positions(value)
+
+
+def test_manual_paper_api_accepts_quantity_above_legacy_1000_share_cap():
+    from routers.api import Trade
+
+    trade = Trade(
+        symbol="NSE:RELIANCE-EQ", side="LONG", quantity=25000,
+        stop_loss="99", target_price="103",
+    )
+    assert trade.quantity == 25000
