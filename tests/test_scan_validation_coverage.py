@@ -7,6 +7,7 @@ import pytest
 
 from services.scan_validation import (
     _number, _reference_atr, _reference_vwap, _reference_adx,
+    _independent_intraday_structure_evidence, evaluate_two_r_outcome,
     validate_candles, verify_indicators, validate_setup_decision,
     verify_decision_replay,
 )
@@ -253,3 +254,196 @@ def test_decision_replay_reports_every_changed_decision_field():
     result = verify_decision_replay(original, replay)
     assert not result["valid"]
     assert set(result["mismatched_fields"]) == set(original)
+
+
+
+def test_independent_structure_evidence_rejects_misaligned_intraday_rows():
+    rows = series(5)
+    rows[3]["timestamp"] += 60
+    with pytest.raises(ValueError, match="INDEPENDENT_INTRADAY_STRUCTURE_CANDLE_ALIGNMENT_FAILED"):
+        _independent_intraday_structure_evidence(rows, None)
+
+
+@pytest.mark.parametrize("signal,future,reason", [
+    ({"side": "SIDE", "entry_price": "100", "stop_loss": "99"}, [], "INVALID_SIGNAL_SIDE"),
+    ({"side": "LONG", "entry_price": "100", "stop_loss": "100"}, [], "INVALID_OUTCOME_RISK_OR_COSTS"),
+    ({"side": "LONG", "entry_price": "100", "stop_loss": "99"}, [], "INITIAL_STOP_ON_WRONG_SIDE"),
+])
+def test_two_r_outcome_rejects_invalid_side_risk_and_stop(signal, future, reason):
+    with pytest.raises(ValueError, match=reason):
+        evaluate_two_r_outcome(signal, future, costs_per_share="-0.01" if reason.endswith("COSTS") else "0")
+
+
+def test_two_r_outcome_handles_no_future_bars_and_no_touch():
+    rows = series(2)
+    stamp = rows[-1]["timestamp"]
+    signal = {"symbol": "AAA", "side": "LONG", "entry_price": "100",
+              "stop_loss": "99", "trigger_bar_timestamp": stamp}
+    no_future = evaluate_two_r_outcome(signal, [candle(stamp)], costs_per_share="0")
+    assert no_future["outcome"] == "NO_TOUCH"
+    no_touch = evaluate_two_r_outcome(signal, [candle(stamp + 300, h="101.5", low="100.5")])
+    assert no_touch["outcome"] == "NO_TOUCH"
+    assert no_touch["bars_to_event"] is None
+
+
+def test_two_r_outcome_classifies_long_first_touch_and_same_bar_ambiguity():
+    rows = series(2)
+    signal = {"side": "LONG", "entry_price": "100", "stop_loss": "99",
+              "trigger_bar_timestamp": rows[-1]["timestamp"]}
+    future_stamp = rows[-1]["timestamp"] + 300
+    target = evaluate_two_r_outcome(signal, [candle(future_stamp, h="102", low="100")])
+    assert target["outcome"] == "TWO_R_FIRST"
+    stop = evaluate_two_r_outcome(signal, [candle(future_stamp, h="101", low="99")])
+    assert stop["outcome"] == "STOP_FIRST"
+    ambiguous = evaluate_two_r_outcome(signal, [candle(future_stamp, h="102", low="99")])
+    assert ambiguous["outcome"] == "AMBIGUOUS_SAME_BAR"
+
+
+def test_two_r_outcome_covers_short_cost_and_invalid_future_range():
+    rows = series(2)
+    signal = {"side": "SHORT", "entry_price": "100", "stop_loss": "101",
+              "trigger_bar_timestamp": rows[-1]["timestamp"]}
+    stamp = rows[-1]["timestamp"] + 300
+    result = evaluate_two_r_outcome(signal, [candle(stamp, h="100.5", low="97.8")],
+                                    costs_per_share="0.1")
+    assert result["outcome"] == "TWO_R_FIRST"
+    with pytest.raises(ValueError, match="INVALID_FUTURE_CANDLE_RANGE"):
+        evaluate_two_r_outcome(signal, [candle(stamp, h="99", low="100")])
+
+
+def _optional_setup_fixture():
+    from services.scan_validation import _independent_intraday_structure_evidence
+
+    base = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
+    rows = [
+        candle(base, o="100", h="101", low="99", c="100.5"),
+        candle(base + 300, o="100.5", h="103", low="100", c="102"),
+        candle(base + 600, o="102", h="105", low="101", c="104"),
+        candle(base + 900, o="104", h="104.5", low="103.5", c="104"),
+        candle(base + 1200, o="104", h="106", low="103.8", c="105.8"),
+    ]
+    fifteen_base = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
+    fifteen = [
+        candle(fifteen_base + index * 900,
+               o=str(90 + index / 100), h=str(91 + index / 100),
+               low=str(89 + index / 100), c=str(90.5 + index / 100))
+        for index in range(30)
+    ]
+    evidence = sorted(_independent_intraday_structure_evidence(rows, fifteen))
+    reported = [
+        {"timeframe": tf, "kind": kind, "timestamp": stamp, "price": str(price)}
+        for tf, kind, stamp, price in evidence
+    ]
+    obstacles = [str(price) for _tf, _kind, _stamp, price in evidence]
+    pullback_low, pullback_high = Decimal("103.5"), Decimal("104.5")
+    atr = Decimal("1")
+    entry, stop, target = Decimal("105.8"), Decimal("103.0"), Decimal("111.4")
+    one_r = entry - stop
+    session_high = max(Decimal(row["high"]) for row in rows)
+    session_low = min(Decimal(row["low"]) for row in rows)
+    available = Decimal("0.85") * Decimal("30") - (session_high - session_low)
+    signal = {
+        "status": "SIGNAL", "side": "LONG",
+        "trigger_bar_timestamp": rows[-1]["timestamp"],
+        "entry_reference": str(entry), "stop_loss": str(stop),
+        "target_price": str(target), "one_r": str(one_r),
+        "runway_r": str(available / one_r), "score": "100",
+        "module_scores": {
+            "adx_momentum": "100", "dual_relative_strength": "100",
+            "time_of_day_rvol": "100", "golden_retracement": "100",
+            "candle_conviction_spread": "100",
+        },
+        "setup_window": {"impulse_bars": 3, "pullback_bars": 1},
+        "runway_constraints": {
+            "pullback_low": str(pullback_low), "pullback_high": str(pullback_high),
+            "atr14": str(atr), "adr_abs": "30", "day_open": "100",
+            "session_high": str(session_high), "session_low": str(session_low),
+            "spread_pct": "0", "obstacles": obstacles,
+            "intraday_obstacle_evidence": reported,
+        },
+    }
+    reference = {"atr14": "1", "vwap": "104", "adx14_15m": "22"}
+    return rows, fifteen, signal, reference
+
+
+def test_setup_decision_reconstructs_impulse_pullback_15m_and_runway():
+    rows, fifteen, signal, reference = _optional_setup_fixture()
+    result = validate_setup_decision(
+        signal, rows, candles_15m=fifteen, reference_indicators=reference,
+        minimum_score=75, tick_size="0.05",
+    )
+    assert result["valid"] is True
+    assert result["checks"]["impulse_pullback_reconstruction"] == "PASS"
+    assert result["checks"]["independent_15m_adx"] == "PASS"
+    assert result["checks"]["independent_2r_runway"] == "PASS"
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("window_length", "INVALID_IMPULSE_PULLBACK_WINDOW_LENGTH"),
+    ("window_missing", "SETUP_WINDOW_NOT_IN_CURRENT_SESSION_CANDLES"),
+    ("window_gap", "INDEPENDENT_SETUP_WINDOW_GAP_OR_LENGTH_MISMATCH"),
+    ("impulse_direction", "IMPULSE_DIRECTION_DOES_NOT_MATCH_SIGNAL_SIDE"),
+    ("impulse_range", "IMPULSE_RANGE_INVALID"),
+    ("retracement", "INDEPENDENT_PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"),
+    ("adx_input", "INDEPENDENT_15M_ADX_INPUT_UNAVAILABLE"),
+    ("adx_low", "INDEPENDENT_15M_ADX_BELOW_18"),
+    ("runway_missing", "RUNWAY_CONSTRAINT_INPUTS_MISSING"),
+    ("pullback_extremes", "REPORTED_PULLBACK_EXTREMES_DO_NOT_MATCH_COMPLETED_CANDLES"),
+    ("atr_mismatch", "REPORTED_RUNWAY_ATR_DIFFERS_FROM_INDEPENDENT_ATR"),
+    ("structure_mismatch", "INTRADAY_STRUCTURE_EVIDENCE_DOES_NOT_MATCH_COMPLETED_CANDLES"),
+    ("obstacle_missing", "INTRADAY_STRUCTURE_MISSING_FROM_RUNWAY_OBSTACLES"),
+    ("invalid_runway", "RUNWAY_CONSTRAINT_INPUT_INVALID"),
+    ("session_range", "SESSION_RANGE_DOES_NOT_MATCH_COMPLETED_CANDLES"),
+    ("stop_mismatch", "STRUCTURAL_STOP_DOES_NOT_MATCH_PULLBACK_AND_ATR"),
+    ("runway_short", "INDEPENDENT_MINIMUM_2R_RUNWAY_FAILED"),
+    ("runway_report", "REPORTED_RUNWAY_R_DOES_NOT_MATCH_INDEPENDENT_RECALCULATION"),
+    ("target_boundary", "TARGET_OUTSIDE_INDEPENDENT_2R_RUNWAY_BOUNDARY"),
+])
+def test_setup_decision_rejects_independent_setup_and_runway_mutations(mutation, reason):
+    rows, fifteen, signal, reference = _optional_setup_fixture()
+    if mutation == "window_length":
+        signal["setup_window"]["impulse_bars"] = 2
+    elif mutation == "window_missing":
+        signal["setup_window"] = {"impulse_bars": 5, "pullback_bars": 4}
+    elif mutation == "window_gap":
+        rows[1]["timestamp"] += 60
+    elif mutation == "impulse_direction":
+        rows[2]["close"] = "99"
+    elif mutation == "impulse_range":
+        for row in rows[:3]:
+            row.update({"open": "100", "high": "100", "low": "100", "close": "101"})
+    elif mutation == "retracement":
+        rows[3]["low"] = "100.5"
+    elif mutation == "adx_input":
+        fifteen = fifteen[:29]
+    elif mutation == "adx_low":
+        reference["adx14_15m"] = "17.9"
+    elif mutation == "runway_missing":
+        signal.pop("runway_constraints")
+    elif mutation == "pullback_extremes":
+        signal["runway_constraints"]["pullback_low"] = "103.6"
+    elif mutation == "atr_mismatch":
+        signal["runway_constraints"]["atr14"] = "1.1"
+    elif mutation == "structure_mismatch":
+        signal["runway_constraints"]["intraday_obstacle_evidence"] = []
+    elif mutation == "obstacle_missing":
+        signal["runway_constraints"]["obstacles"] = []
+    elif mutation == "invalid_runway":
+        signal["runway_constraints"]["adr_abs"] = "0"
+    elif mutation == "session_range":
+        signal["runway_constraints"]["session_high"] = "105.9"
+    elif mutation == "stop_mismatch":
+        signal["stop_loss"] = "102.95"
+        signal["one_r"] = "2.85"
+    elif mutation == "runway_short":
+        signal["runway_constraints"]["adr_abs"] = "10"
+    elif mutation == "runway_report":
+        signal["runway_r"] = "2.5"
+    elif mutation == "target_boundary":
+        signal["target_price"] = "130"
+    result = validate_setup_decision(
+        signal, rows, candles_15m=fifteen, reference_indicators=reference,
+        minimum_score=75, tick_size="0.05",
+    )
+    assert result["valid"] is False
+    assert result["failure_reason"] == reason

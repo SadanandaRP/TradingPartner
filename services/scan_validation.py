@@ -53,14 +53,15 @@ def _independent_intraday_structure_evidence(candles_5m, candles_15m):
         # excluded to avoid treating its own wick as an obstacle to its close.
         provisional_end = len(rows) - 1
         provisional_start = max(0, provisional_end - 5)
-        if provisional_end > provisional_start:
-            window = range(provisional_start, provisional_end)
-            high_index = max(window, key=lambda item: highs[item])
-            low_index = min(window, key=lambda item: lows[item])
-            evidence.append((timeframe, "PROVISIONAL_RECENT_HIGH",
-                             stamps[high_index], highs[high_index]))
-            evidence.append((timeframe, "PROVISIONAL_RECENT_LOW",
-                             stamps[low_index], lows[low_index]))
+        # With at least five rows, the preceding-bar window is guaranteed
+        # non-empty; avoid an unreachable conditional branch here.
+        window = range(provisional_start, provisional_end)
+        high_index = max(window, key=lambda item: highs[item])
+        low_index = min(window, key=lambda item: lows[item])
+        evidence.append((timeframe, "PROVISIONAL_RECENT_HIGH",
+                         stamps[high_index], highs[high_index]))
+        evidence.append((timeframe, "PROVISIONAL_RECENT_LOW",
+                         stamps[low_index], lows[low_index]))
     return set(evidence)
 
 
