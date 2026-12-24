@@ -1299,7 +1299,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   prep.status==='MARKET_CLOSED'?'MARKET CLOSED · PREPARATION PAUSED':
   visibleReadyCount+' / '+Number(prep.symbols_expected||prepRows.length||0)+' symbols passed all preparation stages · '+visibleFailureCount+' symbols have incomplete or failed stages');
  const prepTable=$('datafeed-preparation-table');
- if(prepTable)prepTable.innerHTML=prepBody||'<tr><td colspan="7" class="empty-cell">No per-symbol preparation results available yet.</td></tr>';
+ if(prepTable)prepTable.innerHTML=prepBody;
  set('candle-build-mode',String(progress.mode||aggregation.mode||'EVENT_DRIVEN'));
   const aggregationStatus=String(aggregation.status||'STARTING').replaceAll('_',' ');
   set('candle-build-active',
