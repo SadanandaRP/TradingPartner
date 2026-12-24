@@ -1804,7 +1804,10 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             _record_paper_entry(symbol,{"status":"OPENED","attempted":True,
                 "completed_stage":paper_stage,"checks":paper_context,
                 "position_id":position.get("position_id") if isinstance(position,dict) else None,
-                "quantity":qty,"entry_price":str(entry),"stop_loss":str(stop),"target_price":str(target)})
+                "quantity":qty,"entry_price":str(entry),"stop_loss":str(stop),"target_price":str(target),
+                "entry_liquidity_mode":position.get("entry_liquidity_mode","L1_BEST_BID_ASK"),
+                "entry_spread_pct":position.get("entry_spread_pct"),
+                "stop_slippage_multiplier":position.get("stop_slippage_multiplier")})
         except Exception as exc:
             reason=str(exc)
             append_event("STRATEGY_SCAN_DECISION",{"symbol":symbol,"status":"ENTRY_REJECTED",
