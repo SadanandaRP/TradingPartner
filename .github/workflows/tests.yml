@@ -55,6 +55,7 @@ jobs:
           tests/test_risk_budget.py
           tests/test_risk_concentration_integration.py
           tests/test_data_feed_quality.py
+          tests/test_dashboard_ui_contract.py
           tests/test_api_diagnostic_fixes.py
           tests/test_candle_store_scanner_bundle.py
           tests/test_historical_validation.py
