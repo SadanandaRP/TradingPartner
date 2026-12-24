@@ -9,6 +9,16 @@ def _bar(timestamp):
             "low": 99, "close": 100, "volume": 1000}
 
 
+def _install_store_bundle(monkeypatch, m5, m15, generation):
+    from services import candle_store
+    monkeypatch.setattr(candle_store, "read_bundle", lambda *args, **kwargs: {
+        "store_status": "RUNNING", "store_worker_alive": True,
+        "store_queue_depth": 0, "overflow_latched": False,
+        "store_last_error": None, "feed_generation": generation,
+        "5m": list(m5), "15m": list(m15),
+    })
+
+
 def test_shared_preparation_validates_and_returns_per_symbol_bundle(monkeypatch):
     prep._PREPARED.clear()
     now = datetime.now(timezone.utc)
@@ -34,6 +44,7 @@ def test_shared_preparation_validates_and_returns_per_symbol_bundle(monkeypatch)
         return bundle
 
     monkeypatch.setattr(prep, "strategy_candle_bundle", build)
+    _install_store_bundle(monkeypatch, m5, m15, "gen-7")
     result = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now)
 
     assert result["status"] == "READY"
@@ -61,6 +72,7 @@ def test_preparation_cache_reuses_same_symbol_timestamp_and_generation(monkeypat
     }
     monkeypatch.setattr(prep, "strategy_candle_bundle",
                         lambda *args, **kwargs: (calls.append(1) or bundle))
+    _install_store_bundle(monkeypatch, m5, bundle["candles_15m"], "gen-cache")
     first = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now)
     second = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now)
 
@@ -76,6 +88,7 @@ def test_invalid_five_minute_candles_are_rejected_before_sync(monkeypatch):
                         lambda rows: {"valid": False, "errors": ["BAD_OHLC"]})
     monkeypatch.setattr(prep, "strategy_candle_bundle",
                         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not sync")))
+    _install_store_bundle(monkeypatch, m5, [], "gen-invalid")
     result = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now)
     assert result["status"] == "CANDLE_INVALID"
     assert result["reason"] == "FIVE_MINUTE_CANDLE_INTEGRITY_FAILED"
@@ -111,6 +124,7 @@ def test_stale_fifteen_minute_feed_is_a_specific_per_symbol_rejection(monkeypatc
         "current_session_cumulative_volume": 1000,
         "current_session_cumulative_volume_timestamp": now.timestamp(),
     })
+    _install_store_bundle(monkeypatch, m5, stale_m15, "gen-stale-15m")
 
     result = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now)
 
@@ -135,6 +149,7 @@ def test_feed_generation_change_invalidates_prepared_snapshot_cache(monkeypatch)
             "current_5m_volume_diagnostics": [],
         }
     monkeypatch.setattr(prep, "strategy_candle_bundle", build)
+    _install_store_bundle(monkeypatch, m5, [_bar(now.timestamp() - 1200)], "1")
 
     first = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now, feed_generation=1)
     second = prep.prepare_intraday_feed("NSE:RELIANCE-EQ", m5, now, feed_generation=2)
