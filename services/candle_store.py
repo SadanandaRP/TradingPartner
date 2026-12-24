@@ -215,6 +215,17 @@ def _price_is_valid(row: dict) -> bool:
         return False
 
 
+def _same_candle_payload(left: dict, right: dict) -> bool:
+    """Compare candle content without treating publication receipts as corrections."""
+    receipt_fields = {
+        "store_publication_id", "store_published_at", "store_ingested_at",
+    }
+    return (
+        {key: value for key, value in left.items() if key not in receipt_fields}
+        == {key: value for key, value in right.items() if key not in receipt_fields}
+    )
+
+
 def _valid_row(source_row: dict, minutes: int, now: float, source: str):
     try:
         stamp = int(source_row["timestamp"])
@@ -321,7 +332,14 @@ def _writer_worker() -> None:
                                 and previous_source == "FYERS_SOCKET_CANDLE_BUILDER"):
                             duplicates += 1
                             continue
-                        if previous == row:
+                        if _same_candle_payload(previous, row):
+                            # Refresh only receipt metadata; unchanged OHLCV and
+                            # construction evidence remains a duplicate, not a correction.
+                            for field in (
+                                "store_publication_id", "store_published_at",
+                                "store_ingested_at",
+                            ):
+                                previous[field] = row.get(field)
                             duplicates += 1
                             continue
                         corrected += 1
