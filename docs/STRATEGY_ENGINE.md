@@ -7,20 +7,20 @@ The strategy engine evaluates market data and proposes research signals. It does
 ## Market data and timeframe flow
 
 - Configured universe: 1–50 NIFTY 50 equities (default 50), plus NIFTY 50 and India VIX index context.
-- Startup preload supplies fresh 5-minute and daily provider history. The scanner reads local persisted history; historical-candle REST calls do not run inside scanner cycles.
+- Startup preload supplies fresh 5-minute and daily provider history. Validated 5m history and real 15m aggregates are ingested into Candle Store; the scanner reads intraday candles from its read-only interface and daily context from local persisted history. Historical-candle REST calls do not run inside scanner cycles.
 - Current-session 1-minute candles are built from observed FYERS WebSocket ticks. Completed 1-minute candles feed completed 5-minute candles; completed 5-minute candles feed completed 15-minute candles. No synthetic candles are created.
 - Strategy research uses completed 5-minute bars for entry structure and completed 15-minute bars for higher-timeframe confirmation/ADX context. Forming candles are not treated as completed.
 
 ## Indicators
 
-The separate rolling-indicator worker publishes diagnostic snapshots:
+The separate rolling-indicator worker polls Candle Store revisions and publishes diagnostic indicator values:
 - EMA20: 5-minute close series, SMA seed followed by EMA recurrence.
 - ATR14: 5-minute true range with Wilder smoothing.
 - VWAP: 5-minute typical-price/volume accumulation reset by IST session date.
 - RVOL20: current 5-minute volume divided by the average of the preceding 20 completed 5-minute bars.
 - ADX14: 15-minute conventional Wilder calculation. Directional movement and true range are Wilder-smoothed before DI/DX; ADX is seeded and smoothed from DX.
 
-The indicator worker is asynchronous, consumes detached completed-candle snapshots, and reads history from local preload storage. It does not call FYERS or block the socket. A WARMING/ERROR snapshot is not a valid numeric signal; indicator status does not bypass scanner or paper-entry gates.
+The indicator worker is asynchronous and reads detached completed rows from Candle Store, including history-provenanced warm-up data. It does not call FYERS, mutate the store or block the socket. A WARMING/ERROR snapshot is not a valid numeric signal; indicator status does not bypass scanner or paper-entry gates.
 
 ## Signal setup and scoring
 
