@@ -912,6 +912,26 @@ def _validate_completed_candles(symbols, *, now_epoch):
                         construction_diagnostic["worker_expected_next_timestamp"] = (
                             worker_symbol_state.get("five_minute_expected_next")
                         )
+                        construction_diagnostic["worker_last_1m_timestamp"] = (
+                            worker_symbol_state.get("last_1m_timestamp")
+                        )
+                        construction_diagnostic["worker_last_blocker"] = (
+                            worker_symbol_state.get("last_blocker")
+                        )
+                        construction_diagnostic["worker_accepted_1m_count"] = len(source_rows)
+                        if not source_rows:
+                            worker_blocker = worker_symbol_state.get("last_blocker")
+                            if worker_blocker == "WAITING_FOR_FIRST_MINUTE_OF_5M_INTERVAL":
+                                construction_diagnostic["status"] = "WAITING"
+                                construction_diagnostic["reason"] = worker_blocker
+                            elif worker_blocker:
+                                construction_diagnostic["status"] = "BLOCKED"
+                                construction_diagnostic["reason"] = worker_blocker
+                            else:
+                                construction_diagnostic["status"] = "WAITING"
+                                construction_diagnostic["reason"] = (
+                                    "WAITING_FOR_FIRST_VALID_COMPLETED_1M_EVENT"
+                                )
                     construction_diagnostic["diagnostic_available"] = True
                     if minutes == 15:
                         construction_diagnostic["required_for_scanner"] = (
