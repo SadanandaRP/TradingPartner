@@ -9,8 +9,10 @@ from decimal import Decimal, InvalidOperation
 
 from services.execution_contract import build_executable_order_terms
 from services.candidate_economics import round_trip_net_reward_risk, size_quantity_for_risk
-from services.paper_risk_config import (CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT,
-    GLOBAL_ACTIVE_STOP_RISK_PCT, MIS_MAX_LEVERAGE)
+from services.paper_risk_config import (
+    CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT,
+    MIS_MAX_LEVERAGE, MAX_OPEN_POSITIONS, RISK_PER_TRADE_PCT, MINIMUM_REWARD_RISK,
+)
 
 
 def evaluate_entry_policy(
@@ -23,6 +25,25 @@ def evaluate_entry_policy(
     """Calculate a 4x-capped simulated MIS position using essential trade limits."""
     if not isinstance(positions, list):
         raise ValueError("POSITION_SNAPSHOT_MUST_BE_A_LIST")
+    if (not isinstance(max_open_positions, int) or isinstance(max_open_positions, bool)
+            or not 1 <= max_open_positions <= MAX_OPEN_POSITIONS):
+        raise ValueError("MAX_OPEN_POSITIONS_EXCEEDS_CONFIGURED_LIMIT")
+    try:
+        requested_risk_pct = Decimal(str(risk_pct))
+        requested_minimum_rr = Decimal(str(minimum_reward_risk))
+        requested_participation_pct = Decimal(str(participation_cap_pct))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError("PAPER_ENTRY_POLICY_LIMIT_CONFIGURATION_INVALID")
+    if (not requested_risk_pct.is_finite() or requested_risk_pct <= 0
+            or requested_risk_pct > RISK_PER_TRADE_PCT):
+        raise ValueError("RISK_PER_TRADE_EXCEEDS_CONFIGURED_LIMIT")
+    if (not requested_minimum_rr.is_finite()
+            or requested_minimum_rr < MINIMUM_REWARD_RISK):
+        raise ValueError("MINIMUM_REWARD_RISK_BELOW_CONFIGURED_FLOOR")
+    if (not requested_participation_pct.is_finite()
+            or requested_participation_pct <= 0
+            or requested_participation_pct > MAX_PARTICIPATION_PCT):
+        raise ValueError("PARTICIPATION_CAP_EXCEEDS_CONFIGURED_LIMIT")
     terms = build_executable_order_terms(signal, quote)
     security_decision = None
     if security_control is not None:
@@ -82,9 +103,9 @@ def evaluate_entry_policy(
         raise ValueError("CURRENT_SYMBOL_5M_VOLUME_UNAVAILABLE")
     sizing = size_quantity_for_risk(
         equity=account_equity, entry_price=entry, stop_price=stop,
-        side=terms["side"], risk_pct=risk_pct, available_funds=margin_budget,
+        side=terms["side"], risk_pct=requested_risk_pct, available_funds=margin_budget,
         leverage_factor=MIS_MAX_LEVERAGE,
-        participation_cap_pct=participation_cap_pct, bar_volume=volume,
+        participation_cap_pct=requested_participation_pct, bar_volume=volume,
         spread_pct=canonical_spread_pct, entry_price_is_executable=True,
         tick_size=terms["tick_size"],
     )
@@ -103,7 +124,7 @@ def evaluate_entry_policy(
         quantity=quantity, side=terms["side"], spread_pct=canonical_spread_pct,
         entry_price_is_executable=True, tick_size=terms["tick_size"],
     )
-    if Decimal(economics["net_reward_risk"]) < Decimal(str(minimum_reward_risk)):
+    if Decimal(economics["net_reward_risk"]) < requested_minimum_rr:
         raise ValueError("NET_REWARD_RISK_BELOW_MINIMUM:" + economics["net_reward_risk"])
     return {
         "approved": True, "order_terms": terms, "quantity": quantity,
