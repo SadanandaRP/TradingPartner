@@ -17,11 +17,21 @@ def evaluate_entry_policy(
     active_bar: dict, sector_map: dict, risk_pct="2.00",
     minimum_reward_risk="2.00", max_open_positions=2,
     participation_cap_pct=MAX_PARTICIPATION_PCT, daily_stats=None,
+    security_control=None,
 ) -> dict:
     """Calculate a 4x-capped simulated MIS position using essential trade limits."""
     if not isinstance(positions, list):
         raise ValueError("POSITION_SNAPSHOT_MUST_BE_A_LIST")
     terms = build_executable_order_terms(signal, quote)
+    security_decision = None
+    if security_control is not None:
+        from services.security_controls import evaluate_security_control
+        security_decision = evaluate_security_control(
+            security_control, side=terms["side"], ltp=quote.get("ltp"),
+        )
+        if not security_decision["allowed"]:
+            raise ValueError("SECURITY_REGULATORY_CONTROL_BLOCKED:"
+                             + ",".join(security_decision["reasons"]))
     bid=Decimal(str(quote.get("bid")));ask=Decimal(str(quote.get("ask")))
     midpoint=(bid+ask)/Decimal("2")
     if not bid.is_finite() or not ask.is_finite() or bid<=0 or ask<bid or midpoint<=0:
@@ -108,4 +118,5 @@ def evaluate_entry_policy(
         "active_stop_risk_rupees": str(active_stop_risk + candidate_stop_risk),
         "legacy_spread_proxy_symbols": legacy_spread_proxy_symbols,
         "active_stop_risk_pct": str(active_stop_risk_pct),
+        "security_control": security_decision,
     }
