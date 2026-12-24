@@ -100,6 +100,7 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     return {
         "valid": True, "reason": None, "symbol": symbol,
         "trigger_bar_timestamp": expected,
+        "active_feed_generation": active_generation,
         "trigger_bar_source": latest_five.get("source"),
         "trigger_bar_store_source": latest_five.get("store_ingest_source"),
         "trigger_bar_constituents": 5,
