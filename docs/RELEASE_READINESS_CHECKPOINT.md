@@ -3,7 +3,7 @@
 Last updated: 2026-12-25 (IST)
 Working branch: `main`
 Baseline HEAD inspected: `514e90850a7278ba98a02df6377a536f7534407a`
-Latest source HEAD before this checkpoint update: `574242936f9bccf7e71340a54bf12735dc077e23`
+Latest source HEAD before this checkpoint update: `59d13124e6188b6845f7fa9ed8bef2c85f04479f`
 
 ## Purpose and recovery rule
 
@@ -71,6 +71,7 @@ FYERS WebSocket ticks -> completed 1m -> completed 5m -> completed 15m -> canoni
 
 - Initial inspected `main` HEAD: `514e90850a7278ba98a02df6377a536f7534407a`.
 - Subsequent source commits: `046682b223fcdcccd630423ecb6837215007bfc0`, `574242936f9bccf7e71340a54bf12735dc077e23`.
+  - `59d13124e6188b6845f7fa9ed8bef2c85f04479f`: corrected the historical v22 status document, which incorrectly described 1× cash-only sizing as current; it now records the active 2-position, 4× paper MIS simulation ceiling and clarifies that broker margin eligibility is not verified.
 - Parent: `370bd220c7c5dfb3503dc2506af70f984e771ca1`.
 - Prior parent: `61139c4e0b722b01ccc3028dfbd1bbb9f5e6d8f3`.
 - Recursive tree: 274 entries; not truncated.
@@ -117,7 +118,7 @@ Latest automatically triggered run #4485: `51655706603`, job `159672426189`, com
 - Syntax: latest CI syntax checks passed; whole-project readiness still not established.
 - Automated regression: latest CI failed (31 failures, 1007 passes).
 - Manual tests: not authorized; do not run.
-- Full layer-by-layer audit: in progress; only focused source review completed so far.
+- Full layer-by-layer audit: in progress; focused source review now includes paper broker, guardian, risk, execution contract/policy, scanner preparation, rolling indicators, entry authority, history adapter, and lifecycle/docs. Dashboard/API end-to-end contract review remains pending.
 - Two source-level fixes committed on `main` as above; neither has been test-verified because manual tests are not authorized.
 - Root-cause triage of CI failures: pending.
 - Dashboard/API end-to-end verification: pending.
@@ -139,4 +140,4 @@ Latest automatically triggered run #4485: `51655706603`, job `159672426189`, com
 ## Change log
 
 - 2026-12-25: Created initial durable checkpoint from the inspected `main` HEAD and latest available CI evidence.
-- 2026-12-25: Triaged CI #4485 failure log; corrected manual paper-entry preflight diagnostic ordering and per-symbol scanner-preparation summary semantics. No tests were run manually. Current main source HEAD before checkpoint refresh: `574242936f9bccf7e71340a54bf12735dc077e23`.
+- 2026-12-25: Triaged CI #4485 failure log; corrected manual paper-entry preflight diagnostic ordering and per-symbol scanner-preparation summary semantics. Reconciled stale v22 documentation with the active paper MIS configuration. No tests were run manually. Current main source HEAD before checkpoint refresh: `59d13124e6188b6845f7fa9ed8bef2c85f04479f`.
