@@ -58,25 +58,37 @@ def entry_readiness(*, active_positions=None, max_cycle_age_seconds=12):
         reasons.append("GUARDIAN_HEARTBEAT_STALE")
 
     age = None
+    last_cycle_at = None
+    try:
+        last_cycle_at = float(state.get("last_cycle_at"))
+        age = time.time() - last_cycle_at
+    except (TypeError, ValueError, OverflowError):
+        age = None
+    if age is None or age < 0 or age > max_cycle_age_seconds:
+        reasons.append("GUARDIAN_CYCLE_STALE")
+    try:
+        worker_started_at = float(state.get("started_at"))
+    except (TypeError, ValueError, OverflowError):
+        worker_started_at = None
+    if (last_cycle_at is None or worker_started_at is None
+            or last_cycle_at < worker_started_at):
+        reasons.append("GUARDIAN_NO_COMPLETED_CYCLE_AFTER_WORKER_START")
     if active:
-        try:
-            age = time.time() - float(state.get("last_cycle_at"))
-        except (TypeError, ValueError, OverflowError):
-            age = None
-        if age is None or age < 0 or age > max_cycle_age_seconds:
-            reasons.append("GUARDIAN_CYCLE_STALE")
-        if age is not None:
-            from datetime import datetime
-            for position in active:
-                raw_opened = position.get("opened_at")
-                try:
-                    opened_at = datetime.fromisoformat(str(raw_opened).replace("Z", "+00:00")).timestamp()
-                except (TypeError, ValueError, OverflowError):
-                    reasons.append("GUARDIAN_POSITION_OPEN_TIME_INVALID")
-                    continue
-                if float(state.get("last_cycle_started_at") or 0) < opened_at:
-                    reasons.append("GUARDIAN_HAS_NOT_OBSERVED_ALL_OPEN_POSITIONS")
-                    break
+        from datetime import datetime
+        for position in active:
+            raw_opened = position.get("opened_at")
+            try:
+                opened_at = datetime.fromisoformat(str(raw_opened).replace("Z", "+00:00")).timestamp()
+            except (TypeError, ValueError, OverflowError):
+                reasons.append("GUARDIAN_POSITION_OPEN_TIME_INVALID")
+                continue
+            try:
+                cycle_started_at = float(state.get("last_cycle_started_at") or 0)
+            except (TypeError, ValueError, OverflowError):
+                cycle_started_at = 0
+            if cycle_started_at < opened_at:
+                reasons.append("GUARDIAN_HAS_NOT_OBSERVED_ALL_OPEN_POSITIONS")
+                break
     # Heartbeat is written before each cycle. It proves the worker is alive,
     # not that the latest management pass succeeded. A failed first cycle must
     # therefore block the first entry too.
