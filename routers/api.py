@@ -229,6 +229,8 @@ def data_feed_quality():
   reasons.append("CANDLE_STORE_PUBLICATION_OVERFLOW_REQUIRES_RECONCILIATION")
  if store.get("last_error"):
   reasons.append("CANDLE_STORE_WRITER_ERROR")
+ if int(store.get("queue_depth") or 0) > 1024:
+  reasons.append("CANDLE_STORE_BACKLOG_EXCESSIVE")
  missing_5m = list(audit.get("symbols_missing_live_5m") or [])
  missing_15m = list(audit.get("symbols_missing_15m") or [])
  if missing_5m:
@@ -239,6 +241,7 @@ def data_feed_quality():
   store.get("status") == "RUNNING"
   and store.get("worker_alive") is True
   and store.get("overflow_latched") is not True
+  and int(store.get("queue_depth") or 0) <= 1024
   and not store.get("last_error")
  )
  candle_gate_valid = not missing_5m and not missing_15m
