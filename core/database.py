@@ -47,6 +47,13 @@ def initialize_database():
           "realised_r":"TEXT",
           "profit_given_back_r":"TEXT",
           "excursion_json":"TEXT NOT NULL DEFAULT '{}'",
+          "entry_spread_pct":"TEXT",
+          "stop_slippage_multiplier":"TEXT",
+          "entry_liquidity_mode":"TEXT",
+          "observed_exit_price":"TEXT",
+          "modeled_exit_slippage_per_share":"TEXT",
+          "exit_liquidity_mode":"TEXT",
+          "exit_reason":"TEXT",
         }
         for name,definition in migrations.items():
             if name not in existing:
