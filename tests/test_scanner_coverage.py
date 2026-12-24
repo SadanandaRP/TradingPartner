@@ -23,6 +23,8 @@ def _valid_master_payload():
         payload[ticker] = {
             "symTicker": ticker, "exchange": 10, "segment": 10,
             "exInstType": 0, "tradeStatus": 1, "tickSize": "0.05",
+            "exSeries": "EQ", "asmGsmVal": "", "upperPrice": "110",
+            "lowerPrice": "90", "previousClose": "100", "isCasEligible": True,
         }
     return payload
 
