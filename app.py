@@ -38,6 +38,7 @@ async def lifespan(app: FastAPI):
         reset_history_cache_for_new_process()
 
         from services.candle_store import start_worker as start_candle_store_worker
+        from services.quote_snapshot_store import start_worker as start_quote_snapshot_store_worker
         from services.paper_guardian_worker import start_guardian_worker
         from services.rolling_indicators import start_rolling_indicator_worker
         from services.research_scanner_worker import start_research_scanner
@@ -51,6 +52,8 @@ async def lifespan(app: FastAPI):
         # or history-preload worker can publish into it.
         start_candle_store_worker()
         initialize_startup_alignment()
+        # Copy existing socket quote snapshots independently of scanner runs.
+        start_quote_snapshot_store_worker()
         start_guardian_worker()
         start_rolling_indicator_worker()
         # Authenticated socket and history workers start together at the next 5-minute boundary.
@@ -93,6 +96,14 @@ async def _stop_background_services():
     from services.rolling_indicators import stop_rolling_indicator_worker
     from services.premarket_intelligence import stop_premarket_worker
     from services.deferred_research_scheduler import stop_scheduler
+
+    quote_store_state = {}
+    try:
+        from services.quote_snapshot_store import stop_worker as stop_quote_snapshot_store_worker
+        quote_store_state = stop_quote_snapshot_store_worker(timeout=2.0)
+    except Exception as exc:
+        logger.exception("Quote Snapshot Store shutdown failed")
+        quote_store_state = {"worker_alive": True, "shutdown_error": type(exc).__name__}
 
     tasks = (
         ("fyers_socket", stop_fyers_data_socket),
@@ -137,6 +148,10 @@ async def _stop_background_services():
         thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
     still_running = [thread.name for thread in threads if thread.is_alive()]
+    if quote_store_state.get("worker_alive"):
+        still_running.append("quote_snapshot_store:worker_alive")
+    if quote_store_state.get("shutdown_error"):
+        still_running.append("quote_snapshot_store:shutdown_error")
     for name, result in results.items():
         active = []
         for key in ("worker_alive", "thread_alive", "worker_detached", "research_workers_alive",
@@ -260,12 +275,14 @@ def healthz():
     from services.research_scanner_worker import snapshot as scanner_snapshot
     from services.fyers_data_socket import snapshot as socket_snapshot
     from services.rolling_indicators import snapshot as rolling_indicator_snapshot
+    from services.quote_snapshot_store import snapshot as quote_snapshot_store_snapshot
     from services.premarket_intelligence import snapshot as premarket_snapshot
 
     guardian = guardian_snapshot()
     scanner = scanner_snapshot()
     socket = socket_snapshot()
     rolling_indicators = rolling_indicator_snapshot()
+    quote_snapshot_store = quote_snapshot_store_snapshot()
     premarket = premarket_snapshot()
     from services.worker_health import evaluate_worker_health
     worker_health = evaluate_worker_health(
@@ -278,6 +295,7 @@ def healthz():
         "live_orders_enabled": False,
         "worker_health": worker_health,
         "rolling_indicators": rolling_indicators,
+        "quote_snapshot_store": quote_snapshot_store,
         "workers": {
             "paper_guardian": guardian,
             "research_scanner": {

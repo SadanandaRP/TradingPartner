@@ -1519,6 +1519,15 @@ const expectedForTimeframe=(tf)=>{
   const transportTone=(label,value)=>{const v=String(value).toUpperCase();if(label==='Connection')return ['TRUE','CONNECTED','HEALTHY','YES'].some(x=>v.includes(x))?'PASS':'CHECK';if(label==='Recovery required'||label==='Reconnect gap'||label==='L1 queue gap'||label==='Depth queue gap')return ['TRUE','YES','REQUIRED','DETECTED'].some(x=>v.includes(x))?'CHECK':'PASS';if(label==='Last error')return v==='NONE REPORTED'?'PASS':'CHECK';return 'INFO';};
   transportGrid.innerHTML=fields.map(([label,value,meaning])=>'<tr><td><b>'+escHtml(label)+'</b></td><td>'+escHtml(value)+'</td><td><span class="candle-clean-state '+(transportTone(label,value)==='PASS'?'pass':transportTone(label,value)==='CHECK'?'pending':'')+'">'+transportTone(label,value)+'</span> <small>'+escHtml(meaning)+'</small></td></tr>').join('');
  }
+ const quoteStore=p.quote_snapshot_store||{};
+ const quoteStoreStatus=String(quoteStore.status||'STOPPED').replaceAll('_',' ');
+ const quoteStoreExpected=Number(quoteStore.symbols_expected||0);
+ const quoteStoreFresh=Number(quoteStore.symbols_fresh||0);
+ const quoteStoreUpdated=quoteStore.last_poll_at?new Date(Number(quoteStore.last_poll_at)*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'NO POLL YET';
+ set('quote-snapshot-store-status',quoteStoreStatus);
+ set('quote-snapshot-store-coverage','FRESH '+quoteStoreFresh+'/'+quoteStoreExpected+' · MAX AGE '+Number(quoteStore.max_quote_age_seconds||15)+'s');
+ set('quote-snapshot-store-updated','LAST POLL '+quoteStoreUpdated+' · NEW QUOTES '+Number(quoteStore.new_quote_count||0));
+ set('quote-snapshot-store-reason',quoteStore.last_error||quoteStore.reason||'Read-only quote cache; scanner reads this store, not the socket implementation.');
  const rolling=p.rolling_indicators||{};
  const rollingSymbols=rolling.symbols||{};
  const preloadSymbols=p.rolling_history_preload?.symbols||{};

@@ -798,9 +798,12 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, includ
     requested = list(dict.fromkeys(canonical_symbol(s) for s in (symbols or WATCHLIST.keys())))
     stream_rows = {}
     try:
-        from services.fyers_data_socket import quote_snapshot
+        # Consumers read the detached quote store; only its background publisher
+        # polls the socket's existing read-only quote accessor.
+        from services.quote_snapshot_store import read_quotes
+        quote_rows = read_quotes(requested)
         for symbol in requested:
-            item = quote_snapshot(symbol)
+            item = quote_rows.get(symbol)
             if not item:
                 continue
             check = validate_quote(
@@ -829,12 +832,13 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, includ
                 "snapshot_received_at": item.get("received_at"),
                 "snapshot_age_seconds": check["snapshot_age_seconds"],
                 "quote_fresh": check["quote_fresh"], "quote_valid": check["quote_valid"],
-                # quote_snapshot() has already enforced a <=15s receive age.
+                # Quote Snapshot Store has already enforced a <=15s receive age.
                 # Breadth uses the freshness of the received LTP update, while
                 # trade-time freshness remains separately visible for entries.
                 "breadth_valid": True, "breadth_fresh": True,
                 "entry_eligible": bool(check["entry_eligible"]), "depth_valid": False, "depth_fresh": False,
-                "depth_source": None, "source": "FYERS_DATA_SOCKET",
+                "depth_source": None, "source": "FYERS_QUOTE_SNAPSHOT_STORE",
+                "upstream_source": "FYERS_DATA_SOCKET",
                 "quality_reasons": check["quality_reasons"],
                 "entry_rejection_reasons": list(dict.fromkeys(reasons)),
                 "score": None,

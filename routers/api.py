@@ -232,6 +232,15 @@ def data_feed_quality():
    "symbols": {},
    "reason": "ROLLING_HISTORY_PRELOAD_SNAPSHOT_FAILED:" + type(exc).__name__,
   }
+ try:
+  from services.quote_snapshot_store import snapshot as quote_snapshot_store_snapshot
+  quote_snapshot_store = quote_snapshot_store_snapshot()
+ except Exception as exc:
+  quote_snapshot_store = {
+   "status": "DIAGNOSTICS_UNAVAILABLE", "worker_alive": False,
+   "symbols_expected": len(WATCHLIST), "symbols_fresh": 0,
+   "reason": "QUOTE_SNAPSHOT_STORE_SNAPSHOT_FAILED:" + type(exc).__name__,
+  }
  rolling_universe = sorted(set(
   list(WATCHLIST.values()) + list(_DASHBOARD_INDEX_SYMBOLS)
   + list((rolling_indicators.get("symbols") or {}).keys())
@@ -272,8 +281,14 @@ def data_feed_quality():
   and int(store.get("queue_depth") or 0) <= 1024
   and not store.get("last_error")
  )
+ quote_store_ok = (
+  quote_snapshot_store.get("worker_alive") is True
+  and int(quote_snapshot_store.get("symbols_fresh") or 0) > 0
+ )
+ if not quote_store_ok:
+  reasons.append("QUOTE_SNAPSHOT_STORE_NOT_READY")
  candle_gate_valid = not missing_5m and not missing_15m
- scanner_valid = audit.get("status") == "VALID" and store_ok and candle_gate_valid
+ scanner_valid = audit.get("status") == "VALID" and store_ok and candle_gate_valid and quote_store_ok
  snapshot.update({
   "status": "VALID" if scanner_valid else "DEGRADED",
   "scanner_feed_status": "VALID" if scanner_valid else "DEGRADED",
@@ -284,6 +299,7 @@ def data_feed_quality():
   "rolling_indicators": rolling_indicators,
   "rolling_indicator_universe": rolling_universe,
   "rolling_history_preload": rolling_history_preload,
+  "quote_snapshot_store": quote_snapshot_store,
   "candle_quality_coverage": {
    "symbols_expected": len(expected),
    "symbols_with_live_5m": len(expected) - len(missing_5m),

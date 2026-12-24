@@ -1,0 +1,151 @@
+"""Independent read-only cache of FYERS quote observations.
+
+A background worker copies already-published socket quote snapshots into this
+store. Consumers read this cache and never call the WebSocket implementation.
+No tick parsing, candle construction, socket callbacks or socket locks change.
+"""
+from __future__ import annotations
+import math
+import threading
+import time
+from typing import Iterable
+
+_LOCK = threading.RLock()
+_STOP = threading.Event()
+_THREAD: threading.Thread | None = None
+_QUOTES: dict[str, dict] = {}
+_STATE = {"last_poll_at": None, "last_new_quote_at": None, "poll_count": 0,
+          "new_quote_count": 0, "last_error": None}
+_MAX_AGE_SECONDS = 15.0
+_POLL_INTERVAL_SECONDS = 1.0
+
+
+def publish_quote(row: dict) -> bool:
+    """Publish one detached socket observation; reject malformed/out-of-order data."""
+    if not isinstance(row, dict):
+        return False
+    symbol = str(row.get("symbol") or "").strip().upper()
+    try:
+        received_at = float(row.get("received_at"))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not symbol or not math.isfinite(received_at) or received_at <= 0:
+        return False
+    if row.get("source") != "FYERS_DATA_SOCKET":
+        return False
+    fields = ("symbol", "ltp", "bid", "ask", "volume", "last_trade_timestamp",
+        "observation_timestamp", "timestamp_source", "received_at", "exchange_feed_time",
+        "open", "high", "low", "previous_close", "change", "change_pct", "source",
+        "candle_eligible", "candle_skip_reason")
+    detached = {key: row.get(key) for key in fields}
+    with _LOCK:
+        previous = _QUOTES.get(symbol)
+        if previous and received_at <= float(previous.get("received_at") or 0):
+            return False
+        _QUOTES[symbol] = detached
+        _STATE["new_quote_count"] += 1
+        _STATE["last_new_quote_at"] = received_at
+    return True
+
+
+def read_quotes(symbols: Iterable[str] | None = None, *, max_age_seconds: float = _MAX_AGE_SECONDS) -> dict[str, dict]:
+    """Return fresh quote observations by symbol; stale rows fail closed."""
+    now = time.time()
+    with _LOCK:
+        requested = list(symbols) if symbols is not None else list(_QUOTES)
+        rows = {}
+        for value in requested:
+            symbol = str(value or "").strip().upper()
+            if symbol in _QUOTES:
+                rows[symbol] = dict(_QUOTES[symbol])
+    fresh = {}
+    for symbol, row in rows.items():
+        try:
+            age = now - float(row.get("received_at"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(age) or age < 0 or age > max_age_seconds:
+            continue
+        row["snapshot_store_age_seconds"] = round(age, 6)
+        fresh[symbol] = row
+    return fresh
+
+
+def snapshot() -> dict:
+    """Return compact worker and quote-coverage diagnostics without socket access."""
+    try:
+        from services.market_data import WATCHLIST
+        expected = list(WATCHLIST.values())
+    except Exception:
+        expected = []
+    fresh = read_quotes(expected)
+    with _LOCK:
+        thread, state, stored = _THREAD, dict(_STATE), len(_QUOTES)
+    alive = bool(thread and thread.is_alive())
+    status = "RUNNING" if alive and fresh else "WAITING_FOR_QUOTES" if alive else "STOPPED"
+    return {"status": status, "source": "FYERS_QUOTE_SNAPSHOT_STORE",
+        "upstream_source": "FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT", "worker_alive": alive,
+        "symbols_expected": len(expected), "symbols_fresh": len(fresh), "symbols_stored": stored,
+        "max_quote_age_seconds": _MAX_AGE_SECONDS, "poll_interval_seconds": _POLL_INTERVAL_SECONDS,
+        "last_poll_at": state.get("last_poll_at"), "last_new_quote_at": state.get("last_new_quote_at"),
+        "poll_count": int(state.get("poll_count") or 0), "new_quote_count": int(state.get("new_quote_count") or 0),
+        "last_error": state.get("last_error"), "read_only": True,
+        "entry_authorized": False, "live_orders_enabled": False}
+
+
+def _run() -> None:
+    try:
+        from services.market_data import WATCHLIST
+        symbols = list(WATCHLIST.values())
+    except Exception as exc:
+        with _LOCK:
+            _STATE["last_error"] = "UNIVERSE_LOAD_FAILED:" + type(exc).__name__
+        symbols = []
+    while not _STOP.is_set():
+        try:
+            from services.fyers_data_socket import quote_snapshot
+            for symbol in symbols:
+                if _STOP.is_set():
+                    break
+                try:
+                    row = quote_snapshot(symbol, max_age_seconds=_MAX_AGE_SECONDS)
+                    if row:
+                        publish_quote(row)
+                except Exception as exc:
+                    with _LOCK:
+                        _STATE["last_error"] = "QUOTE_READ_FAILED:" + type(exc).__name__
+            with _LOCK:
+                _STATE["last_poll_at"] = time.time()
+                _STATE["poll_count"] += 1
+                if symbols and not str(_STATE.get("last_error") or "").startswith("QUOTE_READ_FAILED"):
+                    _STATE["last_error"] = None
+        except Exception as exc:
+            with _LOCK:
+                _STATE["last_error"] = "POLL_FAILED:" + type(exc).__name__
+        _STOP.wait(_POLL_INTERVAL_SECONDS)
+
+
+def start_worker() -> dict:
+    """Start the isolated quote snapshot poller once per application process."""
+    global _THREAD
+    with _LOCK:
+        if _THREAD and _THREAD.is_alive():
+            return snapshot()
+        _STOP.clear()
+        _THREAD = threading.Thread(target=_run, name="TradingPartnerQuoteSnapshotStore", daemon=True)
+        _THREAD.start()
+    return snapshot()
+
+
+def stop_worker(*, timeout: float = 2.0) -> dict:
+    """Stop the poller without waiting on or mutating the socket/candle pipeline."""
+    global _THREAD
+    _STOP.set()
+    with _LOCK:
+        thread = _THREAD
+    if thread and thread.is_alive():
+        thread.join(timeout=max(0.0, float(timeout)))
+    with _LOCK:
+        if thread and not thread.is_alive() and _THREAD is thread:
+            _THREAD = None
+    return snapshot()
