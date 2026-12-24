@@ -193,6 +193,15 @@ def _symbol_sync_diagnostics(symbol, processed):
 
 
 def snapshot():
+    from services.candle_store import health as candle_store_health
+    store = candle_store_health()
+    store_ok = (
+        store.get("status") == "RUNNING"
+        and store.get("worker_alive") is True
+        and store.get("overflow_latched") is not True
+        and int(store.get("queue_depth") or 0) <= 1024
+        and not store.get("last_error")
+    )
     with _LOCK:
         result = dict(_STATE)
         symbols = {key: dict(value) for key, value in _STATE["symbols"].items()}
@@ -206,6 +215,18 @@ def snapshot():
         result["pending_symbols"] = len(_PENDING_PAYLOADS)
         result["queued_symbols"] = len(_QUEUED_SYMBOLS)
         result["processing_symbols"] = len(_PROCESSING_SYMBOLS)
+    result["candle_store"] = store
+    if not store_ok:
+        result["status"] = "DEGRADED"
+        result["degraded_reason"] = (
+            "CANDLE_STORE_PUBLICATION_OVERFLOW" if store.get("overflow_latched") is True
+            else "CANDLE_STORE_WRITER_ERROR" if store.get("last_error")
+            else "CANDLE_STORE_NOT_READY"
+        )
+        for value in symbols.values():
+            value["status"] = "STORE_DEGRADED"
+            value["ready"] = False
+            value["readiness_reason"] = result["degraded_reason"]
     result["symbols"] = {
         key: {**value, **_symbol_sync_diagnostics(key, value)}
         for key, value in symbols.items()
@@ -322,13 +343,33 @@ def notify_history_preload_complete(symbol):
 
 
 def get_indicator_snapshot(symbol):
-    """Return the latest indicator snapshot and live synchronization diagnostics."""
+    """Return indicator values only while their canonical Candle Store is healthy."""
     key = str(symbol)
     with _LOCK:
         row = _STATE["symbols"].get(key)
         copied = dict(row) if row else None
-    return ({**copied, **_symbol_sync_diagnostics(key, copied)}
-            if copied else None)
+    if copied is None:
+        return None
+    from services.candle_store import health as candle_store_health
+    store = candle_store_health()
+    store_ok = (
+        store.get("status") == "RUNNING"
+        and store.get("worker_alive") is True
+        and store.get("overflow_latched") is not True
+        and int(store.get("queue_depth") or 0) <= 1024
+        and not store.get("last_error")
+    )
+    if not store_ok:
+        copied.update(
+            status="STORE_DEGRADED", ready=False,
+            readiness_reason=(
+                "CANDLE_STORE_PUBLICATION_OVERFLOW" if store.get("overflow_latched") is True
+                else "CANDLE_STORE_WRITER_ERROR" if store.get("last_error")
+                else "CANDLE_STORE_NOT_READY"
+            ),
+            candle_store_status=store.get("status"),
+        )
+    return {**copied, **_symbol_sync_diagnostics(key, copied)}
 
 
 def _history_seed(symbol):
