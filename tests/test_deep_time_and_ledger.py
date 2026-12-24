@@ -94,7 +94,7 @@ def test_paper_open_and_close_journal_are_atomic_and_close_is_idempotent(tmp_pat
     with pytest.raises(ValueError,match="already closed"):
         close_position(pos["position_id"],"105","106","DUPLICATE_CLOSE")
     with pytest.raises(ValueError,match="ONE_ENTRY_PER_SYMBOL_PER_DAY"):
-        open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",session_key="strategy_entry:2026-12-07:ABC")
+        open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",session_key="strategy_entry:2026-12-07:ABC",tick_size=".05")
     assert verify_chain()["valid"] is True
     with connect() as db:
         assert db.execute("SELECT COUNT(*) FROM journal").fetchone()[0]==2
@@ -202,45 +202,33 @@ def test_paper_open_rejects_prices_off_instrument_tick(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="tick size"):
         open_position("NSE:ABC-EQ","LONG",1,"99.00","100.00","95.02","110.00",tick_size=".05")
 
-def test_strategy_entry_evidence_is_atomic_with_position_and_fill(tmp_path,monkeypatch):
+def test_strategy_entry_rejects_incomplete_evidence_before_persisting(tmp_path,monkeypatch):
     monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"strategy-atomic.db")})())
     initialize_database()
     import services.paper_broker as broker
-    original=broker.append_event_in_transaction
-    def fail_strategy_event(db,event_type,payload,**kwargs):
-        if event_type=="STRATEGY_PAPER_ENTRY":
-            raise RuntimeError("strategy evidence write failed")
-        return original(db,event_type,payload,**kwargs)
-    monkeypatch.setattr(broker,"append_event_in_transaction",fail_strategy_event)
-    with pytest.raises(RuntimeError,match="strategy evidence"):
+    with pytest.raises(ValueError,match="STRATEGY_MANAGED_ENTRY_REQUIRES_SESSION_AND_FINAL_MARKET_VALIDATION"):
         broker.open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",
-            strategy_managed=True,tick_size=".05",entry_metadata={"score":"80","module_scores":{"momentum":"90"}})
+            strategy_managed=True,tick_size=".05",
+            entry_metadata={"score":"80","module_scores":{"momentum":"90"}})
     with connect() as db:
         assert db.execute("SELECT COUNT(*) FROM positions").fetchone()[0]==0
         assert db.execute("SELECT COUNT(*) FROM journal").fetchone()[0]==0
 
-def test_strategy_entry_metadata_is_written_in_same_fill_transaction(tmp_path,monkeypatch):
+
+def test_strategy_entry_requires_final_quote_and_full_evidence_before_persisting(tmp_path,monkeypatch):
     monkeypatch.setattr(database,"settings",type("S",(),{"database_path":str(tmp_path/"strategy-event.db")})())
     initialize_database()
     from services.paper_broker import open_position
-    import json
-    metadata={
-        "score":"80","module_scores":{"momentum":"90"},
-        "cost_economics":{"net_reward_risk":"2.1"},
-        "portfolio_risk":{"approved":True,"risk_pct":"0.45"},
-        "execution_contract":{"entry_price":"100","stop_loss":"95","target_price":"110"},
-    }
-    pos=open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",
-        strategy_managed=True,tick_size=".05",entry_metadata=metadata)
+    with pytest.raises(ValueError,match="STRATEGY_MANAGED_ENTRY_REQUIRES_QUOTE_SNAPSHOT"):
+        open_position("NSE:ABC-EQ","LONG",1,"99","100","95","110",
+            strategy_managed=True,tick_size=".05",require_market_session=True,
+            session_key="paper_entry:2026-12-07:ABC",
+            expected_trigger_bar_timestamp=12345,expected_feed_generation=7,
+            entry_metadata={"score":"80","module_scores":{"momentum":"90"}})
     with connect() as db:
-        events=db.execute("SELECT event_type,payload FROM journal ORDER BY seq").fetchall()
-    assert [x["event_type"] for x in events]==["PAPER_ORDER_FILLED","STRATEGY_PAPER_ENTRY"]
-    payload=json.loads(events[1]["payload"])
-    assert payload["position_id"]==pos["position_id"]
-    assert payload["module_scores"]["momentum"]=="90"
-    assert payload["cost_economics"]["net_reward_risk"]=="2.1"
-    assert payload["portfolio_risk"]["approved"] is True
-    assert payload["execution_contract"]["entry_price"]=="100"
+        assert db.execute("SELECT COUNT(*) FROM positions").fetchone()[0]==0
+        assert db.execute("SELECT COUNT(*) FROM journal").fetchone()[0]==0
+
 
 def test_final_paper_commit_rechecks_fresh_quote_depth_and_exchange_session(tmp_path,monkeypatch):
     import time
@@ -253,10 +241,21 @@ def test_final_paper_commit_rechecks_fresh_quote_depth_and_exchange_session(tmp_
         "calendar_verified":True,"is_trading_day":True,"market_open":True,
         "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
     from services.paper_broker import open_position
+    from services import quote_snapshot_store, rolling_indicators, portfolio_observations
     now=time.time()
-    quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS","bid":"99.95","ask":"100.00","ltp":"99.50","volume":1000,
-        "timestamp":now,"response_received_at":now,"bid_depth_qty":100,"ask_depth_qty":100,"bid_top_qty":10,"ask_top_qty":10,"depth_valid":True,"depth_source":"FYERS_DEPTH"}
-    position=open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","95.00","110.00",
+    quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS","bid":"99.95","ask":"100.00","ltp":"99.98","volume":1000,
+        "timestamp":now,"response_received_at":now}
+    monkeypatch.setattr(rolling_indicators,"get_indicator_snapshot",lambda symbol: {
+        "status":"READY","indicator_source":"CANDLE_STORE_COMPLETED_CANDLES","atr14":"1.0",
+        "feed_generation":7,"latest_5m_timestamp":12345})
+    monkeypatch.setattr(portfolio_observations,"current_5m_bar_observation",lambda symbol: {
+        "volume":1000,"feed_generation":7,"latest_completed_timestamp":12345})
+    monkeypatch.setattr(quote_snapshot_store,"read_depths",lambda symbols,max_age_seconds=15: {
+        "NSE:ABC-EQ":{"valid":True,"source":"FYERS_DEPTH_SOCKET","fyers_symbol":"NSE:ABC-EQ",
+            "bid":"99.95","ask":"100.00","bid_size":10,"ask_size":10,
+            "bids":[{"price":"99.95","size":10}],"asks":[{"price":"100.00","size":10}],
+            "received_at":now}})
+    position=open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","98.60","110.00",
         session_key="paper_entry:2026-12-07:ABC",tick_size=".05",
         quote_snapshot=quote,require_market_session=True)
     assert position["status"]=="OPEN"
@@ -270,13 +269,16 @@ def test_final_paper_commit_rejects_stale_quote_and_closed_session(tmp_path,monk
     initialize_database()
     from services.paper_broker import open_position
     now=time.time()
-    quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS","bid":"99.95","ask":"100.00","ltp":"99.50","volume":1000,
-        "timestamp":now-30,"response_received_at":now,"bid_depth_qty":100,"ask_depth_qty":100,"bid_top_qty":10,"ask_top_qty":10,"depth_valid":True,"depth_source":"FYERS_DEPTH"}
+    quote={"symbol":"ABC","fyers_symbol":"NSE:ABC-EQ","source":"FYERS","bid":"99.95","ask":"100.00","ltp":"99.98","volume":1000,
+        "timestamp":now-30,"response_received_at":now}
+    import services.rolling_indicators as rolling_indicators
+    monkeypatch.setattr(rolling_indicators,"get_indicator_snapshot",lambda symbol: {
+        "indicator_source":"CANDLE_STORE_COMPLETED_CANDLES","atr14":"1.0"})
     monkeypatch.setattr(market_session,"market_session_status",lambda *args, **kwargs: {
         "calendar_verified":True,"is_trading_day":True,
         "entry_window_allowed_by_clock":True,"session_date":"2026-12-07"})
     with pytest.raises(ValueError,match="FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID"):
-        open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","95.00","110.00",
+        open_position("NSE:ABC-EQ","LONG",1,"99.95","100.00","98.60","110.00",
             session_key="paper_entry:2026-12-07:ABC",tick_size=".05",
             quote_snapshot=quote,require_market_session=True)
     quote["timestamp"]=now
