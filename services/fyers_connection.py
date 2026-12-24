@@ -282,7 +282,8 @@ def fyers_callback(
             _token_expires_at = _next_token_expiry(issued_at_ist)
             _token_expiry_monotonic = time.monotonic() + (_token_expires_at - issued_at_ist).total_seconds()
             _last_error = None
-        # Schedule both authenticated workers independently at the next 5-minute boundary.
+        # Dispatch both authenticated workers immediately and independently.
+        # Exchange-aligned candle timestamps are enforced inside the candle pipeline.
         stage = "AUTHENTICATED_STARTUP_SCHEDULING_FAILED"
         try:
             from services.startup_alignment import schedule_authenticated_startup
