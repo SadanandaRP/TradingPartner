@@ -29,6 +29,7 @@ _SCHEDULED: set[tuple[str, int]] = set()
 _PENDING_5M_PUBLICATIONS: dict[tuple[str, int], dict] = {}
 _WAITING_5M_COMMIT: dict[tuple[str, int], dict] = {}
 _PENDING_15M_PUBLICATIONS: dict[tuple[str, int], dict] = {}
+_LAST_RECONCILE_REVISION: dict[str, int] = {}
 _ON_OUTPUT = None
 _STATE = {
     "status": "STOPPED", "worker_alive": False, "feed_generation": 0,
@@ -50,7 +51,9 @@ def _floor(stamp: int, interval: int) -> int:
 def _source_fingerprint(row: dict) -> tuple:
     return tuple(str(row.get(key)) for key in (
         "timestamp", "open", "high", "low", "close", "volume", "ticks",
-        "complete", "minute_coverage_valid",
+        "complete", "minute_coverage_valid", "timestamp_source",
+        "timestamp_sources", "volume_baseline_valid", "volume_integrity_invalidated",
+        "volume_baseline_reason", "volume_source", "completion_reason",
     ))
 
 
@@ -85,6 +88,7 @@ def start_worker(symbols, feed_generation: int, *, on_output=None) -> dict:
             _PENDING_5M_PUBLICATIONS.clear()
             _WAITING_5M_COMMIT.clear()
             _PENDING_15M_PUBLICATIONS.clear()
+            _LAST_RECONCILE_REVISION.clear()
             _STATE.update(
                 status="STARTING", worker_alive=False, feed_generation=generation,
                 submitted_1m=0, processed_1m=0, built_5m=0, built_15m=0,
@@ -230,9 +234,8 @@ def _aggregate_5m(symbol: str, state: dict, feed_generation: int) -> dict | None
     invalidated = volume_state.get("integrity_invalidated") is True
     volumes = [int(row.get("volume") or 0) for row in rows]
     aggregate_volume = (
-        int(volume_state.get("volume") or 0)
-        if volume_state and volume_state.get("volume") is not None
-        else sum(volumes)
+        sum(volumes) if index_symbol
+        else int(volume_state.get("volume") or 0)
     )
     timestamp_sources = sorted({
         str(source)
@@ -551,7 +554,7 @@ def _poll_committed_5m() -> None:
     for symbol, _stamp in tuple(_WAITING_5M_COMMIT):
         by_symbol.setdefault(symbol, set()).add(_stamp)
     for symbol, stamps in by_symbol.items():
-        rows = read_candles(symbol, 5, completed_only=True, limit=1000)
+        rows = read_candles(symbol, 5, completed_only=True, limit=100)
         stored = {
             int(row["timestamp"]): row for row in rows
             if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
@@ -591,9 +594,13 @@ def _drain_recovery_events() -> None:
 
 def _reconcile_from_store() -> None:
     """Recover missed queue events and worker restarts from this feed generation."""
-    from services.candle_store import read_candles
+    from services.candle_store import read_candles, read_revision
     for symbol in _SYMBOLS:
-        rows = read_candles(symbol, 1, completed_only=True, limit=3000)
+        revision = read_revision(symbol)
+        if _LAST_RECONCILE_REVISION.get(symbol) == revision:
+            continue
+        _LAST_RECONCILE_REVISION[symbol] = revision
+        rows = read_candles(symbol, 1, completed_only=True, limit=500)
         for row in rows:
             if (
                 row.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
