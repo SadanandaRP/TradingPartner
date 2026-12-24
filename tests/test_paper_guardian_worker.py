@@ -174,7 +174,7 @@ def test_guardian_trails_past_ten_r_and_does_not_exit_at_reference_target(tmp_pa
     now = time.time()
     quote = {
         "symbol": "AAA", "fyers_symbol": "NSE:AAA-EQ", "source": "FYERS_DATA_SOCKET",
-        "bid": 130.00, "ask": 130.05, "ltp": 130.02, "volume": 100000,
+        "bid": 160.00, "ask": 160.05, "ltp": 160.02, "volume": 100000,
         "timestamp": int(now), "last_trade_timestamp": int(now),
         "response_received_at": now, "received_at": now,
     }
