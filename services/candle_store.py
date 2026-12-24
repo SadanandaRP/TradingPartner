@@ -358,12 +358,18 @@ def read_candles(
     return copied
 
 
-def read_bundle(symbol: str, *, now_epoch: float | None = None) -> dict:
-    """Read one detached, consistent completed 1m/5m/15m bundle."""
+def read_bundle(
+    symbol: str, *, now_epoch: float | None = None,
+    timeframes: Iterable[int] = _TIMEFRAMES,
+) -> dict:
+    """Read one detached, consistent completed bundle for selected timeframes."""
+    selected = tuple(dict.fromkeys(int(value) for value in timeframes))
+    if not selected or any(value not in _TIMEFRAMES for value in selected):
+        raise ValueError("Candle Store bundles support only 1m, 5m and 15m series.")
     now = time.time() if now_epoch is None else float(now_epoch)
     with _LOCK:
         result = {}
-        for minutes in _TIMEFRAMES:
+        for minutes in selected:
             rows = deepcopy(list(_ROWS.get((str(symbol), minutes), {}).values()))
             rows.sort(key=lambda row: int(row["timestamp"]))
             result[f"{minutes}m"] = [
