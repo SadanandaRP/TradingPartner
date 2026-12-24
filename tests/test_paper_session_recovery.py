@@ -19,6 +19,13 @@ def test_freeze_survives_new_database_connection_and_blocks_paper_entry(
     from core.database import connect
     from recovery.kill_switch import activate, entries_blocked
     from services.paper_broker import open_position
+    import services.risk as risk
+    monkeypatch.setattr(risk, "daily_paper_stats", lambda now=None: {
+        "weekly_available": True, "weekly_halted": False,
+        "journal_available": True, "realized_net_pnl": 0,
+        "unrealized_net_pnl": 0, "losing_trades": 0,
+        "consecutive_losses": 0, "weekly_loss_pct": 0,
+    })
 
     with connect() as db:
         activate(db, level="STRATEGY", actor="test-suite", reason="recovery test freeze")
