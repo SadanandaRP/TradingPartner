@@ -128,9 +128,21 @@ def strategy_candle_bundle(
         row for row in local_15m
         if epoch_ist_date(row.get("timestamp")) < session_date
     ]
+    history_15m = [
+        row for row in local_15m
+        if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
+    ]
+    current_session_history_15m = [
+        row for row in history_15m
+        if epoch_ist_date(row.get("timestamp")) == session_date
+    ]
     canonical_15m = eligible_current(local_15m, 15)
-    combined_15m = historical_15m + canonical_15m
-    combined_15m.sort(key=lambda row: int(row["timestamp"]))
+    # Indicator verification needs the same chronological history-plus-live
+    # series used by the rolling worker. Keep current-session history here;
+    # live socket-built rows replace history at matching timestamps.
+    merged_15m = {int(row["timestamp"]): row for row in history_15m}
+    merged_15m.update({int(row["timestamp"]): row for row in canonical_15m})
+    combined_15m = [merged_15m[stamp] for stamp in sorted(merged_15m)]
 
     result = {
         "synchronized": True,
@@ -141,6 +153,8 @@ def strategy_candle_bundle(
         "canonical_5m_count": len(canonical_5m),
         "canonical_15m_count": len(canonical_15m),
         "historical_15m_count": len(historical_15m),
+        "history_15m_count": len(history_15m),
+        "current_session_history_15m_count": len(current_session_history_15m),
         "candles_5m": local_5m,
         "candles_15m": combined_15m,
         "source": "CANDLE_STORE_HISTORY_PLUS_CANONICAL_WEBSOCKET_CANDLES",
