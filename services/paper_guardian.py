@@ -94,7 +94,15 @@ def manage_strategy_positions(quotes_by_symbol):
                 actions.append({"position_id":p["position_id"],"action":"EXIT_DATA_UNAVAILABLE",
                     "reason":"FRESH_FYERS_SOCKET_OR_DEPTH_QUOTE_REQUIRED","detail":str(exc)[:160]})
                 continue
-            side=p["side"];mark=Decimal(str(q["bid"] if side=="LONG" else q["ask"]))
+            side=p["side"]
+            spread_midpoint=(Decimal(str(q["bid"]))+Decimal(str(q["ask"])))/Decimal("2")
+            if spread_midpoint<=0:
+                raise ValueError("PROTECTIVE_STOP_SPREAD_MIDPOINT_INVALID")
+            spread_pct=(Decimal(str(q["spread_pct"])) if q.get("spread_pct") is not None
+                        else ((Decimal(str(q["ask"]))-Decimal(str(q["bid"]))/spread_midpoint)*Decimal("100")))
+            if not spread_pct.is_finite() or spread_pct<0:
+                raise ValueError("PROTECTIVE_STOP_OBSERVED_SPREAD_INVALID")
+            mark=Decimal(str(q["bid"] if side=="LONG" else q["ask"]))
             entry=Decimal(p["entry_price"]);initial=Decimal(p["initial_stop_loss"] or p["stop_loss"])
             one_r=abs(entry-initial)
             if one_r<=0:continue
@@ -102,7 +110,7 @@ def manage_strategy_positions(quotes_by_symbol):
             management=evaluate_protective_management(
                 side=side,entry=entry,initial_stop=initial,current_stop=p["stop_loss"],
                 mark=mark,quantity=p["quantity"],tick_size=p.get("tick_size"),
-                prior_peak_r=p["peak_r"] or "0",
+                prior_peak_r=p["peak_r"] or "0",spread_pct=spread_pct,
             )
             peak=management["peak_r"]
             try:
