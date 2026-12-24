@@ -1296,6 +1296,10 @@ def create_position(req:Trade):
  symbol_key=display_symbol(symbol)
  if not master.get("valid") or symbol_key not in master.get("tick_sizes",{}):
   raise HTTPException(409,{'message':'A valid reviewed FYERS instrument master entry is required.','instrument_master':master})
+ if (symbol_key not in (master.get("tick_sizes") or {})
+         or symbol_key not in (master.get("security_controls") or {})):
+  raise HTTPException(409,{"message":"The daily FYERS master does not contain verified controls for this symbol.",
+      "reason":"SECURITY_CONTROL_MASTER_MISSING","symbol":symbol_key})
  tick=master["tick_sizes"][symbol_key]
  from services.security_controls import evaluate_security_control
  security_decision=evaluate_security_control(
