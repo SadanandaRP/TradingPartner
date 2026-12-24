@@ -280,6 +280,44 @@ def _age_dashboard_quote_rows(rows, now_epoch):
   aged.append(row)
  return aged
 
+def _dashboard_quote_quality(symbol, quote, *, now=None):
+ """Validate equities as executable quotes and indices as LTP-only observations."""
+ from services.market_data import validate_quote, quote_age_seconds
+ from datetime import datetime, timezone
+ import math
+ current = datetime.now(timezone.utc) if now is None else now
+ if symbol in _DASHBOARD_INDEX_SYMBOLS:
+  observation = quote.get("observation_timestamp") or quote.get("exchange_feed_time")
+  observation_age = quote_age_seconds(observation, now=current)
+  snapshot_age = quote_age_seconds(quote.get("received_at"), now=current)
+  try:
+   ltp = float(quote.get("ltp") or 0)
+   positive_ltp = math.isfinite(ltp) and ltp > 0
+  except (TypeError, ValueError, OverflowError):
+   positive_ltp = False
+  fresh = (observation_age is not None and 0 <= observation_age <= 15
+           and snapshot_age is not None and 0 <= snapshot_age <= 15)
+  return {
+   "quote_fresh": fresh, "quote_valid": False, "entry_eligible": False,
+   "spread_pct": None, "last_trade_age_seconds": observation_age,
+   "snapshot_age_seconds": snapshot_age,
+   "breadth_valid": bool(positive_ltp and fresh),
+   "quality_reasons": [] if fresh else ["INDEX_OBSERVATION_STALE_OR_UNAVAILABLE"],
+   "entry_rejection_reasons": ["INDEX_NOT_EXECUTABLE"],
+  }
+ check = validate_quote(
+  bid=quote.get("bid"), ask=quote.get("ask"), ltp=quote.get("ltp"),
+  volume=quote.get("volume"), timestamp=quote.get("last_trade_timestamp"),
+  received_at=quote.get("received_at"), now=current, max_age_seconds=15,
+ )
+ try:
+  ltp = float(quote.get("ltp") or 0)
+  breadth_valid = math.isfinite(ltp) and ltp > 0 and check.get("quote_fresh") is True
+ except (TypeError, ValueError, OverflowError):
+  breadth_valid = False
+ return {**check, "breadth_valid": breadth_valid}
+
+
 def _dashboard_quote_snapshot():
  """Build dashboard quotes only from the canonical detached socket quote store."""
  from services.quote_snapshot_store import read_quotes, snapshot as store_snapshot
@@ -299,22 +337,15 @@ def _dashboard_quote_snapshot():
   if not quote:
    missing.append(symbol)
    continue
-  quality=validate_quote(
-   bid=quote.get("bid"),ask=quote.get("ask"),ltp=quote.get("ltp"),
-   volume=quote.get("volume"),timestamp=quote.get("last_trade_timestamp"),
-   received_at=quote.get("received_at"),now=now,max_age_seconds=15)
-  try:
-   ltp=float(quote.get("ltp") or 0)
-   breadth_valid=math.isfinite(ltp) and ltp>0 and quality.get("quote_fresh") is True
-  except (TypeError,ValueError,OverflowError):
-   breadth_valid=False
+  quality=_dashboard_quote_quality(symbol,quote,now=now)
+  breadth_valid=quality.get("breadth_valid") is True
   by_symbol[symbol]={
    "symbol":display_symbol(symbol),"fyers_symbol":symbol,
    "ltp":quote.get("ltp"),"bid":quote.get("bid"),"ask":quote.get("ask"),
    "open":quote.get("open"),"high":quote.get("high"),"low":quote.get("low"),
    "previous_close":quote.get("previous_close"),"change":quote.get("change"),
    "change_pct":quote.get("change_pct"),"volume":quote.get("volume"),
-   "timestamp":quote.get("last_trade_timestamp"),
+   "timestamp":quote.get("last_trade_timestamp") or quote.get("observation_timestamp"),
    "last_trade_timestamp":quote.get("last_trade_timestamp"),
    "snapshot_received_at":quote.get("received_at"),
    "snapshot_age_seconds":quality.get("snapshot_age_seconds"),
@@ -968,7 +999,6 @@ def quotes():
 def socket_quotes():
   """Serve detached quote/depth snapshots; never read or mutate socket internals here."""
   from services.quote_snapshot_store import read_quotes, read_depths, snapshot as store_snapshot
-  from services.market_data import validate_quote
   from datetime import datetime, timezone
   symbols=list(WATCHLIST.values())+list(_DASHBOARD_INDEX_SYMBOLS)
   quote_rows=read_quotes(symbols,max_age_seconds=15)
@@ -980,10 +1010,7 @@ def socket_quotes():
    quote=quote_rows.get(symbol)
    if not quote:
     continue
-   quality=validate_quote(
-    bid=quote.get("bid"),ask=quote.get("ask"),ltp=quote.get("ltp"),
-    volume=quote.get("volume"),timestamp=quote.get("last_trade_timestamp"),
-    received_at=quote.get("received_at"),now=datetime.now(timezone.utc),max_age_seconds=15)
+   quality=_dashboard_quote_quality(symbol,quote,now=datetime.now(timezone.utc))
    depth=depth_rows.get(symbol)
    depth_valid=bool(depth and depth.get("valid") is True
     and depth.get("source")=="FYERS_DEPTH_SOCKET"
@@ -1007,11 +1034,14 @@ def socket_quotes():
     "bid":bid,"ask":ask,"l1_bid":l1_bid,"l1_ask":l1_ask,
     "change":quote.get("change"),"change_pct":quote.get("change_pct"),
     "volume":quote.get("volume"),"last_trade_timestamp":quote.get("last_trade_timestamp"),
+    "timestamp":quote.get("last_trade_timestamp") or quote.get("observation_timestamp"),
     "snapshot_received_at":quote.get("received_at"),
     "socket_fresh":quality.get("quote_fresh") is True,
     "socket_age_seconds":quality.get("last_trade_age_seconds"),
     "quote_fresh":quality.get("quote_fresh") is True,
     "quote_valid":quality.get("quote_valid") is True,
+    "breadth_valid":quality.get("breadth_valid") is True,
+    "breadth_fresh":quality.get("quote_fresh") is True,
     "entry_eligible":False,"market_data_entry_eligible":False,
     "spread_pct":quality.get("spread_pct"),
     "depth_valid":depth_valid,"depth_fresh":depth_valid,
