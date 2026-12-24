@@ -117,7 +117,7 @@ def test_paper_broker_rejects_crossed_or_nonfinite_quotes(isolated_db):
 def test_paper_broker_enforces_duplicate_symbol_inside_transaction(isolated_db):
     open_position("NSE:TEST", "LONG", 1, "99", "100", "95", "112", tick_size="0.05")
     with pytest.raises(ValueError, match="SYMBOL_ALREADY_HAS_OPEN_POSITION"):
-        open_position("NSE:TEST", "LONG", 1, "99", "100", "95", "110")
+        open_position("NSE:TEST", "LONG", 1, "99", "100", "95", "112", tick_size="0.05")
 
 def test_legacy_dashboard_kill_switch_is_seen_by_central_authority(isolated_db):
     from core.database import connect
