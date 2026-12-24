@@ -1662,6 +1662,9 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
     from services.paper_broker import open_position,positions
     from services.paper_performance import paper_performance, is_test_or_demo_trade
     from services.paper_risk_config import RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MINIMUM_REWARD_RISK
+    from services.scanner import load_instrument_tick_sizes
+    security_master = load_instrument_tick_sizes(allow_network=False)
+    security_controls = security_master.get("security_controls") or {}
     scan_started_at=datetime.now(timezone.utc).isoformat()
     result=scan(symbols)
     scan_completed_at=datetime.now(timezone.utc).isoformat()
@@ -1781,6 +1784,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                 active_bar=active_bar,sector_map=SECTOR_MAP,
                 risk_pct=RISK_PER_TRADE_PCT,minimum_reward_risk=MINIMUM_REWARD_RISK,
                 max_open_positions=MAX_OPEN_POSITIONS,
+                security_control=security_controls.get(symbol) or {},
             )
             order_terms=policy["order_terms"]
             entry=Decimal(order_terms["entry_price"])
@@ -1791,7 +1795,8 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             executable_economics=policy["economics"]
             portfolio_risk=policy["risk"]
             paper_context["entry_policy"]={"order_terms":order_terms,"quantity":qty,
-                "economics":executable_economics,"portfolio_risk":portfolio_risk}
+                "economics":executable_economics,"portfolio_risk":portfolio_risk,
+                "security_control":policy.get("security_control")}
             # Final central authority runs after quote and active-bar checks,
             # MIS-margin/participation sizing, stop-risk limits and net reward/risk.
             paper_stage="CENTRAL_ENTRY_AUTHORITY"
