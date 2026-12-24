@@ -8,7 +8,9 @@ from services.market_data import MarketDataUnavailable
 from services.paper_guardian import manage_strategy_positions
 
 _stop = threading.Event()
+_risk_stop = threading.Event()
 _thread = None
+_risk_thread = None
 _lifecycle_lock = threading.RLock()
 _state_lock = threading.RLock()
 _state = {
@@ -32,6 +34,7 @@ def snapshot():
     with _state_lock:
         result = dict(_state)
     result["thread_alive"] = bool(_thread and _thread.is_alive())
+    result["risk_thread_alive"] = bool(_risk_thread and _risk_thread.is_alive())
     if not result["thread_alive"] and result["status"] == "RUNNING":
         result["status"] = "STOPPED"
     return result
@@ -165,6 +168,25 @@ def _build_position_quote_map(active):
             )
     return mapping
 
+def _run_risk_sampler():
+    """Refresh account MTM independently so a DB wait cannot delay protective exits."""
+    while not _risk_stop.is_set() and not _stop.is_set():
+        try:
+            from services.risk import refresh_peak_equity_drawdown_state
+            drawdown=refresh_peak_equity_drawdown_state()
+            _update(risk_snapshot_at=time.time(),risk_snapshot_status="READY",
+                    risk_snapshot_error=None,peak_equity=drawdown.get("peak_equity"),
+                    peak_drawdown_pct=drawdown.get("drawdown_pct"),
+                    peak_drawdown_active=drawdown.get("threshold_active"))
+        except Exception as risk_exc:
+            _update(risk_snapshot_at=time.time(),risk_snapshot_status="INSUFFICIENT_DATA",
+                    risk_snapshot_error=type(risk_exc).__name__,
+                    peak_drawdown_active=None)
+            _logger.warning("Guardian MTM drawdown sample unavailable (%s).",
+                            type(risk_exc).__name__)
+        _risk_stop.wait(5)
+
+
 def _run():
     global _last_clock_warning, _last_data_warning, _last_unexpected_warning
     _update(status="RUNNING", last_error=None)
@@ -187,21 +209,6 @@ def _run():
                     _last_clock_warning = time.monotonic()
                     _logger.error("Guardian time-based exits unavailable for %s position(s): %s",
                         len(time_issues), ",".join(sorted({x.get("reason", "UNKNOWN") for x in time_issues})))
-            # Sample MTM equity on the guardian cadence, not only when the
-            # scanner or dashboard happens to request a risk snapshot.
-            try:
-                from services.risk import refresh_peak_equity_drawdown_state
-                drawdown=refresh_peak_equity_drawdown_state()
-                _update(risk_snapshot_at=time.time(),risk_snapshot_status="READY",
-                        risk_snapshot_error=None,peak_equity=drawdown.get("peak_equity"),
-                        peak_drawdown_pct=drawdown.get("drawdown_pct"),
-                        peak_drawdown_active=drawdown.get("threshold_active"))
-            except Exception as risk_exc:
-                _update(risk_snapshot_at=time.time(),risk_snapshot_status="INSUFFICIENT_DATA",
-                        risk_snapshot_error=type(risk_exc).__name__,
-                        peak_drawdown_active=None)
-                _logger.warning("Guardian MTM drawdown sample unavailable (%s).",
-                                type(risk_exc).__name__)
             with _state_lock:
                 completed = _state["cycles_completed"] + 1
             unsafe = {"EXIT_DATA_UNAVAILABLE", "POSITION_MANAGEMENT_ERROR", "TIME_BASED_EXIT_UNAVAILABLE"}
@@ -233,11 +240,22 @@ def _run():
 
 
 def start_guardian_worker():
-    global _thread
+    global _thread, _risk_thread
     with _lifecycle_lock:
         if _thread and _thread.is_alive():
+            if not (_risk_thread and _risk_thread.is_alive()):
+                _risk_stop.clear()
+                _update(risk_snapshot_at=None,risk_snapshot_status="UNKNOWN",
+                        risk_snapshot_error=None,peak_equity=None,
+                        peak_drawdown_pct=None,peak_drawdown_active=None)
+                _risk_thread=threading.Thread(
+                    target=_run_risk_sampler,
+                    name="TradingPartnerPaperGuardianRiskSampler",daemon=True,
+                )
+                _risk_thread.start()
             return snapshot()
         _stop.clear()
+        _risk_stop.clear()
         # Invalidate the previous worker's successful cycle and risk sample
         # synchronously before exposing the new thread as a live guardian.
         _update(
@@ -250,6 +268,12 @@ def start_guardian_worker():
             risk_snapshot_error=None, peak_equity=None,
             peak_drawdown_pct=None, peak_drawdown_active=None,
         )
+        if not (_risk_thread and _risk_thread.is_alive()):
+            _risk_thread=threading.Thread(
+                target=_run_risk_sampler,
+                name="TradingPartnerPaperGuardianRiskSampler",daemon=True,
+            )
+            _risk_thread.start()
         _thread = threading.Thread(target=_run, name="TradingPartnerPaperGuardian", daemon=True)
         _thread.start()
         return snapshot()
@@ -257,10 +281,16 @@ def start_guardian_worker():
 
 def stop_guardian_worker():
     _stop.set()
+    _risk_stop.set()
     with _lifecycle_lock:
         thread = _thread
+        risk_thread = _risk_thread
     if thread and thread.is_alive():
         thread.join(timeout=3)
+    if risk_thread and risk_thread.is_alive():
+        risk_thread.join(timeout=3)
     alive = bool(thread and thread.is_alive())
-    _update(status="STOPPING" if alive else "STOPPED", thread_alive=alive)
+    risk_alive = bool(risk_thread and risk_thread.is_alive())
+    _update(status="STOPPING" if alive or risk_alive else "STOPPED",
+            thread_alive=alive,risk_thread_alive=risk_alive)
     return snapshot()
