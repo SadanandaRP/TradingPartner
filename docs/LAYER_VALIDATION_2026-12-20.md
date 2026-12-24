@@ -92,3 +92,26 @@ This document update does not authorize changes to socket ingestion, candle cons
 - [Strategy engine](STRATEGY_ENGINE.md)
 - [Paper trading validation](PAPER_TRADING_VALIDATION.md)
 - [Release gates](RELEASE_GATES.md)
+
+
+## Candle Store integration addendum — 2026-12-24
+
+Source revision reviewed: `3ecc5c51e0a57fde517f9642a5ae58acd8945d67` (`main`). This is a source-level integration review only. No tests were run and no local Windows runtime/dashboard verification was performed.
+
+### Implemented source flow
+
+- `services/candle_store.py` is the canonical in-memory completed-candle read model for 1m, 5m and 15m. Its reader APIs return detached copies; consumers cannot mutate stored rows through the public read interface.
+- The Candle Store writer starts before startup alignment, socket startup or history preload. It is stopped only after producers and downstream readers have stopped.
+- The protected live builder publishes newly completed 1m rows after finalization and completed 5m/15m rows after their existing aggregation pass. Publication uses bounded `put_nowait`; it does not acquire the store lock, wait for the writer or call indicators.
+- The startup history-preload worker is the only history publisher. It publishes validated 5m provider rows and 15m aggregates made from complete real 5m constituents, tagged `FYERS_HISTORY_BOOTSTRAP`.
+- Live and history provenance remain separate. Live builder data wins for a matching timestamp. A new feed generation removes stale same-session live rows for that symbol across all three timeframes while retaining history rows.
+- Rolling indicators poll read-only per-symbol Candle Store revisions. Scanner preparation, strategy candle reads, intraday history access, candle integrity classification, Data Feed Quality and market-data audit read from the store.
+- The old rolling builder-update buffer, rolling publisher queue, socket-owned history candle cache, `candle_snapshot`, `history_bootstrap_snapshot` and `record_history_bootstrap` paths were removed.
+- Data Feed Quality now requires a healthy store, live 5m coverage for the expected universe and live 15m coverage for equities plus NIFTY 50 (India VIX remains exempt). History fallback cannot satisfy live readiness. Store overflow or writer failure blocks scanner readiness.
+
+### Explicit limitations / verification still required
+
+- Candle Store is in-memory and is rehydrated by the startup history preload after process restart; it is not a durable candle database.
+- Publication overflow is latched as DEGRADED and fails closed. There is no in-process automatic replay/reconciliation path for a dropped live batch; restart and a fresh preload/socket generation are currently required to rebuild a clean store.
+- Source-level inspection does not prove queue timing, thread scheduling, candle parity, numerical indicator parity, API/UI rendering, or that the protected socket/candle path has no runtime regression.
+- Required tests remain pending by operator instruction. Do not report this integration as runtime-validated or test-passing until the user authorizes and the required evidence is collected.
