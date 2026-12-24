@@ -286,6 +286,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 or indicator.get("indicator_source") != "CANDLE_STORE_COMPLETED_CANDLES"):
             raise ValueError("MANUAL_ENTRY_ROLLING_ATR_NOT_READY_FROM_CANDLE_STORE")
         _validate_paper_stop_distance(entry, sl, indicator.get("atr14"))
+    security_decision = None
     if require_market_session:
         if not isinstance(quote_snapshot,dict):
             raise ValueError("A fresh FYERS quote snapshot is required for a final paper-entry check")
@@ -689,14 +690,15 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 "mis_leverage_factor":str(MIS_MAX_LEVERAGE),
                 "simulated_margin_used":str(candidate_margin),
                 "gross_position_notional":str(candidate_notional),
-                "active_risk_legacy_spread_proxy_symbols":legacy_spread_proxy_symbols})
+                "active_risk_legacy_spread_proxy_symbols":legacy_spread_proxy_symbols,
+                "security_control":security_decision})
             strategy_ev=None
             if strategy_managed:
                 metadata=entry_metadata or {}
                 strategy_payload={"position_id":pid,"symbol":symbol,"side":side,
                     "quantity":qty,"source":"FYERS","mode":"PAPER"}
                 for field in ("score","module_scores","indicators","risk_checks","runway_r",
-                              "cost_economics","portfolio_risk","execution_contract","market_context"):
+                              "cost_economics","portfolio_risk","execution_contract","market_context","security_control"):
                     if field in metadata:strategy_payload[field]=metadata[field]
                 strategy_ev=append_event_in_transaction(db,"STRATEGY_PAPER_ENTRY",strategy_payload)
             db.execute("COMMIT")
@@ -708,6 +710,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         "strategy_managed":bool(strategy_managed),"entry_spread_pct":str(observed_spread_pct),
         "stop_slippage_multiplier":str(PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER),
         "entry_liquidity_mode":entry_liquidity_mode,"mis_leverage_factor":str(MIS_MAX_LEVERAGE),
+        "security_control":security_decision,
         "simulated_margin_used":str(candidate_margin),"gross_position_notional":str(candidate_notional),
         "journal":ev,"strategy_journal":strategy_ev}
 
