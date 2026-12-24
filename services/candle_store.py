@@ -177,7 +177,7 @@ def _valid_row(source_row: dict, minutes: int, now: float, source: str):
         row["store_ingest_source"] = source
         if source == "FYERS_HISTORY_BOOTSTRAP":
             row["source"] = "FYERS_HISTORY_BOOTSTRAP"
-            row["strategy_source"] = "PREVIOUS_SESSION_HISTORY"
+            row["strategy_source"] = "FYERS_HISTORY_BOOTSTRAP"
             row["all_constituents_socket_observed"] = False
         return row
     except (KeyError, TypeError, ValueError, OverflowError):
