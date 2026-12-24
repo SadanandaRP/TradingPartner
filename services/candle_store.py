@@ -538,7 +538,11 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                     if source == "FYERS_SOCKET_CANDLE_BUILDER":
                         socket_count += 1
                         socket_latest = row
-                        if (
+                        # Boundary audit compares bootstrap history with the
+                        # current NSE session's live construction, not stale socket
+                        # rows retained from earlier sessions.
+                        row_date = datetime.fromtimestamp(int(row.get("timestamp", 0)), _IST).date()
+                        if row_date == today and (
                             socket_earliest is None
                             or int(row.get("timestamp", 0)) < int(socket_earliest.get("timestamp", 0))
                         ):
