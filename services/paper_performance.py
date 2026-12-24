@@ -55,6 +55,27 @@ def summarize_trades(trades, starting_capital=None):
             cost_rows.append(Decimal(str(details["total_charges"])))
         except (TypeError,ValueError,KeyError):
             unknown_cost_rows+=1
+    entry_spreads=[Decimal(str(t["entry_spread_pct"])) for t in account_trades
+                   if t.get("entry_spread_pct") is not None]
+    modeled_stop_slippage=Decimal("0")
+    modeled_stop_slippage_rows=0
+    for trade in closed:
+        raw=trade.get("modeled_exit_slippage_per_share")
+        if raw is not None:
+            try:
+                modeled_stop_slippage += Decimal(str(raw))*Decimal(str(trade.get("quantity") or 0))
+                modeled_stop_slippage_rows += 1
+            except (TypeError,ValueError,ArithmeticError):
+                pass
+    entry_liquidity_modes={}
+    exit_liquidity_modes={}
+    for trade in account_trades:
+        entry_mode=str(trade.get("entry_liquidity_mode") or "LEGACY_UNKNOWN")
+        entry_liquidity_modes[entry_mode]=entry_liquidity_modes.get(entry_mode,0)+1
+        if trade.get("status")=="CLOSED":
+            exit_mode=str(trade.get("exit_liquidity_mode") or "LEGACY_UNKNOWN")
+            exit_liquidity_modes[exit_mode]=exit_liquidity_modes.get(exit_mode,0)+1
+    auto_stop_exits=sum(1 for t in closed if t.get("exit_reason")=="AUTO_STOP")
     win_rate = (Decimal(winning_trades) / Decimal(len(closed)) * 100) if closed else Decimal("0")
     if starting_capital is None:
         starting_capital = get_starting_capital()
@@ -79,6 +100,19 @@ def summarize_trades(trades, starting_capital=None):
         "excluded_test_demo_trades": len(all_trades) - len(account_trades),
         "audit_trade_count": len(all_trades),
         "account_type": "PAPER",
+        "execution_quality": {
+            "entry_liquidity_modes": entry_liquidity_modes,
+            "exit_liquidity_modes": exit_liquidity_modes,
+            "average_observed_entry_spread_pct": (
+                str((sum(entry_spreads,Decimal("0"))/Decimal(len(entry_spreads))).quantize(Decimal("0.0001")))
+                if entry_spreads else None
+            ),
+            "positions_with_unknown_entry_spread": len(account_trades)-len(entry_spreads),
+            "automatic_stop_exits": auto_stop_exits,
+            "modeled_stop_slippage_total_rupees": str(modeled_stop_slippage),
+            "closed_trades_with_modeled_stop_slippage": modeled_stop_slippage_rows,
+            "execution_quality_basis": "OBSERVED_L1_L2_QUOTE_AND_EXPLICIT_PAPER_SLIPPAGE_MODEL",
+        },
     }
 
 
@@ -88,7 +122,7 @@ def paper_performance():
         try:
             starting_capital = _persisted_starting_capital(db)
             rows = db.execute(
-                "SELECT symbol, status, net_pnl, costs_json FROM positions ORDER BY opened_at"
+                "SELECT * FROM positions ORDER BY opened_at"
             ).fetchall()
             db.execute("COMMIT")
         except Exception:
