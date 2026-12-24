@@ -33,6 +33,8 @@ _WAITING_15M_COMMIT: dict[tuple[str, int], dict] = {}
 _LAST_RECONCILE_REVISION: dict[str, int] = {}
 _LAST_5M_TIMESTAMP: dict[str, int] = {}
 _LAST_15M_TIMESTAMP: dict[str, int] = {}
+_LAST_5M_POLL_REVISION: dict[str, int] = {}
+_LAST_15M_POLL_REVISION: dict[str, int] = {}
 _ON_OUTPUT = None
 _STATE = {
     "status": "STOPPED", "worker_alive": False, "feed_generation": 0,
@@ -95,6 +97,8 @@ def start_worker(symbols, feed_generation: int, *, on_output=None) -> dict:
             _LAST_RECONCILE_REVISION.clear()
             _LAST_5M_TIMESTAMP.clear()
             _LAST_15M_TIMESTAMP.clear()
+            _LAST_5M_POLL_REVISION.clear()
+            _LAST_15M_POLL_REVISION.clear()
             _STATE.update(
                 status="STARTING", worker_alive=False, feed_generation=generation,
                 submitted_1m=0, processed_1m=0, built_5m=0, built_15m=0,
@@ -489,6 +493,7 @@ def _submit_pending_5m(key) -> None:
     try:
         if _queue_publication(key[0], 5, pending["row"], pending["generation"]):
             _WAITING_5M_COMMIT[key] = pending
+            _LAST_5M_POLL_REVISION.pop(key[0], None)
             _PENDING_5M_PUBLICATIONS.pop(key, None)
             with _LOCK:
                 status = _symbol_status(key[0])
@@ -557,6 +562,7 @@ def _submit_pending_15m(key) -> None:
     try:
         if _queue_publication(key[0], 15, pending["row"], pending["generation"]):
             _WAITING_15M_COMMIT[key] = pending
+            _LAST_15M_POLL_REVISION.pop(key[0], None)
             _PENDING_15M_PUBLICATIONS.pop(key, None)
             with _LOCK:
                 _symbol_status(key[0])["fifteen_minute_status"] = "QUEUED_WAITING_FOR_STORE_COMMIT"
@@ -579,17 +585,22 @@ def _poll_committed_5m() -> None:
 def _poll_committed_5m_locked() -> None:
     if not _WAITING_5M_COMMIT:
         return
-    from services.candle_store import read_candles
+    from services.candle_store import read_candles, read_revision
     by_symbol = {}
     for symbol, _stamp in tuple(_WAITING_5M_COMMIT):
         by_symbol.setdefault(symbol, set()).add(_stamp)
     for symbol, stamps in by_symbol.items():
-        rows = read_candles(symbol, 5, completed_only=True, limit=100)
-        stored = {
-            int(row["timestamp"]): row for row in rows
-            if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
-            and int(row.get("feed_generation") or 0) == _GENERATION
-        }
+        revision = read_revision(symbol)
+        if _LAST_5M_POLL_REVISION.get(symbol) != revision:
+            rows = read_candles(symbol, 5, completed_only=True, limit=100)
+            _LAST_5M_POLL_REVISION[symbol] = revision
+            stored = {
+                int(row["timestamp"]): row for row in rows
+                if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+                and int(row.get("feed_generation") or 0) == _GENERATION
+            }
+        else:
+            stored = {}
         for stamp in sorted(stamps):
             key = (symbol, stamp)
             if stamp not in stored:
@@ -619,17 +630,22 @@ def _poll_committed_15m() -> None:
 def _poll_committed_15m_locked() -> None:
     if not _WAITING_15M_COMMIT:
         return
-    from services.candle_store import read_candles
+    from services.candle_store import read_candles, read_revision
     by_symbol = {}
     for symbol, _stamp in tuple(_WAITING_15M_COMMIT):
         by_symbol.setdefault(symbol, set()).add(_stamp)
     for symbol, stamps in by_symbol.items():
-        rows = read_candles(symbol, 15, completed_only=True, limit=100)
-        stored = {
-            int(row["timestamp"]): row for row in rows
-            if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
-            and int(row.get("feed_generation") or 0) == _GENERATION
-        }
+        revision = read_revision(symbol)
+        if _LAST_15M_POLL_REVISION.get(symbol) != revision:
+            rows = read_candles(symbol, 15, completed_only=True, limit=100)
+            _LAST_15M_POLL_REVISION[symbol] = revision
+            stored = {
+                int(row["timestamp"]): row for row in rows
+                if row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+                and int(row.get("feed_generation") or 0) == _GENERATION
+            }
+        else:
+            stored = {}
         for stamp in sorted(stamps):
             key = (symbol, stamp)
             if stamp not in stored:
@@ -725,6 +741,7 @@ def _worker() -> None:
     with _LOCK:
         _STATE.update(status="RUNNING", worker_alive=True)
     next_reconcile = 0.0
+    next_store_poll = 0.0
     while not _STOP.is_set():
         payload = None
         try:
@@ -759,8 +776,10 @@ def _worker() -> None:
             if _QUEUE.empty():
                 _drain_recovery_events()
             _retry_publications()
-            _poll_committed_5m()
-            _poll_committed_15m()
+            if time.monotonic() >= next_store_poll:
+                _poll_committed_5m()
+                _poll_committed_15m()
+                next_store_poll = time.monotonic() + 0.25
             if time.monotonic() >= next_reconcile:
                 _reconcile_from_store()
                 next_reconcile = time.monotonic() + 1.0
