@@ -216,6 +216,12 @@
    <article class="candles-kpi-card"><div class="candles-kpi-top"><span>STORE WORKER</span><i class="candles-kpi-indicator"></i></div><b id="quote-snapshot-store-status">WAITING</b><small id="quote-snapshot-store-reason">Waiting for quote snapshot worker.</small></article>
    <article class="candles-kpi-card"><div class="candles-kpi-top"><span>FRESH QUOTE COVERAGE</span><i class="candles-kpi-indicator"></i></div><b id="quote-snapshot-store-coverage">—</b><small id="quote-snapshot-store-updated">NO POLL YET</small></article>
   </div>
+  <div class="table-scroll candles-indicator-scroll quote-snapshot-store-scroll">
+   <table class="wide-table">
+    <thead><tr><th>SYMBOL</th><th>STATUS</th><th>LTP</th><th>BID</th><th>ASK</th><th>SPREAD</th><th>SPREAD %</th><th>SNAPSHOT AGE</th><th>RECEIVED</th></tr></thead>
+    <tbody id="quote-snapshot-store-table"><tr><td colspan="9" class="empty-cell">Waiting for per-symbol quote snapshots.</td></tr></tbody>
+   </table>
+  </div>
  </article>
 
 <article class="candles-coverage-panel candles-indicator-panel">
