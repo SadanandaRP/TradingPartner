@@ -10,6 +10,7 @@ This plan validates the local paper workflow. It does not enable broker orders, 
 - The scanner runs every 300 seconds and produces per-symbol research decisions.
 - The paper broker performs a separate serialized final validation before writing a local simulated position.
 - The guardian monitors strategy-managed paper positions approximately every five seconds.
+- Routine guardian monitoring reads detached socket L1/L2 snapshots and does not issue FYERS REST requests. If a fresh five-level L2 book cannot absorb the entire position, the guardian must not substitute a full-size L1 fill: it records the capacity blocker and retries. A labelled L1 fallback is reserved for missing or stale L2 observations.
 - Paper MIS sizing uses a simulated maximum 4× gross-notional multiplier and reserves at least 25% of notional as margin; the 98% cap applies to reserved margin. Actual FYERS leverage, stock eligibility and dynamic exchange/broker margin are not verified by this paper model. Existing positions migrate with a conservative 1× margin factor; new paper positions persist the 4× simulation factor. Risk limits remain 2% per trade, 6% daily loss, 5% weekly warning, 8% weekly hard halt, 4% combined active stop risk, two open positions, three daily losses and 2% trigger-volume participation.
 - `PAPER_STARTING_CAPITAL` must be explicitly configured. Live order placement remains disabled.
 
