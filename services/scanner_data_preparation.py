@@ -59,7 +59,7 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
     # Ignore caller-supplied candle arrays. Scanner integrity, freshness and
     # preparation must all inspect the same canonical read-only Candle Store.
     from services.candle_store import read_bundle
-    store_bundle = read_bundle(symbol, now_epoch=observed_at.timestamp())
+    store_bundle = read_bundle(symbol, now_epoch=observed_at.timestamp(), timeframes=(5, 15))
     rows = list(store_bundle.get("5m") or [])
     latest = str(rows[-1].get("timestamp")) if rows else "NO_5M_CANDLE"
     fingerprint = tuple(
