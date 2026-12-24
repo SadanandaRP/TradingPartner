@@ -10,7 +10,8 @@ from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import finalize_excursion_metrics
 from services.paper_risk_config import (MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,
     DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, RISK_PER_TRADE_PCT,
-    CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT, PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER, get_starting_capital)
+    CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT, MIS_MAX_LEVERAGE,
+    PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER, get_starting_capital)
 
 def positions():
     with connect() as db:return [dict(r) for r in db.execute("SELECT * FROM positions ORDER BY opened_at DESC")]
@@ -511,8 +512,13 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 for row in active_rows
             ),Decimal("0"))
             candidate_notional=entry*Decimal(qty)
-            if committed_notional+candidate_notional>account_equity*CASH_UTILIZATION_CAP:
-                raise ValueError("PAPER_CASH_UTILIZATION_CAP_REACHED")
+            # 4x is the maximum simulated MIS exposure. The 98% cap applies
+            # to reserved margin, never to gross notional. Stop-risk, depth and
+            # participation caps remain independent and can reduce quantity.
+            committed_margin=committed_notional/MIS_MAX_LEVERAGE
+            candidate_margin=candidate_notional/MIS_MAX_LEVERAGE
+            if committed_margin+candidate_margin>account_equity*CASH_UTILIZATION_CAP:
+                raise ValueError("PAPER_MIS_MARGIN_UTILIZATION_CAP_REACHED")
             # Recompute the final candidate stop risk with the same executable
             # spread and adverse stop-market slippage model used by sizing.
             # This is intentionally independent of the earlier policy snapshot:
@@ -589,6 +595,9 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 "entry_spread_pct":str(observed_spread_pct),
                 "stop_slippage_multiplier":str(PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER),
                 "entry_liquidity_mode":entry_liquidity_mode,
+                "mis_product_type":"INTRADAY","mis_max_leverage":str(MIS_MAX_LEVERAGE),
+                "simulated_margin_used":str(candidate_margin),
+                "gross_position_notional":str(candidate_notional),
                 "active_risk_legacy_spread_proxy_symbols":legacy_spread_proxy_symbols})
             strategy_ev=None
             if strategy_managed:
