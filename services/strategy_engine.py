@@ -275,7 +275,7 @@ def confirmed_intraday_structure(candles_5m, candles_15m, *, five_minute_lookbac
     # retaining timeframe provenance when a 5m and 15m pivot coincide.
     unique = {}
     for item in evidence:
-        key = (item["timeframe"], item["kind"], item["price"])
+        key = (item["timeframe"], item["kind"], item["timestamp"], item["price"])
         unique.setdefault(key, item)
     return list(unique.values())
 
