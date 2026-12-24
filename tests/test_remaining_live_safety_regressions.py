@@ -315,6 +315,17 @@ def test_paper_broker_requires_final_fyers_snapshot_when_session_gate_enabled(
     )
     initialize_database()
     import services.rolling_indicators as rolling
+    import services.scanner as scanner
+    master_path = tmp_path / "security-master.json"
+    master_path.write_text("test master", encoding="utf-8")
+    monkeypatch.setattr(scanner, "load_instrument_tick_sizes", lambda **kwargs: {
+        "valid": True, "path": str(master_path),
+        "tick_sizes": {"RELIANCE": "0.05"},
+        "security_controls": {"RELIANCE": {
+            "trade_status": 1, "series": "EQ", "surveillance_status": "",
+            "upper_price": "110", "lower_price": "90",
+        }},
+    })
     monkeypatch.setattr(rolling, "get_indicator_snapshot", lambda symbol: {
         "indicator_source": "CANDLE_STORE_COMPLETED_CANDLES", "atr14": "1.0",
     })
