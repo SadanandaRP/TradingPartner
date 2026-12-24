@@ -16,6 +16,9 @@ _state = {
     "last_cycle_at": None, "last_cycle_started_at": None, "cycles_completed": 0, "last_error": None,
     "thread_alive": False, "live_orders_enabled": False, "last_actions": [],
     "last_cycle_position_ids": [],
+    "risk_snapshot_at": None, "risk_snapshot_status": "UNKNOWN",
+    "risk_snapshot_error": None, "peak_equity": None,
+    "peak_drawdown_pct": None, "peak_drawdown_active": None,
     "management_status": "UNKNOWN", "management_issues": [],
 }
 _last_clock_warning = 0.0
@@ -67,6 +70,18 @@ def entry_readiness(*, active_positions=None, max_cycle_age_seconds=12):
         age = None
     if age is None or age < 0 or age > max_cycle_age_seconds:
         reasons.append("GUARDIAN_CYCLE_STALE")
+    risk_snapshot_age=None
+    try:
+        risk_snapshot_at=float(state.get("risk_snapshot_at"))
+        risk_snapshot_age=time.time()-risk_snapshot_at
+    except (TypeError,ValueError,OverflowError):
+        risk_snapshot_at=None
+    if (risk_snapshot_age is None or risk_snapshot_age<0
+            or risk_snapshot_age>max_cycle_age_seconds
+            or state.get("risk_snapshot_status")!="READY"):
+        reasons.append("GUARDIAN_RISK_SNAPSHOT_UNAVAILABLE_OR_STALE")
+    if state.get("peak_drawdown_active") is True:
+        reasons.append("PAPER_PEAK_DRAWDOWN_LIMIT")
     try:
         worker_started_at = float(state.get("started_at"))
     except (TypeError, ValueError, OverflowError):
@@ -152,7 +167,11 @@ def _build_position_quote_map(active):
 
 def _run():
     global _last_clock_warning, _last_data_warning, _last_unexpected_warning
-    _update(status="RUNNING", started_at=time.time(), last_error=None)
+    worker_started_at=time.time()
+    _update(status="RUNNING", started_at=worker_started_at, last_error=None,
+            risk_snapshot_at=None, risk_snapshot_status="UNKNOWN",
+            risk_snapshot_error=None, peak_equity=None,
+            peak_drawdown_pct=None, peak_drawdown_active=None)
     while not _stop.is_set():
         cycle_started_at = time.time()
         _update(last_heartbeat_at=cycle_started_at, last_cycle_started_at=cycle_started_at)
@@ -172,6 +191,21 @@ def _run():
                     _last_clock_warning = time.monotonic()
                     _logger.error("Guardian time-based exits unavailable for %s position(s): %s",
                         len(time_issues), ",".join(sorted({x.get("reason", "UNKNOWN") for x in time_issues})))
+            # Sample MTM equity on the guardian cadence, not only when the
+            # scanner or dashboard happens to request a risk snapshot.
+            try:
+                from services.risk import refresh_peak_equity_drawdown_state
+                drawdown=refresh_peak_equity_drawdown_state()
+                _update(risk_snapshot_at=time.time(),risk_snapshot_status="READY",
+                        risk_snapshot_error=None,peak_equity=drawdown.get("peak_equity"),
+                        peak_drawdown_pct=drawdown.get("drawdown_pct"),
+                        peak_drawdown_active=drawdown.get("threshold_active"))
+            except Exception as risk_exc:
+                _update(risk_snapshot_at=time.time(),risk_snapshot_status="INSUFFICIENT_DATA",
+                        risk_snapshot_error=type(risk_exc).__name__,
+                        peak_drawdown_active=None)
+                _logger.warning("Guardian MTM drawdown sample unavailable (%s).",
+                                type(risk_exc).__name__)
             with _state_lock:
                 completed = _state["cycles_completed"] + 1
             unsafe = {"EXIT_DATA_UNAVAILABLE", "POSITION_MANAGEMENT_ERROR", "TIME_BASED_EXIT_UNAVAILABLE"}
