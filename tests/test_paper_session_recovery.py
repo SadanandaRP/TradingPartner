@@ -29,7 +29,7 @@ def test_freeze_survives_new_database_connection_and_blocks_paper_entry(
 
     with pytest.raises(ValueError, match="HIERARCHICAL_KILL_SWITCH"):
         open_position(
-            "NSE:RELIANCE-EQ", "LONG", 1, "100.00", "100.05", "98.00", "104.00"
+            "NSE:RELIANCE-EQ", "LONG", 1, "100.00", "100.05", "98.00", "104.00", tick_size="0.05"
         )
 
 
