@@ -941,7 +941,6 @@ def create_position(req:Trade):
      entry_kind="MANUAL",candles_required=False)
  if not authority["authorized"]:
   raise HTTPException(409,{'message':'Central paper-entry authority blocked the entry','authority':authority})
- tick=master["tick_sizes"][symbol_key]
  try:
   for field,value in (("entry",entry),("stop_loss",req.stop_loss),("target_price",req.target_price)):
    if not is_tick_aligned(str(value),tick):raise ValueError(f"{field} is not aligned to tick size {tick}")
