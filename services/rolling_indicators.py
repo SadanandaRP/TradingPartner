@@ -375,7 +375,7 @@ def get_indicator_snapshot(symbol):
 def _history_seed(symbol):
     """Read prior-session 5m/15m history exclusively from Candle Store."""
     from core.time_utils import IST
-    from services.candle_store import read_candles
+    from services.candle_store import read_bundle
     today = datetime.now(IST).date()
     cached = _HISTORY_SEEDS.get(symbol)
     if cached is not None and cached[0] == today:
@@ -389,8 +389,9 @@ def _history_seed(symbol):
         if detail:
             reason += ": " + detail[:180]
         return ([], []), reason
-    five_rows = read_candles(symbol, 5)
-    fifteen_rows = read_candles(symbol, 15)
+    store_bundle = read_bundle(symbol, timeframes=(5, 15))
+    five_rows = store_bundle["5m"]
+    fifteen_rows = store_bundle["15m"]
     regular_five = [
         row for row in five_rows
         if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
