@@ -85,7 +85,6 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
                 else pullback_high + Decimal("0.5") * atr14)
     stop_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
     expected_stop = (raw_stop / tick).to_integral_value(rounding=stop_rounding) * tick
-    from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT
     minimum_reference_distance = max(atr14, reference * MINIMUM_STOP_DISTANCE_PCT / Decimal("100"))
     maximum_reference_distance = reference * MAX_STOP_DISTANCE_PCT / Decimal("100")
     if minimum_reference_distance > maximum_reference_distance:
