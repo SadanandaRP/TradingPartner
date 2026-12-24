@@ -445,7 +445,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 }
                 for row in active_rows
             ]
-            active_stop_risk, active_risk_issues = active_position_stop_risk(active_risk_rows)
+            active_stop_risk, active_risk_issues, legacy_spread_proxy_symbols = active_position_stop_risk(active_risk_rows, include_details=True)
             if active_risk_issues:
                 raise ValueError("ACTIVE_POSITION_STOP_RISK_UNAVAILABLE")
             if active_stop_risk+candidate_stop_risk>account_equity*GLOBAL_ACTIVE_STOP_RISK_PCT/Decimal("100"):
@@ -485,7 +485,8 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 "strategy_managed":bool(strategy_managed),"session_key":session_key,
                 "entry_spread_pct":str(observed_spread_pct),
                 "stop_slippage_multiplier":str(PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER),
-                "entry_liquidity_mode":entry_liquidity_mode})
+                "entry_liquidity_mode":entry_liquidity_mode,
+                "active_risk_legacy_spread_proxy_symbols":legacy_spread_proxy_symbols})
             strategy_ev=None
             if strategy_managed:
                 metadata=entry_metadata or {}
