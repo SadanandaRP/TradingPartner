@@ -900,9 +900,16 @@ def _candle_validation_worker():
         if _pipeline_stop.is_set() or _stopping.is_set():
             return
         # Let the asynchronous Candle Store writer commit recently published
-        # aggregates before taking the validation snapshot.
-        time.sleep(0.5)
+        # aggregates before taking the validation snapshot. This wait belongs
+        # only to the diagnostic worker, never to live construction.
         try:
+            from services.candle_store import health as candle_store_health
+            commit_deadline = time.monotonic() + 3.0
+            while time.monotonic() < commit_deadline:
+                store_state = candle_store_health()
+                if not store_state.get("worker_alive") or int(store_state.get("queue_depth") or 0) == 0:
+                    break
+                time.sleep(0.1)
             _validate_completed_candles(_SYMBOLS, now_epoch=time.time())
         except InterruptedError:
             continue
