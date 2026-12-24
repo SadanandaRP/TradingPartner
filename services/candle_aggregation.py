@@ -199,6 +199,15 @@ def submit_completed_1m(
         _SUBMIT_LOCK.release()
 
 
+def _set_waiting(symbol: str, timeframe: int, reason: str) -> None:
+    """Record an expected exchange-boundary wait without counting it as a failure."""
+    with _LOCK:
+        status = _symbol_status(symbol)
+        status["last_blocker"] = reason
+        status["five_minute_status" if timeframe == 5 else "fifteen_minute_status"] = "WAITING"
+        _STATE["last_blocker"] = f"{symbol}:{timeframe}m:{reason}"
+
+
 def _set_blocker(symbol: str, timeframe: int, reason: str) -> None:
     with _LOCK:
         status = _symbol_status(symbol)
@@ -449,7 +458,7 @@ def _process_1m_locked(payload: dict) -> None:
     if state["start"] != interval_start:
         if stamp != interval_start:
             _FIVE_STATE[symbol] = _empty_window()
-            _set_blocker(symbol, 5, "WAITING_FOR_FIRST_MINUTE_OF_5M_INTERVAL")
+            _set_waiting(symbol, 5, "WAITING_FOR_FIRST_MINUTE_OF_5M_INTERVAL")
             return
         _start_window(state, interval_start, stamp, 60, payload.get("volume_state"))
     elif stamp != int(state["expected_next"]):
@@ -535,7 +544,7 @@ def _process_committed_5m_locked(symbol: str, row: dict, generation: int) -> Non
     if state["start"] != interval_start:
         if stamp != interval_start:
             _FIFTEEN_STATE[symbol] = _empty_window()
-            _set_blocker(symbol, 15, "WAITING_FOR_FIRST_5M_OF_15M_INTERVAL")
+            _set_waiting(symbol, 15, "WAITING_FOR_FIRST_5M_OF_15M_INTERVAL")
             return
         _start_window(state, interval_start, stamp, 300)
     elif stamp != int(state["expected_next"]):
