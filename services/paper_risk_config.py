@@ -42,6 +42,10 @@ if not HISTORICAL_SLIPPAGE_PER_SHARE.is_finite() or HISTORICAL_SLIPPAGE_PER_SHAR
 # The paper ledger reserves at least 25% of notional as simulated margin.
 MIS_MAX_LEVERAGE = Decimal("4.00")
 MIS_MIN_MARGIN_PCT = Decimal("25.00")
+if (not MIS_MAX_LEVERAGE.is_finite() or MIS_MAX_LEVERAGE < 1
+        or not MIS_MIN_MARGIN_PCT.is_finite() or not (0 < MIS_MIN_MARGIN_PCT <= 100)
+        or MIS_MIN_MARGIN_PCT != Decimal("100") / MIS_MAX_LEVERAGE):
+    raise RuntimeError("MIS leverage and minimum margin reserve must be finite, valid, and mathematically consistent.")
 
 # Margin utilization cap applies to reserved margin, not gross position notional.
 CASH_UTILIZATION_CAP = Decimal("0.98")
