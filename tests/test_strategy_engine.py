@@ -200,7 +200,7 @@ def test_stop_and_runway_diagnostics_distinguish_stop_distance_from_2r_runway():
     from services.strategy_engine import stop_and_runway_diagnostic, setup_no_signal_reason
 
     stop_levels, stop_reason = stop_and_runway_diagnostic(
-        "LONG", "100", {"low": "98.9", "high": "100"}, "1", ".05",
+        "LONG", "100", {"low": "99.2", "high": "100"}, "1", ".05",
         ["110"], "10", "0")
     assert stop_levels is not None
     assert stop_reason is None
