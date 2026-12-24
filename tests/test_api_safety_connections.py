@@ -36,8 +36,11 @@ def test_healthz_exposes_safe_worker_diagnostics_without_tokens():
     assert result["paper_only"] is True
     assert result["live_orders_enabled"] is False
     assert set(result["workers"]) == {
-        "paper_guardian", "research_scanner", "fyers_read_only_socket", "premarket_intelligence"
+        "paper_guardian", "research_scanner", "fyers_read_only_socket", "premarket_intelligence",
+        "candle_store", "quote_snapshot_store", "rolling_indicators", "startup_alignment",
     }
+    assert result["workers"]["candle_store"]["live_orders_enabled"] is False
+    assert result["workers"]["startup_alignment"]["live_orders_enabled"] is False
     assert result["workers"]["paper_guardian"]["live_orders_enabled"] is False
     assert result["workers"]["research_scanner"]["live_orders_enabled"] is False
     assert result["workers"]["fyers_read_only_socket"]["live_orders_enabled"] is False
