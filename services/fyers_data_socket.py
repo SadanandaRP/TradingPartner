@@ -3026,7 +3026,7 @@ def snapshot():
             history_completed_count = int(store_frame.get("history_completed_candles") or 0)
             latest = store_frame.get("latest_row")
             latest_socket = store_frame.get("socket_latest_row")
-            latest_observed = latest_socket or latest
+            latest_observed = latest_socket
             history_latest_timestamp = store_frame.get("history_latest_completed_timestamp")
             history_latest_age = store_frame.get("history_latest_completed_age_seconds")
             history_latest_timestamp_source = store_frame.get("history_latest_timestamp_source")
