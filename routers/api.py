@@ -209,6 +209,34 @@ def data_feed_quality():
  """Combine socket transport health with Candle Store-owned feed readiness."""
  snapshot = _socket_diagnostics_snapshot()
  feed = ((snapshot.get("feed_diagnostics") or {}).get("socket") or {})
+ # The Data Feed Quality page polls this endpoint, so publish the rolling
+ # worker and its history-seed diagnostics on the same read-only payload.
+ # These snapshots read worker-owned state and do not touch socket/candle locks.
+ try:
+  from services.rolling_indicators import snapshot as rolling_indicator_snapshot
+  rolling_indicators = rolling_indicator_snapshot()
+ except Exception as exc:
+  rolling_indicators = {
+   "status": "DIAGNOSTICS_UNAVAILABLE",
+   "worker_alive": False,
+   "symbols": {},
+   "reason": "ROLLING_INDICATOR_SNAPSHOT_FAILED:" + type(exc).__name__,
+  }
+ try:
+  from services.scanner_history_preload import snapshot as rolling_history_preload_snapshot
+  rolling_history_preload = rolling_history_preload_snapshot()
+ except Exception as exc:
+  rolling_history_preload = {
+   "status": "DIAGNOSTICS_UNAVAILABLE",
+   "worker_alive": False,
+   "symbols": {},
+   "reason": "ROLLING_HISTORY_PRELOAD_SNAPSHOT_FAILED:" + type(exc).__name__,
+  }
+ rolling_universe = sorted(set(
+  list(WATCHLIST.values()) + list(_DASHBOARD_INDEX_SYMBOLS)
+  + list((rolling_indicators.get("symbols") or {}).keys())
+  + list((rolling_history_preload.get("symbols") or {}).keys())
+ ))
  expected = list(WATCHLIST.values()) + list(_DASHBOARD_INDEX_SYMBOLS)
  required_15m = list(WATCHLIST.values()) + ["NSE:NIFTY50-INDEX"]
  try:
@@ -253,6 +281,9 @@ def data_feed_quality():
   "scanner_feed_reason": None if scanner_valid else "; ".join(reasons or ["CANDLE_STORE_FEED_NOT_READY"]),
   "feed_audit": audit,
   "candle_store": store,
+  "rolling_indicators": rolling_indicators,
+  "rolling_indicator_universe": rolling_universe,
+  "rolling_history_preload": rolling_history_preload,
   "candle_quality_coverage": {
    "symbols_expected": len(expected),
    "symbols_with_live_5m": len(expected) - len(missing_5m),
