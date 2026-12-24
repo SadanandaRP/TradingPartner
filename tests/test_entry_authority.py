@@ -261,3 +261,65 @@ def test_automatic_paper_mode_rejects_invalid_spread(isolated_db,monkeypatch):
         automatic_paper_mode=True)
     assert result["authorized"] is False
     assert "data_quality" in result["failed_gates"]
+
+
+def test_final_entry_candle_evidence_uses_only_canonical_candle_store(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from services.entry_authority import _validated_local_candle_evidence
+    from services import candle_store
+
+    moment = datetime(2026, 12, 7, 10, 5, tzinfo=ZoneInfo("Asia/Kolkata"))
+    expected = int(datetime(2026, 12, 7, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    one_rows = [
+        {
+            "timestamp": expected + offset, "complete": True,
+            "source": "FYERS_SOCKET_1M",
+            "store_ingest_source": "FYERS_SOCKET_CANDLE_BUILDER",
+            "volume_baseline_valid": True, "volume_integrity_invalidated": False,
+        }
+        for offset in (0, 60, 120, 180, 240)
+    ]
+    five_row = {
+        "timestamp": expected, "complete": True,
+        "source": "LOCAL_1M_AGGREGATION",
+        "store_ingest_source": "FYERS_SOCKET_CANDLE_BUILDER",
+        "constituent_count": 5, "expected_constituent_count": 5,
+        "volume_baseline_valid": True, "volume_integrity_invalidated": False,
+    }
+    monkeypatch.setattr(candle_store, "read_bundle", lambda *args, **kwargs: {
+        "1m": one_rows, "5m": [five_row],
+        "store_status": "RUNNING", "store_worker_alive": True,
+        "overflow_latched": False, "store_last_error": None,
+        "store_queue_depth": 0, "store_revision": 17,
+    })
+
+    result = _validated_local_candle_evidence(
+        "NSE:RELIANCE-EQ", expected, now=moment,
+    )
+
+    assert result["valid"] is True
+    assert result["candle_source"] == "CANONICAL_CANDLE_STORE"
+    assert result["store_revision"] == 17
+
+
+def test_final_entry_candle_evidence_fails_closed_when_store_is_unhealthy(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from services.entry_authority import _validated_local_candle_evidence
+    from services import candle_store
+
+    moment = datetime(2026, 12, 7, 10, 5, tzinfo=ZoneInfo("Asia/Kolkata"))
+    expected = int(datetime(2026, 12, 7, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    monkeypatch.setattr(candle_store, "read_bundle", lambda *args, **kwargs: {
+        "1m": [], "5m": [], "store_status": "RUNNING",
+        "store_worker_alive": True, "overflow_latched": True,
+        "store_last_error": None, "store_queue_depth": 0,
+    })
+
+    result = _validated_local_candle_evidence(
+        "NSE:RELIANCE-EQ", expected, now=moment,
+    )
+
+    assert result["valid"] is False
+    assert result["reason"] == "CANDLE_STORE_PUBLICATION_OVERFLOW"

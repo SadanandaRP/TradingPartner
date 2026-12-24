@@ -54,7 +54,7 @@ The indicator worker polls full read-only Candle Store revisions and calculates 
 
 ## Scanner and paper-entry authority
 
-The scanner produces research signals and per-symbol decisions. It does not directly imply an order. The paper broker separately serializes final entry checks in a SQLite write transaction, including paper-only mode, kill switch, quote/source/freshness, exchange session, slot/duplicate and risk checks. Only then can a local simulated position be persisted.
+The scanner produces research signals and per-symbol decisions. It does not directly imply an order. Final symbol-candle evidence is rechecked from the canonical read-only Candle Store (completed 5m trigger plus its five completed live-builder 1m constituents); the final authority must not read socket-private candle caches. The paper broker separately serializes final entry checks in a SQLite write transaction, including paper-only mode, kill switch, quote/source/freshness, exchange session, slot/duplicate and risk checks. Only then can a local simulated position be persisted.
 
 Paper guardian failures are isolated so one position's unavailable quote or failed close does not intentionally discard management of unrelated positions. Exit validation is repeated within the serialized database close transaction.
 

@@ -19,10 +19,11 @@ BLOCKING_RISK={"CALIBRATION_FAILURE","STALE","REQUIRES_REVIEW","DEGRADED"}
 BLOCKING_HEALTH={"DEGRADED","SUSPENDED","REVIEW_REQUIRED"}
 
 def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp, *, now=None) -> dict:
-    """Verify only this symbol's completed local 5m trigger and 1m constituents."""
+    """Verify the final trigger exclusively against completed canonical Candle Store rows."""
     from services.market_data import canonical_symbol
-    from services.fyers_data_socket import candle_snapshot
+    from services.candle_store import read_bundle
     from core.time_utils import IST
+
     moment = now or datetime.now(timezone.utc)
     if not isinstance(symbol, str) or not symbol.strip():
         return {"valid": False, "reason": "CANDLE_EVIDENCE_SYMBOL_MISSING"}
@@ -30,42 +31,75 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         expected = int(expected_trigger_bar_timestamp)
     except (TypeError, ValueError, OverflowError):
         return {"valid": False, "reason": "TRIGGER_BAR_TIMESTAMP_MISSING"}
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        return {"valid": False, "reason": "CANDLE_EVIDENCE_CLOCK_NOT_TIMEZONE_AWARE"}
+
     symbol = canonical_symbol(symbol)
     today = moment.astimezone(IST).date()
-    five_rows = candle_snapshot(symbol, 5, completed_only=True)
+    bundle = read_bundle(
+        symbol, now_epoch=moment.timestamp(), timeframes=(1, 5),
+    )
+    if (
+        bundle.get("store_status") != "RUNNING"
+        or bundle.get("store_worker_alive") is not True
+    ):
+        return {"valid": False, "reason": "CANDLE_STORE_NOT_RUNNING"}
+    if bundle.get("overflow_latched") is True:
+        return {"valid": False, "reason": "CANDLE_STORE_PUBLICATION_OVERFLOW"}
+    if bundle.get("store_last_error"):
+        return {"valid": False, "reason": "CANDLE_STORE_WRITER_ERROR"}
+    if int(bundle.get("store_queue_depth") or 0) > 1024:
+        return {"valid": False, "reason": "CANDLE_STORE_BACKLOG_EXCESSIVE"}
+
+    five_rows = list(bundle.get("5m") or [])
     today_five = [
         row for row in five_rows
         if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() == today
     ]
     if not today_five:
-        return {"valid": False, "reason": "NO_CURRENT_SESSION_LOCAL_5M_CANDLE"}
+        return {"valid": False, "reason": "NO_CURRENT_SESSION_CANDLE_STORE_5M_CANDLE"}
     latest_five = max(today_five, key=lambda row: int(row["timestamp"]))
     if int(latest_five.get("timestamp", -1)) != expected:
-        return {"valid": False, "reason": "SIGNAL_NOT_LATEST_COMPLETED_LOCAL_5M_BAR"}
-    if (latest_five.get("source") != "LOCAL_1M_AGGREGATION"
-            or latest_five.get("complete") is not True
-            or latest_five.get("constituent_count") != 5
-            or latest_five.get("expected_constituent_count") != 5
-            or latest_five.get("volume_baseline_valid") is not True
-            or latest_five.get("volume_integrity_invalidated") is True):
-        return {"valid": False, "reason": "LOCAL_5M_CANDLE_PROVENANCE_OR_VOLUME_INVALID"}
-    one_rows = candle_snapshot(symbol, 1, completed_only=True)
+        return {"valid": False, "reason": "SIGNAL_NOT_LATEST_COMPLETED_CANDLE_STORE_5M_BAR"}
+    if (
+        latest_five.get("source") != "LOCAL_1M_AGGREGATION"
+        or latest_five.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
+        or latest_five.get("complete") is not True
+        or latest_five.get("constituent_count") != 5
+        or latest_five.get("expected_constituent_count") != 5
+        or latest_five.get("volume_baseline_valid") is not True
+        or latest_five.get("volume_integrity_invalidated") is True
+    ):
+        return {"valid": False, "reason": "CANDLE_STORE_5M_PROVENANCE_OR_VOLUME_INVALID"}
+
+    one_rows = list(bundle.get("1m") or [])
     one_by_stamp = {int(row["timestamp"]): row for row in one_rows}
     constituents = [one_by_stamp.get(stamp) for stamp in range(expected, expected + 300, 60)]
     if any(row is None for row in constituents):
-        return {"valid": False, "reason": "LOCAL_1M_CONSTITUENTS_MISSING"}
-    if any(row.get("complete") is not True for row in constituents):
-        return {"valid": False, "reason": "LOCAL_1M_CONSTITUENT_INCOMPLETE"}
-    if any(row.get("volume_integrity_invalidated") is True
-           or row.get("volume_baseline_valid") is not True for row in constituents):
-        return {"valid": False, "reason": "LOCAL_1M_VOLUME_INTEGRITY_INVALID"}
+        return {"valid": False, "reason": "CANDLE_STORE_1M_CONSTITUENTS_MISSING"}
+    if any(
+        row.get("complete") is not True
+        or row.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
+        for row in constituents
+    ):
+        return {"valid": False, "reason": "CANDLE_STORE_1M_CONSTITUENT_INCOMPLETE_OR_NONLIVE"}
+    if any(
+        row.get("volume_integrity_invalidated") is True
+        or row.get("volume_baseline_valid") is not True
+        for row in constituents
+    ):
+        return {"valid": False, "reason": "CANDLE_STORE_1M_VOLUME_INTEGRITY_INVALID"}
+
     return {
         "valid": True, "reason": None, "symbol": symbol,
-        "trigger_bar_timestamp": expected, "trigger_bar_source": latest_five.get("source"),
-        "trigger_bar_constituents": 5, "candle_source": "LOCAL_1M_AGGREGATION",
+        "trigger_bar_timestamp": expected,
+        "trigger_bar_source": latest_five.get("source"),
+        "trigger_bar_store_source": latest_five.get("store_ingest_source"),
+        "trigger_bar_constituents": 5,
+        "candle_source": "CANONICAL_CANDLE_STORE",
         "timeframe": "5m",
+        "store_revision": bundle.get("store_revision"),
     }
-
 
 def authorize_paper_entry(*, quote:dict, strategy_health:str|None=None,
                           risk_model_status:str="INSUFFICIENT_DATA",
