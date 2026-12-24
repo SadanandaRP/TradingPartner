@@ -3106,6 +3106,8 @@ def _reset_active_candle_state_locked():
         _last_day_volume.clear()
         _last_volume_date.clear()
         _last_volume_timestamp.clear()
+        # Cumulative-volume evidence belongs to one feed generation only.
+        _five_minute_volume_buckets.clear()
         _last_trade_timestamp.clear()
         _last_observation_timestamp.clear()
         _quotes.clear()
