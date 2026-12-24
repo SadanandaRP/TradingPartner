@@ -459,7 +459,6 @@ def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot,*,allow_clock_un
     exit_price=bid_d if position["side"]=="LONG" else ask_d
     if position["tick_size"] and exit_price%Decimal(position["tick_size"])!=0:
         raise ValueError("FINAL_EXIT_PRICE_NOT_TICK_ALIGNED")
-    return check
     from services.market_session import market_session_status
     session=market_session_status()
     session_valid=bool(session.get("calendar_verified") and session.get("is_trading_day")
@@ -469,6 +468,7 @@ def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot,*,allow_clock_un
     # open-session state and fresh executable FYERS depth are still verified.
     if not session_valid or (not allow_clock_unverified and not session.get("clock_verified")):
         raise ValueError("FINAL_EXIT_SESSION_OR_CLOCK_NOT_VERIFIED")
+    return check
 
 def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
     bid_d=_positive_decimal(bid,"bid");ask_d=_positive_decimal(ask,"ask")
@@ -501,7 +501,8 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
             expected_quote_time=quote_snapshot.get("response_received_at")
             if (not latest_quote or latest_quote.get("source")!="FYERS_DATA_SOCKET"
                     or str(latest_quote.get("received_at"))!=str(expected_quote_time)
-                    or str(latest_quote.get("ltp"))!=str(quote_snapshot.get("ltp"))):
+                    or (latest_quote.get("ltp") is not None
+                        and str(latest_quote.get("ltp"))!=str(quote_snapshot.get("ltp")))):
                 raise ValueError("FINAL_EXIT_QUOTE_SNAPSHOT_SUPERSEDED_BEFORE_COMMIT")
             if quote_snapshot.get("depth_source")=="FYERS_DEPTH_SOCKET":
                 latest_depth=read_depths([canonical],max_age_seconds=15).get(canonical)
