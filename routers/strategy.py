@@ -1184,7 +1184,7 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
       "entry_authorized":False}
     performance["ranking_and_validation_seconds"]=round(time.monotonic()-ranking_validation_started,3)
     performance["total_scan_seconds"]=round(time.monotonic()-scan_started_monotonic,3)
-    performance["history_fetch_mode"]="CACHE_ONLY_NO_SCANNER_REST"
+    performance["history_fetch_mode"]="DAILY_CACHE_ONLY_INTRADAY_CANDLE_STORE"
     performance["symbol_processing_concurrency"]={"max_workers":min(SCANNER_SYMBOL_WORKERS,max(len(candidate_prep_items),len(ranked_validation_items),len(decision_items))) or 1,
         "candidate_preparation_workers":min(SCANNER_SYMBOL_WORKERS,len(candidate_prep_items)) or 1,
         "independent_validation_workers":min(SCANNER_SYMBOL_WORKERS,len(ranked_validation_items)) or 1,
@@ -1213,9 +1213,11 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
 
         for symbol, daily_rows in daily_by_symbol.items():
             _record_history_ref(symbol, "D", daily_rows, "SCANNER_INPUT", 35)
-        for (symbol, _daily), history_result in zip(daily_items, intraday_history_results):
-            if history_result[1] is None:
-                _record_history_ref(symbol, "5", history_result[0], "SCANNER_INPUT", 23)
+        for symbol, candidate_input in inputs.items():
+            _record_history_ref(
+                symbol, "5", candidate_input.get("m5") or [],
+                "CANDLE_STORE_READ_ONLY", 23,
+            )
         _record_history_ref("NSE:NIFTY50-INDEX", "5", index5, "SCANNER_INPUT", 20)
         _record_history_ref("NSE:NIFTY50-INDEX", "15", index15, "AGGREGATED_FROM_5M", 20)
         _record_history_ref("NSE:INDIAVIX-INDEX", "5", vix5, "SCANNER_INPUT", 20)
@@ -1226,10 +1228,10 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "symbols_requested": requested,
             "history_sample_refs": history_sample_refs,
             "quotes": quote_map,
-            "intraday_history_errors": {
-                symbol: str(history_result[1])[:200]
-                for (symbol, _daily), history_result in zip(daily_items, intraday_history_results)
-                if history_result[1] is not None
+            "intraday_candle_store_failures": {
+                symbol: str(prepared.get("reason") or prepared.get("status") or "PREPARATION_FAILED")[:200]
+                for symbol, (prepared, _elapsed) in candidate_preparations.items()
+                if prepared.get("status") != "READY"
             },
             "candidate_features": {
                 symbol: {key: value for key, value in ctx.items()
