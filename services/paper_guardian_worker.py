@@ -47,6 +47,16 @@ def entry_readiness(*, active_positions=None, max_cycle_age_seconds=12):
     if state.get("status") != "RUNNING" or not state.get("thread_alive"):
         reasons.append("GUARDIAN_WORKER_NOT_RUNNING")
 
+    # A live thread can still be stalled. Require a recent heartbeat even
+    # before the first position is opened.
+    heartbeat_age = None
+    try:
+        heartbeat_age = time.time() - float(state.get("last_heartbeat_at"))
+    except (TypeError, ValueError, OverflowError):
+        heartbeat_age = None
+    if heartbeat_age is None or heartbeat_age < 0 or heartbeat_age > max_cycle_age_seconds:
+        reasons.append("GUARDIAN_HEARTBEAT_STALE")
+
     age = None
     if active:
         try:
