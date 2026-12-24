@@ -952,6 +952,12 @@ def _ensure_pipeline_workers(*, from_watchdog=False):
                 daemon=True,
             )
             _DEPTH_QUEUE_WORKER.start()
+        with _LOCK:
+            current_generation = int(_state.get("feed_generation") or 0)
+        from services.candle_aggregation import start_worker as start_candle_aggregation_worker
+        start_candle_aggregation_worker(
+            _SYMBOLS, current_generation, on_output=_request_candle_validation,
+        )
         if _candle_builder_thread is None or not _candle_builder_thread.is_alive():
             _candle_builder_wakeup.set()
             _candle_builder_thread = threading.Thread(
@@ -967,12 +973,6 @@ def _ensure_pipeline_workers(*, from_watchdog=False):
                 daemon=True,
             )
             _candle_validation_thread.start()
-        with _LOCK:
-            current_generation = int(_state.get("feed_generation") or 0)
-        from services.candle_aggregation import start_worker as start_candle_aggregation_worker
-        start_candle_aggregation_worker(
-            _SYMBOLS, current_generation, on_output=_request_candle_validation,
-        )
         if _pipeline_watchdog_thread is None or not _pipeline_watchdog_thread.is_alive():
             _pipeline_watchdog_thread = threading.Thread(
                 target=_pipeline_watchdog_worker,
