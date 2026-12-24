@@ -1,3 +1,4 @@
+import pytest
 import json
 from decimal import Decimal
 from types import SimpleNamespace
@@ -7,12 +8,18 @@ from core.database import initialize_database
 from services.paper_broker import close_position, open_position
 
 
+@pytest.fixture(autouse=True)
+def _guardian_ready(monkeypatch):
+    import services.paper_guardian_worker as worker
+    monkeypatch.setattr(worker, "entry_readiness", lambda **kwargs: {"ready": True, "reason": None})
+
+
 def test_paper_close_persists_excursion_metrics_and_net_realised_r(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "settings",
                         SimpleNamespace(database_path=str(tmp_path / "excursion.db")))
     initialize_database()
     opened = open_position(
-        "NSE:AAA-EQ", "LONG", 10, "100.00", "100.05", "98.00", "106.00",
+        "NSE:AAA-EQ", "LONG", 10, "100.00", "100.05", "98.00", "106.00", tick_size="0.05",
         strategy_managed=True,
     )
     state = {
