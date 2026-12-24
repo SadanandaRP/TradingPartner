@@ -3,7 +3,7 @@
 Last updated: 2026-12-25 (IST)
 Working branch: `main`
 Baseline HEAD inspected: `514e90850a7278ba98a02df6377a536f7534407a`
-Latest source HEAD before this checkpoint update: `7e3627d2519e1ad2491278cf56b3cf96c922754c`
+Latest source HEAD before this checkpoint update: `275e19308b60c73865b6368384db66af5088ec41`
 
 ## Purpose and recovery rule
 
@@ -70,8 +70,9 @@ FYERS WebSocket ticks -> completed 1m -> completed 5m -> completed 15m -> canoni
 ## Baseline repository state
 
 - Initial inspected `main` HEAD: `514e90850a7278ba98a02df6377a536f7534407a`.
-- Subsequent source commits: `046682b223fcdcccd630423ecb6837215007bfc0`, `574242936f9bccf7e71340a54bf12735dc077e23`, `59d13124e6188b6845f7fa9ed8bef2c85f04479f`, and `7e3627d2519e1ad2491278cf56b3cf96c922754c`.
+- Subsequent source commits: `046682b223fcdcccd630423ecb6837215007bfc0`, `574242936f9bccf7e71340a54bf12735dc077e23`, `59d13124e6188b6845f7fa9ed8bef2c85f04479f`, `7e3627d2519e1ad2491278cf56b3cf96c922754c`, and `275e19308b60c73865b6368384db66af5088ec41`.
   - `7e3627d2519e1ad2491278cf56b3cf96c922754c`: moved manual-entry Candle Store ATR validation behind the final serialized fresh quote and final exchange-session checks. This corrects the earlier incomplete ordering change; stale quotes and a session that closes during preflight must be reported before ATR/candle readiness.
+  - `275e19308b60c73865b6368384db66af5088ec41`: moved daily security-master loading/validation after initial trusted-quote and exchange-session diagnostics, while retaining the final in-transaction master identity, symbol, tick-size, and regulatory-control checks. This addresses CI #4494 where a missing/stale test master masked the intended closed-session diagnostic; CI #4495 is queued and will verify the change.
   - `59d13124e6188b6845f7fa9ed8bef2c85f04479f`: corrected the historical v22 status document, which incorrectly described 1× cash-only sizing as current; it now records the active 2-position, 4× paper MIS simulation ceiling and clarifies that broker margin eligibility is not verified.
 - Parent: `370bd220c7c5dfb3503dc2506af70f984e771ca1`.
 - Prior parent: `61139c4e0b722b01ccc3028dfbd1bbb9f5e6d8f3`.
@@ -89,6 +90,8 @@ Workflow run #4484: `51654667627`, job `159668981325`, commit `514e90850a7278ba9
 
 Latest automatically triggered run #4485: `51655706603`, job `159672426189`, commit `076e5a937296a00bb7496e1c426ee3fb1172ed3d`.
 
+Latest automatically triggered run #4495: `51658373630`, job `159681239220`, commit `275e19308b60c73865b6368384db66af5088ec41`; queued at last inspection.
+
 - Python syntax check: passed.
 - Dashboard JavaScript syntax check: passed.
 - Focused paper MIS and execution regression tests: passed.
@@ -96,6 +99,7 @@ Latest automatically triggered run #4485: `51655706603`, job `159672426189`, com
 - Summary for #4484: **31 failed, 1007 passed**.
 - Run #4485 also completed with failure: Python syntax passed, dashboard JavaScript syntax passed, focused paper MIS/execution regression tests passed, but the full suite failed with **31 failed, 1007 passed** and total measured coverage 93.29% against a 100% threshold.
 - Run #4492: Python syntax, dashboard JavaScript syntax, and focused paper MIS/execution regression checks passed; full suite failed with **30 failed, 1008 passed**. Run #4492 does not include the latest order-of-validation fix in `7e3627d...`.
+- Run #4494 (commit `79a32aeb...`, which includes `7e3627d...`): syntax checks and focused paper MIS/execution tests passed; full suite still failed with **30 failed, 1008 passed**. The final paper entry tests were masked by `FINAL_SECURITY_CONTROL_MASTER_UNAVAILABLE_OR_STALE` because the security-master gate ran before the session diagnostics. This is a source ordering defect, not grounds to bypass security controls. Commit `275e193...` moves master loading after initial quote/session diagnostics and retains the final serialized security recheck; run #4495 is pending.
 - #4485 failure details were read from the CI job log. Several failures are stale/legacy contract fixtures (for example, generic `ABC` security-master keys where production master maps configured watchlist names; the removed `_rebuild_derived_candles` helper; and legacy REST/history scheduling expectations). These are not justification to weaken fail-closed security checks or modify the protected socket/candle pipeline.
 - A genuine diagnostic-order defect was identified: manual paper entry checked Candle Store ATR readiness before validating the fresh quote and exchange session. It was corrected in `046682b...` so quote/session blockers are reported first; the ATR requirement remains mandatory.
 - A genuine reporting-boundary defect was identified: `snapshot_status` treated missing diagnostic stage detail for a READY preparation row as a readiness failure, allowing another symbol's failure to downgrade the summary. It was corrected in `5742429...`; this summary remains explicitly non-authoritative (`global_gate=false`, `entry_authorized=false`).
@@ -121,8 +125,8 @@ Latest automatically triggered run #4485: `51655706603`, job `159672426189`, com
 - Automated regression: latest CI failed (31 failures, 1007 passes).
 - Manual tests: not authorized; do not run.
 - Full layer-by-layer audit: in progress; focused source review includes paper broker, guardian, risk, execution contract/policy, scanner preparation, rolling indicators, entry authority, history adapter, startup/shutdown, Candle Store and static dashboard/API contracts. The protected WebSocket implementation was not modified. Runtime behavior remains unverified.
-- Three source-level fixes committed on `main` as above; latest paper preflight ordering fix `7e3627d...` awaits automatically triggered CI evidence. Manual tests remain unauthorized.
-- Root-cause triage of CI failures: partial. Reviewed all 30 failures in #4492. The stale-quote/closed-session failure exposed a real ordering defect now fixed in `7e3627d...`. Several other failures are stale or contradictory fixtures: the canonical-candle test supplies only 1m/5m rows and omits the required current-session 15m, feed-generation, rolling-indicator and signal-setup evidence; paper security-master tests use synthetic `ABC` keys not represented by the configured production watchlist; the rolling readiness test treats EMA20/RVOL20 as optional despite their agreed readiness-prerequisite role; and the two-position broker test does not provide fresh marks for existing positions. History tests mock the REST dispatch without invoking the required scheduler dispatch callback and expect direct REST/history fallback behavior that conflicts with the current preload/Candle Store boundary. Socket tests assert legacy helper/callback/fallback contracts; do not alter protected socket/candle code to satisfy them. A remaining paper readiness test expects an older rejection label (`SCAN_VALIDATION_NOT_PASSED`) instead of the current no-signal diagnostic (`NO_VALID_RESEARCH_SIGNALS`); investigate wording contract separately.
+- Three source-level fixes committed on `main` as above; latest paper preflight ordering fixes `7e3627d...` and `275e193...` await automatically triggered CI evidence. Manual tests remain unauthorized.
+- Root-cause triage of CI failures: partial. Reviewed all 30 failures in #4492. The stale-quote/closed-session failure exposed a real ordering defect fixed in `7e3627d...`; #4494 then exposed a second masking order defect where an unavailable test security master hid the closed-session diagnostic, corrected in `275e193...` and awaiting #4495. Several other failures are stale or contradictory fixtures: the canonical-candle test supplies only 1m/5m rows and omits the required current-session 15m, feed-generation, rolling-indicator and signal-setup evidence; paper security-master tests use synthetic `ABC` keys not represented by the configured production watchlist; the rolling readiness test treats EMA20/RVOL20 as optional despite their agreed readiness-prerequisite role; and the two-position broker test does not provide fresh marks for existing positions. History tests mock the REST dispatch without invoking the required scheduler dispatch callback and expect direct REST/history fallback behavior that conflicts with the current preload/Candle Store boundary. Socket tests assert legacy helper/callback/fallback contracts; do not alter protected socket/candle code to satisfy them. A remaining paper readiness test expects an older rejection label (`SCAN_VALIDATION_NOT_PASSED`) instead of the current no-signal diagnostic (`NO_VALID_RESEARCH_SIGNALS`); investigate wording contract separately.
 - Dashboard/API static contract review: inspected the Data Feed Quality API and its global-vs-per-symbol gating, plus `static/app.js` and `static/index.html` references. Missing legacy DOM IDs are guarded or are created dynamically; the current candle construction, Candle Store publication and per-symbol preparation tables have corresponding markup. Route registrations are distributed across the API, strategy, market and FYERS routers; no confirmed missing route was found. Dynamic browser/runtime behavior remains unverified.
 - Protected pipeline static review: Candle Store exposes bounded non-blocking builder publication, a single writer, detached reads, generation-aware invalidation, and a latched queue-overflow failure state. Rolling indicators consume Candle Store revisions asynchronously and require EMA20/RVOL20/ATR14/VWAP/ADX14 readiness plus current-session 5m/15m freshness. No protected socket/candle/rolling-index code was changed.
 - Paper execution/exit review: confirmed the active two-slot ceiling is enforced by the broker, candidate policy and config; 4× MIS is a simulation ceiling with a 25% reserve; final paper commit rechecks net RR after charges/spread/slippage, active stop risk, margin, participation and depth. Guardian L2 exits calculate depth-swept VWAP; insufficient verified L2 capacity blocks rather than falling back to an optimistic L1 fill. AUTO_STOP applies the configured additional adverse slippage model. These are source-level findings, not runtime verification.
@@ -138,10 +142,12 @@ Latest automatically triggered run #4485: `51655706603`, job `159672426189`, com
 6. Review dashboard/API synchronization and diagnostic truthfulness.
 7. Fix only verified defects within authorized boundaries; commit each completed unit to `main` and update this checkpoint.
 8. Ask the user before initiating any test execution.
-9. After explicit test authorization, run the appropriate verification, resolve failures, and repeat until release gates pass.
+9. After explicit test authorization (now granted), use CI #4495 and subsequent authorized regression runs to verify fixes, resolve failures, and repeat until release gates pass.
 10. Report any externally untestable conditions (for example live FYERS connectivity, exchange/broker margin, live market behavior) as limitations, not as verified.
 
 ## Change log
 
 - 2026-12-25: Created initial durable checkpoint from the inspected `main` HEAD and latest available CI evidence.
-- 2026-12-25: Triaged CI #4485/#4492 failure logs; corrected scanner-preparation summary semantics; corrected manual paper-entry validation order again after #4492 proved the earlier change incomplete. Reconciled stale v22 documentation with the active paper MIS configuration. No tests were run manually. Current main HEAD before checkpoint refresh: `7e3627d2519e1ad2491278cf56b3cf96c922754c`.
+- 2026-12-25: Triaged CI #4485/#4492 failure logs; corrected scanner-preparation summary semantics; corrected manual paper-entry validation order again after #4492 proved the earlier change incomplete. Reconciled stale v22 documentation with the active paper MIS configuration. No tests were run manually. Current main HEAD before checkpoint refresh: `275e19308b60c73865b6368384db66af5088ec41`.
+
+- 2026-12-25: User explicitly authorized fixing defects and running tests. CI #4494 confirmed 30 failed / 1008 passed; inspected full failure summary and found paper-entry diagnostic masking. Committed `275e193...` to reorder master load after session diagnostics without weakening final security controls. CI #4495 queued. Protected socket/candle implementation remains untouched; 2-slot limit and paper-only/live-disabled boundaries unchanged.
