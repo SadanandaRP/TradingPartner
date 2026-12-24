@@ -138,6 +138,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         metadata_types = {
             "module_scores": dict, "indicators": dict, "risk_checks": dict,
             "cost_economics": dict, "portfolio_risk": dict, "execution_contract": dict,
+            "signal_evidence": dict,
         }
         for field, expected_type in metadata_types.items():
             if not isinstance(entry_metadata.get(field), expected_type):
@@ -275,6 +276,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                     from services.entry_authority import _validated_local_candle_evidence
                     evidence = _validated_local_candle_evidence(
                         symbol, expected_trigger_bar_timestamp,
+                        expected_signal=entry_metadata.get("signal_evidence"),
                     )
                     if not evidence.get("valid"):
                         raise ValueError("FINAL_CANDLE_STORE_EVIDENCE_REJECTED:" + str(evidence.get("reason")))
