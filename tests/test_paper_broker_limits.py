@@ -68,7 +68,7 @@ def test_manual_paper_stop_policy_enforces_atr_floor_and_1_5_percent_cap():
     result = _validate_paper_stop_distance("100", "98.6", "1.4")
     assert result["distance"] == "1.4"
     assert result["minimum"] == "1.4"
-    assert result["maximum"] == "1.5"
+    assert result["maximum"] == "1.50"
     with pytest.raises(ValueError, match="PAPER_STOP_DISTANCE_BELOW_ATR_OR_0_45_PERCENT_FLOOR"):
         _validate_paper_stop_distance("100", "99.5", "1.0")
     with pytest.raises(ValueError, match="PAPER_STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM"):
