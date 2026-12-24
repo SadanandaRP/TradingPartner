@@ -97,7 +97,7 @@ This document update does not authorize changes to socket ingestion, candle cons
 
 ## Candle Store integration addendum — 2026-12-24
 
-Source revision reviewed: `ce4ed08b5251ad449d2f6954923b3761cdf5cc85` (`main`). This is a source-level integration review only. No tests were run and no local Windows runtime/dashboard verification was performed.
+Source revision reviewed: `197990f0b9730b355b7cc6a3787ed8030643293c` (`main`). This is a source-level integration review only. No tests were run and no local Windows runtime/dashboard verification was performed.
 
 ### Implemented source flow
 
@@ -109,6 +109,7 @@ Source revision reviewed: `ce4ed08b5251ad449d2f6954923b3761cdf5cc85` (`main`). T
 - Rolling indicators poll read-only per-symbol Candle Store revisions. Scanner preparation, strategy candle reads, intraday history access, candle integrity classification, Data Feed Quality, market-data audit, dashboard candle diagnostics and paper-position candle charts read from the store.
 - Scanner preparation validates and synchronizes one consistent `read_bundle` result; the strategy scanner's index, VIX and equity intraday reads no longer fetch a second SQLite/history-cache candle series.
 - Post-scan feed audit reads Candle Store diagnostics directly while retaining socket-owned transport and quote evidence. Rolling indicator values and status fail closed when the store is degraded.
+- Store diagnostics use bounded summary reads under the store lock; scanner integrity and 15m synchronization consume the same atomic store bundle, avoiding a validation/read race.
 - The socket module's private candle working set remains builder-owned; it is not exposed as a downstream candle read model. The opt-in legacy recovery utility is cache-only and cannot publish into Candle Store.
 - The old rolling builder-update buffer, rolling publisher queue, socket-owned history candle cache, `candle_snapshot`, `history_bootstrap_snapshot` and `record_history_bootstrap` paths were removed.
 - Data Feed Quality now requires a healthy store, live 5m coverage for the expected universe and live 15m coverage for equities plus NIFTY 50 (India VIX remains exempt). History fallback cannot satisfy live readiness. Store overflow or writer failure blocks scanner readiness.
