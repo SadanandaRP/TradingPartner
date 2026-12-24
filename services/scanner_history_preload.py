@@ -428,7 +428,7 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
         "derived_complete_15m_rows": len(fifteen),
         "candles": len(rows),
         "sessions": validation.get("sessions") or [],
-        "scanner_intraday_ready": bool(validation["valid"]),
+        "scanner_intraday_ready": bool(validation["valid"] and fetch_error is None and read_error is None),
         "scanner_intraday_error": scanner_error,
         "rolling_seed_status": "READY" if rolling_ready else "INSUFFICIENT",
         "rolling_seed_error": rolling_error,
