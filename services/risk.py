@@ -401,7 +401,7 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
             net_economics=round_trip_net_reward_risk(
                 entry_price=e,stop_price=sl,target_price=target,quantity=int(q),side=side or "LONG",
                 spread_pct=(Decimal(str(observed_spread_bps))/Decimal(100)) if observed_spread_bps is not None else "0",
-                entry_price_is_executable=observed_spread_bps is not None)
+                entry_price_is_executable=observed_spread_bps is not None,tick_size=tick_size)
             rr=Decimal(net_economics["net_reward_risk"])
         except (ValueError,ArithmeticError):
             net_economics=None
