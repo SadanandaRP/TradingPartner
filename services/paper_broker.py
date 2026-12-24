@@ -423,7 +423,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 raise ValueError("THREE_CONSECUTIVE_LOSSES")
             active_rows=db.execute(
                 "SELECT symbol,entry_price,quantity,side,stop_loss,initial_stop_loss,entry_spread_pct,"
-                "stop_slippage_multiplier,tick_size,COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
+                "stop_slippage_multiplier,tick_size,opened_at,COALESCE(stop_loss,initial_stop_loss) AS risk_stop "
                 "FROM positions WHERE status='OPEN' "
                 "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
                 "AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
