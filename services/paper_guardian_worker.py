@@ -39,7 +39,7 @@ def _update(**values):
 
 
 def entry_readiness(*, active_positions=None, max_cycle_age_seconds=12):
-    """Require a live guardian for every strategy entry and fresh coverage of existing positions."""
+    """Require a live guardian for every paper entry and fresh coverage of existing positions."""
     state = snapshot()
     source_positions = positions() if active_positions is None else active_positions
     active = [p for p in source_positions if p.get("status", "OPEN") == "OPEN"]
