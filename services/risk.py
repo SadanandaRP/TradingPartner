@@ -286,6 +286,7 @@ def active_position_stop_risk(positions, *, include_details=False):
             economics=stop_risk_rupees(
                 entry_price=entry,stop_price=effective_stop,quantity=int(qty),side=side,
                 spread_pct=spread,slippage_multiplier=p.get("stop_slippage_multiplier"),
+                tick_size=p.get("tick_size"),
             )
             total+=Decimal(str(economics["risk_rupees"]))
         except (KeyError,TypeError,ValueError,ArithmeticError):
