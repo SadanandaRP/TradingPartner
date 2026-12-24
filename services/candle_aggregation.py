@@ -42,7 +42,7 @@ _STATE = {
     "queue_depth": 0, "pending_events": 0, "pending_5m_publications": 0,
     "waiting_5m_commit": 0, "pending_15m_publications": 0, "waiting_15m_commit": 0,
     "last_input_at": None, "last_5m_at": None, "last_15m_at": None,
-    "last_error": None, "last_blocker": None, "symbols": {},
+    "last_error": None, "last_blocker": None, "overflow_latched": False, "symbols": {},
 }
 
 
@@ -103,7 +103,7 @@ def start_worker(symbols, feed_generation: int, *, on_output=None) -> dict:
                 queue_depth=0, pending_events=0, pending_5m_publications=0,
                 waiting_5m_commit=0, pending_15m_publications=0, waiting_15m_commit=0,
                 last_input_at=None, last_5m_at=None, last_15m_at=None,
-                last_error=None, last_blocker=None,
+                last_error=None, last_blocker=None, overflow_latched=False,
                 symbols={symbol: {
                     "last_1m_timestamp": None, "last_5m_timestamp": None,
                     "last_15m_timestamp": None, "five_minute_status": "WAITING",
@@ -178,6 +178,8 @@ def submit_completed_1m(
     except queue.Full:
         with _LOCK:
             _STATE["queue_overflows"] += 1
+            _STATE["overflow_latched"] = True
+            _STATE["status"] = "DEGRADED"
             if len(_PENDING_EVENTS) < 16384:
                 _PENDING_EVENTS[key] = payload
             else:
@@ -714,6 +716,7 @@ def _reconcile_from_store_locked() -> None:
                         _PENDING_EVENTS[key] = payload
                     else:
                         _SCHEDULED.discard(key)
+                        _STATE["overflow_latched"] = True
                         _STATE["last_error"] = "AGGREGATION_RECOVERY_BUFFER_FULL"
                         _STATE["status"] = "DEGRADED"
 
