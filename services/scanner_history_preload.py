@@ -240,8 +240,6 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
             and (clock.hour, clock.minute) <= (15, 25)
         ):
             regular_rows.append(row)
-    fifteen = aggregate_15m(regular_rows)
-
     # Publish validated provider candles through the store's dedicated history
     # ingestion API. This is the only history write path; downstream workers
     # receive detached read-only store results. Current-session history retains
@@ -263,6 +261,10 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
         except (KeyError, TypeError, ValueError, OverflowError, OSError):
             continue
     store_fifteen = aggregate_15m(store_rows) if store_rows else []
+    fifteen = [
+        row for row in store_fifteen
+        if datetime.fromtimestamp(int(row["timestamp"]), IST).date() < local_date
+    ]
     from services.candle_store import publish_completed_from_history
     if not publish_completed_from_history(symbol, 5, store_rows):
         raise RuntimeError("CANDLE_STORE_5M_HISTORY_PUBLICATION_FAILED")
