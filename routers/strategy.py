@@ -727,9 +727,20 @@ def scan(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_length=1200)):
             "reason":"BREADTH_OR_CURRENT_SESSION_INDEX_CONTEXT_INCOMPLETE"}
         regime["hysteresis_history"]=[]
     regime["hysteresis"]=confirmation
+    # A directional classification is not sufficient on its first completed
+    # 15m observation. The persisted two-distinct-bar confirmation is an actual
+    # entry prerequisite, not dashboard-only diagnostics.
+    if confirmation.get("confirmed") is not True:
+        hysteresis_reasons=list(regime.get("block_reasons") or [])
+        hysteresis_reason="REGIME_HYSTERESIS_NOT_CONFIRMED"
+        if hysteresis_reason not in hysteresis_reasons:
+            hysteresis_reasons.append(hysteresis_reason)
+        regime["entries_allowed"]=False
+        regime["block_reasons"]=hysteresis_reasons
     # The approved market policy is a hard signal gate. Only the four directional
-    # regimes may produce a signal; SIDEWAYS, HIGH_VOLATILITY, ABNORMAL_MARKET,
-    # incomplete context and any entries_allowed=False state block all new signals.
+    # regimes with confirmed two-bar hysteresis may produce a signal; SIDEWAYS,
+    # HIGH_VOLATILITY, ABNORMAL_MARKET, incomplete context and any entries_allowed=False
+    # state block all new signals.
     regime["signal_gate"]=_market_signal_gate(regime)
     market_gate_allowed=regime["signal_gate"]["allowed"]
     market_regime_name=regime["signal_gate"]["regime"]
