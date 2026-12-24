@@ -477,6 +477,10 @@ def read_bundle(
         result["store_last_error"] = _STATE["last_error"]
         result["overflow_latched"] = bool(_STATE["overflow_latched"])
         result["store_revision"] = int(_SYMBOL_REVISIONS.get(str(symbol), 0))
+        # The writer advances this only when it accepts a newer live socket
+        # feed generation for this symbol. Consumers can reject otherwise
+        # internally-consistent candles left over from an older connection.
+        result["active_feed_generation"] = int(_SYMBOL_FEED_GENERATIONS.get(str(symbol), 0))
     return result
 
 
