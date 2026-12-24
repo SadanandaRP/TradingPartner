@@ -1,7 +1,8 @@
 """Shared per-symbol intraday feed preparation for Data Feed Quality and scanner.
 
-This module only reads completed history/socket-derived candles and validates them.
-It never creates candles, reconnects the socket, performs REST fallback, or authorizes entries.
+This module reads only completed Candle Store rows (regardless of their upstream
+provenance) and validates them. It has no socket-module dependency and never
+creates candles, reconnects the socket, performs REST fallback, or authorizes entries.
 """
 from __future__ import annotations
 
