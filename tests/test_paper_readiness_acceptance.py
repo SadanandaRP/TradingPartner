@@ -291,3 +291,10 @@ def test_strategy_analytics_require_strategy_evidence():
         "symbol": "TEST-AAA", "strategy_managed": True,
         "module_scores": {"trend": 20},
     })
+
+
+def test_legacy_position_margin_migration_defaults_to_cash_funded(isolated_db):
+    with database.connect() as db:
+        columns = {row["name"]: row for row in db.execute("PRAGMA table_info(positions)")}
+    assert "mis_leverage_factor" in columns
+    assert str(columns["mis_leverage_factor"]["dflt_value"]).strip("'") == "1.00"
