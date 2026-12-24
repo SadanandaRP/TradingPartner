@@ -1418,8 +1418,7 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    const audit=chainRows.find(entry=>entry.symbol===symbol)?.[tf]||{};
    const publication=candle.publication_chain||{};
    if(tf==='15m'&&diag.required_for_scanner===false)return {
-    source:constructionCell(['Not required for this instrument']),
-    output:constructionCell(['VIX is 5m-only']),
+    cell:constructionCell(['Not required for this instrument · VIX is 5m-only']),
     built:0,published:0,committed:0,storeTitle:'Not required for this instrument'
    };
    const expected=Number(diag.expected_source_count)||(tf==='5m'?5:3);
