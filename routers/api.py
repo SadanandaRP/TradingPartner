@@ -956,7 +956,8 @@ def gold_dashboard_snapshot():
     from services.risk import daily_paper_stats,active_position_stop_risk
     from services.paper_risk_config import (DAILY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT,
         GLOBAL_ACTIVE_STOP_RISK_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,
-        RISK_PER_TRADE_PCT, CASH_UTILIZATION_CAP, MIS_MAX_LEVERAGE)
+        RISK_PER_TRADE_PCT, CASH_UTILIZATION_CAP, MIS_MAX_LEVERAGE,
+        MIS_MIN_MARGIN_PCT, MAX_PARTICIPATION_PCT)
     risk_positions=positions()
     active_risk,risk_issues=active_position_stop_risk(risk_positions)
     gross_open_exposure=sum((Decimal(str(p["entry_price"]))*Decimal(str(p["quantity"]))
@@ -1035,7 +1036,11 @@ def gold_dashboard_snapshot():
         "risk_data_status":"INSUFFICIENT_DATA" if risk_data_issues or not daily.get("journal_available") else "ESTIMATED_FROM_PAPER_LEDGER",
         "risk_data_issues":list(dict.fromkeys(risk_data_issues)),
         "policy":{"mis_product_type":"INTRADAY","mis_max_leverage":str(MIS_MAX_LEVERAGE),
+            "minimum_margin_reserve_pct":str(MIS_MIN_MARGIN_PCT),
             "margin_utilization_cap_pct":str(CASH_UTILIZATION_CAP*Decimal("100")),
+            "max_participation_pct":str(MAX_PARTICIPATION_PCT),
+            "broker_mis_eligibility":"NOT_VERIFIED_PAPER_ONLY",
+            "nse_surveillance_status":"NOT_VERIFIED_PAPER_ONLY",
             "risk_per_trade_pct":str(RISK_PER_TRADE_PCT),"daily_loss_limit_pct":str(DAILY_LOSS_LIMIT_PCT),
             "max_daily_losses":MAX_DAILY_LOSSES,"max_open_positions":MAX_OPEN_POSITIONS,
             "global_active_stop_risk_pct":str(GLOBAL_ACTIVE_STOP_RISK_PCT),
