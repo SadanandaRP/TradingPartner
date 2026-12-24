@@ -1395,40 +1395,65 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  const chainTimeList=(values)=>Array.isArray(values)&&values.length?values.map(fmtTime).join(' · '):'—';
  const chainRows=Array.isArray(p.feed_diagnostics?.candles?.per_symbol_candle_diagnostics)?p.feed_diagnostics.candles.per_symbol_candle_diagnostics:[];
  const chainStatus=(value)=>{const v=String(value||'UNKNOWN').toUpperCase();const tone=['READY','ACKNOWLEDGED','STORED','COMPLETE','VALID','HEALTHY','BUILT','PASSED'].some(x=>v.includes(x))?'pass':['BLOCKED','REJECTED','ERROR','FAILED','MISMATCH','INVALID','DEGRADED'].some(x=>v.includes(x))?'fail':'pending';return '<span class="candle-clean-state '+tone+'">'+escHtml(v.replaceAll('_',' '))+'</span>';};
- const chainBody=(tf)=>{
-  const body=$('candle-chain-'+tf);if(!body)return;
-  const rows=symbols.map(item=>{
-   const symbol=String(item.symbol||'—');
+ const constructionCell=(lines)=>lines.filter(Boolean).map((line,i)=>'<div class="construction-fact'+(i===0?' primary':'')+'">'+line+'</div>').join('');
+ const constructionRows=symbols.map(item=>{
+  const symbol=String(item.symbol||'—');
+  const socket=socketRows.find(entry=>entry.symbol===symbol)||{};
+  const pipe=socket.candle_pipeline||{};
+  const continuity=socket.local_1m_session_continuity||{};
+  const candle1=item.candles?.['1m']||{};
+  const diag1=candle1.construction_diagnostic||{};
+  const state1=continuity.status||diag1.status||candle1.status||'WAITING';
+  const coverage1='Completed '+Number(continuity.recent_completed_minutes||0)+' · Unconfirmed '+Number(continuity.recent_unconfirmed_minutes||0)+' · No trade '+Number(continuity.recent_no_trade_minutes||continuity.recent_missing_minutes||0)+' · Gaps '+Number(continuity.recent_feed_gap_minutes||0)+' · Forming '+Number(continuity.recent_forming_minutes||0);
+  const oneSource=constructionCell([
+   'Callbacks <b>'+Number(socket.raw_callback_count||0)+'</b>',
+   'Accepted / rejected <b>'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</b>',
+   'Last exchange <b>'+escHtml(fmtTime(pipe.last_exchange_timestamp||diag1.latest_source_timestamp))+'</b>'
+  ]);
+  const oneOutput=constructionCell([
+   '1m bars created <b>'+Number(pipe.one_minute_bars_created||0)+'</b>',
+   escHtml(coverage1),
+   chainStatus(state1),
+   escHtml([continuity.session_reason,pipe.last_rejection_reason].filter(Boolean).join(' · ')||'')
+  ]);
+  const stageCell=(tf)=>{
    const candle=item.candles?.[tf]||{};
    const diag=candle.construction_diagnostic||{};
    const audit=chainRows.find(entry=>entry.symbol===symbol)?.[tf]||{};
    const publication=candle.publication_chain||{};
-   if(tf==='1m'){
-    const socket=socketRows.find(entry=>entry.symbol===symbol)||{};
-    const pipe=socket.candle_pipeline||{};const continuity=socket.local_1m_session_continuity||{};
-    const state=continuity.status||diag.status||candle.status||'WAITING';
-    const coverage='Completed '+Number(continuity.recent_completed_minutes||0)+' · Unconfirmed '+Number(continuity.recent_unconfirmed_minutes||0)+' · No trade '+Number(continuity.recent_no_trade_minutes||continuity.recent_missing_minutes||0)+' · Feed gaps '+Number(continuity.recent_feed_gap_minutes||0)+' · Forming '+Number(continuity.recent_forming_minutes||0);
-    const latest=pipe.last_exchange_timestamp||diag.latest_source_timestamp;
-    const detail=[continuity.session_reason,pipe.last_rejection_reason].filter(Boolean).join(' · ');
-    return '<tr><td><b>'+escHtml(symbol)+'</b></td><td class="num">'+Number(socket.raw_callback_count||0)+'</td><td class="num">'+Number(pipe.accepted_trade_updates||0)+' / '+Number(pipe.rejected_trade_updates||0)+'</td><td class="num">'+Number(pipe.one_minute_bars_created||0)+'</td><td>'+escHtml(fmtTime(latest))+'</td><td>'+escHtml(coverage)+'</td><td>'+chainStatus(state)+'</td><td>'+escHtml(detail||'—')+'</td></tr>';
-   }
-   if(tf==='15m'&&diag.required_for_scanner===false)return '<tr><td><b>'+escHtml(symbol)+'</b></td><td colspan="8">NOT REQUIRED · VIX IS 5M-ONLY</td></tr>';
+   if(tf==='15m'&&diag.required_for_scanner===false)return {source:constructionCell(['Not required for this instrument']),output:constructionCell(['VIX is 5m-only'])};
    const expected=Number(diag.expected_source_count)||(tf==='5m'?5:3);
    const observed=diag.observed_source_count===null||diag.observed_source_count===undefined?'—':String(diag.observed_source_count)+' / '+expected;
    const sourceTimes=chainTimeList(diag.observed_source_timestamps||diag.source_timestamps||audit.constituents?.map(x=>x.timestamp));
+   const missing=[['Missing',diag.missing_source_timestamps],['Unconfirmed',diag.unconfirmed_source_timestamps],['Forming',diag.forming_source_timestamps],['Pending',diag.pending_source_timestamps]].filter(([,v])=>Array.isArray(v)&&v.length).map(([k,v])=>k+' '+chainTimeList(v)).join(' · ')||'No reported source blockers';
+   const bucket=diag.latest_closed_bucket||{};
+   const result=bucket.status||diag.status||candle.status||'WAITING';
+   const reason=bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'';
+   const source=constructionCell([
+    'Observed <b>'+escHtml(observed)+'</b>',
+    'Consecutive <b>'+escHtml(diag.consecutive_completed_source_count??'—')+' / '+expected+'</b>',
+    'Source times <b>'+escHtml(sourceTimes)+'</b>',
+    escHtml(missing)
+   ]);
    const builder=publication.builder_output_timestamp?fmtTime(publication.builder_output_timestamp)+' · '+Number(publication.builder_output_count||0)+' row(s)':'—';
    const submitted=publication.publication_submitted_at?fmtTime(publication.publication_submitted_at):'—';
    const ack=publication.store_acknowledged_at?fmtTime(publication.store_acknowledged_at)+' · '+Number(publication.publication_lag_ms||0).toFixed(1)+' ms':'—';
    const stored=publication.stored_latest_timestamp?fmtTime(publication.stored_latest_timestamp)+' · '+String(publication.stored_latest_provenance||'—'):'—';
-   const pubStatus=publication.status||'WAITING';
-   const missing=[['Missing',diag.missing_source_timestamps],['Unconfirmed',diag.unconfirmed_source_timestamps],['Forming',diag.forming_source_timestamps],['Pending',diag.pending_source_timestamps]].filter(([,v])=>Array.isArray(v)&&v.length).map(([k,v])=>k+' '+chainTimeList(v)).join(' · ')||'None';
-   const bucket=diag.latest_closed_bucket||{};const result=bucket.status||diag.status||candle.status||'WAITING';
-   const reason=bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'';
-   return '<tr><td><b>'+escHtml(symbol)+'</b></td><td class="num">'+escHtml(observed)+'</td><td class="num">'+escHtml(diag.consecutive_completed_source_count??'—')+' / '+expected+'</td><td>'+escHtml(sourceTimes)+'</td><td>'+escHtml(builder)+'</td><td>'+escHtml(submitted)+'<small>'+chainStatus(pubStatus)+'</small></td><td>'+escHtml(ack)+'<small>'+escHtml(stored)+'</small></td><td>'+escHtml(missing)+'</td><td>'+chainStatus(result)+(reason?'<small>'+escHtml(reason)+'</small>':'')+'</td></tr>';
-  }).join('');
-  body.innerHTML=rows||'<tr><td colspan="9" class="empty-cell">No source diagnostics available.</td></tr>';
- };
- ['1m','5m','15m'].forEach(chainBody);
+   const output=constructionCell([
+    'Builder <b>'+escHtml(builder)+'</b>',
+    'Submitted <b>'+escHtml(submitted)+'</b>',
+    'Writer ack <b>'+escHtml(ack)+'</b>',
+    'Stored row <b>'+escHtml(stored)+'</b>',
+    chainStatus(publication.status||'WAITING')+' '+chainStatus(result),
+    escHtml(reason)
+   ]);
+   return {source,output};
+  };
+  const five=stageCell('5m'),fifteen=stageCell('15m');
+  return '<tr><td class="construction-symbol"><b>'+escHtml(symbol)+'</b></td><td>'+oneSource+'</td><td>'+oneOutput+'</td><td>'+five.source+'</td><td>'+five.output+'</td><td>'+fifteen.source+'</td><td>'+fifteen.output+'</td></tr>';
+ }).join('');
+ const constructionBody=$('candle-construction-table');
+ if(constructionBody)constructionBody.innerHTML=constructionRows||'<tr><td colspan="7" class="empty-cell">No candle construction diagnostics available.</td></tr>';
 
  const transportGrid=$('datafeed-transport-health');
  if(transportGrid){
