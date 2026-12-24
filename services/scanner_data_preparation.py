@@ -103,7 +103,7 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
                 "latest_age_seconds": age, "checked_at": observed_at.isoformat()}
     try:
         bundle = strategy_candle_bundle(
-            symbol, rows, now=observed_at, include_volume_diagnostics=True
+            symbol, None, now=observed_at, include_volume_diagnostics=True
         )
     except Exception as exc:
         return {"status": "ERROR", "reason": "CANONICAL_FEED_SYNC_ERROR:" + type(exc).__name__}
