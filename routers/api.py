@@ -909,7 +909,7 @@ def socket_quote_stream():
  import json
  def events():
   # EventSource reconnects after this bounded one-snapshot response.
-  yield "retry: 1000\\n\\n"
+  yield "retry: 1000\n\n"
   try:
    max_seconds=float(_QUOTE_STREAM_MAX_SECONDS)
   except (TypeError,ValueError,OverflowError):
@@ -923,7 +923,7 @@ def socket_quote_stream():
   except (TypeError,ValueError,OverflowError):
    encoded=json.dumps({"status":"UNAVAILABLE","reason":"QUOTE_STREAM_SNAPSHOT_INVALID"},separators=(",",":"))
   if time.monotonic()-started<=max_seconds:
-   yield "data: "+encoded+"\\n\\n"
+   yield "data: "+encoded+"\n\n"
  return StreamingResponse(events(),media_type="text/event-stream",headers={"Cache-Control":"no-cache, no-transform","Connection":"keep-alive","X-Accel-Buffering":"no"})
 
 @router.get('/dashboard/gold')
