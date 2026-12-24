@@ -2468,7 +2468,14 @@ def snapshot():
             socket_diagnostics.get("symbol_subscriptions", {}).get(f"SymbolUpdate:{symbol}") or {}
         )
         frames = {}
-        store_1m_rows = read_candles(symbol, 1, now_epoch=now, limit=400)
+        current_generation = int(state_snapshot.get("feed_generation") or 0)
+        store_1m_rows = [
+            row for row in read_candles(symbol, 1, now_epoch=now, limit=400)
+            if (
+                row.get("source") == "FYERS_SOCKET_1M"
+                and int(row.get("feed_generation") or 0) == current_generation
+            )
+        ]
         for minutes in (1, 5, 15):
             store_frame = store_per_symbol.get(symbol, {}).get(f"{minutes}m") or {}
             bars_count = int(store_frame.get("stored_rows") or 0)
@@ -2649,7 +2656,6 @@ def snapshot():
             calendar_available=bool(nse_calendar.get("available")),
             holidays=nse_calendar.get("holidays") or set(),
         )
-        current_generation = int(state_snapshot.get("feed_generation") or 0)
         builder_rows = [
             row for row in one_minute_builder_rows.get(symbol, [])
             if (
