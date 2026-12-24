@@ -9,7 +9,7 @@ from recovery.kill_switch import entries_blocked
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import finalize_excursion_metrics
 from services.paper_risk_config import (MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES,
-    DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, RISK_PER_TRADE_PCT,
+    DAILY_LOSS_LIMIT_PCT, WEEKLY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT, RISK_PER_TRADE_PCT,
     CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT, PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER, get_starting_capital)
 
 def positions():
@@ -380,6 +380,15 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             account_equity=starting_capital+realised_total+account_unrealized
             if account_equity<=0:
                 raise ValueError("PAPER_ACCOUNT_EQUITY_DEPLETED")
+            # Independently refresh the persisted account high-water mark inside
+            # the serialized broker transaction; the preflight snapshot alone
+            # is not final authorization evidence.
+            from services.risk import update_peak_equity_drawdown_state
+            peak_drawdown=update_peak_equity_drawdown_state(
+                db,current_equity=account_equity,starting_equity=starting_capital,
+            )
+            if peak_drawdown.get("threshold_active"):
+                raise ValueError("PAPER_PEAK_DRAWDOWN_LIMIT_REACHED")
             carried=db.execute(
                 "SELECT position_id FROM positions WHERE status='OPEN' AND opened_at<? "
                 "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' "
