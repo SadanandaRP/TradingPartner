@@ -593,15 +593,17 @@ def _initial_1m_history_pass_ready() -> bool:
     return True
 
 
-def _finalize_completed_one_minute_bars(now_epoch: float | None = None) -> int:
+def _finalize_completed_one_minute_bars(
+    now_epoch: float | None = None, *, include_completed_rows: bool = False,
+):
     """Close elapsed socket 1m bars without requiring another tick.
 
-    A bar is promoted only when its interval has ended and its original
-    socket-coverage validation passed. This never creates a bar or repairs
-    an invalid/missing source interval.
+    The optional detached output is only the post-finalization Candle Store
+    handoff. It does not change the validation or completion decision.
     """
     now = time.time() if now_epoch is None else float(now_epoch)
     finalized = 0
+    finalized_rows = []
     with _LOCK:
         for (symbol, minutes), rows in _candles.items():
             if minutes != 1 or symbol not in _SYMBOLS:
@@ -617,66 +619,63 @@ def _finalize_completed_one_minute_bars(now_epoch: float | None = None) -> int:
                     row["completion_reason"] = "INTERVAL_CLOSED_AND_SOURCE_COVERAGE_VALID"
                     row["completed_at"] = now
                     finalized += 1
-    return finalized
+                    if include_completed_rows:
+                        finalized_rows.append((symbol, dict(row)))
+    return finalized_rows if include_completed_rows else finalized
 
 
-def _publish_completed_one_minute_store_rows(now_epoch: float) -> None:
-    """Publish new and recently corrected completed 1m rows after finalization."""
+def _publish_completed_one_minute_store_rows(
+    now_epoch: float, finalized_rows=(),
+) -> None:
+    """Publish newly finalized rows plus a tiny recent-correction window."""
     pending = {}
+    finalized_by_symbol = {}
+    for symbol, row in finalized_rows or ():
+        finalized_by_symbol.setdefault(str(symbol), {})[int(row["timestamp"])] = row
+    recent_stamps = tuple(
+        (int(now_epoch) // 60) * 60 - offset * 60
+        for offset in (1, 2, 3)
+    )
     with _LOCK:
         feed_generation = int(_state.get("feed_generation") or 0)
         for symbol in _SYMBOLS:
-            completed_rows = sorted(
-                (
-                    row for row in _candles.get((symbol, 1), {}).values()
-                    if row.get("source") == "FYERS_SOCKET_1M"
+            candidates = dict(finalized_by_symbol.get(symbol) or {})
+            minute_rows = _candles.get((symbol, 1), {})
+            for stamp in recent_stamps:
+                row = minute_rows.get(stamp)
+                if (
+                    isinstance(row, dict)
+                    and row.get("source") == "FYERS_SOCKET_1M"
                     and row.get("complete") is True
-                    and int(row.get("timestamp") or 0) + 60 <= now_epoch
-                ),
-                key=lambda row: int(row["timestamp"]),
-            )
-            if not completed_rows:
-                continue
-            previous = _STORE_PUBLISHED_1M.get(symbol) or {
-                "latest": 0, "recent": {},
-            }
-            latest_published = int(previous.get("latest") or 0)
-            recent_fingerprints = dict(previous.get("recent") or {})
-            rows = []
-            next_fingerprints = {}
-            for row in completed_rows:
-                stamp = int(row["timestamp"])
+                    and stamp + 60 <= now_epoch
+                ):
+                    candidates[stamp] = dict(row)
+            previous = _STORE_PUBLISHED_1M.get(symbol) or {"fingerprints": {}}
+            fingerprints = dict(previous.get("fingerprints") or {})
+            rows_to_publish = []
+            for stamp, row in sorted(candidates.items()):
                 fingerprint = tuple(
                     str(row.get(field)) for field in (
                         "timestamp", "open", "high", "low", "close", "volume",
                         "ticks", "complete", "minute_coverage_valid",
                     )
                 )
-                if stamp > latest_published or (
-                    stamp in recent_fingerprints
-                    and recent_fingerprints[stamp] != fingerprint
-                ):
-                    rows.append(dict(row))
-                if stamp + 180 >= int(completed_rows[-1]["timestamp"]):
-                    next_fingerprints[stamp] = fingerprint
-            if rows:
-                pending[symbol] = (
-                    rows,
-                    max(latest_published, int(completed_rows[-1]["timestamp"])),
-                    next_fingerprints,
-                )
+                if fingerprints.get(stamp) != fingerprint:
+                    rows_to_publish.append(dict(row))
+                    fingerprints[stamp] = fingerprint
+            if rows_to_publish:
+                if len(fingerprints) > 1000:
+                    fingerprints = dict(sorted(fingerprints.items())[-1000:])
+                pending[symbol] = (rows_to_publish, fingerprints)
     if not pending:
         return
     try:
         from services.candle_store import publish_completed_from_builder
-        for symbol, (rows, latest_stamp, fingerprints) in pending.items():
+        for symbol, (rows, fingerprints) in pending.items():
             if publish_completed_from_builder(
                 symbol, 1, rows, feed_generation=feed_generation,
             ):
-                _STORE_PUBLISHED_1M[symbol] = {
-                    "latest": latest_stamp,
-                    "recent": fingerprints,
-                }
+                _STORE_PUBLISHED_1M[symbol] = {"fingerprints": fingerprints}
     except Exception:
         _logger.exception("Candle Store 1m publication failed.")
 
@@ -769,8 +768,12 @@ def _finalize_due_candles_locked():
     now_epoch = time.time()
     # The worker wakes on its short timer. Close elapsed 1m source bars here,
     # even when no later FYERS tick arrives for that symbol/minute.
-    _finalize_completed_one_minute_bars(now_epoch)
-    _publish_completed_one_minute_store_rows(now_epoch)
+    finalized_one_minute_rows = _finalize_completed_one_minute_bars(
+        now_epoch, include_completed_rows=True,
+    )
+    _publish_completed_one_minute_store_rows(
+        now_epoch, finalized_one_minute_rows,
+    )
     with _LOCK:
         initial_pass = not bool(_CANDLE_BUILD_STATE.get("initial_pass_complete"))
         due_by_symbol = {}
