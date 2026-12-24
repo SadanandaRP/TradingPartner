@@ -30,10 +30,7 @@ _CANDLE_BUILD_LOCK = threading.RLock()
 _CANDLE_PASS_LOCK = threading.Lock()
 # Rolling-indicator handoff is isolated from the socket data lock. Only freshly
 # constructed completed derived bars are copied into this small side buffer.
-_ROLLING_CANDLE_UPDATES_LOCK = threading.Lock()
-_ROLLING_CANDLE_UPDATES = {}
-_ROLLING_CANDLE_GENERATION = 0
-_ROLLING_FEED_GENERATION = 0
+_STORE_PUBLISHED_1M = {}
 _CANDLE_BUILD_STATE = {
     "active_symbol": None, "last_symbol": None, "stage": "IDLE",
     "started_at": None, "completed_at": None,
@@ -624,6 +621,37 @@ def _finalize_completed_one_minute_bars(now_epoch: float | None = None) -> int:
     return finalized
 
 
+def _publish_completed_one_minute_store_rows(now_epoch: float) -> None:
+    """Hand off newly completed 1m rows without changing candle construction."""
+    pending = {}
+    with _LOCK:
+        feed_generation = int(_state.get("feed_generation") or 0)
+        for symbol in _SYMBOLS:
+            last_stamp = int(_STORE_PUBLISHED_1M.get(symbol) or 0)
+            rows = [
+                dict(row) for stamp, row in _candles.get((symbol, 1), {}).items()
+                if int(stamp) > last_stamp
+                and row.get("source") == "FYERS_SOCKET_1M"
+                and row.get("complete") is True
+                and int(stamp) + 60 <= now_epoch
+            ]
+            if rows:
+                pending[symbol] = rows
+    if not pending:
+        return
+    try:
+        from services.candle_store import publish_completed_from_builder
+        for symbol, rows in pending.items():
+            if publish_completed_from_builder(
+                symbol, 1, rows, feed_generation=feed_generation,
+            ):
+                _STORE_PUBLISHED_1M[symbol] = max(
+                    int(row["timestamp"]) for row in rows
+                )
+    except Exception:
+        _logger.exception("Candle Store 1m publication failed.")
+
+
 def _has_ready_derived_candle_work(symbol: str, now_epoch: float) -> bool:
     """Detect closed, source-complete 5m/15m buckets still needing publication.
 
@@ -705,7 +733,6 @@ def _finalize_due_candles_locked():
     universe pass. Missing source bars are never synthesized and never block
     the independent automatic scanner.
     """
-    global _ROLLING_CANDLE_UPDATES, _ROLLING_CANDLE_GENERATION
     if _stopping.is_set() or _pipeline_stop.is_set():
         return
 
@@ -714,6 +741,7 @@ def _finalize_due_candles_locked():
     # The worker wakes on its short timer. Close elapsed 1m source bars here,
     # even when no later FYERS tick arrives for that symbol/minute.
     _finalize_completed_one_minute_bars(now_epoch)
+    _publish_completed_one_minute_store_rows(now_epoch)
     with _LOCK:
         initial_pass = not bool(_CANDLE_BUILD_STATE.get("initial_pass_complete"))
         due_by_symbol = {}
@@ -963,40 +991,9 @@ def _finalize_due_candles_locked():
             **({"initial_pass_completed_at": completed_at} if initial_pass else {}),
         )
 
-    # Publish only incremental rows captured directly from the candle builder.
-    # No socket-cache scan, full-history copy, or shared socket-lock acquisition
-    # is performed for rolling indicators.
-    pending_updates = {}
-    try:
-        from services.rolling_indicators import publish_completed_candle_updates
-
-        with _ROLLING_CANDLE_UPDATES_LOCK:
-            pending_updates = {
-                symbol: frames for symbol, frames in _ROLLING_CANDLE_UPDATES.items()
-                if int(frames.get("feed_generation") or 0) == _ROLLING_FEED_GENERATION
-            }
-            _ROLLING_CANDLE_UPDATES = {}
-            _ROLLING_CANDLE_GENERATION += 1
-            indicator_generation = _ROLLING_CANDLE_GENERATION
-        for symbol, frames in pending_updates.items():
-            publish_completed_candle_updates(
-                symbol,
-                five_rows=tuple(frames.get("five", {}).values()),
-                fifteen_rows=tuple(frames.get("fifteen", {}).values()),
-                generation=indicator_generation,
-                feed_generation=int(frames.get("feed_generation") or 0),
-            )
-    except Exception:
-        # Restore the detached updates for the next successful validation cycle.
-        with _ROLLING_CANDLE_UPDATES_LOCK:
-            for symbol, frames in pending_updates.items():
-                current = _ROLLING_CANDLE_UPDATES.setdefault(
-                    symbol, {"five": {}, "fifteen": {},
-                             "feed_generation": frames.get("feed_generation", 0)}
-                )
-                for frame in ("five", "fifteen"):
-                    current[frame].update(frames.get(frame, {}))
-        _logger.exception("Incremental rolling-indicator publication failed.")
+    # Completed 1m/5m/15m rows have already been published to Candle Store
+    # by the post-construction handoff. All downstream consumers poll its
+    # read-only interface; no second indicator handoff queue is maintained.
 
 
 def _validate_completed_candles(symbols, *, now_epoch):
@@ -1709,7 +1706,7 @@ def _store_derived_rows(
     symbol: str, minutes: int, rows: dict[int, dict], *,
     replace_buckets: set[int] | None = None,
 ) -> None:
-    """Replace recomputed buckets and queue detached completed rows for indicators."""
+    """Store builder output locally, then publish it through the isolated store queue."""
     if not rows and not replace_buckets:
         return
     with _LOCK:
@@ -1726,34 +1723,22 @@ def _store_derived_rows(
             keep = sorted(merged)[-1000:]
             merged = {stamp: merged[stamp] for stamp in keep}
         _candles[key] = merged
+        feed_generation = int(_state.get("feed_generation") or 0)
 
-    # This path uses only the detached rows produced by aggregation above.
-    # It never reads the socket candle cache or acquires the socket's _LOCK.
     if minutes not in (5, 15):
         return
-    now_epoch = time.time()
-    completed_updates = {
-        int(stamp): dict(row)
-        for stamp, row in rows.items()
-        if (
-            isinstance(row, dict)
-            and row.get("complete") is True
-            and int(stamp) + minutes * 60 <= now_epoch
+    # Rows are aggregation-owned and are not mutated after this point. The
+    # Candle Store writer takes its own copies; this producer only performs a
+    # bounded put_nowait and never acquires the store lock.
+    try:
+        from services.candle_store import publish_completed_from_builder
+        publish_completed_from_builder(
+            symbol, minutes, tuple(rows.values()),
+            feed_generation=feed_generation,
+            replace_buckets=replace_buckets or (),
         )
-    }
-    if not completed_updates:
-        return
-    frame = "five" if minutes == 5 else "fifteen"
-    with _ROLLING_CANDLE_UPDATES_LOCK:
-        target = _ROLLING_CANDLE_UPDATES.setdefault(
-            symbol, {"five": {}, "fifteen": {},
-                     "feed_generation": _ROLLING_FEED_GENERATION}
-        )
-        if int(target.get("feed_generation") or 0) != _ROLLING_FEED_GENERATION:
-            target.update(
-                five={}, fifteen={}, feed_generation=_ROLLING_FEED_GENERATION,
-            )
-        target[frame].update(completed_updates)
+    except Exception:
+        _logger.exception("Candle Store %sm publication failed.", minutes)
 
 
 def _rebuild_5m_candles_unlocked(symbol: str) -> None:
@@ -3873,7 +3858,6 @@ def _reset_active_candle_state_for_startup():
             return _reset_active_candle_state_locked()
 
 def _reset_active_candle_state_locked():
-    global _ROLLING_FEED_GENERATION
     """Start a fresh in-memory candle generation without reading or writing candle files.
 
     Provider history bootstrap is also cleared so the scanner must request a
@@ -3915,7 +3899,7 @@ def _reset_active_candle_state_locked():
                       local_queue_data_gap=False,
                       status="BOOTSTRAPPING", last_error=None,
                       feed_generation=int(_state.get("feed_generation") or 0) + 1)
-        _ROLLING_FEED_GENERATION += 1
+        _STORE_PUBLISHED_1M.clear()
     # A new feed generation starts with empty queues/caches, so old queue-loss
     # latches can be cleared. The socket transport itself is never restarted
     # merely because a local queue overflow occurred.
