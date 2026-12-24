@@ -29,6 +29,11 @@ def test_signal_proposal_with_invalid_final_quote_is_rejected_without_position(
     monkeypatch.setattr(strategy, "scan", lambda symbols: {
         "status": "RESEARCH_ONLY",
         "scan_validation": {"status": "PASS"},
+        "market_regime": {
+            "regime": "STRONG_BULLISH", "entries_allowed": True,
+            "signal_gate": {"allowed": True, "minimum_score": 75},
+            "hysteresis": {"confirmed": True},
+        },
         "signals": [{
             "status": "SIGNAL",
             "symbol": "RELIANCE",
