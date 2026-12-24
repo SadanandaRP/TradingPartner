@@ -23,9 +23,8 @@ def executable_net_peak_r(side,entry,mark,one_r,quantity):
     return shared(side,entry,mark,one_r,quantity)
 
 def _close_with_verified_depth(position,quote,reason):
-    from services.market_data import attach_market_depth,fetch_live_depth
+    from services.market_data import attach_market_depth,fetch_live_depth,validate_executable_exit_quote
     symbol=position["symbol"]
-    from services.market_data import validate_executable_exit_quote
     current = validate_executable_exit_quote(
         quote, symbol=symbol, side=position["side"],
         quantity=int(position["quantity"]), require_depth=True,
@@ -35,6 +34,8 @@ def _close_with_verified_depth(position,quote,reason):
     else:
         depth=fetch_live_depth(symbol,force_refresh=True)
         snapshot=attach_market_depth(quote,depth)
+        snapshot["quote_source"]="FYERS_QUOTE_SNAPSHOT_STORE"
+        snapshot["upstream_source"]="FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT"
     verified = validate_executable_exit_quote(
         snapshot, symbol=symbol, side=position["side"],
         quantity=int(position["quantity"]), require_depth=True,
@@ -123,6 +124,8 @@ def manage_strategy_positions(quotes_by_symbol):
             eod_freeze=(now_ist.time().replace(tzinfo=None)>=datetime.strptime("15:12","%H:%M").time())
             # The shared protective-management policy already evaluated this exact mark/current-stop pair.
             stop_hit=management["stop_hit"]
+            target=Decimal(p["target_price"])
+            target_hit=(mark>=target if side=="LONG" else mark<=target)
             candidate=management["candidate_stop"]
             improves=management["improves"]
             tightened_stop_hit=management["tightened_stop_hit"]
@@ -130,8 +133,10 @@ def manage_strategy_positions(quotes_by_symbol):
             if not time_exit_allowed and not (stop_hit or tightened_stop_hit):
                 actions.append({"position_id":p["position_id"],"action":"TIME_BASED_EXIT_UNAVAILABLE",
                     "reason":"CLOCK_SYNC_UNVERIFIED" if not clock_ok else "OPENED_AT_TIMESTAMP_INVALID"})
-            if stop_hit or tightened_stop_hit or (time_exit_allowed and (eod_freeze or prior_session)):
-                reason="AUTO_STOP" if stop_hit or tightened_stop_hit else "RECOVERY_PRIOR_SESSION" if prior_session else "EOD_SQUARE_OFF"
+            if stop_hit or tightened_stop_hit or target_hit or (time_exit_allowed and (eod_freeze or prior_session)):
+                reason=("AUTO_STOP" if stop_hit or tightened_stop_hit else
+                        "AUTO_TARGET" if target_hit else
+                        "RECOVERY_PRIOR_SESSION" if prior_session else "EOD_SQUARE_OFF")
                 result=_close_with_verified_depth(p,q,reason)
                 actions.append({"position_id":p["position_id"],"action":"CLOSED","reason":reason,"result":result})
                 continue
