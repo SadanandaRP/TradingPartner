@@ -810,6 +810,7 @@ def _validate_completed_candles(symbols, *, now_epoch):
                 if minutes in (5, 15):
                     source_minutes = 1 if minutes == 5 else 5
                     source_rows = candle_copy.get((symbol, source_minutes), [])
+                    active_bucket = None
                     if minutes == 5:
                         # Report the constituents actually accepted by the
                         # sequential 5m worker. Candle Store publication is a
@@ -824,8 +825,6 @@ def _validate_completed_candles(symbols, *, now_epoch):
                         active_bucket = worker_symbol_state.get(
                             "five_minute_bucket_timestamp"
                         )
-                    else:
-                        active_bucket = None
                     elif minutes == 15:
                         # 15m diagnostics inspect the same committed 5m inputs
                         # consumed by the 15m state machine.
