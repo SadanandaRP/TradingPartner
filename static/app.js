@@ -1437,7 +1437,9 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
    ]);
    const builtRows=Math.max(0,Number(publication.builder_output_count||0));
    const submittedRows=publication.publication_submitted_at?builtRows:0;
-   const committedRows=publication.stored_latest_timestamp?1:0;
+   const builderStamp=Number(publication.builder_output_timestamp||0);
+   const storedStamp=Number(publication.stored_latest_timestamp||0);
+   const committedRows=storedStamp>0&&builderStamp>0&&storedStamp>=builderStamp?1:0;
    const output='<div class="candle-publish-flow">'+
     '<div class="candle-publish-step"><span>BUILT</span><b>'+builtRows+'</b><small>rows</small></div>'+
     '<i aria-hidden="true">›</i>'+
