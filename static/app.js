@@ -1528,6 +1528,17 @@ const expectedForTimeframe=(tf)=>{
  set('quote-snapshot-store-coverage','FRESH '+quoteStoreFresh+'/'+quoteStoreExpected+' · MAX AGE '+Number(quoteStore.max_quote_age_seconds||15)+'s');
  set('quote-snapshot-store-updated','LAST POLL '+quoteStoreUpdated+' · NEW QUOTES '+Number(quoteStore.new_quote_count||0));
  set('quote-snapshot-store-reason',quoteStore.last_error||quoteStore.reason||'Read-only quote cache; scanner reads this store, not the socket implementation.');
+ const quoteRows=Array.isArray(quoteStore.per_symbol)?quoteStore.per_symbol:[];
+ const quoteTable=$('quote-snapshot-store-table');
+ if(quoteTable){
+  quoteTable.innerHTML=quoteRows.map(row=>{
+   const status=String(row.status||'WAITING').toUpperCase();
+   const tone=status==='FRESH'?'pass':status==='STALE'?'pending':'';
+   const age=num(row.snapshot_age_seconds);
+   const received=fmtTime(row.received_at);
+   return '<tr><td class="construction-symbol"><b>'+escHtml(row.symbol)+'</b></td><td><span class="candle-clean-state '+tone+'">'+escHtml(status)+'</span></td><td class="indicator-number">'+escHtml(money(row.ltp))+'</td><td class="indicator-number">'+escHtml(money(row.bid))+'</td><td class="indicator-number">'+escHtml(money(row.ask))+'</td><td class="indicator-number">'+escHtml(compact(row.spread))+'</td><td class="indicator-number">'+escHtml(pct(row.spread_pct))+'</td><td class="indicator-number">'+(age===null?'—':age.toFixed(1)+'s')+'</td><td>'+escHtml(received)+'</td></tr>';
+  }).join('')||'<tr><td colspan="9" class="empty-cell">No quote symbols are configured.</td></tr>';
+ }
  const rolling=p.rolling_indicators||{};
  const rollingSymbols=rolling.symbols||{};
  const preloadSymbols=p.rolling_history_preload?.symbols||{};
