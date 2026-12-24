@@ -919,7 +919,7 @@ def _validate_completed_candles(symbols, *, now_epoch):
                             worker_symbol_state.get("last_1m_timestamp")
                         )
                         construction_diagnostic["worker_last_blocker"] = (
-                            worker_symbol_state.get("last_blocker")
+                            worker_symbol_state.get("five_minute_last_blocker")
                         )
                         construction_diagnostic["worker_accepted_1m_count"] = len(source_rows)
                         if not source_rows:
