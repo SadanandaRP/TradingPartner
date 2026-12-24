@@ -1,7 +1,7 @@
 """Cost-inclusive candidate economics shared by scanner and paper-entry gates."""
 from decimal import Decimal, ROUND_FLOOR
 from services.trading_costs import calculate_equity_intraday_charges
-from services.paper_risk_config import CASH_UTILIZATION_CAP
+from services.paper_risk_config import (CASH_UTILIZATION_CAP, PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER)
 
 D = Decimal
 
@@ -21,6 +21,12 @@ def _execution_prices(entry, stop, target, side, spread_pct, entry_price_is_exec
     return entry - entry_slip, stop + exit_slip, target + exit_slip, entry_slip, exit_slip
 
 
+def _additional_stop_slippage(entry, spread_pct):
+    """Adverse stop-market allowance beyond the ordinary exit half-spread."""
+    spread = D("0") if spread_pct is None else D(str(spread_pct))
+    return (entry * spread / D(100)) * PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER
+
+
 def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantity, side,
                                spread_pct=None, entry_price_is_executable=False):
     """Calculate net reward/risk after itemised charges and observed-spread slippage."""
@@ -35,6 +41,8 @@ def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantit
         raise ValueError("Stop/target direction does not match trade side")
     entry_fill, stop_fill, target_fill, entry_slip, exit_slip = _execution_prices(
         entry, stop, target, side, spread_pct, entry_price_is_executable)
+    stop_extra_slip = _additional_stop_slippage(entry, spread_pct)
+    stop_fill = stop_fill - stop_extra_slip if side == "LONG" else stop_fill + stop_extra_slip
     if min(entry_fill, stop_fill, target_fill) <= 0:
         raise ValueError("Slippage-adjusted execution price must remain positive")
     stop_costs = calculate_equity_intraday_charges(entry_price=entry_fill, exit_price=stop_fill, quantity=quantity, side=side)
@@ -43,7 +51,7 @@ def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantit
     net_risk = gross_risk + D(stop_costs["total_charges"])
     net_reward = gross_reward - D(target_costs["total_charges"])
     net_rr = net_reward/net_risk if net_risk > 0 and net_reward > 0 else D(0)
-    slippage_rupees = (entry_slip + exit_slip) * quantity
+    slippage_rupees = (entry_slip + exit_slip + stop_extra_slip) * quantity
     return {"quantity":quantity, "gross_reward_rupees":str(gross_reward), "gross_risk_rupees":str(gross_risk),
         "stop_exit_charges_rupees":stop_costs["total_charges"], "target_exit_charges_rupees":target_costs["total_charges"],
         "slippage_allowance_rupees":str(slippage_rupees), "spread_pct_assumption":str(D(str(spread_pct))) if spread_pct is not None else None,
@@ -53,7 +61,9 @@ def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantit
         "gross_reward_risk":str(gross_reward/gross_risk) if gross_risk else "0",
         "net_reward_risk":str(net_rr), "minimum_net_reward_risk":"2.00",
         "entry_price_is_executable":bool(entry_price_is_executable),
-        "cost_model":"FYERS_NSE_EQUITY_INTRADAY_PUBLISHED_RATES_PLUS_OBSERVED_SPREAD_SLIPPAGE"}
+        "stop_extra_slippage_per_share":str(stop_extra_slip),
+        "stop_slippage_spread_multiplier":str(PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER),
+        "cost_model":"FYERS_NSE_EQUITY_INTRADAY_CHARGES_PLUS_OBSERVED_SPREAD_AND_ADVERSE_STOP_SLIPPAGE"}
 
 
 def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="2.00",
@@ -79,11 +89,14 @@ def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="2
     while qty > 0:
         entry_fill, stop_fill, _, entry_slip, exit_slip = _execution_prices(
             entry, stop, stop, side, spread_pct, entry_price_is_executable)
+        stop_extra_slip = _additional_stop_slippage(entry, spread_pct)
+        stop_fill = stop_fill - stop_extra_slip if side == "LONG" else stop_fill + stop_extra_slip
         costs = calculate_equity_intraday_charges(entry_price=entry_fill, exit_price=stop_fill, quantity=qty, side=side)
         total_risk = abs(entry_fill-stop_fill)*qty + D(costs["total_charges"])
         if total_risk <= budget:
             return {"quantity":qty, "risk_budget_rupees":str(budget),
                 "estimated_stop_risk_rupees":str(total_risk), "estimated_stop_charges_rupees":costs["total_charges"],
-                "slippage_allowance_rupees":str((entry_slip+exit_slip)*qty), "reason":None}
+                "slippage_allowance_rupees":str((entry_slip+exit_slip+stop_extra_slip)*qty),
+                "stop_extra_slippage_per_share":str(stop_extra_slip), "reason":None}
         qty -= 1
     return {"quantity":0, "risk_budget_rupees":str(budget), "reason":"QUANTITY_ZERO_AFTER_COST_AND_CAPS"}
