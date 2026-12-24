@@ -29,6 +29,7 @@ _THREAD = None
 _LOCK = threading.RLock()
 _QUEUE_OVERFLOW_EVENT = threading.Event()
 _ROWS: dict[tuple[str, int], OrderedDict[int, dict]] = {}
+_QUALITY_COUNTS: dict[tuple[str, int], dict] = {}
 _SERIES_GENERATIONS: dict[tuple[str, int], int] = {}
 _SYMBOL_FEED_GENERATIONS: dict[str, int] = {}
 _SYMBOL_REVISIONS: dict[str, int] = {}
@@ -155,6 +156,21 @@ def _publish(
         return False
 
 
+def _price_is_valid(row: dict) -> bool:
+    try:
+        op, high, low, close = [
+            float(row[field]) for field in ("open", "high", "low", "close")
+        ]
+        return (
+            all(math.isfinite(value) for value in (op, high, low, close))
+            and min(op, high, low, close) > 0
+            and high >= max(op, close, low)
+            and low <= min(op, close, high)
+        )
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def _valid_row(source_row: dict, minutes: int, now: float, source: str):
     try:
         stamp = int(source_row["timestamp"])
@@ -261,6 +277,12 @@ def _writer_worker() -> None:
                 if series:
                     ordered = sorted(series.items(), key=lambda item: item[0])
                     _ROWS[key] = OrderedDict(ordered[-_MAX_ROWS_PER_SERIES:])
+                    series = _ROWS[key]
+                valid_prices = sum(1 for row in series.values() if _price_is_valid(row))
+                _QUALITY_COUNTS[key] = {
+                    "VALID": valid_prices,
+                    "INVALID": max(0, len(series) - valid_prices),
+                }
                 _SERIES_GENERATIONS[key] = max(
                     int(_SERIES_GENERATIONS.get(key, 0)), int(feed_generation),
                 )
@@ -389,30 +411,12 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                     if datetime.fromtimestamp(int(row["timestamp"]), _IST).date() == today
                 ]
                 history_current_latest = history_current[-1] if history_current else None
-                valid_prices = 0
-                invalid_prices = 0
-                for row in completed:
-                    try:
-                        op, high, low, close = [
-                            float(row[field]) for field in ("open", "high", "low", "close")
-                        ]
-                        price_valid = (
-                            all(math.isfinite(value) for value in (op, high, low, close))
-                            and min(op, high, low, close) > 0
-                            and high >= max(op, close, low)
-                            and low <= min(op, close, high)
-                        )
-                    except (KeyError, TypeError, ValueError, OverflowError):
-                        price_valid = False
-                    if price_valid:
-                        valid_prices += 1
-                    else:
-                        invalid_prices += 1
+                price_counts = dict(_QUALITY_COUNTS.get((symbol, minutes)) or {"VALID": 0, "INVALID": 0})
                 frames[f"{minutes}m"] = {
                     "feed_generation": int(_SERIES_GENERATIONS.get((symbol, minutes), 0)),
                     "stored_rows": len(_ROWS.get((symbol, minutes), {})),
                     "completed_candles": len(completed),
-                    "price_quality_counts": {"VALID": valid_prices, "INVALID": invalid_prices},
+                    "price_quality_counts": price_counts,
                     "latest_row": deepcopy(latest) if latest else None,
                     "socket_latest_row": deepcopy(socket_latest) if socket_latest else None,
                     "socket_completed_candles": len(socket_rows),
