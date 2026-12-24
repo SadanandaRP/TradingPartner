@@ -294,6 +294,11 @@ def test_positions_dashboard_renders_actual_guardian_cycle_actions():
     assert "last_actions=actions" in worker
 
 
-def test_positions_dashboard_does_not_describe_target_as_automatic_take_profit():
+def test_positions_dashboard_describes_target_as_non_executable_runway_reference():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert "target is an automatic simulated take-profit trigger" in html
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "not an automatic take-profit or exit trigger" in html
+    assert "trailing stop and protective exit rules" in html
+    assert "2R RUNWAY REF" in js
+    assert "2R runway ref" in js
+    assert "target is an automatic simulated take-profit trigger" not in html
