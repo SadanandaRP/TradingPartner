@@ -1499,3 +1499,20 @@ td{color:#b8c4ce}
 #page-datafeed .store-boundary.warn{color:#e6b66b}
 #page-datafeed .store-boundary.neutral{color:#91a5b8}
 #page-datafeed .store-boundary-cell small{display:block;margin-top:4px;color:#8298ad;font:9px 'DM Mono',monospace}
+
+/* Final alignment for the unified 1m / 5m / 15m construction header. */
+#page-datafeed .candles-construction-table thead th{
+  position:sticky;
+  top:0;
+  z-index:3;
+  padding:12px 10px;
+  background:#1b2d40;
+  color:#c8d9e8;
+  font:600 9px/1.25 'DM Mono',monospace;
+  letter-spacing:.045em;
+  text-align:left;
+  white-space:nowrap;
+  vertical-align:middle;
+  border-bottom:1px solid var(--candle-line);
+}
+#page-datafeed .candles-construction-table thead tr:nth-child(2) th{top:0}
