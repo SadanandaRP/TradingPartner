@@ -1,10 +1,10 @@
-"""Explicit, disabled-by-default FYERS historical candle recovery.
+"""Explicit, disabled-by-default FYERS history-cache refresh.
 
-No thread, timer, startup hook, or API route invokes this coordinator.
-recover_symbols() runs only on an explicit call and only when the feature flag
-is enabled. The separate legacy scanner-triggered 1m repair path is gated by
-the same flag and remains inactive by default. Provider rows retain
-FYERS_HISTORY provenance; no synthetic candles are created.
+No thread, timer, startup hook, or API route invokes this coordinator. It runs
+only on an explicit call when the feature flag is enabled. This legacy utility
+refreshes provider history cache only; it does not publish into Candle Store,
+repair the live builder's working set, or participate in scanner readiness.
+Canonical intraday history ingestion belongs exclusively to scanner_history_preload.
 """
 from __future__ import annotations
 
