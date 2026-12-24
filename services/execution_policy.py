@@ -35,7 +35,11 @@ def evaluate_entry_policy(
         raise ValueError("INVALID_ACCOUNT_EQUITY")
     if not isinstance(max_open_positions, int) or isinstance(max_open_positions, bool) or max_open_positions < 1:
         raise ValueError("MAX_OPEN_POSITIONS_MUST_BE_POSITIVE_INTEGER")
-    open_positions = [p for p in positions if p.get("status") == "OPEN"]
+    from services.paper_performance import is_test_or_demo_trade
+    open_positions = [
+        p for p in positions
+        if p.get("status") == "OPEN" and not is_test_or_demo_trade(p)
+    ]
     if len(open_positions) >= max_open_positions:
         raise ValueError("MAX_OPEN_POSITIONS_REACHED")
     from services.risk import active_position_stop_risk
