@@ -1749,7 +1749,26 @@ async function startFreshDataFeedCheck(){
   if(button){button.disabled=false;button.textContent='Start fresh check';}
  }
 }
+async function refreshStartupAlignment(){
+ try{
+  const p=await api('/api/startup/alignment',{},8000);
+  const workerStatus=worker=>worker?.start_result_status
+   ?String(worker.status||'—')+' · '+String(worker.start_result_status)
+   :String(worker?.status||'—');
+  set('startup-alignment-status',String(p.status||'UNKNOWN').replaceAll('_',' '));
+  set('startup-boundary-at',p.boundary_at?formatReportTimestamp(p.boundary_at):'NOT SCHEDULED');
+  set('startup-socket-status',workerStatus(p.socket));
+  set('startup-history-status',workerStatus(p.history));
+  const detail=p.scheduler_error||p.socket?.start_invocation_error||p.history?.start_invocation_error
+   ||(p.shutdown_requested?'Shutdown requested':p.dispatch_pending?'Dispatch scheduler active':'Independent worker starts are tracked separately.');
+  set('startup-dispatch-detail',detail);
+ }catch(error){
+  set('startup-alignment-status','DIAGNOSTICS UNAVAILABLE');
+  set('startup-dispatch-detail',error.message||'Startup alignment snapshot unavailable.');
+ }
+}
 async function refreshDataFeedQuality(){
+ refreshStartupAlignment();
  const requestSeq=++panelRequestSeq.datafeed;
  let payload;
  try{payload=await api('/api/data-feed/quality',{},10000);}
