@@ -493,7 +493,11 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         except Exception:
             db.execute("ROLLBACK")
             raise
-    return {"position_id":pid,"symbol":symbol,"side":side,"quantity":qty,"entry_price":str(entry),"stop_loss":str(sl),"target_price":str(tp),"status":"OPEN","strategy_managed":bool(strategy_managed),"journal":ev,"strategy_journal":strategy_ev}
+    return {"position_id":pid,"symbol":symbol,"side":side,"quantity":qty,"entry_price":str(entry),
+        "stop_loss":str(sl),"target_price":str(tp),"status":"OPEN",
+        "strategy_managed":bool(strategy_managed),"entry_spread_pct":str(observed_spread_pct),
+        "stop_slippage_multiplier":str(PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER),
+        "entry_liquidity_mode":entry_liquidity_mode,"journal":ev,"strategy_journal":strategy_ev}
 
 def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot,*,allow_clock_unverified=False,allow_l1_fallback=False):
     from services.market_data import validate_executable_exit_quote
@@ -620,7 +624,9 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
               (closed_at,str(exitp),str(gross),str(net),json.dumps(charge_breakdown,sort_keys=True),
                excursion["mfe_r"],excursion["mae_r"],excursion["realised_r"],
                excursion["profit_given_back_r"],json.dumps(excursion_state,sort_keys=True),
-               str(observed_exitp),str(modeled_exit_slippage),exit_liquidity_mode,reason,pid))
+               str(observed_exitp),
+               str(modeled_exit_slippage) if reason=="AUTO_STOP" else None,
+               exit_liquidity_mode,reason,pid))
             if updated.rowcount!=1:raise ValueError("Position close lost a concurrent state race")
             ev=append_event_in_transaction(db,"PAPER_POSITION_CLOSED",{
                 "position_id":pid,"exit_price":str(exitp),"gross_pnl":str(gross),
