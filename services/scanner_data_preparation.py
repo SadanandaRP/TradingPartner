@@ -419,12 +419,12 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
         if row is None:
             rows[key] = {
                 "symbol": key, "status": "NOT_EVALUATED",
-                "reason": "WAITING_FOR_DETACHED_COMPLETED_CANDLE_PUBLICATION",
+                "reason": "WAITING_FOR_CANDLE_STORE_COVERAGE",
                 "checked_at": None, "age_seconds": None,
-                "preparation_source": "DETACHED_ROLLING_CANDLE_PUBLICATION",
+                "preparation_source": "READ_ONLY_CANDLE_STORE",
                 "stages": {},
             }
-            failures[key] = "WAITING_FOR_DETACHED_COMPLETED_CANDLE_PUBLICATION"
+            failures[key] = "WAITING_FOR_CANDLE_STORE_COVERAGE"
             continue
         age = None
         try:
