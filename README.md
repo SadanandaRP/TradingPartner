@@ -8,7 +8,7 @@ Local-first NSE market-research and governed paper-execution dashboard. FYERS is
 - `LIVE_ORDER_PLACEMENT_ENABLED` is hard-disabled in application settings. No broker order placement is implemented.
 - FYERS authentication, quotes, depth and history are read-only. Never commit app secrets, access tokens, OAuth codes, Fernet keys or other credentials.
 - Paper positions and fills are local simulations, not broker orders or evidence of profitability.
-- Paper MIS sizing is simulated with a hard 4× leverage ceiling and 25% minimum margin reserve. This is not a claim that FYERS grants 4× on every symbol; actual broker margin, product eligibility and surveillance restrictions are not queried by this local paper model. Existing legacy paper positions retain a conservative 1× margin reservation; new positions persist their 4× simulation factor.
+- Paper MIS sizing is simulated with a hard 4× leverage ceiling and 25% minimum margin reserve. This is not a claim that FYERS grants 4× on every symbol; actual broker margin and order-level MIS eligibility are not verified. Paper entries do check the daily FYERS NSE-CM master for active trade status, EQ series, ASM/GSM flags and published circuit prices, but this is not an intraday exchange surveillance feed. Existing legacy paper positions retain a conservative 1× margin reservation; new positions persist their 4× simulation factor.
 - The app fails closed when required data, session, clock, instrument, journal, kill-switch or portfolio-risk checks fail.
 
 ## Run on Windows
@@ -78,7 +78,7 @@ Indicator snapshots are diagnostic inputs, not independent entry authorization. 
 - Current Phase-1 limits in `services/paper_risk_config.py`: 2.00% equity risk per trade; 6.00% daily loss limit; 5.00% weekly warning (alert only); 8.00% weekly hard halt; 4.00% combined active stop-risk limit; maximum 2 open positions; maximum 3 daily losses; 98% simulated MIS margin-utilization cap; 2% participation cap; minimum 2.00R reward/risk.
 - Weekly P&L includes closed net results plus executable-side mark-to-market P&L and estimated exit charges for open positions. The weekly baseline and halt are persisted in SQLite; the 5% threshold warns without reducing risk, and the 8% halt blocks new entries until the next ISO week. Existing positions remain under guardian management.
 - Starting paper capital is read from `PAPER_STARTING_CAPITAL`; it has no silent code default. Configure it in the local `.env`.
-- Paper MIS sizing uses a simulated 4× maximum gross-notional multiplier. The 98% utilization cap applies to reserved margin, not gross notional. Actual FYERS margin requirements and eligibility may reduce leverage and are not represented as verified.
+- Paper MIS sizing uses a simulated 4× maximum gross-notional multiplier. The 98% utilization cap applies to reserved margin, not gross notional. Daily security controls are sourced from the FYERS symbol master; broker-specific MIS margin and intraday changes to exchange surveillance/circuit conditions remain unverified.
 
 The paper guardian checks strategy-managed open positions every 5 seconds. It prefers fresh socket quote/depth and may use read-only REST quote/depth fallback when the socket snapshot is inadequate. A missing or invalid exit quote does not get replaced with a synthetic price.
 
