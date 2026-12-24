@@ -108,6 +108,8 @@ def publish_completed_from_history(
     This is the only history-ingestion API. History can warm indicators but
     cannot be represented as a socket observation or satisfy live readiness.
     """
+    if timeframe_minutes not in (5, 15):
+        return False
     return _publish(
         symbol, timeframe_minutes, rows, feed_generation=feed_generation,
         source="FYERS_HISTORY_BOOTSTRAP",
