@@ -1444,3 +1444,20 @@ td{color:#b8c4ce}
 #page-datafeed .candles-chain-table td:last-child{min-width:150px}
 #page-datafeed .candles-chain-details .table-scroll{max-height:470px;overflow:auto}
 @media(max-width:900px){#page-datafeed .candles-chain-details>summary{grid-template-columns:1fr;gap:5px}}
+
+
+/* Unified per-symbol candle construction ledger: all timeframes in one row. */
+#page-datafeed .candles-construction-scroll{max-height:680px;overflow:auto;border:1px solid var(--candle-line);border-radius:8px}
+#page-datafeed .candles-construction-table{width:100%;min-width:1720px;table-layout:fixed;border-collapse:separate;border-spacing:0}
+#page-datafeed .candles-construction-table th{position:sticky;top:0;z-index:3;padding:10px 11px;background:#172738;color:#9ab1c8;font:500 8px 'DM Mono',monospace;letter-spacing:.075em;text-align:left;white-space:nowrap;border-bottom:1px solid var(--candle-line)}
+#page-datafeed .candles-construction-table thead tr:first-child th{top:0;background:#1b2d40;color:#c2d5e7}
+#page-datafeed .candles-construction-table thead tr:nth-child(2) th{top:32px;z-index:2}
+#page-datafeed .candles-construction-table td{padding:9px 10px;vertical-align:top;border-bottom:1px solid rgba(145,166,188,.1);color:#c3cfdb;font-size:9px;line-height:1.45;overflow-wrap:anywhere}
+#page-datafeed .candles-construction-table tbody tr:hover td{background:rgba(106,145,180,.055)}
+#page-datafeed .candles-construction-table .construction-symbol{position:sticky;left:0;z-index:2;min-width:112px;background:#111e2b;color:#e0eaf4;font:600 10px 'DM Mono',monospace}
+.construction-fact{padding:3px 0;border-bottom:1px solid rgba(145,166,188,.07);color:#9aabbd}
+.construction-fact:last-child{border-bottom:0}
+.construction-fact.primary{color:#d0dce8}
+.construction-fact b{color:#e0eaf4;font:500 9px 'DM Mono',monospace}
+.construction-fact .candle-clean-state{margin:2px 3px 2px 0}
+#page-datafeed .candles-construction-table td small{display:block;margin-top:4px;color:#8498ac;font:8px/1.4 'DM Mono',monospace}
