@@ -3,7 +3,7 @@
 Last updated: 2026-12-25 (IST)
 Working branch: `main`
 Baseline HEAD inspected: `514e90850a7278ba98a02df6377a536f7534407a`
-Latest source HEAD before this checkpoint update: `275e19308b60c73865b6368384db66af5088ec41`
+Latest source HEAD verified: `cb201c2a5bda0fea109558d363ce5ca9a1c03cf6`
 
 ## Purpose and recovery rule
 
@@ -27,7 +27,7 @@ This checkpoint records current evidence; it does not claim the application is r
 - No synthetic candles; forming candles are not completed candles.
 - Keep socket callbacks isolated from aggregation, REST, and validation work.
 - Do not reintroduce unwanted history bootstrap/backfill into the live workflow.
-- Do not run tests or initiate test workflows until the user explicitly authorizes testing. CI runs automatically triggered by prior commits are not user authorization to initiate further tests.
+- Test execution is explicitly authorized by the user (2026-12-25). Continue using CI and regression tests; do not misrepresent automatic CI as a manually run test.
 - Never report a fix, test result, or release gate as complete without direct evidence.
 
 ## Architecture map to audit
@@ -90,13 +90,14 @@ Workflow run #4484: `51654667627`, job `159668981325`, commit `514e90850a7278ba9
 
 Latest automatically triggered run #4485: `51655706603`, job `159672426189`, commit `076e5a937296a00bb7496e1c426ee3fb1172ed3d`.
 
-Latest automatically triggered run #4495: `51658373630`, job `159681239220`, commit `275e19308b60c73865b6368384db66af5088ec41`; queued at last inspection.
+Latest automatically triggered run #4500: `51658976597`, job `159683336582`, commit `cb201c2a5bda0fea109558d363ce5ca9a1c03cf6`.
 
 - Python syntax check: passed.
 - Dashboard JavaScript syntax check: passed.
 - Focused paper MIS and execution regression tests: passed.
 - Full automated test step: failed.
 - Summary for #4484: **31 failed, 1007 passed**.
+- Run #4500: Python syntax passed; dashboard JavaScript syntax passed; focused paper MIS/execution regression suite passed (the command explicitly includes `tests/test_paper_guardian_worker.py`); full automated suite failed with **29 failed, 1009 passed**. Scanner worker coverage step measured **93.29%**, below its configured 100% threshold. See [CI run #4500](https://github.com/SadanandaRP/TradingPartner/actions/runs/51658976597).
 - Run #4485 also completed with failure: Python syntax passed, dashboard JavaScript syntax passed, focused paper MIS/execution regression tests passed, but the full suite failed with **31 failed, 1007 passed** and total measured coverage 93.29% against a 100% threshold.
 - Run #4492: Python syntax, dashboard JavaScript syntax, and focused paper MIS/execution regression checks passed; full suite failed with **30 failed, 1008 passed**. Run #4492 does not include the latest order-of-validation fix in `7e3627d...`.
 - Run #4494 (commit `79a32aeb...`, which includes `7e3627d...`): syntax checks and focused paper MIS/execution tests passed; full suite still failed with **30 failed, 1008 passed**. The final paper entry tests were masked by `FINAL_SECURITY_CONTROL_MASTER_UNAVAILABLE_OR_STALE` because the security-master gate ran before the session diagnostics. This is a source ordering defect, not grounds to bypass security controls. Commit `275e193...` moves master loading after initial quote/session diagnostics and retains the final serialized security recheck; run #4495 is pending.
@@ -125,11 +126,11 @@ Latest automatically triggered run #4495: `51658373630`, job `159681239220`, com
 - Automated regression: latest CI failed (31 failures, 1007 passes).
 - Manual tests: not authorized; do not run.
 - Full layer-by-layer audit: in progress; focused source review includes paper broker, guardian, risk, execution contract/policy, scanner preparation, rolling indicators, entry authority, history adapter, startup/shutdown, Candle Store and static dashboard/API contracts. The protected WebSocket implementation was not modified. Runtime behavior remains unverified.
-- Three source-level fixes committed on `main` as above; latest paper preflight ordering fixes `7e3627d...` and `275e193...` await automatically triggered CI evidence. Manual tests remain unauthorized.
+- Source fixes are committed on `main`; paper preflight ordering fixes and Auto Target removal have CI evidence as described here. The full suite remains failing and release readiness is not established.
 - Root-cause triage of CI failures: partial. Reviewed all 30 failures in #4492. The stale-quote/closed-session failure exposed a real ordering defect fixed in `7e3627d...`; #4494 then exposed a second masking order defect where an unavailable test security master hid the closed-session diagnostic, corrected in `275e193...` and awaiting #4495. Several other failures are stale or contradictory fixtures: the canonical-candle test supplies only 1m/5m rows and omits the required current-session 15m, feed-generation, rolling-indicator and signal-setup evidence; paper security-master tests use synthetic `ABC` keys not represented by the configured production watchlist; the rolling readiness test treats EMA20/RVOL20 as optional despite their agreed readiness-prerequisite role; and the two-position broker test does not provide fresh marks for existing positions. History tests mock the REST dispatch without invoking the required scheduler dispatch callback and expect direct REST/history fallback behavior that conflicts with the current preload/Candle Store boundary. Socket tests assert legacy helper/callback/fallback contracts; do not alter protected socket/candle code to satisfy them. A remaining paper readiness test expects an older rejection label (`SCAN_VALIDATION_NOT_PASSED`) instead of the current no-signal diagnostic (`NO_VALID_RESEARCH_SIGNALS`); investigate wording contract separately.
 - Dashboard/API static contract review: inspected the Data Feed Quality API and its global-vs-per-symbol gating, plus `static/app.js` and `static/index.html` references. Missing legacy DOM IDs are guarded or are created dynamically; the current candle construction, Candle Store publication and per-symbol preparation tables have corresponding markup. Route registrations are distributed across the API, strategy, market and FYERS routers; no confirmed missing route was found. Dynamic browser/runtime behavior remains unverified.
 - Protected pipeline static review: Candle Store exposes bounded non-blocking builder publication, a single writer, detached reads, generation-aware invalidation, and a latched queue-overflow failure state. Rolling indicators consume Candle Store revisions asynchronously and require EMA20/RVOL20/ATR14/VWAP/ADX14 readiness plus current-session 5m/15m freshness. No protected socket/candle/rolling-index code was changed.
-- Paper execution/exit review: confirmed the active two-slot ceiling is enforced by the broker, candidate policy and config; 4× MIS is a simulation ceiling with a 25% reserve; final paper commit rechecks net RR after charges/spread/slippage, active stop risk, margin, participation and depth. Guardian L2 exits calculate depth-swept VWAP; insufficient verified L2 capacity blocks rather than falling back to an optimistic L1 fill. AUTO_STOP applies the configured additional adverse slippage model. The fixed AUTO_TARGET guardian close was removed: the stored target remains a reference/runway artifact, and execution-contract checks still require at least 2R available runway; the guardian no longer closes at target and broker automatic-exit exemptions no longer include AUTO_TARGET. Regression coverage now sends price beyond the reference target and asserts the position remains open while trailing management continues. Source-level finding; CI verification pending.
+- Paper execution/exit review: confirmed the active two-slot ceiling is enforced by the broker, candidate policy and config; 4× MIS is a simulation ceiling with a 25% reserve; final paper commit rechecks net RR after charges/spread/slippage, active stop risk, margin, participation and depth. Guardian L2 exits calculate depth-swept VWAP; insufficient verified L2 capacity blocks rather than falling back to an optimistic L1 fill. AUTO_STOP applies the configured additional adverse slippage model. The fixed AUTO_TARGET guardian close was removed: the stored target remains a reference/runway artifact, and execution-contract checks still require at least 2R available runway; the guardian no longer closes at target and broker automatic-exit exemptions no longer include AUTO_TARGET. Regression coverage sends price beyond the reference target and asserts the position remains open while trailing management continues. CI #4500 focused suite passed, including the guardian worker regression file; full-suite verification remains failed.
 - Final release gates: pending.
 
 ## Next work sequence
@@ -153,3 +154,34 @@ Latest automatically triggered run #4495: `51658373630`, job `159681239220`, com
 
 
 - 2026-12-25: Corrected the exit-policy conflict. Removed target-price-triggered closure from `services/paper_guardian.py`; retained target construction and minimum 2R runway validation in `services/execution_contract.py`. Removed `AUTO_TARGET` from broker's automatic-exit clock/L1-fallback exemptions. Expanded the uncapped-trailing regression to move the mark beyond the stored target and assert the position remains OPEN and the trailing stop advances. Commits: `abe3b78...` (guardian), `8cec400...` (regression), followed by broker exemption cleanup. Tests/CI pending.
+
+
+## Latest Auto Target verification — 2026-12-25
+
+Verified directly against GitHub `main` at HEAD `cb201c2a5bda0fea109558d363ce5ca9a1c03cf6`:
+
+- `services/paper_guardian.py` (blob `3225c3c0f97eec54d1df824f75e9678b852ac20b`): the guardian has no `target_hit` branch and no `AUTO_TARGET` close reason. Its close decisions are based on protective stop conditions, prior-session recovery, and end-of-day square-off.
+- `services/paper_broker.py` (blob `e9579b2ba8f18d120f6c50ec6bd25bbf88f96137`): no `AUTO_TARGET` automatic-exit exemption remains.
+- `services/execution_contract.py` (blob `3c437d9b7566ef65837047c3b24998df8a1511d5`): the 2R requirement remains an entry/runway eligibility check. It validates at least 2R available runway and checks the reference target against the obstacle/ADR boundary; this is not a post-entry automatic take-profit instruction.
+- `tests/test_paper_guardian_worker.py` (blob `368151acd8cc86ff1dadeb2379b15b531b994034`): `test_guardian_trails_past_ten_r_and_does_not_exit_at_reference_target` sends a mark of 160.00/160.05 against a stored target of 150.00, makes any close attempt fail the test, and asserts the persisted position remains OPEN, peak R exceeds 10, stop loss rises above 104, and a STOP_RAISED action is emitted.
+- Workflow #4500's focused test command includes the entire guardian worker test file and passed. Therefore the targeted regression test passed in CI. This does not make the full CI run green.
+
+### CI #4500 result
+
+- Python syntax: passed.
+- Dashboard JavaScript syntax: passed.
+- Focused paper MIS/execution regression tests: passed.
+- Full automated suite: **29 failed, 1009 passed**.
+- Scanner worker coverage: **93.29%**, below the workflow's 100% threshold.
+- Failures include the previously observed paper security-master fixture mismatch, canonical candle evidence fixture, protected socket contract tests, FYERS history dispatch/scheduling expectations, paper readiness diagnostic label, and rolling-indicator readiness expectation. Do not weaken protected socket/candle or fail-closed readiness behavior merely to satisfy stale tests; triage each failure against the current architecture.
+- CI result: https://github.com/SadanandaRP/TradingPartner/actions/runs/51658976597
+
+### Exit-policy interpretation confirmed
+
+- No fixed 2R take-profit closure.
+- 2R is a minimum entry runway/eligibility constraint only.
+- The stored target price remains a reference for order terms and runway validation; it does not trigger a guardian exit.
+- Trailing stop and protective-stop management govern profit protection; existing EOD and recovery controls remain.
+- No change was made to the WebSocket/socket path, candle construction, rolling index, data-feed architecture, or the two-position limit.
+
+This verifies the specific Auto Target removal and its focused regression test. It does **not** certify the whole application as defect-free or release-ready.
